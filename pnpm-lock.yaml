@@ -190,7 +190,7 @@ overrides:
   '@opendatalabs/data-connectors-tools>tar': ^8.2.0
 
 patchedDependencies:
-  '@opendatalabs/data-connectors-tools': 44888376c11f0077fed43708b1680de4d0b631baa2dfb09d8fa10b4b55f23f7e
+  '@opendatalabs/data-connectors-tools': 7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2
 
 importers:
 
@@ -229,7 +229,7 @@ importers:
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
       '@opendatalabs/data-connectors-tools':
         specifier: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
-        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=44888376c11f0077fed43708b1680de4d0b631baa2dfb09d8fa10b4b55f23f7e)
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)
       '@pdpp/connector-protocol':
         specifier: '*'
         version: link:packages/connector-protocol
@@ -262,7 +262,7 @@ importers:
         version: typescript@7.1.2
       data-connectors-legacy-installer:
         specifier: file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz
-        version: '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=44888376c11f0077fed43708b1680de4d0b631baa2dfb09d8fa10b4b55f23f7e)'
+        version: '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)'
       eslint:
         specifier: ^10.17.0
         version: 10.17.0(jiti@2.7.0)
@@ -558,7 +558,7 @@ importers:
     devDependencies:
       '@opendatalabs/data-connectors-tools':
         specifier: file:../../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
-        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=44888376c11f0077fed43708b1680de4d0b631baa2dfb09d8fa10b4b55f23f7e)
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)
       '@pdpp/collector-runtime':
         specifier: 0.0.1
         version: link:../collector-runtime
@@ -600,7 +600,7 @@ importers:
         version: 1.7.0
       '@opendatalabs/data-connectors-tools':
         specifier: file:../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
-        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=44888376c11f0077fed43708b1680de4d0b631baa2dfb09d8fa10b4b55f23f7e)
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)
       '@pdpp/collector-runtime':
         specifier: '*'
         version: link:../packages/collector-runtime
@@ -8281,7 +8281,7 @@ snapshots:
 
   '@npmcli/redact@5.0.0': {}
 
-  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=44888376c11f0077fed43708b1680de4d0b631baa2dfb09d8fa10b4b55f23f7e)':
+  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)':
     dependencies:
       '@sigstore/bundle': 5.0.1
       ajv: 8.20.0
@@ -8291,7 +8291,7 @@ snapshots:
       - kerberos
       - supports-color
 
-  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=44888376c11f0077fed43708b1680de4d0b631baa2dfb09d8fa10b4b55f23f7e)':
+  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)':
     dependencies:
       '@sigstore/bundle': 5.0.1
       ajv: 8.20.0

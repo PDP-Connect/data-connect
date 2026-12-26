@@ -15,7 +15,7 @@ async function readerOf(dependency) {
   return reader.readTarGzEntries
 }
 
-function header(path, size, type = "0", { linkName = "", magic = "ustar\x0000", prefix = "" } = {}) {
+function header(path, size, type = "0", { linkName = "", magic = "ustar\x0000", prefix = "", change } = {}) {
   const block = Buffer.alloc(512)
   block.write(path, 0)
   block.write("000644 \0", 100)
@@ -28,6 +28,7 @@ function header(path, size, type = "0", { linkName = "", magic = "ustar\x0000", 
   block.write(linkName, 157)
   block.write(magic, 257)
   block.write(prefix, 345)
+  change?.(block)
   const sum = block.reduce((total, byte) => total + byte, 0)
   block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148)
   return block
@@ -50,6 +51,8 @@ function pax(type, records) {
 }
 const gnuName = (type, name) => file("././@LongLink", `${name}\0`, type, { magic: "ustar  \0" })
 const END = Buffer.alloc(1024)
+const NUMBER_FIELDS = [["mode", 100], ["owner", 108], ["group", 116], ["time", 136], ["device major", 329], ["device minor", 337], ["access time", 476], ["change time", 488]]
+const changed = change => [file("a", "one", "0", { change })]
 const archive = (...parts) => gzipSync(Buffer.concat(parts))
 const longPath = `${"d/".repeat(70)}profile.mjs`
 
@@ -72,6 +75,9 @@ describe.each(["@opendatalabs/data-connectors-tools", "data-connectors-legacy-in
       ["a PAX name with a newline", [pax("x", [["path", "a\nb"]]), file("short", "one")], [["a\nb", "one"]]],
       ["a PAX size", [pax("x", [["size", "3"]]), header("a", 1), padded(Buffer.from("one")), file("b", "two")], [["a", "one"], ["b", "two"]]],
       ["PAX times and owners", [pax("g", [["comment", "c"]]), pax("x", [["mtime", "1.5"], ["uname", "builder"]]), file("a", "one")], [["a", "one"]]],
+      ["an unusual version without a prefix", changed(block => block.write("01", 263)), [["a", "one"]]],
+      ["a binary owner", changed(block => { block.fill(0, 108, 116); block[108] = 0x80; block[115] = 1 }), [["a", "one"]]],
+      ["a binary time before 1970", changed(block => block.fill(0xff, 136, 148)), [["a", "one"]]],
       ["bytes after the end", [file("a", "one"), END, Buffer.alloc(700, "z")], [["a", "one"]]],
     ])("reads %s", async (_name, parts, expected) => {
       await expect(read(archive(...parts, END))).resolves.toEqual(expected)
@@ -98,6 +104,12 @@ describe.each(["@opendatalabs/data-connectors-tools", "data-connectors-legacy-in
       ["a header with no entry", [file("a", "one"), pax("x", [["path", "b"]])], "no following entry"],
       ["a folder with a size", [file("d", "one", "5")], "non-zero directory size"],
       ["two entries for one path", [file("a", "one"), file("./a", "two")], "duplicate member destination"],
+      ["an unusual version with a prefix", changed(block => { block.write("01", 263); block.write("p", 345) }), "unsupported ustar version"],
+      ["bytes after the end of a name", changed(block => block.write("z", 10)), "member name with bytes after its end"],
+      ["bytes after the end of a prefix", changed(block => block.write("p\0z", 345)), "name prefix with bytes after its end"],
+      ["bytes later in the link name", changed(block => block.write("b", 200)), "link name"],
+      ...NUMBER_FIELDS.map(([field, at]) => [`an unreadable ${field}`, changed(block => { block.fill(0, at, at + 8); block[at] = 0x81; block[at + 7] = 1 }), "unreadable number"]),
+      ["an extended header without a name", [header("", 13, "x"), padded(Buffer.from("13 comment=c\n")), file("a", "one")], "extended header without a name"],
       ["an entry after an end block", [file("a", "one"), Buffer.alloc(512), file("b", "two")], "after its first end marker"],
     ])("refuses %s", async (_name, parts, message) => {
       await expect(read(archive(...parts, END))).rejects.toThrow(message)
