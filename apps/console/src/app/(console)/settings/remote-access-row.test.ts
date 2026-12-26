@@ -54,6 +54,7 @@ test("a named failure or a route that is down marks the Settings row as needing 
   assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state(null) }), false)
   assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: state(onAt("https://a.example.test")) }), false)
   assert.equal(remoteAccessRowNeedsAttention({ ok: false, code: "no_such_code", message: "x" }), false)
+  assert.equal(remoteAccessRowNeedsAttention({ ok: false, code: "host_system_unsupported", message: "x" }), false, "nothing the owner can repair")
 })
 
 // GRAMMAR.md 6: the mark is the attention dot and orange words, not a typed "!".

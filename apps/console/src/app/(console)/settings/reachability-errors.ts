@@ -25,6 +25,9 @@ const TRY_AGAIN = "Something changed while we were connecting. Try again.";
 // One cause, one sentence, on every page that meets it (Connect, Settings, Remote access).
 export const DATACONNECT_NOT_RUNNING = "DataConnect can’t check remote access right now. Quit DataConnect and open it again.";
 const SERVICE_DOWN = DATACONNECT_NOT_RUNNING;
+// Not a fault: remote access is not made for this system yet, and nothing the owner does changes that.
+export const SYSTEM_UNSUPPORTED_CODE = "host_system_unsupported";
+export const NOT_ON_WINDOWS = "DataConnect on Windows can’t be reached from other devices yet. Everything on this computer works.";
 // The codes that all mean DataConnect itself is not running, so a page says it once and not per failed check.
 const SERVICE_DOWN_CODES: readonly string[] = ["host_supervisor_unavailable", "host_runtime_unavailable", "service_unreachable"];
 export const isServiceDownCode = (code: string | undefined): boolean => code !== undefined && SERVICE_DOWN_CODES.includes(code);
@@ -66,6 +69,7 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   setup_required: "A step is needed before remote access can turn on. Finish setup, then try again.",
   prepare_timed_out: "This is taking longer than it should. Try again.",
   host_home_unusable: "DataConnect can’t use the folder it keeps remote access files in. The rest of DataConnect works. Copy the details for support to see which folder and what to do.",
+  [SYSTEM_UNSUPPORTED_CODE]: NOT_ON_WINDOWS,
   host_supervisor_unavailable: SERVICE_DOWN,
   host_runtime_unavailable: SERVICE_DOWN,
   service_unreachable: SERVICE_DOWN,
