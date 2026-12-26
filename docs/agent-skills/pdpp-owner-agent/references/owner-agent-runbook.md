@@ -215,6 +215,7 @@ From there:
   the Amazon second-account case today. You never perform the provider step yourself.
 - **Follow a sync you started.** `GET /v1/owner/runs/{run_id}` says how it went and why it
   stopped; `GET /v1/owner/connections/{connection_id}/runs` lists the syncs of a connection.
+  `POST /v1/owner/runs/{run_id}/cancel` stops a running one when the operator asks for it.
   See "Following a sync" in `control-surface.md`.
 
 ## Step 6 — Staying current: poll or subscribe

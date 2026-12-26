@@ -2826,6 +2826,13 @@
 			"status": 403,
 			"adminGate": "bearer"
 		},
+		"RS POST /v1/owner/runs/:runId/cancel": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"RS POST /v1/owner/show-on-today": {
 			"class": "person",
 			"evidence": "replayed",

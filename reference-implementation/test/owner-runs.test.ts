@@ -3,8 +3,8 @@
 
 /**
  * What a person's own agent learns about syncs (`server/routes/owner-runs.ts`), over the real server with
- * two people on it: how one sync went and why, the list of a connection's syncs, and that it is the same
- * answer the signed-in page gets. SQLite, and PostgreSQL when PDPP_TEST_POSTGRES_URL names a dedicated server.
+ * two people on it: how one sync went and why, the list of a connection's syncs, stopping one, and that it is
+ * the same answer the signed-in page gets. SQLite, and PostgreSQL when PDPP_TEST_POSTGRES_URL names a dedicated server.
  */
 
 import assert from "node:assert/strict";
@@ -30,7 +30,7 @@ interface AgentRun {
   completed_at: string | null;
   connection_id: string | null;
   failure: { message: string | null; source_message: string | null } | null;
-  links: { page: string; runs?: string; self: string };
+  links: { cancel?: string; page: string; runs?: string; self: string };
   missing: { retryable: boolean; stream: string | null }[];
   records: number | null;
   run_id: string;
@@ -229,4 +229,56 @@ test("a paused or revoked connection keeps its list; a person whose access was t
   } finally {
     await sqlAll("UPDATE people SET paused_at = NULL WHERE subject_id = ? RETURNING subject_id", [B().subject]);
   }
+});
+
+test("an agent stops a sync that a person started and one that the schedule started, as the page does", async () => {
+  const server = world.server as unknown as {
+    controller: { cancelRun: unknown; findActiveRunByRunId: unknown; getActiveRunOwnerSubjectId: unknown };
+    schedulerManager: { cancelRun: unknown };
+  };
+  const { controller, schedulerManager } = server;
+  const before = { cancelRun: controller.cancelRun, findActiveRunByRunId: controller.findActiveRunByRunId, getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId };
+  const schedulerCancel = schedulerManager.cancelRun;
+  const stopped: string[] = [];
+  const byHand = "run_by_hand";
+  const scheduled = A().runs.running;
+  controller.getActiveRunOwnerSubjectId = (id: string) => id === byHand ? A().subject : null;
+  controller.cancelRun = (id: string, person: string) => { stopped.push(`controller ${id} ${person}`); return { run_id: id, status: "cancel_requested" }; };
+  schedulerManager.cancelRun = (id: string, person: string) => {
+    if (id !== scheduled) return { run_id: id, status: "no_active_run" };
+    stopped.push(`scheduler ${id} ${person}`);
+    return { run_id: id, status: "cancel_requested" };
+  };
+  try {
+    for (const id of [byHand, scheduled]) {
+      const foreign = await agentOf("B").rs(`/v1/owner/runs/${id}/cancel`, { method: "POST" });
+      const absent = await agentOf("B").rs("/v1/owner/runs/run_nobody_has/cancel", { method: "POST" });
+      assert.equal(absent.status, 404, absent.text);
+      assert.equal(errorOf(absent), "no_active_run");
+      assert.deepEqual(shape(foreign, id), shape(absent, "run_nobody_has"));
+    }
+    const app = await sendActorRequest(world.rsUrl, `/v1/owner/runs/${scheduled}/cancel`, { Authorization: `Bearer ${A().app.accessToken}` }, { method: "POST" });
+    assert.equal(app.status, 403);
+    assert.deepEqual(stopped, [], "nobody else's request stopped anything");
+
+    assert.equal(run(await agentOf("A").rs(`/v1/owner/runs/${scheduled}`)).links.cancel, `/v1/owner/runs/${scheduled}/cancel`);
+    for (const id of [byHand, scheduled]) {
+      const answer = await agentOf("A").rs(`/v1/owner/runs/${id}/cancel`, { method: "POST" });
+      assert.equal(answer.status, 202, answer.text);
+      assert.deepEqual(answer.body, { object: "run_cancel_ack", run_id: id, status: "cancel_requested" });
+    }
+    assert.deepEqual(stopped, [`controller ${byHand} ${A().subject}`, `scheduler ${scheduled} ${A().subject}`]);
+  } finally {
+    Object.assign(controller, before);
+    schedulerManager.cancelRun = schedulerCancel;
+  }
+});
+
+test("a sync that has ended cannot be stopped, and the agent is offered no stop for it", async () => {
+  const path = `/v1/owner/runs/${A().runs.finished}`;
+  assert.equal(run(await agentOf("A").rs(path)).links.cancel, undefined);
+  const answer = await agentOf("A").rs(`${path}/cancel`, { method: "POST" });
+  assert.equal(answer.status, 409, answer.text);
+  assert.equal(errorOf(answer), "run_already_terminal");
+  assert.equal((await pageOf("A").as(`/_ref/runs/${A().runs.finished}/cancel`, { method: "POST" })).status, 409, "as the page says");
 });

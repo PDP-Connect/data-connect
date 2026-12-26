@@ -224,7 +224,8 @@ full reference. The shape:
    `GET /v1/owner/runs/{run_id}` and list earlier ones with
    `GET /v1/owner/connections/{connection_id}/runs`. A sync that stopped says why in
    `cause`. When `waiting_for_person` is set, send the operator to its `answer_at` page;
-   never ask them for the code or the password.
+   never ask them for the code or the password. Stop a running sync, when the operator asks
+   for it, with `POST /v1/owner/runs/{run_id}/cancel`.
 
 Every control mutation is audited server-side by actor kind, client id/name, target
 `connection_id`, and outcome — without logging the bearer. Keep your output non-secret to

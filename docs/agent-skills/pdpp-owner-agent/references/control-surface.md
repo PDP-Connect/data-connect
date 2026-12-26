@@ -56,8 +56,8 @@ NODE
 - `supported` — this build serves the action over the owner-agent bearer surface;
   `method` + `url` are populated. Call it.
 - `owner_mediated` — the operation exists but only on the browser owner-session
-  surface today (`cancel_run` in the current build). Tell the operator; do not
-  fabricate a route.
+  surface today (no family is in this state in the current build, but the status
+  is reserved). Tell the operator; do not fabricate a route.
 - `unsupported` — no route in this build, or a route is intentionally gated on a
   proof-before-flip primitive. The `reason` names why. Do not retry.
 
@@ -178,6 +178,13 @@ operator the `sentence`. Poll a running sync slowly, for example every 15 second
 
 A `run_id` that nobody has and one that belongs to another person both answer
 `404 not_found`.
+
+`POST /v1/owner/runs/{run_id}/cancel` (`cancel_run`) stops one running sync, also one
+that the schedule started. Do it only when the operator asks for it. It answers 202
+when the stop is asked for; read the sync again until `status` is `cancelled`. What
+was already copied stays, and so do the schedule and the connection. `409
+run_already_terminal` means that the sync had already ended, and `404 no_active_run`
+that you have no such running sync.
 
 ## Initiating a new connection as a typed intent
 

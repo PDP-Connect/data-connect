@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// What a person's own agent (an owner bearer) can learn about syncs:
+// What a person's own agent (an owner bearer) can learn about syncs, and stop:
 //
 //   GET /v1/owner/runs/:runId                        how one sync went, and why
 //   GET /v1/owner/connections/:connectionId/runs     the syncs of one connection, newest first
+//   POST /v1/owner/runs/:runId/cancel               stop one sync that is running
 //
-// Both answers come from the functions the signed-in pages use (`answerRunStatus`
-// and the sync-history read), so a page and an agent cannot disagree. The person
+// The answers come from the functions the signed-in pages use (`answerRunStatus`,
+// the sync-history read and `stopRun`), so a page and an agent cannot disagree. The person
 // is read from the checked token only. A run or a connection of someone else, one
 // that was deleted and one that never existed get the same 404.
 //
@@ -19,6 +20,7 @@ import { HistoryInputError } from "../../lib/history-query.ts";
 import { resolveSyncCause, type SyncCauseEvidence } from "../../lib/sync-cause.ts";
 import { readConnectionSyncs, type SyncEntry, type SyncMissing, syncMissing, type SyncOutcome } from "../../lib/sync-history.ts";
 import type { PersonScope } from "../person-scope.ts";
+import type { RunReader } from "../run-access.ts";
 import { foreignConnectionAsUnknown, READABLE_CONNECTION_STATUSES } from "../stores/connector-instance-store.ts";
 import { auditActorKind, buildAuditTrace, httpStatusForOperationError } from "./_owner-connection-helpers.ts";
 import {
@@ -30,6 +32,7 @@ import {
   type TraceContext,
 } from "./_route-contract.ts";
 import { answerRunStatus, type RunStatusBody, type RunStatusSources } from "./ref-run-status.ts";
+import { cancelRefusal, respondToCancelOutcome, type RunCancelResult } from "./run-cancel.ts";
 
 interface RouteRequest {
   readonly params: Readonly<Record<string, string>>;
@@ -52,6 +55,7 @@ type RouteHandler = (req: RouteRequest, res: RouteResponse) => unknown | Promise
 
 interface AppLike {
   get: (path: string, ...args: RouteArg<RouteHandler>[]) => unknown;
+  post: (path: string, ...args: RouteArg<RouteHandler>[]) => unknown;
 }
 
 export interface MountOwnerRunsContext extends RunStatusSources {
@@ -78,9 +82,11 @@ export interface MountOwnerRunsContext extends RunStatusSources {
     }
   ) => Promise<ConnectorNamespace>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
+  /** Stops a run that `canAccessRun` said is this reader's, whoever started it. */
+  stopRun: (runId: string, reader: RunReader) => Promise<RunCancelResult>;
 }
 
-type RunOperation = "inspect" | "list";
+type RunOperation = "cancel" | "inspect" | "list";
 
 interface AuditTarget {
   readonly connectionId?: string | null;
@@ -215,6 +221,9 @@ function agentSync(entry: SyncEntry): Record<string, unknown> {
   };
 }
 
+/** Statuses of a sync that has not ended, so it can still be stopped. */
+const STOPPABLE = new Set(["active", "leased", "starting_surface", "waiting_for_browser_surface"]);
+
 /** Statuses with nothing to explain: still going, or ended well, or not known to have ended. */
 const WITHOUT_CAUSE = new Set(["active", "completed", "deferred", "leased", "released", "starting_surface", "unknown", "waiting_for_browser_surface"]);
 
@@ -254,6 +263,7 @@ function agentStatus(
       page,
       ...(connection ? { runs: `/v1/owner/connections/${encodeURIComponent(connection)}/runs` } : {}),
       self: `/v1/owner/runs/${id}`,
+      ...(STOPPABLE.has(body.status) ? { cancel: `/v1/owner/runs/${id}/cancel` } : {}),
     },
     missing,
     object: "owner_run",
@@ -285,6 +295,23 @@ function inspectRun(ctx: MountOwnerRunsContext): RouteHandler {
       return res.json(body);
     } catch (err) {
       return refuse(ctx, req, res, "inspect", target, err);
+    }
+  };
+}
+
+function cancelRun(ctx: MountOwnerRunsContext): RouteHandler {
+  return async (req, res) => {
+    const target = targetOf(req);
+    const runId = target.runId ?? "";
+    try {
+      const scope = ctx.ownerTokenScope(req);
+      const result = (await ctx.canAccessRun(runId, scope))
+        ? await ctx.stopRun(runId, scope)
+        : { run_id: runId, status: "no_active_run" };
+      await emitRunAudit(ctx, req, res, "cancel", target, cancelRefusal(runId, result));
+      return respondToCancelOutcome(res, ctx, runId, result);
+    } catch (err) {
+      return refuse(ctx, req, res, "cancel", target, err);
     }
   };
 }
@@ -348,7 +375,7 @@ async function refuse(
 }
 
 export function mountOwnerRuns(app: AppLike, ctx: MountOwnerRunsContext): void {
-  assertRouteGuards("Owner run", ctx, ["requireToken", "requireReadAuthority", "ownerTokenScope"]);
+  assertRouteGuards("Owner run", ctx, ["requireToken", "requireReadAuthority", "ownerTokenScope", "stopRun"]);
   app.get(
     "/v1/owner/runs/:runId",
     ctx.requireToken,
@@ -362,5 +389,12 @@ export function mountOwnerRuns(app: AppLike, ctx: MountOwnerRunsContext): void {
     requireOwnerToken(ctx, "list"),
     ctx.requireReadAuthority,
     listRuns(ctx)
+  );
+  app.post(
+    "/v1/owner/runs/:runId/cancel",
+    ctx.requireToken,
+    requireOwnerToken(ctx, "cancel"),
+    ctx.requireReadAuthority,
+    cancelRun(ctx)
   );
 }

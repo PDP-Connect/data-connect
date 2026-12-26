@@ -381,6 +381,11 @@
       "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
     },
     {
+      "key": "RS POST /v1/owner/runs/:runId/cancel",
+      "kind": "existence",
+      "evidence": "The reply says the caller's own run is terminal. The other person's run gets the reply of an unknown run."
+    },
+    {
       "key": "RS POST /v1/owner/show-on-today",
       "kind": "content",
       "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."

@@ -74,14 +74,15 @@ test("buildOwnerAgentControlSurface: a supported family resolves method + absolu
   assert.equal(list.url, "https://rs.example.com/v1/owner/connections", `url: ${list.url}`);
 });
 
-test("buildOwnerAgentControlSurface: an owner_mediated family projects method:null, url:null", () => {
+test("buildOwnerAgentControlSurface: a family has a method and a URL exactly when it is supported", () => {
   const surface = buildOwnerAgentControlSurface({ resource: "https://rs.example.com" });
+  for (const action of surface.actions) {
+    assert.equal(action.method !== null, action.status === "supported", action.family);
+    assert.equal(action.url !== null, action.status === "supported", action.family);
+  }
   const cancel = surface.actions.find((a) => a.family === "cancel_run");
-  assert.ok(cancel, "expected a cancel_run action");
-  assert.equal(cancel.status, "owner_mediated");
-  assert.equal(cancel.method, null, "owner_mediated must not advertise a method");
-  assert.equal(cancel.url, null, "owner_mediated must not advertise a URL");
-  assert.ok(typeof cancel.reason === "string" && cancel.reason.length > 0, "still carries a reason");
+  assert.equal(cancel?.method, "POST");
+  assert.equal(cancel?.url, "https://rs.example.com/v1/owner/runs/{run_id}/cancel", "a run is named by the caller");
 });
 
 test("buildOwnerAgentControlSurface: the surface catalog keeps the {connection_id} placeholder literal", () => {
@@ -112,6 +113,7 @@ test("buildOwnerConnectionSupportedActions: returns only instance-scoped familie
     "initiate_connection",
     "manage_event_subscriptions",
     "inspect_run",
+    "cancel_run",
   ]) {
     assert.equal(families.includes(surfaceOnly), false, `${surfaceOnly} is surface-only and must be excluded`);
   }
@@ -137,18 +139,6 @@ test("buildOwnerConnectionSupportedActions: supported instance action substitute
     `url must carry the encoded id and no literal placeholder: ${run.url}`
   );
   assert.equal(run.url?.includes("{connection_id}"), false, "placeholder must be gone");
-});
-
-test("buildOwnerConnectionSupportedActions: an owner_mediated instance family stays method:null, url:null", () => {
-  const actions = buildOwnerConnectionSupportedActions({
-    connectionId: "cin_1",
-    resource: "https://rs.example.com",
-  });
-  const cancel = actions.find((a) => a.family === "cancel_run");
-  assert.ok(cancel, "expected a cancel_run action");
-  assert.equal(cancel.status, "owner_mediated");
-  assert.equal(cancel.method, null);
-  assert.equal(cancel.url, null, "no URL substitution for a non-supported family");
 });
 
 // --- stripTrailingSlash -----------------------------------------------------

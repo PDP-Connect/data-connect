@@ -375,7 +375,7 @@ import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, readOpenPersonRole, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
-import { personCanAccessRun, type RunReader } from "./run-access.ts";
+import { personCanAccessRun, type RunReader, type RunStopSources, stopRun } from "./run-access.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
@@ -5297,6 +5297,15 @@ function runStatusSources(controller: Controller | null | undefined, canAccessRu
   };
 }
 
+/** What stops a sync, for the signed-in page and for a person's own agent: the controller, then the scheduler. */
+function runStopSources(controller: Controller | null | undefined, cancelScheduledRun: ServerOpts["cancelScheduledRun"]): RunStopSources {
+  return {
+    activeRunOwner: (runId) => controller?.getActiveRunOwnerSubjectId?.(runId),
+    controller,
+    stopScheduledRun: (runId, reader) => cancelScheduledRun?.(runId, reader.personId),
+  };
+}
+
 export function buildAsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
@@ -7004,20 +7013,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/add-owner-run-cancellation-control.
   mountRefRunCancel(app, {
     canAccessRun,
-    cancelRun: async (runId: string, requestingOwnerSubjectId: string) => {
-      const owner = controller?.getActiveRunOwnerSubjectId?.(runId);
-      if (owner === requestingOwnerSubjectId && controller) {
-        return controller.cancelRun(runId, requestingOwnerSubjectId);
-      }
-      const scheduled = await opts.cancelScheduledRun?.(runId, requestingOwnerSubjectId);
-      if (scheduled && (scheduled as { status?: string }).status !== "no_active_run") {
-        return scheduled;
-      }
-
-      const terminal = await getRunTerminalStatus(runId, requestingOwnerSubjectId);
-      return { run_id: runId, status: terminal ? "already_terminal" : "no_active_run" };
-
-    },
+    cancelRun: (runId: string, requestingOwnerSubjectId: string) =>
+      stopRun(runStopSources(controller, opts.cancelScheduledRun), runId, { personId: requestingOwnerSubjectId }),
     controller,
     handleError,
     pdppError,
@@ -9579,8 +9576,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     store: createOwnerShowOnTodayStore(),
   });
 
-  // A person's own agent asks how a sync went and lists the syncs of a connection: the answers of the
-  // signed-in pages, behind the owner bearer. The playground's made-up runs belong to a signed-in admin's
+  // A person's own agent asks how a sync went, lists the syncs of a connection and stops a running one: the
+  // answers of the signed-in pages, behind the owner bearer. The playground's made-up runs belong to a signed-in admin's
   // page and are nobody's here.
   mountOwnerRuns(app, {
     ...runStatusSources(opts.controller, async (runId, reader) => !isLocalPlaygroundRunId(runId) &&
@@ -9596,6 +9593,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireToken,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
+    stopRun: (runId: string, reader: RunReader) => stopRun(runStopSources(opts.controller, opts.cancelScheduledRun), runId, reader),
   } as unknown as Parameters<typeof mountOwnerRuns>[1]);
 
   // Owner-authenticated HTTP routes for launch-at-login. Unlike app-config,
@@ -10687,6 +10685,7 @@ async function startServerOwned(
     stop: () => void;
     tellAboutCrashes: (crashed: ReconcileResult["crashed"]) => Promise<void>;
   } | null = null;
+  const cancelScheduledRun = (runId: string, ownerSubjectId: string) => schedulerManager?.cancelRun(runId, ownerSubjectId) ?? null;
 
   // Client event subscriptions: install the post-commit hook from
   // records.js and start the delivery worker. The hook synchronously
@@ -10977,7 +10976,7 @@ async function startServerOwned(
     webPushSubscriptionStore: webPushStore,
     ...(browserSurfaceControllerOptions as Record<string, unknown>),
 
-    cancelScheduledRun: (runId: string, ownerSubjectId: string) => schedulerManager?.cancelRun(runId, ownerSubjectId) ?? null,
+    cancelScheduledRun,
     onPersonAccessChanged: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => {
       if (action === "restore") {
         schedulerManager?.refresh().catch((err) => logger.error({ err }, "could not resume schedules after restoring access"));
@@ -11126,6 +11125,7 @@ async function startServerOwned(
     asPort,
     asPublicUrl,
     blobUploadCredentials,
+    cancelScheduledRun,
     configuredProviderAuthConnectorKeys,
     controller,
     ownerLive: resolveOwnerLive(opts),
