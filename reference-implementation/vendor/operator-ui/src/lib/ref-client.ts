@@ -83,6 +83,8 @@ export interface ListResponse<T> {
  * human label via `connector_id` against the connector registry.
  */
 export interface ExploreTimelineRecord {
+  /** Search by words: the text around the match. */
+  snippet?: { text: string };
   /** Optional display text projected by the server from a declared child stream. */
   child_line?: string;
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
@@ -110,6 +112,12 @@ export interface ExploreTimelineRecord {
  * Mirrors `ExploreTimelineOutput` from rs-explore-timeline/index.ts.
  */
 export interface ExploreTimelinePage {
+  /** Search by words: the cursor of the screen this page belongs to, also when nothing follows it. */
+  page_cursor?: string;
+  /** Search by words: the date the search got to when it stopped before the screen was full; null when it is done. */
+  searched_back_to?: string | null;
+  /** Search by words: part of the data is missing from the word index. */
+  words_incomplete?: boolean;
   data: ExploreTimelineRecord[];
   has_more: boolean;
   new_since_snapshot: number;

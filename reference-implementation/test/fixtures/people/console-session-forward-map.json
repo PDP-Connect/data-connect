@@ -216,6 +216,9 @@
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer"
 		],
+		"console action (console)/explore/actions.ts#searchBackStep": [
+			"AS GET /owner/session"
+		],
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": [
 			"AS GET /owner/session",
 			"AS POST /_ref/owner-live/sessions"
@@ -2756,6 +2759,9 @@
 		"console action (console)/explore/actions.ts#loadExploreBuckets": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
+		],
+		"console action (console)/explore/actions.ts#searchBackStep": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": [
 			"app/(console)/lib/live-channel-actions.ts#mintLiveChannelAction@1",
