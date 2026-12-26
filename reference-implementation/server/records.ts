@@ -237,7 +237,7 @@ import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-st
 import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
-import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
+import { forgetSearchIndexWordsCheckedSqlite, markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
 
@@ -7101,6 +7101,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+    forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
   });
   // The rows of records the owner deleted stay.
   const deletedRecordCount = rowsBefore - rowCount();
@@ -7172,6 +7173,7 @@ export async function deleteAllRecordsForConnector(connectorId: string) {
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
           deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
+          forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
         }
         crashPoint("connector-teardown:before-commit");
       });

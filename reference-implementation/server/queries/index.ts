@@ -523,6 +523,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
   readonly searchIndexDirtyGetByScope: ReadOneQuery;
+  readonly searchIndexDirtyForgetWordsChecked: MutationQuery;
   readonly searchIndexDirtyListDirty: IterateQuery;
   readonly searchIndexDirtyMarkDirty: MutationQuery;
   readonly searchIndexDirtyMarkStartupFailure: MutationQuery;
@@ -530,11 +531,12 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDirtyRearm: MutationQuery;
   readonly searchIndexDirtyRecordEvidence: MutationQuery;
   readonly searchIndexDirtyRecordFailure: MutationQuery;
+  readonly searchIndexDirtyRecordWordsChecked: MutationQuery;
   readonly searchIndexDirtyStartupIndexInstances: IterateQuery;
   readonly searchIndexDirtyStartupSemanticState: ReadOneQuery;
   readonly searchIndexDirtyStartupStreams: IterateQuery;
   readonly searchIndexInsertRow: MutationQuery;
-  readonly searchIndexPageAfterRowid: ReadManyQuery;
+  readonly searchIndexPageAfterKey: ReadManyQuery;
   readonly searchIndexPageByRecordKeysAfterRowid: ReadManyQuery;
   readonly searchIndexRowByIdentity: ReadOneQuery;
   readonly searchIndexRowsByRecordKeys: ReadManyQuery;
@@ -1083,7 +1085,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchIndexDeleteByRecordKey",
     "searchIndexDeleteByRowid",
     "searchIndexInsertRow",
-    "searchIndexPageAfterRowid",
+    "searchIndexPageAfterKey",
     "searchIndexPageByRecordKeysAfterRowid",
     "searchIndexRowsByRecordKeys",
     "searchIndexRowByIdentity",

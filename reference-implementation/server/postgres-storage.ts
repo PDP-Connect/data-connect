@@ -5824,6 +5824,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       { definition: "TEXT", name: "next_attempt_at" },
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "revision" },
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "marks_since_full_check" },
+      { definition: "BIGINT", name: "words_checked_revision" },
     ]);
     await client.query(`
       DO $$ BEGIN
