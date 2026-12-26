@@ -439,6 +439,7 @@ import {
   type SqliteIndexDatabase,
   settleSqliteRelationKeyIndexes,
 } from "./sqlite-relation-key-indexes.ts";
+import { type NewestIndexDatabase, settleNewestIndexes } from "./sqlite-newest-indexes.ts";
 import {
   aggregateRecordsAcrossBindings,
   type ClientEventChange,
@@ -9935,7 +9936,7 @@ async function startServerOwned(
   const releaseOldWordsPasses = holdOldWordsPasses();
   owner.own("search passes that wait for new words", releaseOldWordsPasses);
   // Building an index indexes every person's rows, so it is install-wide work, named as such.
-  const relationKeyIndexScope = systemScope("build the declared relationship-key indexes over every person's records");
+  const recordIndexScope = systemScope("build the relationship-key and newest-entries indexes over every person's records");
   if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
     // SQLite cannot build an index without holding its one write lock, so the indexes the installed connectors declare
     // are built here, before anything listens or writes: this is the only moment a long build cannot block a write
@@ -9946,12 +9947,24 @@ async function startServerOwned(
         log: (message) => logger.info(message),
         phase: "start",
         preparing: preparingMarker,
-        scope: relationKeyIndexScope,
+        scope: recordIndexScope,
       });
     } catch (err) {
       logger.warn?.(
         { err: err instanceof Error ? err.message : String(err) },
         "sqlite relationship-key index build at start failed; reads work without them"
+      );
+    }
+    try {
+      settleNewestIndexes(
+        getDb() as unknown as NewestIndexDatabase,
+        recordIndexScope,
+        { log: (message) => logger.info(message), preparing: preparingMarker }
+      );
+    } catch (err) {
+      logger.warn?.(
+        { err: err instanceof Error ? err.message : String(err) },
+        "sqlite newest-entries index build at start failed; reads work without them"
       );
     }
   }
@@ -10596,7 +10609,7 @@ async function startServerOwned(
           log: relationKeyIndexLog,
           readRowEstimate: () =>
             withPostgresTransaction((client) => readRecordsRowEstimate(client), { bounds: RECORDS_ROW_ESTIMATE_BOUNDS }),
-          scope: relationKeyIndexScope,
+          scope: recordIndexScope,
         })
       : null;
   const sqliteRelationKeyIndexMaintainer =
@@ -10604,7 +10617,7 @@ async function startServerOwned(
       ? (opts.relationKeyIndexMaintainers?.sqlite ?? createSqliteRelationKeyIndexMaintainer)({
           getDb: () => getDb() as unknown as SqliteIndexDatabase,
           log: relationKeyIndexLog,
-          scope: relationKeyIndexScope,
+          scope: recordIndexScope,
         })
       : null;
   const relationKeyIndexManifestTimer =

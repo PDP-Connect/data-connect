@@ -1,5 +1,5 @@
 {
-	"branch": "integration",
+	"branch": "main",
 	"required": [
 		"Consumer drift signal passed",
 		"Encrypted SQLite and sqlite-vec matrix passed",
@@ -25,6 +25,7 @@
 		"browser-tests.yml": "The end-to-end specs in e2e/. New to CI, so a failure is shown and does not block a merge until it has a record of passing on hosted runners.",
 		"data-connect-conformance.yml": "A measurement of the server against the PDPP conformance suite. It ends red while any rule is unmet or unmeasured, so it reports progress and does not block a merge.",
 		"merge-gate.yml": "The single check the branch rules used to require. It polls the API for every other run and stops after 60 minutes; the required checks below give the same verdict natively. It keeps running as a summary.",
-		"mutation.yml": "Mutation evidence for reviewers. The workflow says it does not block merges, and a run may take up to 360 minutes, longer than a merge queue waits."
+		"mutation.yml": "Mutation evidence for reviewers. The workflow says it does not block merges, and a run may take up to 360 minutes, longer than a merge queue waits.",
+		"reference-main-full-run.yml": "Waits until reference-implementation has run every test file on the pull request's merge with main, and reports that under its own name. It only reads another workflow's result and does not start in a merge queue."
 	}
 }

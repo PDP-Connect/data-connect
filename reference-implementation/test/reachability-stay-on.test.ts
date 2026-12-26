@@ -205,13 +205,14 @@ test(
     second.world.relay.status = 502;
     const restartedAt = Date.now();
     await second.service.boot();
-    const failed = await until(second.service, (snapshot) => snapshot.status === "off");
+    // The library looks again for a while and keeps the older check's result; after that the address is down.
+    await until(second.service, (snapshot) => snapshot.status === "down");
     assert.equal(second.given.length, 0, "no app is given the carried address before it passes a check");
-    assert.equal(second.service.stayOn().state, "off-since", `the owner reads Off since and why: ${JSON.stringify(failed.error)}`);
-    // The address answers again and the owner turns it on: the approval is reused and the proof is new.
+    assert.ok(!second.seen.includes("on"), "the owner never reads On for it");
+    assert.equal(second.service.stayOn().state, "returning", "the owner reads Turning on again");
+    // The address answers again: it comes back by itself, with the approval it had and a new proof.
     first.world.relay.status = null;
     second.world.relay.status = null;
-    await second.service.start({ need: "internet", way: WAY });
     const on = await until(second.service, (snapshot) => snapshot.status === "on");
     assert.ok(Date.parse(on.address?.verifiedAt ?? "") >= restartedAt, "the proof behind On was made after the restart");
     assert.deepEqual(second.service.publishedOrigins(), [new URL(on.address!.url).origin]);

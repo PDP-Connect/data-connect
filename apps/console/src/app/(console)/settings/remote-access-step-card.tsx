@@ -12,13 +12,16 @@ import { Button, buttonClass } from "../components/button.tsx";
 import { Disclosure as Fold } from "../components/disclosure.tsx";
 import { Field } from "../components/field.tsx";
 import { OpenExternalLink } from "../components/open-external-link.tsx";
+import { CopyAddress } from "../connect/copy-address.tsx";
 import { CopyButton } from "./diagnostics.tsx";
 import {
   ALLOW,
   CANCEL,
+  COMMAND_LEAD,
   CONTINUE,
   COPY_DETAILS,
   DONT_ALLOW,
+  NOT_DONE_YET,
   OPEN_STEP_DONE,
   SAVE_SECRET,
   PASTE_HINT,
@@ -46,7 +49,7 @@ function Disclosure({ rows }: { rows: { label: string; value: string }[] }) {
   );
 }
 
-export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boolean; onAnswer: (given: GivenAnswer) => void | Promise<void> }) {
+export function StepCard({ step, busy, notDoneYet = false, onAnswer }: { step: StepView; busy: boolean; /** The person said it was done, and the same step is asked again. */ notDoneYet?: boolean; onAnswer: (given: GivenAnswer) => void | Promise<void> }) {
   const [input, setInput] = useState("");
   // A second click can arrive before `busy` renders; the ref closes that gap.
   const sending = useRef(false);
@@ -62,11 +65,24 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
   }
   const problem = step.kind === "value" ? valueProblem(step.format, input) : null;
   const typed = input.trim() !== "";
+  // An "open" step without its page leaves the person nothing to do, so there is nothing to call done.
+  const canBeDone = step.byPerson && (step.kind !== "open" || step.link !== null || step.command !== null);
   return (
     <section aria-label="Remote access step" className="rr-g-stack">
       {step.title ? step.confirm ? <h2 className="rr-g-text-body font-medium">{step.title}</h2> : <h3 className="pdpp-label">{step.title}</h3> : null}
       {step.body ? <p className="rr-g-text-body">{step.body}</p> : null}
+      {step.command ? (
+        <div className="grid gap-1">
+          <span className="rr-g-text-small text-muted-foreground">{COMMAND_LEAD}</span>
+          <CopyAddress address={step.command} command />
+        </div>
+      ) : null}
       {step.help ? <p className="rr-g-text-body text-muted-foreground">{step.help}</p> : null}
+      {notDoneYet ? (
+        <p className="rr-g-text-body" role="status">
+          {NOT_DONE_YET}
+        </p>
+      ) : null}
       {step.blockedNote && !step.help ? (
         <p className="rr-g-text-body" role="alert">
           {step.blockedNote}
@@ -93,9 +109,9 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
               ))}
             </div>
           ) : null}
-          <Disclosure rows={step.facts} />
+          <Disclosure rows={step.factsFolded ? [] : step.facts} />
           <Disclosure rows={step.reach ? [{ label: "Reachable from", value: step.reach }] : []} />
-          {step.target || step.checkedFrom || step.technicalNotes.length > 0 ? (
+          {step.target || step.checkedFrom || step.technicalNotes.length > 0 || (step.factsFolded && step.facts.length > 0) ? (
             <Fold label="Connection details">
               {step.technicalNotes.map((note) => (
                 <p className="rr-g-text-body" key={note}>
@@ -104,20 +120,23 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
               ))}
               <Disclosure
                 rows={[
+                  ...(step.factsFolded ? step.facts : []),
                   ...(step.target ? [{ label: "Sends to", value: step.target }] : []),
                   ...(step.checkedFrom ? [{ label: "Checked from", value: step.checkedFrom }] : []),
                 ]}
               />
             </Fold>
           ) : null}
-          <div className="rr-g-buttons">
-            <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
-              {ALLOW}
-            </Button>
-            <Button disabled={busy} onClick={() => void send({ approve: false })} tone="outlined" type="button">
-              {DONT_ALLOW}
-            </Button>
-          </div>
+          {step.byPerson ? null : (
+            <div className="rr-g-buttons">
+              <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
+                {ALLOW}
+              </Button>
+              <Button disabled={busy} onClick={() => void send({ approve: false })} tone="outlined" type="button">
+                {DONT_ALLOW}
+              </Button>
+            </div>
+          )}
         </>
       ) : null}
       {step.kind === "value" || step.kind === "secret" ? (
@@ -178,20 +197,19 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
           <CopyButton label={COPY_DETAILS} text={step.support} />
         </div>
       ) : null}
-      {step.kind === "open" ? (
+      {step.byPerson && !canBeDone ? (
+        <p className="rr-g-text-body" role="alert">The page for this step is unavailable. Turn off remote access and try again.</p>
+      ) : null}
+      {canBeDone ? (
         <div className="rr-g-buttons">
           {step.link ? (
-            <>
-              <OpenExternalLink className={buttonClass({ tone: "filled" })} href={step.link} rel="noreferrer" target="_blank">
-                {OPEN_THE_PAGE}
-              </OpenExternalLink>
-              <Button disabled={busy} onClick={() => void send({ approve: true })} tone="outlined" type="button">
-                {OPEN_STEP_DONE}
-              </Button>
-            </>
-          ) : (
-            <p className="rr-g-text-body" role="alert">The page for this step is unavailable. Turn off remote access and try again.</p>
-          )}
+            <OpenExternalLink className={buttonClass({ tone: "filled" })} href={step.link} rel="noreferrer" target="_blank">
+              {OPEN_THE_PAGE}
+            </OpenExternalLink>
+          ) : null}
+          <Button disabled={busy} onClick={() => void send({ approve: true })} tone={step.link ? "outlined" : "filled"} type="button">
+            {OPEN_STEP_DONE}
+          </Button>
         </div>
       ) : null}
     </section>

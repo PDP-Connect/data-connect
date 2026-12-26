@@ -1,19 +1,25 @@
-name: reference nightly report
+name: scheduled run report
 
-# Nobody waits for the nightly PostgreSQL run, so a red one has to say so itself: this opens an
-# issue, or adds a comment to the one that is open. It is a workflow of its own because every job
-# of a required workflow must report to that workflow's summary check, on pull requests too.
+# Nobody waits for a scheduled run, so a red one has to say so itself: this opens one issue per
+# workflow, or adds a comment to the one that is open. It is a workflow of its own because every
+# job of a required workflow must report to that workflow's summary check, on pull requests too.
+# scripts/required-checks.test.mjs fails when a workflow with a schedule is missing here.
 
 on:
   workflow_run:
-    workflows: [reference-implementation postgres]
+    workflows:
+      - Browser stack bump
+      - Follow the conformance suite
+      - Warm reference dependency caches
+      - large-upload-proof
+      - reference-implementation postgres
     types: [completed]
 
 permissions: {}
 
 jobs:
   report:
-    name: report a red nightly run
+    name: report a red scheduled run
     if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion != 'success'
     permissions:
       issues: write
@@ -24,12 +30,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TITLE: The nightly PostgreSQL test run on main is red
+          TITLE: "The scheduled run of ${{ github.event.workflow_run.name }} is red"
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          text="The nightly run of all tests with PostgreSQL failed on main at ${RUN_SHA}: ${RUN_URL}. It is the only nightly run that takes every test file with PostgreSQL. Close this issue when a later run is green."
+          text="A scheduled run failed on main at ${RUN_SHA}: ${RUN_URL}. No pull request shows this. Close this issue when a later run is green."
           number=$(gh issue list --state open --limit 500 --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
           if [[ -n "$number" ]]; then
             gh issue comment "$number" --body "$text"

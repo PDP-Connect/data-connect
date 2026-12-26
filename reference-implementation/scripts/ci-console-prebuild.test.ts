@@ -298,7 +298,7 @@ test("each reference lane builds only in shards that read console output and cle
 
   const cacheSave = workflowStep(postgresShard, "Save Console build cache");
   assert.match(cacheSave, /uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9/);
-  assert.match(cacheSave, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/integration' && matrix\.shard == 4/);
+  assert.match(cacheSave, /if: github\.event_name == 'schedule' && matrix\.shard == 4/);
   assert.match(cacheSave, /steps\.build-console\.outcome == 'success'/);
   assert.match(cacheSave, /steps\.console-cache\.outputs\.cache-hit != 'true'/);
   assert.match(cacheSave, /path: apps\/console\/\.next\/cache/);
@@ -330,7 +330,7 @@ test("the installed-tree cache includes verified connector outputs and avoids du
   }
   assert.equal(
     prepareSaveCondition,
-    "if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.warm-only == 'true'))"
+    "if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.ref == 'refs/heads/main' && inputs.warm-only == 'true'))"
   );
   assert.doesNotMatch(prepareSave, /pull_request/);
 

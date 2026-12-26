@@ -1,17 +1,17 @@
 name: prune superseded caches
 
-# Delete integration's Actions cache entries that a newer entry of the same family replaced,
-# and pull request copies of entries integration already holds
+# Delete main's Actions cache entries that a newer entry of the same family replaced,
+# and pull request copies of entries main already holds
 # (scripts/ci/prune-superseded-caches.sh says which). The repository has a 10 GB cache limit;
-# without this, every integration merge adds a Console build cache copy that no build reads,
+# without this, every merge or nightly run adds a Console build cache copy that no build reads,
 # and once the limit is passed GitHub evicts the caches builds do read, such as the Rust
-# compile caches. Runs on every push to integration. A cache that another workflow saves after
+# compile caches. Runs on every push to main. A cache that another workflow saves after
 # this run lists the caches is handled by the next push's run. It is a separate job so the
 # test jobs never get write access to caches.
 
 on:
   push:
-    branches: [integration]
+    branches: [main]
   workflow_dispatch: {}
 
 concurrency:
