@@ -297,11 +297,13 @@ test("uninstall removes the installed artifact and active record when no source 
 });
 
 /**
- * Run `body` with the rule of Windows that Linux and macOS do not have: no `<>:"|?*` in a file name.
+ * Run `body` with the rules of Windows that Linux and macOS do not have: no `<>:"|?*` in a file name, and no flush of
+ * a file that is open for reading only.
  */
 async function withWindowsFileRules(root: string, body: () => Promise<void>): Promise<void> {
   const platform = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
-  const { mkdirSync: mkdir, renameSync: rename } = fs;
+  const { fsyncSync, mkdirSync: mkdir, openSync, renameSync: rename } = fs;
+  const readOnly = new Set<number>();
   const refuse = (code: string, name: string) => Object.assign(new Error(`${code}: ${name}`), { code });
   const checkName = (path: fs.PathLike) => {
     if (/[<>:"|?*]/.test(String(path).slice(root.length))) throw refuse("EINVAL", String(path));
@@ -314,12 +316,22 @@ async function withWindowsFileRules(root: string, body: () => Promise<void>): Pr
     checkName(to);
     rename(from, to);
   };
+  fs.openSync = (path, flags, mode) => {
+    const fd = openSync(path, flags, mode);
+    if (flags === "r") readOnly.add(fd);
+    else readOnly.delete(fd);
+    return fd;
+  };
+  fs.fsyncSync = (fd) => {
+    if (readOnly.has(fd)) throw refuse("EPERM", "fsync");
+    fsyncSync(fd);
+  };
   Object.defineProperty(process, "platform", { ...platform, value: "win32" });
   syncBuiltinESMExports();
   try {
     await body();
   } finally {
-    Object.assign(fs, { mkdirSync: mkdir, renameSync: rename });
+    Object.assign(fs, { fsyncSync, mkdirSync: mkdir, openSync, renameSync: rename });
     Object.defineProperty(process, "platform", platform);
     syncBuiltinESMExports();
   }
