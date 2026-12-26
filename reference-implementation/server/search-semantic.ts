@@ -262,6 +262,8 @@ interface SemanticEmbeddingBackend {
   prepare?: () => Promise<void>;
   profileId: () => string;
   supportsDeviceAttemptDeadline?: () => boolean;
+  /** True when the model is not there or failed to load; false while it only is busy or still being fetched. */
+  deviceIngestMayDeferSemantic?: () => boolean;
   warmStatus?: () => SemanticEmbeddingWarmStatus | null;
   [key: string]: unknown;
 }
@@ -1189,16 +1191,15 @@ export function makeLocalTransformerBackend(
     return preparationPromise;
   }
 
+  const canLoad = () =>
+    !intelMacUnsupported && !lastLoadError && (config.downloadAllowed || modelCachePresent(config));
+
   return {
-    available: () => {
-      if (intelMacUnsupported || lastLoadError) {
-        return false;
-      }
-      return config.downloadAllowed || modelCachePresent(config);
-    },
+    available: canLoad,
     close: () => executor.close(),
     dimensions: () => config.dimensions,
     distanceMetric: () => config.distanceMetric,
+    deviceIngestMayDeferSemantic: () => !canLoad(),
     downloadAllowed: () => !intelMacUnsupported && config.downloadAllowed,
     dtype: () => config.dtype,
     embedDocument: embed,
@@ -1374,6 +1375,19 @@ export function isSemanticCapabilityAvailable() {
   }
   try {
     return backend.available?.() !== false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The configured local model cannot load here, or can never run on this computer. No backend, an unknown one or a busy
+ * one does not count.
+ */
+export function canDeferUnavailableDeviceSemanticWork(): boolean {
+  const configured = backend ?? unsupportedBackend;
+  try {
+    return configured?.supportsDeviceAttemptDeadline?.() === true && configured.deviceIngestMayDeferSemantic?.() === true;
   } catch {
     return false;
   }
@@ -1727,7 +1741,8 @@ function makeSqliteVecIndex({
       const sql = String(existing.sql || "");
       const expectedDims = `FLOAT[${dimensions}]`;
       const expectedMetric = `distance_metric=${distanceMetric}`;
-      if (sql.includes(expectedDims) && sql.includes(expectedMetric)) {
+      // A table from before connections had their own entries cannot be read by connection: build it again.
+      if (sql.includes(expectedDims) && sql.includes(expectedMetric) && sql.includes("connector_instance_id")) {
         return;
       }
       // REVIEWED-DYNAMIC: DROP/CREATE of semantic_search_vec is DDL the
@@ -2292,7 +2307,8 @@ export async function computeSemanticEntries({
   /** Storage generation the caller captured; re-checked before the lazy vector-index init. */
   generation?: number;
 }): Promise<ComputedSemanticEntries | null> {
-  if (!backend) {
+  // Saving the records marked this list for later, so the words go in now and the search index worker adds the rest.
+  if (!backend || canDeferUnavailableDeviceSemanticWork()) {
     return null;
   }
   const manifest = storedManifest === undefined ? await getConnectorManifest(connectorId) : storedManifest;

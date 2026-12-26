@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -15,6 +16,16 @@ test("bundled ngrok resolves the installed package directory; missing ngrok stay
   });
   assert.deepEqual(bundledRuntimeModules(() => { throw new Error("not installed"); }), {
     "@ngrok/ngrok": { kind: "host-managed" },
+  });
+});
+
+test("the packaged ngrok version matches Gozar's exact tested SDK peer", () => {
+  const require = createRequire(import.meta.url);
+  const expected = require("@tnunamak/gozar/package.json").peerDependencies["@ngrok/ngrok"];
+  const declared = require("../package.json").dependencies["@ngrok/ngrok"];
+  assert.equal(declared, expected, "Gozar rejects bundled versions other than its exact tested SDK");
+  assert.deepEqual(bundledRuntimeModules(() => "/fixture/ngrok/package.json"), {
+    "@ngrok/ngrok": { kind: "bundled", version: expected, path: "/fixture/ngrok" },
   });
 });
 

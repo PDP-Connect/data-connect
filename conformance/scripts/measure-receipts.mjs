@@ -34,14 +34,23 @@ export function stageSlice(source, out, planFile, suite, product) {
 }
 
 // The suite reports these as rules that were not run, although the part itself could not be set up: no test client had
-// its public document address, or the port for the client's callback was taken. Other `control:` reasons are normal.
-const setupReasons = new Set(["control:clients.client", "control:client-callback"]);
+// its public document address, the port for the client's callback was taken, or its set-up for authorization was
+// missing. Other `control:` reasons are normal.
+const setupReasons = new Set(["control:clients.client", "control:client-callback", "control:families.authorization"]);
 
-/** Why this part's own setup failed, one line per cause. Empty when it did not, or when the run left no assessment. */
+// P4-7 stops the server between keeping a request and finishing it. When no stop falls into those few milliseconds, the
+// rule was not measured by chance, and the suite asks for a statement instead of a result.
+const missedMoment = ({ code, text = "" }) => code === "input:statement-list" && text.includes("no kill landed between");
+
+/**
+ * Why this part has to be measured again, one line per cause: its own set-up failed, or a stop missed its moment.
+ * Empty when it need not, or when the run left no assessment.
+ */
 export function setupFailures(source) {
   const file = join(source, "executor", "assessment.json");
   if (!existsSync(file)) return [];
-  const reasons = read(file).records.flatMap((row) => row.reasons ?? []).filter(({ code }) => setupReasons.has(code));
+  const reasons = read(file).records.flatMap((row) => row.reasons ?? [])
+    .filter((reason) => setupReasons.has(reason.code) || missedMoment(reason));
   return [...new Set(reasons.map(({ code, text }) => `${code}: ${text}`.replaceAll(/\s+/gu, " ")))];
 }
 

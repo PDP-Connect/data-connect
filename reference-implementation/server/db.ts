@@ -62,6 +62,7 @@ import {
   type SqliteEncryptionOptions,
 } from "./sqlite-encryption.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
+import type { PreparingRecordsMarker } from "./preparing-records-marker.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 30_000;
@@ -302,6 +303,7 @@ export interface InitDbOptions extends BusyRetryOptions, SqliteEncryptionOptions
   busyTimeoutMs?: number;
   onSchemaMigration?: (event: SchemaMigrationEvent) => void;
   onSchemaRetry?: (event: BusyRetryEvent) => void;
+  preparing?: PreparingRecordsMarker;
 }
 
 type MigrationOptions = Pick<InitDbOptions, "onSchemaMigration">;
@@ -7177,6 +7179,68 @@ function loadVectorExtension(raw: SqliteDatabase): VectorIndexKind {
   }
 }
 
+const SEMANTIC_VEC_LOCAL_DEVICE_IDS = "semantic_vec_local_device_ids_v1";
+
+/**
+ * `migrateLocalDeviceConnectorInstances` gave the entries of an old `local-device:...` connector their current id in
+ * `semantic_search_rowid` but not in the vector table, and a search by meaning filters on the id in both. Copy the id
+ * over, once per database. It reads the vector table whole, and vec0 takes such a change only at an exact rowid.
+ */
+function renameLocalDeviceVectors(scope: SystemScope, raw: SqliteDatabase, opts: InitDbOptions): void {
+  requireSystemScope(scope);
+  if (!hasTableColumn(raw, "semantic_search_vec", "connector_instance_id")) return;
+  if (raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id = ?").get(SEMANTIC_VEC_LOCAL_DEVICE_IDS)) return;
+  opts.preparing?.start();
+  raw.transaction(() => {
+    const stale = raw.prepare(`SELECT CAST(v.rowid AS TEXT) AS rowid, s.connector_id FROM semantic_search_vec v
+      JOIN semantic_search_rowid s ON s.rowid = v.rowid AND s.connector_instance_id = v.connector_instance_id
+        AND s.scope_key = v.scope_key AND s.record_key = v.record_key
+      WHERE substr(v.connector_id, 1, 13) = 'local-device:' AND s.connector_id <> v.connector_id`)
+      .all<{ connector_id: string; rowid: string }>();
+    const rename = raw.prepare("UPDATE semantic_search_vec SET connector_id = ? WHERE rowid = ?");
+    for (const { connector_id, rowid } of stale) rename.run(connector_id, BigInt(rowid));
+    raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,updated_at) VALUES (?, 'complete', ?)
+      ON CONFLICT(migration_id) DO NOTHING`).run(SEMANTIC_VEC_LOCAL_DEVICE_IDS, new Date().toISOString());
+  }).immediate();
+}
+
+// A fallback open may erase record sidecars without being able to erase their
+// vec0 rows. Use the existing SQLite migration ledger as a one-shot debt note.
+const SEMANTIC_VEC_FALLBACK_NOTE = "semantic_vec_fallback_cleanup_v1";
+
+function reconcileSemanticVecFallback(scope: SystemScope, raw: SqliteDatabase, kind: VectorIndexKind, opts: InitDbOptions): void {
+  requireSystemScope(scope);
+  const hasVecTable = () => raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_search_vec'").get();
+  if (kind === "blob-flat") {
+    if (hasVecTable()) {
+      raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,updated_at)
+        VALUES (?, 'pending', ?) ON CONFLICT(migration_id) DO NOTHING`)
+        .run(SEMANTIC_VEC_FALLBACK_NOTE, new Date().toISOString());
+    }
+    return;
+  }
+  const owed = raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id = ?");
+  if (!owed.get(SEMANTIC_VEC_FALLBACK_NOTE)) return;
+  opts.preparing?.start();
+  raw.transaction(() => {
+    // A healthy boot never runs this full comparison. On returning from fallback, compare
+    // exact metadata, not counts, and clear the note only with the deletions.
+    if (!owed.get(SEMANTIC_VEC_FALLBACK_NOTE)) return;
+    // A table from before connections had their own rows cannot be compared, and must not stop the start.
+    if (hasTableColumn(raw, "semantic_search_vec", "connector_instance_id")) {
+      const orphans = raw.prepare(`SELECT CAST(v.rowid AS TEXT) AS rowid FROM semantic_search_vec v
+        WHERE NOT EXISTS (SELECT 1 FROM semantic_search_rowid s
+          WHERE s.rowid = v.rowid AND s.connector_instance_id = v.connector_instance_id
+            AND s.scope_key = v.scope_key AND s.record_key = v.record_key
+            AND s.connector_id = v.connector_id)`).all<{ rowid: string }>();
+      const remove = raw.prepare("DELETE FROM semantic_search_vec WHERE rowid = ?");
+      // SQLite rowids can exceed JavaScript's exact integer range.
+      for (const { rowid } of orphans) remove.run(BigInt(rowid));
+    }
+    raw.prepare("DELETE FROM storage_migration_ledger WHERE migration_id = ?").run(SEMANTIC_VEC_FALLBACK_NOTE);
+  }).immediate();
+}
+
 /**
  * Publish `bytes` as a new database file at `path`, or throw if `path` cannot be
  * published: EEXIST when anything already exists there, or another error from
@@ -7205,8 +7269,9 @@ export function publishSchemaSnapshotFile(
  * It does not read or write the module's database handle or store-cache
  * identity, so `initDb` can run it on a private `:memory:` connection (see
  * `buildPrivateSchemaSnapshot`) as well as on the connection it returns.
+ * `vectors` says what search by meaning uses here; it is left out for a database that is only a template.
  */
-function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
+function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions, vectors?: VectorIndexKind): void {
   const scope = systemScope("SQLite schema setup and migrations");
   // SQLite's documented table-rebuild procedure disables FK enforcement before
   // BEGIN, checks references before COMMIT, then restores enforcement outside
@@ -7229,6 +7294,20 @@ function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
   } finally {
     raw.pragma("foreign_keys = ON");
   }
+  if (vectors) {
+    if (vectors === "sqlite-vec") renameLocalDeviceVectors(scope, raw, opts);
+    reconcileSemanticVecFallback(scope, raw, vectors, opts);
+  }
+}
+
+/** Detect an outstanding index build on an existing, nonempty table with constant-work probes.
+ * The index/table names come only from static schema text, never stored or user data. */
+function notePendingIndexBuild(raw: SqliteDatabase, opts: InitDbOptions, index: string, table: string, replace = false): void {
+  if (!opts.preparing) return;
+  const present = raw.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name=?").get(index);
+  if (present && !replace) return;
+  if (!raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) return;
+  if (raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get()) opts.preparing.start();
 }
 
 function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase, opts: InitDbOptions): void {
@@ -7238,6 +7317,11 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // acquisition: a transient failure anywhere inside it (body, onSchemaMigration
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
+  if (opts.preparing) {
+    for (const match of SCHEMA.matchAll(/CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)\s+ON (\w+)/g)) {
+      notePendingIndexBuild(raw, opts, match[1]!, match[2]!);
+    }
+  }
   raw.exec(SCHEMA);
   addColumnIfMissing(raw, "connectors", "definition_incarnation", "TEXT");
   // A fresh definition must not reuse the marker of an identical deleted row.
@@ -7680,7 +7764,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
     ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
     DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
     DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;`);
-  const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw);
+  const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw, () => opts.preparing?.start());
   const connectorIdRenameSummary = describeConnectorIdRename(connectorIdRename);
   if (connectorIdRenameSummary) {
     console.warn(`[db] ${connectorIdRenameSummary}`);
@@ -7709,11 +7793,17 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
     if (current?.sql === wanted) {
       continue;
     }
+    notePendingIndexBuild(raw, opts, name, tableAndColumns.split("(")[0]!, true);
     if (current) {
       raw.exec(`DROP INDEX ${name}`);
     }
     raw.exec(wanted);
   }
+  for (const [index, table] of [
+    ["idx_records_semantic_time", "records"], ["idx_records_placement_time", "records"],
+    ["idx_records_placement_missing", "records"], ["idx_records_canonical_count", "records"],
+    ["idx_record_changes_emitted", "record_changes"],
+  ] as const) notePendingIndexBuild(raw, opts, index, table);
   raw.exec(`
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
 CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
@@ -7984,6 +8074,9 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
   // migrations above, one of which rebuilds that table; the setting is stored in the database.
   raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
+  for (const index of ["idx_lexical_search_rows", "idx_lexical_search_places"]) {
+    notePendingIndexBuild(raw, opts, index, "lexical_search_index_content");
+  }
   ensureLexicalRowIndexes(raw);
 }
 
@@ -8133,7 +8226,23 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       return db;
     }
 
-    buildSqliteSchema(raw, opts);
+    const marker = path === ":memory:" ? undefined : opts.preparing;
+    let noted = false;
+    // One note from the first long step on, through retries of the schema build, until the start may go on.
+    const preparing: PreparingRecordsMarker | undefined = marker && {
+      ...marker,
+      start() {
+        if (!noted) {
+          noted = true;
+          marker.start();
+        }
+      },
+    };
+    try {
+      buildSqliteSchema(raw, preparing ? { ...opts, preparing } : opts, vectorIndexKind);
+    } finally {
+      if (noted) marker?.stop();
+    }
     if (
       path === ":memory:" && canUseSchemaSnapshot && !restoredMemorySchema
     ) {

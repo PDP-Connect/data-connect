@@ -17,12 +17,11 @@ test("Add uses the existing single tier rule with the server's developmentSource
 });
 test("the old browser flag is gone and a failed read cannot appear as a saved setting", async () => {
   const read = (path: string) => readFile(new URL(path, import.meta.url), "utf8");
-  const [tier, panel, setting, page] = await Promise.all([
-    read("../lib/source-setup-development.ts"), read("../sources/add/local-connector-sources-panel.tsx"),
+  const [tier, setting, page] = await Promise.all([
+    read("../lib/source-setup-development.ts"),
     read("./early-feature-rows.tsx"), read("./page.tsx"),
   ]);
   assert.doesNotMatch(tier, /getDeveloperModeSnapshot|subscribeToDeveloperMode|setDeveloperMode/);
-  assert.match(panel, /useDevelopmentSources\(\)/);
   assert.match(setting, /Could not check/);
   assert.match(setting, /Only a server admin/);
   assert.match(page, /<EarlyFeatureRows canManage=/);

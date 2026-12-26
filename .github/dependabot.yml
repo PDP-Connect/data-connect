@@ -24,6 +24,20 @@ updates:
       - /playwright-runner
     schedule:
       interval: weekly
+    # Version updates only; security updates still come.
+    ignore:
+      # Gozar accepts one exact version and names it in its peerDependencies.
+      # Raise both together; reachability-runtime-modules.test.ts checks it.
+      - dependency-name: "@ngrok/ngrok"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # pdpp-runtime gives its copy to every released connector, and those are
+      # written for the major version it has today.
+      - dependency-name: p-queue
+        update-types:
+          - version-update:semver-major
     groups:
       # Dependabot documents one pull request across directories only for
       # `group-by: dependency-name`, which splits patchright from playwright.
