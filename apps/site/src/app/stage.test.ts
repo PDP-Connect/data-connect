@@ -10,16 +10,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Stage } from "./stage.tsx";
 
-const TILES = [{ id: "ynab", mark: "Y" }, { id: "amazon", mark: "A" }];
+const TILES = [{ id: "ynab", mark: "Y", offered: true }, { id: "amazon", mark: "A", offered: true }];
 
-const stageOf = (tabs: readonly string[]): string =>
+const stageOf = (tabs: readonly string[], tiles = TILES): string =>
   renderToStaticMarkup(
     createElement(Stage, {
       cards: tabs.map((tab) => createElement("p", { key: tab }, `card ${tab}`)),
       drawnFrom: tabs.map(() => ["ynab"]),
       label: "Things an AI can do",
       tabs,
-      tiles: TILES,
+      tiles,
     }),
   );
 
@@ -54,4 +54,13 @@ test("the tabs carry how many sit in a row where they wrap, written into the pag
   for (const [tabs, columns] of [[["A", "B"], 2], [["A", "B", "C"], 3], [["A", "B", "C", "D"], 2], [["A", "B", "C", "D", "E"], 3], [["A", "B", "C", "D", "E", "F"], 3]] as const) {
     assert.match(stageOf(tabs), new RegExp(`class="site-stage__tabs"[^>]*style="--site-tab-columns:${columns}"`), `${tabs.length} tabs`);
   }
+});
+
+test("a mark of a service in development is told apart, and a key says what its edge means; with none, there is no key", () => {
+  const all = stageOf(["One", "Two"]);
+  assert.doesNotMatch(all, /data-tier="development"|in development/);
+  const some = stageOf(["One", "Two"], [{ id: "ynab", mark: "Y", offered: true }, { id: "oura", mark: "O", offered: false }]);
+  assert.match(some, /data-tier="offered" data-tile="ynab"/);
+  assert.match(some, /data-tier="development" data-tile="oura"/);
+  assert.match(some, /<p class="site-legend site-stage__key">.*data-tier="development".*in development/);
 });
