@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import test from "node:test";
 import type { Worker } from "node:worker_threads";
 import pino from "pino";
@@ -41,6 +43,31 @@ test("development logging falls back to JSON when pino-pretty is unavailable", (
     } else {
       process.env.NODE_ENV = previousNodeEnv;
     }
+  }
+});
+
+// The desktop app reads the server's output. When the app is gone, nobody does, and the server must still end.
+test("a process whose log nobody reads any more still exits", async () => {
+  const script = `
+    import { buildLogger } from ${JSON.stringify(new URL("../server/transport.ts", import.meta.url).href)};
+    const logger = buildLogger();
+    logger.info("up");
+    process.stdin.once("end", () => { logger.info("one"); logger.info("two"); process.exit(0); }).resume();
+  `;
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", script], {
+    env: { ...process.env, LOG_LEVEL: "info", NODE_ENV: "production" },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  try {
+    await once(child.stdout, "data");
+    child.stdout.destroy();
+    child.stdin.end();
+    const code = await Promise.race([exited.then(([status]) => status), new Promise((resolve) => setTimeout(resolve, 5000, "still runs"))]);
+    assert.equal(code, 0);
+  } finally {
+    child.kill("SIGKILL");
+    await exited;
   }
 });
 

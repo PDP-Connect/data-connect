@@ -302,7 +302,7 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 #[cfg(desktop)]
-                unified::assert_stack_released_at_exit(app);
+                unified::stop_stack_left_at_exit(app);
                 cleanup_browser_surface_host(app);
                 cleanup_reference_server();
                 cleanup_installed_pdpp_connector_runs();

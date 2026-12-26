@@ -3095,18 +3095,28 @@ pub(crate) fn request_shutdown(app: &AppHandle, exit_code: i32) -> bool {
     true
 }
 
-/// Exit-time diagnostic. Despite its former name (`cleanup`) this tears
-/// nothing down -- it only asserts that the asynchronous shutdown started by
-/// `request_shutdown` actually finished before the process exited.
-pub(crate) fn assert_stack_released_at_exit(app: &AppHandle) {
-    let stack_still_registered = app
-        .state::<UnifiedRuntimeState>()
-        .stack
-        .lock()
-        .map(|stack| stack.is_some())
-        .unwrap_or(true);
-    if stack_still_registered {
-        log::error!("Unified exit reached before asynchronous sidecar shutdown completed");
+/// Stop the sidecars at `RunEvent::Exit` if nothing asked for a shutdown
+/// before. On macOS, Quit (Cmd+Q, the Dock, switching the computer off) ends
+/// the app without `ExitRequested`, so `request_shutdown` never ran. This is
+/// the last code of the process: it waits here instead of in the background.
+pub(crate) fn stop_stack_left_at_exit(app: &AppHandle) {
+    let stack = match take_stack(app) {
+        Ok(Some(stack)) => stack,
+        Ok(None) => return,
+        Err(error) => {
+            log::error!("Could not stop the sidecars at exit: {error}");
+            return;
+        }
+    };
+    if let Ok(mut shutdown) = app.state::<UnifiedRuntimeState>().shutdown.lock() {
+        shutdown.requested = true;
+    }
+    hide_all_windows(app);
+    log::info!("The app ends without an exit request; stopping managed sidecars now");
+    let deadline = std::time::Instant::now() + UNIFIED_SHUTDOWN_BUDGET;
+    match teardown_stack(app, StopReason::AppQuit, Some(stack), Some(deadline)) {
+        Ok(()) => log::info!("Managed sidecars stopped before the app ended"),
+        Err(error) => log::error!("Stopping the sidecars at exit finished with errors: {error}"),
     }
 }
 

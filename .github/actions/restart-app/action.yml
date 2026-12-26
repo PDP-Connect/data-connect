@@ -48,10 +48,16 @@ runs:
         port="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).port' "$APP_DATA_DIR/unified/console-port.json")"
         for _ in {1..60}; do
           if ! app_runs && port_refuses; then
-            if [ "$RUNNER_OS" = macOS ] && pgrep -fl '^/Applications/DataConnect.app/'; then
-              echo "::warning::Quit left these processes of the app behind. The next start has to cope with them."
-            fi
-            exit 0
+            # The servers of the app run from its reference-stack folder. They
+            # get 10 seconds to end after the app. Windows ended them above.
+            [ "$RUNNER_OS" = Windows ] && exit 0
+            for _ in {1..10}; do
+              pgrep -f '/reference-stack/' >/dev/null || exit 0
+              sleep 1
+            done
+            pgrep -fl '/reference-stack/'
+            echo "::error::These processes of the app still run 10 seconds after it ended."
+            exit 1
           fi
           sleep 1
         done
