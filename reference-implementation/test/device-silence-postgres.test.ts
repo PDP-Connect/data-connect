@@ -136,7 +136,7 @@ test(
   })
 );
 
-test("Postgres: check-ins do not repeat a reading stop notice; a complete read resolves it", { skip: !POSTGRES_URL }, withPostgres(async () => {
+test("Postgres: check-ins do not repeat a reading stop notice; a complete read resolves it", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, withPostgres(async () => {
   const instance = "dsi_pg_reading";
   await seed([instance]);
   const store = createPostgresDeviceExporterStore();
