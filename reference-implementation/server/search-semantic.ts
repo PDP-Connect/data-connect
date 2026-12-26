@@ -1380,10 +1380,14 @@ export function isSemanticCapabilityAvailable() {
   }
 }
 
-/** The configured local model cannot load here. An unknown backend or a busy one does not count. */
+/**
+ * The configured local model cannot load here, or can never run on this computer. No backend, an unknown one or a busy
+ * one does not count.
+ */
 export function canDeferUnavailableDeviceSemanticWork(): boolean {
+  const configured = backend ?? unsupportedBackend;
   try {
-    return backend?.supportsDeviceAttemptDeadline?.() === true && backend.deviceIngestMayDeferSemantic?.() === true;
+    return configured?.supportsDeviceAttemptDeadline?.() === true && configured.deviceIngestMayDeferSemantic?.() === true;
   } catch {
     return false;
   }

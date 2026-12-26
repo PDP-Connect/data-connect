@@ -37,6 +37,7 @@ import {
   __setDeviceIngestStoreFaultHookForTest,
 } from "../server/routes/ref-device-exporters.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
+import { makeLocalTransformerBackend } from "../server/search-semantic.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
@@ -584,6 +585,59 @@ test("a known unavailable local model defers meanings without blocking the durab
       WHERE connector_instance_id = ? AND scope_key = ?`,
       device.connector_instance_id, scopeKey, device.connector_instance_id, scopeKey);
     assert.equal(repaired.scope_key, scopeKey);
+  });
+});
+
+test("a Mac with an Intel chip stores the history of another computer, though its model can never run", async (t) => {
+  const cacheDir = mkdtempSync(join(tmpdir(), "pdpp-unsupported-model-fixture-"));
+  t.after(() => rmSync(cacheDir, { force: true, recursive: true }));
+  let childAttempts = 0;
+  const backend = makeLocalTransformerBackend(
+    {
+      cacheDir,
+      dimensions: 3,
+      distanceMetric: "cosine",
+      downloadAllowed: true,
+      dtype: "q4",
+      languageBias: { note: "fixture", primary: "en" },
+      modelId: "fixture-model",
+      profileId: "fixture",
+    },
+    {
+      arch: "x64",
+      executorOptions: {
+        spawnChild: () => {
+          childAttempts += 1;
+          throw new Error("this computer cannot run the model");
+        },
+      },
+      platform: "darwin",
+    }
+  );
+  t.after(() => backend.close?.());
+  await withServer({ semanticRetrievalBackend: backend }, async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "unsupported-local-model");
+    setMessagesSemanticFields(["content"]);
+    const batch = makeBatch(device, "batch-intel-local-model", "record");
+    firstRecord(batch).data.content = "synthetic unsupported model history";
+    batch.body_hash = bodyHash(batch.records);
+    const accepted = await postJson(
+      `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+      batch,
+      authHeaders(device.device_token)
+    );
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    assert.equal(childAttempts, 0);
+    assert.equal(
+      selectRow<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM records WHERE connector_instance_id = ?",
+        device.connector_instance_id
+      ).count,
+      1
+    );
+    assert.ok(
+      await isSearchIndexScopeDirty({ connectorInstanceId: device.connector_instance_id, stream: "messages" })
+    );
   });
 });
 
