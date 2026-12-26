@@ -2,7 +2,7 @@ name: Warm reference dependency caches
 
 on:
   push:
-    branches: [integration]
+    branches: [main]
   schedule:
     - cron: "23 6 * * *"
   workflow_dispatch: {}
@@ -11,22 +11,9 @@ permissions:
   contents: read
 
 jobs:
-  dispatch-integration:
-    # Scheduled runs start on main. Dispatch on integration to use its cache scope.
-    if: github.event_name == 'schedule'
-    permissions:
-      actions: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Dispatch the warmer on integration
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh workflow run reference-dependency-cache.yml --ref integration
-
   warm:
-    if: github.ref == 'refs/heads/integration'
+    # A pull request reads only its own caches and those of the default branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

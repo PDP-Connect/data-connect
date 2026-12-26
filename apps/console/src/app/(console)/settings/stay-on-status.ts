@@ -15,7 +15,7 @@ export type StayOnState =
   | { state: "checking"; routeId: string | null }
   | { state: "returning"; since: string | null; routeId: string | null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: string | null }
-  | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: string | null }
+  | { state: "needs-you"; reason: "approval-changed" | "approval-ended" | "setup"; routeId: string | null }
   | { state: "off-since"; since: string; cause: string; oldAddress: string | null; routeId: string | null }
   | { state: "cleanup-unconfirmed"; routeId: string | null };
 
@@ -25,6 +25,8 @@ export const TURN_ON_AGAIN = "Turn on again";
 export const REVIEW_AND_TURN_ON = "Review and turn on";
 /** The address changed: never a silent change. */
 export const NEW_ADDRESS_LEAD = "Apps that use the old address can’t reach this server. Give them the new one:";
+/** The address was closed and this app did not do it: it never opens again without a new yes. */
+export const ADDRESS_CLOSED_OUTSIDE = "It looks like this address was closed outside DataConnect. It opens again only when you turn it on.";
 /** Before the address that stopped working: shown, never with a Copy control, never listed as an address. */
 export const OLD_ADDRESS_LEAD = "Old address, no longer works:";
 
@@ -73,6 +75,8 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
         headline: NEEDS_YOU,
         sentence: status.reason === "approval-changed"
           ? "The way you chose changed what it tells you. Review it to turn the address on again."
+          : status.reason === "approval-ended"
+          ? ADDRESS_CLOSED_OUTSIDE
           : "The way you chose needs a step from you before it can turn on again.",
         action: REVIEW_AND_TURN_ON,
         newAddress: null,

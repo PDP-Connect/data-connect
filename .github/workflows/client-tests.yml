@@ -10,7 +10,7 @@ name: client-tests
 # a single fused red. Splitting them keeps the typecheck result readable independently
 # of the suite result, so a type error cannot mask a suite regression (or vice versa).
 #
-# Required on integration through its `client-tests passed` job (.github/required-checks.json).
+# Required through its `client-tests passed` job (.github/required-checks.json).
 
 env:
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
@@ -55,7 +55,7 @@ jobs:
           node-version: "24.24.0"
           package-manager-cache: false
 
-      # Restore the installed tree the reference lanes save on integration, and run
+      # Restore the installed tree the reference lanes save on main, and run
       # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
       # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
@@ -104,7 +104,7 @@ jobs:
           node-version: "24.24.0"
           package-manager-cache: false
 
-      # Restore the installed tree the reference lanes save on integration, and run
+      # Restore the installed tree the reference lanes save on main, and run
       # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
       # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies
@@ -148,7 +148,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Keep the picture commit's ancestry available as integration advances.
+          # Keep the picture commit's ancestry available as main advances.
           fetch-depth: 0
           filter: blob:none
 
@@ -169,7 +169,7 @@ jobs:
           bash scripts/dev/gate-once.test.sh
           bash scripts/dev/link-dependencies.test.sh
 
-      # Restore the installed tree the reference lanes save on integration, and run
+      # Restore the installed tree the reference lanes save on main, and run
       # pnpm install only on a miss. A restored tree skips the workspace prepare scripts,
       # so build those packages after a hit, in the reference lanes' order.
       - name: Install dependencies

@@ -3,7 +3,7 @@ name: lint changed lines
 # Runs eslint on the TypeScript files a pull request changes and fails only on findings that sit on lines the pull request
 # added or changed (scripts/lint-changed-lines.mjs). Findings on other lines are counted and ignored.
 #
-# Required on integration through its `lint changed lines passed` job (.github/required-checks.json).
+# Required through its `lint changed lines passed` job (.github/required-checks.json).
 
 on:
   pull_request: {}
@@ -12,7 +12,7 @@ on:
     inputs:
       base_ref:
         description: Git ref or commit to compare against
-        default: origin/integration
+        default: origin/main
         type: string
 
 concurrency:

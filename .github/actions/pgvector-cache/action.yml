@@ -1,5 +1,5 @@
 name: Install or warm pgvector
-description: Install pgvector for the runner's PostgreSQL major, or seed its package cache on integration.
+description: Install pgvector for the runner's PostgreSQL major, or seed its package cache on main.
 inputs:
   warm-only:
     description: Check for the cached package without downloading it and populate the cache on a miss.
@@ -40,7 +40,7 @@ runs:
 
     - name: Download pgvector for caching
       id: download
-      if: inputs.warm-only == 'true' && github.ref == 'refs/heads/integration' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.pgvector.outputs.cache-hit != 'true'
+      if: inputs.warm-only == 'true' && github.ref == 'refs/heads/main' && steps.pgvector.outputs.cache-hit != 'true'
       shell: bash
       run: |
         sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y

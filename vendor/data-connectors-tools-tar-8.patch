@@ -1,0 +1,600 @@
+diff --git a/packages/connector-installer-core/tar-stream.mjs b/packages/connector-installer-core/tar-stream.mjs
+index d4823cc0ee7b7ee0b15a10c105c65e87b67d39a0..7b62d739636b131045ca2b2f77332ca59b2e1ea7 100644
+--- a/packages/connector-installer-core/tar-stream.mjs
++++ b/packages/connector-installer-core/tar-stream.mjs
+@@ -3,7 +3,6 @@
+ 
+ import { createRequire } from "node:module";
+ import { join } from "node:path";
+-import { Readable, Transform } from "node:stream";
+ import { createGunzip } from "node:zlib";
+ 
+ const requireFromTarReader = (() => {
+@@ -59,6 +58,55 @@ function readString(block, offset, length, label) {
+   }
+ }
+ 
++function assertZeroPadded(block, offset, length, label) {
++  const field = block.subarray(offset, offset + length);
++  const nul = field.indexOf(0);
++  if (nul >= 0 && field.subarray(nul).some((byte) => byte !== 0)) {
++    throw new Error(`archive contains a ${label} with bytes after its end`);
++  }
++}
++
++/** The binary number form starts with 0x80 (positive) or 0xff (negative). */
++function assertReadableNumber(block, offset, length) {
++  const lead = block[offset];
++  if (!(lead & 0x80)) return;
++  if (lead === 0x80 || lead === 0xff) {
++    const digits = BigInt(`0x${block.toString("hex", offset + 1, offset + length)}`);
++    const value = lead === 0x80 ? digits : digits - (1n << BigInt(8 * (length - 1)));
++    if (value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)) return;
++  }
++  throw new Error("archive contains an unreadable number in a member header");
++}
++
++/** node-tar skips these fields. A header it cannot read whole is refused here. */
++function assertHeaderFields(block, name, prefix, type) {
++  for (const [offset, length] of [
++    [100, 8], // mode
++    [108, 8], // uid
++    [116, 8], // gid
++    [136, 12], // mtime
++    [329, 8], // device major
++    [337, 8], // device minor
++  ]) {
++    assertReadableNumber(block, offset, length);
++  }
++  assertZeroPadded(block, 0, 100, "member name");
++  if (block[475] === 0) {
++    // A 130-byte prefix leaves room for the access and change times.
++    assertZeroPadded(block, 345, 130, "member name prefix");
++    assertReadableNumber(block, 476, 12);
++    assertReadableNumber(block, 488, 12);
++  } else {
++    assertZeroPadded(block, 345, 155, "member name prefix");
++  }
++  if (prefix && block.toString("latin1", 257, 265) !== "ustar\x0000") {
++    throw new Error("archive uses a member name prefix with an unsupported ustar version");
++  }
++  if (!name && !prefix && METADATA_TYPES.has(type)) {
++    throw new Error("archive contains an extended header without a name");
++  }
++}
++
+ function readSize(block) {
+   const offset = 124;
+   const length = 12;
+@@ -95,7 +143,7 @@ function readPaxSize(value) {
+   return size;
+ }
+ 
+-function parsePaxRecords(body) {
++function parsePaxRecords(body, type) {
+   const records = new Map();
+   let offset = 0;
+ 
+@@ -132,6 +180,9 @@ function parsePaxRecords(body) {
+     if ((key === "path" || key === "size") && value === "") {
+       throw new Error(`archive uses unsupported empty PAX ${key}`);
+     }
++    if ((key === "path" || key === "size") && type === TYPE_PAX_GLOBAL) {
++      throw new Error(`archive uses unsupported global PAX ${key}`);
++    }
+     if (key === "path" && value.includes("\0")) {
+       throw new Error("archive uses a PAX path containing a NUL byte");
+     }
+@@ -166,14 +217,11 @@ function parserHeaderBlock(block, path, type, rawSize) {
+   return adjusted;
+ }
+ 
+-function effectiveMemberMetadata(globalPax, nextPax, rawSize) {
+-  const path = nextPax?.get("path") ?? globalPax.get("path") ?? null;
+-  const size = nextPax?.has("size")
+-    ? readPaxSize(nextPax.get("size"))
+-    : globalPax.has("size")
+-      ? readPaxSize(globalPax.get("size"))
+-      : rawSize;
+-  return { path, size };
++function effectiveMemberMetadata(nextPax, rawSize) {
++  return {
++    path: nextPax?.get("path") ?? null,
++    size: nextPax?.has("size") ? readPaxSize(nextPax.get("size")) : rawSize,
++  };
+ }
+ 
+ function normalizedMemberDestination(path) {
+@@ -187,43 +235,6 @@ function isZeroBlock(block) {
+   return true;
+ }
+ 
+-function decompressedMeter(maxDecompressedBytes, observeDecompressedChunk) {
+-  let total = 0;
+-  return new Transform({
+-    transform(chunk, _encoding, callback) {
+-      try {
+-        total += chunk.length;
+-        observeDecompressedChunk(chunk.length);
+-        if (total > maxDecompressedBytes) {
+-          callback(new Error(`decompressed input exceeds the ${maxDecompressedBytes}-byte ceiling`));
+-          return;
+-        }
+-        callback(null, chunk);
+-      } catch (error) {
+-        callback(asError(error));
+-      }
+-    },
+-  });
+-}
+-
+-function blockFramer() {
+-  let pending = Buffer.alloc(0);
+-  return new Transform({
+-    transform(chunk, _encoding, callback) {
+-      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+-      while (pending.length >= BLOCK_SIZE) {
+-        this.push(pending.subarray(0, BLOCK_SIZE));
+-        pending = pending.subarray(BLOCK_SIZE);
+-      }
+-      callback();
+-    },
+-    flush(callback) {
+-      if (pending.length > 0) this.push(pending);
+-      callback();
+-    },
+-  });
+-}
+-
+ /**
+  * Keep only the small amount of raw framing that node-tar intentionally does
+  * not expose. Parser still owns tar header decoding, metadata application,
+@@ -236,7 +247,7 @@ function rawArchiveTap({ onHeader, onMetadata }) {
+   let bodyBlocksRemaining = 0;
+   let metadataBodyRemaining = 0;
+   let metadataBody = [];
+-  let sawFirstEndBlock = false;
++  let endBlocks = 0;
+ 
+   function feed(block) {
+     if (state === "body") {
+@@ -268,16 +279,17 @@ function rawArchiveTap({ onHeader, onMetadata }) {
+     }
+ 
+     if (isZeroBlock(block)) {
+-      sawFirstEndBlock = true;
++      endBlocks += 1;
+       return block;
+     }
+-    if (sawFirstEndBlock) {
++    if (endBlocks > 0) {
+       throw new Error("archive contains a non-zero block after its first end marker");
+     }
+ 
+     const type = String.fromCharCode(block[156]);
+     const name = readString(block, 0, 100, "member name");
+     const prefix = readString(block, 345, 155, "member name");
++    assertHeaderFields(block, name, prefix, type);
+     const rawSize = readSize(block);
+     const path = prefix ? `${prefix}/${name}` : name;
+     currentHeader = { block: Buffer.from(block), type, rawSize, path };
+@@ -290,11 +302,9 @@ function rawArchiveTap({ onHeader, onMetadata }) {
+       metadataBodyRemaining = rawSize;
+       bodyBlocksRemaining = Math.ceil(rawSize / BLOCK_SIZE);
+       if (bodyBlocksRemaining === 0) {
+-        onMetadata({ type, body: Buffer.alloc(0) });
+-        currentHeader = null;
+-      } else {
+-        state = "metadata";
++        throw new Error("archive contains an empty extended header");
+       }
++      state = "metadata";
+       return block;
+     }
+ 
+@@ -315,8 +325,8 @@ function rawArchiveTap({ onHeader, onMetadata }) {
+     currentHeader() {
+       return currentHeader;
+     },
+-    hasPendingMetadata() {
+-      return state === "metadata" || state === "awaiting-entry" && currentHeader?.type === TYPE_GNU_LONGLINK;
++    sawEndOfArchive() {
++      return endBlocks === 2;
+     },
+     state() {
+       return state;
+@@ -383,88 +393,59 @@ export async function readTarGzEntries(
+     throw new Error("observeDecompressedChunk must be a function");
+   }
+ 
+-  const source = Readable.from(buffer);
+   const gunzip = createGunzip();
+-  const meter = decompressedMeter(maxDecompressedBytes, observeDecompressedChunk);
+-  const framer = blockFramer();
+-  const parser = new Parser({ strict: true, maxDecompressionRatio: Infinity });
++  const parser = new Parser({ strict: true });
+ 
+   const files = [];
+-  const globalPax = new Map();
+-  const pendingMetadata = [];
+-  const rawMetadata = [];
+   const memberDestinations = new Set();
++  let pendingMetadata = [];
++  let currentFile = null;
+   let declared = 0;
+   let entryCount = 0;
+-  let sawEndOfArchive = false;
+-  let sawPartialBlock = false;
+-  let failure = null;
+-  let stopped = false;
++
++  const countEntry = () => {
++    entryCount += 1;
++    if (entryCount > maxEntries) {
++      throw new Error(`archive contains more than ${maxEntries} entries`);
++    }
++  };
+ 
+   const tap = rawArchiveTap({
+-    onHeader(header) {
+-      if (header.type === TYPE_DIRECTORY && header.rawSize !== 0) {
++    onHeader({ block, type, rawSize }) {
++      countEntry();
++      if (type === TYPE_DIRECTORY && rawSize !== 0) {
+         throw new Error("archive declares a non-zero directory size");
+       }
+-      if (header.type === TYPE_GNU_LONGLINK) {
++      if (type === TYPE_GNU_LONGLINK) {
+         throw new Error("archive uses unsupported GNU long-link metadata");
+       }
++      if (!TYPE_FILE.has(type) && type !== TYPE_DIRECTORY && !METADATA_TYPES.has(type)) {
++        throw new Error(`Artifact contains unsupported archive entry type "${type}"`);
++      }
++      // node-tar ignores the link name of an entry that is not a link.
++      if (type !== TYPE_PAX_NEXT && type !== TYPE_PAX_GLOBAL && block.subarray(157, 257).some((byte) => byte !== 0)) {
++        throw new Error("archive declares a link name for an entry that is not a link");
++      }
++      // Only global headers may come before an entry's own metadata header.
++      const local = pendingMetadata.find((metadata) => metadata.type !== TYPE_PAX_GLOBAL);
++      if (local && METADATA_TYPES.has(type)) {
++        throw new Error(
++          type === TYPE_PAX_GLOBAL || type === local.type
++            ? "archive uses consecutive per-entry metadata headers"
++            : "archive combines GNU and PAX path overrides for one entry"
++        );
++      }
+     },
+-    onMetadata(metadata) {
+-      rawMetadata.push(metadata);
++    onMetadata({ type, body }) {
++      pendingMetadata.push(
++        type === TYPE_GNU_LONGNAME
++          ? { type, path: parseGnuLongName(body) }
++          : { type, records: parsePaxRecords(body, type) }
++      );
+     },
+   });
+ 
+-  const stopInput = () => {
+-    if (stopped) return;
+-    stopped = true;
+-    source.destroy();
+-    gunzip.destroy();
+-    meter.destroy();
+-    framer.destroy();
+-  };
+-
+-  const fail = (error) => {
+-    const next = asError(error);
+-    if (failure) return;
+-    failure = next;
+-    stopInput();
+-    if (!parser.aborted) {
+-      try {
+-        parser.abort(next);
+-      } catch {
+-        // The parser's error listener receives the original failure.
+-      }
+-    }
+-  };
+-
+-  const countEntry = () => {
+-    entryCount += 1;
+-    if (entryCount > maxEntries) {
+-      throw new Error(`archive contains more than ${maxEntries} entries`);
+-    }
+-  };
+-
+-  const processMetadata = (_metaText) => {
+-    countEntry();
+-    const raw = rawMetadata.shift();
+-    if (!raw) throw new Error("archive parser reported metadata without raw bytes");
+-
+-    if (raw.type === TYPE_GNU_LONGNAME) {
+-      pendingMetadata.push({ type: raw.type, path: parseGnuLongName(raw.body) });
+-      return;
+-    }
+-
+-    if (raw.type === TYPE_PAX_NEXT || raw.type === TYPE_PAX_GLOBAL) {
+-      pendingMetadata.push({ type: raw.type, records: parsePaxRecords(raw.body) });
+-      return;
+-    }
+-
+-    throw new Error(`Artifact contains unsupported archive entry type "${raw.type}"`);
+-  };
+-
+-  const processEntry = (entry) => {
+-    countEntry();
++  const beginEntry = (entry) => {
+     const rawHeader = tap.currentHeader();
+     if (!rawHeader) throw new Error("archive parser reported an entry without a raw header");
+     const parserInferredDirectory = TYPE_FILE.has(rawHeader.type) && entry.header.typeKey === TYPE_DIRECTORY;
+@@ -477,91 +458,27 @@ export async function readTarGzEntries(
+     }
+     assertParserMetadata(entry);
+ 
+-    if (rawMetadata.length > 0) {
+-      throw new Error("archive contains metadata that has no following entry");
+-    }
+-
+-    const localMetadata = pendingMetadata.filter(({ type }) => type !== TYPE_PAX_GLOBAL);
+-    if (
+-      localMetadata.some(({ type }) => type === TYPE_GNU_LONGNAME) &&
+-      localMetadata.some(({ type }) => type === TYPE_PAX_NEXT)
+-    ) {
+-      throw new Error("archive combines GNU and PAX path overrides for one entry");
+-    }
+-    let sawLocalMetadata = false;
+-    for (const metadata of pendingMetadata) {
+-      if (metadata.type === TYPE_PAX_GLOBAL) {
+-        if (sawLocalMetadata) {
+-          throw new Error("archive uses consecutive per-entry metadata headers");
+-        }
+-      } else if (sawLocalMetadata) {
+-        throw new Error("archive uses consecutive per-entry metadata headers");
+-      } else {
+-        sawLocalMetadata = true;
+-      }
+-    }
+-
+-    const pendingGlobalPax = new Map(globalPax);
+-    for (const metadata of pendingMetadata) {
+-      if (metadata.type === TYPE_PAX_GLOBAL) {
+-        for (const [key, value] of metadata.records) pendingGlobalPax.set(key, value);
+-      }
+-    }
+-    const local = localMetadata[0];
+-    if (local?.type === TYPE_GNU_LONGNAME && pendingGlobalPax.has("path")) {
+-      throw new Error("archive combines GNU and PAX path overrides for one entry");
+-    }
+-
+-    for (const metadata of pendingMetadata) {
+-      if (metadata.type === TYPE_PAX_GLOBAL) {
+-        for (const [key, value] of metadata.records) globalPax.set(key, value);
+-      }
+-    }
+-    const nextPax = local?.type === TYPE_PAX_NEXT ? local.records : null;
+-    const rawSize = rawHeader.rawSize;
+-    const effective = effectiveMemberMetadata(globalPax, nextPax, rawSize);
++    const local = pendingMetadata.find((metadata) => metadata.type !== TYPE_PAX_GLOBAL);
++    pendingMetadata = [];
++    const effective = effectiveMemberMetadata(local?.records, rawHeader.rawSize);
+     const path = local?.path ?? effective.path ?? rawHeader.path;
+     const size = effective.size;
+-    pendingMetadata.length = 0;
+ 
+-    if (typeof path !== "string" || path.includes("\0")) {
+-      throw new Error("archive contains a member path that is not valid");
+-    }
+-    if (!Number.isSafeInteger(size) || size < 0) {
+-      throw new Error("archive declares an unreadable member size");
+-    }
+     if (rawHeader.type === TYPE_DIRECTORY && size !== 0) {
+       throw new Error("archive declares a non-zero directory size");
+     }
+-
+-    const parserExpectedPath = TYPE_FILE.has(rawHeader.type) && rawHeader.rawSize > 0
+-      ? path.endsWith("/")
++    const parserExpectedPath =
++      TYPE_FILE.has(rawHeader.type) && rawHeader.rawSize > 0 && path.endsWith("/")
+         ? path.slice(0, -1)
+-        : path
+-      : path;
+-    const parserEffectivePath = entry.extended?.path ?? entry.globalExtended?.path ?? entry.path;
+-    const parserMissedNewlinePath =
+-      effective.path?.includes("\n") &&
+-      !entry.extended?.path &&
+-      !entry.globalExtended?.path &&
+-      parserEffectivePath === entry.path;
+-    if ((parserEffectivePath !== parserExpectedPath && !parserMissedNewlinePath) || entry.size !== size) {
+-      throw new Error(
+-        "archive parser metadata disagrees with raw archive"
+-      );
+-    }
+-
+-    if (rawHeader.type === TYPE_DIRECTORY) {
+-      validateMemberPath(path);
+-      tap.beginEntry(0);
+-      entry.resume();
+-      return;
+-    }
+-    if (!TYPE_FILE.has(rawHeader.type)) {
+-      throw new Error(`Artifact contains unsupported archive entry type "${rawHeader.type}"`);
++        : path;
++    if (entry.path !== parserExpectedPath || entry.size !== size) {
++      throw new Error("archive parser metadata disagrees with raw archive");
+     }
+ 
+     validateMemberPath(path);
++    tap.beginEntry(size);
++    if (rawHeader.type === TYPE_DIRECTORY) return;
++
+     const destination = normalizedMemberDestination(path);
+     if (memberDestinations.has(destination)) {
+       throw new Error(`archive contains duplicate member destination "${destination}"`);
+@@ -573,113 +490,64 @@ export async function readTarGzEntries(
+         `archive declares ${declared} bytes of members, over the ${maxUnpackedBytes}-byte ceiling`
+       );
+     }
++    currentFile = { path, size, received: 0, chunks: [] };
++  };
++
++  const endEntry = () => {
++    if (!currentFile) return;
++    const { path, size, received, chunks } = currentFile;
++    currentFile = null;
++    if (received !== size) {
++      throw new Error(`archive member ended after ${received} bytes, expected ${size}`);
++    }
++    files.push({ path, buffer: Buffer.concat(chunks, size) });
++  };
+ 
+-    const chunks = [];
+-    let received = 0;
+-    let finalized = false;
+-    const finalize = () => {
+-      if (finalized) return;
+-      finalized = true;
+-      if (received !== size) {
+-        fail(`archive member ended after ${received} bytes, expected ${size}`);
+-        return;
++  const drainParser = () => {
++    for (let event = parser.next(); event; event = parser.next()) {
++      if (event.type === "entry") beginEntry(event.entry);
++      else if (event.type === "entryEnd") endEntry();
++      else if (event.type === "body") {
++        if (!currentFile) throw new Error("archive parser reported a body without a member");
++        currentFile.received += event.data.length;
++        currentFile.chunks.push(Buffer.from(event.data));
+       }
+-      files.push({ path, buffer: Buffer.concat(chunks, size) });
+-    };
+-    entry.on("data", (chunk) => {
+-      received += chunk.length;
+-      chunks.push(Buffer.from(chunk));
+-    });
+-    entry.on("end", finalize);
+-    tap.beginEntry(size);
+-    entry.resume();
+-    if (size === 0) finalize();
++    }
+   };
+ 
+-  const parserPromise = new Promise((resolve, reject) => {
+-    const rejectOnce = (error) => {
+-      const next = parserError(error, tap);
+-      if (!failure) failure = next;
+-      stopInput();
+-      reject(failure);
+-    };
+-
+-    parser.on("error", rejectOnce);
+-    parser.on("warn", (code, message) => rejectOnce(new Error(`${code}: ${message}`)));
+-    parser.on("ignoredEntry", (entry) => {
+-      try {
+-        countEntry();
+-        fail(new Error(`Artifact contains unsupported archive entry type "${entry.header.typeKey}"`));
+-      } catch (error) {
+-        fail(error);
+-      }
+-    });
+-    parser.on("meta", (metaText) => {
+-      try {
+-        processMetadata(metaText);
+-      } catch (error) {
+-        fail(error);
+-      }
+-    });
+-    parser.on("entry", (entry) => {
+-      try {
+-        processEntry(entry);
+-      } catch (error) {
+-        fail(error);
++  let decompressed = 0;
++  let pending = Buffer.alloc(0);
++  try {
++    gunzip.end(buffer);
++    // Leaving this loop, by return or by error, destroys the gunzip stream.
++    for await (const chunk of gunzip) {
++      decompressed += chunk.length;
++      observeDecompressedChunk(chunk.length);
++      if (decompressed > maxDecompressedBytes) {
++        throw new Error(`decompressed input exceeds the ${maxDecompressedBytes}-byte ceiling`);
+       }
+-    });
+-    parser.on("eof", () => {
+-      try {
+-        if (pendingMetadata.length > 0 || rawMetadata.length > 0 || tap.hasPendingMetadata()) {
++      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
++      while (pending.length >= BLOCK_SIZE) {
++        parser.push(tap.feed(pending.subarray(0, BLOCK_SIZE)));
++        pending = pending.subarray(BLOCK_SIZE);
++        drainParser();
++        // node-tar ends the archive at the first zero block. Two are required.
++        if (!tap.sawEndOfArchive()) continue;
++        if (pendingMetadata.length > 0) {
+           throw new Error("archive ends with metadata that has no following entry");
+         }
+-        sawEndOfArchive = true;
+-        stopInput();
+-        parser.end();
+-      } catch (error) {
+-        fail(error);
+-      }
+-    });
+-    parser.on("end", () => {
+-      if (failure) return;
+-      if (!sawEndOfArchive) {
+-        rejectOnce(
+-          new Error(
+-            sawPartialBlock
+-              ? "archive ends in the middle of a header block"
+-              : "archive ends before two zero blocks"
+-          )
+-        );
+-        return;
++        return files;
+       }
+-      resolve();
+-    });
+-
+-    source.on("error", rejectOnce);
+-    gunzip.on("error", rejectOnce);
+-    meter.on("error", rejectOnce);
+-    framer.on("error", rejectOnce);
+-    framer.on("end", () => {
+-      if (!stopped && !failure) parser.end();
+-    });
+-    framer.on("data", (block) => {
+-      if (stopped || failure) return;
+-      try {
+-        let parserBlock = block;
+-        if (block.length === BLOCK_SIZE) parserBlock = tap.feed(block);
+-        else sawPartialBlock = true;
+-        if (!parser.write(parserBlock)) framer.pause();
+-      } catch (error) {
+-        fail(error);
+-      }
+-    });
+-    parser.on("drain", () => {
+-      if (!stopped && !failure) framer.resume();
+-    });
+-
+-    source.pipe(gunzip).pipe(meter).pipe(framer);
+-  });
+-
+-  await parserPromise;
+-  return files;
++    }
++    parser.push(pending);
++    parser.end();
++    drainParser();
++  } catch (error) {
++    throw parserError(error, tap);
++  }
++  throw new Error(
++    pending.length > 0
++      ? "archive ends in the middle of a header block"
++      : "archive ends before two zero blocks"
++  );
+ }

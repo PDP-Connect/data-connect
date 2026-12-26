@@ -13,6 +13,7 @@ import {
   statSync,
 } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { registerSqliteFunctions, type SqliteFunctionHost } from "./sqlite-functions.ts"
 
 export const DATABASE_ENCRYPTION_KEY_ENV = "PDPP_DATABASE_ENCRYPTION_KEY"
 const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "ascii")
@@ -21,6 +22,7 @@ const BACKUP_FILE_NAMES = ["", "-wal", "-shm"] as const
 export interface SqliteEncryptionDatabase {
   close: () => SqliteEncryptionDatabase
   exec: (source: string) => SqliteEncryptionDatabase
+  function: SqliteFunctionHost["function"]
   key: (key: Buffer) => number
   pragma: (source: string, options?: { simple?: boolean }) => unknown
   prepare: (sql: string) => {
@@ -167,6 +169,8 @@ function migratePlaintextDatabase(
   try {
     notifyMigrationStep(options, "backup-created")
     raw = new Database(path, { timeout })
+    // The integrity check below computes the indexes again, and one of them can call these functions.
+    registerSqliteFunctions(raw)
     notifyMigrationStep(options, "opened-plaintext")
     const deleteJournalMode = raw.pragma("journal_mode = DELETE", {
       simple: true,

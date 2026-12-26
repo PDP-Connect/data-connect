@@ -547,8 +547,13 @@ const RUN_CASES = [
 
 for (const { bindings, name, starts } of RUN_CASES) {
   test(`a connector that needs ${name} is ${starts ? "offered" : "not offered"}, before and after its package is installed`, async () => {
+    let hostAsked = false;
+    const checkHost = async () => {
+      hostAsked = true;
+      return { ready: true };
+    };
     const resolverFor = (service: Pick<ConnectorInstallService, "catalog" | "inspectSelected">) =>
-      createBrowserEnrollmentReadinessResolver({ checkHost: async () => ({ ready: true }), installService: service });
+      createBrowserEnrollmentReadinessResolver({ checkHost, installService: service });
     const offered = await resolverFor({
       catalog: async () => [catalogEntry("acme-shop", DIGEST_V1, "1.0.0", bindings)],
       inspectSelected: async () => ({ status: "none" }),
@@ -559,6 +564,7 @@ for (const { bindings, name, starts } of RUN_CASES) {
     }).resolve("acme-shop");
     assert.deepEqual([offered.action, offered.reason], starts ? ["install", "not_installed"] : ["unavailable", "not_supported"]);
     assert.deepEqual([installed.action, installed.reason], starts ? ["connect", "runnable"] : ["unavailable", "not_supported"]);
+    assert.equal(hostAsked, starts, "the host is asked only for a connector that a run would start");
     assert.equal(offered.browser_bound && installed.browser_bound, true, "the routes stay reachable for an existing connection");
   });
 }

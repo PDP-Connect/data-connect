@@ -61,8 +61,8 @@ export type ScriptedRoute = {
 export function scriptedRouteLibrary(script: {
   /** What settle answers. Default: nothing left, intent off. */
   settle?: () => Promise<RouteSnapshot>;
-  /** The ways plan lists for a reach. Default: none. */
-  ways?: (reach: string) => RouteWay[];
+  /** The ways plan lists for a reach, and for the lifetime asked for, if any. Default: none. */
+  ways?: (reach: string, lifetime?: string) => RouteWay[];
   /** The status a route starts in. Default: starting, intent on. */
   started?: (request: ManagedRouteRequest) => Partial<RouteSnapshot>;
   /** What an answer does to the route. Default: nothing. */
@@ -114,9 +114,9 @@ export function scriptedRouteLibrary(script: {
     return scripted.route;
   };
   const plan = Object.assign(
-    async (request: { needs?: { reach?: string } }) => {
+    async (request: { needs?: { reach?: string }; policy?: { lifetime?: string } }) => {
       calls.push(["plan", request]);
-      return script.ways?.(request.needs?.reach ?? "internet") ?? [];
+      return script.ways?.(request.needs?.reach ?? "internet", request.policy?.lifetime) ?? [];
     },
     { diagnostics: async () => [] }
   );

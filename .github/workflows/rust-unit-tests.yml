@@ -6,7 +6,7 @@ on:
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
   push:
-    branches: [integration]
+    branches: [main]
     paths:
       - "src-tauri/**"
       - "pdpp-runtime/**"

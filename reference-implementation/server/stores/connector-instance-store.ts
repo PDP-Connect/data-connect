@@ -197,6 +197,7 @@ import {
   removeSourceImportDirectory,
 } from "../manual-import-set-deletion.ts";
 import { getDb } from "../db.ts";
+import { dropNewestIndexesOfConnection } from "../sqlite-newest-indexes.ts";
 import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -1562,6 +1563,7 @@ export function createSqliteConnectorInstanceStore() {
           stamp,
         ]);
         exec(referenceQueries.connectorInstancesDeleteById, [connectorInstanceId]);
+        dropNewestIndexesOfConnection(getDb(), connectorInstanceId);
         return {
           deletedRecordCount: recordCount,
           sets,

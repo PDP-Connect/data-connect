@@ -5,7 +5,7 @@
 // Runs eslint on the TypeScript files a pull request changes. The lint gate fails on findings that
 // overlap added or changed lines. It counts findings on other lines and reports files the configuration excludes.
 //
-// Usage: node scripts/lint-changed-lines.mjs [base-ref]   (default: origin/$GITHUB_BASE_REF, else origin/integration)
+// Usage: node scripts/lint-changed-lines.mjs [base-ref]   (default: origin/$GITHUB_BASE_REF, else origin/main)
 // The base is compared at the merge base with HEAD, so commits that landed on the base after the branch forked do not count.
 
 import { spawnSync } from "node:child_process"
@@ -77,7 +77,7 @@ function changedTypeScriptRanges(mergeBase) {
 const escapeAnnotation = (value) => value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")
 
 async function main() {
-  const base = process.argv[2] || process.env.LINT_BASE_REF || (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : "origin/integration")
+  const base = process.argv[2] || process.env.LINT_BASE_REF || (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : "origin/main")
   const baseCommit = git(["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`]).trim()
   const mergeBase = git(["merge-base", baseCommit, "HEAD"]).trim()
   const ranges = changedTypeScriptRanges(mergeBase)

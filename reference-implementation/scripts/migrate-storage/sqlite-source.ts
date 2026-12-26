@@ -5,6 +5,7 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { load as loadSqliteVec } from "sqlite-vec";
 import { SqliteDriver } from "../../server/sqlite-driver.ts";
+import { registerSqliteFunctions, type SqliteFunctionHost } from "../../server/sqlite-functions.ts";
 import type { RawValue } from "./transformers.ts";
 
 const DATABASE_ENCRYPTION_KEY_ENV = "PDPP_DATABASE_ENCRYPTION_KEY";
@@ -13,6 +14,7 @@ const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "ascii");
 /** A cipher-enabled SQLite database handle. */
 interface DatabaseHandle {
   close: () => void;
+  function: SqliteFunctionHost["function"];
   key: (key: Buffer) => number;
   loadExtension: (path: string) => void;
   pragma: (source: string) => unknown;
@@ -97,6 +99,8 @@ export function openSqliteSource(url: string, options: { requireTable?: string; 
     // As on the server's own connection: what a writer deletes does not stay readable in free pages.
     if (!readonly) {
       opened.pragma("secure_delete = ON");
+      // An index on the records can call these: without them each write fails.
+      registerSqliteFunctions(opened);
     }
     return opened;
   };

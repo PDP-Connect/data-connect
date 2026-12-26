@@ -2,7 +2,7 @@
 # Copyright The PDP-Connect Contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Print the Actions cache entries on refs/heads/integration that newer entries replaced, as
+# Print the Actions cache entries on refs/heads/main that newer entries replaced, as
 # "ID<TAB>KEY" lines. Delete by ID: one key can hold several versions (a version is the key
 # plus the cached paths, and the Windows release job caches package downloads from a Dev Drive
 # path under the same key as other jobs), and deleting by key would remove all of them.
@@ -10,7 +10,7 @@
 # Entries are grouped by family and version. Each group keeps two entries: the newest saved,
 # which a restore by prefix picks, and the most recently used, which current builds read by
 # exact key. A family is a key without the hash that changes from one save to the next:
-#   - Console build cache (next-build-cache-vN-...-LOCKHASH-SOURCEHASH): each integration merge
+#   - Console build cache (next-build-cache-vN-...-LOCKHASH-SOURCEHASH): each nightly run on main
 #     saves a new source hash. Builds restore the exact key or the newest entry under the
 #     lockfile's prefix, and Next's compiler cache stays valid when it is older. Any other
 #     entry is deleted once no build has used it for an hour, so a build that restored it
@@ -25,13 +25,13 @@
 # an older run that saves late displace the entry current builds read.
 # A delete that races a restore costs that build a cache miss, not a failure: actions/cache
 # treats a failed restore as a miss.
-# Other caches (the Rust caches manage their own keys) on integration are never printed.
+# Other caches (the Rust caches manage their own keys) on main are never printed.
 #
-# A pull request's copy of an entry integration also holds (same key and version) is printed
-# too, whatever the family. A pull request's restore finds integration's entry by the same
+# A pull request's copy of an entry main also holds (same key and version) is printed
+# too, whatever the family. A pull request's restore finds main's entry by the same
 # exact key, so the copy only takes space, and while the repository is over its limit
-# GitHub evicts integration's caches to make room for such copies. A pull request based on
-# another branch (main) loses that copy and misses once.
+# GitHub evicts main's caches to make room for such copies. A pull request based on
+# another branch loses that copy and misses once.
 #
 # Usage: prune-superseded-caches.sh CACHES_JSON [NOW]
 #   CACHES_JSON: the body of GET /repos/{repo}/actions/caches, or an array of its entries.
@@ -52,14 +52,14 @@ jq -r --arg now "$now" '
   ($now | epoch) as $now_s
   | (if type == "array" then . else .actions_caches end)
   | . as $all
-  | ([$all[] | select(.ref == "refs/heads/integration") | "\(.key) \(.version // "")"]
-     | map({key: ., value: true}) | from_entries) as $on_integration
+  | ([$all[] | select(.ref == "refs/heads/main") | "\(.key) \(.version // "")"]
+     | map({key: ., value: true}) | from_entries) as $on_main
   | ($all[]
      | select(.ref | startswith("refs/pull/"))
-     | select($on_integration["\(.key) \(.version // "")"])
+     | select($on_main["\(.key) \(.version // "")"])
      | "\(.id)\t\(.key)"),
     ($all
-  | map(select(.ref == "refs/heads/integration"))
+  | map(select(.ref == "refs/heads/main"))
   | map(select(.key | test("^(next-build-cache-v[0-9]+|pnpm-store-v[0-9]+|node-cache|node-modules-v[0-9]+|scene-node-modules-v[0-9]+)-")))
   | map(. + {group: ((.key | family) + " " + (.version // "")),
              created: (.created_at | epoch),

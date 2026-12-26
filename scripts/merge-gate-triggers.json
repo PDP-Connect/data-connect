@@ -224,7 +224,7 @@
     "mergeGroup": null
   },
   {
-    "name": "reference nightly report",
+    "name": "scheduled run report",
     "pullRequest": null,
     "mergeGroup": null
   },

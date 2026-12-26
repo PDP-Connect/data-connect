@@ -22,12 +22,10 @@
  */
 
 import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
-import { parseRecordInstantKeyBigInt, subMillisecondDigits } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { dirname } from "node:path";
-import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -54,9 +52,9 @@ import {
 import { upgradeGrantRequiredFields } from "./required-fields-upgrade.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { registerSqliteFunctions } from "./sqlite-functions.ts";
 import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
-import { sortInstant } from "./sort-instant.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
   openSqliteDatabase,
@@ -7986,21 +7984,28 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
   // migrations above, one of which rebuilds that table; the setting is stored in the database.
   raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
-  ensureLexicalRowIndex(raw);
+  ensureLexicalRowIndexes(raw);
 }
 
 /**
- * Lets the server find a record's words without reading the whole word index. SQLite's full-text index cannot look its
- * rows up by connection or record, but it keeps them in an ordinary table whose columns are documented
- * (https://sqlite.org/fts5.html, "The Table Contents"): c1 connection, c2 stream, c3 record. Every write still goes
- * through the full-text index; SQLite keeps this index right with it. SQLite counts that table as its own, so a
- * version that refuses the index must not stop the server: the same statements then read every row, as before.
+ * Lets the server find a record's words, and what a found word belongs to, without reading the whole word index.
+ * SQLite's full-text index cannot look its rows up by connection or record, but it keeps them in an ordinary table whose
+ * columns are documented (https://sqlite.org/fts5.html, "The Table Contents"): c1 connection, c2 stream, c3 record, c4
+ * field, c5 text. Every write still goes through the full-text index; SQLite keeps these indexes right with it, also
+ * when an older version of the server writes. SQLite counts that table as its own, so a version that refuses an index
+ * must not stop the server: the same statements then read every row, as before.
+ *
+ * - `idx_lexical_search_rows`: from a record to its rows.
+ * - `idx_lexical_search_places`: from a row to its connection, stream, field and record, without the text beside them. A
+ *   search asks this for every match. No trigger or table of our own could do it: SQLite does not open a database that
+ *   has a trigger on this table.
  */
-function ensureLexicalRowIndex(raw: SqliteDatabase): void {
+function ensureLexicalRowIndexes(raw: SqliteDatabase): void {
   try {
     raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_rows ON lexical_search_index_content(c1, c2, c3)");
+    raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_places ON lexical_search_index_content(id, c1, c2, c4, c3)");
   } catch (error) {
-    console.warn(`[db] Search checks and syncs stay slow: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`[db] Searches and syncs stay slow: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -8113,17 +8118,7 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
-    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own. A type that is
-    // not NULL, `date` or `date-time` reads nothing.
-    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) =>
-      type === null || type === "date" || type === "date-time" ? parseRecordInstantKeyBigInt(at, type ?? undefined) : null
-    );
-    // What decides between two values with one key: the digits of a second below the millisecond.
-    raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
-    // The order of a stream sorted by a date or date-time: the instant the value names, not its text.
-    raw.function("pdpp_sort_instant", { deterministic: true }, (at) => sortInstant(at) ?? null);
-    raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
-      typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
+    registerSqliteFunctions(raw);
     const vectorIndexKind = loadVectorExtension(raw);
 
     // SQLite connection settings are not part of a serialized database. The

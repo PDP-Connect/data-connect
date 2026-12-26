@@ -10,8 +10,7 @@ name: site-follow
 # services of that release. Between releases the open page follows by itself: it reads the published connector catalog and
 # the files of the newest release each time a visitor opens it (apps/site/edge).
 #
-# Which branch: repository variable SITE_FOLLOWS (integration while the site previews the
-# next release, main after); integration when the variable is unset.
+# Which branch: main, unless the repository variable SITE_FOLLOWS names another one.
 # Credential: repository secret CLOUDFLARE_API_TOKEN (see apps/site/notes/shots.md for its permissions).
 # A manual run defaults to a dry run: it takes the gate from the input, needs no credential,
 # and uploads the built site instead of deploying.
@@ -22,7 +21,7 @@ env:
 
 on:
   push:
-    branches: [integration, main]
+    branches: [main]
     paths:
       - "apps/console/**"
       - "apps/site/**"
@@ -57,7 +56,7 @@ jobs:
     name: retake the site pictures and deploy the site
     # Real deploys only from the followed branch; a manual dry run from any branch, so a change to
     # this workflow can be tried before it lands.
-    if: github.ref_name == (vars.SITE_FOLLOWS || 'integration') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+    if: github.ref_name == (vars.SITE_FOLLOWS || 'main') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
     # Job-level, so a run skipped by the branch check never enters the group. Dry runs have their
     # own group. A deploy is never cancelled part-way: a newer follow waits, and only the newest
     # waiting one runs.

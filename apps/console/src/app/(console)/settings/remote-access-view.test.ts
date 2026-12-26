@@ -191,6 +191,16 @@ test("an expired or unreadable proof never supplies a copyable address", () => {
   assert.equal(remoteAccessView(input({ state: stateOf(valid), now })).screen, "on");
 });
 
+test("an address that waits for its first check after a restart is not On and is given to nobody", () => {
+  const address = "https://maple.example.test";
+  const returning = stateOf(onAt(address), { stayOn: { state: "returning", since: null, routeId: null } });
+  assert.equal(provenAddress(returning), null);
+  const view = remoteAccessView(input({ state: returning }));
+  assert.equal(view.screen, "down");
+  assert.equal(JSON.stringify(view).includes(address), false);
+  assert.equal(provenAddress(stateOf(onAt(address), { stayOn: { state: "on", address, changedFrom: null, routeId: null } }))?.url, address);
+});
+
 test("an address that changed since apps were given one says so, from the stay-on status", () => {
   const stayOn = { state: "on", address: "https://new.example.test", changedFrom: "https://old.example.test", routeId: null } as const;
   const view = remoteAccessView(input({ state: stateOf(onAt("https://new.example.test"), { stayOn }) }));
@@ -308,24 +318,33 @@ test("a changed approval states cost, readers and address in the way's own plain
   assert.deepEqual(bare.changes, ["The way this address is set up has changed. What it costs and who can read it have not."]);
 });
 
-test("for an assistant on the internet, the way that keeps its address, is free and is not read by its service comes first", () => {
-  const facts = (provider: boolean | null, cost: "free" | "paid" | "unknown") =>
-    ({ cost: { kind: cost, summary: "" }, readers: { provider, others: [], metadata: [] } }) as unknown as NonNullable<ReturnType<typeof way>["disclosures"]>;
-  const good = way("good:attached", "Good", { addressMayChange: false, disclosures: facts(false, "free") });
-  const rows = (ways: ReturnType<typeof way>[]) =>
+test("for an assistant on the internet the first way is recommended when it is a lasting internet address; the order is the server's", () => {
+  const lasting = way("lasting:durable", "Lasting", { kind: "durable", lifetime: "lasting", addressMayChange: false });
+  const temporary = way("temporary:session", "Temporary");
+  // It keeps its address, but only as long as the app runs.
+  const session = way("session:attached", "Session", { addressMayChange: false });
+  const own = way("own:durable", "Own", { kind: "durable", lifetime: "lasting", addressMayChange: false, reach: "unknown" });
+  const rows = (...ways: ReturnType<typeof way>[]) =>
     wayRows({ ways, absent: [] }, { name: "Claude", reach: "internet" }).map((row) => [row.id, row.recommended]);
+  assert.deepEqual(rows(lasting, temporary, own), [["lasting:durable", true], ["temporary:session", false], ["own:durable", false]]);
+  for (const other of [temporary, session, own]) {
+    assert.deepEqual(rows(other, lasting), [[other.id, false], ["lasting:durable", false]], `${other.id} is not recommended`);
+  }
+  // The settings page has no assistant to choose for.
+  assert.deepEqual(wayRows({ ways: [lasting, temporary], absent: [] }, undefined).map((row) => row.recommended), [false, false]);
+});
 
-  const worse = [
-    way("changes:session", "Changes", { addressMayChange: true, disclosures: facts(false, "free") }),
-    way("read:attached", "Read", { addressMayChange: false, disclosures: facts(true, "free") }),
-    way("not-known:attached", "Reader not known", { addressMayChange: false, disclosures: facts(null, "free") }),
-    way("paid:attached", "Paid", { addressMayChange: false, disclosures: facts(false, "paid") }),
-    way("price:attached", "Price not known", { addressMayChange: false, disclosures: facts(false, "unknown") }),
-    way("silent:attached", "States nothing", { addressMayChange: false, disclosures: null }),
+test("a step the person does on their own shows its command; a step DataConnect carries out keeps it behind Connection details", () => {
+  const facts = [
+    { id: "action.command", label: "Command", value: "start --now", group: "g", affectsConsent: true, source: "action", asOf: null, known: true as const },
+    { id: "action.requires.0", label: "Needs program", value: "starter", group: "g", affectsConsent: true, source: "action", asOf: null, known: true as const },
   ];
-  assert.deepEqual(rows([...worse, good]), [["good:attached", true], ...worse.map((other) => [other.id, false])]);
-  assert.deepEqual(rows(worse), worse.map((other) => [other.id, false]), "none is recommended when none states all three");
-  assert.deepEqual(rows([good, way("good-too:attached", "Good too", { addressMayChange: false, disclosures: facts(false, "free") })]), [["good:attached", true], ["good-too:attached", false]]);
-  // The settings page has no assistant to choose for: the server's order, and nothing recommended.
-  assert.deepEqual(wayRows({ ways: [...worse, good], absent: [] }, undefined).map((row) => [row.id, row.recommended]), [...worse, good].map((other) => [other.id, false]));
+  const words = { title: "Start the program", body: "Open it on this computer.", help: "When it is done, the next step comes by itself.", support: "start --now" };
+  const own = stepView(step({ kind: "approve", facts, words }));
+  assert.deepEqual([own.body, own.help, own.byPerson, own.command, own.factsFolded, own.technicalNotes], [words.body, words.help, true, "start --now", true, []]);
+  assert.deepEqual(own.facts, [{ label: "Needs program", value: "starter" }], "the command is shown once");
+  const carriedOut = stepView(step({ kind: "approve", facts, words: { ...words, help: null } }));
+  assert.deepEqual([carriedOut.byPerson, carriedOut.command, carriedOut.facts.length], [false, null, 2], "what the yes covers can still be read");
+  const bare = stepView(step({ kind: "approve", facts, words: { title: "Start", body: "Technical text", help: null } }));
+  assert.deepEqual([bare.body, bare.factsFolded, bare.technicalNotes], [null, false, ["Technical text"]]);
 });

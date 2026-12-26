@@ -187,6 +187,10 @@ overrides:
   linkedom>htmlparser2: ^12.0.0
   '@pdpp/polyfill-connectors>patchright': 1.66.1
   '@pdpp/reference-contract': file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz
+  '@opendatalabs/data-connectors-tools>tar': ^8.2.0
+
+patchedDependencies:
+  '@opendatalabs/data-connectors-tools': 7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2
 
 importers:
 
@@ -225,7 +229,7 @@ importers:
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
       '@opendatalabs/data-connectors-tools':
         specifier: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
-        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)
       '@pdpp/connector-protocol':
         specifier: '*'
         version: link:packages/connector-protocol
@@ -242,8 +246,8 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5
       '@tnunamak/gozar':
-        specifier: 0.7.1
-        version: 0.7.1(@ngrok/ngrok@1.7.0)
+        specifier: 0.7.6
+        version: 0.7.6(@ngrok/ngrok@1.7.0)
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -258,7 +262,7 @@ importers:
         version: typescript@7.1.2
       data-connectors-legacy-installer:
         specifier: file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz
-        version: '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz'
+        version: '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)'
       eslint:
         specifier: ^10.17.0
         version: 10.17.0(jiti@2.7.0)
@@ -359,8 +363,8 @@ importers:
         specifier: ^2.6.0
         version: 2.6.0
       '@tnunamak/gozar':
-        specifier: 0.7.1
-        version: 0.7.1(@ngrok/ngrok@1.7.0)
+        specifier: 0.7.6
+        version: 0.7.6(@ngrok/ngrok@1.7.0)
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -546,15 +550,15 @@ importers:
         specifier: ^5.0.3
         version: 5.0.3
       tar:
-        specifier: ^7.5.24
-        version: 7.5.24
+        specifier: ^8.2.0
+        version: 8.2.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
       '@opendatalabs/data-connectors-tools':
         specifier: file:../../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
-        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)
       '@pdpp/collector-runtime':
         specifier: 0.0.1
         version: link:../collector-runtime
@@ -596,7 +600,7 @@ importers:
         version: 1.7.0
       '@opendatalabs/data-connectors-tools':
         specifier: file:../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
-        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz
+        version: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)
       '@pdpp/collector-runtime':
         specifier: '*'
         version: link:../packages/collector-runtime
@@ -616,8 +620,8 @@ importers:
         specifier: ^0.0.26
         version: 0.0.26
       '@tnunamak/gozar':
-        specifier: 0.7.1
-        version: 0.7.1(@ngrok/ngrok@1.7.0)
+        specifier: 0.7.6
+        version: 0.7.6(@ngrok/ngrok@1.7.0)
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -2042,10 +2046,6 @@ packages:
     peerDependenciesMeta:
       '@types/node':
         optional: true
-
-  '@isaacs/fs-minipass@4.0.1':
-    resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
-    engines: {node: '>=18.0.0'}
 
   '@isaacs/nonrecursive-glob-match@1.1.10':
     resolution: {integrity: sha512-pQMvZGBgtTvvolXXMI9LP5wlvBWgSXYV9tsjn46E7oh6+LSm+xKCLwBEGblk6XUlyjcbKd1m4khoIwaiMCXs+w==}
@@ -3531,8 +3531,8 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
-  '@tnunamak/gozar@0.7.1':
-    resolution: {integrity: sha512-B5TXP5VcL4oTP4eEoX5N8Xv7cchMK5T5aGQZTdyUwrAnlCvMD2f/Fs5uTuW23Q62W4C0NialCR0nGSgQt0YCUQ==}
+  '@tnunamak/gozar@0.7.6':
+    resolution: {integrity: sha512-EknGVr9S9/zPXT2qPxK31diaFmrwBAdcfijOeGY5e0l0ejD7pRu8cUYhu4JlpjkAA+SGLwVsZg+CeZDjkUJb3Q==}
     engines: {node: '>=22.13'}
     hasBin: true
     peerDependencies:
@@ -4098,10 +4098,6 @@ packages:
 
   chardet@2.2.1:
     resolution: {integrity: sha512-ItKNBi/dUYcWB6Ys3btYdzcHppP95pi73S10dz3IZeDiGb4Y/Lld1ZcUX0zDCRuSSvbCKc93hnll0KVv331zGA==}
-
-  chownr@3.0.0:
-    resolution: {integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==}
-    engines: {node: '>=18'}
 
   citty@0.2.2:
     resolution: {integrity: sha512-+6vJA3L98yv+IdfKGZHBNiGW5KHn22e/JwID0Strsz8h4S/csAu/OuICwxrg44k5MRiZHWIo8XXuJgQTriRP4w==}
@@ -6398,9 +6394,9 @@ packages:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
 
-  tar@7.5.24:
-    resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
-    engines: {node: '>=18'}
+  tar@8.2.1:
+    resolution: {integrity: sha512-UEFA/1FvBZJDftJjqng+aNGmjCOno9kKg2dpKeXDFwn08CwPCfkPOsVj1ChABiMDs/BMPvRMo11KAsKAxh+C5A==}
+    engines: {node: '>=22'}
 
   thread-stream@4.2.0:
     resolution: {integrity: sha512-e2zZ96wSChazBsbENf/Pcm/4swHt2cEKQ92rhUjkL9GCKiTDJIaTBenjE/m9DXi0QBmTMDkFDdOomUy20A1tDQ==}
@@ -6894,10 +6890,6 @@ packages:
 
   yallist@4.0.0:
     resolution: {integrity: sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A==}
-
-  yallist@5.0.0:
-    resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
-    engines: {node: '>=18'}
 
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
@@ -8021,10 +8013,6 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.12
 
-  '@isaacs/fs-minipass@4.0.1':
-    dependencies:
-      minipass: 7.1.3
-
   '@isaacs/nonrecursive-glob-match@1.1.10': {}
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -8293,23 +8281,23 @@ snapshots:
 
   '@npmcli/redact@5.0.0': {}
 
-  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz':
+  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)':
     dependencies:
       '@sigstore/bundle': 5.0.1
       ajv: 8.20.0
       sigstore: 5.0.3
-      tar: 7.5.24
+      tar: 8.2.1
     transitivePeerDependencies:
       - kerberos
       - supports-color
 
-  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz':
+  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)':
     dependencies:
       '@sigstore/bundle': 5.0.1
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       sigstore: 5.0.3
-      tar: 7.5.24
+      tar: 8.2.1
     transitivePeerDependencies:
       - kerberos
       - supports-color
@@ -9467,7 +9455,7 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.1
 
-  '@tnunamak/gozar@0.7.1(@ngrok/ngrok@1.7.0)':
+  '@tnunamak/gozar@0.7.6(@ngrok/ngrok@1.7.0)':
     optionalDependencies:
       '@ngrok/ngrok': 1.7.0
 
@@ -9985,8 +9973,6 @@ snapshots:
   character-reference-invalid@2.0.1: {}
 
   chardet@2.2.1: {}
-
-  chownr@3.0.0: {}
 
   citty@0.2.2: {}
 
@@ -12681,13 +12667,7 @@ snapshots:
 
   tapable@2.3.3: {}
 
-  tar@7.5.24:
-    dependencies:
-      '@isaacs/fs-minipass': 4.0.1
-      chownr: 3.0.0
-      minipass: 7.1.3
-      minizlib: 3.1.0
-      yallist: 5.0.0
+  tar@8.2.1: {}
 
   thread-stream@4.2.0:
     dependencies:
@@ -13109,8 +13089,6 @@ snapshots:
   yallist@3.1.1: {}
 
   yallist@4.0.0: {}
-
-  yallist@5.0.0: {}
 
   yaml@2.9.1: {}
 
