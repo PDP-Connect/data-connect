@@ -47,8 +47,9 @@ export function deriveSourceReadingStop(input: {
     const observed = [reading.state_since, reading.last_complete_read_at, reading.last_progress_at]
       .map(value => Date.parse(value ?? ""));
     if (observed.some(value => Number.isFinite(value) && value > checkIn + 5 * 60 * 1000)) return null;
-    // While reading waits for uploads, records that still arrive are new history.
-    const ingest = reading.state === "skipped" ? Date.parse(input.lastIngestAt ?? "") : Number.NaN;
+    // Records that still arrive are new history while reading waits for uploads, and until the first complete read:
+    // a long first import that is cut off now and then still moves on.
+    const ingest = reading.state === "skipped" || !reading.last_complete_read_at ? Date.parse(input.lastIngestAt ?? "") : Number.NaN;
     const activity = [...observed.slice(1), ingest].filter(Number.isFinite);
     const stateSince = observed[0]!;
     // A computer that was off for days gets a day from its first unfinished read, not from its last good one.

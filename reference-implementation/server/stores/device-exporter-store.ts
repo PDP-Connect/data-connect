@@ -1428,7 +1428,7 @@ export function createPostgresDeviceExporterStore() {
   SELECT observed.*, CASE
     WHEN reading_state IN ('limited', 'skipped', 'incomplete') THEN
       GREATEST(COALESCE(complete_read_at, ''), COALESCE(read_progress_at, ''), COALESCE(reading_since, ''),
-        CASE WHEN reading_state = 'skipped' THEN COALESCE(last_ingest_at, '') ELSE '' END)
+        CASE WHEN reading_state = 'skipped' OR complete_read_at IS NULL THEN COALESCE(last_ingest_at, '') ELSE '' END)
     WHEN reading_state IS NULL AND last_heartbeat_status = 'blocked' THEN last_ingest_at
     ELSE NULL END AS reading_anchor
   FROM observed
@@ -1463,7 +1463,7 @@ export function createPostgresDeviceExporterStore() {
     AND (o.connector_instance_id IS NULL OR car.connector_instance_id = o.connector_instance_id)
   WHERE (o.reading_state = 'complete' AND o.complete_read_at > car.record_json -> 'metadata' ->> 'reading_since')
      OR (o.read_progress_at > car.record_json -> 'metadata' ->> 'reading_since')
-     OR ((o.reading_state = 'skipped' OR (o.reading_state IS NULL AND o.last_heartbeat_status = 'healthy'))
+     OR ((o.reading_state = 'skipped' OR (o.complete_read_at IS NULL AND (o.reading_state IS NOT NULL OR o.last_heartbeat_status = 'healthy')))
          AND o.last_ingest_at > car.record_json -> 'metadata' ->> 'reading_since')
 )
 SELECT * FROM pending UNION ALL SELECT * FROM recovered
