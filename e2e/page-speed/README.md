@@ -57,3 +57,29 @@ From the repository root, with dependencies installed. The console must be built
 - Every record has one version and none was ever deleted, so tables and indexes are tighter than after years of use.
 - The apps make all their reads when the first round starts, not over years.
 - The connectors are registered but not installed, so nothing syncs while the pages are timed.
+
+## SQLite, without the console or a browser
+
+Build the workspace packages as for reference-server tests, then run from
+`reference-implementation/`:
+
+```sh
+node --import tsx ../e2e/page-speed/fill-sqlite.ts --records 200000
+node --import tsx ../e2e/page-speed/measure-sqlite.ts --records 200000
+node --import tsx --test ../e2e/page-speed/fill-sqlite.test.ts
+```
+
+The fill prints the new temporary folder, counts, size-relevant row counts and
+elapsed time. It accepts no database path. The measure command makes its own
+fresh fixture and removes it when done; it starts the real reference server
+on loopback, signs into its synthetic owner, and reads the nine page requests.
+Test runs use 3,000 records. Each named read has its first request time and
+the median of five following requests, counts of SQL executions, and the
+three slowest distinct statements with their query plans (when still
+available). The SQL counts cover all executions during that request window,
+including background work. The server builds its search index after the first
+start; the measuring starts when that is done (`restAfterMs`). The database has
+no statistics from `ANALYZE`, as on a real server: with them, SQLite sorts
+whole histories for one page of Explore. These are server response
+times, not rendered page timings; no browser or connector is launched. Grants have no
+synthetic grant history yet, so this read measures the empty-grant path.
