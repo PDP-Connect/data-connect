@@ -7,7 +7,6 @@ import { createCredentialCipherFromEnv } from "../stores/credential-encryption.t
 import type { Observation, SecretBackend } from "@tnunamak/gozar";
 
 import { ReachabilityError } from "./approvals.ts";
-import { flushFolder } from "./flush-folder.ts";
 
 // The supervisor supplies this private bridge. There is deliberately no file
 // fallback and no serialization of handles or credentials to browser state.
@@ -80,7 +79,8 @@ export function createSealedSecretBackend(directory: string): SecretBackend {
             await fd.close();
           }
           await rename(temp, path);
-          await flushFolder(directory);
+          const parent = await open(directory, "r");
+          try { await parent.sync(); } finally { await parent.close(); }
         } finally {
           await rm(temp, { force: true });
         }
