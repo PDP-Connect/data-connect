@@ -2251,7 +2251,10 @@ async function streamConnectorIntoOutbox(
 function withoutConditions(
   message: Extract<EmittedMessage, { type: "RECORD" }>
 ): Extract<EmittedMessage, { type: "RECORD" }> {
-  const { missing_fields: _missing, only_if_absent: _absent, replaced_by: _replaced, ...plain } = message;
+  const plain = { ...message };
+  delete plain.missing_fields;
+  delete plain.only_if_absent;
+  delete plain.replaced_by;
   return plain;
 }
 
@@ -2404,8 +2407,7 @@ function recordConnectorChildFailureGap(input: {
 }
 
 type TerminalEvidence =
-  | { facts: readonly TerminalCollectionFact[]; version: 1 }
-  | { facts: readonly TerminalCoverageFact[]; version: 2 };
+  { facts: readonly TerminalCollectionFact[]; version: 1 } | { facts: readonly TerminalCoverageFact[]; version: 2 };
 
 /**
  * The server binds one terminal record to one run identity. A caller that
@@ -3262,10 +3264,7 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
 }
 
 type EmptyClaimOutcome =
-  | { kind: "budget_exceeded" }
-  | { kind: "exit" }
-  | { kind: "recheck" }
-  | { kind: "wait"; waitMs: number };
+  { kind: "budget_exceeded" } | { kind: "exit" } | { kind: "recheck" } | { kind: "wait"; waitMs: number };
 
 /**
  * Decide how the drain loop proceeds when no ready row was claimable.
