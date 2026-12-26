@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,7 +19,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
@@ -34,6 +34,7 @@ import {
   createConnectorInstallService,
   createFileConnectorInstallStore,
   inspectActiveConnector,
+  installedReleaseRoot,
   isRegistryUnreachable,
   normalizeCoreInstallLayout,
   reconcileConnectorUninstalls,
@@ -293,6 +294,92 @@ test("uninstall removes the installed artifact and active record when no source 
     closeDb();
     rmSync(dataDir, { force: true, recursive: true });
   }
+});
+
+/**
+ * Run `body` with the rules of Windows that Linux and macOS do not have: no `<>:"|?*` in a file name, and no flush of
+ * a file that is open for reading only.
+ */
+async function withWindowsFileRules(root: string, body: () => Promise<void>): Promise<void> {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+  const { fsyncSync, mkdirSync: mkdir, openSync, renameSync: rename } = fs;
+  const readOnly = new Set<number>();
+  const refuse = (code: string, name: string) => Object.assign(new Error(`${code}: ${name}`), { code });
+  const checkName = (path: fs.PathLike) => {
+    if (/[<>:"|?*]/.test(String(path).slice(root.length))) throw refuse("EINVAL", String(path));
+  };
+  fs.mkdirSync = ((path: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
+    checkName(path);
+    return mkdir(path, options);
+  }) as typeof fs.mkdirSync;
+  fs.renameSync = (from, to) => {
+    checkName(to);
+    rename(from, to);
+  };
+  fs.openSync = (path, flags, mode) => {
+    const fd = openSync(path, flags, mode);
+    if (flags === "r") readOnly.add(fd);
+    else readOnly.delete(fd);
+    return fd;
+  };
+  fs.fsyncSync = (fd) => {
+    if (readOnly.has(fd)) throw refuse("EPERM", "fsync");
+    fsyncSync(fd);
+  };
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  syncBuiltinESMExports();
+  try {
+    await body();
+  } finally {
+    Object.assign(fs, { fsyncSync, mkdirSync: mkdir, openSync, renameSync: rename });
+    Object.defineProperty(process, "platform", platform);
+    syncBuiltinESMExports();
+  }
+}
+
+test("a connector can be installed, updated and removed under the file rules of Windows", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-windows-"));
+  closeDb();
+  initDb(join(dataDir, "pdpp.sqlite"));
+  const store = createFileConnectorInstallStore(dataDir);
+  const newer = `sha256:${"c".repeat(64)}`;
+  const service = createConnectorInstallService({
+    assertUninstallAllowed: async () => {},
+    catalogLoader: async () => [
+      { ...entry, latest: false },
+      { ...entry, digest: newer, latest: true, version: "1.0.1" },
+    ],
+    dataDir,
+    installArtifact: (root) => writeFixture(root),
+    registerManifest: () => Promise.resolve(),
+    removeActivation: () => Promise.resolve(),
+    store,
+  });
+  try {
+    await withWindowsFileRules(dataDir, async () => {
+      const first = await service.install("github", digest);
+      assert.equal(first.root, join(dataDir, "connectors", "github", digest.replace(":", "-")));
+      assert.equal((await service.install("github", digest)).root, first.root, "the same release is found again");
+      assert.equal((await service.update("github")).digest, newer);
+      assert.ok(await resolveActiveConnectorPath(store, "github"));
+      await service.uninstall("github");
+      assert.equal(existsSync(join(dataDir, "connectors", "github")), false);
+      assert.equal(await store.getActive("github"), null);
+    });
+  } finally {
+    closeDb();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("only Windows changes the name of an installed release's folder", () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    assert.equal(installedReleaseRoot("/data", "github", digest, platform), `/data/connectors/github/${digest}`);
+  }
+  assert.equal(
+    installedReleaseRoot("/data", "github", digest, "win32"),
+    `/data/connectors/github/${digest.replace(":", "-")}`
+  );
 });
 
 test("uninstall refuses sources including revoked connections", async () => {
