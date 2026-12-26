@@ -12,13 +12,13 @@ export type Tier = "supported" | "preview" | "development";
 /** How a person sets a connector up, as far as the page needs it: a command on the computer that has the data, a file they export, or their account. */
 export type Setup = "computer" | "file" | "account";
 
-/** What the page says of a service a person cannot add yet. Every place that says it takes the words from here. */
-export const IN_DEVELOPMENT = "in development";
-
-/** How a service shows on the wall: a person can add it today, or it is still being built. */
+/** What the page knows of a service: released or in preview, so it counts, or still being built. A chip still being built is drawn lighter, and the key above the wall says what that means (COMING_NEXT). */
 export type WallTier = "offered" | "development";
 
-/** Every count on the page is of the services offered or of those in development. */
+/** What the page calls a service still being built, in the key above the wall and on its chip for a screen reader. */
+export const COMING_NEXT = "Coming next";
+
+/** The names a <Count> may carry. */
 export const isWallTier = (value: string | undefined): value is WallTier => value === "offered" || value === "development";
 
 export interface CatalogEntry {
@@ -129,8 +129,8 @@ export function readCatalog(raw: unknown): Catalog {
 const RANK: Readonly<Record<Tier, number>> = { development: 2, preview: 1, supported: 0 };
 /** What decides whether a connector is offered: its tier and how it is set up. */
 type Listing = Pick<CatalogEntry, "tier" | "setup">;
-/** Offered exactly when the app's Add page offers it to a person who has turned on none of the app's switches. */
-const isOffered = (listing: Listing): boolean => isSourceOfferedInAdd({ onThisComputer: listing.setup === "computer", tier: listing.tier }, { deviceSources: false, earlyFeatures: false });
+/** Counted when a person can add it in the app and it is past development: released and preview services alike (Tim, 25 December). */
+const isOffered = (listing: Listing): boolean => listing.tier !== "development" && isSourceOfferedInAdd({ onThisComputer: listing.setup === "computer", tier: listing.tier }, { deviceSources: true, earlyFeatures: true });
 const wallTier = (listing: Listing): WallTier => (isOffered(listing) ? "offered" : "development");
 /** The better of two connectors for one service: one the app offers, then the better tier; the first when they tie. */
 const best = <T extends Listing>(a: T, b: T): T => {
@@ -191,8 +191,8 @@ function wallIndex(areas: readonly WallArea[], sameService: Readonly<Record<stri
 }
 
 /**
- * What the catalog says about each service on the wall. A service is offered when the app's own rule (isSourceOfferedInAdd, every
- * switch off) offers one of its connectors: today that means supported, and not set up by a command on the person's own computer. A wall service the catalog has no connector for is not in `tiers` at all: the wall
+ * What the catalog says about each service on the wall. A service is offered when one of its connectors is (isOffered):
+ * released or in preview, whichever way it is set up. A wall service the catalog has no connector for is not in `tiers` at all: the wall
  * shows only what the catalog lists, and a service returns by itself when a catalog lists it. A connector neither on the wall
  * nor in sameService is matched by name to a wall service (another way to collect it), else it is an extra service.
  * A key listed twice is one connector first (collapseConnectors).

@@ -10,16 +10,15 @@
 // With two cards or more the tabs and their progress lines turn the cards; one card is shown alone, with no tabs and nothing that
 // advances; no card, and nothing is drawn. When the browser learns of a newer catalog (stage-live.ts), a card that draws on a service it
 // no longer lists at all is taken away, with its tab, and so is that service's mark; the stage then follows the same rules for the cards left.
-// A mark of a service in development has a dashed edge, like its chip on the wall, and a key under the tabs says what the edge means.
 // The mark at position i of `tiles` rests at place i (stage-spots.ts); a mark past the last place has none on a laptop. On a phone the marks are one
 // block above the card, the first PHONE_MARKS of markOrder.
 
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { IN_DEVELOPMENT } from "./catalog.ts";
-import { type BuiltService, cardShowing, inDevelopment, liveServices, noLiveServices, stageNow, subscribeLiveServices, tabColumns } from "./stage-live.ts";
+import { cardShowing, liveServices, noLiveServices, stageNow, subscribeLiveServices, tabColumns } from "./stage-live.ts";
 import { markOrder, PHONE_MARKS, spotsFor } from "./stage-spots.ts";
 
-export interface StageTile extends BuiltService {
+export interface StageTile {
+  readonly id: string;
   readonly mark: ReactNode;
 }
 
@@ -66,7 +65,6 @@ export function Stage({
   // Each mark rests at the place of its own position in `tiles`; the phone shows the marks of services a card draws on first, then the rest, up to PHONE_MARKS.
   const spots = spotsFor(tiles.length);
   const placed = markOrder(tiles, drawnFrom);
-  const building = new Set(tiles.filter((tile) => inDevelopment(tile, newer)).map((tile) => tile.id));
 
   const show = (index: number) => {
     setChosen(index);
@@ -152,7 +150,6 @@ export function Stage({
                 data-phone={rank < PHONE_MARKS ? undefined : "off"}
                 data-size={spot?.size}
                 data-spot={spot ? undefined : "none"}
-                data-tier={building.has(tile.id) ? "development" : "offered"}
                 data-tile={tile.id}
                 key={tile.id}
                 style={{ "--drift": (own * 37) % 11, "--x": spot?.x, "--y": spot?.y } as CSSProperties}
@@ -179,14 +176,6 @@ export function Stage({
             </button>
           ))}
         </div>
-      ) : null}
-      {building.size > 0 ? (
-        <p className="site-legend site-stage__key">
-          <span className="site-legend__item">
-            <span aria-hidden="true" className="site-legend__swatch" data-tier="development" />
-            {IN_DEVELOPMENT}
-          </span>
-        </p>
       ) : null}
     </div>
   );

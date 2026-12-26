@@ -32,7 +32,7 @@ const source = (id: string, name: string): Source => ({ id, name });
 export const LIFE_AREAS: readonly LifeArea[] = [
   {
     key: "talk",
-    line: "Messages and email, from the apps you had them in.",
+    line: "Every conversation, in every app you had it in.",
     sources: [
       source("imessage", "iMessage"),
       source("whatsapp", "WhatsApp"),
@@ -47,7 +47,7 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
   {
     key: "body",
-    line: "Sleep, heart, runs and rides, from your watch, ring or running app.",
+    line: "Sleep, heart, runs and rides, from every wearable you have owned.",
     sources: [
       source("apple_health", "Apple Health"),
       source("oura", "Oura"),
@@ -80,7 +80,7 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
   {
     key: "ai",
-    line: "What you worked out with one AI, readable by the next.",
+    line: "Everything you ever worked out with one AI, readable by the next.",
     sources: [
       source("chatgpt", "ChatGPT"),
       source("anthropic", "Claude"),
@@ -151,22 +151,22 @@ export interface Kind {
   readonly services: readonly string[];
 }
 
-/** Each service on the wall as a kind of its own, by its name there: for a sentence that names services. */
-const SERVICE_KINDS: ReadonlyMap<string, Kind> = new Map(LIFE_AREAS.flatMap((area) => area.sources).map((source) => [source.id, { services: [source.id], words: source.name }] as const));
-
-/** The services the opening paragraph names, in this order: only those a person can add today (sentences.ts). */
-export const OPENING_KINDS: readonly Kind[] = ["chatgpt", "amazon", "whatsapp", "reddit", "uber"].flatMap((id) => SERVICE_KINDS.get(id) ?? []);
-
-/** The services the sentence about exported files can name: any on the wall, in the wall's order. */
-export const FILE_KINDS: readonly Kind[] = [...SERVICE_KINDS.values()];
+/** The five kinds of thing the opening paragraph names, each with the wall services that hold it. */
+export const OPENING_KINDS: readonly Kind[] = [
+  { services: ["whatsapp", "gmail", "imessage", "groupme", "discord_browser", "signal", "slack", "google_messages"], words: "messages" },
+  { services: ["apple_health", "oura", "whoop", "strava", "garmin_browser", "fitbit"], words: "health" },
+  { services: ["ynab", "chase", "usaa", "venmo"], words: "money" },
+  { services: ["spotify", "youtube", "netflix_export", "jellyfin"], words: "music" },
+  { services: ["github", "claude_code", "codex"], words: "code" },
+];
 
 /** The kinds of data the sentence above the wall can name, one at a time: only those of a service a person signs in to (sentences.ts). */
 export const WALL_KINDS: readonly Kind[] = [
-  { services: ["gmail"], words: "emails" },
-  { services: ["groupme", "whatsapp", "imessage", "signal", "slack", "discord_browser", "google_messages"], words: "messages" },
-  { services: ["amazon", "doordash", "uber", "wholefoods", "heb", "shopify"], words: "orders" },
-  { services: ["steam"], words: "games" },
-  { services: ["chatgpt", "anthropic", "perplexity", "character_ai"], words: "chats" },
+  { services: ["gmail"], words: "email" },
+  { services: ["groupme", "whatsapp", "imessage", "signal", "slack", "discord_browser", "google_messages"], words: "message" },
+  { services: ["amazon", "doordash", "uber", "wholefoods", "heb", "shopify"], words: "order" },
+  { services: ["steam"], words: "game" },
+  { services: ["chatgpt", "anthropic", "perplexity", "character_ai"], words: "chat" },
 ];
 
 /** The services drawn as the letter tile whatever mark the app has for their connectors (`letterTile` on their entries above). */
@@ -188,10 +188,10 @@ export const SAME_SERVICE: Readonly<Record<string, string>> = {
 
 /** Apps that accept a server the person adds themselves (MCP), by who uses them. Their marks are in client-marks.ts. */
 export const CLIENT_GROUPS: readonly { readonly title: string; readonly line: string; readonly apps: readonly string[] }[] = [
-  { apps: ["ChatGPT", "Claude", "Gemini", "Perplexity", "Mistral Vibe"], line: "Assistants for everyday questions.", title: "Everyday assistants" },
+  { apps: ["ChatGPT", "Claude", "Gemini", "Perplexity", "Mistral Vibe"], line: "The assistants most people already have open.", title: "Everyday assistants" },
   { apps: ["Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity"], line: "Your history, in the terminal and the editor.", title: "Coding agents" },
-  { apps: ["Open WebUI", "LM Studio", "LibreChat", "AnythingLLM"], line: "Apps that can run models on your own computer.", title: "Self-hosted AI" },
-  { apps: ["Proton Lumo", "Maple AI"], line: "Hosted assistants whose makers say they cannot read your chats.", title: "Private by design" },
+  { apps: ["Open WebUI", "LM Studio", "LibreChat", "AnythingLLM"], line: "Run the model at home, and nothing leaves the house.", title: "Self-hosted AI" },
+  { apps: ["Proton Lumo", "Maple AI"], line: "Hosted assistants built so their makers cannot read your chats.", title: "Private by design" },
 ];
 
 export interface Evidence {
@@ -236,15 +236,9 @@ export function momentsOnWall(moments: readonly StageMoment[], onWall: ReadonlyS
   return cardsOnWall(moments.map(servicesOf), onWall).flatMap((index) => moments[index] ?? []);
 }
 
-/** The cards with those a person can get today first: every service offered. Within each part the order given stays. */
-export const offeredFirst = (moments: readonly StageMoment[], offered: ReadonlySet<string>): StageMoment[] => {
-  const today = (moment: StageMoment): boolean => servicesOf(moment).every((id) => offered.has(id));
-  return [...moments.filter(today), ...moments.filter((moment) => !today(moment))];
-};
-
 /**
  * The thirty marks resting on the opening's painting, as on 9 December: fifteen in the left field, then fifteen in the right (stage-spots.ts gives
- * each its place by its position here). A mark shows when its service is on the wall; one in development has a dashed edge, like its chip on the wall.
+ * each its place by its position here). A mark shows when its service is on the wall.
  */
 export const STAGE_TILES: readonly string[] = [
   "whatsapp", "oura", "gmail", "chase", "spotify", "google_maps", "google_calendar", "strava", "notion", "venmo",
@@ -279,7 +273,6 @@ export function openingMarks(usable: (id: string) => boolean): string[] {
 // person's records (moments.ts); these move to e2e/scenes/scenes/site-person.ts, with tests, before release.
 export const DESIGN_MOMENTS: readonly StageMoment[] = [
   {
-    ask: "What should I know before dinner tonight?",
     key: "friends",
     message: "Dinner with Maya at 7. She just signed up for her first marathon, you still owe her $24 for climbing, and you promised to watch Severance.",
     rows: [
@@ -289,8 +282,7 @@ export const DESIGN_MOMENTS: readonly StageMoment[] = [
     ],
     sources: [source("google_calendar", "Google Calendar"), source("whatsapp", "WhatsApp"), source("venmo", "Venmo"), source("netflix_export", "Netflix")],
     tab: "Friends",
-    // Asked, not started by the assistant: that needs one assistant tested end to end first.
-    who: "Sam asked Claude",
+    who: "Claude, an hour before dinner",
   },
   {
     ask: "Why am I so tired lately?",

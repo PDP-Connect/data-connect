@@ -8,14 +8,17 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import ts from "typescript";
 import { productNouns, productPageNames } from "@pdpp/display/product-words";
+import { COMING_NEXT, NEW_CARD_LINE } from "./catalog.ts";
 
 const APP = dirname(new URL(import.meta.url).pathname);
-const COPY_FILES = ["(site)/page.tsx", "life.ts", "(site)/layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "assistant-plans.ts", "count-lines.tsx", "development-line.tsx", "stage.tsx", "sentences.ts", "kinds-sentence.tsx", "downloads.ts", "download-link.tsx"];
+const APPROVED = join(APP, "../../approved.json");
+const COPY_FILES = ["(site)/page.tsx", "life.ts", "(site)/layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "count-lines.tsx", "stage.tsx", "sentences.ts", "kinds-sentence.tsx", "downloads.ts", "download-link.tsx"];
 
 /** JSX attributes whose values are addresses, keys or classes, not words a visitor reads. */
 const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|target|loading|tier|htmlFor|d|viewBox|rx|width|height|aria-labelledby|aria-hidden|data-[\w-]+)$/;
@@ -26,7 +29,7 @@ const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|ta
  */
 const KEPT: Readonly<Record<string, string>> = {
   // The developer card: a data source is a connector, and the card links to the connectors repository.
-  "Every data source is a small open source connector. If a service shows you your data, one can often be written for it.": "developer card",
+  "Every data source is a small open source connector. If a service shows you your data, one can be written for it.": "developer card",
   "Build a connector": "developer card",
   // The footer's link to the connectors repository is named for the repository.
   Connectors: "footer link to the data-connectors repository",
@@ -141,6 +144,19 @@ test("the page's copy uses the app's words for data sources, assistants and conn
   for (const name of COPY_FILES) {
     assert.deepEqual(wordViolations(visibleCopy(read(name), name)), [], name);
   }
+});
+
+/**
+ * The page's words and look belong to the DataConnect design lead (apps/site/AGENTS.md). approved.json holds every word a visitor reads and the mark of each
+ * stylesheet, as the lead last approved them, so no change to either goes live by accident.
+ */
+test("the page's words and look are the ones the design lead approved", () => {
+  const now = {
+    look: Object.fromEntries(["site.css", "site-tokens.css"].map((name) => [name, createHash("sha256").update(read(`../styles/${name}`)).digest("hex")])),
+    words: { ...Object.fromEntries(COPY_FILES.map((name) => [name, visibleCopy(read(name), name)])), "catalog.ts": [COMING_NEXT, NEW_CARD_LINE] },
+  };
+  if (process.env.SITE_APPROVED_BY_DESIGN_LEAD === "1") writeFileSync(APPROVED, `${JSON.stringify(now, null, 2)}\n`);
+  assert.deepEqual(now, JSON.parse(readFileSync(APPROVED, "utf8")), "The site's words or look changed. Only the design lead approves that, after seeing the page: read apps/site/AGENTS.md.");
 });
 
 test("every kept exception still appears in the copy", () => {
