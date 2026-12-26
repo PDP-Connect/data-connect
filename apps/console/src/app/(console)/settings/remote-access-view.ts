@@ -30,7 +30,7 @@ export type ListedWay = RouteWay & { need: NeedReach };
  */
 export type StateAnswer = { passwordSet: boolean | null; route: RouteSnapshot | null; stayOn: StayOnState | null; exposure?: RouteExposure; exposurePending?: boolean };
 /** What GET /ways answers. */
-export type WaysAnswer = { ways: ListedWay[]; absent: { way: string | null; need: NeedReach; provider?: string | null; missing?: string[] }[] };
+export type WaysAnswer = { ways: ListedWay[]; absent: { way: string | null; need: NeedReach }[] };
 
 // --- Words -----------------------------------------------------------------------------------------
 
@@ -52,21 +52,6 @@ export const POSSIBLY_LIVE = "Unknown, possibly live";
 export const CHOOSE_A_WAY = "Choose a way";
 export const RECOMMENDED = "Recommended";
 export const OTHER_WAYS = "Other ways";
-export const LASTING_ADDRESS = {
-  name: "An address that stays the same",
-  what: "Tailscale, a free app from another company, gives this computer an address that does not change. Tailscale can’t read what passes through.",
-  how: "Install Tailscale, open it and sign in. This page notices it by itself and shows the next step.",
-  button: "Get Tailscale",
-  link: "https://tailscale.com/download",
-  // The library also leaves Tailscale out while its network allows no certificates or no public address, and does not say which.
-  stuck: "Already signed in, and nothing changes here? Then your Tailscale network has to allow two things first:",
-  allow: [
-    { label: "HTTPS certificates", link: "https://login.tailscale.com/admin/dns" },
-    { label: "public addresses, which Tailscale calls Funnel", link: "https://login.tailscale.com/admin/acls" },
-  ],
-} as const;
-/** While the page waits for the person to install a way, it looks at this computer this often. */
-export const INSTALL_POLL_MS = 15_000;
 export const WORKS_FROM_INTERNET = "Works from the internet";
 export const WORKS_ON_DEVICES = "Works on your devices";
 export const WORKS_ON_NETWORK = "Works on this network";
@@ -286,17 +271,6 @@ export function wayRows(ways: WaysAnswer | null, assistant: ViewInput["assistant
     { ...wayRow(first, assistant), recommended: true },
     ...listed.filter((way) => way !== first).map((way) => wayRow(way, assistant)),
   ];
-}
-
-/**
- * Whether to say how to get an address that stays: no listed way suits an assistant, and the library left Tailscale out
- * because it is not installed or not signed in here. The library lists a way only once its program is ready, so without
- * this a new person sees only addresses that change, and never learns that a free one that stays exists. It is the one
- * place that names a way (LASTING_ADDRESS); every other way speaks for itself.
- */
-export function lastingAddressMissing(ways: WaysAnswer | null, assistant: ViewInput["assistant"]): boolean {
-  if (!ways || (assistant && assistant.reach !== "internet") || ways.ways.some((way) => way.need === "internet" && suitsAssistant(way))) return false;
-  return ways.absent.some((row) => row.need === "internet" && row.provider === "tailscale-funnel" && row.missing?.includes("ready route"));
 }
 
 function placeAddressWorks(address: NonNullable<RouteSnapshot["address"]>): string {

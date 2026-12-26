@@ -14,9 +14,8 @@ import type { HostSettings } from "pdpp-reference-implementation/reachability-ho
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
-import { Button, buttonClass } from "../components/button.tsx";
+import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
-import { OpenExternalLink } from "../components/open-external-link.tsx";
 import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
 import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { CopyAddress } from "../connect/copy-address.tsx";
@@ -49,9 +48,6 @@ import {
   CHECK_AGAIN,
   COPY_DETAILS,
   CHOOSE_A_WAY,
-  INSTALL_POLL_MS,
-  LASTING_ADDRESS,
-  lastingAddressMissing,
   NO_WAYS,
   SETTINGS_UNREADABLE,
   SETTINGS_UNREADABLE_LABEL,
@@ -118,79 +114,38 @@ function StatusRow({ headline, rest }: { headline: string; rest?: ReactNode }) {
   );
 }
 
-/** The first way offered carries the screen's one filled button; the ways after it are quiet. */
-const wayTone = (quiet: boolean) => ({ tone: quiet ? "outlined" : "filled" }) as const;
-
-/** One way to be reached: its name, what is said about it, and its one button. */
-function WayBlock({ heading, name, children, action }: { heading: ReactNode; name: string; children: ReactNode; action: ReactNode }) {
+/** One way: what it states about itself, and the button that turns it on. */
+function WayItem({ way, heading, label, disabled, quiet = false, onTurnOn }: { way: WayRow; heading: ReactNode; label: string; disabled: boolean; quiet?: boolean; onTurnOn: (way: WayRow) => void }) {
   return (
     <div className="grid gap-2 border-border/70 border-t py-3">
       {heading ? <Caption as="p">{heading}</Caption> : null}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
-          <p className="rr-g-text-body font-medium">{name}</p>
-          {children}
+          <p className="rr-g-text-body font-medium">{way.name}</p>
+          {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
+          {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
+          {way.support ? (
+            <div>
+              <CopyButton label={COPY_DETAILS} text={way.support} />
+            </div>
+          ) : null}
         </div>
-        {action}
+        <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone={quiet ? "outlined" : "filled"} type="button">
+          {label}
+        </Button>
       </div>
     </div>
   );
 }
 
-/** One way: what it states about itself, and the button that turns it on. */
-function WayItem({ way, heading, label, disabled, quiet = false, onTurnOn }: { way: WayRow; heading: ReactNode; label: string; disabled: boolean; quiet?: boolean; onTurnOn: (way: WayRow) => void }) {
-  const turnOn = (
-    <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} type="button" {...wayTone(quiet)}>
-      {label}
-    </Button>
-  );
-  return (
-    <WayBlock action={turnOn} heading={heading} name={way.name}>
-      {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
-      {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
-      {way.support ? (
-        <div>
-          <CopyButton label={COPY_DETAILS} text={way.support} />
-        </div>
-      ) : null}
-    </WayBlock>
-  );
-}
-
-/** How to get an address that stays, where the program that gives it is not ready on this computer. */
-function LastingAddress() {
-  const get = (
-    <OpenExternalLink className={buttonClass(wayTone(false))} href={LASTING_ADDRESS.link} rel="noreferrer" target="_blank">
-      {LASTING_ADDRESS.button}
-    </OpenExternalLink>
-  );
-  return (
-    <WayBlock action={get} heading={RECOMMENDED} name={LASTING_ADDRESS.name}>
-      <p className="rr-g-text-body text-muted-foreground">{LASTING_ADDRESS.what}</p>
-      <p className="rr-g-text-body text-muted-foreground">{LASTING_ADDRESS.how}</p>
-      <p className="rr-g-text-body text-muted-foreground">
-        {LASTING_ADDRESS.stuck}{" "}
-        {LASTING_ADDRESS.allow.map(({ label, link }, index) => (
-          <span key={link}>
-            {index > 0 ? " and " : null}
-            <OpenExternalLink className="underline underline-offset-4" href={link} rel="noreferrer" target="_blank">{label}</OpenExternalLink>
-          </span>
-        ))}
-        .
-      </p>
-    </WayBlock>
-  );
-}
-
-function WaysList({ ways, label, disabled, lasting, onTurnOn, onCheckAgain }: { ways: WayRow[]; label: string; disabled: boolean; lasting: boolean; onTurnOn: (way: WayRow) => void; onCheckAgain: () => void }) {
+function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: WayRow[]; label: string; disabled: boolean; onTurnOn: (way: WayRow) => void; onCheckAgain: () => void }) {
   const recommended = ways.find((way) => way.recommended);
   const others = ways.filter((way) => way !== recommended);
-  const headingOf = (way: WayRow) => recommended || lasting ? OTHER_WAYS : way.heading;
+  const headingOf = (way: WayRow) => recommended ? OTHER_WAYS : way.heading;
   return (
     <fieldset aria-label={CHOOSE_A_WAY} className="grid gap-1" disabled={disabled}>
       <legend className="rr-g-text-body">{CHOOSE_A_WAY}</legend>
       {recommended ? <WayItem disabled={disabled} heading={RECOMMENDED} label={label} onTurnOn={onTurnOn} way={recommended} /> : null}
-      {lasting ? <LastingAddress /> : null}
       {others.map((way, index) => (
         <WayItem
           disabled={disabled}
@@ -198,7 +153,7 @@ function WaysList({ ways, label, disabled, lasting, onTurnOn, onCheckAgain }: { 
           key={way.key}
           label={label}
           onTurnOn={onTurnOn}
-          quiet={recommended !== undefined || lasting}
+          quiet={recommended !== undefined}
           way={way}
         />
       ))}
@@ -400,11 +355,10 @@ export function RemoteAccessSetting({
   const unsupportedPlatform = reportedName !== null && !REMOTE_ACCESS_PLATFORMS.has(reportedName) ? reportedName : null;
   const platformConfirmed = reportedName !== null && unsupportedPlatform === null;
   const platformUnknown = capabilitiesRead && reportedName === null;
-  const assistant = assistantName || assistantReach ? { ...(assistantName ? { name: assistantName } : {}), ...(assistantReach ? { reach: assistantReach } : {}) } : undefined;
   const view: RemoteAccessView = remoteAccessView({
     state: answer,
     ways,
-    assistant,
+    assistant: { ...(assistantName ? { name: assistantName } : {}), ...(assistantReach ? { reach: assistantReach } : {}) },
     now: readAt,
     dates,
   });
@@ -419,16 +373,6 @@ export function RemoteAccessSetting({
       current = false;
     };
   }, [passwordMissing, canOpenPasswordWindow]);
-
-  // Only the desktop app runs on the person's own computer; on a server, Tailscale would belong on its host.
-  const lasting = view.screen === "off" && !view.passwordMissing && host.known && lastingAddressMissing(ways, assistant);
-  useEffect(() => {
-    if (!lasting) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) waysCurrent.current = false;
-    }, INSTALL_POLL_MS);
-    return () => clearInterval(timer);
-  }, [lasting]);
 
   async function send<T>(path: string, body?: Record<string, unknown>): Promise<T> {
     const result = await request(path, body);
@@ -714,7 +658,7 @@ export function RemoteAccessSetting({
                       Checking this computer…
                     </p>
                   </BoundedLoading>
-                ) : view.ways.length === 0 && !lasting ? (
+                ) : view.ways.length === 0 ? (
                   <div className="grid gap-3">
                     <p className="rr-g-text-body" role="status">
                       {NO_WAYS}
@@ -726,7 +670,7 @@ export function RemoteAccessSetting({
                     </div>
                   </div>
                 ) : (
-                  <WaysList disabled={waiting} lasting={lasting} label={view.turnOnLabel} onCheckAgain={checkAgain} onTurnOn={(way) => void turnOn(way)} ways={view.ways} />
+                  <WaysList disabled={waiting} label={view.turnOnLabel} onCheckAgain={checkAgain} onTurnOn={(way) => void turnOn(way)} ways={view.ways} />
                 )}
               </div>
             )}

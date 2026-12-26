@@ -205,22 +205,6 @@ test("a failed ways check in app setup stops loading and can be retried", async 
   }, { assistantName: "ChatGPT" });
 });
 
-const desktopHost = { "/host-settings": ok({ known: true, value: { revision: "1", mode: "off", password: { known: true, value: true }, confinement: { known: true, value: true }, port: { known: true, value: 7664 }, target: { known: true, value: "127.0.0.1:7664" } } }) };
-const tailscaleNotReady = { way: "tailscale-funnel:durable", provider: "tailscale-funnel", need: "internet", missing: ["account", "ready route"] };
-
-test("where Tailscale is not ready, the page first says how to get an address that stays; the changing one comes after it", async () => {
-  const ways = { "/state": stateOf(null), "/ways": ok({ ways: [way("localhost-run:session", "Temporary address")], absent: [tailscaleNotReady] }) };
-  await withScreen({ ...desktopHost, ...ways }, async ({ container, text }) => {
-    assert.match(text(), /Recommended[\s\S]*An address that stays the same[\s\S]*Get Tailscale[\s\S]*Other ways[\s\S]*Temporary address/u);
-    assert.equal(container.querySelector('a[href="https://tailscale.com/download"]')?.textContent, "Get Tailscale");
-    // Signed in but not yet allowed looks the same to the library: the person must not be left with "sign in" only.
-    assert.match(text(), /Already signed in, and nothing changes here\?/u);
-    for (const page of ["dns", "acls"]) assert.ok(container.querySelector(`a[href="https://login.tailscale.com/admin/${page}"]`), page);
-  }, { assistantName: "Claude", assistantReach: "internet" });
-  // On a server, this computer is not the one that would need Tailscale.
-  await withScreen(ways, async ({ text }) => assert.doesNotMatch(text(), /Get Tailscale/u), { assistantName: "Claude", assistantReach: "internet" });
-});
-
 test("while the ways are looked for, the page for an assistant says so", async () => {
   let answer: (value: Result) => void = () => undefined;
   await withScreen({ "/state": stateOf(null), "/ways": () => new Promise<Result>((resolve) => { answer = resolve; }) }, async ({ settle, text }) => {
