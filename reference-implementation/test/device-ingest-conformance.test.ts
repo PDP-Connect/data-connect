@@ -4472,12 +4472,12 @@ async function runRefusedRecordOracle(driver: Driver): Promise<void> {
 /** A record without a key, or without data, is refused alone and kept as it came. */
 async function runIncompleteRecordOracle(driver: Driver): Promise<void> {
   const device = await enrollConfiguredDevice(driver, "incomplete-record");
-  const { record_key: _key, ...withoutKey } = deviceRecord("no-key", "without a key");
-  const { data: _data, ...withoutData } = deviceRecord("no-data", "");
+  const without = (record: DeviceRecord, field: string) =>
+    Object.fromEntries(Object.entries(record).filter(([name]) => name !== field));
   const damaged = [
-    withoutKey,
+    without(deviceRecord("no-key", "without a key"), "record_key"),
     { ...deviceRecord("null-key", "null key"), record_key: null },
-    withoutData,
+    without(deviceRecord("no-data", ""), "data"),
     { ...deviceRecord("null-data", ""), data: null },
     { ...deviceRecord("null-data-delete", ""), data: null, op: "delete" },
   ];

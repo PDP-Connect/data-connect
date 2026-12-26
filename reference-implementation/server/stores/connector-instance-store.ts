@@ -610,19 +610,23 @@ export class ConnectorInstanceDeleteError extends Error {
  * another connection that shares a file. If that one is being deleted too and held its own row first, each delete would
  * wait for the other. Files first, in one order: the delete that gets a shared file finishes, the other waits for it.
  */
-async function lockConnectionFilesPostgres(client: PostgresTransactionClient, connectorInstanceId: string): Promise<void> {
+async function lockConnectionFilesPostgres(client: PostgresTransactionClient, instance: ConnectorInstance): Promise<void> {
   try {
     await client.query(
-      `SELECT COUNT(*) FROM (
-         SELECT 1 FROM blobs
+      `WITH own AS (
+         SELECT connector_instance_id FROM connector_instances
+          WHERE connector_instance_id = $1 AND owner_subject_id = $2
+       ), locked AS (
+         SELECT blob_id FROM blobs
           WHERE blob_id IN (
-            SELECT blob_id FROM blob_bindings WHERE connector_instance_id = $1
+            SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
             UNION
-            SELECT blob_id FROM blobs WHERE connector_instance_id = $1
+            SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
           )
           ORDER BY blob_id FOR UPDATE
-       ) locked`,
-      [connectorInstanceId]
+       )
+       SELECT COUNT(*) FROM locked`,
+      [instance.connectorInstanceId, instance.ownerSubjectId]
     );
   } catch (err) {
     throw (err as { code?: string } | null)?.code === "55P03" ? new StorageLockTimeoutError({ cause: err }) : err;
@@ -2506,7 +2510,7 @@ export function createPostgresConnectorInstanceStore() {
           // Order table and source locks before inspecting claims. The source
           // lock fences a publisher attaching a previously unbound claim.
           await client.query("LOCK TABLE manual_import_sets IN ROW EXCLUSIVE MODE");
-          await lockConnectionFilesPostgres(client, connectorInstanceId);
+          await lockConnectionFilesPostgres(client, instance);
           await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [connectorInstanceId]);
           // Get row locks in a separate statement so the next read sees any
           // reservation that committed while those locks were being acquired.

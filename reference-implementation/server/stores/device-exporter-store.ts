@@ -1630,38 +1630,34 @@ export function createPostgresDeviceExporterStore() {
     },
 
     async refreshProcessingAttemptContext(record: Row) {
-      await withPostgresTransaction(async (client: PostgresTransactionClient) => {
-        const { rows } = await client.query(
-          `SELECT record_count, durable_prefix_count, manifest_fingerprint, record_positions_json
-             FROM device_ingest_batch_outcomes
-            WHERE device_id = $1 AND batch_id = $2
-            FOR UPDATE`,
-          [record.deviceId, record.batchId]
-        );
-        const existing = mapOutcome(rows[0]);
-        const next = existing && restartedReservation(existing, record as RefreshedAttempt);
-        const result =
-          next &&
-          (await client.query(
-            `UPDATE device_ingest_batch_outcomes
-                SET durable_prefix_count = $8, record_positions_json = $9, record_count = $10,
-                    manifest_fingerprint = $11, semantic_capability_identity = $12
-              WHERE device_id = $1 AND batch_id = $2 AND body_hash = $3
-                AND source_instance_id = $4 AND connector_instance_id = $5
-                AND connector_id = $6 AND batch_seq = $7 AND status = 'processing'`,
-            [
-              ...reservationIdentityBinds(record),
-              next.prefix,
-              serializePositions(next.positions),
-              record.recordCount,
-              record.manifestFingerprint,
-              record.semanticCapabilityIdentity,
-            ]
-          ));
-        if (result?.rowCount !== 1) {
-          throw retryableReservationError("device ingest reservation context is no longer current");
-        }
-      });
+      const existing = await this.getBatchOutcome(record.deviceId, record.batchId);
+      const next = existing && restartedReservation(existing, record as RefreshedAttempt);
+      // Only while the row is still as read: a save of an older attempt can move the prefix in between.
+      const result =
+        next &&
+        (await postgresQuery(
+          `UPDATE device_ingest_batch_outcomes
+              SET durable_prefix_count = $8, record_positions_json = $9, record_count = $10,
+                  manifest_fingerprint = $11, semantic_capability_identity = $12
+            WHERE device_id = $1 AND batch_id = $2 AND body_hash = $3
+              AND source_instance_id = $4 AND connector_instance_id = $5
+              AND connector_id = $6 AND batch_seq = $7 AND status = 'processing'
+              AND durable_prefix_count = $13 AND record_count = $14 AND manifest_fingerprint = $15`,
+          [
+            ...reservationIdentityBinds(record),
+            next.prefix,
+            serializePositions(next.positions),
+            record.recordCount,
+            record.manifestFingerprint,
+            record.semanticCapabilityIdentity,
+            existing.durablePrefixCount,
+            existing.recordCount,
+            existing.manifestFingerprint,
+          ]
+        ));
+      if (result?.rowCount !== 1) {
+        throw retryableReservationError("device ingest reservation context is no longer current");
+      }
       return this.getBatchOutcome(record.deviceId, record.batchId);
     },
 

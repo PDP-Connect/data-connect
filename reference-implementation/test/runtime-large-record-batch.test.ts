@@ -12,7 +12,6 @@ import { getDb } from "../server/db.ts";
 import { MAX_REFUSED_RECORD_GAPS, refusedRecordGapKey } from "../runtime/unstorable-record-gaps.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { getSyncState } from "../server/records.ts";
-import { RECORD_REJECTION_CONNECTION_QUOTA_COUNT_ENV } from "../server/stores/record-rejection-store.ts";
 import {
   closeServer,
   MINIMAL_MANIFEST,
@@ -203,16 +202,6 @@ test("a refused copy before a good one in the same group leaves nothing missing"
 });
 
 test("one sync notes a limited number of refused records, and still finishes", async (t) => {
-  // The server's own limit on receipts would end the sync first.
-  const quota = process.env[RECORD_REJECTION_CONNECTION_QUOTA_COUNT_ENV];
-  process.env[RECORD_REJECTION_CONNECTION_QUOTA_COUNT_ENV] = String(MAX_REFUSED_RECORD_GAPS * 2);
-  t.after(() => {
-    if (quota === undefined) {
-      delete process.env[RECORD_REJECTION_CONNECTION_QUOTA_COUNT_ENV];
-    } else {
-      process.env[RECORD_REJECTION_CONNECTION_QUOTA_COUNT_ENV] = quota;
-    }
-  });
   const sync = await openSource(t);
   const { gaps, result, state } = await sync(
     Array.from({ length: MAX_REFUSED_RECORD_GAPS + 1 }, (_, i) => refused(`r${i}`))

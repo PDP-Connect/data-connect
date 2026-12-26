@@ -863,8 +863,8 @@ for (const code of ["connector_instance_not_found", "connector_instance_not_writ
       executeRecordsIngest(
         defaultInput(),
         defaultDeps({
-          ingestRecord: (record) => {
-            if ((record as { id?: string }).id === "r2") {
+          ingestRecord: (_connectorId, _connectorInstanceId, record) => {
+            if (record.id === "r2") {
               throw Object.assign(new Error("ended"), { code, retryable: false });
             }
           },
@@ -872,7 +872,7 @@ for (const code of ["connector_instance_not_found", "connector_instance_not_writ
             receipts += 1;
             throw new Error("no receipt is written");
           },
-        } as Partial<RecordsIngestDependencies>)
+        })
       ),
       (error: unknown) => error instanceof RecordsIngestConnectionEndedError && error.code === code
     );
