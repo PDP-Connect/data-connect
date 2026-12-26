@@ -175,6 +175,13 @@ test("/download/latest leads each computer to its own file, and a Mac only to a 
   assert.equal(await leadsTo("/download/latest", github(ALL, { latest: 429 }).fetch, MAC), `${RELEASES}/latest`);
 });
 
+test("when GitHub does not answer about the Mac files, Windows and Linux still get theirs", async () => {
+  const noMac = github(PUBLISHED, { "aarch64_signed.dmg": 429, "x86_64_signed.dmg": 429, feed: 429 }).fetch;
+  assert.equal(await leadsTo("/download/latest", noMac, WINDOWS), onGitHub("x64-setup.exe"));
+  assert.equal(await leadsTo("/download/latest", noMac, LINUX), onGitHub("amd64.deb"));
+  assert.equal(await leadsTo("/download/latest", noMac, MAC), `${RELEASES}/latest`);
+});
+
 test("/download/latest leads a phone back to the page and an unknown visitor to the release's page, and GitHub is not asked", async () => {
   const nobody: FetchFn = () => assert.fail("not asked");
   assert.equal(await leadsTo("/download/latest", nobody, IPHONE), "/");

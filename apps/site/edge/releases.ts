@@ -9,7 +9,7 @@
 // gets those of the newest release that has them, while Windows and Linux get the new release at once.
 
 import { deviceOf } from "../src/app/device.ts";
-import { DOWNLOAD_PATH, type Downloads, type Installer, LATEST_DOWNLOAD, type ReleaseFile, RELEASES as LATEST } from "../src/app/downloads.ts";
+import { DOWNLOAD_PATH, type Downloads, type Installer, INSTALLERS, LATEST_DOWNLOAD, type ReleaseFile, RELEASES as LATEST } from "../src/app/downloads.ts";
 import type { FetchFn } from "./registry.ts";
 
 const RELEASES = "https://github.com/PDP-Connect/data-connect/releases";
@@ -76,11 +76,14 @@ async function macFiles(fetchFn: FetchFn, latest: string): Promise<Downloads> {
   return {};
 }
 
-export async function fetchDownloads(fetchFn: FetchFn): Promise<Downloads> {
+const isMac = (installer: Installer) => installer === "macApple" || installer === "macIntel";
+
+/** The files to give for these installers. Only what they need is asked, so a Mac file GitHub says nothing about does not cost a Windows visitor theirs. */
+export async function fetchDownloads(fetchFn: FetchFn, installers: readonly Installer[] = INSTALLERS): Promise<Downloads> {
   const location = (await ask(fetchFn, LATEST)).headers.get("Location") ?? "";
   const latest = /\/releases\/tag\/v(\d+\.\d+\.\d+)$/.exec(location)?.[1];
   if (!latest) throw new Error("releases: no latest release");
-  const [others, mac] = await Promise.all([filesOf(fetchFn, latest, ["windows", "linuxDeb", "linuxAppImage"]), macFiles(fetchFn, latest)]);
+  const [others, mac] = await Promise.all([filesOf(fetchFn, latest, installers.filter((installer) => !isMac(installer))), installers.some(isMac) ? macFiles(fetchFn, latest) : {}]);
   return { ...others, ...mac };
 }
 
@@ -89,7 +92,7 @@ const FOR_DEVICE = { Linux: ["linuxDeb", "linuxAppImage"], Mac: ["macApple"], Wi
 
 /** Where the first of these installers is now, or the latest release's page when there is none or GitHub does not say. */
 async function current(fetchFn: FetchFn, installers: readonly Installer[]): Promise<string> {
-  const files = await fetchDownloads(fetchFn).catch((): Downloads => ({}));
+  const files = await fetchDownloads(fetchFn, installers).catch((): Downloads => ({}));
   const url = installers.map((installer) => files[installer]?.url).find((found) => found !== undefined);
   const [, version, name] = FILE.exec(url ?? "") ?? [];
   return version && name ? address(version, name) : LATEST;
