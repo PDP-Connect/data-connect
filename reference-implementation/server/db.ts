@@ -1590,6 +1590,7 @@ CREATE TABLE IF NOT EXISTS device_ingest_batch_outcomes (
   durable_prefix_count INTEGER NOT NULL DEFAULT 0,
   manifest_fingerprint TEXT NOT NULL DEFAULT '',
   semantic_capability_identity TEXT NOT NULL DEFAULT '',
+  record_positions_json TEXT,
   created_at      TEXT NOT NULL,
   accepted_at     TEXT,
   CHECK (status IN ('processing', 'accepted')),
@@ -3414,6 +3415,7 @@ function migrateDeviceIngestBatchOutcomes(raw: SqliteDatabase): void {
   if (!needsRebuild) {
     addColumnIfMissing(raw, "device_ingest_batch_outcomes", "manifest_fingerprint", "TEXT NOT NULL DEFAULT ''");
     addColumnIfMissing(raw, "device_ingest_batch_outcomes", "semantic_capability_identity", "TEXT NOT NULL DEFAULT ''");
+    addColumnIfMissing(raw, "device_ingest_batch_outcomes", "record_positions_json", "TEXT");
     return;
   }
   raw.exec(`
@@ -3433,6 +3435,7 @@ function migrateDeviceIngestBatchOutcomes(raw: SqliteDatabase): void {
       durable_prefix_count INTEGER NOT NULL DEFAULT 0,
       manifest_fingerprint TEXT NOT NULL DEFAULT '',
       semantic_capability_identity TEXT NOT NULL DEFAULT '',
+      record_positions_json TEXT,
       created_at TEXT NOT NULL,
       accepted_at TEXT,
       CHECK (durable_prefix_count >= 0 AND durable_prefix_count <= record_count),

@@ -171,7 +171,8 @@ fn get_filename_from_response(response: &reqwest::Response, url: &str) -> String
 fn get_folder_size(path: &PathBuf) -> u64 {
     let mut size = 0;
 
-    for entry in walkdir::WalkDir::new(path) {
+    // Without a limit a very deep folder uses up the open files, and the rest would be left out of the size.
+    for entry in walkdir::WalkDir::new(path).max_open(10) {
         if let Ok(entry) = entry {
             if entry.file_type().is_file() {
                 size += entry.metadata().map(|m| m.len()).unwrap_or(0);

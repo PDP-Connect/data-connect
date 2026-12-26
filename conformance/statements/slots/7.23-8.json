@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-8",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "isolated-control",
+    "role": "resource-server",
+    "level": "must-not",
+    "coreLine": 1819,
+    "coreText": "A delayed response, restore, replay, or clock discontinuity MUST NOT restart it.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-8"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The age of a token check is counted from the moment the question was sent. The server takes the longer of two clocks, one of which a change of the computer's time does not affect, so setting the time back gives no extra time (reference-implementation/server/request-introspection-scope.ts:96-103). An answer that says a token is active and arrives after its lifetime has ended is not used; the server asks once more, and if that answer is late too the token counts as inactive (reference-implementation/server/request-introspection-scope.ts:76-90). Checks are shared only between the steps of one assistant request and are not stored, so a restore or a restart cannot bring one back. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

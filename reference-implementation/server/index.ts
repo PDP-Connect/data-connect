@@ -466,6 +466,7 @@ import {
   queryRecordsAcrossBindings,
   resolveReadRequestBindings,
   setClientEventEnqueueHook,
+  takeDeleteTurnPostgres,
   teardownConnectionSearchProjection,
 } from "./records.ts";
 import {
@@ -3037,6 +3038,8 @@ function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwned
       deleteRecordRowsPostgres: (client, id) =>
         deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
       deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
+      takeDeleteTurnPostgres: (client, id) =>
+        takeDeleteTurnPostgres(client as Parameters<typeof takeDeleteTurnPostgres>[0], id),
       enumerateStreams: enumerateConnectionStreams,
       teardownProjection: teardownConnectionSearchProjection,
     },

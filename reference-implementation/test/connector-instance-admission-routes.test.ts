@@ -412,7 +412,7 @@ test("owner-auth ingest route stores same record key under explicit connector in
   }
 });
 
-test("owner-auth ingest fails systemically when a post-resolution revoke prevents a durable rejection receipt", async () => {
+test("owner-auth ingest fails, and refuses no record, when the connection is revoked during the request", async () => {
   const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServer;
   let releaseWriter: (() => void) | undefined;
   try {
@@ -467,10 +467,8 @@ test("owner-auth ingest fails systemically when a post-resolution revoke prevent
     releaseWriter();
 
     const response = await ingest;
-    assert.equal(response.status, 503);
-    assert.ok(response.body, "expected the fail-closed systemic error");
-    assert.equal(response.body.error.code, "ingest_batch_storage_error");
-    assert.equal(response.body.error.message, "Ingest failed due to a transient storage error; retry later.");
+    assert.equal(response.status, 409);
+    assert.equal(response.body?.error.code, "connector_instance_not_writable");
   } finally {
     releaseWriter?.();
     recordsModule.__setAdmissionPreCheckPhaseHookForTest(null);

@@ -8,7 +8,7 @@ Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnec
 
 ## PDPP conformance
 
-The suite measures this server's authorization and resource roles on a disposable deployment. Most Core requirements are not yet measured. See the [conformance assessment](conformance/reports/assessment.md) for the suite revision, Core text, date, verdicts, and evidence gaps, or read [how to reproduce the measurement](conformance/v3/README.md). The readable assessment will be added from the next complete CI run; until then, see the linked kit instructions.
+The public PDPP suite measures DataConnect's authorization server and resource server on a throwaway copy. The [result](conformance/reports/assessment.md) shows what passes, what a named person answers for, and what is still open. You can [run it yourself](conformance/v3/README.md).
 
 ## Download the desktop app
 

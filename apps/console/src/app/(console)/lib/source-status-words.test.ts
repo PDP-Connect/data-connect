@@ -2030,6 +2030,20 @@ test("never-tried items are one sentence per kind: one day, several days, or no 
   assert.deepEqual(detailWords(kind(week, 51, { pending_detail_gaps_is_floor: true })), [], "a count that is only a floor is not said");
 });
 
+test("a missing number that is only in the sync's counts is said, on the main line for a real share and in Details otherwise", () => {
+  const counted = (considered: number | "unknown", covered: number | "unknown", condition = "partial", extra: Entry = {}) =>
+    finishedSource("Gmail", [gapEntry("messages", condition, { considered, covered, ...extra })], { ...GMAIL_COUNTS, messages: 1000 });
+  assert.deepEqual(detailWords(counted(1003, 1000)), ["3 messages were not copied."]);
+  assert.deepEqual(detailWords(counted(1001, 1000)), ["1 message was not copied."]);
+  assert.match(sourceAnswer(counted(1050, 1000), { now: NOW, streams: shippedStreams("gmail") }).sentence.text, /^50 of your 1,050 messages are not copied yet\./);
+  assert.deepEqual(detailWords(counted(1050, 1000)), [], "Details does not repeat the main line");
+  assert.deepEqual(detailWords(counted("unknown", 1000)), [], "no total, no number");
+  assert.deepEqual(detailWords(counted(1003, "unknown")), []);
+  assert.deepEqual(detailWords(counted(1000, 1003)), []);
+  assert.deepEqual(detailWords(counted(1003, 1000, "complete")), [], "a kind that is complete has nothing missing");
+  assert.deepEqual(detailWords(counted(1003, 1000, "retryable_gap", { pending_detail_gaps: 2 })), ["2 messages were not copied."], "items on record come before the counts");
+});
+
 test("waiting days are the owner’s days, not UTC days", () => {
   const early = finishedSource("Gmail", [gapEntry("messages", "retryable_gap", { pending_detail_gaps: 2, waiting_items_complete: true, waiting_items: [wait("2026-10-31T07:15:00.000Z", false), wait("2026-10-31T20:00:00.000Z", false)] })], GMAIL_COUNTS);
   assert.deepEqual(detailAt(early, "Gmail", "gmail", 0), ["2 messages were not copied on 31\u00a0Oct."]);

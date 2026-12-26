@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.L2247a",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2247,
+    "coreText": "A page cursor is bound to the query context of the first page: the grant (for an owner token, the subject and effective owner scope), stream, `fields`, `view`, `expand[]`, `expand_limit[...]`, `order`, every `filter[...]`, and any `changes_since` token.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.L2247a"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "A page link is stored with the context of its first page and is refused with any other: the grant or the person, the connections read, the stream, the fields that were asked for or that the view stands for, expansions, order, filters and the version (reference-implementation/server/routes/rs-read.ts:310-352). It is also refused when the `changes_since` token is another one or is left out (reference-implementation/server/routes/rs-read.ts:432-433). The page size is not part of it. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

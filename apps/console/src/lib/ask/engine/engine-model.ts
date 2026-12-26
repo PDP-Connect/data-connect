@@ -65,13 +65,14 @@ export function buildRequest(
 ): ChatRequest {
 	const s = input.settings as GenerateInput["settings"] &
 		Partial<EngineSettings>;
-	const topP = s.topP ?? entry.sampling.topP;
 	return {
 		max_tokens: s.maxTokens ?? entry.maxTokens,
 		messages: toChatMessages(input.messages),
+		// Sent even though they cut nothing: the engine fills what is left out with its own cuts (0.05 and 0.95).
+		min_p: 0,
 		model: entry.engineModel,
 		...(entry.thinking.switchable && !s.thinking
-			? { reasoning: { effort: "none" as const } }
+			? { reasoning_effort: "none" as const }
 			: {}),
 		repetition_penalty: s.repeatPenalty ?? entry.sampling.repeatPenalty,
 		stream: true,
@@ -90,7 +91,7 @@ export function buildRequest(
 				}
 			: {}),
 		top_k: s.topK ?? entry.sampling.topK,
-		...(topP === undefined ? {} : { top_p: topP }),
+		top_p: s.topP ?? entry.sampling.topP ?? 1,
 	};
 }
 
