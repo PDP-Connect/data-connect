@@ -111,11 +111,16 @@ test("buildOwnerConnectionSupportedActions: returns only instance-scoped familie
     "list_connections",
     "initiate_connection",
     "manage_event_subscriptions",
+    "inspect_run",
   ]) {
     assert.equal(families.includes(surfaceOnly), false, `${surfaceOnly} is surface-only and must be excluded`);
   }
   // A representative instance family is present.
   assert.equal(families.includes("run_connection"), true, "run_connection is instance-scoped");
+  assert.equal(
+    actions.find((a) => a.family === "list_runs")?.url,
+    "https://rs.example.com/v1/owner/connections/cin_1/runs"
+  );
 });
 
 test("buildOwnerConnectionSupportedActions: supported instance action substitutes the URL-ENCODED id", () => {

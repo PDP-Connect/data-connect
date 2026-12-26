@@ -637,6 +637,30 @@ const OWNER_AGENT_CONTROL_ACTION_CATALOG: readonly OwnerAgentControlActionDescri
     // placeholder; the per-connection projection substitutes the concrete id.
     urlTemplate: (rs) => `${rs}/v1/owner/connections/{connection_id}/run`,
   },
+  // Supported in this build: a trusted owner agent reads how one sync went, by
+  // the run_id that `run_connection` or `list_runs` gave it. The answer comes
+  // from the function behind the signed-in sync page.
+  {
+    family: "inspect_run",
+    method: "GET",
+    reason:
+      "Read how one sync went by its run_id: status, start and end time, number of records, streams it could not copy, and for a sync that stopped the cause as a sentence, a reason code and whether the person must do something. While a sync waits for the person (for example for a sign-in code), waiting_for_person says since when and names the page where the person answers; the question itself is not included and cannot be answered here. Take the run_id from run_connection or list_runs. An unknown run_id and another person's run_id both return a typed not_found (404).",
+    scope: "surface",
+    status: "supported",
+    // `{run_id}` stays a placeholder: a run is not one of a connection's fixed parts.
+    urlTemplate: (rs) => `${rs}/v1/owner/runs/{run_id}`,
+  },
+  {
+    family: "list_runs",
+    method: "GET",
+    reason:
+      "List the syncs of a connection by connection_id, newest first: run_id, status, start and end time, records, trigger and cause. Query: limit (1 to 100, default 50) and cursor (the next_cursor of the page before). A paused or revoked connection keeps its list. Use a connection_id from list_connections.",
+    scope: "instance",
+    status: "supported",
+    // Templated path: the surface catalog carries the literal `{connection_id}`
+    // placeholder; the per-connection projection substitutes the concrete id.
+    urlTemplate: (rs) => `${rs}/v1/owner/connections/{connection_id}/runs`,
+  },
   // Owner-mediated in this build: a trusted owner agent can discover that
   // single-run cancellation exists, but it is served only over the owner-session
   // reference control plane (`POST /_ref/runs/{run_id}/cancel`), not yet over the

@@ -31,6 +31,7 @@ type Route = readonly [door: "rs" | "as", method: string, path: string, body?: R
 const routes = (id: string): readonly Route[] => [
 	["rs", "PATCH", `/v1/owner/connections/${id}`, { display_name: "taken over" }],
 	["rs", "DELETE", `/v1/owner/connections/${id}`],
+	["rs", "GET", `/v1/owner/connections/${id}/runs`],
 	["rs", "GET", `/v1/owner/connections/${id}/config`],
 	["rs", "GET", `/v1/owner/connections/${id}/config/revisions`],
 	["rs", "POST", `/v1/owner/connections/${id}/config/revisions`, { base_epoch: 1, base_revision: 0, config: {}, source_of_change: "taking over" }],

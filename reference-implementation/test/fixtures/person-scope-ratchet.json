@@ -282,7 +282,6 @@
     "server/routes/ref-provider-auth.ts#rejectWithCodeMissing": 1,
     "server/routes/ref-provider-auth.ts#rejectWithRedirectUriMismatch": 1,
     "server/routes/ref-provider-auth.ts#rejectWithStateExpired": 1,
-    "server/routes/ref-run-status.ts#findPersonalActiveRun": 1,
     "server/routes/ref-static-secret-credentials.ts#autoResumeAfterCredentialCapture": 1,
     "server/routes/ref-static-secret-credentials.ts#claimOrGuardReplacement": 1,
     "server/routes/ref-static-secret-credentials.ts#claimProbedStaticSecretIdentity": 1,

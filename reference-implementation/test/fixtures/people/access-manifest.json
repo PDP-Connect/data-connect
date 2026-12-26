@@ -2175,6 +2175,13 @@
 			"status": 404,
 			"readAuthority": "pending:S2"
 		},
+		"RS GET /v1/owner/connections/:connectionId/runs": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"RS GET /v1/owner/connector-install/catalog": {
 			"class": "person",
 			"evidence": "replayed",
@@ -2301,6 +2308,13 @@
 			"result": "refused",
 			"status": 403,
 			"adminGate": "bearer"
+		},
+		"RS GET /v1/owner/runs/:runId": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"RS GET /v1/owner/show-on-today": {
 			"class": "person",

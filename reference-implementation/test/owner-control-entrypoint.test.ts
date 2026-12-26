@@ -349,6 +349,14 @@ test("control document marks supported families with method + absolute URL", asy
     assert.equal(runConnection.url, `${rsUrl}/v1/owner/connections/{connection_id}/run`);
     assert.match(String(runConnection.reason), TOP_LEVEL_REGEX_3);
 
+    // What became of a sync: one by its run_id, or all of one connection.
+    for (const [family, path] of [["inspect_run", "/v1/owner/runs/{run_id}"], ["list_runs", "/v1/owner/connections/{connection_id}/runs"]] as const) {
+      const action = actionByFamily(body, family);
+      assert.equal(action.status, "supported", family);
+      assert.equal(action.method, "GET", family);
+      assert.equal(action.url, `${rsUrl}${path}`);
+    }
+
     // Connection-scoped diagnostics is served over the owner-agent bearer surface
     // as of the diagnostics slice (task 6.1d / design "Deferred: connection-scoped
     // diagnostics"). It is templated by connection_id; the representative URL is
