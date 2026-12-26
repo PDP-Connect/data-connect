@@ -82,7 +82,7 @@ export function isServerCause(cause: WebPushUnavailableCause | null): cause is S
   return cause === "server_not_ready" || (cause !== null && (REPORTED_SERVER_CAUSES as readonly string[]).includes(cause));
 }
 
-const ENCRYPTION_KEY_SETTING = "PDPP_CREDENTIAL_ENCRYPTION_KEY (or PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE)";
+export const ENCRYPTION_KEY_SETTING = "PDPP_CREDENTIAL_ENCRYPTION_KEY (or PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE)";
 
 const COPY: Readonly<Record<WebPushUnavailableCause, UnavailableCopy>> = {
   insecure_context: {

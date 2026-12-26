@@ -60,7 +60,11 @@ test("the person a dialog names is the one paused and then removed, and Bring ba
       } finally {
         await owner.close()
         for (const proxy of stack.proxies) {
-          await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+          // An open connection would keep `close` waiting for ever.
+          await new Promise<void>(resolve => {
+            proxy.server.close(() => resolve())
+            proxy.server.closeAllConnections()
+          })
         }
         releasePorts(stack.ports)
       }

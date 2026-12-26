@@ -23,16 +23,9 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { Steps } from "../../components/steps.tsx";
 import { dataHome, savesDataLine } from "./data-home.ts";
 import { SubmitButton, type SubmitGate } from "./submit-button.tsx";
+import { oneSentencePerLine } from "../../connect/manual-upload/[connectorId]/manual-upload-steps.ts";
 import { helpLinkLabel } from "./credential-help.ts";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
-
-/** "Open Health. Tap your picture." becomes two lines; a sentence ends at . ! or ? before a capital or digit. */
-export function oneSentencePerLine(step: string): string[] {
-  return step
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'“(])/u)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-}
 
 /**
  * The page bodies of "Connect <Name>" for each kind of service. Pages read the
