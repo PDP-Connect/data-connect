@@ -565,6 +565,21 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
       if (!columnEntries.length) continue;
       const rename = renameCaseSql(c.column, () => "?", columnEntries);
       try {
+        if (c.table === "semantic_search_vec") {
+          // vec0 accepts a metadata change at an exact rowid, but even an
+          // UPDATE of non-partition metadata over a full scan is rejected
+          // as a partition-key update. Keep each vector and rowid intact.
+          const byOld = new Map(columnEntries.map(([oldId, newId]) => [oldId, newId]));
+          const rows = raw.prepare(`SELECT CAST(rowid AS TEXT) AS rowid, ${quote(c.column)} AS old_id FROM ${quote(c.table)}
+            WHERE ${quote(c.column)} IN (${renamedInList(() => "?", columnEntries)})`).all(...columnEntries.map(([oldId]) => oldId));
+          const update = raw.prepare(`UPDATE ${quote(c.table)} SET ${quote(c.column)} = ? WHERE rowid = ?`);
+          for (const row of rows) {
+            const newId = byOld.get(String(row.old_id));
+            if (newId === undefined) throw new Error("Unknown vec0 connector rename source");
+            changed += sqliteChanges(update.run(newId, BigInt(String(row.rowid))));
+          }
+          continue;
+        }
         changed += sqliteChanges(
           raw
             .prepare(
