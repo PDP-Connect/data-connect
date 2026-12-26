@@ -552,9 +552,10 @@ impl Supervisor {
         Self::new(spec, TauriEventSink::new(app))
     }
 
-    /// Allocate the loopback port once, then reuse it for every restart.
-    /// Readiness and a `{port}` environment value both resolve from this same
-    /// allocation.
+    /// Allocate the loopback port, then reuse it for every restart after the
+    /// process was ready. Readiness and a `{port}` environment value both
+    /// resolve from this same allocation. Until then nobody was told the port,
+    /// so a retry moves to a free one if another program took it.
     pub fn start(self) -> Result<SupervisorHandle, SupervisorError> {
         self.start_on_port(None)
     }
@@ -617,7 +618,7 @@ impl Supervisor {
             .map_err(SupervisorError::Io)?;
 
         match ready_receiver.recv() {
-            Ok(Ok(())) => Ok(SupervisorHandle {
+            Ok(Ok(port)) => Ok(SupervisorHandle {
                 state,
                 port,
                 stop_budget,
@@ -721,11 +722,11 @@ impl Drop for SupervisorHandle {
 
 fn run_supervisor(
     spec: ProcessSpec,
-    port: u16,
+    mut port: u16,
     state: Arc<SupervisorState>,
     sink: Arc<dyn EventSink>,
     observer: Arc<dyn ProcessObserver>,
-    ready_sender: mpsc::Sender<Result<(), String>>,
+    ready_sender: mpsc::Sender<Result<u16, String>>,
 ) {
     let mut restart_count = 0;
     let mut readiness_reported = false;
@@ -819,7 +820,7 @@ fn run_supervisor(
             ReadinessOutcome::Ready => {
                 emit(&spec, &sink, LifecycleState::Ready);
                 if !readiness_reported {
-                    let _ = ready_sender.send(Ok(()));
+                    let _ = ready_sender.send(Ok(port));
                     readiness_reported = true;
                     state.was_ready.store(true, Ordering::Release);
                 }
@@ -897,6 +898,18 @@ fn run_supervisor(
             }
             state.finish();
             return;
+        }
+        // The port was free when it was chosen, but the child binds it seconds
+        // later, and another program can take it in between.
+        if !readiness_reported && spec.requested_port.is_none() {
+            match pick_loopback_port(spec_requires_adjacent_port(&spec), None, Some(port)) {
+                Ok(next) if next != port => {
+                    log::warn!("[{}] port {port} was taken before the first start; trying {next}", spec.label);
+                    port = next;
+                }
+                Ok(_) => {}
+                Err(error) => log::error!("[{}] no other port to try: {error}", spec.label),
+            }
         }
     }
 }
@@ -2321,6 +2334,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::fs;
+    use std::net::TcpStream;
     use std::path::Path;
     use std::sync::Mutex;
     use tempfile::{tempdir, NamedTempFile};
@@ -3218,6 +3232,72 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             .unwrap();
         assert_eq!(handle.port(), pinned_port);
         handle.stop().unwrap();
+    }
+
+    /// Takes the port after the chosen one as soon as the child exists, before
+    /// the child can bind it: another program that is quicker.
+    struct TakesSecondPort(Mutex<Option<TcpListener>>);
+    impl ProcessObserver for Arc<TakesSecondPort> {
+        fn spawned(&self, _label: &str, _pid: u32, _pgid: Option<i32>, port: u16) {
+            let mut held = self.0.lock().unwrap();
+            if held.is_none() {
+                *held = Some(TcpListener::bind(("127.0.0.1", port + 1)).unwrap());
+            }
+        }
+        fn reaped(&self, _label: &str) {}
+    }
+
+    fn start_while_the_second_port_is_taken(
+        pinned: Option<u16>,
+    ) -> (Result<SupervisorHandle, SupervisorError>, u16) {
+        let script = node_script(
+            r#"const http = require('node:http');
+const answer = (_request, response) => response.end('ok');
+setTimeout(() => {
+  http.createServer(answer).listen(Number(process.env.SECOND_PORT), '127.0.0.1', () => {
+    http.createServer(answer).listen(Number(process.env.PORT), '127.0.0.1');
+  });
+}, 200);
+"#,
+        );
+        let mut spec = base_spec(
+            script.path(),
+            Readiness::HttpGet {
+                url_from_port: "http://127.0.0.1:{port}/".to_string(),
+                deadline: Duration::from_secs(5),
+                host_header: None,
+            },
+        );
+        spec.env.vars.insert("SECOND_PORT".into(), "{port+1}".into());
+        spec.restart = RestartPolicy::Bounded {
+            max: 1,
+            backoff: Duration::from_millis(10),
+            reset_after: Duration::from_secs(60),
+        };
+        spec.requested_port = pinned;
+        let other = Arc::new(TakesSecondPort(Mutex::new(None)));
+        let started = Supervisor::new(spec, ArcSink(Arc::new(RecordingSink::default())))
+            .with_observer(Arc::clone(&other))
+            .start();
+        let taken = other.0.lock().unwrap().as_ref().unwrap().local_addr().unwrap().port();
+        (started, taken)
+    }
+
+    #[test]
+    fn a_port_taken_after_the_choice_moves_the_first_start_to_other_ports() {
+        let (started, taken) = start_while_the_second_port_is_taken(None);
+        let handle = started.expect("the retry uses free ports");
+        assert_ne!(handle.port() + 1, taken);
+        assert!(TcpStream::connect(("127.0.0.1", handle.port())).is_ok(), "the handle names the port in use");
+        handle.stop().unwrap();
+    }
+
+    #[test]
+    fn a_pinned_port_taken_after_the_choice_still_fails() {
+        let pinned = allocate_loopback_port(true, None).unwrap();
+        let (started, taken) = start_while_the_second_port_is_taken(Some(pinned));
+        assert_eq!(taken, pinned + 1);
+        assert!(started.is_err());
     }
 
     #[test]
