@@ -505,7 +505,7 @@ test("the setup page shows the marks of data sources that Add offers, and of no 
     const setup = await standing(await Page({ searchParams: Promise.resolve({}) }));
     const slot = setup.props.offeredSourcesSlot.props.children;
     const marks = (await slot.type(slot.props)).props.children as { props: { connectorId: string } }[];
-    assert.deepEqual(marks.map((mark) => mark.props.connectorId), [amazon.connectorKey]);
+    assert.deepEqual(marks.map((mark) => mark.props.connectorId).sort(), [amazon.connectorKey, claudeCode.connectorKey].sort());
   } finally { addCatalog = []; addLifecycle = () => null; }
 });
 
