@@ -28,6 +28,7 @@
     "./hosted-mcp-decision-digest": "./server/hosted-mcp-decision-digest.ts",
     "./deployment-diagnostics": "./server/deployment-diagnostics.ts",
     "./manual-upload-limits": "./server/manual-upload-limits.ts",
+    "./record-filters": "./server/record-filters.ts",
     "./unread-request-body": "./server/unread-request-body.ts",
     "./hosted-ingest-limits": "./server/hosted-ingest-limits.ts",
     "./operations/as-authorization-server-metadata": "./operations/as-authorization-server-metadata/index.ts",

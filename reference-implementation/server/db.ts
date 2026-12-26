@@ -591,7 +591,8 @@ CREATE TABLE IF NOT EXISTS connector_definition_origins (
 
 -- Content digest of the manifest first accepted under each (connector, version),
 -- kept independent of which revision is current so a superseded version's
--- accepted content is still protected from equivocation.
+-- accepted content is still protected from equivocation. The same table holds the
+-- digest of each accepted source declaration, with its source.id as connector_id.
 CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
   connector_id        TEXT NOT NULL,
   declaration_version TEXT NOT NULL,
@@ -8091,23 +8092,11 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
-    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own
-    // ISO text or a numeric epoch (seconds or milliseconds). A type that is not NULL, `date` or `date-time` reads
-    // nothing. The key is clamped to SQLite's int64 range: a nanosecond-scale epoch's key exceeds it and
-    // better-sqlite3 throws on an out-of-range BigInt, failing the whole query; clamping preserves every
-    // comparison against a four-digit-year bound.
-    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) => {
-      if (!((typeof at === "string" || typeof at === "number") && (type === null || type === "date" || type === "date-time"))) {
-        return null;
-      }
-      const key = parseRecordInstantKeyBigInt(at, type ?? undefined);
-      if (key === null) {
-        return null;
-      }
-      const int64Max = BigInt("9223372036854775807");
-      const int64Min = BigInt("-9223372036854775808");
-      return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
-    });
+    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own. A type that is
+    // not NULL, `date` or `date-time` reads nothing.
+    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) =>
+      type === null || type === "date" || type === "date-time" ? parseRecordInstantKeyBigInt(at, type ?? undefined) : null
+    );
     // What decides between two values with one key: the digits of a second below the millisecond.
     raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
     // The order of a stream sorted by a date or date-time: the instant the value names, not its text.

@@ -4444,7 +4444,7 @@ function appendSqliteGrantTimeConstraint(
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
   // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
   const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
-  whereParts.push(`json_type(record_json, '${path}') IN ('text', 'integer', 'real')`);
+  whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   // Only a bound with digits below a millisecond needs them compared: `(key, digits)` against its own pair.
   const compare = (operator: ">=" | "<", bound: string) => {

@@ -64,6 +64,10 @@ const ODD: Record<string, string> = {
   leadingSpace: " 2026-03-03",
   words: "March 3, 2026",
   east14: "2026-03-03T10:00:00+14:00", // 2026-03-02T20:00Z
+  east16: "2026-03-03T18:00:00+16:00", // 2026-03-03T02:00Z
+  west23: "2026-03-02T10:00:00.25-23:59", // 2026-03-03T09:59Z
+  east24: "2026-03-03T10:00:00+24:00", // no such offset
+  noSeconds: "2026-03-03T10:00Z",
   offsetNoColon: "2026-03-03T10:00:00+0530", // 2026-03-03T04:30Z
   lowerCaseZ: "2026-03-03T10:00:00z",
   notADate: "n/a",
@@ -255,13 +259,13 @@ async function readEverything(): Promise<Record<string, unknown>> {
 const EXPECTED = {
   unreadableBounds: ["grant_invalid", "grant_invalid", "grant_invalid"],
   nullBounds: ["grant_invalid", "grant_invalid"],
-  zonelessBound: ["lowerCaseZ", "spaceSeparator", "subms", "zoneless"],
+  zonelessBound: ["lowerCaseZ", "subms"],
   dateOffsetBound: ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"],
   dateOffsetRangeFilter: "invalid_request",
-  oddGrant: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
-  oddRangeFilter: ["leadingSpace", "lowerCaseZ", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "zoneless"],
-  // An all-digit string is an epoch, as coerceSemanticTimeValue reads it at ingest: "20260303" is 1970-08-23.
-  oddUntilOnly: ["basicForm", "east14"],
+  // Core 1510: only a valid date-time, with seconds and an offset with minutes, is inside a time limit.
+  oddGrant: ["east16", "lowerCaseZ", "subms", "west23"],
+  oddRangeFilter: ["east16", "leadingSpace", "lowerCaseZ", "noSeconds", "offsetNoColon", "shortOffset", "spaceSeparator", "subms", "tabAndNewline", "trailingSpace", "west23", "zoneless"],
+  oddUntilOnly: ["east14"],
   dateLegacyInstants: ["2026-03-01", "2026-03-02"],
   dateOneDay: ["2026-03-02"],
   dateRangeFilter: ["2026-03-02", "2026-03-03"],

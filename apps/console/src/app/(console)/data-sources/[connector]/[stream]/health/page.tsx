@@ -141,7 +141,7 @@ function StreamHealthReport({
   sourceLabel: string;
   streamName: string;
 }) {
-  const { fields, sampled, totalRecords, limited } = health;
+  const { fields, invalidTimes, sampled, totalRecords, limited } = health;
   const streamPath = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
   const checkedCount = formatCount(sampled, language);
   const absent = fields.filter((field) => field.declared && !field.present).map((field) => field.name);
@@ -167,6 +167,12 @@ function StreamHealthReport({
           <>
             <RowGroup label="What arrived">
               <Row name={missing.length || absent.length ? "The data source did not send some optional details." : "Every record has all of its details."} second={missing.length || absent.length ? "That is normal." : "These are the field names the data source sends."} />
+              {invalidTimes > 0 ? (
+                <Row
+                  name="Some records have a date that is not complete."
+                  second={`An app you limited by date does not get them: ${formatCount(invalidTimes, language)} of ${checkedCount} checked`}
+                />
+              ) : null}
             </RowGroup>
             {missing.length > 0 ? (
               <RowGroup label="Missing from some records">

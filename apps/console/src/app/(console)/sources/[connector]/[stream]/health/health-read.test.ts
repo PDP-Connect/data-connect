@@ -16,7 +16,7 @@ let healthStatus: number | null = null;
 let stalledIcons = Promise.resolve();
 const completeHealth: StreamHealth = {
   connectorId: "archive", streamName: "orders", sampled: 1, sampleLimit: 2000, totalRecords: 1,
-  limited: false, cursorField: null, cursorRange: null, emittedAt: { min: null, max: null },
+  limited: false, invalidTimes: 0, cursorField: null, cursorRange: null, emittedAt: { min: null, max: null },
   fields: [{ name: "order_total", declared: true, present: true, nullCount: 0, nonNullCount: 1, distinctValues: 1, distinctCapped: false, sampleValue: "12" }],
   summary: { declared: 1, present: 1, entirelyNull: 0, constValued: 1, declaredButAbsent: 0, undeclaredPresent: 0 },
 };
@@ -130,6 +130,16 @@ test("the report lists only missing details as rows and closes with the details 
     assert.ok(html.includes("order_total"));
     assert.ok(!html.includes("<details"));
     assert.ok(!html.includes("Every checked record has"));
+  } finally { health = completeHealth; }
+});
+
+test("the report counts the records that an app limited by date does not get", async () => {
+  const { default: Page } = await setup;
+  const read = async () => renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
+  assert.ok(!(await read()).includes("limited by date"));
+  health = { ...completeHealth, invalidTimes: 2, sampled: 3, totalRecords: 3 };
+  try {
+    assert.ok((await read()).includes("An app you limited by date does not get them: 2 of 3 checked"));
   } finally { health = completeHealth; }
 });
 
