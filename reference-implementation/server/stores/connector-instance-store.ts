@@ -156,6 +156,8 @@ interface ConnectorInstanceDeletePurge {
   deleteRecordRejectionsSqlite: (connectorInstanceId: string, ownerSubjectId: string) => number;
   deleteRecordRowsPostgres: (client: unknown, connectorInstanceId: string) => Promise<number>;
   deleteRecordRowsSqlite: (connectorInstanceId: string) => number;
+  /** Before the delete locks its own row: wait for deletes of connections that share files with this one. */
+  takeDeleteTurnPostgres?: (client: unknown, connectorInstanceId: string) => Promise<void>;
   enumerateStreams: (storageTarget: { connector_id: string; connector_instance_id: string }) => Promise<{
     connectorId: string;
     connectorInstanceId: string;
@@ -179,7 +181,6 @@ import {
   writeTransaction,
 } from "../../lib/db.ts";
 import {
-  StorageLockTimeoutError,
   withConnectorInstanceControlPlaneWrite,
   withConnectorInstanceWrite,
 } from "../connector-instance-write-coordinator.ts";
@@ -606,31 +607,20 @@ export class ConnectorInstanceDeleteError extends Error {
 }
 
 /**
- * Lock every file a connection's delete touches, before the connection's own row. The delete later writes the row of
- * another connection that shares a file. If that one is being deleted too and held its own row first, each delete would
- * wait for the other. Files first, in one order: the delete that gets a shared file finishes, the other waits for it.
+ * A delete that could not get its locks, or that PostgreSQL ended to free another transaction, was undone whole. Say so
+ * to the person; the database's own words would not help.
  */
-async function lockConnectionFilesPostgres(client: PostgresTransactionClient, instance: ConnectorInstance): Promise<void> {
-  try {
-    await client.query(
-      `WITH own AS (
-         SELECT connector_instance_id FROM connector_instances
-          WHERE connector_instance_id = $1 AND owner_subject_id = $2
-       ), locked AS (
-         SELECT blob_id FROM blobs
-          WHERE blob_id IN (
-            SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
-            UNION
-            SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
-          )
-          ORDER BY blob_id FOR UPDATE
-       )
-       SELECT COUNT(*) FROM locked`,
-      [instance.connectorInstanceId, instance.ownerSubjectId]
-    );
-  } catch (err) {
-    throw (err as { code?: string } | null)?.code === "55P03" ? new StorageLockTimeoutError({ cause: err }) : err;
-  }
+function sourceDeleteFailure(err: unknown): unknown {
+  const code = (err as { code?: string } | null)?.code;
+  return code === "storage_lock_timeout" || code === "55P03" || code === "40P01"
+    ? Object.assign(
+        new ConnectorInstanceDeleteError(
+          "storage_lock_timeout",
+          "Nothing was deleted, because another source that uses the same files is saving or being deleted. Try again in a moment."
+        ),
+        { cause: err }
+      )
+    : err;
 }
 
 // Shared precondition check for `deleteConnection` on both backends. Resolves
@@ -2510,7 +2500,7 @@ export function createPostgresConnectorInstanceStore() {
           // Order table and source locks before inspecting claims. The source
           // lock fences a publisher attaching a previously unbound claim.
           await client.query("LOCK TABLE manual_import_sets IN ROW EXCLUSIVE MODE");
-          await lockConnectionFilesPostgres(client, instance);
+          await purge.takeDeleteTurnPostgres?.(client, connectorInstanceId);
           await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [connectorInstanceId]);
           // Get row locks in a separate statement so the next read sees any
           // reservation that committed while those locks were being acquired.
@@ -2598,7 +2588,9 @@ export function createPostgresConnectorInstanceStore() {
           };
         },
         { lockConnectorInstanceId: connectorInstanceId }
-      );
+      ).catch((err: unknown) => {
+        throw sourceDeleteFailure(err);
+      });
       await removeManualImportSetDirectories(importBaseDir, sets);
       await removeSourceImportDirectory(importBaseDir, instance);
 
