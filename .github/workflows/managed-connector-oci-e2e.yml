@@ -142,7 +142,7 @@ jobs:
       # unpinned tag is a moving target that could change this job's meaning without a diff. The
       # `2` line is frozen at 2.8.3; `3.1.1` is the current release.
       registry:
-        image: registry:3.1.1@sha256:325b4b29b041e82803abeb703e201655e4e23ab83264ec1a7c9ddb0a5b14a6e0
+        image: registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
         ports:
           - 5000:5000
 

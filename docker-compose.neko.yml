@@ -211,7 +211,7 @@ services:
 
   registry-mock:
     logging: *bounded-logging
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     volumes:
       - ./packages/polyfill-connectors/manifests:/usr/share/nginx/html/connectors:ro
     configs:
