@@ -28,7 +28,8 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const CONNECTOR = "https://registry.pdpp.dev/connectors/newest-first";
+const CONNECTOR = "newest-first";
+const MANIFEST_URI = `https://registry.pdpp.dev/connectors/${CONNECTOR}`;
 const stream = (name: string, searchable: boolean) => ({
   consent_time_field: "created_at",
   cursor_field: "created_at",
@@ -54,12 +55,12 @@ const manifest = withFixtureSourceDeclaration(
     capabilities: { human_interaction: [] },
     connector_id: CONNECTOR,
     display_name: "Newest first",
-    manifest_uri: CONNECTOR,
+    manifest_uri: MANIFEST_URI,
     protocol_version: "0.1.0",
     streams: [stream("letters", true), stream("posts", true), stream("steps", false)],
     version: "1.0.0",
   },
-  { sourceId: CONNECTOR }
+  { sourceId: MANIFEST_URI }
 );
 
 const day = (n: number): string => new Date(Date.UTC(2024, 0, n)).toISOString();
