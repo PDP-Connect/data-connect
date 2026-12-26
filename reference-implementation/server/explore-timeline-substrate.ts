@@ -533,6 +533,14 @@ function appendSqlitePartitionPageCursor(
   binds.push(...cursorValues);
 }
 
+/**
+ * With named records the order is written so that no index has it: the database then finds the records by their key and
+ * sorts them, and never walks the whole partition by date looking for a few of them.
+ */
+function partitionPageOrderSql(semanticExpression: string, input: PartitionPageInput): string {
+  return input.recordKeys ? `(${semanticExpression} || '')` : semanticExpression;
+}
+
 function sqlitePartitionPageQuery(
   input: PartitionPageInput,
   person: PersonScope,
@@ -551,6 +559,10 @@ function sqlitePartitionPageQuery(
   appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
   appendSqliteBrowsePredicate(whereParts, binds, browseStream?.stream, browseStream?.streams ?? []);
+  if (input.recordKeys) {
+    whereParts.push("record_key IN (SELECT value FROM json_each(?))");
+    binds.push(JSON.stringify(input.recordKeys));
+  }
   binds.push(limit + 1);
   return {
     binds,
@@ -562,7 +574,7 @@ function sqlitePartitionPageQuery(
              semantic_time <> '' AS hasEventTime
       FROM records
       WHERE ${whereParts.join(" AND ")}
-      ORDER BY ${semanticExpression} ${directionSql.order}, record_key ${directionSql.order}
+      ORDER BY ${partitionPageOrderSql(semanticExpression, input)} ${directionSql.order}, record_key ${directionSql.order}
       LIMIT ?
     `,
   };
@@ -1193,6 +1205,19 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 
   const browseClauses: string[] = [];
   appendPostgresBrowsePredicate(browseClauses, params, browseStream?.stream, browseStream?.streams ?? []);
+  if (input.recordKeys) {
+    params.push(input.recordKeys);
+    browseClauses.push(`record_key = ANY($${params.length}::text[])`);
+  }
+  let wordColumn = "";
+  if (input.wordIndex) {
+    params.push(input.wordIndex.fields, input.wordIndex.query);
+    wordColumn = `, EXISTS (
+              SELECT 1 FROM lexical_search_index lsi
+               WHERE lsi.connector_instance_id = $1 AND lsi.stream = $2 AND lsi.record_key = records.record_key
+                 AND lsi.field = ANY($${params.length - 1}::text[]) AND lsi.document @@ $${params.length}::tsquery
+            ) AS "inWordIndex"`;
+  }
   params.push(limit + 1);
 
   const orderDir = PARTITION_PAGE_DIRECTION_SQL[direction].order;
@@ -1200,7 +1225,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     `SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType",
             stream, record_key AS "recordKey", record_json AS "recordJson",
             emitted_at AS "emittedAt", ${semExpr} AS "semanticTime",
-            semantic_time <> '' AS "hasEventTime"
+            semantic_time <> '' AS "hasEventTime"${wordColumn}
      FROM records
      WHERE connector_instance_id = $1
        AND stream = $2
@@ -1212,7 +1237,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
        ${nowClause}
        ${cursorClause}
        ${browseClauses.length ? `AND ${browseClauses.join(" AND ")}` : ""}
-     ORDER BY ${semExpr} ${orderDir}, record_key ${orderDir}
+     ORDER BY ${partitionPageOrderSql(semExpr, input)} ${orderDir}, record_key ${orderDir}
      LIMIT $${params.length}`,
     params
   );
@@ -1225,6 +1250,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     recordJson: unknown;
     emittedAt: string;
     hasEventTime: boolean | number;
+    inWordIndex?: boolean;
     semanticTime: string;
   }>;
   const hasMore = rawRows.length > limit;
@@ -1235,6 +1261,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     connectorType: r.connectorType,
     data: parsePostgresRecordJson(r.recordJson),
     emittedAt: r.emittedAt,
+    ...(r.inWordIndex !== undefined && { inWordIndex: r.inWordIndex }),
     placement: recordPlacement(r.semanticTime, Boolean(r.hasEventTime), mode === "emitted" ? "saved" : "added"),
     recordKey: r.recordKey,
     semanticTime: r.semanticTime,

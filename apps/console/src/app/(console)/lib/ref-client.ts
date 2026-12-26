@@ -1993,6 +1993,12 @@ export async function listWebPushSubscriptions(): Promise<ListResponse<WebPushSu
  * Mirrors `ExploreTimelineOutput` from the rs-explore-timeline operation.
  */
 export interface ExploreTimelinePage {
+  /** Search by words: the cursor of the screen this page belongs to, also when nothing follows it. */
+  page_cursor?: string;
+  /** Search by words: the date the search got to when it stopped before the screen was full; null when it is done. */
+  searched_back_to?: string | null;
+  /** Search by words: part of the data is missing from the word index. */
+  words_incomplete?: boolean;
   data: ExploreTimelineRecord[];
   has_more: boolean;
   new_since_snapshot: number;
@@ -2012,6 +2018,8 @@ export interface ExploreTimelinePage {
  * human label via `connector_id` against the connector registry.
  */
 export interface ExploreTimelineRecord {
+  /** Search by words: the text around the match. */
+  snippet?: { text: string };
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
   connector_id: string;
   /** Connection INSTANCE id (e.g. "cin_..."). Use for per-connection API reads. */
@@ -2036,6 +2044,10 @@ export interface ExploreTimelineRecord {
  */
 export async function listExploreTimeline(
   opts: {
+    /** Only records that contain these words. With `cursor`: the next screen, or `rewindToFirstPage`: that screen again. */
+    words?: string;
+    /** With `words` and `cursor`: go on searching for the rest of that screen. */
+    fillScreen?: boolean;
     connectionIds?: readonly string[];
     cursor?: string | null;
     limit?: number;
@@ -2075,6 +2087,7 @@ export async function listExploreTimeline(
   if (opts.upcomingCursor) {
     return (await refFetch("/_ref/explore/records", {
       limit: opts.limit,
+      q: opts.words || undefined,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
     }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
@@ -2088,7 +2101,9 @@ export async function listExploreTimeline(
     cursor: opts.cursor ?? undefined,
     // Only the oldest-first re-page sends a direction; newest-first is the default.
     direction: opts.direction === "asc" ? "asc" : undefined,
+    fill: opts.fillScreen ? 1 : undefined,
     limit: opts.limit,
+    q: opts.words || undefined,
     rewind: opts.rewindToFirstPage ? 1 : undefined,
     stream: stream || undefined,
     upcoming_limit: opts.upcomingLimit,
