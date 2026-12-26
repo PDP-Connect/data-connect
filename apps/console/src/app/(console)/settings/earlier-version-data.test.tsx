@@ -52,7 +52,7 @@ test("no folder or file, or only empty ones, gives no notice", async (t) => {
 
 test("each folder is found alone, and nothing in it changes", async (t) => {
   const count = earlierVersionPlaces("a", "h").folders.length;
-  assert.equal(count, 10);
+  assert.equal(count, 12);
   for (let index = 0; index < count; index += 1) {
     const { appData, home, root } = computer(t);
     const folder = earlierVersionPlaces(appData, home).folders[index] as string;

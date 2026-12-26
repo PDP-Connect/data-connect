@@ -23,6 +23,9 @@ export function earlierVersionPlaces(appData: string, home: string): { files: st
       join(home, "data-connect", "personal-server"),
       join(home, "dev.dataconnect"),
       join(dataconnect, "personal-server"),
+      // Until 0.7.10 the app was called DataBridge, with a data folder of its own beside today's.
+      join(dirname(appData), "dev.databridge", "exported_data"),
+      join(home, ".databridge", "browser-profiles"),
     ],
     files: [
       // Every record that the last runs collected, beside how far they had come.
