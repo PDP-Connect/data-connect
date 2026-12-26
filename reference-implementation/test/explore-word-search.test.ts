@@ -265,8 +265,8 @@ defineTests("sqlite", false, async (runTest) => {
 
 if (configuredPostgresTestUrl) {
   const connectionString = configuredPostgresTestUrl;
-  defineTests("postgres", true, (runTest) =>
-    withTemporaryPostgresDatabase(
+  defineTests("postgres", true, async (runTest) => {
+    await withTemporaryPostgresDatabase(
       {
         closeConnections: closePostgresStorage,
         connectionString,
@@ -281,6 +281,6 @@ if (configuredPostgresTestUrl) {
           closeDb();
         }
       }
-    )
-  );
+    );
+  });
 }

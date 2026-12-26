@@ -108,8 +108,10 @@ export async function buildWordSearchDeps(
   const person = requirePersonScope(scope);
   const isPostgres = isPostgresStorageBackend();
   const manifests = await readManifests(person);
-  const fieldsOf = (connectorType: string, stream: string): readonly string[] =>
-    manifests.get(connectorType)?.streams.find((candidate) => candidate.name === stream)?.query?.search?.lexical_fields ?? [];
+  const fieldsOf = (connectorType: string, stream: string): readonly string[] => {
+    const declared: { query?: unknown } | undefined = manifests.get(connectorType)?.streams.find(({ name }) => name === stream);
+    return (declared?.query as { search?: { lexical_fields?: string[] } } | undefined)?.search?.lexical_fields ?? [];
+  };
   const postgresQueryText = isPostgres ? (postgresWordQuery(q)?.document ?? null) : null;
   const timeline = buildExploreTimelineDeps(person);
   const connectorTypes = new Map<string, string>();

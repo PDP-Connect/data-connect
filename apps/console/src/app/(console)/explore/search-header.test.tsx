@@ -34,9 +34,9 @@ test("a search that is not done says how far back it got, and never that nothing
   const { SearchBackNotice } = await import("./explore-canvas.tsx");
   const notice = (phase: "failed" | "idle" | "searching" | "stopped") =>
     renderToStaticMarkup(<SearchBackNotice backTo="March 2024" onResume={() => {}} onStop={() => {}} phase={phase} />);
-  assert.match(notice("searching"), /Searching back, now at March 2024.*Stop/s);
-  assert.match(notice("stopped"), /Searched back to March 2024\..*Search further back/s);
-  assert.match(notice("failed"), /stopped because of a problem\. Searched back to March 2024\..*Search further back/s);
+  assert.match(notice("searching"), /Searching back, now at March 2024.*Stop/);
+  assert.match(notice("stopped"), /Searched back to March 2024\..*Search further back/);
+  assert.match(notice("failed"), /stopped because of a problem\. Searched back to March 2024\..*Search further back/);
   assert.equal(notice("idle"), "");
 });
 

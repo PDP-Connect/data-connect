@@ -57,12 +57,12 @@ export interface WordSearchDependencies {
   matchingKeys: (partitions: readonly ExploreTimelinePartition[]) => Promise<ReadonlyMap<string, readonly string[]> | null>;
   timeline: ExploreTimelineDependencies;
   /** Tests make it small. */
-  walkRecords?: number;
+  walkRecords?: number | undefined;
 }
 
 export interface WordSearchInput {
   readonly connectionIds?: readonly string[] | null;
-  readonly cursor?: string | null;
+  readonly cursor?: string | null | undefined;
   readonly excludeConnectionIds?: readonly string[] | null;
   readonly excludeStreams?: readonly string[] | null;
   readonly limit?: number | null;
