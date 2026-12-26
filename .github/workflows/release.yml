@@ -698,7 +698,7 @@ jobs:
           - platform: windows-latest
             artifact_key: windows-x64
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       EVIDENCE_DIR: ${{ github.workspace }}/clean-install-evidence
     steps:

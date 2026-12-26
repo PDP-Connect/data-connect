@@ -7,12 +7,17 @@ description: >-
 runs:
   using: composite
   steps:
-    - name: End the app (Linux and macOS)
-      if: runner.os != 'Windows'
+    - name: End the app (Linux)
+      if: runner.os == 'Linux'
       shell: bash
-      run: |
-        set -euo pipefail
-        pkill -TERM -f "^${APP_PROGRAM:-/Applications/DataConnect.app/Contents/MacOS/}"
+      run: pkill -TERM -f "^$APP_PROGRAM"
+
+    # Quit, as a person does it. Ending every process of the app would also end
+    # a server that Quit left behind, and hide it.
+    - name: End the app (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: osascript -e 'tell application "DataConnect" to quit'
 
     # A window that is closed leaves the app in the tray, so end its processes,
     # as switching the computer off does.
@@ -27,12 +32,30 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        app_runs() {
+          case "$RUNNER_OS" in
+            Linux) pgrep -f "^$APP_PROGRAM" >/dev/null ;;
+            macOS) pgrep -x dataconnect >/dev/null ;;
+            *) false ;;
+          esac
+        }
+        # curl's 7 is a refused connection. A slow answer is not "gone".
+        port_refuses() {
+          local code=0
+          curl --silent --output /dev/null --max-time 5 "http://127.0.0.1:$port/" || code=$?
+          [ "$code" = 7 ]
+        }
         port="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).port' "$APP_DATA_DIR/unified/console-port.json")"
         for _ in {1..60}; do
-          if ! curl --silent --output /dev/null --max-time 5 "http://127.0.0.1:$port/"; then exit 0; fi
+          if ! app_runs && port_refuses; then
+            if [ "$RUNNER_OS" = macOS ] && pgrep -fl '^/Applications/DataConnect.app/'; then
+              echo "::warning::Quit left these processes of the app behind. The next start has to cope with them."
+            fi
+            exit 0
+          fi
           sleep 1
         done
-        echo "::error::The app's server still answers a minute after the app was ended."
+        echo "::error::The app or its server still runs a minute after the app was ended."
         exit 1
 
     - name: Start the app again (Linux)
