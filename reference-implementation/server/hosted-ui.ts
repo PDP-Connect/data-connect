@@ -1324,6 +1324,8 @@ p[data-approval-foot="technical"] > a,
 /* A label and its line sit as close as on the console's page: the gap is the column's, not the paragraphs'. */
 .hosted-ui-consent-identity [data-approval-identity] { display: grid; gap: 4px; }
 .hosted-ui-consent-identity [data-approval-identity] > p { margin: 0; }
+/* The purpose this server wrote is a note in the column: its gap is the only space, as on the console's page. */
+.hosted-ui-consent-identity p[data-authorship="protocol"] { margin: 0; }
 .hosted-ui-consent-source-mark {
   display: inline-flex;
   flex-shrink: 0;

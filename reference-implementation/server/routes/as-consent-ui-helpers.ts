@@ -5146,7 +5146,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       lengthSentence.hidden = !line;
     }
     // As approvalRenewalNote: only access that lasts longer than a year has to be asked for again.
-    if (renewalNote) renewalNote.hidden = customChosen() && !(Date.parse(pickedEndDate() + "T23:59:59Z") > Date.now() + 365 * 86400000);
+    if (renewalNote) renewalNote.hidden = customChosen() && !(pickedEndDate() > approvalEndDayBounds(Date.now(), personZone() || "UTC", 365).max);
     if (endDateDisplay && endDate) {
       const picked = /^\\d{4}-\\d{2}-\\d{2}$/.test(endDate.value) ? endDate.value : "";
       endDateDisplay.textContent = picked ? formatDate.format(new Date(picked + "T00:00:00.000Z")).replace(/ /g, "\u00a0") : "Choose a date";
