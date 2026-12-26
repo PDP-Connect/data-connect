@@ -118,43 +118,56 @@ function StatusRow({ headline, rest }: { headline: string; rest?: ReactNode }) {
   );
 }
 
-/** One way: what it states about itself, and the button that turns it on. */
-function WayItem({ way, heading, label, disabled, quiet = false, onTurnOn }: { way: WayRow; heading: ReactNode; label: string; disabled: boolean; quiet?: boolean; onTurnOn: (way: WayRow) => void }) {
+/** The first way offered carries the screen's one filled button; the ways after it are quiet. */
+const wayTone = (quiet: boolean) => ({ tone: quiet ? "outlined" : "filled" }) as const;
+
+/** One way to be reached: its name, what is said about it, and its one button. */
+function WayBlock({ heading, name, children, action }: { heading: ReactNode; name: string; children: ReactNode; action: ReactNode }) {
   return (
     <div className="grid gap-2 border-border/70 border-t py-3">
       {heading ? <Caption as="p">{heading}</Caption> : null}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
-          <p className="rr-g-text-body font-medium">{way.name}</p>
-          {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
-          {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
-          {way.support ? (
-            <div>
-              <CopyButton label={COPY_DETAILS} text={way.support} />
-            </div>
-          ) : null}
+          <p className="rr-g-text-body font-medium">{name}</p>
+          {children}
         </div>
-        <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone={quiet ? "outlined" : "filled"} type="button">
-          {label}
-        </Button>
+        {action}
       </div>
     </div>
   );
 }
 
+/** One way: what it states about itself, and the button that turns it on. */
+function WayItem({ way, heading, label, disabled, quiet = false, onTurnOn }: { way: WayRow; heading: ReactNode; label: string; disabled: boolean; quiet?: boolean; onTurnOn: (way: WayRow) => void }) {
+  const turnOn = (
+    <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} type="button" {...wayTone(quiet)}>
+      {label}
+    </Button>
+  );
+  return (
+    <WayBlock action={turnOn} heading={heading} name={way.name}>
+      {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
+      {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
+      {way.support ? (
+        <div>
+          <CopyButton label={COPY_DETAILS} text={way.support} />
+        </div>
+      ) : null}
+    </WayBlock>
+  );
+}
+
 /** How to get an address that stays, where the program that gives it is not ready on this computer. */
 function LastingAddress() {
+  const get = (
+    <OpenExternalLink className={buttonClass(wayTone(false))} href={LASTING_ADDRESS.link} rel="noreferrer" target="_blank">
+      {LASTING_ADDRESS.button}
+    </OpenExternalLink>
+  );
   return (
-    <div className="grid gap-2 border-border/70 border-t py-3">
-      <Caption as="p">{RECOMMENDED}</Caption>
-      <p className="rr-g-text-body font-medium">{LASTING_ADDRESS.name}</p>
+    <WayBlock action={get} heading={RECOMMENDED} name={LASTING_ADDRESS.name}>
       <p className="rr-g-text-body text-muted-foreground">{LASTING_ADDRESS.what}</p>
       <p className="rr-g-text-body text-muted-foreground">{LASTING_ADDRESS.how}</p>
-      <div>
-        <OpenExternalLink className={buttonClass({ tone: "filled" })} href={LASTING_ADDRESS.link} rel="noreferrer" target="_blank">
-          {LASTING_ADDRESS.button}
-        </OpenExternalLink>
-      </div>
       <p className="rr-g-text-body text-muted-foreground">
         {LASTING_ADDRESS.stuck}{" "}
         {LASTING_ADDRESS.allow.map(({ label, link }, index) => (
@@ -165,7 +178,7 @@ function LastingAddress() {
         ))}
         .
       </p>
-    </div>
+    </WayBlock>
   );
 }
 
