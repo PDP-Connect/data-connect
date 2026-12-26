@@ -430,6 +430,7 @@ test("Turn on in the list also answers the way's own first question when it stat
       assert.ok(button);
       await act(async () => button.click());
       await settle();
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
       await settle();
       result = { answers: calls.filter((call) => call.url === "/answer").map((call) => call.body), text: text(), asks: has("Cancel") || has("Don’t allow") };
     });

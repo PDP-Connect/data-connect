@@ -11,7 +11,7 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Button } from "../components/button.tsx";
@@ -520,11 +520,15 @@ export function RemoteAccessSetting({
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
   const alreadyAnswered = pressedWay !== null && pressAnswers(pressedWay, answer?.route);
+  // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
+  const answerFromPress = useEffectEvent(() => {
+    if (step) void answerStep(step, { approve: true }).finally(() => { if (mounted.current) setPressedWay(null); });
+  });
   useEffect(() => {
-    if (!alreadyAnswered || !step || busy) return;
-    // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
-    void answerStep(step, { approve: true }).finally(() => { if (mounted.current) setPressedWay(null); });
-  }, [alreadyAnswered, busy, step?.id, step?.revision, step?.generation]);
+    if (!alreadyAnswered || busy) return;
+    const send = setTimeout(() => answerFromPress(), 0);
+    return () => clearTimeout(send);
+  }, [alreadyAnswered, busy]);
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
 
   const turnOffButton = (

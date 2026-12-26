@@ -235,7 +235,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Steam", role: "link" }],
-      expect: "Steam API Key",
+      expect: "Steam Web API key",
       path: "/data-sources/add?source_q=Steam",
     }],
     steps: [showEarlySources],
