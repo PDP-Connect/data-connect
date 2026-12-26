@@ -1,0 +1,27 @@
+name: Mac without Chrome, check
+on:
+  push:
+    branches: [check/mac-no-chrome]
+    paths: [.github/mac-check/run.sh, .github/mac-check/app-run]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          if [ -s .github/mac-check/app-run ]; then gh run download "$(cat .github/mac-check/app-run)" --repo "$GITHUB_REPOSITORY" --name mac-app; fi
+          bash .github/mac-check/run.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence
+          path: evidence
+          retention-days: 3
