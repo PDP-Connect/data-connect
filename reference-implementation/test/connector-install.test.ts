@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,7 +19,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
@@ -34,6 +34,7 @@ import {
   createConnectorInstallService,
   createFileConnectorInstallStore,
   inspectActiveConnector,
+  installedReleaseRoot,
   isRegistryUnreachable,
   normalizeCoreInstallLayout,
   reconcileConnectorUninstalls,
@@ -64,6 +65,8 @@ const RE_INSTALL_IN_PROGRESS = /Another connector installation is in progress/;
 const RE_INSTALL_PAST_DEADLINE = /exceeded its deadline at .* and has not stopped/;
 const RE_DERIVED_REPAIR_FAILED = /derived repair failed/;
 const RE_SYMBOLIC_LINK = /symbolic-link/;
+// Windows makes a junction without special rights. Other systems ignore the kind.
+const FOLDER_LINK = "junction";
 const RE_UPDATE_FAILED = /crashed while staging update/;
 const RE_UPDATE_TARGET_MISSING = /no verified update target/;
 const RE_REGISTRATION_FAILED = /manifest registration failed/;
@@ -293,6 +296,93 @@ test("uninstall removes the installed artifact and active record when no source 
     closeDb();
     rmSync(dataDir, { force: true, recursive: true });
   }
+});
+
+/**
+ * Run `body` with the rules of Windows that Linux and macOS do not have: no `<>:"|?*` in a file name, and no flush of
+ * a file that is open for reading only.
+ */
+async function withWindowsFileRules(root: string, body: () => Promise<void>): Promise<void> {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+  const { fsyncSync, mkdirSync: mkdir, openSync, renameSync: rename } = fs;
+  const readOnly = new Set<number>();
+  const refuse = (code: string, name: string) => Object.assign(new Error(`${code}: ${name}`), { code });
+  const checkName = (path: fs.PathLike) => {
+    if (/[<>:"|?*]/.test(String(path).slice(root.length))) throw refuse("EINVAL", String(path));
+  };
+  fs.mkdirSync = ((path: fs.PathLike, options?: fs.MakeDirectoryOptions) => {
+    checkName(path);
+    return mkdir(path, options);
+  }) as typeof fs.mkdirSync;
+  fs.renameSync = (from, to) => {
+    checkName(to);
+    rename(from, to);
+  };
+  fs.openSync = (path, flags, mode) => {
+    const fd = openSync(path, flags, mode);
+    if (flags === "r") readOnly.add(fd);
+    else readOnly.delete(fd);
+    return fd;
+  };
+  fs.fsyncSync = (fd) => {
+    if (readOnly.has(fd)) throw refuse("EPERM", "fsync");
+    fsyncSync(fd);
+  };
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  syncBuiltinESMExports();
+  try {
+    await body();
+  } finally {
+    Object.assign(fs, { fsyncSync, mkdirSync: mkdir, openSync, renameSync: rename });
+    Object.defineProperty(process, "platform", platform);
+    syncBuiltinESMExports();
+  }
+}
+
+test("a connector can be installed, updated and removed under the file rules of Windows", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-windows-"));
+  closeDb();
+  initDb(join(dataDir, "pdpp.sqlite"));
+  const store = createFileConnectorInstallStore(dataDir);
+  const newer = `sha256:${"c".repeat(64)}`;
+  const service = createConnectorInstallService({
+    assertUninstallAllowed: async () => {},
+    catalogLoader: async () => [
+      { ...entry, latest: false },
+      { ...entry, digest: newer, latest: true, version: "1.0.1" },
+    ],
+    dataDir,
+    installArtifact: (root) => writeFixture(root),
+    registerManifest: () => Promise.resolve(),
+    removeActivation: () => Promise.resolve(),
+    store,
+  });
+  try {
+    await withWindowsFileRules(dataDir, async () => {
+      const first = await service.install("github", digest);
+      assert.equal(first.root, join(dataDir, "connectors", "github", digest.replace(":", "-")));
+      assert.equal((await service.install("github", digest)).root, first.root, "the same release is found again");
+      assert.equal((await service.update("github")).digest, newer);
+      assert.ok(await resolveActiveConnectorPath(store, "github"));
+      await service.uninstall("github");
+      assert.equal(existsSync(join(dataDir, "connectors", "github")), false);
+      assert.equal(await store.getActive("github"), null);
+    });
+  } finally {
+    closeDb();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("only Windows changes the name of an installed release's folder", () => {
+  const folder = resolve("data", "connectors", "github");
+  for (const platform of ["darwin", "linux"] as const) {
+    assert.equal(installedReleaseRoot(resolve("data"), "github", digest, platform), join(folder, digest));
+  }
+  assert.equal(
+    installedReleaseRoot(resolve("data"), "github", digest, "win32"),
+    join(folder, digest.replace(":", "-"))
+  );
 });
 
 test("uninstall refuses sources including revoked connections", async () => {
@@ -787,7 +877,7 @@ test("reinstall refuses to replace a symlinked active digest root", async () => 
     });
     const active = await service.install("github", digest);
     rmSync(active.root, { force: true, recursive: true });
-    symlinkSync(outsideDir, active.root, "dir");
+    symlinkSync(outsideDir, active.root, FOLDER_LINK);
 
     assert.deepEqual(await service.status(), []);
     await assert.rejects(() => service.install("github", digest), /already exists without a matching active record/);
@@ -844,7 +934,7 @@ test("a symlinked active path component fails closed", async () => {
     mkdirSync(join(outsideDir, "dist"), { recursive: true });
     writeFileSync(join(outsideDir, "dist", "collection-profile.mjs"), "export {};\n");
     rmSync(join(active.root, "dist"), { force: true, recursive: true });
-    symlinkSync(join(outsideDir, "dist"), join(active.root, "dist"), "dir");
+    symlinkSync(join(outsideDir, "dist"), join(active.root, "dist"), FOLDER_LINK);
     assert.equal((await inspectActiveConnector(createFileConnectorInstallStore(dataDir), "github")).status, "invalid");
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
@@ -856,7 +946,7 @@ test("a symlinked connectors parent is refused before publication", async () => 
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   const outsideDir = mkdtempSync(join(tmpdir(), "pdpp-connector-outside-"));
   try {
-    symlinkSync(outsideDir, join(dataDir, "connectors"), "dir");
+    symlinkSync(outsideDir, join(dataDir, "connectors"), FOLDER_LINK);
     const service = createConnectorInstallService({
       catalogLoader: async () => [entry],
       dataDir,
@@ -872,6 +962,68 @@ test("a symlinked connectors parent is refused before publication", async () => 
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
     rmSync(outsideDir, { force: true, recursive: true });
+  }
+});
+
+test("uninstall refuses a connector folder that is reached through a link and keeps what is behind it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-uninstall-"));
+  const outsideDir = mkdtempSync(join(tmpdir(), "pdpp-connector-outside-"));
+  try {
+    const service = createConnectorInstallService({
+      assertUninstallAllowed: async () => {},
+      catalogLoader: async () => [entry],
+      dataDir,
+      installArtifact: (root) => {
+        writeFixture(root);
+      },
+      registerManifest: () => Promise.resolve(),
+      removeActivation: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    await service.install("github", digest);
+    const connectorsDir = join(dataDir, "connectors");
+    renameSync(connectorsDir, join(outsideDir, "connectors"));
+    symlinkSync(join(outsideDir, "connectors"), connectorsDir, FOLDER_LINK);
+    const kept = readdirSync(join(outsideDir, "connectors", "github"));
+    assert.equal(kept.length, 1);
+
+    await assert.rejects(() => service.uninstall("github"), RE_SYMBOLIC_LINK);
+    assert.deepEqual(readdirSync(join(outsideDir, "connectors", "github")), kept);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+    rmSync(outsideDir, { force: true, recursive: true });
+  }
+});
+
+test("a data folder that is reached through a link works on Windows and is refused elsewhere", async () => {
+  const realDir = mkdtempSync(join(tmpdir(), "pdpp-connector-profile-"));
+  const linkDir = mkdtempSync(join(tmpdir(), "pdpp-connector-link-"));
+  try {
+    symlinkSync(realDir, join(linkDir, "profile"), FOLDER_LINK);
+    const dataDir = join(linkDir, "profile", "data");
+    mkdirSync(dataDir);
+    const service = createConnectorInstallService({
+      assertUninstallAllowed: async () => {},
+      catalogLoader: async () => [entry],
+      dataDir,
+      installArtifact: (root) => {
+        writeFixture(root);
+      },
+      registerManifest: () => Promise.resolve(),
+      removeActivation: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    if (process.platform !== "win32") {
+      await assert.rejects(() => service.install("github", digest), RE_SYMBOLIC_LINK);
+      return;
+    }
+    await service.install("github", digest);
+    assert.equal((await service.status()).length, 1);
+    await service.uninstall("github");
+    assert.deepEqual(await service.status(), []);
+  } finally {
+    rmSync(linkDir, { force: true, recursive: true });
+    rmSync(realDir, { force: true, recursive: true });
   }
 });
 

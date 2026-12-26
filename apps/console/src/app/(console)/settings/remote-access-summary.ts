@@ -5,7 +5,7 @@
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import type { RouteSnapshot } from "@tnunamak/gozar";
 import type { LocalTimeOptions } from "./plain-text.ts";
-import { DATACONNECT_NOT_RUNNING, ERROR_MESSAGES, GENERIC_ERROR, isServiceDownCode } from "./reachability-errors.ts";
+import { DATACONNECT_NOT_RUNNING, ERROR_MESSAGES, GENERIC_ERROR, isServiceDownCode, SYSTEM_UNSUPPORTED_CODE } from "./reachability-errors.ts";
 import { HEADLINE_DOWN, HEADLINE_TURNING_ON, POSSIBLY_LIVE, remoteAccessView, type StateAnswer } from "./remote-access-view.ts";
 import { type StayOnState, stayOnForDisplay, stayOnRowWords, stayOnWords } from "./stay-on-status.ts";
 
@@ -58,6 +58,6 @@ export function remoteAccessRowNeedsAttention(result: { ok: true; data: unknown 
     const words = remoteAccessWords(result.data as RemoteAccessSummaryState);
     return words === NEEDS_YOU || words === HEADLINE_DOWN || words === POSSIBLY_LIVE;
   }
-  if (isServiceDownCode(result.code)) return false;
+  if (isServiceDownCode(result.code) || result.code === SYSTEM_UNSUPPORTED_CODE) return false;
   return Object.hasOwn(ERROR_MESSAGES, result.code) && ERROR_MESSAGES[result.code] !== GENERIC_ERROR;
 }

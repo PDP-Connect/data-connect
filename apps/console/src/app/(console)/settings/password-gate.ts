@@ -3,7 +3,7 @@
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { requestReachability } from "./reachability-client.ts";
-import { isServiceDownCode } from "./reachability-errors.ts";
+import { isServiceDownCode, SYSTEM_UNSUPPORTED_CODE } from "./reachability-errors.ts";
 import type { OtherSignIns } from "./other-sign-ins.ts";
 type OpenPasswordWindow = () => Promise<{ ok: true } | { ok: false; message: string }>;
 
@@ -50,11 +50,19 @@ export function usePasswordWindow(open: OpenPasswordWindow, onReturn?: () => voi
   };
   return { returned, openWindow };
 }
-/** `serviceDown` is the cause behind an unknown status when DataConnect itself is not running; a page says that once. */
-async function readPasswordStatus(): Promise<{ status: PasswordStatus; serviceDown: boolean }> {
+/**
+ * `serviceDown` is the cause behind an unknown status when DataConnect itself is not running; a page says that once.
+ * `systemUnsupported`: this system has no remote access, so asking again gives the same answer.
+ */
+type PasswordRead = { status: PasswordStatus; serviceDown: boolean; systemUnsupported: boolean };
+async function readPasswordStatus(): Promise<PasswordRead> {
   const result = await requestReachability("/state");
-  if (result.ok && result.data && typeof result.data === "object") return { status: passwordStatus(result.data), serviceDown: false };
-  return { status: "unknown", serviceDown: !result.ok && isServiceDownCode(result.code) };
+  if (result.ok && result.data && typeof result.data === "object") return { status: passwordStatus(result.data), serviceDown: false, systemUnsupported: false };
+  return {
+    status: "unknown",
+    serviceDown: !result.ok && isServiceDownCode(result.code),
+    systemUnsupported: !result.ok && result.code === SYSTEM_UNSUPPORTED_CODE,
+  };
 }
 /** What the console route says about other sign-ins; any answer it cannot give is "unknown". */
 async function readOtherSignIns(): Promise<OtherSignIns> {
@@ -84,23 +92,19 @@ export function useOtherSignIns(enabled: boolean, read: () => Promise<OtherSignI
   return others;
 }
 export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
-  const [status, setStatus] = useState<PasswordStatus>("unknown");
-  const [serviceDown, setServiceDown] = useState(false);
+  const [read, setRead] = useState<PasswordRead>({ status: "unknown", serviceDown: false, systemUnsupported: false });
+  const { status, serviceDown, systemUnsupported } = read;
   const [error, setError] = useState<string | null>(null);
   const { returned, openWindow } = usePasswordWindow(open, undefined, CONNECT_PASSWORD_SET_FRAGMENT);
   const otherSignIns = useOtherSignIns(enabled && status === "missing");
   const checkAgain = useCallback(async () => {
-    const next = await readPasswordStatus();
-    setStatus(next.status);
-    setServiceDown(next.serviceDown);
+    setRead(await readPasswordStatus());
   }, []);
   useEffect(() => {
     if (!enabled) return;
     let current = true;
     void readPasswordStatus().then((next) => {
-      if (!current) return;
-      setStatus(next.status);
-      setServiceDown(next.serviceDown);
+      if (current) setRead(next);
     });
     return () => {
       current = false;
@@ -115,5 +119,5 @@ export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
       setError(PASSWORD_WINDOW_FAILED);
     }
   };
-  return { status, serviceDown, returned, setPassword, checkAgain, error, otherSignIns };
+  return { status, serviceDown, systemUnsupported, returned, setPassword, checkAgain, error, otherSignIns };
 }

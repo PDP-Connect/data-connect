@@ -106,8 +106,8 @@ export function listConnectorUninstallJournalIds(dataDir: string): string[] {
     .sort();
 }
 
-function fsyncPath(path: string): void {
-  const fd = openSync(path, "r");
+function fsyncPath(path: string, flags: "r" | "r+"): void {
+  const fd = openSync(path, flags);
   try {
     fsyncSync(fd);
   } finally {
@@ -117,7 +117,7 @@ function fsyncPath(path: string): void {
 
 function fsyncDirectory(path: string): void {
   try {
-    fsyncPath(path);
+    fsyncPath(path, "r");
   } catch (error) {
     if (process.platform !== "win32") throw error;
   }
@@ -128,7 +128,8 @@ function writeJsonDurably(path: string, value: unknown): void {
   mkdirSync(dir, { recursive: true });
   const temp = join(dir, `.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`);
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  fsyncPath(temp);
+  // Windows flushes only a file that is open for writing.
+  fsyncPath(temp, "r+");
   crashPoint("uninstall-journal:after-temp-fsync");
   renameSync(temp, path);
   crashPoint("uninstall-journal:after-rename");

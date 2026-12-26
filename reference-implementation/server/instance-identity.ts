@@ -159,9 +159,9 @@ function syncDirectory(dir: string): void {
   }
 }
 
-/** Flush an existing file's contents. */
-function syncFile(file: string): void {
-  const handle = fs.openSync(file, "r");
+/** Flush an existing file's contents. Windows flushes only a file that is open for writing; elsewhere it may be read-only. */
+function syncFile(file: string, platform: NodeJS.Platform): void {
+  const handle = fs.openSync(file, platform === "win32" ? "r+" : "r");
   try {
     fs.fsyncSync(handle);
   } finally {
@@ -242,7 +242,7 @@ function syncAncestors(dataDir: string, platform: NodeJS.Platform): void {
 function readDurable(dataDir: string, file: string, platform: NodeJS.Platform): crypto.KeyObject | null {
   const key = readExisting(file);
   if (!key) return null;
-  syncFile(file);
+  syncFile(file, platform);
   if (hasDirectoryFsync(platform)) syncDirectory(dataDir);
   return key;
 }

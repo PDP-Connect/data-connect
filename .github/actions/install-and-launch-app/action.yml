@@ -1,0 +1,119 @@
+name: Install and launch the packaged app
+description: >-
+  Install the one DataConnect installer found under a directory on a machine
+  that never had the app, and start the app with no person at the screen. An
+  owner password in DATACONNECT_OWNER_PASSWORD reaches the app. Sets
+  APP_DATA_DIR, APP_LOG_DIR and, on Linux and Windows, APP_PROGRAM for later
+  steps.
+inputs:
+  installer-directory:
+    description: Directory that holds exactly one installer for this system
+    required: true
+  evidence-directory:
+    description: Existing directory for install.log
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install and launch (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        INSTALLER_DIR: ${{ inputs.installer-directory }}
+        EVIDENCE_DIR: ${{ inputs.evidence-directory }}
+      run: |
+        set -euo pipefail
+        app_data="$HOME/.local/share/dev.dataconnect"
+        if [ -e "$app_data" ]; then
+          echo "::error::$app_data exists before install; the VM is not clean."
+          exit 1
+        fi
+        installers="$(find "$PWD/$INSTALLER_DIR" -type f -name '*.deb')"
+        if [ ! -f "$installers" ]; then
+          echo "::error::Expected exactly one .deb under $INSTALLER_DIR, found: ${installers:-none}"
+          exit 1
+        fi
+        apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+        sudo apt-get "${apt_options[@]}" update >"$EVIDENCE_DIR/install.log"
+        # apt installs what the package itself depends on; the runner has no
+        # screen, so xvfb and a session bus stand in for a desktop.
+        sudo apt-get "${apt_options[@]}" install -y "$installers" xvfb dbus >>"$EVIDENCE_DIR/install.log"
+        package="$(dpkg-deb --field "$installers" Package)"
+        program="$(dpkg --listfiles "$package" | grep '^/usr/bin/' | grep -v 'pdpp-node' | head -n 1)"
+        nohup xvfb-run --auto-servernum dbus-run-session -- "$program" >"$EVIDENCE_DIR/app-output.log" 2>&1 &
+        echo "APP_DATA_DIR=$app_data" >> "$GITHUB_ENV"
+        echo "APP_LOG_DIR=$app_data/logs" >> "$GITHUB_ENV"
+        echo "APP_PROGRAM=$program" >> "$GITHUB_ENV"
+
+    - name: Install and launch (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        INSTALLER_DIR: ${{ inputs.installer-directory }}
+        EVIDENCE_DIR: ${{ inputs.evidence-directory }}
+      run: |
+        set -euo pipefail
+        app_data="$HOME/Library/Application Support/dev.dataconnect"
+        if [ -e "$app_data" ]; then
+          echo "::error::$app_data exists before install; the VM is not clean."
+          exit 1
+        fi
+        installers="$(find "$PWD/$INSTALLER_DIR" -type f -name '*.dmg')"
+        if [ ! -f "$installers" ]; then
+          echo "::error::Expected exactly one .dmg under $INSTALLER_DIR, found: ${installers:-none}"
+          exit 1
+        fi
+        mount_dir="$(mktemp -d)"
+        hdiutil attach "$installers" -nobrowse -readonly -mountpoint "$mount_dir" | tee "$EVIDENCE_DIR/install.log"
+        ditto "$mount_dir/DataConnect.app" /Applications/DataConnect.app
+        hdiutil detach "$mount_dir" | tee -a "$EVIDENCE_DIR/install.log"
+        codesign -dv --verbose=2 /Applications/DataConnect.app >>"$EVIDENCE_DIR/install.log" 2>&1 || true
+        # Hosted macOS runners keep a logged-in Aqua session, so LaunchServices
+        # starts the real bundle the same way a Finder double-click does. It
+        # does not hand over this shell's environment, so name the password.
+        if [ -n "${DATACONNECT_OWNER_PASSWORD:-}" ]; then
+          open --env "DATACONNECT_OWNER_PASSWORD=$DATACONNECT_OWNER_PASSWORD" -a /Applications/DataConnect.app
+        else
+          open -a /Applications/DataConnect.app
+        fi
+        echo "APP_DATA_DIR=$app_data" >> "$GITHUB_ENV"
+        echo "APP_LOG_DIR=$HOME/Library/Logs/dev.dataconnect" >> "$GITHUB_ENV"
+
+    - name: Install and launch (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        INSTALLER_DIR: ${{ inputs.installer-directory }}
+        EVIDENCE_DIR: ${{ inputs.evidence-directory }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $appData = Join-Path $env:APPDATA 'dev.dataconnect'
+        if (Test-Path $appData) {
+          Write-Output "::error::$appData exists before install; the VM is not clean."
+          exit 1
+        }
+        $installers = @(Get-ChildItem $env:INSTALLER_DIR -Recurse -File -Filter '*-setup.exe')
+        if ($installers.Count -ne 1) {
+          Write-Output "::error::Expected exactly one -setup.exe under $env:INSTALLER_DIR, found $($installers.Count)."
+          exit 1
+        }
+        # Tauri NSIS installers are per-user here (installMode currentUser)
+        # and accept the standard NSIS silent flag.
+        $install = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S' -Wait -PassThru
+        "installer exit code: $($install.ExitCode)" | Tee-Object -FilePath "$env:EVIDENCE_DIR/install.log"
+        if ($install.ExitCode -ne 0) { exit 1 }
+        $uninstall = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+          Get-ItemProperty | Where-Object { $_.DisplayName -eq 'DataConnect' } | Select-Object -First 1
+        if (-not $uninstall) { Write-Output '::error::DataConnect uninstall entry not found'; exit 1 }
+        $uninstall | Format-List | Out-File -Append "$env:EVIDENCE_DIR/install.log"
+        $installDir = $uninstall.InstallLocation.Trim('"')
+        $exe = Get-ChildItem $installDir -Filter *.exe |
+          Where-Object { $_.Name -notmatch '^(uninstall|pdpp-node)' } | Select-Object -First 1
+        if (-not $exe) { Write-Output "::error::No app executable in $installDir"; exit 1 }
+        Get-ChildItem $installDir | Out-File -Append "$env:EVIDENCE_DIR/install.log"
+        Start-Process -FilePath $exe.FullName
+        "APP_DATA_DIR=$appData" >> $env:GITHUB_ENV
+        "APP_PROGRAM=$($exe.FullName)" >> $env:GITHUB_ENV
+        # Tauri app_log_dir() on Windows is the local, not roaming, app-data
+        # folder (tauri 2.11.6 src/path/desktop.rs:285-287).
+        "APP_LOG_DIR=$(Join-Path $env:LOCALAPPDATA 'dev.dataconnect\logs')" >> $env:GITHUB_ENV
