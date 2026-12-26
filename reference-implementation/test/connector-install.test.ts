@@ -970,12 +970,14 @@ test("uninstall refuses a connector folder that is reached through a link and ke
   const outsideDir = mkdtempSync(join(tmpdir(), "pdpp-connector-outside-"));
   try {
     const service = createConnectorInstallService({
+      assertUninstallAllowed: async () => {},
       catalogLoader: async () => [entry],
       dataDir,
       installArtifact: (root) => {
         writeFixture(root);
       },
       registerManifest: () => Promise.resolve(),
+      removeActivation: () => Promise.resolve(),
       store: createFileConnectorInstallStore(dataDir),
     });
     await service.install("github", digest);
@@ -985,11 +987,43 @@ test("uninstall refuses a connector folder that is reached through a link and ke
     const kept = readdirSync(join(outsideDir, "connectors", "github"));
     assert.equal(kept.length, 1);
 
-    await assert.rejects(() => service.uninstall("github"));
+    await assert.rejects(() => service.uninstall("github"), RE_SYMBOLIC_LINK);
     assert.deepEqual(readdirSync(join(outsideDir, "connectors", "github")), kept);
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
     rmSync(outsideDir, { force: true, recursive: true });
+  }
+});
+
+test("a data folder that is reached through a link works on Windows and is refused elsewhere", async () => {
+  const realDir = mkdtempSync(join(tmpdir(), "pdpp-connector-profile-"));
+  const linkDir = mkdtempSync(join(tmpdir(), "pdpp-connector-link-"));
+  try {
+    symlinkSync(realDir, join(linkDir, "profile"), FOLDER_LINK);
+    const dataDir = join(linkDir, "profile", "data");
+    mkdirSync(dataDir);
+    const service = createConnectorInstallService({
+      assertUninstallAllowed: async () => {},
+      catalogLoader: async () => [entry],
+      dataDir,
+      installArtifact: (root) => {
+        writeFixture(root);
+      },
+      registerManifest: () => Promise.resolve(),
+      removeActivation: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    if (process.platform !== "win32") {
+      await assert.rejects(() => service.install("github", digest), RE_SYMBOLIC_LINK);
+      return;
+    }
+    await service.install("github", digest);
+    assert.equal((await service.status()).length, 1);
+    await service.uninstall("github");
+    assert.deepEqual(await service.status(), []);
+  } finally {
+    rmSync(linkDir, { force: true, recursive: true });
+    rmSync(realDir, { force: true, recursive: true });
   }
 });
 
