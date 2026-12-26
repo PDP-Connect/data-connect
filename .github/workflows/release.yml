@@ -238,8 +238,13 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
 
+    # The commit the installers come from; add-a-source takes its check from it.
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
+
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -672,8 +677,9 @@ jobs:
 
   # The packaged app itself, on a machine that never had it: install, start,
   # add one data source, read one record back, and find both again after a
-  # restart. Nothing is published before every system passed. Tests of the source tree cannot stand in for this: an
-  # installer can miss a file that the workspace has.
+  # restart. Nothing is published before every system passed. Tests of the
+  # source tree cannot stand in for this: an installer can miss a file that the
+  # workspace has. On Linux this starts the .deb; no job starts the AppImage.
   add-a-source:
     if: inputs.publish_tag != '' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '')
     needs: build
@@ -699,7 +705,7 @@ jobs:
       - name: Checkout acceptance scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.build_sha }}
+          ref: ${{ needs.build.outputs.commit }}
           persist-credentials: false
 
       - name: Setup Node.js

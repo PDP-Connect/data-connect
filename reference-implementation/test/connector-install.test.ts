@@ -373,12 +373,13 @@ test("a connector can be installed, updated and removed under the file rules of 
 });
 
 test("only Windows changes the name of an installed release's folder", () => {
+  const folder = resolve("data", "connectors", "github");
   for (const platform of ["darwin", "linux"] as const) {
-    assert.equal(installedReleaseRoot("/data", "github", digest, platform), `/data/connectors/github/${digest}`);
+    assert.equal(installedReleaseRoot(resolve("data"), "github", digest, platform), join(folder, digest));
   }
   assert.equal(
-    installedReleaseRoot("/data", "github", digest, "win32"),
-    `/data/connectors/github/${digest.replace(":", "-")}`
+    installedReleaseRoot(resolve("data"), "github", digest, "win32"),
+    join(folder, digest.replace(":", "-"))
   );
 });
 
