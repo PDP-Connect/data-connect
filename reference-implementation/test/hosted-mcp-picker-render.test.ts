@@ -1185,7 +1185,7 @@ test("picker asks how long as one list, with the same four words as the console"
     assert.match(html, new RegExp(`name="grant_duration" value="${choice}"[^>]*data-duration-ms="${durationMs}"`), `${choice} uses its issued duration`);
   }
   // The choice stands alone: no extra line under it about what the app can or cannot do after 24 hours.
-  assert.doesNotMatch(html.replace(/<style\b[\s\S]*?<\/style>/gi, " "), /has to ask again|can read for up to|renew/i);
+  assert.doesNotMatch(html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " "), /has to ask again|can read for up to|renew/i);
   const durationIndex = html.indexOf('id="picker-duration-heading"');
   const controlIndex = html.indexOf("data-hosted-mcp-grant-duration");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
