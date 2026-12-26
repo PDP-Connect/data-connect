@@ -26,6 +26,18 @@ test("lost measured pass is red after a decline or disappearance", () => {
   assert.equal(compare([row("pass")], [row("fail")]).findings[0].status, "REGRESSED");
 });
 
+test("a lost pass is shown with the suite's reason", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "dc-conformance-reason-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [base, current, summary] = ["base.json", "current.json", "step.md"].map((name) => join(dir, name));
+  const reasons = [{ code: "control:client-callback", text: "Could not bind\nport 31878 | taken." }];
+  writeFileSync(base, JSON.stringify(report([row("pass")])));
+  writeFileSync(current, JSON.stringify(report([{ ...row("not-run"), reasons }])));
+  assert.equal(main(["--base", base, "--new", current, "--summary", summary]), 1);
+  assert.ok(readFileSync(summary, "utf8").includes(
+    "| pass | not-run | LOST (control:client-callback: Could not bind port 31878 \\| taken.) |"));
+});
+
 test("new failure is red both from an old non-pass and under another role", () => {
   for (const [base, current] of [
     [[row("not-run")], [row("fail")]],
