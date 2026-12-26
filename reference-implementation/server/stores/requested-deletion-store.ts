@@ -87,7 +87,9 @@ const STORED = `EXISTS (SELECT 1 FROM records r
   WHERE r.connector_instance_id = d.connector_instance_id AND r.stream = d.stream AND r.record_key = d.record_key
     AND r.deleted = FALSE)`;
 
-const askSql = (_scope: SystemScope): string => `INSERT INTO connector_requested_deletions AS d
+function askSql(scope: SystemScope): string {
+  requireSystemScope(scope);
+  return `INSERT INTO connector_requested_deletions AS d
     (connector_instance_id, stream, record_key, state, asked_run_id, asked_run_sequence, emitted_at, asked_at)
   SELECT ?, ?, ?, 'waiting', ?,
          (SELECT MAX(started.run_sequence) FROM collection_run_sequences started
@@ -97,6 +99,7 @@ const askSql = (_scope: SystemScope): string => `INSERT INTO connector_requested
     SET asked_run_id = excluded.asked_run_id, asked_run_sequence = excluded.asked_run_sequence,
         emitted_at = excluded.emitted_at, asked_at = excluded.asked_at
   WHERE d.state = 'waiting'`;
+}
 
 const askParams = (request: DeletionRequest, now: string): unknown[] => [
   request.connectorInstanceId,
@@ -245,13 +248,16 @@ function decidedBy(sync: CompletedSync): { params: unknown[]; sql: string } {
 }
 
 /** `asked` counts what is decided now and what is already held; what waits for another sync is not part of this one. */
-const countsSql = (_scope: SystemScope, decided: string): string => `SELECT d.stream AS stream,
+function countsSql(scope: SystemScope, decided: string): string {
+  requireSystemScope(scope);
+  return `SELECT d.stream AS stream,
     SUM(CASE WHEN d.state = 'held' OR (${decided}) THEN 1 ELSE 0 END) AS asked,
     SUM(CASE WHEN d.state = 'held' THEN 1 ELSE 0 END) AS held,
     SUM(CASE WHEN d.state = 'approved' THEN 1 ELSE 0 END) AS approved
   FROM connector_requested_deletions d
  WHERE d.connector_instance_id = ? AND ${STORED}
  GROUP BY d.stream`;
+}
 interface StreamCounts {
   readonly approved: number | string;
   readonly asked: number | string;
@@ -259,8 +265,11 @@ interface StreamCounts {
   readonly stream: string;
 }
 
-const liveSql = (_scope: SystemScope): string => `SELECT COUNT(*) AS live FROM (
+function liveSql(scope: SystemScope): string {
+  requireSystemScope(scope);
+  return `SELECT COUNT(*) AS live FROM (
     SELECT 1 FROM records WHERE connector_instance_id = ? AND stream = ? AND deleted = FALSE LIMIT ?) AS counted`;
+}
 
 /**
  * More than half of what is stored. The entries that are already approved are as good as gone, so they are not counted
@@ -269,10 +278,16 @@ const liveSql = (_scope: SystemScope): string => `SELECT COUNT(*) AS live FROM (
  */
 const countNeeded = (asked: number, approved: number): number => 2 * asked + approved;
 
-const decideSql = (_scope: SystemScope, where: string): string => `UPDATE connector_requested_deletions AS d
+function decideSql(scope: SystemScope, where: string): string {
+  requireSystemScope(scope);
+  return `UPDATE connector_requested_deletions AS d
    SET state = ?, decided_at = ? WHERE ${where}`;
-const forgetGoneSql = (_scope: SystemScope): string => `DELETE FROM connector_requested_deletions AS d
+}
+function forgetGoneSql(scope: SystemScope): string {
+  requireSystemScope(scope);
+  return `DELETE FROM connector_requested_deletions AS d
   WHERE d.connector_instance_id = ? AND NOT ${STORED}`;
+}
 
 /**
  * Decide about the requests of a sync that ended completely, where its end is recorded: on PostgreSQL in the same

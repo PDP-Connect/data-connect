@@ -11249,8 +11249,9 @@ async function startServerOwned(
   // reachable from no surface at all. Every start reports it, so a restart can
   // never leave the system silently inconsistent (P1). It only writes a log
   // line, so nothing waits for it.
+  const recordUpkeepScope = systemScope("look after every connection's records: find those without one, carry out approved deletions");
   const orphanedRecordCheckDone = pairwiseShutdown.track(
-    checkOrphanedRecords(systemScope("boot check for records that belong to no connection"), logger, {
+    checkOrphanedRecords(recordUpkeepScope, logger, {
       signal: pairwiseShutdown.signal,
     })
   );
@@ -11615,7 +11616,7 @@ async function startServerOwned(
       void lease.release();
     }
   }
-  const stopApplyingDeletions = startApplyingDeletions();
+  const stopApplyingDeletions = startApplyingDeletions(recordUpkeepScope);
   const manualImportCleanup = setInterval(
     () => {
       Promise.all([

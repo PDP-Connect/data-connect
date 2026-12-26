@@ -23,6 +23,9 @@ import { postgresIngestRecord, postgresListStreams } from "../server/postgres-re
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -85,6 +88,7 @@ if (POSTGRES_URL) {
               for (const stream of [STREAM, OPEN_STREAM]) {
                 // biome-ignore lint/performance/noAwaitInLoops: sequential seeding keeps emitted_at ordering deterministic.
                 await postgresIngestRecord(
+                  TEST_SCOPE,
                   storageTarget,
                   { data: { id, received_at: at }, emitted_at: at, key: id, op: "upsert", stream },
                   { attemptContext }

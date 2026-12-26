@@ -40,6 +40,8 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+const TEST_SCOPE = systemScope("test");
+
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const SYSTEM = systemScope("test of requested deletions");
 const OWNER = personScopeFromCheckedSubject("owner", "owner_session");
@@ -135,7 +137,7 @@ class Source {
     const runId = await this.start();
     await this.ask(runId, ids, stream);
     await this.end(runId);
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
   }
 
   async live(stream = LIKES): Promise<string[]> {
@@ -165,7 +167,7 @@ class Source {
       { connectorInstanceId: this.id, remove, shownUntil },
       new Date().toISOString()
     );
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
     return covered;
   }
 }
@@ -175,11 +177,11 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.save(undefined, keys(1, 20));
     const runId = await source.start();
     await source.ask(runId, keys(1, 5));
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
     assert.equal((await source.live()).length, 20, "nothing is deleted while the sync runs");
     assert.equal((await source.notice())?.waiting, 5);
     await source.end(runId);
-    assert.equal(await applyApprovedDeletions(), 5);
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 5);
     assert.deepEqual(await source.live(), keys(6, 20));
     assert.deepEqual(await source.states(), {});
     assert.equal(await source.notice(), undefined);
@@ -204,7 +206,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.ask(runId, keys(1, 30));
     await source.ask(runId, keys(1, 2), "lists");
     await source.end(runId);
-    assert.equal(await applyApprovedDeletions(), 0);
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 0);
     assert.deepEqual((await source.notice())?.held, [
       { count: 30, stored: 30, stream: LIKES },
       { count: 2, stored: 40, stream: "lists" },
@@ -234,7 +236,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.sync(keys(26, 28));
     const answer = { connectorInstanceId: source.id, remove: true, shownUntil };
     assert.equal(await answerHeldDeletions(OWNER, answer, new Date().toISOString()), 25);
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
     assert.deepEqual(await source.live(), keys(26, 40));
     assert.equal((await source.notice())?.held[0]?.count, 3);
   },
@@ -252,7 +254,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
       const runId = await source.start();
       await source.ask(runId, keys(1, 2));
       await source.end(runId, how, data);
-      assert.equal(await applyApprovedDeletions(), 0, how);
+      assert.equal(await applyApprovedDeletions(TEST_SCOPE), 0, how);
       assert.deepEqual(await source.states(), { waiting: 2 }, "asked again, counted once");
     }
     await source.sync([]);
@@ -274,7 +276,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.sync(keys(3, 4));
     assert.deepEqual(await source.live(), [...keys(1, 2), ...keys(5, 20)]);
     await source.end(running);
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
     assert.deepEqual(await source.live(), keys(5, 20));
   },
   "a record sent again after its deletion in one sync stays": async (source) => {
@@ -284,7 +286,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.save(runId, ["r001"]);
     await source.save(runId, ["r002"], LIKES, "changed");
     await source.end(runId);
-    assert.equal(await applyApprovedDeletions(), 0);
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 0);
     assert.deepEqual(await source.live(), keys(1, 3));
     assert.deepEqual(await source.states(), {});
   },
@@ -301,7 +303,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
       new Date().toISOString()
     );
     await source.save(undefined, keys(2, 2));
-    assert.equal(await applyApprovedDeletions(), 13);
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 13);
     assert.deepEqual(await source.live(), [...keys(1, 2), ...keys(16, 20)]);
   },
   "approved deletions that are not carried out yet are not lost, nor counted as stored": async (source) => {
@@ -313,7 +315,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.ask(second, keys(11, 16));
     await source.end(second);
     assert.deepEqual(await source.states(), { approved: 10, held: 6 });
-    assert.equal(await applyApprovedDeletions(), 10);
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 10);
     assert.deepEqual(await source.live(), keys(11, 20));
   },
   "the owner's own deletion, one outside a sync and a rename apply at once": async (source) => {
@@ -354,7 +356,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     };
     const end = async (runId: string): Promise<void> => {
       await source.event(runId, "run.completed", {}, "local_device");
-      await applyApprovedDeletions();
+      await applyApprovedDeletions(TEST_SCOPE);
     };
     await start("a");
     await ask("a", keys(1, 1));
@@ -390,7 +392,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     const named = await source.start();
     await source.ask(named, keys(3, 3));
     await source.end(named, "completed", { named_records_only: true });
-    assert.equal(await applyApprovedDeletions(), 1);
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 1);
     assert.deepEqual(await source.live(), [...keys(1, 2), ...keys(4, 20)]);
     assert.deepEqual(await source.states(), { waiting: 2 });
   },
@@ -407,7 +409,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     const again = await source.start();
     await source.save(again, keys(1, 20));
     await source.end(again);
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
     assert.deepEqual(await source.live(), keys(1, 20));
   },
   "clearing everything of a connector ends the requests too": async (source) => {

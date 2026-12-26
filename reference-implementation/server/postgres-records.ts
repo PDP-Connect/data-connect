@@ -124,7 +124,7 @@ import { readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fiel
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
-import { systemScope } from "./person-scope.ts";
+import type { SystemScope } from "./person-scope.ts";
 import {
   askDeletionPostgres,
   forgetAllDeletionsPostgres,
@@ -2423,13 +2423,13 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
   };
 }
 
-const REQUESTED_DELETION_SCOPE = systemScope("keep a source's requests to delete with the records they name");
 /** Whether a sync asked to delete this record (server/stores/requested-deletion-store.ts), read with the record. */
 const DELETION_ASKED_SQL = `, EXISTS (SELECT 1 FROM connector_requested_deletions d
               WHERE d.connector_instance_id = records.connector_instance_id AND d.stream = records.stream
                 AND d.record_key = records.record_key) AS deletion_asked`;
 
 export async function postgresIngestRecord(
+  scope: SystemScope,
   storageTarget: StorageTarget,
   record: IngestRecord,
   options: IngestOptions = {}
@@ -2513,12 +2513,12 @@ export async function postgresIngestRecord(
       const requestedKey = { connectorInstanceId, recordKey, stream };
       if (
         options.approvedDeletion &&
-        !(await isDeletionApprovedPostgres(REQUESTED_DELETION_SCOPE, client, requestedKey))
+        !(await isDeletionApprovedPostgres(scope, client, requestedKey))
       ) {
         return finishDurableOutcome({ kind: "noop" });
       }
       if (options.approvedDeletion || current?.deletion_asked) {
-        await forgetDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId, [{ recordKey, stream }]);
+        await forgetDeletionsPostgres(scope, client, connectorInstanceId, [{ recordKey, stream }]);
       }
       if (op !== "delete" && ownerDeleteHoldsKey(current)) {
         return finishDurableOutcome({ kind: "noop" });
@@ -2566,7 +2566,7 @@ export async function postgresIngestRecord(
       }
       if (isDeletionToDecide(record, options)) {
         await askDeletionPostgres(
-          REQUESTED_DELETION_SCOPE,
+          scope,
           client,
           {
             ...requestedKey,
@@ -2781,6 +2781,7 @@ export async function postgresPrepareDeviceRecordGroup(
  * was saved, unless the commit itself was in doubt; the reservation's prefix then refuses a second save.
  */
 export async function postgresIngestDeviceRecordGroup(
+  scope: SystemScope,
   storageTarget: StorageTarget,
   group: readonly PreparedIngest[],
   options: IngestOptions & { deviceReservation: DeviceReservation }
@@ -2793,7 +2794,7 @@ export async function postgresIngestDeviceRecordGroup(
         await assertPostgresConnectorInstanceWritable(client, connectorInstanceId);
       }
       await assertPostgresRunStillAdmitted(client, options.runId, connectorInstanceId);
-      const results = await writePostgresIngestGroup(client, connectorId, connectorInstanceId, group, options);
+      const results = await writePostgresIngestGroup(scope, client, connectorId, connectorInstanceId, group, options);
       await advancePostgresDeviceIngestPrefix(
         client,
         options.deviceReservation,
@@ -2847,6 +2848,7 @@ async function readPostgresIngestGroupState(
 }
 
 async function writePostgresIngestGroup(
+  scope: SystemScope,
   client: PostgresTransactionClient,
   connectorId: string | null,
   connectorInstanceId: string,
@@ -2856,7 +2858,7 @@ async function writePostgresIngestGroup(
   const stored = await readPostgresIngestGroupState(client, connectorInstanceId, group);
   const sentAgain = group.filter((_, position) => stored.get(position)?.deletion_asked);
   if (sentAgain.length > 0) {
-    await forgetDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId, sentAgain);
+    await forgetDeletionsPostgres(scope, client, connectorInstanceId, sentAgain);
   }
   // The same decisions, in the same order, as `postgresIngestRecord` takes for one record.
   const outcomes: (IngestOutcome | null)[] = [];
@@ -2998,6 +3000,7 @@ async function writePostgresIngestGroupStream(
 
 /** The owner's delete of one record. A source's delete goes through `postgresIngestRecord` and erases nothing. */
 export function postgresDeleteRecord(
+  scope: SystemScope,
   storageTarget: StorageTarget,
   stream: string,
   recordId: string,
@@ -3005,6 +3008,7 @@ export function postgresDeleteRecord(
   beforeRowLocks: (client: PoolClient) => Promise<void>
 ): Promise<IngestOutcome> {
   return postgresIngestRecord(
+    scope,
     storageTarget,
     { data: {}, key: decodeKey(recordId), op: "delete", stream },
     { beforeRowLocks, eraseContent, keyIsStored: true }
@@ -4500,7 +4504,11 @@ export async function postgresListStreams(
   return summaries;
 }
 
-export function postgresDeleteAllRecords(storageTarget: StorageTarget, stream: string): Promise<number> {
+export function postgresDeleteAllRecords(
+  scope: SystemScope,
+  storageTarget: StorageTarget,
+  stream: string
+): Promise<number> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
   return withPostgresTransaction(
@@ -4512,7 +4520,7 @@ export function postgresDeleteAllRecords(storageTarget: StorageTarget, stream: s
       );
       const deletedRecordCount = Number(countResult.rows[0]?.count || 0);
       await advancePostgresRecordResetGenerationForStreams(client, connectorInstanceId, [stream]);
-      await deletePostgresRecordTailForPair(client, connectorInstanceId, stream);
+      await deletePostgresRecordTailForPair(scope, client, connectorInstanceId, stream);
       crashPoint("connector-teardown:before-commit");
       return deletedRecordCount;
     },
@@ -4585,6 +4593,7 @@ async function advancePostgresRecordResetGenerationForStreams(
  * through higher layers (see design.md alternatives considered).
  */
 async function deletePostgresRecordTailForPair(
+  scope: SystemScope,
   client: PgClient,
   connectorInstanceId: string,
   stream: string
@@ -4597,7 +4606,7 @@ async function deletePostgresRecordTailForPair(
     `DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2 AND NOT ${OWNER_HELD_ROW_SQL}`,
     [connectorInstanceId, stream]
   );
-  await forgetAllDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId, stream);
+  await forgetAllDeletionsPostgres(scope, client, connectorInstanceId, stream);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

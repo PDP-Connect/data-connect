@@ -7,7 +7,7 @@
  * leaves the rest approved, and the next look goes on with it. A request that is no longer approved is left alone.
  */
 
-import { systemScope } from "./person-scope.ts";
+import type { SystemScope } from "./person-scope.ts";
 import { decodeKey, ingestRecord } from "./records.ts";
 import {
   type ApprovedDeletion,
@@ -15,19 +15,21 @@ import {
   onDeletionsDecided,
 } from "./stores/requested-deletion-store.ts";
 
-const SCOPE = systemScope("carry out approved deletions of every connection");
 const PAGE = 100;
 const LOOK_EVERY_MS = 60_000;
 /** The decision is told inside its transaction; the look waits until that is committed. */
 const LOOK_AFTER_DECISION_MS = 250;
 
 /** One pass over what is approved now. A deletion that fails stays approved for the next pass. Returns how many ran. */
-export async function applyApprovedDeletions(isStopped: () => boolean = () => false): Promise<number> {
+export async function applyApprovedDeletions(
+  scope: SystemScope,
+  isStopped: () => boolean = () => false
+): Promise<number> {
   let applied = 0;
   let after: ApprovedDeletion | null = null;
   while (!isStopped()) {
     // biome-ignore lint/performance/noAwaitInLoops: one page, then the next after it.
-    const page: ApprovedDeletion[] = await listApprovedDeletions(SCOPE, after, PAGE);
+    const page: ApprovedDeletion[] = await listApprovedDeletions(scope, after, PAGE);
     for (const deletion of page) {
       if (isStopped()) {
         return applied;
@@ -56,7 +58,7 @@ export async function applyApprovedDeletions(isStopped: () => boolean = () => fa
 }
 
 /** Looks at the start, after each decision, and every minute. Returns the function that stops it. */
-export function startApplyingDeletions(): () => Promise<void> {
+export function startApplyingDeletions(scope: SystemScope): () => Promise<void> {
   let stopped = false;
   let running: Promise<unknown> | null = null;
   let again = false;
@@ -69,7 +71,7 @@ export function startApplyingDeletions(): () => Promise<void> {
       again = true;
       return;
     }
-    running = applyApprovedDeletions(() => stopped)
+    running = applyApprovedDeletions(scope, () => stopped)
       .catch((err) => console.warn("[records] the look for approved deletions failed", err))
       .finally(() => {
         running = null;

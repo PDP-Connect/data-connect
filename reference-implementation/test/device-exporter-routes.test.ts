@@ -44,6 +44,8 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
 import { systemScope } from "../server/person-scope.ts";
 
+const TEST_SCOPE = systemScope("test");
+
 serveMutableCodexMessages();
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
@@ -1407,7 +1409,7 @@ test("a record the collector reports as deleted is deleted on the server when th
     };
     assert.equal(await send(1), 0);
     assert.equal(await send(2, "delete"), 0, "the end of the sync decides");
-    assert.equal(await applyApprovedDeletions(), 0);
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 0);
     const ended = await postJson(
       `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/source-instances/${encodeURIComponent(device.source_instance_id)}/terminal-run-commits`,
       {
@@ -1425,7 +1427,7 @@ test("a record the collector reports as deleted is deleted on the server when th
       authHeaders(device.device_token)
     );
     assert.equal(ended.status, 201, JSON.stringify(ended.body));
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
     assert.equal(
       selectRow<{ deleted: number }>(
         "SELECT deleted FROM records WHERE connector_instance_id = ? AND stream = 'messages' AND record_key = 'gone'",

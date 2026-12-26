@@ -35,6 +35,9 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -59,7 +62,7 @@ if (POSTGRES_URL) {
             streams: { items: { consentTimeField: null, cursorField: "id", primaryKey: ["id"] } },
           };
           const blobData = Buffer.alloc(256 * 1024, 0xa5);
-          const first = await postgresIngestRecord(storageTarget, record, { attemptContext });
+          const first = await postgresIngestRecord(TEST_SCOPE, storageTarget, record, { attemptContext });
           assert.equal(first.changed, true);
           const firstBlob = await postgresPersistContentAddressedBlob({
             connectorId: storageTarget.connectorId,
@@ -80,7 +83,7 @@ if (POSTGRES_URL) {
 
           for (let attempt = 0; attempt < 20; attempt += 1) {
             // biome-ignore lint/performance/noAwaitInLoops: each call is one real reconciliation transaction.
-            const repeated = await postgresIngestRecord(storageTarget, record, { attemptContext });
+            const repeated = await postgresIngestRecord(TEST_SCOPE, storageTarget, record, { attemptContext });
             assert.equal(repeated.changed, false, `reconciliation ${attempt + 1} must be a durable no-op`);
             // This preparation path recomputes record metadata from the same
             // attempt facts; it must not rewrite equal large JSONB rows.
@@ -166,7 +169,7 @@ if (POSTGRES_URL) {
         url: "https://example.com/",
       };
 
-      const first = await postgresIngestRecord(storageTarget, {
+      const first = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -176,7 +179,7 @@ if (POSTGRES_URL) {
       assert.equal(first.accepted, true);
       assert.equal(first.changed, true, "first ingest must register as changed");
 
-      const second = await postgresIngestRecord(storageTarget, {
+      const second = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -205,7 +208,7 @@ if (POSTGRES_URL) {
       assert.equal(Number(changes.rows[0]?.count || 0), 1, "record_changes must not gain a row for a no-op re-ingest");
 
       // A third call with a semantically changed payload must still allocate.
-      const third = await postgresIngestRecord(storageTarget, {
+      const third = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: { ...data, name: "Workspace 2" },
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -283,7 +286,7 @@ if (POSTGRES_URL) {
       assert.equal(Number(preHist.rows[0]?.c ?? 0), 0, "cold is orphaned before resync");
 
       // Source resync of the SAME payload must self-heal.
-      const healed = await postgresIngestRecord(storageTarget, {
+      const healed = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -314,7 +317,7 @@ if (POSTGRES_URL) {
 
       // Now the anchor IS present — a second identical reingest is a plain
       // no-op (no further version churn).
-      const again = await postgresIngestRecord(storageTarget, {
+      const again = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -358,7 +361,7 @@ if (POSTGRES_URL) {
       const storageTarget = { connectorId, connectorInstanceId };
       const data = { a: 1, b: 2, c: null, id: recordKey };
 
-      const first = await postgresIngestRecord(storageTarget, {
+      const first = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -370,7 +373,7 @@ if (POSTGRES_URL) {
       // Re-ingest the *same* data — JS may serialize in the same order,
       // but the comparison happens against postgres' stored jsonb form
       // which may differ. Either way, structural equality must catch this.
-      const second = await postgresIngestRecord(storageTarget, {
+      const second = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -381,7 +384,7 @@ if (POSTGRES_URL) {
 
       // Re-ingest with explicitly reordered keys (semantically identical).
       const reordered = { a: 1, b: 2, c: null, id: recordKey };
-      const third = await postgresIngestRecord(storageTarget, {
+      const third = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: reordered,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,

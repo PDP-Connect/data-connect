@@ -18,6 +18,7 @@ import {
   createPostgresConnectorDetailGapStore,
   createSqliteConnectorDetailGapStore,
 } from "../server/stores/connector-detail-gap-store.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { applyApprovedDeletions } from "../server/requested-deletions.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import {
@@ -32,6 +33,8 @@ import {
 } from "./collection-profile.fixture.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const TIME = "2026-06-01T00:00:00Z";
@@ -166,7 +169,7 @@ createInterface({ input: process.stdin }).once("line", async (start) => {
   } as never);
   assert.equal(result.status, "succeeded");
   // What the source asked to delete goes after the sync, once its end has decided about it.
-  await applyApprovedDeletions();
+  await applyApprovedDeletions(TEST_SCOPE);
   return JSON.parse(readFileSync(startPath, "utf8"));
 }
 

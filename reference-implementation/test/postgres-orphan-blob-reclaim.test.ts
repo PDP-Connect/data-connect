@@ -56,6 +56,9 @@ import { getChangeHistoryLimit } from "../server/storage-utils.ts"
 import { deleteSqliteBlobBindingsAndOrphans } from "../server/stores/blob-reclamation-store.ts"
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts"
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = configuredPostgresTestUrl
 const STREAM = "attachments"
@@ -97,6 +100,7 @@ async function seedRecordWithBlob({
     stream: STREAM,
   })
   await postgresIngestRecord(
+    TEST_SCOPE,
     { connector_id: connectorId, connector_instance_id: connectorInstanceId },
     {
       data: { blob_ref: { blob_id: persisted.blob_id }, id: recordKey },

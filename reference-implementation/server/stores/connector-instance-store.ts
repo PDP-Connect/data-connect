@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isPersonDisabled } from "./people-store.ts";
-import { forgetAllDeletionsPostgres, forgetAllDeletionsSqlite } from "./requested-deletion-store.ts";
 import { assertNotRecoveredFragment } from "../recovered-fragment.ts";
 import { createHash } from "node:crypto";
 import {
@@ -199,7 +198,7 @@ import {
 } from "../manual-import-set-deletion.ts";
 import { getDb } from "../db.ts";
 import { dropNewestIndexesOfConnection } from "../sqlite-newest-indexes.ts";
-import { requireSystemScope, type SystemScope, systemScope } from "../person-scope.ts";
+import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
@@ -207,8 +206,6 @@ import {
   revokePostgresConnectorInstanceCredentialsWithClient,
   serializeCredentialStateChange,
 } from "./connector-instance-credential-store.ts";
-
-const REQUESTED_DELETION_SCOPE = systemScope("a removed connection leaves no request to delete behind");
 
 const ACTIVE_RESOLUTION_LIMIT = 2;
 const ACTIVE_FANIN_LIMIT = 64;
@@ -1533,7 +1530,6 @@ export function createSqliteConnectorInstanceStore() {
         // run_id claim must never become reusable), and the browser-surface
         // replacement ledger.
         exec(referenceQueries.connectorInstancesDeleteDetailGapsByInstance, [connectorInstanceId]);
-        forgetAllDeletionsSqlite(REQUESTED_DELETION_SCOPE, connectorInstanceId);
         exec(referenceQueries.connectorInstancesDeleteSchedulerLastRunTimeByInstance, [connectorInstanceId]);
         exec(referenceQueries.connectorInstancesDeleteSourceWebhookRunReceiptsByInstance, [connectorInstanceId]);
         exec(referenceQueries.connectorInstancesDeleteDeviceIngestBatchOutcomesByInstance, [connectorInstanceId]);
@@ -2534,7 +2530,6 @@ export function createPostgresConnectorInstanceStore() {
           await client.query("DELETE FROM grant_connector_state WHERE connector_instance_id = $1", [
             connectorInstanceId,
           ]);
-          await forgetAllDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId);
           // Per-connection tables with no FK cascade (see the SQLite arm).
           for (const table of [
             "connector_detail_gaps",

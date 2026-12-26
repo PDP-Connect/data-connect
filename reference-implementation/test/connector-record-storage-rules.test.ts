@@ -11,6 +11,9 @@ import {
   setupConnector,
   startTestServer,
 } from "./collection-profile.fixture.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 type Json = Record<string, unknown>;
 const AT = "2026-01-01T00:00:00Z";
@@ -89,7 +92,7 @@ test("a delete keyed [\"r1\"] removes the record stored under \"r1\"", () =>
   withSource([stream("items")], async ({ sync, served }) => {
     assert.equal((await sync([record("items", "r1"), done(1)])).status, "succeeded");
     assert.equal((await sync([record("items", "r1", { key: ["r1"], op: "delete" }), done(1)])).status, "succeeded");
-    await applyApprovedDeletions();
+    await applyApprovedDeletions(TEST_SCOPE);
     assert.deepEqual((await served("items")).map((r) => r.id), [], "the deleted record is still served");
   }));
 

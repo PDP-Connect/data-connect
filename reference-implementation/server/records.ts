@@ -247,6 +247,7 @@ import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
 import {
   askDeletionSqlite,
+  forgetAllDeletionsPostgres,
   forgetAllDeletionsSqlite,
   forgetDeletionSqlite,
   isDeletionApprovedSqlite,
@@ -1966,7 +1967,7 @@ async function ingestPostgresDeviceRecordGroup(
         await assertConnectorInstanceWritable(connectorInstanceId);
         await maybeAfterAdmissionPreCheckPhase("after-admission-pre-check", { connectorInstanceId });
       }
-      return postgresIngestDeviceRecordGroup(storageTarget, group, ingestOptions);
+      return postgresIngestDeviceRecordGroup(DERIVED_DELETE_SCOPE, storageTarget, group, ingestOptions);
     },
     undefined,
     { phase: "ingest-record-group", purpose: "record_save" }
@@ -2476,6 +2477,7 @@ async function ingestPostgresRecord(
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const stored = await postgresIngestRecord(
+    DERIVED_DELETE_SCOPE,
     storageTarget,
     toPostgresRecordInput(record),
     toPostgresIngestOptions(options)
@@ -6919,6 +6921,7 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
   if (isPostgresStorageBackend()) {
     const connectorInstance = resolveStorageConnectorInstanceId(storageTarget, connectorIdForStorageTarget(storageTarget));
     const outcome = await postgresDeleteRecord(
+      DERIVED_DELETE_SCOPE,
       storageTarget,
       stream,
       recordId,
@@ -7173,7 +7176,7 @@ function advanceSqliteRecordResetGenerationForStreams(connectorInstanceId: strin
 
 async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTarget, stream: string) {
   if (isPostgresStorageBackend()) {
-    const deletedRecordCount = await postgresDeleteAllRecords(storageTarget, stream);
+    const deletedRecordCount = await postgresDeleteAllRecords(DERIVED_DELETE_SCOPE, storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
     const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
     // Not only when a live record was removed: history goes too, also for a stream left with none.
@@ -7361,7 +7364,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
         return;
       }
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
-        await postgresDeleteAllRecords(storageTarget, stream);
+        await postgresDeleteAllRecords(DERIVED_DELETE_SCOPE, storageTarget, stream);
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
@@ -7444,6 +7447,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
  *   - records, record_changes, version_counter   (the record + history spine)
  *   - blob_bindings, blobs                        (this connection's blobs)
  *   - connector_attention_records                 (open attention for it)
+ *   - connector_requested_deletions               (what its syncs asked to delete)
  *
  * What these helpers do NOT touch: connector_instances row, connector_schedules,
  * controller_active_runs, device_source_instances, spine_events, grants. The
@@ -7532,6 +7536,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   exec(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
+  forgetAllDeletionsSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId);
   return count;
 }
 
@@ -7838,6 +7843,7 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await forgetAllDeletionsPostgres(DERIVED_DELETE_SCOPE, client, connectorInstanceId);
 
   await lockSharersAndFilesPostgres(client, connectorInstanceId);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed
