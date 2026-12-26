@@ -7,14 +7,14 @@
 // this file reads /catalog.json once and, when the published catalog is newer (and lists a service the wall draws: newerWall), sets each chip's
 // status, drops the chip of a service the catalog does not list, adds the services the page does not show to the "New" card, and sets every
 // count. The chips left are exactly the services the counts count (planChips), as they are in the build. It tells the opening's stage which services the catalog offers (stage-live.ts), from this one fetch. It also fills the wall
-// in once as it comes into view, the legend counting the chips that are in. With no script, or if the fetch fails, the built page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
+// in once as it comes into view. With no script, or if the fetch fails, the built page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
 
 import { useEffect, useRef } from "react";
-import { byOffered, countOf, countsAt, fillStep, hiddenAt, IN_DEVELOPMENT, isCountName, newerWall, planChips, readCatalog, type WallArea, type WallTier } from "./catalog.ts";
+import { byOffered, COMING_NEXT, countsAt, fillStep, hiddenAt, isWallTier, newerWall, planChips, readCatalog, type WallArea, type WallTier } from "./catalog.ts";
 import { setLiveServices } from "./stage-live.ts";
 
 /** A chip for a service the page was built without: a letter for a mark. Filled in and cloned by the script. */
-const CHIP = `<li class="site-chip" data-key="" data-tier="development"><span aria-hidden="true" class="site-chip__letter"></span><span class="site-chip__name"></span><span class="sr-only site-chip__status">, ${IN_DEVELOPMENT}</span></li>`;
+const CHIP = `<li class="site-chip" data-key="" data-tier="development"><span aria-hidden="true" class="site-chip__letter"></span><span class="site-chip__name"></span><span class="sr-only site-chip__status">, ${COMING_NEXT.toLowerCase()}</span></li>`;
 
 /** A CSS time token ("1.1s", "400ms") in milliseconds. */
 function millis(value: string): number {
@@ -26,7 +26,7 @@ function millis(value: string): number {
 function setCounts(spans: Iterable<HTMLElement>, counts: Record<WallTier, number>) {
   for (const span of spans) {
     const name = span.dataset.count;
-    if (isCountName(name)) span.textContent = String(countOf(counts, name));
+    if (isWallTier(name)) span.textContent = String(counts[name]);
   }
 }
 
@@ -129,9 +129,9 @@ export function LiveCatalog({
         // Not newer (or from the future), or listing nothing the wall draws: the built page stands.
         const state = newerWall(live, { generated_at: builtAt }, areas, sameService);
         if (!state) return;
-        // The opening's stage and the wall's sentence learn of the same catalog from this one fetch: the stage hides a card, and a mark, whose service the
-        // catalog no longer lists at all; the sentence leaves out a kind no service of which the catalog still offers.
-        setLiveServices(state.tiers);
+        // The opening's stage and the page's sentences learn of the same catalog from this one fetch: the stage hides a card, and a mark, whose service the
+        // catalog no longer lists at all; a sentence leaves out what the catalog no longer offers.
+        setLiveServices(state);
         // One chip for each service the catalog lists for the wall and each extra: a chip for any other goes (the "New" card's included), the others take
         // their tier, and a service with no chip yet is added to the "New" card.
         const names = new Map(areas.flatMap((area) => area.sources.map((source) => [source.id, source.name] as const)));

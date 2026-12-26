@@ -10,7 +10,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { runOwnedHarness } from "../e2e/harness.mjs"
+import { retryPortStartup, runOwnedHarness, startupBindError } from "../e2e/harness.mjs"
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const CONSOLE_ROOT = join(REPO_ROOT, "apps/console")
@@ -90,7 +90,10 @@ async function waitForResponse(url, child, observed, signal, validate) {
   while (Date.now() < deadline) {
     signal.throwIfAborted()
     const exit = observed()
-    if (exit) throw exit.error ?? new Error(`server exited before ${url} (${exit.code ?? exit.signal})`)
+    if (exit) {
+      await child.completion.catch(() => {})
+      throw startupBindError(exit.error ?? new Error(`server exited before ${url} (${exit.code ?? exit.signal})`), child.diagnostic())
+    }
     try {
       const response = await fetch(url, {
         redirect: "manual",
@@ -104,7 +107,8 @@ async function waitForResponse(url, child, observed, signal, validate) {
       lastError = error instanceof Error ? error.message : String(error)
     }
     if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`server exited before ${url}: ${lastError}`)
+      await child.completion.catch(() => {})
+      throw startupBindError(new Error(`server exited before ${url}: ${lastError}`), child.diagnostic())
     }
     await delay(250)
   }
@@ -231,7 +235,7 @@ async function proveCustomDistDir() {
   console.log("Custom Console output was removed; the default build ID and mtime are unchanged")
 }
 
-proveCustomDistDir().catch(error => {
+retryPortStartup(proveCustomDistDir).catch(error => {
   console.error(error instanceof Error ? error.stack : error)
   process.exitCode = 1
 })

@@ -181,11 +181,11 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
       {step.kind === "open" ? (
         <div className="rr-g-buttons">
           {step.link ? (
-            <OpenExternalLink className={buttonClass({ tone: "outlined" })} href={step.link} rel="noreferrer" target="_blank">
+            <OpenExternalLink className={buttonClass({ tone: "filled" })} href={step.link} rel="noreferrer" target="_blank">
               {OPEN_THE_PAGE}
             </OpenExternalLink>
           ) : null}
-          <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
+          <Button disabled={busy} onClick={() => void send({ approve: true })} tone="outlined" type="button">
             {OPEN_STEP_DONE}
           </Button>
         </div>

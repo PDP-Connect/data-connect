@@ -27,7 +27,7 @@ import { SourceSetupLink } from "./source-setup-link.tsx";
 import { isUncheckedDefinition } from "../../lib/connector-definition.ts";
 import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
-import { useDeviceSources } from "../../lib/early-features-context.tsx";
+import { DEVELOPMENT_SOURCES_SWITCH } from "../../lib/early-feature-flags.ts";
 import { extraLabelsForAddSourceRows, groupAddSourceWays, matchingAddSourceWayTitle } from "./add-source-service-rows.ts";
 
 /**
@@ -174,8 +174,7 @@ export function AddSourceList({
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   const developerMode = useDeveloperMode();
-  const deviceSources = useDeviceSources();
-  const result = searchAddSourceList(model, searchText, developerMode, deviceSources);
+  const result = searchAddSourceList(model, searchText, developerMode);
   const searchNeedle = searchText.trim().toLowerCase();
   const shownRows = result.kind === "rows" ? result.rows : [];
   const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
@@ -236,8 +235,8 @@ export function AddSourceList({
       ) : result.kind === "hidden" ? (
         // One link for everyone: a member's Early features is read-only and says only an admin can change it.
         <p className="rr-g-second" data-testid="add-source-hidden" role="status">
-          {hiddenMatchCopy(result.query, result.switches)}{" "}
-          <Link className="text-primary underline" href={`/settings#${result.switches[0]?.id}`}>Early features</Link>.
+          {hiddenMatchCopy(result.query)}{" "}
+          <Link className="text-primary underline" href={`/settings#${DEVELOPMENT_SOURCES_SWITCH.id}`}>Early features</Link>.
         </p>
       ) : (
         <>

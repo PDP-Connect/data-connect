@@ -1,31 +1,28 @@
 # DataConnect
 
-DataConnect copies data from supported services to your own computer or
+DataConnect copies your data from the services you use to your own computer or
 server and asks your approval before an assistant such as ChatGPT or Claude
 can read it.
 
 Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnectapp.com).
 
-## PDPP conformance
-
-The public PDPP suite measures DataConnect's authorization server and resource server on a throwaway copy. The [result](conformance/reports/assessment.md) shows what passes, what a named person answers for, and what is still open. You can [run it yourself](conformance/v3/README.md).
-
 ## Download the desktop app
+
+You need:
+
+- A Mac with macOS 13.5 or later, a Windows computer (x64), or a Linux computer (x86-64).
+- An AI assistant that can add an MCP server, such as ChatGPT, Claude, Claude Code or Codex.
 
 Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).
 
-- On macOS, open the `aarch64.dmg` for Apple silicon or the `x86_64.dmg` for Intel.
-  Move DataConnect to Applications. It needs macOS 13.5 or later.
-- On Windows (x64), run the `x64-setup.exe` installer.
-- On Linux (x86-64), install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
+- On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
+  (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Move DataConnect to Applications.
+- On Windows, run the `x64-setup.exe` installer. Windows warns about it because it is not
+  signed yet: choose **More info**, then **Run anyway**.
+- On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
-If a signed macOS installer is available, choose the DMG ending in `_signed.dmg`.
-If macOS blocks an unsigned app after you move it to Applications, run this in
-Terminal and open the app again.
-
-```bash
-xattr -cr /Applications/DataConnect.app
-```
+If macOS blocks the app, you have a file without `_signed` in its name. Delete
+that app and use the `_signed.dmg` file.
 
 Download a new installer when you want to update the app.
 
@@ -43,6 +40,13 @@ docker run -d --name pdpp --restart unless-stopped \
   -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1 \
   -v pdpp_data:/var/lib/pdpp \
   ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
+```
+
+If that machine has no screen, run this on your own computer and open the
+address below in a browser on that computer:
+
+```sh
+ssh -L 7662:localhost:7662 you@your-server
 ```
 
 On the Docker host, open <http://localhost:7662/setup>, enter the
@@ -209,12 +213,14 @@ setup, see the
 
 ## Connect an assistant
 
-End-to-end setup with ChatGPT is still unverified.
+DataConnect works with assistants that can add an MCP server, such as ChatGPT, Claude,
+Claude Code and Codex. In a team workspace, an admin may have to add it.
 
 1. On Home, choose **Add a data source** and follow its steps to bring in your data.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps
    to get an address it can reach. ChatGPT and Claude on the web need a public
-   HTTPS address.
+   HTTPS address. On your own server, you set up that address yourself and start the
+   container again with new settings: [the steps](deploy/docker/README.md#use-a-tunnel-for-remote-mcp-access).
 3. Copy **Server address** into the assistant's custom connection settings.
    When it asks for access, choose what it may read and approve the request.
 4. In a chat, select DataConnect and ask a question about the records you shared.
@@ -322,6 +328,10 @@ adds the signed and notarized DMGs.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.
+
+## PDPP conformance
+
+DataConnect's server follows the Personal Data Portability Protocol (PDPP). The public PDPP suite measures its authorization server and resource server on a throwaway copy. The [result](conformance/reports/assessment.md) shows what passes, what a named person answers for, and what is still open. You can [run it yourself](conformance/v3/README.md).
 
 ## License
 

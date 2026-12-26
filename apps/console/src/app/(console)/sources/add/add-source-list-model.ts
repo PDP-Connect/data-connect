@@ -11,7 +11,7 @@ import type { ConnectorInstallLifecycle } from "../../lib/connector-install-pres
 import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
 import { browserBoundWithStoredCredentials, sourceSetupCardModel, sourceSetupGuidance, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
-import { DEVELOPMENT_SOURCES_SWITCH, DEVICE_SOURCES_SWITCH } from "../../lib/early-feature-flags.ts";
+import { DEVELOPMENT_SOURCES_SWITCH } from "../../lib/early-feature-flags.ts";
 import { filterCatalogForDevelopmentVisibility, isConnectorTierShownInAdd } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
 import { compareNames } from "@pdpp/display/plain-words";
@@ -332,8 +332,10 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     // Keep package-only aliases from displacing an exact server definition.
     const definitions = registeredDefinitionAliases(aliases);
     const candidates = definitions.length ? definitions : aliases;
-    const publicAliases = filterCatalogForDevelopmentVisibility(candidates, false);
-    const visibleAliases = publicAliases.length ? publicAliases : candidates;
+    // A released connector stands for its service before a preview one, and either before one in development.
+    const releasedAliases = candidates.filter((alias) => alias.publicTier === "supported");
+    const offeredAliases = releasedAliases.length ? releasedAliases : filterCatalogForDevelopmentVisibility(candidates, false);
+    const visibleAliases = offeredAliases.length ? offeredAliases : candidates;
     const entry = selectCatalogAlias(visibleAliases, input)!;
     // Package-only variants of one service may fill in display metadata, but
     // a registered row's name, link, and definition belong to the same entry.
@@ -420,15 +422,13 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   };
 }
 
-export type SourceSwitch = typeof DEVELOPMENT_SOURCES_SWITCH | typeof DEVICE_SOURCES_SWITCH;
-
 export type AddSourceSearchResult =
   | { readonly kind: "rows"; readonly rows: readonly AddSourceRow[]; readonly blocked: readonly AddSourceRow[] }
   | { readonly kind: "no-match"; readonly query: string }
-  /** Data sources match, but only with these Early features switches on. */
-  | { readonly kind: "hidden"; readonly query: string; readonly switches: readonly SourceSwitch[] };
+  /** Data sources match, but only with the switch for sources in development on. */
+  | { readonly kind: "hidden"; readonly query: string };
 
-export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false, deviceSources = false): AddSourceSearchResult {
+export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   const rank = (row: AddSourceRow) => {
     const names = [row.displayName, row.serviceName]
@@ -443,30 +443,28 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  // Device sources (set up on a person's own computer) are only offered while
-  // their Early features switch is on; existing accounts stay reachable below.
-  const switchesNeeded = (row: AddSourceRow): SourceSwitch[] => [
-    ...(isConnectorTierShownInAdd(row.publicTier, developerMode) ? [] : [DEVELOPMENT_SOURCES_SWITCH]),
-    ...(deviceSources || row.group !== "computer" ? [] : [DEVICE_SOURCES_SWITCH]),
-  ];
-  const offer = (row: AddSourceRow) => switchesNeeded(row).length === 0;
+  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode);
   const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a))
-    // Keep access to existing accounts, but don't offer a new Early connection with the switch off.
+    // Keep access to existing accounts, but don't offer a new connection while its switch is off.
     .map((row) => offer(row) ? row : {
       ...row, action: row.accountHref ? { href: row.accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null,
     });
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) {
-    // Left out: blocked rows and unknown tiers, because no switch lets anyone add them.
-    const [hidden] = model.rows.filter((row) => rank(row) > 0 && isConnectorTierShownInAdd(row.publicTier, true))
-      .sort((a, b) => rank(b) - rank(a));
-    if (hidden) return { kind: "hidden", query: query.trim(), switches: switchesNeeded(hidden) };
-    return { kind: "no-match", query: query.trim() };
+    // Left out: blocked rows and unknown tiers, because the switch lets nobody add them.
+    const hidden = model.rows.some((row) => rank(row) > 0 && isConnectorTierShownInAdd(row.publicTier, true));
+    return { kind: hidden ? "hidden" : "no-match", query: query.trim() };
   }
   return { blocked, kind: "rows", rows };
+}
+
+/** The data sources Add offers to everyone, with no Early features switch on. */
+export function offeredToEveryone(model: AddSourceListModel): readonly AddSourceRow[] {
+  const result = searchAddSourceList(model, "");
+  return result.kind === "rows" ? result.rows : [];
 }
 
 export const ADD_SOURCE_COPY = {
@@ -494,8 +492,8 @@ export const ADD_SOURCE_COPY = {
   viewAccounts: "View accounts",
 } as const;
 
-export function hiddenMatchCopy(query: string, switches: readonly SourceSwitch[]): string {
-  return `Matches for ‘${query}’ are hidden. To see them, turn on ${switches.map(({ label }) => `“${label}”`).join(" and ")} in`;
+export function hiddenMatchCopy(query: string): string {
+  return `Matches for ‘${query}’ are hidden. To see them, turn on “${DEVELOPMENT_SOURCES_SWITCH.label}” in`;
 }
 
 export function noMatchCopy(query: string): string {

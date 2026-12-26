@@ -8,14 +8,17 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import ts from "typescript";
 import { productNouns, productPageNames } from "@pdpp/display/product-words";
+import { COMING_NEXT, NEW_CARD_LINE } from "./catalog.ts";
 
 const APP = dirname(new URL(import.meta.url).pathname);
-const COPY_FILES = ["(site)/page.tsx", "life.ts", "(site)/layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "sentences.ts", "kinds-sentence.tsx", "downloads.ts", "download-link.tsx"];
+const APPROVED = join(APP, "../../approved.json");
+const COPY_FILES = ["(site)/page.tsx", "life.ts", "(site)/layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "count-lines.tsx", "stage.tsx", "sentences.ts", "kinds-sentence.tsx", "downloads.ts", "download-link.tsx"];
 
 /** JSX attributes whose values are addresses, keys or classes, not words a visitor reads. */
 const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|target|loading|tier|htmlFor|d|viewBox|rx|width|height|aria-labelledby|aria-hidden|data-[\w-]+)$/;
@@ -108,7 +111,7 @@ export function viewNameViolations(views: readonly { alt: string; title: string 
     const named = /DataConnect’s (.+?) page/.exec(view.alt)?.[1];
     if (!named) found.push(`alt names no page as "DataConnect’s … page": ${view.alt}`);
     else if (!pages.includes(named)) found.push(`alt: ${named}`);
-    // A one-word caption reads as a page name; longer captions ("Always current") say what the page does.
+    // A one-word caption reads as a page name; longer captions ("Every service in one list") say what the page does.
     if (!/\s/.test(view.title) && !pages.includes(view.title)) found.push(`title: ${view.title}`);
   }
   return found;
@@ -141,6 +144,19 @@ test("the page's copy uses the app's words for data sources, assistants and conn
   for (const name of COPY_FILES) {
     assert.deepEqual(wordViolations(visibleCopy(read(name), name)), [], name);
   }
+});
+
+/**
+ * The page's words and look belong to the DataConnect design lead (apps/site/AGENTS.md). approved.json holds every word a visitor reads and the mark of each
+ * stylesheet, as the lead last approved them, so no change to either goes live by accident.
+ */
+test("the page's words and look are the ones the design lead approved", () => {
+  const now = {
+    look: Object.fromEntries(["site.css", "site-tokens.css"].map((name) => [name, createHash("sha256").update(read(`../styles/${name}`)).digest("hex")])),
+    words: { ...Object.fromEntries(COPY_FILES.map((name) => [name, visibleCopy(read(name), name)])), "catalog.ts": [COMING_NEXT, NEW_CARD_LINE] },
+  };
+  if (process.env.SITE_APPROVED_BY_DESIGN_LEAD === "1") writeFileSync(APPROVED, `${JSON.stringify(now, null, 2)}\n`);
+  assert.deepEqual(now, JSON.parse(readFileSync(APPROVED, "utf8")), "The site's words or look changed. Only the design lead approves that, after seeing the page: read apps/site/AGENTS.md.");
 });
 
 test("every kept exception still appears in the copy", () => {

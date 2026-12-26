@@ -1,19 +1,8 @@
 {
   "id": "device-exporters",
-  "name": "Local collector enrollment page, turned on in early features",
+  "name": "Local collector enrollment page",
   "seed": [],
   "steps": [
-    {
-      "id": "turn-on",
-      "open": "/settings",
-      "desktopAction": {
-        "type": "click",
-        "role": "switch",
-        "name": "Data sources that copy from your own devices",
-        "expectChecked": true
-      },
-      "readyText": "Early features"
-    },
     {
       "id": "route",
       "open": "/device-exporters",
@@ -21,17 +10,6 @@
       "desktopReadyHeading": "Collectors on your devices Early",
       "phoneReadyHeading": "Collectors on your devices Early",
       "assertText": "Collectors on your devices"
-    },
-    {
-      "id": "turn-off",
-      "open": "/settings",
-      "desktopAction": {
-        "type": "click",
-        "role": "switch",
-        "name": "Data sources that copy from your own devices",
-        "expectChecked": false
-      },
-      "readyText": "Early features"
     }
   ]
 }

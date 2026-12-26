@@ -447,22 +447,19 @@ export function staticSecretCredentialCaptureFromManifest(
   return normalizeStaticSecretCredentialCapture(connectorKey, manifest?.setup?.credential_capture);
 }
 
-export function manualUploadSetupFromManifest(
+export interface FileExportInstructions {
+  readonly acquisitionMethods: readonly ManualUploadAcquisitionMethod[];
+  readonly description: string | null;
+  readonly helpText: string | null;
+  readonly helpUrl: string | null;
+  readonly label: string | null;
+}
+
+/** Descriptive export instructions alone do not declare a file-import setup. */
+export function fileExportInstructionsFromManifest(
   manifest: ConnectorManifestLike | null | undefined
-): ManualUploadSetup | null {
-  if (manifest?.setup?.modality !== "manual_or_upload") {
-    return null;
-  }
-  const meta = manifest.setup.manual_or_upload;
-  const acceptedFileNames = Array.isArray(meta?.accepted_file_names)
-    ? meta.accepted_file_names.filter((value): value is string => cleanString(value) !== null)
-    : [];
-  const acceptedFileExtensions = Array.isArray(meta?.accepted_file_extensions)
-    ? meta.accepted_file_extensions
-        .map((value) => cleanString(value))
-        .filter((value): value is string => value !== null)
-        .map((value) => (value.startsWith(".") ? value.toLowerCase() : `.${value.toLowerCase()}`))
-    : [];
+): FileExportInstructions | null {
+  const meta = manifest?.setup?.manual_or_upload;
   const acquisitionMethods = Array.isArray(meta?.acquisition_methods)
     ? meta.acquisition_methods
         .map((method): ManualUploadAcquisitionMethod | null => {
@@ -480,6 +477,32 @@ export function manualUploadSetupFromManifest(
         })
         .filter((method): method is ManualUploadAcquisitionMethod => method !== null)
     : [];
+  const description = cleanString(meta?.description);
+  const helpText = cleanString(meta?.help_text);
+  const helpUrl = cleanString(meta?.help_url);
+  const label = cleanString(meta?.label);
+  return label || description || helpText || helpUrl || acquisitionMethods.length
+    ? { acquisitionMethods, description, helpText, helpUrl, label }
+    : null;
+}
+
+export function manualUploadSetupFromManifest(
+  manifest: ConnectorManifestLike | null | undefined
+): ManualUploadSetup | null {
+  if (manifest?.setup?.modality !== "manual_or_upload") {
+    return null;
+  }
+  const meta = manifest.setup.manual_or_upload;
+  const acceptedFileNames = Array.isArray(meta?.accepted_file_names)
+    ? meta.accepted_file_names.filter((value): value is string => cleanString(value) !== null)
+    : [];
+  const acceptedFileExtensions = Array.isArray(meta?.accepted_file_extensions)
+    ? meta.accepted_file_extensions
+        .map((value) => cleanString(value))
+        .filter((value): value is string => value !== null)
+        .map((value) => (value.startsWith(".") ? value.toLowerCase() : `.${value.toLowerCase()}`))
+    : [];
+  const instructions = fileExportInstructionsFromManifest(manifest);
   const validationKind = cleanString(meta?.validation?.kind);
   const maxFileBytes =
     typeof meta?.validation?.max_file_bytes === "number" && Number.isFinite(meta.validation.max_file_bytes)
@@ -489,12 +512,12 @@ export function manualUploadSetupFromManifest(
   return {
     acceptedFileExtensions,
     acceptedFileNames,
-    acquisitionMethods,
-    description: cleanString(meta?.description),
-    helpText: cleanString(meta?.help_text),
-    helpUrl: cleanString(meta?.help_url),
+    acquisitionMethods: instructions?.acquisitionMethods ?? [],
+    description: instructions?.description ?? null,
+    helpText: instructions?.helpText ?? null,
+    helpUrl: instructions?.helpUrl ?? null,
     importDirEnvVar: cleanString(meta?.import_dir_env_var),
-    label: cleanString(meta?.label) ?? "Import file",
+    label: instructions?.label ?? "Import file",
     largeFileFallback: cleanString(meta?.large_file_fallback),
     validation: validationKind ? { fileBacked, kind: validationKind, maxFileBytes } : null,
     validationExpectations: Array.isArray(meta?.validation_expectations)

@@ -57,7 +57,7 @@ import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { readUpdateReadyFor } from "./sources/update-ready-for.ts";
 import { personMayChangeInstall } from "./settings/owner-sessions-data.ts";
 import { withDistinctMarks } from "./lib/resolve-connector-icon.ts";
-import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
+import { buildAddSourceList, offeredToEveryone } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
 import { extractReadinessInputs } from "./components/deployment-readiness-rows.ts";
@@ -268,7 +268,7 @@ async function HomeApps({ apps, inputs, language, zone, offset, clock }: { apps:
 async function HomeOfferedSources() {
   const offered = await safeRead(
     "offered_sources",
-    async () => withDistinctMarks(buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows, 5),
+    async () => withDistinctMarks(offeredToEveryone(buildAddSourceList(await readAddSourceCatalog({ withAccounts: false }))), 5),
     [],
   );
   if (offered.value.length === 0) { return null; }

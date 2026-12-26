@@ -57,7 +57,7 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   subject: "The person the data is about",
   // Where an address can be reached from (a way's declared reach)
   internet: "The internet",
-  tailnet: "Your Tailscale devices",
+  tailnet: "Your own devices",
   lan: "Your Wi-Fi",
   "this-device": "This computer",
   // What kind of connection an address is (a way's declared transport)

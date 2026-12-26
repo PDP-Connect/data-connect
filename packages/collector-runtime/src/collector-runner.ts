@@ -1820,8 +1820,15 @@ async function streamConnectorIntoOutbox(
   let sentBatches = 0;
   let done: Extract<EmittedMessage, { type: "DONE" }> | null = null;
   let scanBudgetExceeded = false;
+  const newBatchBudgetUsed = (): boolean => batchesWithNewRecords >= input.policy.maxEnqueuedBatchesPerRun;
   const flushPendingBatch = (): void => {
     if (pendingRecords.length === 0) {
+      return;
+    }
+    // Adding a new record is gated below, so a partial batch containing one
+    // normally still has a batch available. Keep the final flush bounded too.
+    if (pendingHasNewRecord && newBatchBudgetUsed()) {
+      stopAtRunLimit();
       return;
     }
     const chunk = pendingRecords;
@@ -1868,9 +1875,6 @@ async function streamConnectorIntoOutbox(
     batchSeq += 1;
     if (hasNewRecord) {
       batchesWithNewRecords += 1;
-    }
-    if (batchesWithNewRecords >= input.policy.maxEnqueuedBatchesPerRun) {
-      stopAtRunLimit();
     }
   };
   const stopAtRunLimit = (): void => {
@@ -1945,6 +1949,14 @@ async function streamConnectorIntoOutbox(
     if (delivery === "same" && input.trustDeliveredRecords && !pendingRecordIds.has(recordId)) {
       return;
     }
+    // A full new-record budget is not itself an incomplete scan. Already
+    // acknowledged, unchanged records can still be skipped above. Any
+    // further record requiring delivery (including a changed record or a
+    // held delete with its successor) belongs to the next run.
+    if (newBatchBudgetUsed()) {
+      stopAtRunLimit();
+      return;
+    }
     if (heldDelete) {
       addToBatch(heldDelete, recordId);
     }
@@ -1963,6 +1975,12 @@ async function streamConnectorIntoOutbox(
   const queueHeldDeletes = async (): Promise<void> => {
     for (const [recordId, heldDelete] of heldDeletes) {
       if (scanBudgetExceeded) {
+        return;
+      }
+      if (newBatchBudgetUsed()) {
+        // This delete did not fit in the finished scan. Leave the cursor
+        // uncommitted so the next run can replay it.
+        stopAtRunLimit();
         return;
       }
       addToBatch(heldDelete, recordId);

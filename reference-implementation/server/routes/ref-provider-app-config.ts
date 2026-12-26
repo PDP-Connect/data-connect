@@ -55,7 +55,11 @@ export const ADDRESS_CHANGED_MESSAGE =
  */
 export interface ProviderAppConfigStore {
   /** The names a sign-in can use now, and those whose saved value can no longer be opened. */
-  readKeys: (identityGroup: string) => Promise<{ configured: readonly string[]; unreadable: readonly string[] }>;
+  readKeys: (identityGroup: string) => Promise<{
+    configured: readonly string[];
+    encryptionKeyMissing: boolean;
+    unreadable: readonly string[];
+  }>;
   /** Refuses when `signInVersion` is not the one of the address that would get the values. */
   setMany: (args: {
     identityGroup: string;
@@ -166,6 +170,8 @@ async function projectGroupResponse(
   }));
   return {
     connectors: descriptor.connectors,
+    // Without the server's key nothing can be read or saved, so entering the values again does not help.
+    encryption_key_missing: keys.encryptionKeyMissing,
     // The opaque identity_group token itself is returned as a hidden
     // addressing value (so the client can make the matching POST call) —
     // never rendered as UI copy. `provider_identity_label` is the only

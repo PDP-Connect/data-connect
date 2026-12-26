@@ -2952,6 +2952,13 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/lib/owner-token.ts#mintOwnerToken@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
+		"console action (console)/explore/actions.ts#searchBackStep": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it asks GET /_ref/explore/records through the console's data source, a call the walk does not follow, so the map names only the session check."
+		},
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": {
 			"class": "person",
 			"evidence": "graph",

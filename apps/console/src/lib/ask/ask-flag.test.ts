@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-let flags = { chat: false, developmentSources: false, deviceSources: false, claudeDesktop: false };
+let flags = { chat: false, developmentSources: false, claudeDesktop: false };
 mock.module(new URL("../../app/(console)/lib/ref-client.ts", import.meta.url).href, {
   namedExports: { readEarlyFeatures: async () => flags },
 });

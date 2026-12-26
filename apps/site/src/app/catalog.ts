@@ -9,22 +9,24 @@ import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/li
 
 export type Tier = "supported" | "preview" | "development";
 
-/** What the page says of a service a person cannot add yet. Every place that says it takes the words from here. */
-export const IN_DEVELOPMENT = "in development";
+/** How a person sets a connector up, as far as the page needs it: a command on the computer that has the data, a file they export, or their account. */
+export type Setup = "computer" | "file" | "account";
 
-/** How a service shows on the wall: a person can add it today, or it is still being built. */
+/** What the page knows of a service: released or in preview, so it counts, or still being built. A chip still being built is drawn lighter, and the key above the wall says what that means (COMING_NEXT). */
 export type WallTier = "offered" | "development";
 
-/** What a count on the page can be of: the services offered, those in development, or every service the wall shows (the two together). */
-export type CountName = WallTier | "total";
-export const isCountName = (value: string | undefined): value is CountName => value === "offered" || value === "development" || value === "total";
-export const countOf = (counts: Readonly<Record<WallTier, number>>, name: CountName): number => (name === "total" ? counts.offered + counts.development : counts[name]);
+/** What the page calls a service still being built, in the key above the wall and on its chip for a screen reader. */
+export const COMING_NEXT = "Coming next";
+
+/** The names a <Count> may carry. */
+export const isWallTier = (value: string | undefined): value is WallTier => value === "offered" || value === "development";
 
 export interface CatalogEntry {
   /** The connector key, hyphens made underscores to match the wall's ids. */
   readonly key: string;
   readonly name: string;
   readonly tier: Tier;
+  readonly setup: Setup;
 }
 
 export interface Catalog {
@@ -50,9 +52,12 @@ export interface WallState {
   /** Services in the catalog the wall does not know yet. */
   readonly extras: readonly WallExtra[];
   readonly counts: Readonly<Record<WallTier, number>>;
+  /** The ids of the offered wall services that work from a file the person exports. */
+  readonly files: readonly string[];
 }
 
 const TIERS: readonly Tier[] = ["supported", "preview", "development"];
+const SETUPS: readonly Setup[] = ["computer", "file", "account"];
 
 /** The catalog writes keys with hyphens; the wall and its marks use underscores. The one place they meet. */
 export const normaliseKey = (key: string): string => key.replace(/-/g, "_");
@@ -67,6 +72,25 @@ function text(value: unknown, what: string): string {
 function tier(value: unknown, what: string): Tier {
   if (!TIERS.includes(value as Tier)) throw new Error(`catalog: ${what} has unknown tier ${JSON.stringify(value)}`);
   return value as Tier;
+}
+
+function setup(value: unknown, what: string): Setup {
+  if (!SETUPS.includes(value as Setup)) throw new Error(`catalog: ${what} has unknown setup ${JSON.stringify(value)}`);
+  return value as Setup;
+}
+
+/** The names a manifest may give to a setup by file, as the server reads them (reference-implementation/server/connection-setup-plan.ts). */
+const FILE_MODALITIES: ReadonlySet<unknown> = new Set(["manual_or_upload", "manual-upload", "manual_upload", "file_import", "upload"]);
+
+/**
+ * How the app sets a connector up, from its registry entry or its manifest: the same answer as the server's classifyConnectorSetupModality, cut
+ * down to the three the page tells apart. catalog.test.ts holds the two together over every shipped connector.
+ */
+export function setupOf(item: Readonly<Record<string, unknown>>): Setup {
+  const modality = isRecord(item.setup) ? item.setup.modality : undefined;
+  if (FILE_MODALITIES.has(modality)) return "file";
+  const bindings = isRecord(item.runtime_requirements) && isRecord(item.runtime_requirements.bindings) ? item.runtime_requirements.bindings : {};
+  return modality !== "static_secret" && Object.hasOwn(bindings, "filesystem") ? "computer" : "account";
 }
 
 function build(raw: unknown, entry: (item: Record<string, unknown>, index: number) => CatalogEntry): Catalog {
@@ -87,6 +111,7 @@ export function trimCatalog(raw: unknown): Catalog {
   return build(raw, (item, index) => ({
     key: normaliseKey(text(item.connector_key, `connector ${index} key`)),
     name: text(item.display_name, `connector ${index} name`),
+    setup: setupOf(item),
     tier: tier(item.tier, `connector ${index}`),
   }));
 }
@@ -96,14 +121,24 @@ export function readCatalog(raw: unknown): Catalog {
   return build(raw, (item, index) => ({
     key: normaliseKey(text(item.key, `connector ${index} key`)),
     name: text(item.name, `connector ${index} name`),
+    setup: setup(item.setup, `connector ${index}`),
     tier: tier(item.tier, `connector ${index}`),
   }));
 }
 
 const RANK: Readonly<Record<Tier, number>> = { development: 2, preview: 1, supported: 0 };
-const best = (a: Tier | undefined, b: Tier): Tier => (a === undefined || RANK[b] < RANK[a] ? b : a);
-/** Offered exactly when the app's Add page offers it to a person who has not turned on early features. */
-const wallTier = (value: Tier | undefined): WallTier => (value !== undefined && isConnectorTierShownInAdd(value, false) ? "offered" : "development");
+/** What the wall needs of a connector: its tier, and how it is set up. */
+type Listing = Pick<CatalogEntry, "tier" | "setup">;
+/** Counted when a person can add it in the app and it is past development: released and preview services alike (Tim, 25 December). */
+const isOffered = (listing: Listing): boolean => isConnectorTierShownInAdd(listing.tier, false);
+const wallTier = (listing: Listing): WallTier => (isOffered(listing) ? "offered" : "development");
+/** The better of two connectors for one service: one the app offers, then the better tier; the first when they tie. */
+const best = <T extends Listing>(a: T, b: T): T => {
+  if (isOffered(a) !== isOffered(b)) return isOffered(a) ? a : b;
+  return RANK[b.tier] < RANK[a.tier] ? b : a;
+};
+
+const listingOf = ({ setup, tier }: Listing): Listing => ({ setup, tier });
 
 /** What the page says over the "New" card: the one line both the build and the browser show, since the card holds services of either. */
 export const NEW_CARD_LINE = "Newly added to the catalog.";
@@ -112,8 +147,8 @@ export const NEW_CARD_LINE = "Newly added to the catalog.";
 export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/g, "").trim();
 
 /**
- * The catalog's entries with a key listed more than once made one, before anything is told apart as a wall service or an extra: the best tier of the
- * entries, and one name, the first name the wall knows (it matches a wall service) when any does, else the first. So a service listed twice under names
+ * The catalog's entries with a key listed more than once made one, before anything is told apart as a wall service or an extra: the tier and setup of the
+ * better entry (best), and one name, the first name the wall knows (it matches a wall service) when any does, else the first. So a service listed twice under names
  * that would be classified differently is still one service, on the wall or in "New", never both. A key listed under two names that the wall knows as two
  * different services is an AmbiguousKeyError: the build stops, and the browser refuses that catalog (newerWall). The build and the browser both read the catalog
  * through wallState, which does this first, so they cannot differ.
@@ -131,7 +166,7 @@ export function collapseConnectors(catalog: Catalog, areas: readonly WallArea[],
     // Two names the wall knows as two different services: never guess which one the key is.
     if (service !== undefined && have.service !== undefined && service !== have.service) throw new AmbiguousKeyError(connector.key, have.entry.name, connector.name, have.service, service);
     const known = service !== undefined && have.service === undefined;
-    one.set(connector.key, { entry: { ...(known ? connector : have.entry), tier: best(have.entry.tier, connector.tier) }, service: have.service ?? service });
+    one.set(connector.key, { entry: { ...(known ? connector : have.entry), ...listingOf(best(have.entry, connector)) }, service: have.service ?? service });
   }
   return [...one.values()].map((value) => value.entry);
 }
@@ -156,33 +191,37 @@ function wallIndex(areas: readonly WallArea[], sameService: Readonly<Record<stri
 }
 
 /**
- * What the catalog says about each service on the wall. A service takes the best tier of its connectors; it is
- * offered when the app's own rule (isConnectorTierShownInAdd, early features off) offers that tier, which today means
- * supported only, never preview. A wall service the catalog has no connector for is not in `tiers` at all: the wall
+ * What the catalog says about each service on the wall. A service is offered when one of its connectors is (isOffered):
+ * released or in preview, whichever way it is set up. A wall service the catalog has no connector for is not in `tiers` at all: the wall
  * shows only what the catalog lists, and a service returns by itself when a catalog lists it. A connector neither on the wall
  * nor in sameService is matched by name to a wall service (another way to collect it), else it is an extra service.
  * A key listed twice is one connector first (collapseConnectors).
  */
 export function wallState(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): WallState {
   const { ids, of } = wallIndex(areas, sameService);
-  const found = new Map<string, Tier>();
-  const extras = new Map<string, { key: string; name: string; tier: Tier }>();
+  const found = new Map<string, Listing>();
+  const extras = new Map<string, CatalogEntry>();
   for (const connector of collapseConnectors(catalog, areas, sameService)) {
     const id = of(connector);
     if (id !== undefined) {
-      found.set(id, best(found.get(id), connector.tier));
+      const have = found.get(id);
+      found.set(id, have ? best(have, connector) : connector);
       continue;
     }
     const name = serviceName(connector.name) || connector.name;
     const extra = extras.get(name.toLowerCase());
-    extras.set(name.toLowerCase(), extra ? { ...extra, tier: best(extra.tier, connector.tier) } : { key: connector.key, name, tier: connector.tier });
+    extras.set(name.toLowerCase(), extra ? { ...extra, ...listingOf(best(extra, connector)) } : { ...connector, name });
   }
-  const tiers: Record<string, WallTier> = Object.fromEntries(ids.filter((id) => found.has(id)).map((id) => [id, wallTier(found.get(id))]));
-  const extraList = [...extras.values()].map((extra) => ({ key: extra.key, name: extra.name, tier: wallTier(extra.tier) }));
+  const tiers: Record<string, WallTier> = Object.fromEntries(ids.flatMap((id) => {
+    const listing = found.get(id);
+    return listing ? [[id, wallTier(listing)] as const] : [];
+  }));
+  const extraList = [...extras.values()].map((extra) => ({ key: extra.key, name: extra.name, tier: wallTier(extra) }));
   const all = [...Object.values(tiers), ...extraList.map((extra) => extra.tier)];
   return {
     counts: { development: all.filter((value) => value === "development").length, offered: all.filter((value) => value === "offered").length },
     extras: extraList,
+    files: ids.filter((id) => tiers[id] === "offered" && found.get(id)?.setup === "file"),
     tiers,
   };
 }

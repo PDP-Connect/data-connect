@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
@@ -9,13 +8,12 @@ import { isDeterministicSourcesReadError } from "../../../sources/read-error-cla
 import { findCatalogEntry, readAddSourceCatalog } from "../../../sources/add/add-source-catalog-read.ts";
 import { AddSourceTask } from "../../../sources/add/add-source-header.tsx";
 import { AddSourceLoadFailed } from "../../../sources/add/add-source-list.tsx";
-import { addSourceOffer, setupGroup } from "../../../sources/add/add-source-list-model.ts";
-import { DEVICE_SOURCES_SWITCH } from "../../../lib/early-feature-flags.ts";
-import { readEarlyFeatures } from "../../../lib/ref-client.ts";
+import { addSourceOffer } from "../../../sources/add/add-source-list-model.ts";
 import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../../../sources/add/connect-parts.tsx";
 import { GettingReady } from "../../../sources/add/getting-ready.tsx";
 import { ProgramConnect } from "../../../sources/add/program-connect.tsx";
+import { FolderExportHelp } from "../../../sources/add/folder-export-help.tsx";
 import { DevelopmentSetup, OpenDevelopmentSetup } from "../../../sources/add/development-setup.tsx";
 import { connectPageHref, isProgramService } from "../../../sources/add/service-setup-href.ts";
 
@@ -52,20 +50,6 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     return <RecordroomShellWithPalette><CannotBeAddedHere block={block} name={connectorKey} /></RecordroomShellWithPalette>;
   }
   const service = { connectorKey: entry.connectorKey, definition: entry.definition, icon: entry.icon, name: entry.displayName };
-  if (setupGroup(entry) === "computer") {
-    const flags = await readEarlyFeatures();
-    if (!flags?.deviceSources) {
-      return (
-        <RecordroomShellWithPalette>
-          <ConnectTask {...service}>
-            {flags ? (
-              <p>To add this data source, turn on “{DEVICE_SOURCES_SWITCH.label}” in <Link className="text-primary underline" href={`/settings#${DEVICE_SOURCES_SWITCH.id}`}>Early features</Link>.</p>
-            ) : <AddSourceLoadFailed />}
-          </ConnectTask>
-        </RecordroomShellWithPalette>
-      );
-    }
-  }
   const { card, block } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
   const development = entry.publicTier === "development";
   let body;
@@ -79,6 +63,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     body = (
       <ConnectTask {...service}>
         <NewServiceNote name={entry.displayName} tier={entry.publicTier} />
+        <FolderExportHelp help={entry.folderExportHelp} />
         <ProgramConnect connectorKey={entry.connectorKey} name={entry.displayName} />
       </ConnectTask>
     );

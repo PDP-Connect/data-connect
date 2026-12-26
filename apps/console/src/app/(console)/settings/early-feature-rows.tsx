@@ -5,7 +5,7 @@
 import { useState, useTransition } from "react";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Switch } from "../components/switch.tsx";
-import { DEVELOPMENT_SOURCES_SWITCH, DEVICE_SOURCES_SWITCH, EARLY_FEATURE_KEYS, type EarlyFeature, type EarlyFeatureFlags } from "../lib/early-feature-flags.ts";
+import { DEVELOPMENT_SOURCES_SWITCH, EARLY_FEATURE_KEYS, type EarlyFeature, type EarlyFeatureFlags } from "../lib/early-feature-flags.ts";
 import { saveEarlyFeatureAction } from "./early-feature-actions.ts";
 
 const COPY = {
@@ -15,7 +15,6 @@ const COPY = {
     title: "Claude app on this computer",
     about: "Connect Claude without remote access. This adds it to Connect an app. You need the DataConnect app. If you turn this off, an extension you already installed keeps its access and can ask for new access.",
   },
-  deviceSources: { title: DEVICE_SOURCES_SWITCH.label, about: "Copy data from a phone or computer this server cannot reach. You set it up in a terminal." },
 } satisfies Record<EarlyFeature, { title: string; about: string }>;
 
 export function EarlyFeatureRows({ canManage, saved }: { canManage: boolean; saved: EarlyFeatureFlags | null }) {
@@ -37,7 +36,7 @@ export function EarlyFeatureRows({ canManage, saved }: { canManage: boolean; sav
     note={canManage ? "Turning a feature off hides it. It does not delete anything." : "Only a server admin can change these settings. Turning a feature off does not delete anything."}>
     {EARLY_FEATURE_KEYS.map(feature => {
       const item = COPY[feature];
-      return <Row id={feature === "developmentSources" ? DEVELOPMENT_SOURCES_SWITCH.id : feature === "deviceSources" ? DEVICE_SOURCES_SWITCH.id : undefined} key={feature} name={item.title} second={item.about} control={
+      return <Row id={feature === "developmentSources" ? DEVELOPMENT_SOURCES_SWITCH.id : undefined} key={feature} name={item.title} second={item.about} control={
         !flags ? "Could not check" : canManage
           ? <Switch checked={flags[feature]} disabled={pending} label={item.title} onChange={enabled => change(feature, enabled)} />
           : flags[feature] ? "On" : "Off"

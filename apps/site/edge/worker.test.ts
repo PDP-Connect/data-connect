@@ -103,7 +103,7 @@ test("the live catalog is trimmed, marked live, cached for five minutes, and ser
   assert.equal(first.headers.get("x-catalog-source"), "live");
   assert.equal(first.headers.get("Cache-Control"), "public, max-age=300");
   assert.deepEqual(await first.json(), {
-    connectors: [{ key: "apple_health", name: "Apple Health", tier: "preview" }],
+    connectors: [{ key: "apple_health", name: "Apple Health", setup: "account", tier: "preview" }],
     generated_at: "2026-12-09T00:00:00.000Z",
     source_commit: "live",
   });
@@ -170,7 +170,7 @@ test("when the registry fails, the built catalog answers and says so", async () 
 });
 
 // A preview build: its export carries the marker (scripts/mark-pinned-build.ts), and its catalog.json is the pinned copy.
-const PINNED_CATALOG = { connectors: [{ key: "gmail", name: "Gmail", tier: "supported" }], generated_at: "2026-12-14T00:00:00.000Z", source_commit: "pinned" };
+const PINNED_CATALOG = { connectors: [{ key: "gmail", name: "Gmail", setup: "account", tier: "supported" }], generated_at: "2026-12-14T00:00:00.000Z", source_commit: "pinned" };
 const preview = (): Env["ASSETS"] => ({
   fetch: async (request) => {
     const { pathname } = new URL(request.url);

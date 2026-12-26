@@ -49,6 +49,8 @@ export interface HrefOpts {
   excludeStreams?: readonly string[];
   peek?: string;
   query?: string;
+  /** Order of a search: newest first instead of best match (`search_sort=recent`). Without words it means nothing. */
+  newestFirst?: boolean;
   since?: string;
   streams?: readonly string[];
   until?: string;
@@ -66,6 +68,8 @@ export interface NavigateState {
   connectionIds: readonly string[];
   /** Current recent-lens cursor trail from the URL; Load-more appends to this. */
   cursorTrail: readonly string[];
+  /** Order of a search: newest first instead of best match. */
+  newestFirst?: boolean;
   /** Current EXCLUDED connection ids from the URL (`xconnection`); the facet "is not". */
   excludeConnectionIds: readonly string[];
   /** Current EXCLUDED stream names from the URL (`xstream`). */
@@ -87,6 +91,10 @@ export interface NavigateOpts {
    * omits it and the trail RESETS to page 1.
    */
   appendCursor?: string;
+  /** Search by words: the last screen of the trail, further filled. */
+  replaceCursor?: string;
+  /** Order of a search. Feed-defining. */
+  newestFirst?: boolean;
   /**
    * Upcoming "Load more": APPEND this `upcoming_next_cursor` to the upcoming trail
    * so previously-revealed future records stay visible (accumulate, not replace).
@@ -124,6 +132,9 @@ export function buildHref(base: string, opts: HrefOpts): string {
   const params = new URLSearchParams();
   if (opts.query) {
     params.set("q", opts.query);
+    if (opts.newestFirst) {
+      params.set("search_sort", "recent");
+    }
   }
   for (const id of opts.connectionIds ?? []) {
     params.append("connection", id);
@@ -187,6 +198,7 @@ export function buildHref(base: string, opts: HrefOpts): string {
 export function isFeedDefiningNavigation(opts: NavigateOpts): boolean {
   return (
     opts.query !== undefined ||
+    opts.newestFirst !== undefined ||
     opts.connectionIds !== undefined ||
     opts.excludeConnectionIds !== undefined ||
     opts.streams !== undefined ||
@@ -244,7 +256,11 @@ export function buildNavigateHref(explorePath: string, state: NavigateState, opt
   // peek / order / load-more-upcoming carry it forward unchanged so the accumulated
   // PAST feed does not collapse to page 1 when the owner peeks a record or pages the
   // upcoming set). Only a feed-defining change or clearCursor resets it.
-  const nextTrail = nextAccumulatingTrail(resetFeed, state.cursorTrail, opts.appendCursor);
+  const nextTrail = nextAccumulatingTrail(
+    resetFeed,
+    opts.replaceCursor ? state.cursorTrail.slice(0, -1) : state.cursorTrail,
+    opts.replaceCursor ?? opts.appendCursor
+  );
   // The Upcoming trail shares the feed's snapshot, so it accumulates/resets on the
   // SAME rule: "Load more upcoming" (appendUpcomingCursor) extends it; a pure feed
   // Load-more / peek / order carries it forward unchanged (revealed future records
@@ -264,6 +280,7 @@ export function buildNavigateHref(explorePath: string, state: NavigateState, opt
     excludeStreams: opts.excludeStreams ?? state.excludeStreams,
     peek: opts.peek,
     query: opts.query ?? state.query,
+    newestFirst: opts.newestFirst ?? state.newestFirst,
     since: opts.since ?? state.since,
     streams: opts.streams ?? state.streams,
     until: opts.until ?? state.until,
