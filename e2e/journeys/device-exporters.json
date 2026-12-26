@@ -7,8 +7,8 @@
       "id": "route",
       "open": "/device-exporters",
       "readyText": "Collectors on your devices",
-      "desktopReadyHeading": "Collectors on your devices Early",
-      "phoneReadyHeading": "Collectors on your devices Early",
+      "desktopReadyHeading": "Collectors on your devices",
+      "phoneReadyHeading": "Collectors on your devices",
       "assertText": "Collectors on your devices"
     }
   ]
