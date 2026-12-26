@@ -44,23 +44,30 @@ async function readManifests(person: PersonScope): Promise<Map<string, SearchMan
 
 function sqliteMatches(q: string, person: PersonScope, cap: number): MatchRow[] | null {
   const words = ftsUserTextQuery(q);
-  // Counting reads the word index alone. It covers everybody on the server, and only decides how to search.
-  for (const { n } of iterateDynamicSqlAcknowledged<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM (SELECT rowid FROM lexical_search_index WHERE lexical_search_index MATCH ? LIMIT ${cap + 1})`,
-    [words]
+  const own = sqlitePersonConnectionFilter(person);
+  const rows: MatchRow[] = [];
+  // The first row says how many matches the index holds, counted up to the cap from the word index alone. That covers
+  // everybody on the server and only decides how to search. The matches themselves are this person's, and are read only
+  // when the count is within the cap.
+  for (const { matches, ...row } of iterateDynamicSqlAcknowledged<MatchRow & { matches: number | null }>(
+    `WITH size AS MATERIALIZED (
+       SELECT COUNT(*) AS n FROM (
+         SELECT rowid FROM lexical_search_index WHERE lexical_search_index MATCH ? LIMIT ${cap + 1}
+       )
+     )
+     SELECT n AS matches, NULL AS connector_instance_id, NULL AS stream, NULL AS record_key FROM size
+     UNION ALL
+     SELECT NULL, connector_instance_id, stream, record_key FROM lexical_search_index
+      WHERE (SELECT n FROM size) <= ${cap} AND lexical_search_index MATCH ? AND ${own.sql}`,
+    [words, words, ...own.binds]
   )) {
-    if (n > cap) {
+    if (matches === null) {
+      rows.push(row as MatchRow);
+    } else if (matches > cap) {
       return null;
     }
   }
-  const own = sqlitePersonConnectionFilter(person);
-  return [
-    ...iterateDynamicSqlAcknowledged<MatchRow>(
-      `SELECT connector_instance_id, stream, record_key FROM lexical_search_index
-        WHERE lexical_search_index MATCH ? AND ${own.sql}`,
-      [words, ...own.binds]
-    ),
-  ];
+  return rows;
 }
 
 async function postgresMatches(

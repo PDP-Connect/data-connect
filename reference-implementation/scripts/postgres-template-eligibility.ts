@@ -27,6 +27,8 @@
  * here (or missing from both) fails the inventory test.
  */
 export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
+  // What a search by date finds on seeded SQLite/Postgres, not schema bootstrap.
+  "test/explore-word-search.test.ts",
   // Same process-wire and durable diagnostic journeys on seeded SQLite/Postgres, not schema bootstrap.
   "test/collection-profile-020.test.ts",
   "test/collection-profile-owner-journey.test.ts",
