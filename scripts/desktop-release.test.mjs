@@ -15,6 +15,7 @@ import { dirname, join } from "node:path"
 import {
   nextVersion,
   desktopBase,
+  newestAppCommit,
   setBuildVersion,
 } from "./desktop-release.mjs"
 import {
@@ -156,7 +157,7 @@ test("materializes the tag version without altering other Tauri settings", t => 
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
-function prepareFixture(t, overrides = {}, command = ["prepare"]) {
+function prepareFixture(t, overrides = {}, command = ["prepare"], event = "workflow_run") {
   const dir = mkdtempSync(join(tmpdir(), "desktop-prepare-"))
   t.after(() => rmSync(dir, { recursive: true }))
   const bin = join(dir, "bin")
@@ -186,6 +187,8 @@ fs.appendFileSync(process.env.CALL_LOG, JSON.stringify([tool, ...args]) + '\\n')
 let result;
 if (tool === 'git') {
   if (args[0] === 'rev-parse') result = ['HEAD', 'origin/main^{commit}'].includes(args[1]) ? f.sha : f.refs[args[1]];
+  if (args[0] === 'fetch') result = '';
+  if (args[0] === 'rev-list') result = f.app ?? f.main;
   if (args[0] === 'tag') result = f.tags.join('\\n');
   if (args[0] === 'log') result = f.messages.join('\\0');
   if (args[0] === 'ls-remote') result = (f.remoteTags || f.tags).map(tag => (f.refs[tag + '^{commit}'] || f.sha) + '\\trefs/tags/' + tag).join('\\n');
@@ -219,6 +222,7 @@ process.stdout.write(result);
         FIXTURE: data,
         CALL_LOG: log,
         GITHUB_OUTPUT: output,
+        GITHUB_EVENT_NAME: event,
         GITHUB_REPOSITORY: "PDP-Connect/data-connect",
       },
     }
@@ -311,61 +315,20 @@ test("coordinator recovers a tag reservation if draft creation previously failed
 })
 
 import { load } from "js-yaml"
-test("late stale or failed CI events cannot replace the current release's pending slot", () => {
-  const workflow = load(
+test("only a commit that got a tag can cancel a release that is being built", () => {
+  const { concurrency, jobs } = load(
     readFileSync(
       new URL("../.github/workflows/desktop-release.yml", import.meta.url),
       "utf8"
     )
   )
-  const expression = workflow.concurrency.group.match(/\$\{\{ (.*) \}\}/)[1]
-  const group = (
-    event,
-    head,
-    current,
-    conclusion,
-    runId,
-    ref = "refs/heads/main",
-    runEvent = "push",
-    runRepo = "PDP-Connect/data-connect"
-  ) => {
-    const value = expression
-      .replaceAll("github.event_name", JSON.stringify(event))
-      .replaceAll("github.event.workflow_run.event", JSON.stringify(runEvent))
-      .replaceAll(
-        "github.event.workflow_run.head_repository.full_name",
-        JSON.stringify(runRepo)
-      )
-      .replaceAll("github.repository", JSON.stringify("PDP-Connect/data-connect"))
-      .replaceAll("github.event.workflow_run.head_sha", JSON.stringify(head))
-      .replaceAll(
-        "github.event.workflow_run.conclusion",
-        JSON.stringify(conclusion)
-      )
-      .replaceAll("github.ref", JSON.stringify(ref))
-      .replaceAll("github.sha", JSON.stringify(current))
-      .replaceAll("github.run_id", JSON.stringify(runId))
-    return new Function(`return ${value}`)()
-  }
-  assert.equal(group("workflow_run", "new", "new", "success", 1), "main")
-  assert.equal(group("workflow_run", "old", "new", "success", 2), 2)
-  assert.equal(group("workflow_run", "new", "new", "failure", 3), 3)
-  // A successful CI run that prepare would reject (a dispatched or fork run)
-  // must not join the release group and cancel an active release.
-  assert.equal(
-    group("workflow_run", "new", "new", "success", 6, undefined, "workflow_dispatch"),
-    6
-  )
-  assert.equal(
-    group("workflow_run", "new", "new", "success", 7, undefined, "push", "fork/data-connect"),
-    7
-  )
-  assert.equal(group("workflow_dispatch", "", "new", "", 4), "main")
-  assert.equal(
-    group("workflow_dispatch", "", "new", "", 5, "refs/heads/other"),
-    5
-  )
-  assert.equal(workflow.concurrency["cancel-in-progress"], true)
+  // A group on the whole workflow is entered before anything is known about the commit.
+  assert.equal(concurrency, undefined)
+  const inGroup = Object.entries(jobs).filter(([, job]) => job.concurrency?.["cancel-in-progress"])
+  assert.deepEqual(inGroup.map(([name]) => name), ["build-and-publish"])
+  assert.equal(jobs["build-and-publish"].needs, "prepare")
+  assert.equal(jobs["build-and-publish"].if, "needs.prepare.outputs.tag != ''")
+  assert.match(jobs.prepare.concurrency.group, /head_sha \|\| github\.sha/)
 })
 
 test("baseline accepts the published aarch64 installer name", () => {
@@ -375,6 +338,63 @@ test("baseline accepts the published aarch64 installer name", () => {
     })], ["v0.7.54"]),
     "v0.7.54"
   )
+})
+
+test("a release that kept only its signed Mac files is complete, for the baseline and for its own commit", () => {
+  const signed = release("v0.15.0", { assets: assets.map(a => ({ name: a.name.replace(/\.dmg$/, "_signed.dmg") })) })
+  assert.equal(desktopBase([release("v0.14.0"), signed], ["v0.14.0", "v0.15.0"]), "v0.15.0")
+  const oneMissing = release("v0.15.0", { assets: signed.assets.slice(1) })
+  assert.equal(desktopBase([release("v0.14.0"), oneMissing], ["v0.14.0", "v0.15.0"]), "v0.14.0")
+})
+
+test("a merge that changes only the website is not the commit to release", t => {
+  const dir = mkdtempSync(join(tmpdir(), "desktop-site-"))
+  t.after(() => rmSync(dir, { recursive: true }))
+  const git = (...args) => {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  /** One pull request, merged as main's pull requests are. */
+  const merge = (...files) => {
+    git("switch", "-q", "-c", "change")
+    for (const file of files) {
+      mkdirSync(join(dir, file, ".."), { recursive: true })
+      writeFileSync(join(dir, file), String(Math.random()))
+      git("add", file)
+      git("commit", "-q", "-m", `fix: ${file}`)
+    }
+    git("switch", "-q", "main")
+    git("merge", "-q", "--no-ff", "-m", "merge", "change")
+    git("branch", "-q", "-D", "change")
+    return git("rev-parse", "HEAD")
+  }
+  const newest = () => newestAppCommit("main", args => git(...args))
+  git("init", "-q", "-b", "main")
+  git("commit", "-q", "--allow-empty", "-m", "start")
+  const app = merge("reference-implementation/server.ts")
+  assert.equal(newest(), app)
+  merge("apps/site/page.tsx")
+  merge("apps/site/edge/worker.ts", "README.md", ".github/workflows/site-follow.yml")
+  assert.equal(newest(), app, "the app's commit is still the one to release")
+  const readme = merge("apps/console/README.md")
+  assert.equal(newest(), readme, "only the README of the repository belongs to the website")
+  const both = merge("apps/site/page.tsx", "package.json")
+  assert.equal(newest(), both)
+})
+
+test("after a merge that changes only the website, the app's commit is released and the website's is not", t => {
+  const app = "a".repeat(40)
+  const site = "b".repeat(40)
+  const late = prepareFixture(t, { app, main: site, sha: app })
+  assert.equal(late.status, 0, late.stderr)
+  assert.match(late.output, new RegExp(`sha=${app}`))
+  const website = prepareFixture(t, { app, main: site, sha: site })
+  assert.equal(website.status, 0, website.stderr)
+  assert.equal(website.output, "")
+  assert.match(website.stdout, /Only the website changed/)
+  const asked = prepareFixture(t, { app, main: site, sha: site }, ["prepare"], "workflow_dispatch")
+  assert.match(asked.output, new RegExp(`sha=${site}`), "a person can still release it")
 })
 
 test("plan reads all release pages, pins origin/main and never writes", t => {

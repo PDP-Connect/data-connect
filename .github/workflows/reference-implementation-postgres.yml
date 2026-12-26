@@ -7,10 +7,9 @@ name: reference-implementation postgres
 # per-PR check because it takes far longer than the PR gate. It also runs on
 # every PR into `integration`, `feat/people`, a feat/people-* branch or a
 # `people/*` stack branch, or a design/set1-on-integration-* branch (a
-# PostgreSQL-only break is caught on the PR), on every push to `integration`
-# (a merge that breaks it is seen on the merge commit), on the batch PR from
-# `integration` into `main`, and on PRs that change the lane itself. Its `reference-implementation postgres passed`
-# job is a required check on integration (.github/required-checks.json). A run fails if any test skipped because the PostgreSQL
+# PostgreSQL-only break is caught on the PR), and on PRs that change the server
+# or the lane itself. Its `reference-implementation postgres passed`
+# job is a required check (.github/required-checks.json). A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `pnpm run test:postgres` starts a disposable cluster through test-sandbox
@@ -27,8 +26,6 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch: {}
-  push:
-    branches: [integration]
   merge_group: {}
   pull_request:
     types: [opened, synchronize, reopened]
@@ -226,7 +223,7 @@ jobs:
         run: pnpm --dir apps/console run build
 
       - name: Save Console build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/integration' && matrix.shard == 4 && steps.build-console.outcome == 'success' && steps.console-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'schedule' && matrix.shard == 4 && steps.build-console.outcome == 'success' && steps.console-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/console/.next/cache

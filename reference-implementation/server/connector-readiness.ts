@@ -393,7 +393,10 @@ export function createBrowserEnrollmentReadinessResolver(deps: {
     const artifact = await deps.installService.inspectSelected(connectorKey);
     if (artifact.status === "active") rememberBrowserBound(isBrowserBound(artifact.manifest));
     const host =
-      artifact.status === "active" && isBrowserBound(artifact.manifest) && !declaresNoCollection(artifact.manifest)
+      artifact.status === "active" &&
+      isBrowserBound(artifact.manifest) &&
+      !declaresNoCollection(artifact.manifest) &&
+      !needsMoreThanRuntimeSupplies(artifact.manifest)
         ? await hostFor(connectorKey, artifact, reuseHostResult)
         : null;
     const hint =

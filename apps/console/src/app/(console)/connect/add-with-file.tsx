@@ -20,7 +20,7 @@ export function AddWithFile({ get, help }: { get: string; help: string | null })
   return (
     <>
       <p className="rr-g-second">
-        You need the Claude app on this computer. <OpenExternalLink className="underline" href={get} rel="noreferrer" target="_blank">Get or update the Claude app</OpenExternalLink>
+        You need the Claude app on this computer. Sign in there first. <OpenExternalLink className="underline" href={get} rel="noreferrer" target="_blank">Get or update the Claude app</OpenExternalLink>
       </p>
       {opensClaude
         ? <a className={buttonClass({ tone: "filled", size: "large" })} href={DESKTOP_PATH}>Add to Claude</a>

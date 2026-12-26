@@ -19,6 +19,12 @@ test("a service with a blocked browser shows one reason and a way back to the pi
   assert.doesNotMatch(html, />Check again</);
 });
 
+test("a connector this version cannot run is not said to have a sign-in problem", () => {
+  const html = renderToStaticMarkup(<CannotBeAddedHere block={browserSetupBlock("Example", "not_supported")} connectorKey="example" name="Example" />);
+  assert.match(html, /This version of DataConnect can’t add Example\./);
+  assert.doesNotMatch(html, /browser sign-in|>Check again</);
+});
+
 test("an unchecked service gives one verdict with a real check action", () => {
   const html = renderToStaticMarkup(
     <AppRouterContext.Provider value={{ refresh() {} } as never}>

@@ -10,12 +10,6 @@ on:
     types: [completed]
   workflow_dispatch: {}
 
-# A newer completed CI run replaces both running and pending older releases.
-concurrency:
-  # Stale/failed events must not replace the shared group's pending slot either.
-  group: desktop-release-${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_sha == github.sha)) && 'main' || github.run_id }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
@@ -28,6 +22,10 @@ jobs:
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository) ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    # The two CI runs of one commit can end together: the second waits, and then finds the first one's draft.
+    concurrency:
+      group: desktop-release-prepare-${{ github.event.workflow_run.head_sha || github.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -83,6 +81,12 @@ jobs:
   build-and-publish:
     needs: prepare
     if: needs.prepare.outputs.tag != ''
+    # A newer release replaces the one that is being built. Only this job is in the group: `prepare` gives a tag to
+    # nothing but the newest commit that changes the app, so a late CI run or a merge that changes only the website
+    # never gets here and cancels nothing.
+    concurrency:
+      group: desktop-release-main
+      cancel-in-progress: true
     permissions:
       contents: write
       packages: write

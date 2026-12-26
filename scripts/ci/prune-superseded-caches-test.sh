@@ -14,7 +14,7 @@ b=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 c=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 d=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 next=next-build-cache-v1-Linux-node24.24.0-workers1-ask-e2e-empty
-int=refs/heads/integration
+int=refs/heads/main
 now=2026-12-08T20:00:00Z
 entry() { printf '{"id":%s,"key":"%s","ref":"%s","version":"%s","created_at":"%s","last_accessed_at":"%s"},\n' "$@"; }
 {
@@ -40,8 +40,8 @@ entry() { printf '{"id":%s,"key":"%s","ref":"%s","version":"%s","created_at":"%s
   # Same key, two versions (different cached paths): separate groups, both kept.
   entry 10 "node-cache-Windows-x64-npm-$new" $int vDevDrive 2026-12-08T09:00:00Z 2026-12-08T09:00:00Z
   entry 11 "node-cache-Windows-x64-npm-$new" $int vDefault 2026-12-08T10:00:00Z 2026-12-08T10:00:00Z
-  # Pull request entries integration does not hold: kept. Entry 14 is a copy of integration's
-  # entry 1 (same key and version): printed, since a pull request restores integration's.
+  # Pull request entries main does not hold: kept. Entry 14 is a copy of main's
+  # entry 1 (same key and version): printed, since a pull request restores main's.
   # Entry 17 has entry 7's key but another version (other cached paths): kept.
   entry 12 "node-cache-macOS-arm64-npm-$old" refs/pull/1299/merge v1 2026-12-08T01:00:00Z 2026-12-08T01:00:00Z
   entry 13 "node-cache-macOS-arm64-npm-$new" refs/pull/1300/merge v1 2026-12-08T02:00:00Z 2026-12-08T02:00:00Z

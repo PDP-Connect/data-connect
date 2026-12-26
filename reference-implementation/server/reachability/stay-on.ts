@@ -19,7 +19,7 @@ export type StayOnStatus =
   | { state: "checking"; routeId: null }
   | { state: "returning"; since: string | null; routeId: null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: null }
-  | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: null }
+  | { state: "needs-you"; reason: "approval-changed" | "approval-ended" | "setup"; routeId: null }
   /** `oldAddress`: the last address that was on, which no longer works; shown, never offered to copy. */
   | { state: "off-since"; since: string; cause: string; oldAddress: string | null; routeId: null }
   | { state: "cleanup-unconfirmed"; routeId: null };
@@ -38,11 +38,13 @@ const originOf = (url: string) => URL.parse(url)?.origin ?? url;
 
 /**
  * Whether the status says on and its proof still holds: the library states until when its last check counts.
- * Past that, with no newer check, the app does not say on, whatever the status says.
+ * Past that, with no newer check, the app does not say on, whatever the status says. `upMs` is how long this run of
+ * DataConnect has watched the route: an address carried across a restart counts from its first check after it. The
+ * library keeps the older check's result while it looks again at an address that does not answer.
  */
-export function provenOn(snapshot: RouteSnapshot | null, now = Date.now()): boolean {
+export function provenOn(snapshot: RouteSnapshot | null, now = Date.now(), upMs = Number.POSITIVE_INFINITY): boolean {
   if (snapshot?.status !== "on" || !snapshot.address) return false;
-  return Date.parse(snapshot.address.validUntil) > now;
+  return Date.parse(snapshot.address.validUntil) > now && now - Date.parse(snapshot.address.verifiedAt) <= upMs;
 }
 
 /**
@@ -53,11 +55,11 @@ export function offOnlyWhenKnown(status: StayOnStatus, exposure: RouteSnapshot["
   return status.state === "off-since" && exposure === "unknown" ? { routeId: null, state: "cleanup-unconfirmed" } : status;
 }
 
-export function stayOnStatus(snapshot: RouteSnapshot | null, memory: AddressMemory, now = Date.now()): StayOnStatus {
-  return offOnlyWhenKnown(terminalOrLive(snapshot, memory, now), snapshot?.exposure);
+export function stayOnStatus(snapshot: RouteSnapshot | null, memory: AddressMemory, now = Date.now(), upMs?: number): StayOnStatus {
+  return offOnlyWhenKnown(terminalOrLive(snapshot, memory, now, upMs), snapshot?.exposure);
 }
 
-function terminalOrLive(snapshot: RouteSnapshot | null, memory: AddressMemory, now: number): StayOnStatus {
+function terminalOrLive(snapshot: RouteSnapshot | null, memory: AddressMemory, now: number, upMs?: number): StayOnStatus {
   const routeId = null;
   if (!snapshot) return { routeId, state: "off" };
   if (snapshot.status === "cleanup-unconfirmed") return { routeId, state: "cleanup-unconfirmed" };
@@ -68,9 +70,10 @@ function terminalOrLive(snapshot: RouteSnapshot | null, memory: AddressMemory, n
       const origin = address ? originOf(address.url) : null;
       // No check for longer than the last one said it would hold: not on. The library is still checking it, so
       // this is Turning on again, as Settings shows it (Down, retrying), never a Turn on again that does nothing.
-      if (!origin || !provenOn(snapshot, now)) {
+      if (!origin || !provenOn(snapshot, now, upMs)) {
         const until = address?.validUntil;
-        return { routeId, since: until && Number.isFinite(Date.parse(until)) ? until : memory.seenAt, state: "returning" };
+        // An end still to come says nothing about since when: this address waits for its first check after a restart.
+        return { routeId, since: until && Date.parse(until) <= now ? until : memory.seenAt, state: "returning" };
       }
       return { address: origin, changedFrom: memory.changedFrom && memory.changedFrom !== origin ? memory.changedFrom : null, routeId, state: "on" };
     }
@@ -81,6 +84,8 @@ function terminalOrLive(snapshot: RouteSnapshot | null, memory: AddressMemory, n
       // "Needs you" is for an address that was on and stopped. A first turn-on that asks a step is the owner's own
       // Turn on, still in progress: nothing is on yet, so nothing needs them again.
       if (!changed && memory.lastOn === null) return { routeId, state: "off" };
+      // The address was closed outside this app: nothing about the way changed, it only needs a new yes.
+      if (step?.reason === "approval-ended") return { reason: "approval-ended", routeId, state: "needs-you" };
       return { reason: changed ? "approval-changed" : "setup", routeId, state: "needs-you" };
     }
     case "down":

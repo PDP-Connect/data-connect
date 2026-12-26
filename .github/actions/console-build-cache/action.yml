@@ -2,7 +2,7 @@ name: Restore Console build cache
 description: >-
   Restore Next's incremental compiler cache for the console build. Only that cache is
   portable; the .next build output is always rebuilt. The PostgreSQL reference lane saves
-  it on integration pushes under the key this action returns. The key names the build
+  it in the nightly run on main under the key this action returns. The key names the build
   settings that change the output: one build worker and an empty NEXT_PUBLIC_ASK_E2E,
   which is also what a build with neither variable set gets.
 outputs:
