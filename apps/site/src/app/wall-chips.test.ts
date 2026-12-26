@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The number in the opening paragraph ("from N services") and the two numbers in the key above the wall are the count of chips the wall draws, in the build
+// The number in the opening paragraph ("from N services") is the count of offered chips the wall draws, in the build
 // and after a newer catalog arrives in the browser. A service the catalog lists that the wall has no place for is drawn in the "New" card by the build, as
 // the browser draws it, so it is counted and shown, never counted alone. These hold for any catalog, so they run on made-up ones that hold such a service.
-// The browser half drives the real LiveCatalog component (in a jsdom page, with the build's own chips, key and paragraph around it), not a copy of what it does.
+// The browser half drives the real LiveCatalog component (in a jsdom page, with the build's own chips and paragraph around it), not a copy of what it does.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import test from "node:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BUILT_WALL, wallAreas } from "./built-catalog.tsx";
-import { type Catalog, collapseConnectors, countOf, NEW_CARD_LINE, wallState } from "./catalog.ts";
+import { type Catalog, collapseConnectors, NEW_CARD_LINE, wallState } from "./catalog.ts";
 import { Legend, OpeningParagraph } from "./count-lines.tsx";
 import { FreshChips, FreshSources } from "./fresh-chips.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
@@ -21,7 +21,7 @@ import { LiveCatalog } from "./live-catalog.tsx";
 
 type Row = readonly [key: string, name: string, tier: "supported" | "preview" | "development"];
 const catalogOf = (generatedAt: string, connectors: readonly Row[]): Catalog => ({
-  connectors: connectors.map(([key, name, tier]) => ({ key, name, tier })),
+  connectors: connectors.map(([key, name, tier]) => ({ key, name, setup: "account" as const, tier })),
   generated_at: generatedAt,
   source_commit: "made-up",
 });
@@ -35,30 +35,28 @@ const BASE: readonly Row[] = [
 const AREAS = LIFE_AREAS.map((area) => ({ sources: area.sources.map(({ id, name }) => ({ id, name })) }));
 const words = (html: string): string => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
-/** The chips the build draws for a catalog, by key, and the numbers the build prints: the paragraph's, and the sum of the key's two. */
-function builtPage(catalog: Catalog): { keys: string[]; hero: number; key: number; wall: string[]; fresh: string[] } {
+/** The chips the build draws for a catalog, by key, those it draws as offered, and the number the build prints. */
+function builtPage(catalog: Catalog): { keys: string[]; hero: number; offered: number; wall: string[]; fresh: string[] } {
   const state = wallState(catalog, LIFE_AREAS, SAME_SERVICE);
   const wall = wallAreas(LIFE_AREAS, state.tiers).flatMap((area) => area.sources.map((source) => source.id));
   const fresh = [...renderToStaticMarkup(createElement("ul", null, createElement(FreshChips, { extras: state.extras }))).matchAll(/data-key="([^"]*)"/g)].map((match) => match[1] ?? "");
   const hero = Number(/from (\d+) services/.exec(words(renderToStaticMarkup(createElement(OpeningParagraph, { counts: state.counts }))))?.[1]);
-  const key = [...words(renderToStaticMarkup(createElement(Legend, { counts: state.counts }))).matchAll(/\d+/g)].reduce((sum, match) => sum + Number(match[0]), 0);
-  return { fresh, hero, key, keys: [...wall, ...fresh], wall };
+  const offered = [...wall.map((id) => state.tiers[id]), ...state.extras.map((extra) => extra.tier)].filter((tier) => tier === "offered").length;
+  return { fresh, hero, keys: [...wall, ...fresh], offered, wall };
 }
 
-test("built with a service the wall does not know, the number in the paragraph, the sum of the key and the count of chips are equal", () => {
+test("built with a service the wall does not know, the number in the paragraph is the offered chips, and every service has one chip", () => {
   for (const extra of [[], [["zz_new_thing", "Brand New Thing", "development"]], [["zz_new_thing", "Brand New Thing", "supported"], ["zz_other", "Other Thing", "preview"]]] as const) {
     const drawn = builtPage(catalogOf("2026-12-01T00:00:00Z", [...BASE, ...extra]));
     assert.equal(drawn.keys.length, BASE.length + extra.length);
-    assert.equal(drawn.hero, drawn.keys.length, "the number in the paragraph");
-    assert.equal(drawn.key, drawn.keys.length, "the key's two numbers");
+    assert.equal(drawn.hero, drawn.offered, "the number in the paragraph");
     assert.equal(new Set(drawn.keys).size, drawn.keys.length, "one chip for each key");
   }
 });
 
-test("the catalog the page is built with: the number, the key and the chips agree, today and for any extras it holds", () => {
+test("the catalog the page is built with: the counts and the chips agree, today and for any extras it holds", () => {
   const counts = BUILT_WALL.counts;
   const chips = wallAreas(LIFE_AREAS, BUILT_WALL.tiers).flatMap((area) => area.sources).length + BUILT_WALL.extras.length;
-  assert.equal(countOf(counts, "total"), chips);
   assert.equal(counts.offered + counts.development, chips);
 });
 
@@ -67,7 +65,7 @@ test("the build draws a service the wall has no place for in the New card, which
   assert.match(page, /<li className="site-area" data-area="more" hidden=\{BUILT_WALL\.extras\.length === 0\}>/);
   assert.match(page, /<FreshSources extras=\{BUILT_WALL\.extras\} \/>/);
   const markup = renderToStaticMarkup(createElement(FreshChips, { extras: [{ key: "zz_new_thing", name: "Brand New Thing", tier: "development" }] }));
-  assert.match(markup, /^<li class="site-chip" data-key="zz_new_thing" data-tier="development"><span aria-hidden="true" class="site-chip__letter">B<\/span><span class="site-chip__name">Brand New Thing<\/span><span class="sr-only site-chip__status">, in development<\/span><\/li>$/);
+  assert.match(markup, /^<li class="site-chip" data-key="zz_new_thing" data-tier="development"><span aria-hidden="true" class="site-chip__letter">B<\/span><span class="site-chip__name">Brand New Thing<\/span><span class="sr-only site-chip__status">, coming next<\/span><\/li>$/);
   assert.equal(renderToStaticMarkup(createElement(FreshChips, { extras: [] })), "");
   // The list is the empty one the page has always had when there is nothing to draw, and holds the chips when there is.
   assert.equal(renderToStaticMarkup(createElement(FreshSources, { extras: [] })), '<ul class="site-area__sources"></ul>');
@@ -87,17 +85,16 @@ test("a key listed twice under names the wall classifies differently is one serv
   // Gmail is on the wall; "zz_mail" is a connector listed once as "Gmail (Browser)" (the wall knows it) and once as "Mail Thing" (it does not).
   const twice = catalogOf("2026-12-01T00:00:00Z", [...BASE, ["zz_mail", "Mail Thing", "development"], ["zz_mail", "Gmail (Browser)", "preview"]]);
   const collapsed = collapseConnectors(twice, LIFE_AREAS, SAME_SERVICE).filter((entry) => entry.key === "zz_mail");
-  assert.deepEqual(collapsed, [{ key: "zz_mail", name: "Gmail (Browser)", tier: "preview" }]);
+  assert.deepEqual(collapsed, [{ key: "zz_mail", name: "Gmail (Browser)", setup: "account", tier: "preview" }]);
   const state = wallState(twice, LIFE_AREAS, SAME_SERVICE);
   assert.deepEqual(state.extras, []);
   const drawn = builtPage(twice);
   assert.deepEqual(drawn.fresh, [], "none under New");
   assert.equal(drawn.keys.length, BASE.length, "one chip for the key, on the wall with Gmail");
-  assert.equal(drawn.hero, drawn.keys.length);
-  assert.equal(drawn.key, drawn.keys.length);
+  assert.equal(drawn.hero, drawn.offered);
   // The order of the two entries does not matter, nor does the tier: the best tier, the wall's name.
   const reversed = catalogOf("2026-12-01T00:00:00Z", [...BASE, ["zz_mail", "Gmail (Browser)", "development"], ["zz_mail", "Mail Thing", "supported"]]);
-  assert.deepEqual(collapseConnectors(reversed, LIFE_AREAS, SAME_SERVICE).filter((entry) => entry.key === "zz_mail"), [{ key: "zz_mail", name: "Gmail (Browser)", tier: "supported" }]);
+  assert.deepEqual(collapseConnectors(reversed, LIFE_AREAS, SAME_SERVICE).filter((entry) => entry.key === "zz_mail"), [{ key: "zz_mail", name: "Gmail (Browser)", setup: "account", tier: "supported" }]);
   assert.deepEqual(wallState(reversed, LIFE_AREAS, SAME_SERVICE).extras, []);
   // Neither name known: the first name, once, as an extra.
   assert.deepEqual(wallState(catalogOf("2026-12-01T00:00:00Z", [["zz_x", "First Name", "development"], ["zz_x", "Second Name", "supported"]]), LIFE_AREAS, SAME_SERVICE).extras, [{ key: "zz_x", name: "First Name", tier: "offered" }]);
@@ -153,7 +150,7 @@ async function liveAfter(built: Catalog, newer: Catalog) {
     createElement(
       "section",
       null,
-      createElement(Legend, { counts: state.counts }),
+      createElement(Legend),
       createElement(
         "ul",
         { className: "site-areas" },
@@ -177,9 +174,8 @@ async function liveAfter(built: Catalog, newer: Catalog) {
     asked: calls,
     freshKeys: [...container.querySelectorAll('[data-area="more"] .site-chip[data-key]')].map((chip) => chip.getAttribute("data-key")),
     freshHidden: container.querySelector('[data-area="more"]')?.hasAttribute("hidden") ?? null,
-    hero: text('[data-count="total"]')[0],
+    hero: text('p:not(.site-legend) [data-count="offered"]')[0],
     keys: [...container.querySelectorAll(".site-chip[data-key]")].map((chip) => chip.getAttribute("data-key") ?? ""),
-    legend: { development: text('section [data-count="development"]')[0], offered: text('section [data-count="offered"]')[0] },
     wallKeys: [...container.querySelectorAll(".site-area:not([data-area]) .site-chip[data-key]")].map((chip) => chip.getAttribute("data-key") ?? ""),
   };
   await act(async () => root.unmount());
@@ -187,7 +183,7 @@ async function liveAfter(built: Catalog, newer: Catalog) {
   return result;
 }
 
-test("the real LiveCatalog, given a newer catalog: one chip for each service counted, so the paragraph's number and the key's two numbers equal the chips, whatever it adds, drops or lists twice", async () => {
+test("the real LiveCatalog, given a newer catalog: one chip for each service counted, so the paragraph's number equals the offered chips, whatever it adds, drops or lists twice", async () => {
   const built = catalogOf("2026-12-01T00:00:00Z", [...BASE, ["zz_new_thing", "Brand New Thing", "development"]]);
   const newers: [string, Catalog][] = [
     ["drops a wall service and the built extra, adds a wall service and extras, one listed twice", catalogOf("2026-12-14T00:00:00Z", [["gmail", "Gmail", "supported"], ["oura", "Oura", "supported"], ["steam", "Steam", "supported"], ["zz_a", "Thing A", "development"], ["zz_b", "Thing B", "supported"], ["zz_b", "Thing B", "development"]])],
@@ -199,10 +195,8 @@ test("the real LiveCatalog, given a newer catalog: one chip for each service cou
     const after = await liveAfter(built, newer);
     const expected = wallState(newer, LIFE_AREAS, SAME_SERVICE);
     assert.deepEqual(after.asked, ["/catalog.json"], what);
-    assert.equal(after.keys.length, countOf(expected.counts, "total"), `${what}: the chips are the services counted`);
-    assert.equal(after.hero, after.keys.length, `${what}: the paragraph's number`);
-    assert.equal((after.legend.offered ?? 0) + (after.legend.development ?? 0), after.keys.length, `${what}: the key's two numbers`);
-    assert.deepEqual(after.legend, { development: expected.counts.development, offered: expected.counts.offered }, `${what}: each tier`);
+    assert.equal(after.keys.length, expected.counts.offered + expected.counts.development, `${what}: the chips are the services counted`);
+    assert.equal(after.hero, expected.counts.offered, `${what}: the paragraph's number`);
     assert.equal(new Set(after.keys).size, after.keys.length, `${what}: one chip for each key`);
     assert.equal(after.freshHidden, after.freshKeys.length === 0, `${what}: the New card shows when it holds a chip`);
   }

@@ -2584,6 +2584,29 @@ if (POSTGRES_URL) {
 			assert.match(String(rebuilt.rows[0]?.definition), /record_json/);
 		});
 
+		await t.test("an index of the declared name on a backup table is renamed, not dropped", async () => {
+			await postgresQuery(`DROP INDEX ${indexName}`);
+			await postgresQuery("CREATE TABLE records_relkey_backup (LIKE records)");
+			await postgresQuery(`CREATE INDEX ${indexName} ON records_relkey_backup (record_key)`);
+			try {
+				output.length = 0;
+				const result = await build();
+				assert.equal(result.exitCode, 0, output.join("\n"));
+				assert.doesNotMatch(output.join("\n"), /dropping/);
+				const indexes = await postgresQuery<{ name: string; table: string }>(
+					`SELECT indexrelid::regclass::text AS name, indrelid::regclass::text AS table FROM pg_index
+					  WHERE indrelid = 'records_relkey_backup'::regclass OR indexrelid = to_regclass($1) ORDER BY 2`,
+					[indexName],
+				);
+				assert.deepEqual(indexes.rows, [
+					{ name: indexName, table: "records" },
+					{ name: `old_${indexName}`.slice(0, 63), table: "records_relkey_backup" },
+				]);
+			} finally {
+				await postgresQuery("DROP TABLE records_relkey_backup");
+			}
+		});
+
 		await t.test("a unique index with the declared name and columns is not the declared index", async () => {
 			await postgresQuery(`DROP INDEX IF EXISTS ${indexName}`);
 			assert.equal((await build()).exitCode, 0, output.join("\n"));

@@ -100,6 +100,7 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "PostgreSQL device-ingest conformance: a long batch that meets a deadlock saves each record once",
   "PostgreSQL device-ingest conformance: a model that is down ends a page of the sweep",
   "PostgreSQL device-ingest conformance: a record without a key or data does not stop its neighbours",
+  "PostgreSQL device-ingest conformance: a replaced record goes only when the new one is stored",
   "PostgreSQL device-ingest conformance: an app hears of a long batch only what its grant shows",
   "PostgreSQL device-ingest conformance: an append-only stream in a long batch",
   "PostgreSQL device-ingest conformance: an update leaves the same records of a half saved batch usable",

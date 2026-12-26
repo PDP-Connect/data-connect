@@ -546,7 +546,6 @@ import { mountOwnerConnectorTemplates, parseUatConnectorAllowlist } from "./rout
 import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts";
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
-import { createEarlyFeatureStore } from "./early-feature-store.ts";
 import { observeConsole } from "./reachability/desktop-host.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
 import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
@@ -5275,7 +5274,6 @@ function requestIsFromThisDevice(req: unknown): boolean {
 }
 
 export function buildAsApp(opts: ServerOpts = {}) {
-  const earlyFeatures = createEarlyFeatureStore();
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
@@ -5403,7 +5401,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     instanceIdentity,
     observeConsole: opts.observeConsole,
-    offersClaudeDesktop: async () => (await earlyFeatures.read()).claudeDesktop,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -7761,7 +7758,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
         readKeys: async (identityGroup: string) => {
           const saved = await store.readSaved(identityGroup);
           const usable = usableSavedSettings(identityGroup, await groupSignInAddresses(identityGroup), saved.values);
-          return { configured: [...usable.keys()], unreadable: saved.unreadable };
+          return {
+            configured: [...usable.keys()],
+            encryptionKeyMissing: saved.encryptionKeyMissing,
+            unreadable: saved.unreadable,
+          };
         },
         setMany: async (args: {
           identityGroup: string;

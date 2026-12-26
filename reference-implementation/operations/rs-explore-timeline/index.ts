@@ -271,7 +271,25 @@ export interface PartitionPageInput {
    */
   readonly snapshotSeq: number;
   readonly stream: string;
+  /** Read only these records of the partition (a search by words that knows its matches). */
+  readonly recordKeys?: readonly string[];
+  /** Ask the PostgreSQL word index about each row (`inWordIndex`): these fields, this tsquery. */
+  readonly wordIndex?: { readonly fields: readonly string[]; readonly query: string };
 }
+
+// What the search by words shares with this walk (operations/rs-explore-word-search).
+export {
+  buildUpcomingNextCursor,
+  compareRowsDesc,
+  isCursorHandle,
+  normalizeLimit,
+  normalizeScope,
+  partitionRowToRecord,
+  pinPlacementMode,
+  refillBucket,
+  staleExploreCursor,
+};
+export type { PartitionBucket };
 
 /**
  * A single row returned by a partition fetch.
@@ -284,6 +302,8 @@ export interface PartitionRow {
   readonly data: unknown;
   /** Ingest time (when the runtime wrote the row). Surfaced on the response. */
   readonly emittedAt: string;
+  /** Whether the word index holds the asked words for this record; absent when `wordIndex` was not asked. */
+  readonly inWordIndex?: boolean;
   readonly placement?: RecordPlacement | null;
   readonly recordKey: string;
   /**

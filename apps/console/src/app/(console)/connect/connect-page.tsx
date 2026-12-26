@@ -28,7 +28,7 @@ import { approvedFromWait } from "./connect-status.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { AddWithFile, OPENED_ELSEWHERE } from "./add-with-file.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED, worksWhileAwake } from "./remote-access.ts";
+import { ADDRESS_AFTER_PASSWORD, awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED, worksWhileAwake } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
@@ -351,6 +351,13 @@ export function ConnectView({
           {MEMBER_ADDRESS_ASK} An address does not open your data. An app still has to ask, and you still have to allow it.
         </p>
       ),
+    });
+  } else if (blocked && remoteAccess && passwordMissing) {
+    // Remote access asks for the password too. Step 1 already asks for it, so this step waits.
+    steps.push({
+      title: `Get an address ${inlineName} can reach`,
+      state: "later",
+      content: <p className="rr-g-second">{ADDRESS_AFTER_PASSWORD}</p>,
     });
   } else if (blocked) {
     const explainLoopback = sameComputer && assistant.runsOn === "internet";

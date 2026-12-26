@@ -13,7 +13,10 @@ use std::path::Path;
 use std::process::Child;
 use std::time::{Duration, Instant};
 
-use crate::run_lease::{decide, is_same_process, process_start_ticks, ReapDecision, RunLease};
+use crate::run_lease::{
+    current_boot_id, decide, is_from_another_boot, is_same_process, process_start_ticks,
+    ReapDecision, RunLease,
+};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -33,6 +36,7 @@ pub(super) fn record(surface_root: &Path, segment: &str, child: &Child) {
         started_at_ticks,
         owner_pid,
         owner_started_at_ticks: process_start_ticks(owner_pid).unwrap_or(0),
+        boot_id: current_boot_id(),
         port: None,
     };
     if let Err(error) = lease.publish(surface_root) {
@@ -91,7 +95,7 @@ fn end_if_left_over(lease: &RunLease, profile_dir: &Path) -> bool {
         process_uses_profile(lease.pid, profile_dir)
     };
     // 0 and negative numbers name process groups, and 1 is the system's own.
-    if lease.pid <= 1 {
+    if lease.pid <= 1 || is_from_another_boot(lease) {
         return true;
     }
     match holds_profile() {
@@ -148,6 +152,9 @@ pub(super) fn process_uses_profile(pid: i32, profile_dir: &Path) -> Option<bool>
     #[cfg(target_os = "linux")]
     {
         let command_line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        if command_line.iter().all(|byte| *byte == 0) {
+            return empty_command_line_uses_profile(process_has_ended(pid));
+        }
         let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
         arguments_name_profile(&arguments, profile_dir)
     }
@@ -157,6 +164,10 @@ pub(super) fn process_uses_profile(pid: i32, profile_dir: &Path) -> Option<bool>
         let system = sysinfo::System::new_all().ok()?;
         let process = system.process(sysinfo::Pid::from_u32(pid.try_into().ok()?))?;
         let arguments: Vec<&[u8]> = process.cmd().iter().map(|argument| argument.as_bytes()).collect();
+        if arguments.iter().all(|argument| argument.is_empty()) {
+            use sysinfo::ProcessStatus::{Dead, Zombie};
+            return empty_command_line_uses_profile(matches!(process.status(), Dead | Zombie));
+        }
         arguments_name_profile(&arguments, profile_dir)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -166,9 +177,28 @@ pub(super) fn process_uses_profile(pid: i32, profile_dir: &Path) -> Option<bool>
     }
 }
 
+/// An ended process that nobody has collected yet has no command line and uses
+/// no profile. A process that is just starting has none either, for a moment:
+/// it may be a browser on this profile, so that is not known.
+#[cfg(unix)]
+fn empty_command_line_uses_profile(has_ended: bool) -> Option<bool> {
+    has_ended.then_some(false)
+}
+
+/// Whether the process has ended and only waits to be collected (or is gone).
+#[cfg(target_os = "linux")]
+fn process_has_ended(pid: i32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    // The state follows the name, which stands in brackets and may hold any character.
+    stat.rfind(')')
+        .and_then(|end| stat[end + 1..].split_whitespace().next())
+        .is_some_and(|state| matches!(state, "Z" | "X"))
+}
+
 /// Chromium on Linux replaces its arguments by one text, joined with spaces, so
-/// a single argument that does not name the profile proves nothing. An ended
-/// process that nobody has collected yet has no arguments and uses no profile.
+/// a single argument that does not name the profile proves nothing.
 #[cfg(unix)]
 fn arguments_name_profile(arguments: &[&[u8]], profile_dir: &Path) -> Option<bool> {
     use std::os::unix::ffi::OsStrExt;
@@ -330,6 +360,39 @@ mod tests {
             assert!(browser.is_running(), "{command_line}");
             assert!(surface.lease().is_some());
         }
+    }
+
+    /// A browser between its start and its command line looks like an ended one.
+    #[test]
+    fn an_empty_command_line_says_no_only_for_an_ended_process() {
+        assert_eq!(empty_command_line_uses_profile(false), None);
+        assert_eq!(empty_command_line_uses_profile(true), Some(false));
+
+        #[cfg(target_os = "linux")]
+        {
+            let surface = Surface::new();
+            let mut ended = Command::new("true").spawn().expect("start a process");
+            let pid = ended.id() as i32;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !process_has_ended(pid) && Instant::now() < deadline {
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            assert_eq!(process_uses_profile(pid, &surface.profile()), Some(false));
+            ended.wait().expect("collect the process");
+            assert!(!process_has_ended(std::process::id() as i32));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_record_of_another_boot_ends_nothing() {
+        let surface = Surface::new();
+        let mut browser = TestBrowser::start(&surface.profile());
+        surface.record_left_over(&browser, |lease| lease.boot_id = Some("another-boot".into()));
+
+        assert!(surface.end_left_over());
+        assert!(browser.is_running());
+        assert_eq!(surface.lease(), None);
     }
 
     #[test]

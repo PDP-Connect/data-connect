@@ -7,6 +7,7 @@ import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
+import { buttonClass } from "../components/button.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 import { buildSettingsPractice } from "./settings-practice.ts";
@@ -203,6 +204,18 @@ test("a failed ways check in app setup stops loading and can be retried", async 
     assert.match(text(), /Temporary address/u);
     assert.doesNotMatch(text(), /Couldn’t check how to turn on remote access/u);
   }, { assistantName: "ChatGPT" });
+});
+
+test("while the ways are looked for, the page for an assistant says so", async () => {
+  let answer: (value: Result) => void = () => undefined;
+  await withScreen({ "/state": stateOf(null), "/ways": () => new Promise<Result>((resolve) => { answer = resolve; }) }, async ({ settle, text }) => {
+    assert.match(text(), /Checking this computer/u);
+    answer(waysOf(way("localhost-run:session", "Temporary address")));
+    await settle();
+    await settle();
+    assert.match(text(), /Temporary address/u);
+    assert.doesNotMatch(text(), /Checking this computer/u);
+  }, { assistantName: "Claude", assistantReach: "internet" });
 });
 
 test("Off reads the ways once, not on the poll, and again only when the owner asks", async () => {
@@ -437,7 +450,10 @@ test("a choice step answers the chosen value", async () => {
 test("an open step links out and is answered by Done", async () => {
   const route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link: "https://login.example.test/x" });
   const answers = await answered(route, async ({ press, text }) => {
-    assert.ok(document.querySelector('a[href="https://login.example.test/x"]'));
+    const page = document.querySelector('a[href="https://login.example.test/x"]');
+    const done = [...document.querySelectorAll("button")].find((node) => node.textContent === "Done");
+    assert.equal(page?.className, buttonClass({ tone: "filled" }), "opening the page comes first, so it is the main button");
+    assert.equal(done?.dataset.tone, "outlined");
     assert.match(text(), /Open the page/u);
     await press("Done");
   });

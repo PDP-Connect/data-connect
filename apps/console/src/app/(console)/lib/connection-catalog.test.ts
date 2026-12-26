@@ -46,7 +46,7 @@ import {
   connectorInstallRowModel,
   connectorLookupKey,
 } from "./connector-install-presentation.ts";
-import { filterCatalogForDevelopmentVisibility, isEarlyConnectorTier } from "./source-setup-development.ts";
+import { earlyConnectorNotice, filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
 import {
   browserBoundWithStoredCredentials,
   isRunnableAddOffer,
@@ -107,7 +107,6 @@ const TIMELINE_API_DISTINCTION_RE = /not exposed by Google's documented Data Por
 const TIMELINE_NO_SIGN_IN_RE = /no Google account sign-in is used/i;
 const GOOGLE_DEPLOYMENT_BLOCKER_RE = /GOOGLE_DATAPORTABILITY_CLIENT_ID/;
 const OWNER_INTENT_URL_RE = /\/v1\/owner\/connections\/intents$/;
-const LIVE_VALIDATION_RE = /live validation/i;
 const NOT_YET_SHIPPED_RE = /does not yet ship/i;
 
 function canonicalKeyFromManifestId(connectorId: string): string {
@@ -174,6 +173,49 @@ function ownerTemplate(
     uat_expose_unlisted_connectors: args.uat_expose_unlisted_connectors ?? null,
   };
 }
+
+test("folder export words reach the owner catalog without changing the setup action", () => {
+  const base: CatalogManifestLike = {
+    connector_id: "https://registry.pdpp.dev/connectors/example-folder",
+    connector_key: "example-folder",
+    runtime_requirements: { bindings: { filesystem: { required: true } } },
+  };
+  const withWords: CatalogManifestLike = {
+    ...base,
+    setup: {
+      manual_or_upload: {
+        label: "Archive",
+        description: "Read your archive.",
+        help_text: "Save it in your folder.",
+        help_url: "https://example.com/export",
+        acquisition_methods: [{ label: "Export", detail: "Save the archive.", posture: "primary" }],
+      },
+    },
+  };
+  const templates = [ownerTemplate({
+    connectorKey: "example-folder",
+    connectorModality: "local_collector",
+    disposition: "local_collector_enroll",
+    enrollmentKey: "example-folder",
+    setupModality: "local_collector",
+    nextStepKind: "enroll_local_collector",
+  })];
+  const before = buildOwnerConnectorCatalog([base], templates)[0];
+  const after = buildOwnerConnectorCatalog([withWords], templates)[0];
+  assert.ok(before);
+  assert.ok(after);
+  assert.equal(before.folderExportHelp, undefined);
+  assert.equal(after.setupDescription, "Read your archive.");
+  assert.equal(after.setupHelpText, "Save it in your folder.");
+  assert.equal(after.setupHelpUrl, "https://example.com/export");
+  assert.equal(after.folderExportHelp?.label, "Archive");
+  assert.deepEqual(after.acquisitionPaths, [{
+    detail: "Save the archive.", helpUrl: null, label: "Export", platform: null, posture: "primary",
+  }]);
+  assert.equal(after.setupModality, before.setupModality);
+  assert.equal(after.disposition, before.disposition);
+  assert.deepEqual(sourceSetupAction(after), sourceSetupAction(before));
+});
 
 test("owner catalog keeps manifest-known connectors when a template exists", () => {
   // Regression: one registered template used to collapse the whole catalog to
@@ -659,9 +701,7 @@ test("requested-connector reachability: Google Calendar/Contacts show honest non
       assert.notEqual(guidance, "This dashboard cannot add this source yet.", `${key}: must not be silently generic`);
       assert.ok(guidance.length > 0, `${key}: guidance must be non-empty`);
       if (entry.disposition === "provider_auth_proof_gated") {
-        // Copy must be accurate: the flow is code-complete/tested, not "not
-        // shipped" — and must not claim a live account was tested.
-        assert.match(guidance, LIVE_VALIDATION_RE);
+        assert.equal(guidance, "This version of DataConnect can’t add this source.");
         assert.doesNotMatch(guidance, NOT_YET_SHIPPED_RE);
       }
     }
@@ -1686,9 +1726,9 @@ test("an install-catalog entry published without a tier carries an unknown tier,
   assert.equal(entry.publicTier, "unknown");
   assert.notEqual(sourceSetupStatus(entry).label, "In development");
   assert.notEqual(publicTierLabel(entry.publicTier), "In development");
-  assert.equal(isEarlyConnectorTier(entry.publicTier), false, "an unknown tier is not evidence of Early or development");
+  assert.equal(earlyConnectorNotice("Example", entry.publicTier), null, "an unknown tier is not evidence of development");
   assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], false), [], "unknown is not offered as Supported");
-  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], true), [], "Early only adds a known preview or development tier");
+  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], true), [], "the switch only adds a known development tier");
 });
 
 test("the catalog retains a template whose settings could not be checked", () => {

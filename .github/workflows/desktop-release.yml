@@ -127,7 +127,9 @@ jobs:
             exit 0
           fi
           if [ -z "$SIGNER_APP_ID" ] || [ -z "$SIGNER_APP_PRIVATE_KEY" ]; then
-            echo "Skipping macOS signing dispatch: DATACONNECT_SIGNER_APP_ID and DATACONNECT_SIGNER_APP_PRIVATE_KEY must both be configured."
+            message="The macOS files of $RELEASE_TAG are NOT signed: DATACONNECT_SIGNER_APP_ID and DATACONNECT_SIGNER_APP_PRIVATE_KEY must both be configured. Run the signer by hand."
+            echo "::warning title=macOS files are not signed::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
             echo "configured=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

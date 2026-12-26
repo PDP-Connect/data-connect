@@ -202,7 +202,7 @@ export interface OwnerGrantLifecycle {
 }
 
 async function manyForOwner<Row extends Record<string, unknown>>(
-  query: (typeof referenceQueries)["authGrantLifecycleListForOwner"],
+  query: typeof referenceQueries.authGrantLifecycleListForOwner,
   personId: string,
   ids: readonly string[],
 ): Promise<readonly Row[]> {

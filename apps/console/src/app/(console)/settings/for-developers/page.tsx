@@ -31,7 +31,7 @@ export default async function DeveloperSettingsPage() {
           {flags?.developmentSources ? <Row href="/apps/request" name="Test an access request" second="Register a test app and answer its request yourself." /> : null}
         </RowGroup>
         <RowGroup label={canManageServer ? "Your server" : "Your devices"}>
-          {flags?.deviceSources ? <Row href="/device-exporters" name="Collectors on your devices · Early" second="Send data from a phone or computer DataConnect cannot reach." /> : null}
+          <Row href="/device-exporters" name="Collectors on your devices" second="Send data from a phone or computer DataConnect cannot reach." />
           <Row id="developer-mode" href="/settings#early-features" name="Early features" />
         </RowGroup>
       </ListPage>

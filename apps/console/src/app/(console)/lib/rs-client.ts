@@ -204,6 +204,13 @@ export interface ConnectorManifest {
     manual_or_upload?: {
       accepted_file_extensions?: readonly string[] | null;
       accepted_file_names?: readonly string[] | null;
+      acquisition_methods?: readonly {
+        detail?: string | null;
+        help_url?: string | null;
+        label?: string | null;
+        platform?: string | null;
+        posture?: string | null;
+      }[] | null;
       description?: string | null;
       help_text?: string | null;
       help_url?: string | null;

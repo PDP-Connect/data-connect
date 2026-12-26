@@ -6,7 +6,7 @@
 // The pin now in pinned/catalog.json was made with:
 //   pnpm --dir apps/site run catalog:pin -- --repo ~/code/data-connectors --commit c5893ee7350dee87bb901ecdf923dfa48662f923 --held github,google_maps_data_portability,google_messages,loom,pocket,signal,slack,youtube_takeout
 // It starts from the published catalog (public/catalog.json, which stays what the public page is built from) and, for each connector in it, takes the
-// listing tier (capabilities.public_listing.tier, "development" when absent: what build-connector-oci-artifact.mjs publishes) and the display name from
+// listing tier (capabilities.public_listing.tier, "development" when absent: what build-connector-oci-artifact.mjs publishes), the display name and how it is set up from
 // that connector's manifest at the commit, read with `git show <sha>:connectors/<key>/manifest.json` (nothing is checked out). A connector with no
 // manifest at the commit is left out and reported. A manifest at the commit that the published catalog does not list is never dropped silently: the run stops
 // with a non-zero exit, writes nothing and names every one, unless each is named on the command line as held (`--held github`, repeatable or comma-separated:
@@ -17,7 +17,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { type Catalog, normaliseKey, readCatalog, type Tier } from "../src/app/catalog.ts";
+import { type Catalog, normaliseKey, readCatalog, setupOf, type Tier } from "../src/app/catalog.ts";
 
 export const CONNECTORS_REPOSITORY = "https://github.com/PDP-Connect/data-connectors";
 
@@ -83,7 +83,7 @@ export function pinCatalog(published: Catalog, readManifest: (key: string) => un
       continue;
     }
     const to = listingOf(manifest, entry.key);
-    connectors.push({ key: entry.key, name: to.name, tier: to.tier });
+    connectors.push({ key: entry.key, name: to.name, setup: setupOf(manifest as Record<string, unknown>), tier: to.tier });
     if (to.name !== entry.name || to.tier !== entry.tier) changed.push({ from: { name: entry.name, tier: entry.tier }, key: entry.key, to });
   }
   const listed = new Set(published.connectors.map((entry) => entry.key));
@@ -152,9 +152,9 @@ function main(): void {
   writeFileSync(target, `${JSON.stringify(pin.catalog, null, 2)}\n`);
 
   const tiers = (tier: Tier) => pin.catalog.connectors.filter((entry) => entry.tier === tier).length;
-  const offered = pin.catalog.connectors.filter((entry) => entry.tier === "supported").map((entry) => entry.key);
+  const supported = pin.catalog.connectors.filter((entry) => entry.tier === "supported").map((entry) => entry.key);
   console.log(`pinned/catalog.json: ${pin.catalog.connectors.length} connectors from ${commit} (pull request ${pullRequest}); written ${pin.catalog.pinned_from.written_at}`);
-  console.log(`offered (supported): ${offered.length}: ${offered.join(", ")}`);
+  console.log(`supported: ${supported.length}: ${supported.join(", ")}`);
   console.log(`preview: ${tiers("preview")}; development: ${tiers("development")}`);
   console.log(`changed from the published catalog (${pin.changed.length}):`);
   for (const change of pin.changed) console.log(`  ${change.key}: ${change.from.tier} -> ${change.to.tier}${change.from.name === change.to.name ? "" : ` (name ${JSON.stringify(change.from.name)} -> ${JSON.stringify(change.to.name)})`}`);

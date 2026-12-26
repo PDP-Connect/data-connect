@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-// Adding Claude's desktop app with a file is an early feature: while it is off, no page offers it or names it.
+// Claude's desktop app is added with a file, from DataConnect's app on a Mac. Anywhere else no page offers it or names it.
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import React from "react";
@@ -8,12 +8,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ConnectView } from "../connect/connect-page.tsx";
 
 Object.assign(globalThis, { React });
-let on: boolean | null = false;
 let home = "desktop";
+/** Where DataConnect runs. */
+const runsOn = (kind: "desktop" | "server", platform: string) => {
+  home = kind;
+  Object.assign(process.env, { PDPP_DESKTOP_PLATFORM: platform, PDPP_MANAGED_DESKTOP_HOST: kind === "desktop" ? "1" : "0" });
+};
 let host = "localhost:7664";
 const local = (path: string, namedExports: object) => mock.module(new URL(path, import.meta.url).href, { namedExports });
 mock.module("next/headers", { namedExports: { headers: async () => new Headers({ host }) } });
-local("../lib/app-config-client.ts", { readEarlyFeatures: async () => (on === null ? null : { claudeDesktop: on }) });
 local("../lib/owner-token.ts", { getAsInternalUrl: () => "http://as.internal", referenceFetch: fetch });
 local("../components/recordroom-shell-with-palette.tsx", { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children });
 local("../settings/remote-access-setting.tsx", { RemoteAccessSetting: () => null });
@@ -33,8 +36,9 @@ const page = async (app?: string) => {
 };
 const THE_WAY = /Claude desktop app|claude-desktop|Add to Claude|Download for Claude|mcpb|__desktop/;
 
-test("off, or not known: neither the list nor the way's own address names it", async () => {
-  for (on of [false, null]) {
+test("on Windows, on Linux and on a server: neither the list nor the way's own address names it", async () => {
+  for (const [kind, platform] of [["desktop", "win32"], ["desktop", "linux"], ["server", "darwin"], ["server", "linux"]] as const) {
+    runsOn(kind, platform);
     for (const html of [await page(), await page("claude-desktop")]) {
       assert.match(html, /Choose the assistant you use/);
       assert.doesNotMatch(html, THE_WAY);
@@ -42,20 +46,19 @@ test("off, or not known: neither the list nor the way's own address names it", a
   }
 });
 
-test("on, in the DataConnect app: the list has the row, and its page has the file", async () => {
-  on = true;
+test("in the DataConnect app on a Mac: the list has the row, and its page has the file", async () => {
+  runsOn("desktop", "darwin");
   assert.match(await page(), /Claude desktop app/);
   const html = await page("claude-desktop");
   assert.match(html, /DataConnect\.mcpb/);
   assert.match(html, /Removing the extension in Claude does not end it/);
 });
 
-test("on, but on a server or opened from another device: no row and no file, and the page says what it needs", async () => {
-  on = true;
-  for ([home, host] of [["server", "localhost:7664"], ["desktop", "192.168.1.5:7664"]] as const) {
-    assert.doesNotMatch(await page(), THE_WAY);
-    const html = await page("claude-desktop");
-    assert.match(html, /This needs the DataConnect app\. Open this page on the computer where that app runs\./);
-    assert.doesNotMatch(html, /mcpb|__desktop/);
-  }
+test("DataConnect on a Mac, opened from another device: no row and no file, and the page says what it needs", async () => {
+  runsOn("desktop", "darwin");
+  host = "192.168.1.5:7664";
+  assert.doesNotMatch(await page(), THE_WAY);
+  const html = await page("claude-desktop");
+  assert.match(html, /This needs the DataConnect app\. Open this page on the computer where that app runs\./);
+  assert.doesNotMatch(html, /mcpb|__desktop/);
 });

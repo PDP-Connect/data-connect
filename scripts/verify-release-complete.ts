@@ -42,7 +42,7 @@ import { registryStateFor, RegistryUnknownError } from "./release-registry-state
 // measured for this repo's packages. N attempts sleep N-1 times, so a budget
 // quoted as "attempts x delay" overstates the wait by one delay; the numbers
 // here are chosen against the real elapsed figure, not the nominal product.
-const PROPAGATION_ATTEMPTS = 8
+export const PROPAGATION_ATTEMPTS = 8
 
 // The real delay, and the only value any release run uses. There is no
 // environment override and no test-mode branch: a code path that behaves

@@ -153,8 +153,9 @@ jobs:
           . conformance/suite-pins.sh
           [[ "$PRODUCT" == "$(git rev-parse HEAD)" ]]
           plan="$RUNNER_TEMP/dc-plan/slice-$INDEX.txt"
-          # A test app needs the public document address. When the tunnel is down as the run starts, most tests cannot
-          # begin and the run still ends as complete, so such a slice is measured again and never published.
+          # The run also ends as complete when its own setup failed: the public document address did not answer (most
+          # tests cannot begin), or the port for the test client's callback was taken (each run picks a new one). Such a
+          # slice is measured again and never published, so it is red itself and "Re-run failed jobs" repeats it.
           for attempt in 1 2 3; do
             part="$RUNNER_TEMP/dc-part-$attempt"
             bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host" >/dev/null
@@ -164,8 +165,11 @@ jobs:
               --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
               --group "$plan" --out "$part") \
               >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
-            grep -qF '"control:clients.client"' "$part/records.json" 2>/dev/null || break
-            echo "Slice $INDEX, attempt $attempt: the public document address did not answer" >&2
+            # An unreadable result is judged below, with its own message.
+            cause="$(node conformance/scripts/measure-receipts.mjs setup "$part")" || cause=""
+            [[ -n "$cause" ]] || break
+            printf 'Slice %s, attempt %s: the measurement could not be set up: %s\n' "$INDEX" "$attempt" "$cause" |
+              tee -a "$GITHUB_STEP_SUMMARY" >&2
             (( attempt < 3 )) || exit 1
             sleep 60
           done

@@ -1,14 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { headers } from "next/headers";
-import { openedOnThisComputer } from "../../../lib/claude-extension.ts";
+import { canAddToClaudeApp, openedOnThisComputer } from "../../../lib/claude-extension.ts";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { RemoteAccessSetting } from "../settings/remote-access-setting.tsx";
 import { requestOwnerPasswordWindowAction } from "../settings/owner-password-first-setup-actions.ts";
 import { dataHome } from "../sources/add/data-home.ts";
 import { namedAssistantName, selectedAssistant } from "../connect/assistants.ts";
 import { readPersonZone } from "../history/server-day.ts";
-import { readEarlyFeatures } from "../lib/app-config-client.ts";
 import { loadConnect } from "../connect/load-connect.ts";
 import { RefreshConnect } from "../connect/refresh-connect.tsx";
 import { appAccessRemovalNotice } from "../apps/app-action-words.ts";
@@ -19,13 +18,13 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
   const removalNotice = appAccessRemovalNotice(removeError);
   const home = dataHome();
   const practice = process.env.NODE_ENV !== "production" && Boolean(demo);
-  // An app that is added with a file is an early feature: while it is off, its address is the plain list.
-  const withFile = (await readEarlyFeatures())?.claudeDesktop === true;
+  // Where no app can be added with a file, the address of that way is the plain list.
+  const withFile = canAddToClaudeApp();
   const app = selectedAssistant(asked)?.addsWithFile && !withFile ? undefined : asked;
   const model = await loadConnect(demo, app, request);
   const zone = await readPersonZone();
   // The file needs the desktop app: only there can DataConnect prove to the program in it that it is DataConnect.
-  const openedHere = withFile && home === "desktop" && openedOnThisComputer(await headers());
+  const openedHere = withFile && openedOnThisComputer(await headers());
   return (
     <RecordroomShellWithPalette showLiveStatus={false}>
       {removalNotice ? (

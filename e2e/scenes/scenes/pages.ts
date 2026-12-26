@@ -10,7 +10,6 @@ import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts
 const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
 
 const showEarlySources = { enableEarlyFeature: "Data sources still in development" } as const
-const showDeviceSources = { enableEarlyFeature: "Data sources that copy from your own devices" } as const
 
 const homeReadyRows = [
   { in: "Data sources", text: "Steam" },
@@ -22,7 +21,7 @@ export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }, { absent: ["Claude Code"], expect: "Add a data source", path: "/data-sources/add" }],
+    pages: [{ expect: "Set up DataConnect", path: "/" }, { also: ["Claude Code"], expect: "Add a data source", path: "/data-sources/add" }],
     step: 1,
     steps: [],
     title: "Home: nothing connected",
@@ -228,7 +227,7 @@ export const pageScenes = [
     id: "add-picker-installing",
     journey: "add-source",
     pages: [{ expect: "Adding Claude Code", holdFirstAction: true, path: "/data-sources/add/claude-code", press: gettingReadyCopy.add("Claude Code") }],
-    steps: [showDeviceSources],
+    steps: [],
     title: "Add a data source: waiting for a service download",
   }),
   defineScene({
@@ -325,7 +324,7 @@ export const pageScenes = [
       path: "/data-sources/add/claude-code",
       press: gettingReadyCopy.add("Claude Code"),
     }],
-    steps: [showDeviceSources],
+    steps: [],
     title: "Add a data source: fetching support for a service fails",
   }),
   defineScene({
@@ -335,14 +334,14 @@ export const pageScenes = [
       { absent: ["No data sources match"], expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
       { also: ["Open sign-in settings"], expect: "Sign-in for Google Calendar needs to be set up on this server.", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
     ],
-    steps: [{ register: ["google_calendar"] }, showEarlySources, showDeviceSources],
+    steps: [{ register: ["google_calendar"] }, showEarlySources],
     title: "Add a data source: experimental source search and a missing sign-in app",
   }),
   defineScene({
     id: "add-picker-development-direct",
     journey: "add-source",
     pages: [{ also: ["is still in testing here"], expect: "Twitter/X Archive", path: "/data-sources/add/twitter-archive" }],
-    steps: [showDeviceSources],
+    steps: [],
     title: "Add a data source: a direct link to a development service",
   }),
   defineScene({
@@ -428,7 +427,7 @@ export const pageScenes = [
       { expect: "Sign-in apps", name: "provider-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
     ],
     step: 2,
-    steps: [{ enableEarlyFeature: "Data sources that copy from your own devices" }],
+    steps: [],
     title: "Settings: each section as it loads on a fresh server",
   }),
   defineScene({

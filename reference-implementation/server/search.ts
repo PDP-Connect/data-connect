@@ -1261,12 +1261,12 @@ async function pruneStaleSqliteLexicalRows(
   pages: PageTurns
 ): Promise<void> {
   const declared = new Set(declaredFields);
-  let afterRowId = 0;
+  let after = { record_key: "", rowid: 0 };
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: pages are sequential by construction.
     await pages.next();
     await maybeLexicalBackfillPhaseForTest("orphan-sweep-piece", { connectorInstanceId, stream });
-    const page = getMany(referenceQueries.searchIndexPageAfterRowid, [connectorInstanceId, stream, afterRowId], {
+    const page = getMany(referenceQueries.searchIndexPageAfterKey, [connectorInstanceId, stream, after.record_key, after.rowid], {
       limit: CONTENT_CHECK_PAGE,
     }).rows as { rowid: number; record_key: string; field: string }[];
     if (page.length === 0) {
@@ -1296,7 +1296,7 @@ async function pruneStaleSqliteLexicalRows(
         })
       );
     }
-    afterRowId = page.at(-1)?.rowid ?? afterRowId;
+    after = page.at(-1) ?? after;
   }
 }
 
@@ -1863,6 +1863,7 @@ async function sqliteCanonicalRowsMatchIndex({
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: keyset pages are sequential by construction.
     await pages.next();
+    await maybeLexicalBackfillPhaseForTest("content-check-page", { connectorInstanceId, stream });
     const pageLimit = Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(declaredFields.length, 1))));
     const rows = getMany(referenceQueries.searchRecordsPageNonDeleted, [connectorInstanceId, stream, afterId], {
       limit: pageLimit,
@@ -3359,7 +3360,7 @@ interface LexicalConnectorSearch {
 }
 
 /** The searched streams whose word index may not hold everything; see `postgresLexicalStreamGaps`. */
-async function lexicalStreamGaps({
+export async function lexicalStreamGaps({
   connectorInstanceId,
   manifest,
   planEntries,

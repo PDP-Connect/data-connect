@@ -45,11 +45,11 @@ test("no page source carries a line saying the page is a preview: a pinned build
   const sources = filesUnder("src").filter((path) => /\.(tsx?|css)$/.test(path) && !path.endsWith(".test.ts"));
   assert.deepEqual(sources.filter((path) => /Preview: shows|next release|site-preview/.test(read(path))), []);
   assert.equal(existsSync(join(SITE, "src/app/preview-line.tsx")), false);
-  // The opening paragraph of a pinned build says the count read from the pinned catalog (every service the wall shows), and no element of the line's class stands above the bar.
+  // The opening paragraph of a pinned build says the count read from the pinned catalog (the services it offers), and no element of the line's class stands above the bar.
   const pinnedCounts = wallState(readCatalog(JSON.parse(read("pinned/catalog.json"))), LIFE_AREAS, SAME_SERVICE).counts;
   const paragraph = renderToStaticMarkup(createElement(OpeningParagraph, { counts: pinnedCounts }));
   const visible = paragraph.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ ([.,])/g, "$1").trim();
-  assert.match(visible, new RegExp(`from ${pinnedCounts.offered + pinnedCounts.development} services onto your own computer`));
+  assert.match(visible, new RegExp(` from ${pinnedCounts.offered} services `));
   assert.doesNotMatch(paragraph, /site-preview|Preview|It works with/);
   if (isPinnedBuild(process.env.SITE_PINNED_CATALOG)) assert.deepEqual(BUILT_WALL.counts, pinnedCounts);
   const page = read("src/app/(site)/page.tsx");
@@ -87,7 +87,7 @@ test("a build without the setting adds nothing to its export, and a build with i
   const script = read("scripts/mark-pinned-build.ts");
   assert.equal(script.match(/writeFileSync\(/g)?.length, 1);
   assert.match(script, /for \(const \[path, text\] of files\) writeFileSync/);
-  assert.match(read("package.json"), /"build": "next build --webpack && node --import tsx scripts\/mark-pinned-build\.ts"/);
+  assert.match(read("package.json"), /"build": "next build --webpack && node --import tsx scripts\/mark-pinned-build\.ts && node --import tsx scripts\/check-offered\.ts"/);
 });
 
 test("neither the pinned copy nor the marker is among the files the export publishes", () => {

@@ -13,47 +13,45 @@ const SIGNED: Downloads = { ...OTHERS, macApple: { signed: true, url: at("aarch6
 const UNSIGNED: Downloads = { ...OTHERS, macApple: { signed: false, url: at("aarch64.dmg") }, macIntel: { signed: false, url: at("x86_64.dmg") } };
 
 const words = (offer: Offer) => offer.line.map((part) => (typeof part === "string" ? part : `[${part.label}]`)).join(" ");
+const ANYWHERE = "Free and open source. Runs on your computer or your own server.";
+
 const links = (offer: Offer) => offer.line.flatMap((part) => (typeof part === "string" ? [] : [part.href]));
 
 test("a Mac gets the signed Apple chip file, with the signed Intel one beside it and no word about blocking", () => {
   const offer = offerFor("Mac", false, SIGNED);
   assert.deepEqual(offer.button, { href: at("aarch64_signed.dmg"), label: "Download for Mac" });
-  assert.equal(words(offer), "For Macs with an Apple chip (M1 or later), macOS 13.5 or later. [Download for Intel]");
+  assert.equal(words(offer), "Free and open source. For Apple chip Macs. [Get the Intel version]");
   assert.deepEqual(links(offer), [at("x86_64_signed.dmg")]);
 });
 
 test("a Mac whose browser says it is Intel gets the two the other way round", () => {
   const offer = offerFor("Mac", true, SIGNED);
   assert.equal(offer.button.href, at("x86_64_signed.dmg"));
-  assert.equal(words(offer), "For Macs with an Intel chip, macOS 13.5 or later. [Download for Apple chip]");
+  assert.equal(words(offer), "Free and open source. For Intel Macs. [Get the Apple chip version]");
   assert.deepEqual(links(offer), [at("aarch64_signed.dmg")]);
 });
 
-test("a release with no signed Mac file gives the unsigned one, and says so", () => {
+test("a release with no signed Mac file gives the unsigned one, with Apple's page on how to open it", () => {
   const offer = offerFor("Mac", false, UNSIGNED);
   assert.equal(offer.button.href, at("aarch64.dmg"));
-  assert.equal(words(offer), "For Macs with an Apple chip (M1 or later), macOS 13.5 or later. [Download for Intel] This version isn’t signed yet, so macOS will block it at first. [How to open it]");
-});
-
-test("with one Mac file signed, only the other is called unsigned", () => {
-  assert.equal(words(offerFor("Mac", false, { ...UNSIGNED, macApple: SIGNED.macApple })), "For Macs with an Apple chip (M1 or later), macOS 13.5 or later. [Download for Intel (not signed yet)]");
+  assert.equal(words(offer), "Free and open source. For Apple chip Macs. [Get the Intel version] [How to open it]");
 });
 
 test("a Mac file the release lacks is never linked: the button goes to the release's page", () => {
   const offer = offerFor("Mac", false, { ...OTHERS, macIntel: SIGNED.macIntel });
   assert.deepEqual(offer.button, { href: RELEASES, label: "See all downloads" });
-  assert.equal(words(offer), "[Download for Intel]");
+  assert.equal(words(offer), "Free and open source. [Get the Intel version]");
   const none = offerFor("Mac", false, OTHERS);
   assert.deepEqual(none.button, { href: RELEASES, label: "See all downloads" });
-  assert.equal(words(none), "For Mac, Windows and Linux computers.");
+  assert.equal(words(none), ANYWHERE);
 });
 
 test("Windows and Linux get their own files", () => {
   assert.deepEqual(offerFor("Windows", false, SIGNED).button, { href: at("x64-setup.exe"), label: "Download for Windows" });
-  assert.equal(words(offerFor("Windows", false, SIGNED)), "Also for Mac and Linux. [See all downloads]");
+  assert.equal(words(offerFor("Windows", false, SIGNED)), ANYWHERE);
   const linux = offerFor("Linux", false, SIGNED);
   assert.deepEqual(linux.button, { href: at("amd64.deb"), label: "Download for Linux" });
-  assert.equal(words(linux), "For Debian and Ubuntu. [Download the AppImage]");
+  assert.equal(words(linux), "Free and open source. For Debian and Ubuntu. [Get the AppImage]");
   assert.equal(offerFor("Linux", false, { linuxAppImage: OTHERS.linuxAppImage }).button.href, at("amd64.AppImage"));
   assert.equal(offerFor("Windows", false, {}).button.href, RELEASES);
   assert.equal(offerFor("Linux", false, {}).button.href, RELEASES);

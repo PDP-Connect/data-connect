@@ -1199,13 +1199,20 @@ function scanBootstrapIndexStatements(sql: string): BootstrapIndexStatement[] {
  * names behind. Only the name changes, so that table keeps its index, and a
  * constraint keeps the index it uses. The new name starts with `old`, which no
  * index of this server does, so a later start leaves it alone.
+ *
+ * Only a member of the role that owns an index may rename it. That is asked
+ * first, because a refused statement would end the start's transaction. For an
+ * index that only makes reads faster, the answer is then a warning and `false`:
+ * the caller goes on without it. A `unique` one decides what may be stored, and
+ * writers name it in ON CONFLICT, so the start stops and says what to do.
  */
-async function renameOtherTablesPostgresIndex(
+export async function renameOtherTablesPostgresIndex(
   client: Pick<PoolClient, "query">,
   schema: string,
   name: string,
-  log: StorageLog
-): Promise<void> {
+  log: StorageLog,
+  { unique = false }: { unique?: boolean } = {}
+): Promise<boolean> {
   const taken = await client.query<{ name: string }>(
     `SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = to_regnamespace($1) AND c.relname LIKE 'old%'
      UNION ALL
@@ -1217,10 +1224,27 @@ async function renameOtherTablesPostgresIndex(
   for (let n = 1; free === "" || names.has(free); n += 1) {
     free = `old${n === 1 ? "" : n}_${name}`.slice(0, 63);
   }
-  await client.query(
-    `ALTER INDEX ${quotePostgresIdentifier(schema)}.${quotePostgresIdentifier(name)} RENAME TO ${quotePostgresIdentifier(free)}`
+  const rename = `ALTER INDEX ${quotePostgresIdentifier(schema)}.${quotePostgresIdentifier(name)} RENAME TO ${quotePostgresIdentifier(free)}`;
+  const access = await client.query<{ allowed: boolean; owner: string; table_name: string }>(
+    `SELECT pg_has_role(idx.relowner, 'USAGE') AS allowed, pg_get_userbyid(idx.relowner) AS owner,
+            ix.indrelid::regclass::text AS table_name
+       FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
+      WHERE idx.relnamespace = to_regnamespace($1) AND idx.relname = $2`,
+    [quotePostgresIdentifier(schema), name]
   );
+  const [holder] = access.rows;
+  if (holder?.allowed === false) {
+    const problem = `index ${name} belongs to table ${holder.table_name} of database user ${holder.owner}, and this server may not rename it`;
+    const step = `As ${holder.owner} or a database administrator, run: ${rename}; then start this server again.`;
+    if (unique) {
+      throw new Error(`This server cannot start: ${problem}. It needs the name for the index that keeps rows from being saved twice. ${step}`);
+    }
+    log(`[PDPP] Warning: ${problem}. It goes on without its own index of that name, so some reads can be slow. ${step}`);
+    return false;
+  }
+  await client.query(rename);
   log(`[PDPP] Index ${name} belongs to another table; renamed it to ${free} so that this server can build its own`);
+  return true;
 }
 
 /**
@@ -1228,9 +1252,9 @@ async function renameOtherTablesPostgresIndex(
  * plain `CREATE INDEX IF NOT EXISTS` statements are not listed:
  * withoutExistingPostgresIndexes sees each of those with its table.
  */
-const INDEXES_FOUND_BY_NAME: readonly { name: string; table: string }[] = [
-  { name: "idx_pg_acquisition_batches_owner_connector_artifact", table: "acquisition_batches" },
-  { name: "idx_pg_browser_surface_leases_one_pending_connector_profile", table: "browser_surface_leases" },
+const INDEXES_FOUND_BY_NAME: readonly { name: string; table: string; unique?: boolean }[] = [
+  { name: "idx_pg_acquisition_batches_owner_connector_artifact", table: "acquisition_batches", unique: true },
+  { name: "idx_pg_browser_surface_leases_one_pending_connector_profile", table: "browser_surface_leases", unique: true },
   { name: "idx_pg_lexical_search_scope_document", table: "lexical_search_index" },
   { name: "idx_pg_records_canonical_count", table: "records" },
   { name: "idx_pg_records_instance_deleted_id", table: "records" },
@@ -1272,7 +1296,9 @@ async function freePostgresIndexNames(client: Pick<PoolClient, "query">, log: St
   );
   for (const { name, schema } of others.rows) {
     // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
-    await renameOtherTablesPostgresIndex(client, schema, name, log);
+    await renameOtherTablesPostgresIndex(client, schema, name, log, {
+      unique: INDEXES_FOUND_BY_NAME.some((index) => index.name === name && index.unique),
+    });
   }
 }
 
@@ -1295,7 +1321,7 @@ async function freePostgresIndexNames(client: Pick<PoolClient, "query">, log: St
  * by a failed concurrent build) is dropped, qualified, and the CREATE
  * statement stays so it is rebuilt. A same-name index on another table is
  * renamed (renameOtherTablesPostgresIndex) and the statement stays, or Postgres
- * would skip it by name. Statements whose table is created earlier in the same
+ * would skip it by name; if this server may not rename it, the statement goes. Statements whose table is created earlier in the same
  * batch stay, because the table is not in the catalog yet; any index that has
  * their name is another table's. Identity is keyed by schema + index name, so the same index name on
  * tables in different schemas is decided per schema.
@@ -1339,6 +1365,7 @@ export async function withoutExistingPostgresIndexes(
   const byTableAndName = new Map(existing.rows.map((row) => [`${row.table_name}.${row.index_name}`, row]));
   const strip = new Set<BootstrapIndexStatement>();
   const repaired = new Set<string>();
+  const unavailable = new Set<string>();
   for (const statement of statements) {
     const row = byTableAndName.get(`${statement.tableName}.${statement.indexName}`);
     if (!row || row.index_oid === null) {
@@ -1349,8 +1376,12 @@ export async function withoutExistingPostgresIndexes(
       if (!repaired.has(other)) {
         repaired.add(other);
         // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
-        await renameOtherTablesPostgresIndex(client, row.schema, row.index_name, log);
+        const renamed = await renameOtherTablesPostgresIndex(client, row.schema, row.index_name, log, {
+          unique: /^\s*CREATE\s+UNIQUE\b/iu.test(sql.slice(statement.start, statement.end)),
+        });
+        if (!renamed) unavailable.add(other);
       }
+      if (unavailable.has(other)) strip.add(statement);
       continue;
     }
     if ((row.valid === true && row.ready === true) || row.building) {
@@ -1384,6 +1415,33 @@ export async function withoutExistingPostgresIndexes(
 }
 
 /**
+ * A unique index that cannot be built, because its table (made by hand, or
+ * without its indexes) holds the same row twice, stops the start: which row to
+ * keep is a person's choice, and writers name the index in ON CONFLICT. Say
+ * which table and index, and what to do; any other error passes unchanged.
+ */
+function explainDuplicateRows(error: unknown, sql: unknown): unknown {
+  const { code, constraint, table } = (error ?? {}) as { code?: string; constraint?: string; table?: string };
+  if (code !== "23505" || !constraint || typeof sql !== "string") {
+    return error;
+  }
+  const definition = sql
+    .match(/CREATE\s+UNIQUE\s+INDEX\b[^;]*/giu)
+    ?.find((statement) => new RegExp(`\\b${constraint}\\b`, "u").test(statement));
+  if (!definition) {
+    return error;
+  }
+  return Object.assign(
+    new Error(
+      `This server cannot start: table ${table} holds rows that are the same where its unique index ${constraint} allows only one. ` +
+        `Make a backup, delete the extra rows, then start this server again. The index: ${definition.replace(/\s+/gu, " ").trim()}`,
+      { cause: error }
+    ),
+    { code, constraint, table }
+  );
+}
+
+/**
  * The bootstrap's client, with each batch passed through
  * withoutExistingPostgresIndexes, in every pg query form: plain text,
  * parameterized, config object and callback. A batch left with no
@@ -1392,7 +1450,14 @@ export async function withoutExistingPostgresIndexes(
  */
 function bootstrapClientSkippingExistingIndexes(connection: PoolClient, log: StorageLog): PoolClient {
   const query = async (sql: unknown, ...rest: unknown[]) => {
-    const send = connection.query.bind(connection) as (...args: unknown[]) => unknown;
+    const raw = connection.query.bind(connection) as (...args: unknown[]) => unknown;
+    const send = async (...args: unknown[]) => {
+      try {
+        return await raw(...args);
+      } catch (error) {
+        throw explainDuplicateRows(error, args[0]);
+      }
+    };
     // Only parameterless text batches are rewritten: stripping a statement
     // from a parameterized or prepared query could leave its values or its
     // prepared name out of step with the text.
@@ -5759,6 +5824,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       { definition: "TEXT", name: "next_attempt_at" },
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "revision" },
       { definition: "BIGINT NOT NULL DEFAULT 0", name: "marks_since_full_check" },
+      { definition: "BIGINT", name: "words_checked_revision" },
     ]);
     await client.query(`
       DO $$ BEGIN
@@ -8389,26 +8455,37 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
     WHERE status = 'in_progress'
       AND lease_run_id IS NULL AND lease_id IS NULL AND lease_expires_at IS NULL
   `);
-  const hasInstance = await hasPostgresColumn(client, "connector_detail_gaps", "connector_instance_id");
-  if (!hasInstance) {
-    await ensurePostgresColumns(client, "connector_detail_gaps", [
-      { definition: "TEXT", name: "connector_instance_id" },
-    ]);
-    const rows = await client.query("SELECT gap_id, connector_id FROM connector_detail_gaps ORDER BY gap_id");
-    const instanceIds = new Map();
-    const resolveInstanceId = async (connectorId: string): Promise<string> => {
-      if (!instanceIds.has(connectorId)) {
-        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(scope, client, connectorId));
-      }
-      return instanceIds.get(connectorId);
-    };
-    await sequentially(rows.rows, async (row) => {
-      await client.query("UPDATE connector_detail_gaps SET connector_instance_id = $1 WHERE gap_id = $2", [
-        await resolveInstanceId(row.connector_id),
-        row.gap_id,
+  // The column is nullable only until every row has its connection. An older start added it and filled the rows in
+  // separate commits, so a crash could leave it present, nullable and partly empty: the missing NOT NULL is what says
+  // that the filling is not finished, not the missing column.
+  const instanceColumn = await client.query<{ filled: boolean }>(
+    `SELECT attnotnull AS filled FROM pg_attribute
+      WHERE attrelid = to_regclass('connector_detail_gaps') AND attname = 'connector_instance_id' AND NOT attisdropped`
+  );
+  if (instanceColumn.rows[0]?.filled !== true) {
+    await client.query("BEGIN");
+    try {
+      await ensurePostgresColumns(client, "connector_detail_gaps", [
+        { definition: "TEXT", name: "connector_instance_id" },
       ]);
-    });
-    await client.query("ALTER TABLE connector_detail_gaps ALTER COLUMN connector_instance_id SET NOT NULL");
+      // A gap may have been saved again, with its connection, since the crash. The index would refuse the filled row;
+      // the step below removes the duplicate and builds the index again.
+      await dropPostgresIndexesIfPresent(client, "connector_detail_gaps", ["uniq_pg_connector_detail_gaps_identity"]);
+      const connectors = await client.query<{ connector_id: string }>(
+        "SELECT DISTINCT connector_id FROM connector_detail_gaps WHERE connector_instance_id IS NULL ORDER BY connector_id"
+      );
+      await sequentially(connectors.rows, async ({ connector_id: connectorId }) => {
+        await client.query(
+          "UPDATE connector_detail_gaps SET connector_instance_id = $1 WHERE connector_id = $2 AND connector_instance_id IS NULL",
+          [await defaultConnectorInstanceIdForBackfill(scope, client, connectorId), connectorId]
+        );
+      });
+      await client.query("ALTER TABLE connector_detail_gaps ALTER COLUMN connector_instance_id SET NOT NULL");
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
   }
 
   // Drop the identity index BEFORE reconciling duplicates so the DELETE can
@@ -8633,7 +8710,7 @@ async function migratePostgresSchedulerInstanceColumns(scope: SystemScope, clien
       );
     }
 
-    await client.query("DROP INDEX IF EXISTS idx_pg_scheduler_run_history_connector_completed");
+    await dropPostgresIndexesIfPresent(client, "scheduler_run_history", ["idx_pg_scheduler_run_history_connector_completed"]);
     await client.query(
       "CREATE INDEX IF NOT EXISTS idx_pg_scheduler_run_history_connector_completed ON scheduler_run_history(connector_instance_id, completed_at, id)"
     );
@@ -8863,7 +8940,7 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
         // own appendRunHistory (the generalized writer did not exist yet)
         // — mark them scheduler_managed=true so cadence/backoff readers
         // keep seeing exactly the rows they saw before this migration.
-        await client.query("DROP INDEX IF EXISTS idx_pg_scheduler_run_history_connector_completed");
+        await dropPostgresIndexesIfPresent(client, "run_history", ["idx_pg_scheduler_run_history_connector_completed"]);
         await client.query(
           "CREATE INDEX IF NOT EXISTS idx_pg_run_history_connector_completed ON run_history(connector_id, completed_at, id)"
         );
@@ -8880,7 +8957,7 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
       // unconditionally (not gated on legacyExists) right after this
       // function — see that function's own header for why the repair
       // cannot live inside this legacy-table-gated branch.
-      await client.query("DROP INDEX IF EXISTS idx_pg_scheduler_run_history_connector_completed");
+      await dropPostgresIndexesIfPresent(client, "run_history", ["idx_pg_scheduler_run_history_connector_completed"]);
       await client.query(
         "CREATE INDEX IF NOT EXISTS idx_pg_run_history_connector_completed ON run_history(connector_id, completed_at, id)"
       );
@@ -8920,7 +8997,7 @@ async function migratePostgresRunHistoryRename(scope: SystemScope, client: PoolC
     log,
     () =>
       withPostgresMigrationTimeouts(client, timeouts, async () => {
-        await client.query("DROP INDEX IF EXISTS uniq_pg_run_history_run_id");
+        await dropPostgresIndexesIfPresent(client, "run_history", ["uniq_pg_run_history_run_id"]);
         await client.query(
           "CREATE UNIQUE INDEX IF NOT EXISTS uniq_pg_run_history_run_id_instance ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL"
         );
@@ -9696,7 +9773,7 @@ export async function ensurePostgresIndexDefinition(
   for (const row of blocking.rows) {
     if (!row.on_table) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential DDL on one client inside the bootstrap transaction.
-      await renameOtherTablesPostgresIndex(client, resolved.schema, row.relname, log);
+      if (!(await renameOtherTablesPostgresIndex(client, resolved.schema, row.relname, log))) return;
       continue;
     }
     await client.query(

@@ -53,7 +53,7 @@ import {
   parseExplorerPeekParam,
   type RecordsExplorerData,
 } from "../components/views/records-explorer-view.tsx";
-import { hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "../components/views/explorer-utils.ts";
+import { type ExplorerWordSearch, hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "../components/views/explorer-utils.ts";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExploreTimelinePage, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import type {
@@ -81,7 +81,7 @@ import { compareNames } from "@pdpp/display/plain-words";
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
 // call (listExploreTimeline) capped at FEED_TOTAL_CAP for a cheap first paint;
 // the old per-stream fan-out caps were removed with that fan-out.
-const FEED_TOTAL_CAP = 32;
+export const FEED_TOTAL_CAP = 32;
 // The Upcoming (future) set is BOUNDED — its count is exact precisely because it is
 // cheap to count, so it is cheap to fetch. "Load more upcoming" therefore loads a
 // LARGE page (the operation's max) so ONE click reveals the whole set in the common
@@ -510,6 +510,8 @@ function recordData(data: unknown): Record<string, unknown> {
 }
 
 interface FeedLoadResult {
+  /** Set for a search by words, newest first. */
+  wordSearch?: ExplorerWordSearch;
   /**
    * SET-DESCRIPTOR: typed discriminated union declaring the completeness and ordering of
    * this result set. The canvas switches on descriptor.kind to decide what it may claim.
@@ -906,6 +908,7 @@ function timelineRecordToEntry(
     rec.child_line,
   );
   return {
+    ...(rec.snippet && { snippet: plainSnippetText(rec.snippet.text), snippetSegments: snippetSegments(rec.snippet.text) }),
     blobAffordance: buildBlobAffordance(data, fieldCapabilities, connectionId) ?? undefined,
     connectionKnown,
     presentFields: Object.entries(data).filter(([, value]) => hasValue(value)).map(([name]) => name),
@@ -1177,11 +1180,11 @@ function capturePage1Upcoming(
 async function loadUpcomingTrailPages(
   upcomingTrail: readonly string[],
   upcomingEntries: ExplorerFeedEntry[],
-  ctx: UpcomingPresentationCtx & { dataSource: DashboardDataSource }
+  ctx: UpcomingPresentationCtx & { dataSource: DashboardDataSource; words?: string | undefined }
 ): Promise<{ nextCursor: string | null; hasMore: boolean }> {
   const pages = await Promise.all(
     upcomingTrail.map((upcomingCursor) =>
-      ctx.dataSource.listExploreTimeline({ limit: UPCOMING_PAGE_LIMIT, upcomingCursor })
+      ctx.dataSource.listExploreTimeline({ limit: UPCOMING_PAGE_LIMIT, upcomingCursor, ...(ctx.words ? { words: ctx.words } : {}) })
     )
   );
   // record_key is unique only WITHIN a connection+stream partition, never globally.
@@ -1222,6 +1225,14 @@ async function loadUpcomingTrailPages(
   };
 }
 
+/** What a search says when part of the data is missing from its index. */
+function searchIncompleteWarning(empty: boolean, oneSource: boolean): ExplorerWarning {
+  const missing = `Part of ${oneSource ? "this data source" : "your data"} could not be searched. Try again later.`;
+  return empty
+    ? { code: "search_empty_unproven", message: `Nothing found yet. ${missing}` }
+    : { code: "search_coverage_reduced", message: missing };
+}
+
 async function loadMergedTimelineFeed(
   cursorTrail: readonly string[],
   upcomingTrail: readonly string[],
@@ -1244,7 +1255,10 @@ async function loadMergedTimelineFeed(
   // EVERY page request (page 1 + each trail cursor) so an oldest-first walk stays
   // ascending; the server also pins it inside the cursor for defence-in-depth.
   direction: "asc" | "desc",
-  dataSource: DashboardDataSource
+  dataSource: DashboardDataSource,
+  // A search by words: the same feed with only the matches. Each cursor of the trail is a screen of results, and holds
+  // which records it shows, so every screen is read again as it was and only a view without a trail searches.
+  words?: string
 ): Promise<FeedLoadResult> {
   // Records may be rejected if they belong to unselected connections (defence in
   // depth — the endpoint already scopes by connection/stream). Empty = allow all.
@@ -1259,6 +1273,7 @@ async function loadMergedTimelineFeed(
   // every DashboardDataSource implements it, so an error here is a real failure that
   // must surface honestly rather than silently degrade to a capped feed.
   const trailHead = cursorTrail[0] ?? null;
+  const laterScreens = words ? cursorTrail.slice(1) : cursorTrail;
   const fetchPlan: Array<{ cursor: string | null; rewindToFirstPage: boolean }> =
     cursorTrail.length === 0
       ? [{ cursor: null, rewindToFirstPage: false }]
@@ -1266,7 +1281,7 @@ async function loadMergedTimelineFeed(
           // Page 1: rewind the page-1 → page-2 cursor to the original snapshot.
           { cursor: trailHead, rewindToFirstPage: true },
           // Pages 2..N: each trail cursor verbatim (already snapshot-pinned).
-          ...cursorTrail.map((cursor) => ({ cursor, rewindToFirstPage: false })),
+          ...laterScreens.map((cursor) => ({ cursor, rewindToFirstPage: Boolean(words) })),
         ];
 
   const accumulated: ExplorerFeedEntry[] = [];
@@ -1292,9 +1307,11 @@ async function loadMergedTimelineFeed(
   // excluded partitions — counts stay exact, never client-side shrunk.
   const excludeConnectionIds = [...exclude.instanceIds];
   const excludeStreams = [...exclude.streams];
+  const startedAt = performance.now();
   const pages: ExploreTimelinePage[] = await Promise.all(
     fetchPlan.map((step, stepIndex) =>
       dataSource.listExploreTimeline({
+        ...(words ? { words } : {}),
         connectionIds: [...filterConnections],
         cursor: step.cursor,
         limit: FEED_TOTAL_CAP,
@@ -1316,6 +1333,7 @@ async function loadMergedTimelineFeed(
       })
     )
   );
+  const tookMs = performance.now() - startedAt;
 
   // The Upcoming (future) projection comes from the FIRST page (page 1 carries it,
   // scoped + snapshot-bound to the same view). The server OWNS the past/future split
@@ -1382,6 +1400,7 @@ async function loadMergedTimelineFeed(
   // (count==reachability). Updates the reachability handle to the LAST page fetched.
   if (upcomingTrail.length > 0) {
     const walked = await loadUpcomingTrailPages(upcomingTrail, upcomingEntries, {
+      words,
       allowedInstanceIds,
       dataSource,
       declaredFieldRoles,
@@ -1400,6 +1419,32 @@ async function loadMergedTimelineFeed(
   }
 
   const mergedNextCursor = lastHasMore ? lastNextCursor : null;
+  const lastPage = pages.at(-1);
+  if (words && lastPage?.page_cursor) {
+    const searchedBackTo = lastPage.searched_back_to ?? null;
+    return {
+      descriptor: { completeness: "pageable", cursor: mergedNextCursor, has_more: lastHasMore, kind: "keyword_pageable", ordering: "time" },
+      entries: accumulated,
+      exactWindowComplete: false,
+      exactWindows: [],
+      fromSearch: true,
+      hybridUsed: false,
+      newSinceAnchor: null,
+      nextCursor: null,
+      searchHasMore: false,
+      searchNextCursor: null,
+      snapshotAnchor: null,
+      streamDoor: null,
+      streamSeeAllLinks: [],
+      truncated: false,
+      upcoming: upcomingEntries,
+      upcomingHasMore,
+      upcomingNextCursor,
+      upcomingTotal: Math.max(upcomingTotal, upcomingEntries.length),
+      warnings: lastPage.words_incomplete ? [searchIncompleteWarning(accumulated.length === 0, filterConnections.size === 1)] : [],
+      wordSearch: { cursor: lastPage.page_cursor, hasMore: lastHasMore, searchedBackTo, tookMs },
+    };
+  }
   return {
     // complete_chronological: exhaustive merged timeline with real cursor pagination.
     descriptor: {
@@ -2207,11 +2252,7 @@ async function loadSearchFeed(
         )
       : lexicalRecallExhaustive;
     if (!complete || hits.length > 0) {
-      const unsearched = selectedConnectionIds.size === 1 ? "this data source" : "your data";
-      warnings.push({
-        code: "search_empty_unproven",
-        message: `Nothing found yet. Part of ${unsearched} could not be searched. Try again later.`,
-      });
+      warnings.push(searchIncompleteWarning(true, selectedConnectionIds.size === 1));
     }
   }
 
@@ -2284,6 +2325,8 @@ interface FeedDispatch {
 
 async function dispatchFeed(args: {
   query: string;
+  /** Order of a search: newest first instead of best match. */
+  newestFirst: boolean;
   searchCursor: string | null;
   /** Recent-lens accumulating cursor trail (`cursors=c1,c2,…`); empty = first page. */
   cursorTrail: readonly string[];
@@ -2320,6 +2363,7 @@ async function dispatchFeed(args: {
   dataSource: DashboardDataSource;
 }): Promise<FeedDispatch> {
   const {
+    newestFirst,
     query,
     searchCursor,
     cursorTrail,
@@ -2353,7 +2397,7 @@ async function dispatchFeed(args: {
     instanceIds: buildExcludedInstanceIds(excludeConnectionSet, summaries),
     streams: excludeStreamSet,
   };
-  if (query) {
+  if (query && !newestFirst) {
     const feed = await loadSearchFeed(
       query,
       searchCursor,
@@ -2370,7 +2414,7 @@ async function dispatchFeed(args: {
     );
     return { feed, lens: hasTimeWindow ? "search_with_ignored_time_window" : "search" };
   }
-  if (hasTimeWindow) {
+  if (hasTimeWindow && !query) {
     const feed = await loadTimeRangeFeed(
       since,
       until,
@@ -2403,9 +2447,13 @@ async function dispatchFeed(args: {
     attachments,
     fieldSchemas,
     exclude,
-    feedDirection,
-    dataSource
+    query ? "desc" : feedDirection,
+    dataSource,
+    query || undefined
   );
+  if (query) {
+    return { feed: mergedFeed, lens: hasTimeWindow ? "search_with_ignored_time_window" : "search" };
+  }
   return { feed: mergedFeed, lens: "recent" };
 }
 
@@ -3110,6 +3158,8 @@ export async function buildPeek(
 }
 
 export interface ExplorerSearchParams {
+  /** Order of a search: "recent" = newest first, by words. Anything else = best match. */
+  search_sort?: string;
   /**
    * ISO timestamp of the snapshot anchor forwarded from a prior page load.
    * When present, records with emitted_at > anchor are counted as newSinceAnchor.
@@ -3524,6 +3574,7 @@ export async function assembleExplorerData(
       filteredSummaries,
       filterStreamSet,
       manifestFieldNames,
+      newestFirst: params.search_sort === "recent",
       query,
       searchCursor,
       since,
@@ -3542,7 +3593,7 @@ export async function assembleExplorerData(
   const identities = await withShownConnectionFacts(summaries, [...feedResult.entries, ...(feedResult.upcoming ?? [])], dataSource);
   // Search snapshots carry excerpts, not bodies. Read only this bounded page's
   // attributed records so their names use the same declared roles as the feed.
-  if (feedResult.fromSearch) {
+  if (feedResult.fromSearch && !feedResult.wordSearch) {
     for (let start = 0; start < feedResult.entries.length; start += 8) {
       await Promise.all(feedResult.entries.slice(start, start + 8).map(async (entry) => {
         if (!entry.connectionId) return;
@@ -3625,6 +3676,7 @@ export async function assembleExplorerData(
 
   // When the real endpoint ran, its snapshot_at is the authoritative anchor.
   // Fan-out: use URL anchor or synthesise current time (first page only).
+  const keepsTrail = lens === "recent" || Boolean(feedResult.wordSearch);
   const resolvedSnapshotAnchor = feedResult.fromSearch ? null : (feedResult.snapshotAnchor ?? snapshotAnchorFallback);
 
   return {
@@ -3645,7 +3697,8 @@ export async function assembleExplorerData(
     // The accumulating cursor trail backing this feed. Only the recent merged-
     // timeline lens accumulates; search / time-range lenses page via the single
     // searchNextCursor, so they carry an empty trail.
-    cursorTrail: lens === "recent" ? cursorTrail : [],
+    // In a search by words the first screen is in the trail too, so that a peek or a later screen does not search again.
+    cursorTrail: feedResult.wordSearch && cursorTrail.length === 0 ? [feedResult.wordSearch.cursor] : keepsTrail ? cursorTrail : [],
     // SET-DESCRIPTOR: propagate the engine-level truth about completeness and ordering.
     // The canvas switches on this to decide what it may claim about the set.
     descriptor: feedResult.descriptor,
@@ -3686,7 +3739,8 @@ export async function assembleExplorerData(
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
     upcomingTotal: feedResult.upcomingTotal ?? 0,
-    upcomingTrail: lens === "recent" ? upcomingTrail : [],
+    upcomingTrail: keepsTrail ? upcomingTrail : [],
     warnings,
+    ...(feedResult.wordSearch && { wordSearch: feedResult.wordSearch }),
   };
 }

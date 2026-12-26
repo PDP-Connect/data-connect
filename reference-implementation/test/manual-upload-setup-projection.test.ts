@@ -25,7 +25,59 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { type ManualUploadSetup, manualUploadSetupFromManifest } from "../server/connection-setup-plan.ts";
+import {
+  type ManualUploadSetup,
+  buildConnectionSetupPlan,
+  classifyConnectorSetupModality,
+  fileExportInstructionsFromManifest,
+  manualUploadSetupFromManifest,
+} from "../server/connection-setup-plan.ts";
+
+test("folder export copy is independent of setup modality and plan", () => {
+  const base = {
+    connector_id: "https://registry.pdpp.dev/connectors/example-folder",
+    runtime_requirements: { bindings: { filesystem: { required: true } } },
+  };
+  const withWords = {
+    ...base,
+    setup: {
+      manual_or_upload: {
+        label: "Archive",
+        description: "Read your saved archive.",
+        help_text: "Keep it in your selected folder.",
+        help_url: "https://example.com/export",
+        acquisition_methods: [{ label: "Export", detail: "Save the archive.", posture: "primary" }],
+      },
+    },
+  };
+  assert.deepEqual(fileExportInstructionsFromManifest(withWords), {
+    label: "Archive",
+    description: "Read your saved archive.",
+    helpText: "Keep it in your selected folder.",
+    helpUrl: "https://example.com/export",
+    acquisitionMethods: [{ label: "Export", detail: "Save the archive.", posture: "primary", helpUrl: null, platform: null }],
+  });
+  assert.equal(fileExportInstructionsFromManifest(base), null);
+  assert.equal(fileExportInstructionsFromManifest({ setup: { manual_or_upload: { label: "  " } } }), null);
+  assert.equal(classifyConnectorSetupModality("example-folder", withWords), classifyConnectorSetupModality("example-folder", base));
+  assert.deepEqual(
+    buildConnectionSetupPlan({ connectorKey: "example-folder", manifest: withWords }),
+    buildConnectionSetupPlan({ connectorKey: "example-folder", manifest: base }),
+  );
+  assert.equal(manualUploadSetupFromManifest(withWords), null);
+  const actualImport = { ...withWords, setup: { ...withWords.setup, modality: "manual_or_upload" } };
+  const copy = fileExportInstructionsFromManifest(actualImport);
+  assert.ok(copy);
+  assert.deepEqual(manualUploadSetupFromManifest(actualImport), {
+    ...copy,
+    acceptedFileExtensions: [],
+    acceptedFileNames: [],
+    importDirEnvVar: null,
+    largeFileFallback: null,
+    validation: null,
+    validationExpectations: [],
+  });
+});
 
 function assertSetup(out: ManualUploadSetup | null): asserts out is ManualUploadSetup {
   assert.ok(out, "expected a non-null ManualUploadSetup");

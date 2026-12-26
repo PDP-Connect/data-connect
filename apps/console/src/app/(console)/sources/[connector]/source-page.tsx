@@ -136,6 +136,8 @@ import {
 import { acknowledgeConnectionLossAction, confirmCoverageHorizonAction } from "./confirmation-actions.ts";
 import type { ConfigRevisionWire, ConnectionConfigWire } from "./connection-config-view-model.ts";
 import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection-configuration.tsx";
+import { FolderExportHelp } from "../add/folder-export-help.tsx";
+import { folderExportHelpFromManifest } from "../../lib/connection-catalog.ts";
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
@@ -1090,6 +1092,7 @@ export function ConnectorPageView({
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection historyHref={syncHistoryHref} language={language} name={serviceName} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
+          {archived || neverConnected ? null : <FolderExportHelp help={folderExportHelpFromManifest(manifest)} />}
           {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration

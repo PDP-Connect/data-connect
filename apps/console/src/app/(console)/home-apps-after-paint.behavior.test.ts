@@ -73,13 +73,15 @@ mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: {
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
   loadConnectorSummaryPage: async () => sourceReadFails ? { kind: "error", message: "Could not load this page." } : { kind: "ok", items: sources, hasMore: false },
 } });
-mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
+mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: addCatalog, catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: addLifecycle }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return todayChoicesFail ? { state: "unavailable" } : { hidden: [], state: "ready" }; } } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { presentTimelineRecords: async () => [] } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
+let addCatalog: readonly unknown[] = [];
+let addLifecycle: (entry: { connectorKey: string }) => unknown = () => null;
 const demoInputs = import("./components/views/standing-demo-data.ts");
 const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/apps/${id}`, grants: "/apps", source: (id: string) => `/sources/${id}`, sources: "/sources" };
 const page = import("./page.tsx");
@@ -491,6 +493,20 @@ test("with no data source the setup page still shows, with the apps read first",
   await reset(); sources = [];
   const result = await Page({ searchParams: Promise.resolve({}) });
   assert.equal((await standing(result)).type, await homeSetupType());
+});
+
+test("the setup page shows the marks of data sources that Add offers, and of no other", async () => {
+  const { amazon, claudeCode, installed, ynab } = await import("./sources/add/add-flow-fixtures.ts");
+  const { default: Page } = await page;
+  await reset(); sources = [];
+  addCatalog = [{ ...amazon, publicTier: "supported" }, { ...ynab, publicTier: "development" }, { ...claudeCode, publicTier: "supported" }];
+  addLifecycle = (entry) => installed(entry.connectorKey);
+  try {
+    const setup = await standing(await Page({ searchParams: Promise.resolve({}) }));
+    const slot = setup.props.offeredSourcesSlot.props.children;
+    const marks = (await slot.type(slot.props)).props.children as { props: { connectorId: string } }[];
+    assert.deepEqual(marks.map((mark) => mark.props.connectorId).sort(), [amazon.connectorKey, claudeCode.connectorKey].sort());
+  } finally { addCatalog = []; addLifecycle = () => null; }
 });
 
 test("the setup page is told whether the person was invited to this server", async () => {

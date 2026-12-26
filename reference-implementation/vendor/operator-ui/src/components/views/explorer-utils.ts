@@ -325,6 +325,18 @@ export interface ExploreBucketRequest {
   until: string;
 }
 
+/** Where a search by words, newest first, stands. A screen of results can take several requests to fill. */
+export interface ExplorerWordSearch {
+  /** The cursor of the last screen shown. */
+  cursor: string;
+  /** Older records are left to look at. */
+  hasMore: boolean;
+  /** The date the search got to, while the last screen is not full; null when it is full or everything was looked at. */
+  searchedBackTo: string | null;
+  /** How long the request for this page took. */
+  tookMs: number;
+}
+
 export interface RecordsExplorerData {
   /** Honest caption for activity/corpus summaries. Never synthesized as full-corpus from a bounded sample. */
   activitySummary: ExplorerActivitySummary | null;
@@ -459,6 +471,8 @@ export interface RecordsExplorerData {
    * back as `cursor` in the URL to advance the lexical result set.
    */
   searchNextCursor: string | null;
+  /** Only for a search by words, newest first. */
+  wordSearch?: ExplorerWordSearch;
   /** Connection ids currently selected (INCLUDE). */
   selectedConnectionIds: string[];
   /** Stream names currently selected (INCLUDE). */
