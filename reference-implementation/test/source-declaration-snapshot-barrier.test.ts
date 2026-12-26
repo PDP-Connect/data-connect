@@ -384,7 +384,7 @@ test("source declaration snapshot survives same-version replacement and deletion
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           selection_preset: "artists-basic",
-          source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
+          source: { id: driver.getRegisteredConnectorId() },
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -412,7 +412,7 @@ test("source declaration snapshot survives same-version replacement and deletion
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
-          source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
+          source: { id: driver.getRegisteredConnectorId() },
           streams: [{ fields: ["*"], instance_ids: ["forged-instance"], name: "top_artists" }],
           type: "https://pdpp.dev/data-access",
         },
@@ -432,7 +432,7 @@ test("source declaration snapshot survives same-version replacement and deletion
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
-              source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
+              source: { id: driver.getRegisteredConnectorId() },
               streams: [{ fields: ["*"], connection_id: "legacy-public-alias", name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
@@ -543,7 +543,7 @@ test("source-only grants resolve one local binding and reject ambiguous co-regis
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/custom_source_test",
           purpose_description: "Use this data for custom source test.",
-          source: { id: sourceId, kind: "connector" },
+          source: { id: sourceId },
           streams: [{ fields: ["*"], name: "items" }],
           type: "https://pdpp.dev/data-access",
         },
@@ -580,7 +580,7 @@ test("source-only grants resolve one local binding and reject ambiguous co-regis
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/custom_source_test",
               purpose_description: "Use this data for custom source test.",
-              source: { id: sourceId, kind: "connector" },
+              source: { id: sourceId },
               streams: [{ fields: ["*"], name: "items" }],
               type: "https://pdpp.dev/data-access",
             },
@@ -608,7 +608,7 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             purpose_description: "Use this data for financial planning.",
-            source: { id: sourceId, kind: "provider_native" },
+            source: { id: sourceId },
             streams: [{ fields: ["*"], name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -695,7 +695,7 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             purpose_description: "Use this data for financial planning.",
-            source: { id: sourceId, kind: "provider_native" },
+            source: { id: sourceId },
             streams: [{ fields: ["*"], instance_ids: issuedStream.instance_ids, name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -713,7 +713,7 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             purpose_description: "Use this data for financial planning.",
-            source: { id: sourceId, kind: "provider_native" },
+            source: { id: sourceId },
             streams: [{ fields: ["*"], instance_ids: ["forged-native-instance"], name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -760,7 +760,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
     assert.equal(asked?.reviewRevision, null);
     await assert.rejects(() => approveGrant(multipleInstancesDeviceCode, "owner_local", {}));
 
-    const source = { id: driver.getRegisteredConnectorId(), kind: "connector" };
+    const source = { id: driver.getRegisteredConnectorId() };
     const base = {
       access_mode: "continuous",
       purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -866,7 +866,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
           purpose_description: "Use this data for personal ai assistant.",
-          source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
+          source: { id: driver.getRegisteredConnectorId() },
           streams: [{ fields: ["*"], instance_ids: ["cin_spotify_work"], name: "*" }],
           type: "https://pdpp.dev/data-access",
         },
@@ -941,7 +941,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
               purpose_description: "Use this data for personal ai assistant.",
-              source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
+              source: { id: driver.getRegisteredConnectorId() },
               streams: [{ fields: ["*"], connection_id: "cin_spotify_work", name: "*" }],
               type: "https://pdpp.dev/data-access",
             },

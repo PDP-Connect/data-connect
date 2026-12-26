@@ -63,7 +63,7 @@ test("the page for a request from one source lets the owner share less", async (
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Single narrowing",
-          source: { id: manifest.connector_id, kind: "connector" },
+          source: { id: manifest.connector_id },
           streams,
           type: "https://pdpp.dev/data-access",
         },

@@ -780,11 +780,10 @@ async function initiateGrantAndRedirect(
     const connectorId = selectedConnectorId as string;
     const manifest = await ctx.consentPickerCaps.getConnectorManifest(connectorId).catch(() => null);
     // What this server holds is for the owner to know: an unknown connector goes to review like any other request.
-    const source = (manifest && resolveHostedMcpSourceDescriptor(manifest)) ?? {
-      id: `urn:pdpp:connector:${encodeURIComponent(connectorId)}`,
-      kind: "connector",
-    };
-    details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
+    const source = manifest && resolveHostedMcpSourceDescriptor(manifest);
+    details = buildHostedMcpAuthorizationDetailsForConnector(
+      source?.id ?? `urn:pdpp:connector:${encodeURIComponent(connectorId)}`
+    );
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
   const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));

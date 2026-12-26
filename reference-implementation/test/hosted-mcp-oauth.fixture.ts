@@ -533,7 +533,7 @@ export function hostedMcpAuthorizationDetails(
       access_mode: accessMode,
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "Use PDPP data through hosted MCP.",
-      source: { id: publicSourceIdForManifest(manifest), kind: "connector" },
+      source: { id: publicSourceIdForManifest(manifest) },
       streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },

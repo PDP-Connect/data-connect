@@ -519,10 +519,8 @@ export function resolveHostedMcpSourceDescriptor(
   return typeof legacyId === "string" && URL.canParse(legacyId) ? { id: legacyId, kind: "connector" } : null;
 }
 
-export function buildHostedMcpAuthorizationDetailsForConnector(
-  connectorId: string,
-  source: HostedMcpSourceDescriptor = { id: connectorId, kind: "connector" }
-): unknown[] {
+/** A request for everything one source holds. Like an app's own request, it names the source by id only. */
+export function buildHostedMcpAuthorizationDetailsForConnector(sourceId: string): unknown[] {
   return [
     {
       access_mode: "continuous",
@@ -532,7 +530,7 @@ export function buildHostedMcpAuthorizationDetailsForConnector(
       // see HOSTED_MCP_PICKER_RETENTION. An absent key records "no recipient
       // commitment"; a present one would assert a promise nobody made.
       ...(HOSTED_MCP_PICKER_RETENTION ? { retention: HOSTED_MCP_PICKER_RETENTION } : {}),
-      source,
+      source: { id: sourceId },
       streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },

@@ -224,7 +224,7 @@ async function prepareOauthCodeFlow({
       access_mode: accessMode,
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "token-refresh postgres-path proof",
-      source: { id: manifest.connector_id, kind: "connector" },
+      source: { id: manifest.connector_id },
       streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },

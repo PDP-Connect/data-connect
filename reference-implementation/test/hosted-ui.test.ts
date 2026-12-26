@@ -104,7 +104,7 @@ async function startPendingConsent(asUrl: string): Promise<string> {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
-          source: { id: SPOTIFY_MANIFEST.connector_id, kind: "connector" },
+          source: { id: SPOTIFY_MANIFEST.connector_id },
           streams: [{ name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",
         },

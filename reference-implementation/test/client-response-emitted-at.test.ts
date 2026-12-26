@@ -106,7 +106,7 @@ async function issueClientToken(asUrl: string): Promise<string> {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/assist_export",
           purpose_description: "emitted_at wire-shape test",
-          source: { id: CONNECTOR_ID, kind: "connector" },
+          source: { id: CONNECTOR_ID },
           streams: [{ fields: ["id", "name"], name: STREAM }],
           type: "https://pdpp.dev/data-access",
         },

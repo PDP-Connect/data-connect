@@ -198,15 +198,14 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
 
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
-    const oppositeKind: SourceKind = kind === "connector" ? "provider_native" : "connector";
-    const mismatch = await fetchJson(`${asUrl}/oauth/par`, {
+    const namesKind = await fetchJson(`${asUrl}/oauth/par`, {
       body: JSON.stringify({
         authorization_details: [
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/runtime_neutrality_test",
             purpose_description: "Use this data for runtime neutrality test.",
-            source: { id: sourceId, kind: oppositeKind },
+            source: { id: sourceId, kind },
             streams: [{ fields: ["*"], name: "items" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -216,8 +215,8 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
-    assert.equal(mismatch.status, 400, "request kind must match the retained declaration");
-    assert.equal(mismatch.body.error.code, "invalid_request");
+    assert.equal(namesKind.status, 400, "a request names the source by id; the server knows its kind");
+    assert.equal(namesKind.body.error.code, "invalid_authorization_details");
 
     const initiated = await fetchJson(`${asUrl}/oauth/par`, {
       body: JSON.stringify({
@@ -226,7 +225,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/runtime_neutrality_test",
             purpose_description: "Use this data for runtime neutrality test.",
-            source: { id: sourceId, kind },
+            source: { id: sourceId },
             streams: [{ fields: ["id", "label"], name: "items" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -344,7 +343,7 @@ async function approveConfiguredDefault(backend: Backend, kind: SourceKind): Pro
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/configured_default_neutrality_test",
             purpose_description: "Use this data for configured default neutrality test.",
-            source: { id: sourceId, kind },
+            source: { id: sourceId },
             streams: [{ fields: ["id", "label"], name: "items" }],
             type: "https://pdpp.dev/data-access",
           },

@@ -96,7 +96,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts based on listening history",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -387,7 +387,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -418,7 +418,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -444,7 +444,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -484,7 +484,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts using the basic top-artist subset",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [
           {
             fields: ["id", "name", "genres"],
@@ -556,7 +556,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts using only the latest permitted artist",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [
           {
             fields: ["*"],
@@ -622,7 +622,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -666,7 +666,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
@@ -716,7 +716,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
@@ -751,7 +751,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 

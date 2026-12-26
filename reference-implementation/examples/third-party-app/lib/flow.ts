@@ -24,7 +24,6 @@ interface JsonObject {
   [key: string]: JsonValue;
 }
 type ResponseBody = { kind: "json"; value: unknown } | { kind: "text"; value: string };
-type SourceKind = "connector" | "provider_native";
 type RegistrationMetadata = { client_name: string; token_endpoint_auth_method: "none" } & JsonObject;
 type RegisteredClient = JsonObject & { client_id: string };
 type ParResponse = JsonObject & { request_uri: string; authorization_url?: string };
@@ -37,7 +36,7 @@ interface ParRequest {
     access_mode?: string;
     purpose_code?: string;
     purpose_description?: string;
-    source: { id: string; kind: SourceKind };
+    source: { id: string };
     streams: Array<{ name: string; fields: string[] }>;
     type: string;
   }>;
@@ -138,7 +137,6 @@ export async function registerClient({
 export function buildParRequest({
   clientId,
   clientName,
-  sourceKind,
   sourceId,
   streamName,
   purposeCode,
@@ -147,7 +145,6 @@ export function buildParRequest({
 }: {
   clientId: string;
   clientName?: string;
-  sourceKind: SourceKind;
   sourceId: string;
   streamName: string;
   purposeCode?: string;
@@ -156,9 +153,6 @@ export function buildParRequest({
 }): ParRequest {
   if (!clientId) {
     throw new Error("clientId is required");
-  }
-  if (sourceKind !== "connector" && sourceKind !== "provider_native") {
-    throw new Error("sourceKind must be 'connector' or 'provider_native'");
   }
   if (!sourceId) {
     throw new Error("sourceId is required");
@@ -171,7 +165,7 @@ export function buildParRequest({
     ...(clientName ? { client_display: { name: clientName } } : {}),
     authorization_details: [
       {
-        source: { id: sourceId, kind: sourceKind },
+        source: { id: sourceId },
         type: "https://pdpp.dev/data-access",
         ...(purposeCode ? { purpose_code: purposeCode } : {}),
         ...(purposeDescription ? { purpose_description: purposeDescription } : {}),

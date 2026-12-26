@@ -29,7 +29,7 @@ test("an app that registered no name is shown as its request describes it, and t
         body: new URLSearchParams({
           authorization_details: JSON.stringify([{
             access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
-            source: { id: gmailManifest().source.id, kind: "connector" },
+            source: { id: gmailManifest().source.id },
             streams: [{ fields: ["id"], instance_ids: [owner.connectionId], name: "messages" }],
             type: "https://pdpp.dev/data-access",
           }]),

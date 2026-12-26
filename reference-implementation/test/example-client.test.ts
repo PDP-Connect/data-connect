@@ -107,7 +107,6 @@ interface DefaultDraft {
   purposeDescription: string;
   queryStream: string;
   sourceId: string;
-  sourceKind: "connector" | "provider_native";
   streamName: string;
   subjectId: string;
 }
@@ -264,7 +263,6 @@ test("example client completes the current reference flow on the inline-approval
       purposeCode: "https://pdpp.dev/purpose/financial_planning",
       purposeDescription: "example-client test",
       sourceId: spotifyManifest.connector_id,
-      sourceKind: "connector",
       streamName: firstStream(spotifyManifest),
     });
     assert.deepEqual(parRequest.authorization_details[0]?.streams, [{ name: firstStream(spotifyManifest), fields: ["*"] }]);
@@ -327,7 +325,6 @@ test("example client denies a staged request on the inline path", async () => {
         purposeCode: "https://pdpp.dev/purpose/financial_planning",
         purposeDescription: "deny path",
         sourceId: spotifyManifest.connector_id,
-        sourceKind: "connector",
         streamName: firstStream(spotifyManifest),
       }),
     });
@@ -371,7 +368,6 @@ test("example client surfaces owner-auth enabled as an honest failure instead of
         purposeCode: "https://pdpp.dev/purpose/financial_planning",
         purposeDescription: "owner-auth enabled",
         sourceId: spotifyManifest.connector_id,
-        sourceKind: "connector",
         streamName: firstStream(spotifyManifest),
       }),
     });
@@ -433,7 +429,6 @@ test("example client shipped defaults stage a PAR request and reach records agai
       purposeCode: draft.purposeCode,
       purposeDescription: draft.purposeDescription,
       sourceId: draft.sourceId,
-      sourceKind: draft.sourceKind,
       streamName: draft.streamName,
     });
     const staged = await stageParRequest({ asUrl, request: parRequest });

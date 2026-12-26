@@ -570,7 +570,7 @@ test("a pushed authorization request that names a person's connection is link-on
 	const parBody = (instanceId: string, purpose: string) => ({
 		authorization_details: [{
 			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
-			source: { id: gmailManifest().source.id, kind: "connector" },
+			source: { id: gmailManifest().source.id },
 			streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
 			type: "https://pdpp.dev/data-access",
 		}],

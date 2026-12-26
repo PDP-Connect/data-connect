@@ -2103,11 +2103,12 @@ async function resolveAuthorizationDetailBindings(
   const configuredSource = opts.nativeManifestMode === "fulfillment_only" ? null : resolveConfiguredSourceBinding(opts);
   const configuredNativeStorageBinding = resolveConfiguredNativeStorageBinding(opts);
   const configuredNativeStorageConnectorId = configuredNativeStorageBinding?.connector_id || null;
+  // The kind is present only on a request this server built itself; an app's is refused in `initiateGrant`.
   const detailSource = detail.source;
   if (!isRecord(detailSource)) {
     throw bindingError(
       "invalid_request",
-      `${at}.source must be { id } or { kind: 'connector' | 'provider_native', id }`
+      `${at}.source must be { id }`
     );
   }
   const detailSourceKeys = Object.keys(detailSource).sort();
@@ -8854,6 +8855,22 @@ async function requireInitiationRegisteredClient(
 }
 
 /**
+ * An app names a source by its id alone. Where the source comes from is the server's own knowledge, taken from the
+ * declaration it accepted; the app reads it from the issued grant (Core "Source kinds").
+ */
+function refuseRequestedSourceKind(authorizationDetails: unknown): void {
+  if (!Array.isArray(authorizationDetails)) return;
+  const index = authorizationDetails.findIndex(
+    (detail) => isRecord(detail) && isRecord(detail.source) && Object.hasOwn(detail.source, "kind")
+  );
+  if (index === -1) return;
+  throw bindingError(
+    "source.authorization_details_invalid",
+    `authorization_details[${index}].source.kind is not part of a request; name the source by source.id only`
+  );
+}
+
+/**
  * Persist a pending grant-approval request and expose it as a PAR-backed consent request.
  * Returns the staged request URI plus the consent URL for the primary request/approval flow.
  */
@@ -8869,6 +8886,7 @@ export async function initiateGrant(
   if (recovery.kind === "recovery") {
     return await stageLifecycleRecovery(input, preparedOpts, recovery.grantIds);
   }
+  refuseRequestedSourceKind(input.authorization_details);
   try {
     return requiresStagedGrantBatch(input)
       ? await initiateStagedGrantBatch(input, preparedOpts)

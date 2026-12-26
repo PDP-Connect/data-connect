@@ -179,7 +179,6 @@ async function createTokens(
         "Use approved records through the hosted MCP connector.",
       source: {
         id: "https://registry.pdpp.dev/connectors/mcp-contract-fixture",
-        kind: "connector",
       },
       streams: [{ fields: ["*"], instance_ids: [CONNECTIONS[0]], name: "documents" }],
       type: "https://pdpp.dev/data-access",
@@ -378,7 +377,6 @@ async function createUnscopedCodeToken(
           "Use approved records through the hosted MCP connector.",
         source: {
           id: "https://registry.pdpp.dev/connectors/mcp-contract-fixture",
-          kind: "connector",
         },
         streams: [{ fields: ["*"], instance_ids: [CONNECTIONS[0]], name: "documents" }],
         type: "https://pdpp.dev/data-access",

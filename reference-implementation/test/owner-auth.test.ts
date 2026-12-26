@@ -175,7 +175,7 @@ async function startPendingConsent(
           access_mode: "single_use",
           purpose_code: "https://pdpp.dev/purpose/test",
           purpose_description: "test",
-          source: { id: SPOTIFY_MANIFEST.connector_id, kind: "connector" },
+          source: { id: SPOTIFY_MANIFEST.connector_id },
           streams: [{ fields: ["*"], name: "top_artists" }],
           type: "https://pdpp.dev/data-access",
         },

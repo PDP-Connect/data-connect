@@ -33,7 +33,7 @@ async function approveSecondApp(): Promise<{ accessToken: string; clientId: stri
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "older app",
-        source: { id: gmailManifest().source.id, kind: "connector" },
+        source: { id: gmailManifest().source.id },
         streams: [{ fields: ["id", "received_at", "subject"], instance_ids: [B.connectionId], name: "messages" }],
         type: "https://pdpp.dev/data-access",
       }],

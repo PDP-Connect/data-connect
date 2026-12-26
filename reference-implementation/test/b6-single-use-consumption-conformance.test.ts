@@ -152,7 +152,7 @@ async function issueClientGrant(asUrl: string, subjectId: string, params: Client
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: { id: sourceIdForConnectorId(params.connector_id), kind: "connector" },
+          source: { id: sourceIdForConnectorId(params.connector_id) },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },

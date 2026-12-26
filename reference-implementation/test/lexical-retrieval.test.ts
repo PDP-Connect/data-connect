@@ -397,7 +397,7 @@ async function approveClientGrant(asUrl: string, params: ApproveClientGrantParam
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: { id: params.source_id, kind: "connector" },
+          source: { id: params.source_id },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },

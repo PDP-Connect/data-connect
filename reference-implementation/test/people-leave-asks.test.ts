@@ -54,7 +54,7 @@ async function approveFor(subject: string, connectionId: string): Promise<{ clie
 				access_mode: "continuous",
 				purpose_code: "https://pdpp.dev/purpose/personalization",
 				purpose_description: "plan trips",
-				source: { id: gmailManifest().source.id, kind: "connector" },
+				source: { id: gmailManifest().source.id },
 				streams: [{ fields: ["id", "received_at", "subject"], instance_ids: [connectionId], name: "messages" }],
 				type: "https://pdpp.dev/data-access",
 			}],

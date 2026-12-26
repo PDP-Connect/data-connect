@@ -4635,7 +4635,7 @@ async function approveAppForRecords(driver: Driver, resources: string[]): Promis
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/analytics",
         purpose_description: "grouped notices",
-        source: { id: manifest.source_declaration?.source?.id, kind: "connector" },
+        source: { id: manifest.source_declaration?.source?.id },
         streams: [{ fields: ["id"], name: "messages", resources }],
         type: "https://pdpp.dev/data-access",
       },

@@ -62,7 +62,7 @@ test("batch review locks a required stream and refuses a missing required select
 		}
 		const details = (manifest: Manifest, streams: unknown[]) => ({
 			type: "https://pdpp.dev/data-access",
-			source: { id: manifest.connector_id, kind: "connector" },
+			source: { id: manifest.connector_id },
 			access_mode: "continuous",
 			purpose_code: "https://pdpp.dev/purpose/personalization",
 			streams,

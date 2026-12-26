@@ -198,7 +198,6 @@ async function createAgentConnectRequest({
       purposeCode: "https://pdpp.dev/purpose/personal_assistant",
       purposeDescription: "Test agent-connect access.",
       sourceId: spotifyManifest.connector_id,
-      sourceKind: "connector",
       streamName,
     }),
   });
@@ -590,7 +589,6 @@ test("agent-flow: register client, stage PAR, approve inline, store token, verif
       purposeCode: "https://pdpp.dev/purpose/personal_assistant",
       purposeDescription: "Test agent access to listening history.",
       sourceId: connectorId,
-      sourceKind: "connector",
       streamName,
     });
     const staged = await stageParRequest({ asUrl, request: parRequest });
@@ -709,7 +707,6 @@ test("agent-flow: deny path — no token is cached after denial", async () => {
         purposeCode: "https://pdpp.dev/purpose/personal_assistant",
         purposeDescription: "Test denial path",
         sourceId: spotifyManifest.connector_id,
-        sourceKind: "connector",
         streamName: firstStream.name,
       }),
     });

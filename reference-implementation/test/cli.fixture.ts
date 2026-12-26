@@ -338,11 +338,7 @@ export function startGrantRequest(asUrl: string, params: GrantRequestParams) {
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
           retention: params.retention,
-          source:
-            params.source ||
-            (params.provider_id
-              ? { id: params.provider_id, kind: "provider_native" }
-              : { id: sourceIdForConnectorId(params.connector_id), kind: "connector" }),
+          source: params.source || { id: params.provider_id || sourceIdForConnectorId(params.connector_id) },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },
@@ -616,7 +612,7 @@ export function issueNorthstarClientGrant(asUrl: string, nativeManifest: TestMan
     client_id: "longview",
     purpose_code: "https://pdpp.dev/purpose/financial_planning",
     purpose_description: "Support compensation planning and verification",
-    source: { id: nativeManifest.provider_id, kind: "provider_native" },
+    source: { id: nativeManifest.provider_id },
     streams: [{ fields: ["*"], name: "pay_statements" }],
   });
 }

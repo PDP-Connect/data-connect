@@ -184,7 +184,7 @@ async function approveClientGrant(
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/analytics",
             purpose_description: "owner-connection delete boundary test",
-            source: { id: sourceId, kind: "connector" },
+            source: { id: sourceId },
             streams: [{ fields: ["id"], instance_ids: [instanceId], name: streamName }],
             type: "https://pdpp.dev/data-access",
           },

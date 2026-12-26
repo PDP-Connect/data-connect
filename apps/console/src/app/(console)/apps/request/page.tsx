@@ -108,18 +108,6 @@ function DraftFormFields({ connectionOptions, draft }: { connectionOptions: Conn
         name="redirect_uri"
         placeholder="https://client.example/callback"
       />
-      <label className="flex min-w-0 flex-col gap-1" htmlFor="grant-request-source_kind">
-        <span className="pdpp-caption font-medium text-muted-foreground">Source kind</span>
-        <IcSelect
-          defaultValue={draft.sourceKind}
-          id="grant-request-source_kind"
-          name="source_kind"
-          options={[
-            { label: "connector", value: "connector" },
-            { label: "provider_native", value: "provider_native" },
-          ]}
-        />
-      </label>
       <FormField defaultValue={draft.sourceId} label="Source id" name="source_id" />
       <FormField defaultValue={draft.purposeCode} label="Purpose code" name="purpose_code" />
       <FormSelect

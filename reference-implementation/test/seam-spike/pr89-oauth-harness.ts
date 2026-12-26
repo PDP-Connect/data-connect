@@ -237,7 +237,7 @@ export async function startPr89OAuthHarness(): Promise<Pr89OAuthHarness> {
     const declarationSource = declaration.source as Record<string, unknown>;
     declarationSource.id = `https://sources.example/records/spotify/${suffix}`;
     const requestDetail = fixture("rar-request.json");
-    requestDetail.source = structuredClone(declarationSource);
+    requestDetail.source = { id: declarationSource.id };
     const requestStreams = requestDetail.streams as Record<string, unknown>[];
     requestStreams[0] = { ...requestStreams[0], instance_ids: [instanceId] };
     requestStreams[1] = { ...requestStreams[1], instance_ids: [optionalInstanceId] };

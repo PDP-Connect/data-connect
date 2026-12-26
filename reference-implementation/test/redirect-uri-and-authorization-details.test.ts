@@ -60,7 +60,7 @@ test("buildHostedMcpAuthorizationDetailsForConnector: wildcard continuous read d
       purpose_code: "https://pdpp.dev/purpose/agent_context",
       purpose_description:
         "Provide selected personal data as context to this MCP client acting as your personal AI agent.",
-      source: { id: "amazon", kind: "connector" },
+      source: { id: "amazon" },
       streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
@@ -72,7 +72,7 @@ test("buildHostedMcpAuthorizationDetailsForConnector: threads the connector id i
   // biome-ignore lint/style/useDestructuring: index access documents the asserted ordered position
   const detail = details[0];
   assert.ok(detail && typeof detail === "object" && "source" in detail);
-  assert.deepEqual(detail.source, { id: "gmail", kind: "connector" });
+  assert.deepEqual(detail.source, { id: "gmail" });
 });
 
 // --- requireRegisteredRedirectUri: accept ----------------------------------

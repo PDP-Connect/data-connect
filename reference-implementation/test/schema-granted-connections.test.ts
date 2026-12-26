@@ -450,7 +450,7 @@ interface GrantApprovalParams {
   connector_id?: string;
   purpose_code: string;
   purpose_description: string;
-  source?: { kind: string; id: string };
+  source?: { id: string };
   streams: unknown[];
 }
 
@@ -466,7 +466,7 @@ async function approveGrant(
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: params.source || { id: params.connector_id, kind: "connector" },
+          source: { id: params.source?.id ?? params.connector_id },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },
@@ -601,7 +601,7 @@ test("GET /v1/schema exposes only grant.streams[].instance_ids", async () => {
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/analytics",
         purpose_description: "granted_connections scope test",
-        source: { id: SOURCE_ID, kind: "connector" },
+        source: { id: SOURCE_ID },
         streams: [
           {
             fields: ["id", "subject", "received_at"],
@@ -652,7 +652,7 @@ test("GET /v1/schema returns every explicitly authorized instance", async () => 
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/analytics",
         purpose_description: "granted_connections fan-in test",
-        source: { id: SOURCE_ID, kind: "connector" },
+        source: { id: SOURCE_ID },
         streams: [
           {
             fields: ["id", "subject", "received_at"],
@@ -694,7 +694,7 @@ test("client metadata uses the approving subject's granted instance and never ow
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/analytics",
         purpose_description: "hosted subject metadata isolation",
-        source: { id: SOURCE_ID, kind: "connector" },
+        source: { id: SOURCE_ID },
         streams: [
           {
             fields: ["id", "received_at"],
@@ -752,7 +752,7 @@ test("client schema and stream metadata remain a closed resolved-grant projectio
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/analytics",
         purpose_description: "frozen client metadata projection",
-        source: { id: SOURCE_ID, kind: "connector" },
+        source: { id: SOURCE_ID },
         streams: [
           {
             fields: ["id", "received_at"],
@@ -889,7 +889,7 @@ test("client relationship metadata checks has_many foreign keys against the rela
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/analytics",
           purpose_description: purposeDescription,
-          source: { id: SOURCE_ID, kind: "connector" },
+          source: { id: SOURCE_ID },
           streams: [
             { fields: ["id"], instance_ids: [INSTANCE_A], name: STREAM },
             { fields: childFields, instance_ids: [INSTANCE_A], name: "replies" },

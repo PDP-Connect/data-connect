@@ -303,7 +303,7 @@ export function createSqliteConsentDeviceAuthDriver() {
             access_mode: accessMode,
             purpose_code: purposeCode,
             purpose_description: purposeDescription,
-            source: { id: manifest?.connector_id, kind: "connector" },
+            source: { id: manifest?.connector_id },
             streams,
             type: "https://pdpp.dev/data-access",
           },

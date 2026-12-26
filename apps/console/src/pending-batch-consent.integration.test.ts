@@ -91,7 +91,7 @@ test("a batch approval opens for the owner and survives a return from sign-in", 
       return {
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: { id: manifest.connector_id, kind: "connector" },
+        source: { id: manifest.connector_id },
         streams: [{ fields: ["*"], name: stream }],
         type: "https://pdpp.dev/data-access",
       };

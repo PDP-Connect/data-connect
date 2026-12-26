@@ -71,7 +71,7 @@ const flows: Flow[] = [
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/personalization",
             purpose_description: "user code collision",
-            source: { id: manifestId, kind: "connector" },
+            source: { id: manifestId },
             streams: [{ name: "top_artists", view: "basic" }],
             type: "https://pdpp.dev/data-access",
           },

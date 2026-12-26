@@ -494,7 +494,6 @@ async function stageSpotifyPendingConsent(asUrl: string, state: string): Promise
 					id:
 						manifest.source_declaration?.source?.id ??
 						`https://registry.pdpp.dev/connectors/${encodeURIComponent(manifest.connector_id)}`,
-					kind: "connector",
 				},
 				streams: [{ fields: ["*"], name: "*" }],
 				type: "https://pdpp.dev/data-access",
@@ -544,12 +543,12 @@ test("an app cannot tell a request this server can't meet from one the owner dec
 		await registerSpotify(asUrl);
 		const clientId = await registerClient(asUrl);
 		const state = "same-answer";
-		const known = { id: "https://registry.pdpp.dev/connectors/spotify", kind: "connector" };
+		const known = { id: "https://registry.pdpp.dev/connectors/spotify" };
 		const requests = {
 			declined: { source: known, streams: [{ fields: ["id", "name"], name: "top_artists" }] },
 			"unknown field": { source: known, streams: [{ fields: ["id", "no_such_field"], name: "top_artists" }] },
 			"unknown source": {
-				source: { id: "https://unknown.example/source", kind: "connector" },
+				source: { id: "https://unknown.example/source" },
 				streams: [{ fields: ["id"], name: "top_artists" }],
 			},
 			"unknown stream": { source: known, streams: [{ fields: ["id"], name: "no_such_stream" }] },

@@ -43,7 +43,7 @@ test("agent-connect refuses a request that names a person and still registers on
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "an open request",
-          source: { id: gmailManifest().source.id, kind: "connector" },
+          source: { id: gmailManifest().source.id },
           streams: [{ fields: ["id"], name: "messages" }],
           type: "https://pdpp.dev/data-access",
         },

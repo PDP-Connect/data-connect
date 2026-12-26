@@ -208,7 +208,7 @@ function selection(purposeDescription: string, claims?: { commitments: string[] 
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: purposeDescription,
     retention: { max_duration: "P30D", on_expiry: "delete" },
-    source: { id: SOURCE_ID, kind: "connector" },
+    source: { id: SOURCE_ID },
     streams: [
       {
         fields: ["id", "name", "genres"],

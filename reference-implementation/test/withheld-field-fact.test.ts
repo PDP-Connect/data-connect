@@ -167,7 +167,7 @@ async function approveClientGrant(asUrl: string, sourceId: string): Promise<stri
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/withheld-field-fact-test",
           purpose_description: "Use this data for withheld field fact test.",
-          source: { id: sourceId, kind: "provider_native" },
+          source: { id: sourceId },
           streams: [{ fields: GRANTED, name: "notes" }],
           type: "https://pdpp.dev/data-access",
         },
