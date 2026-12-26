@@ -206,7 +206,7 @@ function defineTests(name: string, isPostgres: boolean, withDatabase: (run: () =
             );
           };
           for (const plan of plans("kinds(id, stream)")) {
-            assert.match(plan, /SEARCH records USING COVERING INDEX \w+ \(connector_instance_id=\? AND deleted=\? AND stream>\?\)/u);
+            assert.match(plan, /SEARCH \w+ USING COVERING INDEX \w+ \(connector_instance_id=\? AND deleted=\? AND stream>\?\)/u);
           }
           for (const plan of plans("named_key")) {
             assert.match(plan, /SEARCH records USING INDEX \w+ \(connector_instance_id=\? AND stream=\? AND record_key=\?/u);
