@@ -55,6 +55,9 @@ function tellDecided(): void {
   }
 }
 
+/** A request of another computer this old is decided by any complete sync: that computer may never sync again. */
+const OTHER_COMPUTER_WAIT_MS = 24 * 60 * 60 * 1000;
+
 /** Up to this many deletions of one kind of data need no question, however few entries there are. */
 const ALWAYS_ALLOWED = 5;
 
@@ -214,7 +217,8 @@ export interface CompletedSync {
 /**
  * The waiting rows that this sync decides about: its own and those of earlier syncs that no longer run. What a sync
  * that still runs has asked for stays waiting, so its end decides, when all of its requests are known. The server is not
- * told when a run on another computer fails, so each computer decides only about what it asked for itself. A computer
+ * told when a run on another computer fails, so each computer decides only about what it asked for itself. After a day
+ * another one decides too: a computer that was set up again has a new id, and its old one never ends a sync. A computer
  * that does not number its runs asks and decides without a number.
  */
 function decidedBy(sync: CompletedSync): { params: unknown[]; sql: string } {
@@ -234,13 +238,15 @@ function decidedBy(sync: CompletedSync): { params: unknown[]; sql: string } {
        AND started.run_sequence <= ended.run_sequence
      WHERE ended.connector_instance_id = d.connector_instance_id AND ended.run_id = ?)`;
   return {
-    params: [sync.connectorInstanceId, sync.runId, sync.runId],
-    sql: `${base} (${own} OR (d.asked_run_id IS NULL AND (d.asked_run_sequence IS NULL OR ${sameComputer})))`,
+    params: [sync.connectorInstanceId, sync.runId, sync.runId, new Date(Date.now() - OTHER_COMPUTER_WAIT_MS).toISOString()],
+    sql: `${base} (${own} OR (d.asked_run_id IS NULL
+      AND (d.asked_run_sequence IS NULL OR ${sameComputer} OR d.asked_at < ?)))`,
   };
 }
 
-const countsSql = (_scope: SystemScope): string => `SELECT d.stream AS stream,
-    SUM(CASE WHEN d.state IN ('waiting', 'held') THEN 1 ELSE 0 END) AS asked,
+/** `asked` counts what is decided now and what is already held; what waits for another sync is not part of this one. */
+const countsSql = (_scope: SystemScope, decided: string): string => `SELECT d.stream AS stream,
+    SUM(CASE WHEN d.state = 'held' OR (${decided}) THEN 1 ELSE 0 END) AS asked,
     SUM(CASE WHEN d.state = 'held' THEN 1 ELSE 0 END) AS held,
     SUM(CASE WHEN d.state = 'approved' THEN 1 ELSE 0 END) AS approved
   FROM connector_requested_deletions d
@@ -276,7 +282,10 @@ const forgetGoneSql = (_scope: SystemScope): string => `DELETE FROM connector_re
  */
 export function settleDeletionsSqlite(scope: SystemScope, sync: CompletedSync, db: SqliteHandle = getDb()): void {
   requireSystemScope(scope);
-  const counts = db.prepare(countsSql(scope)).all(sync.connectorInstanceId) as StreamCounts[];
+  const decided = decidedBy(sync);
+  const counts = db
+    .prepare(countsSql(scope, decided.sql))
+    .all(...decided.params, sync.connectorInstanceId) as StreamCounts[];
   if (counts.length === 0) {
     return;
   }
@@ -289,7 +298,6 @@ export function settleDeletionsSqlite(scope: SystemScope, sync: CompletedSync, d
     return Number(row?.live) < needed;
   };
   const hold = counts.some(({ held }) => Number(held) > 0) || counts.some(isLarge);
-  const decided = decidedBy(sync);
   db.prepare(decideSql(scope, decided.sql)).run(hold ? "held" : "approved", new Date().toISOString(), ...decided.params);
   db.prepare(forgetGoneSql(scope)).run(sync.connectorInstanceId);
   tellDecided();
@@ -309,7 +317,10 @@ export async function settleDeletionsPostgres(
   if (locked.rows.length === 0) {
     return;
   }
-  const counts = (await client.query(numbered(countsSql(scope)), [sync.connectorInstanceId])).rows as StreamCounts[];
+  const decided = decidedBy(sync);
+  const counts = (
+    await client.query(numbered(countsSql(scope, decided.sql)), [...decided.params, sync.connectorInstanceId])
+  ).rows as StreamCounts[];
   let hold = counts.some(({ held }) => Number(held) > 0);
   for (const { approved, asked, stream } of counts) {
     if (!hold && Number(asked) > ALWAYS_ALLOWED) {
@@ -319,7 +330,6 @@ export async function settleDeletionsPostgres(
       hold = Number((rows[0] as { live: unknown }).live) < needed;
     }
   }
-  const decided = decidedBy(sync);
   // The time is taken after the lock, so that rows held now are always later than rows that the owner was already shown.
   await client.query(numbered(decideSql(scope, decided.sql)), [
     hold ? "held" : "approved",

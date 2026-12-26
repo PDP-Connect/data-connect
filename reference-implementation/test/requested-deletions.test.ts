@@ -341,14 +341,14 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
       await issueCollectionRunSequence(run);
       return runId;
     };
-    const ask = async (deviceId: string, ids: readonly string[]): Promise<void> => {
+    const ask = async (deviceId: string, ids: readonly string[], askedAt = new Date()): Promise<void> => {
       for (const recordKey of ids) {
         const device = { deviceId, sourceInstanceId: `src_${deviceId}` };
         const request = { connectorInstanceId: source.id, device, emittedAt: later(), recordKey, runId: null, stream: LIKES };
         if (source.backend === "sqlite") {
-          askDeletionSqlite(SYSTEM, request, later());
+          askDeletionSqlite(SYSTEM, request, askedAt.toISOString());
         } else {
-          await withPostgresTransaction((client) => askDeletionPostgres(SYSTEM, client, request, later()));
+          await withPostgresTransaction((client) => askDeletionPostgres(SYSTEM, client, request, askedAt.toISOString()));
         }
       }
     };
@@ -369,6 +369,18 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await ask("a", keys(16, 25));
     await end(second);
     assert.deepEqual(await source.states(), { held: 25 }, "with what its stopped sync had asked for");
+    await source.answer(false);
+    // Computer a is set up again as c. What it had asked for before neither counts for c nor waits for ever.
+    await start("a");
+    await ask("a", keys(26, 30));
+    await ask("a", keys(33, 40));
+    const first = await start("c");
+    await end(first);
+    assert.deepEqual(await source.states(), { kept: 25, waiting: 13 });
+    await ask("a", keys(26, 30), new Date(Date.now() - 25 * 60 * 60 * 1000));
+    await end(await start("c"));
+    assert.deepEqual(await source.states(), { kept: 25, waiting: 8 });
+    assert.equal(await source.notice().then((notice) => notice?.held.length), 0, "no question for c");
   },
   "a sync of named records decides only about its own requests": async (source) => {
     await source.save(undefined, keys(1, 20));
