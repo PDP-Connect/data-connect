@@ -118,8 +118,8 @@ gtk = "0.19"
 # owner_credential.rs looks inside those errors, so both crates must stay on the
 # major version that keyring's Secret Service store uses (5). With another major
 # the app still compiles, but no longer recognizes a computer without a keychain.
-secret-service = { version = "5.2", default-features = false }
-zbus = { version = "5.19", default-features = false }
+secret-service = { version = "6.0", default-features = false }
+zbus = { version = "6.8", default-features = false }
 webkit2gtk = { version = "3.1", features = ["v2_38"] }
 # Must match the soup3 that webkit2gtk links against: webview_cookies.rs passes
 # a soup::Cookie into webkit2gtk's CookieManager.
