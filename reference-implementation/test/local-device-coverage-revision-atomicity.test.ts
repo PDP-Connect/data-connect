@@ -2768,7 +2768,11 @@ async function schedulerManagedFlag(lane: Lane, runId: string): Promise<boolean>
 }
 
 laneTest("legacy column default: a device proof stays covered when the flag defaulted to true", async (lane) => {
-  assert.match(await schedulerManagedDefault(lane), /^(1|true)$/, "the server runs on the legacy default");
+  assert.equal(
+    await schedulerManagedDefault(lane),
+    lane.backend === "postgres" ? "false" : "1",
+    "the start repairs the legacy default on PostgreSQL; SQLite cannot change it in place and keeps it"
+  );
   await commitProof(lane, "run-legacy-default");
   assert.equal(
     await schedulerManagedFlag(lane, "run-legacy-default"),
