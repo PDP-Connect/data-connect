@@ -87,12 +87,7 @@ export type ObservedFact = ConnectorFact & { readonly retired: boolean };
 
 /** Reasons a connector OBSERVATION is discarded. This is the closed set of Section 5.10.2. */
 export type ObservationRejectReason =
-  | "runtime_fact_type"
-  | "undeclared_capability"
-  | "invalid"
-  | "duplicate_id"
-  | "oversize"
-  | "count_exceeded";
+  "runtime_fact_type" | "undeclared_capability" | "invalid" | "duplicate_id" | "oversize" | "count_exceeded";
 
 export type AcceptOutcome =
   | {
@@ -276,10 +271,7 @@ export function isObservationIdSyntax(value: unknown): value is string {
 }
 
 export type ObservationContractErrorCode =
-  | "descriptor_schema"
-  | "descriptor_duplicate_id"
-  | "descriptor_undeclared_step"
-  | "limits_invalid";
+  "descriptor_schema" | "descriptor_duplicate_id" | "descriptor_undeclared_step" | "limits_invalid";
 
 /** Bounded error. The message names a code, never the rejected input. */
 export class ObservationContractError extends Error {

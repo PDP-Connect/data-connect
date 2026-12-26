@@ -31,6 +31,8 @@ function setup() {
 	for (const f of [
 		"package.json",
 		"pnpm-lock.yaml",
+		"pnpm-workspace.yaml",
+		"packages/polyfill-connectors/package.json",
 		"reference-implementation/package.json",
 		"pdpp-runtime/package.json",
 		"pdpp-runtime/pnpm-lock.yaml",
