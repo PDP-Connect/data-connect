@@ -1037,7 +1037,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     const text = `DataConnect isn’t reading new history from ${name} on ${machine}.${when ? ` It last did ${when}.` : ""}`;
     const step = reading.reason === "skipped" || reading.reason === "blocked"
       ? "Earlier uploads from it are stuck. Open the device for the steps."
-      : `Start the collector again on ${machine} and check what it says.`;
+      : `Open DataConnect on ${machine} and look for a message about ${name}.`;
     return { row: 25, words: when ? `Not reading new history · last read ${when}` : "Not reading new history", tone: "attention", problem: true, needsOwner: true,
       action: action("view_device", "View this device", false), sentence: { text: `${text} ${step}`, slot: null } };
   }
