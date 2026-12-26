@@ -42,6 +42,31 @@ function sha256Of(buffer: Buffer): string {
 }
 
 describe("LocalDeviceBlobSpool", () => {
+  it("keeps a body on Windows, which refuses to flush a folder; other systems report the refusal", async (t) => {
+    const realSync = fs.fsyncSync;
+    t.mock.method(fs, "fsyncSync", (fd: number) => {
+      if (fs.fstatSync(fd).isDirectory()) {
+        throw Object.assign(new Error("EPERM: operation not permitted, fsync"), { code: "EPERM" });
+      }
+      realSync(fd);
+    });
+    const platform = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+    syncBuiltinESMExports();
+    try {
+      const body = Buffer.from("a file from a source");
+      Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+      const spool = new LocalDeviceBlobSpool({ root: makeRoot() });
+      const { sha256 } = await spool.put([body]);
+      assert.deepEqual(await readFile(spool.pathFor(sha256)), body);
+      Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+      await assert.rejects(new LocalDeviceBlobSpool({ root: makeRoot() }).put([body]), { code: "EPERM" });
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+
   it("syncs new shard ancestors after publishing the body", async (t) => {
     const root = makeRoot();
     const events: string[] = [];
