@@ -190,6 +190,8 @@ for (const [label, at, losAngeles, tokyo] of inputs) {
           personTime: [personTime(at, zone, language), words.time],
           personDateTime: [personDateTime(at, zone, language, now), words.dateTime],
           personDateWithYear: [personDateWithYear(storedDay, language, true), words.forced],
+          // Every readable case is a day in March 2026.
+          personMonth: [plain(personMonth(at, zone, language)), words === unreadable ? unavailable : "March 2026"],
           personDayHeading: [personDayHeading(storedDay, language, "2026"), words.heading],
           relativeTime: [plain(relativeTime(at, { now, zone, language })), words.relative[side]],
           formatReadRelativeTime: [plain(formatReadRelativeTime(read, { now, zone, language })), words.relative[side]],

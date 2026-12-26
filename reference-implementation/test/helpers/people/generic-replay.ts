@@ -1644,7 +1644,8 @@ function build(
 		};
 		// A stream the people's seeded counts do not read, so the self-checks that count B's messages hold.
 		const text = JSON.stringify({ action: "ingest_records", records: [record], stream: WEBHOOK_STREAM });
-		const eventId = `evt_people_${randomBytes(6).toString("hex")}`;
+		// Never the start of a seeded event's id (`evt_people_a`): the replay looks for A's ids in the answer.
+		const eventId = `evt_replay_${randomBytes(6).toString("hex")}`;
 		const timestamp = String(Math.floor(Date.now() / 1000));
 		headers["Content-Type"] = "application/json";
 		headers["pdpp-webhook-event-id"] = eventId;
