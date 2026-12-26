@@ -109,6 +109,8 @@ interface WordSearchCursor {
   readonly snapshotAt: string;
   readonly snapshotSeq: number;
   readonly version: 1;
+  /** There were too many matches to name them all: later requests walk without counting again. */
+  readonly walks: boolean;
 }
 
 export const partitionKey = (partition: { readonly connectorId: string; readonly stream: string }): string =>
@@ -262,7 +264,7 @@ export async function executeExploreWordSearch(
     const positions = from && new Map(from.partitions.map((position) => [partitionKey(position), position]));
     const active = positions ? partitions.filter((partition) => positions.has(partitionKey(partition))) : partitions;
     const incomplete = from ? from.incomplete : await search.indexIncomplete(partitions);
-    const keys = active.length > 0 ? await search.matchingKeys(active) : null;
+    const keys = active.length > 0 && !from?.walks ? await search.matchingKeys(active) : null;
     const buckets = active
       .filter((partition) => keys === null || keys.has(partitionKey(partition)))
       .map((partition) => newBucket(partition, positions?.get(partitionKey(partition)) ?? null));
@@ -312,6 +314,7 @@ export async function executeExploreWordSearch(
       snapshotAt,
       snapshotSeq,
       version: 1,
+      walks: keys === null,
     };
   }
 

@@ -17,7 +17,7 @@ import {
   type WordSearchOutput,
 } from "../operations/rs-explore-word-search/index.ts";
 import { registerConnector } from "../server/auth.ts";
-import { closeDb, getDb, initDb } from "../server/db.ts";
+import { __setSqlitePrepareObserverForTest, closeDb, getDb, initDb } from "../server/db.ts";
 import { buildWordSearchDeps } from "../server/explore-word-search.ts";
 import { type PersonScope, personScopeFromOwnerToken } from "../server/person-scope.ts";
 import {
@@ -183,6 +183,39 @@ function defineTests(name: string, isPostgres: boolean, withDatabase: (run: () =
         await save("ben_mail", "posts", `mixed_${index}`, { created_at: day(100 + index), title });
       }
       await drainConnectorInstanceIndexWork();
+
+      if (!isPostgres) {
+        await t.test("on a large account no statement reads a whole source: each enters an index at its place", async () => {
+          const statements = new Set<string>();
+          __setSqlitePrepareObserverForTest((text) => statements.add(text));
+          try {
+            for (const limits of Object.values(METHODS)) {
+              const [first] = await allScreens(ANNA, "harbour", limits);
+              await search(ANNA, "harbour", limits, { cursor: first?.cursor, read: "again" });
+            }
+          } finally {
+            __setSqlitePrepareObserverForTest(null);
+          }
+          const plans = (marker: string) => {
+            const found = [...statements].filter((text) => text.includes(marker));
+            assert.ok(found.length > 0, `a statement with "${marker}" was made`);
+            return found.map((text) =>
+              (getDb().prepare(`EXPLAIN QUERY PLAN ${text}`).all(...text.split("?").slice(1).map(() => "[]")) as { detail: string }[])
+                .map((row) => row.detail)
+                .join("\n")
+            );
+          };
+          for (const plan of plans("kinds(id, stream)")) {
+            assert.match(plan, /SEARCH records USING COVERING INDEX \w+ \(connector_instance_id=\? AND deleted=\? AND stream>\?\)/u);
+          }
+          for (const plan of plans("named_key")) {
+            assert.match(plan, /SEARCH records USING INDEX \w+ \(connector_instance_id=\? AND stream=\? AND record_key=\?/u);
+          }
+          for (const plan of plans("semantic_time, ''), first_copied_at) <= ?")) {
+            assert.doesNotMatch(plan, /SCAN records/u);
+          }
+        });
+      }
 
       for (const [method, limits] of Object.entries(METHODS)) {
         await t.test(`${method}: newest first across sources, no gap and no repeat`, async () => {

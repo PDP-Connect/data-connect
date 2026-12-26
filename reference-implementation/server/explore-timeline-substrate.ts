@@ -427,27 +427,44 @@ function parsePostgresRecordJson(recordJson: unknown): unknown {
 }
 
 function sqliteListPartitions(person: PersonScope, scope: ExploreTimelineScope | undefined, store: BrowseStore): readonly ExploreTimelinePartition[] {
-  // REVIEWED-DYNAMIC: SELECT DISTINCT query with no caller-controlled values.
+  // REVIEWED-DYNAMIC: scope placeholders only; every value is bound.
   // No LIMIT: all partitions must be enumerable so every record is reachable.
-  const whereParts = ["deleted = 0"];
+  //
+  // A DISTINCT over the records reads an index entry for each of them, and a SQLite read holds the whole server. This
+  // steps from one connection to the next and, inside each, from one kind to the next (idx_records_canonical_count),
+  // as postgresListPartitions does. The person and the scope are checked on the pairs that were found.
+  const whereParts = ["stream IS NOT NULL"];
   const binds: (string | number)[] = [];
   appendSqliteScope(whereParts, binds, person, scope);
-  const partitions = `SELECT connector_instance_id AS connectorId, connector_id AS connectorType, stream
-    FROM (
-      SELECT DISTINCT connector_instance_id, connector_id, stream
-      FROM records
-      WHERE ${whereParts.join(" AND ")}
-    ) AS records
-    WHERE ${SQLITE_OWNER_TIMELINE_KIND}`;
+  const steps = `WITH RECURSIVE ids(id) AS (
+      SELECT MIN(connector_instance_id) FROM records
+      UNION ALL
+      SELECT (SELECT MIN(connector_instance_id) FROM records WHERE connector_instance_id > ids.id)
+        FROM ids WHERE ids.id IS NOT NULL
+    ), kinds(id, stream) AS (
+      SELECT id, (SELECT MIN(stream) FROM records WHERE connector_instance_id = ids.id AND deleted = 0)
+        FROM ids WHERE id IS NOT NULL
+      UNION ALL
+      SELECT id, (SELECT MIN(stream) FROM records
+                   WHERE connector_instance_id = kinds.id AND deleted = 0 AND stream > kinds.stream)
+        FROM kinds WHERE kinds.stream IS NOT NULL
+    )`;
+  const partitions = `SELECT connector_instance_id AS connectorId,
+      (SELECT one.connector_id FROM records AS one
+        WHERE one.connector_instance_id = records.connector_instance_id AND one.stream = records.stream
+          AND one.deleted = 0 LIMIT 1) AS connectorType,
+      stream
+    FROM (SELECT id AS connector_instance_id, stream FROM kinds) AS records
+    WHERE ${whereParts.join(" AND ")} AND ${SQLITE_OWNER_TIMELINE_KIND}`;
   // With browse on, the same statement also returns the manifest of each listed connection, once.
   const sql = store.enabled
-    ? `WITH parts AS (${partitions})
+    ? `${steps}, parts AS (${partitions})
        SELECT 'p' AS kind, connectorId, connectorType, stream, NULL AS manifest FROM parts
        UNION ALL
        SELECT 'm', instance.connector_instance_id, NULL, NULL, registered.manifest
        FROM connector_instances AS instance JOIN connectors AS registered ON registered.connector_id = instance.connector_id
        WHERE instance.connector_instance_id IN (SELECT connectorId FROM parts)`
-    : partitions;
+    : `${steps} ${partitions}`;
   const results: ExploreTimelinePartition[] = [];
   const manifests: RecentBrowseManifest[] = [];
   for (const row of iterateDynamicSqlAcknowledged<{ kind?: string; connectorId: string; connectorType: string; stream: string; manifest?: unknown }>(
@@ -507,12 +524,14 @@ function appendSqlitePartitionPageNowCeiling(
   whereParts: string[],
   binds: (string | number)[],
   semanticExpression: string,
-  nowCeiling: PartitionPageInput["nowCeiling"]
+  nowCeiling: PartitionPageInput["nowCeiling"],
+  entersIndex: boolean
 ): void {
   if (typeof nowCeiling !== "string" || nowCeiling.length === 0) {
     return;
   }
-  whereParts.push(`${semanticExpression} <= ?`);
+  // SQLite enters an index by one upper bound only. The `+` leaves that to the cursor, which is further back.
+  whereParts.push(`${entersIndex ? "" : "+"}${semanticExpression} <= ?`);
   binds.push(nowCeiling);
 }
 
@@ -529,8 +548,13 @@ function appendSqlitePartitionPageCursor(
   }
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const seek = PARTITION_PAGE_DIRECTION_SQL[direction].seek;
-  whereParts.push(`(${semanticExpression} ${seek} ? OR (${semanticExpression} = ? AND record_key ${seek} ?))`);
-  binds.push(...cursorValues);
+  // The first comparison repeats what the second implies, but only it can enter the index at the cursor. Without it
+  // every page reads the partition from its newest record again.
+  whereParts.push(
+    `${semanticExpression} ${seek}= ?`,
+    `(${semanticExpression} ${seek} ? OR (${semanticExpression} = ? AND record_key ${seek} ?))`
+  );
+  binds.push(cursorValues[0], ...cursorValues);
 }
 
 /**
@@ -556,12 +580,17 @@ function sqlitePartitionPageQuery(
   const whereParts: string[] = ["connector_instance_id = ?", "stream = ?", "deleted = 0", "id <= ?", SQLITE_OWNER_TIMELINE_KIND, `${semanticExpression} IS NOT NULL`];
   const binds: (string | number)[] = [connectorId, stream, snapshotSeq];
   appendSqlitePerson(whereParts, binds, person);
-  appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling);
+  const cursorEntersIndex = direction === "desc" && partitionPageCursorValues(input.afterPosition) !== null;
+  appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling, !cursorEntersIndex);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
   appendSqliteBrowsePredicate(whereParts, binds, browseStream?.stream, browseStream?.streams ?? []);
+  // Named records come first in a CROSS JOIN, which SQLite never reorders: it looks each of them up by its key. As an
+  // IN list it may walk the whole partition by date and test every record against the list.
+  let source = "records";
   if (input.recordKeys) {
-    whereParts.push("record_key IN (SELECT value FROM json_each(?))");
-    binds.push(JSON.stringify(input.recordKeys));
+    source = "(SELECT value AS named_key FROM json_each(?)) AS named CROSS JOIN records";
+    whereParts.push("record_key = named_key");
+    binds.unshift(JSON.stringify(input.recordKeys));
   }
   binds.push(limit + 1);
   return {
@@ -572,7 +601,7 @@ function sqlitePartitionPageQuery(
              record_json AS recordJson, emitted_at AS emittedAt,
              ${semanticExpression} AS semanticTime,
              semantic_time <> '' AS hasEventTime
-      FROM records
+      FROM ${source}
       WHERE ${whereParts.join(" AND ")}
       ORDER BY ${partitionPageOrderSql(semanticExpression, input)} ${directionSql.order}, record_key ${directionSql.order}
       LIMIT ?
@@ -1177,7 +1206,9 @@ function postgresPartitionPageCursorClause(
   params.push(...cursorValues);
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const seek = PARTITION_PAGE_DIRECTION_SQL[direction].seek;
-  return `AND (${semanticExpression} ${seek} $${params.length - 2} OR (${semanticExpression} = $${params.length - 1} AND record_key ${seek} $${params.length}))`;
+  // The first comparison repeats what the second implies, so that the index is entered at the cursor (as on SQLite).
+  return `AND ${semanticExpression} ${seek}= $${params.length - 2}
+       AND (${semanticExpression} ${seek} $${params.length - 2} OR (${semanticExpression} = $${params.length - 1} AND record_key ${seek} $${params.length}))`;
 }
 
 async function postgresFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: BrowseDeclaration | undefined): Promise<PartitionPageResult> {
@@ -1212,11 +1243,12 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   let wordColumn = "";
   if (input.wordIndex) {
     params.push(input.wordIndex.fields, input.wordIndex.query);
-    wordColumn = `, EXISTS (
-              SELECT 1 FROM lexical_search_index lsi
+    // Looked up by key for each row of the page. As an EXISTS, the database collects every match of the words first.
+    wordColumn = `, COALESCE((
+              SELECT bool_or(lsi.document @@ $${params.length}::tsquery) FROM lexical_search_index lsi
                WHERE lsi.connector_instance_id = $1 AND lsi.stream = $2 AND lsi.record_key = records.record_key
-                 AND lsi.field = ANY($${params.length - 1}::text[]) AND lsi.document @@ $${params.length}::tsquery
-            ) AS "inWordIndex"`;
+                 AND lsi.field = ANY($${params.length - 1}::text[])
+            ), FALSE) AS "inWordIndex"`;
   }
   params.push(limit + 1);
 
