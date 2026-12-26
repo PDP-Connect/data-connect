@@ -7,14 +7,16 @@ import { connectedAccountCountWords } from "../../lib/source-status-words.ts";
 import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { type MouseEvent, useEffect, useRef } from "react";
 import type { CatalogNotFresh } from "../../lib/connector-install-contract.ts";
 import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
+import { chooseToAdd } from "./chosen-to-add.ts";
 import {
   ADD_SOURCE_COPY,
   type AddSourceListModel,
   type AddSourceRow,
+  addSourceHref,
   hiddenMatchCopy,
   noMatchCopy,
   searchAddSourceList,
@@ -53,8 +55,16 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
   const accessibleName = extraLabel ? `${way?.accessibleName ?? shownName}, ${extraLabel}` : way?.accessibleName;
   const method = block ? null : row.method;
   const matchedWay = grouped ? undefined : wayTitle;
+  // Choosing the row is the yes to add it. Not for one still in development or one nobody at DataConnect checked:
+  // their page asks first. A press that opens another tab leaves this page, and its choice, alone.
+  const rememberChoice = (event: MouseEvent) => {
+    if (row.publicTier === "development" || isUncheckedDefinition(row.definition?.origin)) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element).closest("a");
+    if (link?.getAttribute("href") === addSourceHref(row.connectorKey)) chooseToAdd(row.connectorKey);
+  };
   return (
-    <li aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
+    <li onClickCapture={rememberChoice} aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
       <Row
         aria-label={isSimpleLink ? accessibleName : undefined}
         action={!isSimpleLink && action && action.href !== accountLink ? <SourceSetupLink link={action} tone="plain" /> : undefined}
@@ -173,6 +183,7 @@ export function AddSourceList({
   const [searchText, update] = useAddSourceSearch(query);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
+  useEffect(() => chooseToAdd(null), []);
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
   const searchNeedle = searchText.trim().toLowerCase();

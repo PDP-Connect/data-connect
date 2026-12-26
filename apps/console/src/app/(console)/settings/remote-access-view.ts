@@ -214,6 +214,20 @@ export function stepView(step: RouteStep): StepView {
   };
 }
 
+/**
+ * Whether the way's own approval only repeats the question the person just answered. The list states each way's cost,
+ * address and readers beside its Turn on, so that press is the yes. The approval is asked on the page when it is not a
+ * first one, is for another way, or states any fact that differs from what the list stated.
+ */
+export function pressAnswers(pressed: ListedWay, route: RouteSnapshot | null | undefined): boolean {
+  const step = route?.step;
+  if (route?.status !== "needs-you" || step?.kind !== "approve" || step.reason !== "first-time") return false;
+  if (!pressed.disclosures || !step.disclosures || !pressed.words.cost || !pressed.words.readers || !pressed.words.address) return false;
+  const confirm = pressed.words.confirm;
+  if (!confirm || step.words.title !== confirm.title || step.words.body !== confirm.body) return false;
+  return JSON.stringify(step.disclosures) === JSON.stringify(pressed.disclosures);
+}
+
 /** Why a value cannot be sent yet, in words; null when it may be. The library checks it again. */
 export function valueProblem(format: string | null, value: string): string | null {
   const given = value.trim();

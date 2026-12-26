@@ -117,6 +117,35 @@ test("an uninstalled service does not install on mount, then installs once on Ad
   }
 });
 
+test("choosing the data source in the list is the yes: its page installs once, and a later visit asks again", async () => {
+  const { GettingReady } = await bodyModule;
+  const { chooseToAdd } = await import("./chosen-to-add.ts");
+  const page = (key: string) => createElement(GettingReady, {
+    connectorKey: key, install: { connectorId: key, digest: "sha256:aaaa" }, name: "Example",
+  });
+  installCalls.length = 0;
+  installOk = false;
+  try {
+    chooseToAdd("other");
+    await mount(page("example"), async (container) => {
+      assert.deepEqual(installCalls, [], "a press on another data source is no yes to this one");
+      assert.equal(container.querySelector("button")?.textContent, "Add Example");
+    });
+    chooseToAdd("example");
+    await mount(page("example"), async (container) => {
+      assert.deepEqual(installCalls, [["example", "sha256:aaaa"]]);
+      assert.equal(container.querySelector("button")?.textContent, "Try again");
+    });
+    await mount(page("example"), async (container) => {
+      assert.equal(installCalls.length, 1, "the press counts once");
+      assert.equal(container.querySelector("button")?.textContent, "Add Example");
+    });
+  } finally {
+    chooseToAdd(null);
+    installOk = true;
+  }
+});
+
 test("a check-only retry never installs, even when a refresh now offers an install", async () => {
   const { GettingReady } = await bodyModule;
   installCalls.length = 0;

@@ -1,9 +1,27 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest"
-import { createMacosDmg } from "./create-macos-dmg.mjs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { addWindowLayout, createMacosDmg } from "./create-macos-dmg.mjs"
 
 describe("macOS DMG creation", () => {
+  it("opens as a window that places the app and the Applications folder on the picture", () => {
+    const folder = mkdtempSync(join(tmpdir(), "dmg-layout-"))
+    try {
+      addWindowLayout(folder)
+      const picture = readFileSync(join(folder, ".background", "background.png"))
+      expect([picture.readUInt32BE(16), picture.readUInt32BE(20)]).toEqual([1320, 800])
+      const layout = readFileSync(join(folder, ".DS_Store"))
+      const named = name => layout.includes(Buffer.from(name, "utf16le").swap16())
+      expect([named("DataConnect.app"), named("Applications")]).toEqual([true, true])
+      expect(layout.includes("/.background/background.png")).toBe(true)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   it("retries resource-busy failures and detaches only the exact output image", async () => {
     const calls = []
     let createAttempts = 0

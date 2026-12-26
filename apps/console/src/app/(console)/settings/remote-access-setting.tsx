@@ -56,6 +56,9 @@ import {
   RECOMMENDED,
   STILL_GETTING_READY,
   remoteAccessView,
+  HEADLINE_TURNING_ON,
+  type ListedWay,
+  pressAnswers,
   type RemoteAccessView,
   type StateAnswer,
   TURN_OFF,
@@ -220,6 +223,9 @@ export function RemoteAccessSetting({
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [canSetPasswordHere, setCanSetPasswordHere] = useState<boolean | null>(null);
+  // The way whose Turn on was just pressed, with the facts the list stated beside it. That press also answers the way's own
+  // first approval when it states the same facts (`pressAnswers`); a reload forgets it, and the page then asks.
+  const [pressedWay, setPressedWay] = useState<ListedWay | null>(null);
   const [port, setPort] = useState("");
   const [confirmPortSave, setConfirmPortSave] = useState(false);
   const mounted = useRef(true);
@@ -416,11 +422,13 @@ export function RemoteAccessSetting({
     waysRequest.current++;
     void refresh();
   };
-  const turnOn = (way: WayRow) =>
-    change(async () => {
+  const turnOn = (way: WayRow) => {
+    setPressedWay(ways?.ways.find(({ id, need }) => id === way.id && need === way.need) ?? null);
+    return change(async () => {
       adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
       await refresh();
     });
+  };
   const turnOnAgain = (revision: number) =>
     change(async () => {
       adopt(await send<RouteSnapshot>("/start", { retryRevision: revision }));
@@ -437,11 +445,13 @@ export function RemoteAccessSetting({
       adopt(result.data as RouteSnapshot);
       await refresh();
     });
-  const turnOff = () =>
-    change(async () => {
+  const turnOff = () => {
+    setPressedWay(null);
+    return change(async () => {
       adopt(await send<RouteSnapshot>("/stop", {}));
       await refresh();
     }, "turn-off");
+  };
   /** Turning off an address this page was opened through closes the page: the owner confirms first. */
   const requestTurnOff = () => {
     const url = answer?.route?.address?.url ?? null;
@@ -509,6 +519,12 @@ export function RemoteAccessSetting({
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
+  const alreadyAnswered = pressedWay !== null && pressAnswers(pressedWay, answer?.route);
+  useEffect(() => {
+    if (!alreadyAnswered || !step || busy) return;
+    // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
+    void answerStep(step, { approve: true }).finally(() => { if (mounted.current) setPressedWay(null); });
+  }, [alreadyAnswered, busy, step?.id, step?.revision, step?.generation]);
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
 
   const turnOffButton = (
@@ -537,6 +553,14 @@ export function RemoteAccessSetting({
           </section>
         );
       case "needs-you":
+        if (alreadyAnswered) {
+          return (
+            <section aria-label={HEADLINE_TURNING_ON} className="grid">
+              <StatusRow headline={HEADLINE_TURNING_ON} />
+              <div className="grid gap-3 py-3">{turnOffButton}</div>
+            </section>
+          );
+        }
         return (
           <section aria-label={view.headline ?? view.step?.title ?? NEEDS_YOU} className="grid gap-3">
             {view.headline ? <StatusRow headline={view.headline} /> : null}
