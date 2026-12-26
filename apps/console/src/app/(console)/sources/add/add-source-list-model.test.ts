@@ -408,8 +408,8 @@ test("a saved account for a service that cannot be added remains searchable and 
   }
 });
 
-test("an addable preview match remains searchable for a normal owner with Early features on", () => {
-  const result = searchAddSourceList(build(), "ama", true);
+test("an addable preview match is searchable for a normal owner with every switch off", () => {
+  const result = searchAddSourceList(build({}, [{ ...amazon, publicTier: "preview" }]), "ama");
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") {
     assert.equal(result.rows[0]?.connectorKey, amazon.connectorKey);
@@ -552,22 +552,33 @@ test("the picker counts existing accounts across aliases and labels the add path
   assert.deepEqual(model.rows[0]?.action, { href: "/data-sources/add/apple-health", label: "Add another account" });
 });
 
-test("Add offers a new preview only when Early features is on", () => {
-  const preview = { ...chase, publicTier: "preview" as const };
-  const model = build({}, [preview]);
-  assert.equal(searchAddSourceList(model, "chase").kind, "hidden");
-  const shown = searchAddSourceList(model, "chase", true);
-  assert.equal(shown.kind, "rows");
-  if (shown.kind === "rows") {
-    assert.equal(shown.rows[0]?.connectorKey, preview.connectorKey);
-    assert.equal(shown.rows[0]?.action?.href, "/data-sources/add/chase");
+test("Add offers a preview with every switch off, and a source in development only with its switch on", () => {
+  for (const [publicTier, developmentSources] of [["preview", false], ["preview", true], ["development", true]] as const) {
+    const shown = searchAddSourceList(build({}, [{ ...chase, publicTier }]), "chase", developmentSources);
+    assert.equal(shown.kind, "rows", publicTier);
+    if (shown.kind === "rows") {
+      assert.equal(shown.rows[0]?.connectorKey, chase.connectorKey);
+      assert.equal(shown.rows[0]?.action?.href, "/data-sources/add/chase");
+    }
   }
-  const saved = searchAddSourceList(build({ chase: ["cin_saved"] }, [preview]), "chase");
+  const development = { ...chase, publicTier: "development" as const };
+  assert.equal(searchAddSourceList(build({}, [development]), "chase").kind, "hidden");
+  const saved = searchAddSourceList(build({ chase: ["cin_saved"] }, [development]), "chase");
   assert.equal(saved.kind, "rows");
   if (saved.kind === "rows") {
     assert.equal(saved.rows[0]?.action?.label, "View accounts");
     assert.match(saved.rows[0]?.action?.href ?? "", /connection_id=cin_saved/);
   }
+});
+
+test("a service's released connector stands for it before a preview one, and a preview before one in development", () => {
+  const as = (publicTier: "supported" | "preview" | "development") => ({ ...appleHealth, publicTier, connectorKey: publicTier === "supported" ? "apple_health" : "apple-health" });
+  for (const order of [[as("preview"), as("supported")], [as("supported"), as("preview")]]) {
+    const model = build({}, order);
+    assert.deepEqual(model.rows.map((row) => row.publicTier), ["supported"]);
+  }
+  const model = build({}, [{ ...as("development"), connectorKey: "apple_health" }, as("preview")]);
+  assert.deepEqual(model.rows.map((row) => row.publicTier), ["preview"]);
 });
 
 test("development tier is absent from ordinary search and named in Developer mode", () => {
@@ -579,7 +590,7 @@ test("development tier is absent from ordinary search and named in Developer mod
 });
 
 test("a search that matches only hidden sources names the switches that show them", () => {
-  const model = build({}, [{ ...ynab, publicTier: "preview" }, amazon, { ...claudeCode, publicTier: "development" }]);
+  const model = build({}, [{ ...ynab, publicTier: "development" }, amazon, { ...claudeCode, publicTier: "development" }]);
   const switches = (query: string, development = false, device = false) => {
     const result = searchAddSourceList(model, query, development, device);
     return result.kind === "hidden" ? result.switches.map(({ id }) => id) : result.kind;

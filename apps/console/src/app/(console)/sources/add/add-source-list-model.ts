@@ -332,8 +332,10 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     // Keep package-only aliases from displacing an exact server definition.
     const definitions = registeredDefinitionAliases(aliases);
     const candidates = definitions.length ? definitions : aliases;
-    const publicAliases = filterCatalogForDevelopmentVisibility(candidates, false);
-    const visibleAliases = publicAliases.length ? publicAliases : candidates;
+    // A released connector stands for its service before a preview one, and either before one in development.
+    const releasedAliases = candidates.filter((alias) => alias.publicTier === "supported");
+    const offeredAliases = releasedAliases.length ? releasedAliases : filterCatalogForDevelopmentVisibility(candidates, false);
+    const visibleAliases = offeredAliases.length ? offeredAliases : candidates;
     const entry = selectCatalogAlias(visibleAliases, input)!;
     // Package-only variants of one service may fill in display metadata, but
     // a registered row's name, link, and definition belong to the same entry.
@@ -457,7 +459,7 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a))
-    // Keep access to existing accounts, but don't offer a new Early connection with the switch off.
+    // Keep access to existing accounts, but don't offer a new connection while its switch is off.
     .map((row) => offer(row) ? row : {
       ...row, action: row.accountHref ? { href: row.accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null,
     });

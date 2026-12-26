@@ -40,9 +40,9 @@ import {
 import { filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
 
 test("development visibility is tier-only filtering keyed on Settings' Developer mode alone", () => {
-  const catalog = [{ publicTier: "supported" as const }, { publicTier: "development" as const }];
+  const catalog = [{ publicTier: "supported" as const }, { publicTier: "preview" as const }, { publicTier: "development" as const }];
 
-  assert.deepEqual(filterCatalogForDevelopmentVisibility(catalog, false), [catalog[0]]);
+  assert.deepEqual(filterCatalogForDevelopmentVisibility(catalog, false), catalog.slice(0, 2));
   assert.deepEqual(filterCatalogForDevelopmentVisibility(catalog, true), catalog);
 });
 

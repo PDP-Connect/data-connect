@@ -8,8 +8,9 @@ export function isEarlyConnectorTier(tier: ConnectorCatalogEntry["publicTier"] |
   return tier === "preview" || tier === "development";
 }
 
+/** Released and preview sources are always offered; one still in development needs its switch. An unknown tier is never offered. */
 export function isConnectorTierShownInAdd(tier: ConnectorCatalogEntry["publicTier"], earlyFeatures: boolean): boolean {
-  return tier === "supported" || (earlyFeatures && isEarlyConnectorTier(tier));
+  return tier === "supported" || tier === "preview" || (earlyFeatures && tier === "development");
 }
 
 /**
@@ -30,7 +31,7 @@ export function earlyConnectorNotice(
   return isEarlyConnectorTier(tier) ? `${name} is an early data source. It may stop working.` : null;
 }
 
-/** The existing Early features switch only changes which catalog choices Add presents. */
+/** The switch for sources in development only changes which catalog choices Add presents. */
 export function filterCatalogForDevelopmentVisibility<T extends Pick<ConnectorCatalogEntry, "publicTier">>(
   catalog: readonly T[],
   developmentSources: boolean,
