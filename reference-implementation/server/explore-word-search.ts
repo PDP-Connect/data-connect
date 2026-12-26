@@ -4,7 +4,13 @@
 /** The storage side of `rs.explore.word_search` on SQLite and PostgreSQL. See operations/rs-explore-word-search. */
 
 import { setImmediate as yieldImmediate } from "node:timers/promises";
-import type { ExploreTimelinePartition } from "../operations/rs-explore-timeline/index.ts";
+import type {
+  ExploreTimelineDependencies,
+  ExploreTimelinePartition,
+  PartitionPageInput,
+  PartitionPageResult,
+  PartitionRow,
+} from "../operations/rs-explore-timeline/index.ts";
 import { partitionKey, type WordSearchDependencies } from "../operations/rs-explore-word-search/index.ts";
 import { buildExploreTimelineDeps } from "./explore-timeline-substrate.ts";
 import { type PersonScope, requirePersonScope } from "./person-scope.ts";
@@ -22,6 +28,9 @@ import {
 /** Up to this many matches are read and sorted by date. With more, the records are walked from the newest back. */
 export const NAMED_MATCHES = { postgres: 5000, sqlite: 20_000 };
 
+/** SQLite reads this many named records at once. */
+const SQLITE_NAMED_PIECE = 500;
+
 type SearchManifest = Parameters<typeof lexicalStreamGaps>[0]["manifest"];
 
 /** The manifests of the services this person has connections to. */
@@ -34,10 +43,41 @@ async function readManifests(person: PersonScope): Promise<Map<string, SearchMan
   );
 }
 
+const bytesDescending = (a: string, b: string): number => Buffer.compare(Buffer.from(b), Buffer.from(a));
+/** The order of a SQLite page: by bytes. JavaScript compares some characters, such as emoji, in another order. */
+const compareSqliteRows = (a: PartitionRow, b: PartitionRow): number =>
+  bytesDescending(a.semanticTime, b.semanticTime) || bytesDescending(a.recordKey, b.recordKey);
+
+/**
+ * A page of named records on SQLite, newest first. Each of them is read to know its date, and a SQLite read holds the
+ * server, so a long list is read in pieces.
+ */
+async function sqliteNamedPage(
+  input: PartitionPageInput,
+  keys: readonly string[],
+  pieceSize: number,
+  fetchPage: ExploreTimelineDependencies["fetchPartitionPage"]
+): Promise<PartitionPageResult> {
+  let rows: PartitionRow[] = [];
+  let hasMore = false;
+  for (let start = 0; start < keys.length; start += pieceSize) {
+    // biome-ignore lint/performance/noAwaitInLoops: one piece at a time is the point.
+    const piece = await fetchPage({ ...input, recordKeys: keys.slice(start, start + pieceSize) });
+    rows = [...rows, ...piece.rows].sort(compareSqliteRows);
+    hasMore ||= piece.hasMore || rows.length > input.limit;
+    rows = rows.slice(0, input.limit);
+  }
+  return { hasMore, rows };
+}
+
 export async function buildWordSearchDeps(
   scope: PersonScope,
   q: string,
-  { namedMatches, walkRecords }: { namedMatches?: number; walkRecords?: number } = {}
+  {
+    namedMatches,
+    namedPiece = SQLITE_NAMED_PIECE,
+    walkRecords,
+  }: { namedMatches?: number; namedPiece?: number; walkRecords?: number } = {}
 ): Promise<WordSearchDependencies> {
   const person = requirePersonScope(scope);
   const isPostgres = isPostgresStorageBackend();
@@ -52,6 +92,13 @@ export async function buildWordSearchDeps(
   const timeline = buildExploreTimelineDeps(person);
   const connectorTypes = new Map<string, string>();
   let sqliteTurn: Promise<void> = Promise.resolve();
+  const sqlitePage: ExploreTimelineDependencies["fetchPartitionPage"] = async (input) => {
+    // A SQLite read holds the server. Pages asked for together wait for each other here, so that other requests get in
+    // between any two of them.
+    sqliteTurn = sqliteTurn.then(() => yieldImmediate());
+    await sqliteTurn;
+    return timeline.fetchPartitionPage(input);
+  };
 
   return {
     excerpt({ connectorType, data, inWordIndex, stream }) {
@@ -123,10 +170,7 @@ export async function buildWordSearchDeps(
       ...timeline,
       async fetchPartitionPage(input) {
         if (!isPostgres) {
-          // A SQLite read holds the server. Pages asked for together wait for each other here, so that other requests
-          // get in between any two of them.
-          sqliteTurn = sqliteTurn.then(() => yieldImmediate());
-          await sqliteTurn;
+          return input.recordKeys ? sqliteNamedPage(input, input.recordKeys, namedPiece, sqlitePage) : sqlitePage(input);
         }
         return timeline.fetchPartitionPage(
           postgresQueryText === null
