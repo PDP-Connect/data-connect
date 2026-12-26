@@ -308,23 +308,33 @@ test("a changed approval states cost, readers and address in the way's own plain
   assert.deepEqual(bare.changes, ["The way this address is set up has changed. What it costs and who can read it have not."]);
 });
 
-test("for an assistant on the internet the library's first way is recommended when its address stays the same; the order is the library's", () => {
-  const stays = way("stays:attached", "Stays", { addressMayChange: false });
-  const changes = way("changes:session", "Changes", { addressMayChange: true });
+test("for an assistant on the internet the first way is recommended when it is a lasting internet address; the order is the server's", () => {
+  const lasting = way("lasting:durable", "Lasting", { kind: "durable", lifetime: "lasting", addressMayChange: false });
+  const temporary = way("temporary:session", "Temporary");
+  // It keeps its address, but only as long as the app runs.
+  const session = way("session:attached", "Session", { addressMayChange: false });
+  const own = way("own:durable", "Own", { kind: "durable", lifetime: "lasting", addressMayChange: false, reach: "unknown" });
   const rows = (...ways: ReturnType<typeof way>[]) =>
     wayRows({ ways, absent: [] }, { name: "Claude", reach: "internet" }).map((row) => [row.id, row.recommended]);
-  assert.deepEqual(rows(stays, changes), [["stays:attached", true], ["changes:session", false]]);
-  assert.deepEqual(rows(changes, stays), [["changes:session", false], ["stays:attached", false]], "an address that can change is not recommended for an assistant");
+  assert.deepEqual(rows(lasting, temporary, own), [["lasting:durable", true], ["temporary:session", false], ["own:durable", false]]);
+  for (const other of [temporary, session, own]) {
+    assert.deepEqual(rows(other, lasting), [[other.id, false], ["lasting:durable", false]], `${other.id} is not recommended`);
+  }
   // The settings page has no assistant to choose for.
-  assert.deepEqual(wayRows({ ways: [stays, changes], absent: [] }, undefined).map((row) => row.recommended), [false, false]);
+  assert.deepEqual(wayRows({ ways: [lasting, temporary], absent: [] }, undefined).map((row) => row.recommended), [false, false]);
 });
 
-test("a setup step with plain words shows them, and keeps its facts behind Connection details", () => {
-  const facts = [{ id: "action.command", label: "Runs", value: "start --now", group: "g", affectsConsent: true, source: "action", asOf: null, known: true as const }];
+test("a step the person does on their own shows its command; a step DataConnect carries out keeps it behind Connection details", () => {
+  const facts = [
+    { id: "action.command", label: "Command", value: "start --now", group: "g", affectsConsent: true, source: "action", asOf: null, known: true as const },
+    { id: "action.requires.0", label: "Needs program", value: "starter", group: "g", affectsConsent: true, source: "action", asOf: null, known: true as const },
+  ];
   const words = { title: "Start the program", body: "Open it on this computer.", help: "When it is done, the next step comes by itself.", support: "start --now" };
-  const plain = stepView(step({ kind: "approve", facts, words }));
-  assert.deepEqual([plain.body, plain.help, plain.factsFolded, plain.technicalNotes], [words.body, words.help, true, []]);
-  assert.deepEqual(plain.facts, [{ label: "Runs", value: "start --now" }], "what the yes covers can still be read");
+  const own = stepView(step({ kind: "approve", facts, words }));
+  assert.deepEqual([own.body, own.help, own.byPerson, own.command, own.factsFolded, own.technicalNotes], [words.body, words.help, true, "start --now", true, []]);
+  assert.deepEqual(own.facts, [{ label: "Needs program", value: "starter" }], "the command is shown once");
+  const carriedOut = stepView(step({ kind: "approve", facts, words: { ...words, help: null } }));
+  assert.deepEqual([carriedOut.byPerson, carriedOut.command, carriedOut.facts.length], [false, null, 2], "what the yes covers can still be read");
   const bare = stepView(step({ kind: "approve", facts, words: { title: "Start", body: "Technical text", help: null } }));
   assert.deepEqual([bare.body, bare.factsFolded, bare.technicalNotes], [null, false, ["Technical text"]]);
 });

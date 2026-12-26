@@ -18,6 +18,8 @@ export const settingsPracticeNames = [
 	"turning-on",
 	"service-sign-in",
 	"typed-step",
+	"own-step",
+	"closed-outside",
 	"on-public",
 	"on-private",
 	"failed-service",
@@ -49,9 +51,9 @@ type PracticeWay = {
 	free: boolean;
 };
 const practiceWays: PracticeWay[] = [
-	{ id: "tailscale-funnel:attached", need: "internet", name: "Tailscale · public address", address: "You get a public web address that stays the same.", cost: "It is free and needs a Tailscale account.", needs: "Tailscale must already be installed and signed in on this computer, with Funnel allowed for your Tailscale network.", readers: "Tailscale carries everything that passes through but cannot read it. Only this computer can.", addressMayChange: false, providerReads: false, free: true },
+	{ id: "tailscale-funnel:durable", need: "internet", name: "Tailscale · public address", address: "You get a public web address that stays the same.", cost: "It is free and needs a Tailscale account.", needs: "The Tailscale app, signed in on this computer, with Funnel allowed for your Tailscale network. The setup asks for what is missing, step by step.", readers: "Tailscale carries everything that passes through but cannot read it. Only this computer can.", addressMayChange: false, providerReads: false, free: true },
 	{ id: "localhost-run:session", need: "internet", name: "Temporary address", address: "You get a public web address for a quick test. It changes from time to time, and pages load slowly.", cost: "It is free and needs no account.", needs: "The ssh command must already be on this computer.", readers: "localhost.run carries everything that passes through and can read it.", addressMayChange: true, providerReads: true, free: true },
-	{ id: "tailscale-private:attached", need: "tailnet", name: "Tailscale · your Tailscale network", address: "You get an address that works only on devices in your Tailscale network, and it stays the same.", cost: "It needs a Tailscale account. Check your Tailscale plan for cost.", needs: "Tailscale must already be installed and signed in on this computer.", readers: "Only this computer can read what passes through. Anyone your Tailscale network allows can connect, and on a shared network that can include other people.", addressMayChange: false, providerReads: false, free: false },
+	{ id: "tailscale-private:durable", need: "tailnet", name: "Tailscale · your Tailscale network", address: "You get an address that works only on devices in your Tailscale network, and it stays the same.", cost: "It needs a Tailscale account. Check your Tailscale plan for cost.", needs: "The Tailscale app, signed in on this computer. The setup asks for what is missing, step by step.", readers: "Only this computer can read what passes through. Anyone your Tailscale network allows can connect, and on a shared network that can include other people.", addressMayChange: false, providerReads: false, free: false },
 ];
 const practiceDisclosures = (way: PracticeWay): ApprovalDisclosures => ({
 	reach: way.need,
@@ -63,8 +65,7 @@ const practiceDisclosures = (way: PracticeWay): ApprovalDisclosures => ({
 });
 const listedWay = (way: PracticeWay) => ({
 	id: way.id,
-	kind: "session" as const,
-	lifetime: "session" as const,
+	...(way.id.endsWith(":durable") ? { kind: "durable" as const, lifetime: "lasting" as const } : { kind: "session" as const, lifetime: "session" as const }),
 	words: { name: way.name, address: way.address, cost: way.cost, needs: way.needs, readers: way.readers, confirm: null, support: null },
 	facts: [],
 	steps: 1,
@@ -132,6 +133,25 @@ export function buildSettingsPractice(
 								words: { title: "Provide your ngrok details", body: "DataConnect keeps this token on this computer.", help: null, field: "ngrok agent authtoken" },
 							}),
 						})
+					: name === "own-step"
+						? snapshot({
+								status: "needs-you",
+								step: step({
+									kind: "approve",
+									words: { title: "Start Tailscale", body: "Open the Tailscale app and connect it. On Linux, run this in a terminal: sudo systemctl start tailscaled", help: "When it is done, the next step comes by itself.", support: "Start tailscaled" },
+									facts: [{ id: "action.command", label: "Command", value: "sudo systemctl start tailscaled", known: true, group: "setup-action", affectsConsent: true, source: "action", asOf: null }],
+								}),
+							})
+					: name === "closed-outside"
+						? snapshot({
+								status: "needs-you",
+								step: step({
+									kind: "approve",
+									reason: "approval-ended",
+									words: { title: "Turn on a Tailscale public address?", body: "DataConnect will get a public web address from Tailscale. It is free and needs a Tailscale account. Tailscale carries everything that passes through but cannot read it. Only this computer can. The address stays the same.", help: null, support: "Tailscale Funnel" },
+									disclosures: practiceDisclosures(practiceWays[0]!),
+								}),
+							})
 					: name.startsWith("on-")
 						? snapshot({
 								status: "on",
@@ -165,11 +185,11 @@ export function buildSettingsPractice(
 	const state = {
 		passwordSet: !["desktop-fresh", "password"].includes(name),
 		route,
-		stayOn: null,
+		stayOn: name === "closed-outside" ? { state: "needs-you", reason: "approval-ended", routeId: null } : null,
 	};
 	const request: typeof requestReachability = async (path, body) => {
 		if (path === "/state") return { ok: true, data: state };
-		if (path === "/ways") return { ok: true, data: { ways: practiceWays.map(listedWay), absent: [] } };
+		if (path.split("?")[0] === "/ways") return { ok: true, data: { ways: practiceWays.map(listedWay), absent: [] } };
 		if (path === "/host-settings")
 			return {
 				ok: true,
@@ -225,6 +245,10 @@ export function buildSettingsPractice(
 													? /Sign in to Tailscale/
 													: name === "typed-step"
 														? /ngrok/
+													: name === "own-step"
+														? /Start Tailscale/
+													: name === "closed-outside"
+														? /closed outside DataConnect/
 														: /Off/;
 	return {
 		name,

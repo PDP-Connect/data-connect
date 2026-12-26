@@ -41,6 +41,11 @@ export const DONT_ALLOW = "Don’t allow";
 export const CANCEL = "Cancel";
 export const COPY_DETAILS = "Copy details for support";
 export const OPEN_STEP_DONE = "Done";
+/** The person said a step was done and the library asks the same step again: it looked and did not find it done. */
+export const NOT_DONE_YET = "DataConnect can’t see that this is done yet.";
+export const COMMAND_LEAD = "Command for the terminal";
+/** The library's fact that holds the command of a setup step, on one line as a shell takes it. */
+const COMMAND_FACT = "action.command";
 export const CONTINUE = "Continue";
 export const SAVE_SECRET = "Save";
 export const HEADLINE_ON = "On";
@@ -113,6 +118,10 @@ export type StepView = {
    * what the way states changed: that one shows its facts and is answered with Allow or Don't allow.
    */
   confirm: boolean;
+  /** The person does this step on their own (in a browser, in another app) and answers Done; the page does nothing for them. */
+  byPerson: boolean;
+  /** The command the person runs for such a step. */
+  command: string | null;
   /** The step's technical text, for "Copy details for support". */
   support: string | null;
   title: string | null;
@@ -195,10 +204,15 @@ export function stepView(step: RouteStep): StepView {
   // A step with its own technical text (`support`) says in plain words what to do; without one its body is that technical text.
   const plain = text(step.words.support) !== null;
   const technical = setupApproval && !plain;
+  // The library gives a setup approval a help line only when the step is done elsewhere and goes on by itself. One it carries out has none.
+  const byPerson = step.kind === "open" || (setupApproval && plain && step.reason === null && text(step.words.help) !== null);
+  const command = byPerson ? step.facts.find((fact) => fact.id === COMMAND_FACT) : undefined;
   const sentences = changed ? changedWaySentences(step.disclosures) : [];
   return {
     kind: step.kind,
     confirm,
+    byPerson,
+    command: command ? factValue(command) : null,
     support: text(step.words.support),
     title: text(step.words.title),
     body: technical ? null : text(step.words.body),
@@ -211,7 +225,7 @@ export function stepView(step: RouteStep): StepView {
     // A changed approval lists no raw value: its facts, the local address and how it was checked stay in `support`
     // ("Copy details for support"), where every other technical text of a step is.
     factsFolded: setupApproval && plain,
-    facts: setupApproval ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
+    facts: setupApproval ? step.facts.filter((fact) => fact !== command).map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
     target: setupApproval ? text(step.target) : null,
     reach: setupApproval ? place(step.reach) : null,
     checkedFrom: setupApproval ? place(step.check?.vantage) : null,
@@ -273,13 +287,14 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
 
 /**
  * The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. The
- * library lists its best way first; for such an assistant that one is recommended when its address stays the same.
+ * server lists the lasting ways first for such an assistant, and the first one is recommended. A way whose reach is not
+ * known is the owner's own address: it is there to be chosen, never recommended.
  */
 export function wayRows(ways: WaysAnswer | null, assistant: ViewInput["assistant"]): WayRow[] {
   const listed = (ways?.ways ?? []).filter((way) => assistant?.reach !== "internet" || way.need === "internet");
   return listed.map((way, index) => ({
     ...wayRow(way, assistant),
-    recommended: index === 0 && assistant?.reach === "internet" && !way.addressMayChange,
+    recommended: index === 0 && assistant?.reach === "internet" && way.lifetime === "lasting" && way.reach === "internet",
   }));
 }
 

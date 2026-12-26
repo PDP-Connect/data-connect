@@ -167,7 +167,8 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
     stayOn: service().stayOn(),
   }));
   // The ways this computer can be reached now, recommended first, and why the others are not offered.
-  get("/ways", async () => service().ways());
+  // `?for=assistant`: for an assistant on the internet, so lasting addresses come first.
+  get("/ways", async (request) => service().ways({ forAssistant: request.query?.for === "assistant" }));
   post("/start", async (request) => {
     const input = body(request);
     if (input.retryRevision !== undefined) return service().retry(input.retryRevision);
