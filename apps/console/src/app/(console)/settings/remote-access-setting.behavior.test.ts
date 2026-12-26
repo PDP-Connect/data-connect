@@ -417,19 +417,23 @@ test("Turn on in the list also answers the way's own first question when it stat
   const confirm = { title: "Turn on a temporary address?", body: "DataConnect will get a public web address. It is free." };
   const facts = changedDisclosures({ cost: { kind: "free", summary: "Free" } });
   const listed = way("temporary:session", "Temporary address", { disclosures: facts, words: { ...way("x", "Temporary address").words, confirm } });
-  const run = async (asked: Parameters<typeof needsYou>[0], answer: () => unknown = () => ok(snapshot({ intent: "on", status: "starting", revision: 5 }))) => {
+  const run = async (asked: Parameters<typeof needsYou>[0], answer: () => unknown = () => ok(snapshot({ intent: "on", status: "starting", revision: 5 })), wayId = "temporary:session", startFails = false) => {
     let route: unknown = null;
     let result: { answers: unknown[]; text: string; asks: boolean } | null = null;
     await withScreen({
       "/state": () => stateOf(route),
       "/ways": waysOf(listed),
-      "/start": () => { route = needsYou(asked); return ok(route); },
+      "/start": () => {
+        route = { ...needsYou(asked), way: { id: wayId, kind: "session", lifetime: "session", words: { name: "Temporary address" }, provider: {} } };
+        return startFails ? fail("internal_error") : ok(route);
+      },
       "/answer": () => { const given = answer() as { ok: boolean; data?: unknown }; if (given.ok) route = given.data; return given as never; },
-    }, async ({ calls, text, has, settle, container }) => {
+    }, async ({ calls, text, has, press, settle, container }) => {
       const button = container.querySelector<HTMLButtonElement>("button[aria-label='Turn on Temporary address']");
       assert.ok(button);
       await act(async () => button.click());
       await settle();
+      if (startFails) await press("Check again");
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
       await settle();
       result = { answers: calls.filter((call) => call.url === "/answer").map((call) => call.body), text: text(), asks: has("Cancel") || has("Don’t allow") };
@@ -452,6 +456,12 @@ test("Turn on in the list also answers the way's own first question when it stat
   assert.deepEqual(changed.answers, [], "a way that changed since it was approved is asked");
   const unstated = await run({ ...first, disclosures: null });
   assert.deepEqual(unstated.answers, []);
+
+  const another = await run(first, undefined, "other:session");
+  assert.deepEqual(another.answers, [], "another way is asked, even with the same words and facts");
+  const notStarted = await run(first, undefined, undefined, true);
+  assert.deepEqual(notStarted.answers, [], "a start that failed answers nothing that is started later");
+  assert.equal(notStarted.asks, true);
 
   const failed = await run(first, () => fail("internal_error"));
   assert.deepEqual(failed.answers, [yes], "a failed answer is not sent again by itself");

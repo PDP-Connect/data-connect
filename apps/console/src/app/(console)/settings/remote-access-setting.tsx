@@ -425,7 +425,13 @@ export function RemoteAccessSetting({
   const turnOn = (way: WayRow) => {
     setPressedWay(ways?.ways.find(({ id, need }) => id === way.id && need === way.need) ?? null);
     return change(async () => {
-      adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
+      try {
+        adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
+      } catch (failure) {
+        // It did not start, so the press answers nothing that is started later or elsewhere.
+        setPressedWay(null);
+        throw failure;
+      }
       await refresh();
     });
   };
@@ -522,7 +528,8 @@ export function RemoteAccessSetting({
   const alreadyAnswered = pressedWay !== null && pressAnswers(pressedWay, answer?.route);
   // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
   const answerFromPress = useEffectEvent(() => {
-    if (step) void answerStep(step, { approve: true }).finally(() => { if (mounted.current) setPressedWay(null); });
+    // Compared again at the moment of sending: the step may have been replaced since the page was drawn.
+    if (step && pressedWay && pressAnswers(pressedWay, answer?.route)) void answerStep(step, { approve: true }).finally(() => { if (mounted.current) setPressedWay(null); });
   });
   useEffect(() => {
     if (!alreadyAnswered || busy) return;

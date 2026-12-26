@@ -140,6 +140,19 @@ test("choosing the data source in the list is the yes: its page installs once, a
       assert.equal(installCalls.length, 1, "the press counts once");
       assert.equal(container.querySelector("button")?.textContent, "Add Example");
     });
+    // The source was already there, so its page never used the press up; much later it needs installing again.
+    const now = Date.now();
+    const clock = mock.method(Date, "now", () => now);
+    chooseToAdd("example");
+    clock.mock.mockImplementation(() => now + 31_000);
+    try {
+      await mount(page("example"), async (container) => {
+        assert.equal(installCalls.length, 1, "an old press is no yes");
+        assert.equal(container.querySelector("button")?.textContent, "Add Example");
+      });
+    } finally {
+      clock.mock.restore();
+    }
   } finally {
     chooseToAdd(null);
     installOk = true;

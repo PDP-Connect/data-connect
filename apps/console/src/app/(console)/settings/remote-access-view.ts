@@ -222,6 +222,7 @@ export function stepView(step: RouteStep): StepView {
 export function pressAnswers(pressed: ListedWay, route: RouteSnapshot | null | undefined): boolean {
   const step = route?.step;
   if (route?.status !== "needs-you" || step?.kind !== "approve" || step.reason !== "first-time") return false;
+  if (route.way && route.way.id !== pressed.id) return false;
   if (!pressed.disclosures || !step.disclosures || !pressed.words.cost || !pressed.words.readers || !pressed.words.address) return false;
   const confirm = pressed.words.confirm;
   if (!confirm || step.words.title !== confirm.title || step.words.body !== confirm.body) return false;
