@@ -28,7 +28,8 @@ import {
   canonicalConnectorKey,
   classifyConnectorIntentModality,
   connectorKeyFromManifest,
-  manualUploadSetupFromManifest,
+  type FileExportInstructions,
+  fileExportInstructionsFromManifest,
   type ProofProvenance,
   type StaticSecretSetupFieldLike,
   staticSecretCredentialCaptureFromManifest,
@@ -360,6 +361,8 @@ export interface ConnectorCatalogEntry {
   credentialKind?: string;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
+  /** Passive instructions for an existing folder-style setup. */
+  folderExportHelp?: FileExportInstructions;
   /** Manifest-authored setup description, when the setup modality provides one. */
   setupDescription: string | null;
   /** Manifest-authored setup help text, when the setup modality provides one. */
@@ -407,6 +410,14 @@ function listingNoteFromPublicListing(
   return cleanManifestText(listing?.rationale) ?? cleanManifestText(listing?.proof_gate);
 }
 
+export function folderExportHelpFromManifest(manifest: CatalogManifestLike | null | undefined): FileExportInstructions | null {
+  if (!Object.hasOwn(manifest?.runtime_requirements?.bindings ?? {}, "filesystem") ||
+    manifest?.setup?.modality === "manual_or_upload") {
+    return null;
+  }
+  return fileExportInstructionsFromManifest(manifest);
+}
+
 function setupCopyFromManifest(manifest: CatalogManifestLike): {
   description: string | null;
   helpText: string | null;
@@ -416,7 +427,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
   declaresKey: boolean;
   credentialKind: string | null;
 } {
-  const uploadSetup = manualUploadSetupFromManifest(manifest);
+  const uploadSetup = fileExportInstructionsFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
   // A package that is not installed yet declares its credential kind with no
   // fields yet; the declared kind alone still names how it connects.
@@ -446,7 +457,7 @@ function externalDocsFromManifest(manifest: CatalogManifestLike): ConnectorExter
 }
 
 function acquisitionPathsFromManifest(manifest: CatalogManifestLike): ConnectorAcquisitionPath[] {
-  const uploadSetup = manualUploadSetupFromManifest(manifest);
+  const uploadSetup = fileExportInstructionsFromManifest(manifest);
   if (!uploadSetup) {
     return [];
   }
@@ -498,8 +509,10 @@ export function buildConnectorCatalog(
       ...(deploymentEnv ? { deploymentEnv } : {}),
     });
     const setupCopy = setupCopyFromManifest(manifest);
+    const folderExportHelp = folderExportHelpFromManifest(manifest);
     const entry: ConnectorCatalogEntry = {
       acquisitionPaths: acquisitionPathsFromManifest(manifest),
+      ...(folderExportHelp ? { folderExportHelp } : {}),
       ...serviceDisplayFromManifest(manifest),
       connectorKey,
       deploymentReadiness: plan.deploymentReadiness,
@@ -764,10 +777,12 @@ export function buildOwnerConnectorCatalog(
       supportState,
     });
     const setupCopy = setupCopyFromManifest(manifestForCopy);
+    const folderExportHelp = folderExportHelpFromManifest(manifestForCopy);
     const definition = definitionFromTemplate(template);
     const exactKey = canonicalConnectorKey(connectorKey);
     const entry: ConnectorCatalogEntry = {
       acquisitionPaths: acquisitionPathsFromManifest(manifestForCopy),
+      ...(folderExportHelp ? { folderExportHelp } : {}),
       ...serviceDisplayFromManifest(manifestForCopy),
       connectorKey: exactKey,
       deploymentReadiness,

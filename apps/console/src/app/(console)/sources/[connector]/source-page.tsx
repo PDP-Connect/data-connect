@@ -136,6 +136,8 @@ import {
 import { acknowledgeConnectionLossAction, confirmCoverageHorizonAction } from "./confirmation-actions.ts";
 import type { ConfigRevisionWire, ConnectionConfigWire } from "./connection-config-view-model.ts";
 import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection-configuration.tsx";
+import { FolderExportHelp } from "../add/connect-bodies.tsx";
+import { folderExportHelpFromManifest } from "../../lib/connection-catalog.ts";
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
@@ -1092,12 +1094,15 @@ export function ConnectorPageView({
       {!archived && !neverConnected ? <RecentRunsSection historyHref={syncHistoryHref} language={language} name={serviceName} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
           {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
           {configuration && !neverConnected ? (
-            <ConnectionConfiguration
-              config={configuration}
-              connectionId={connectorInstanceId ?? connectionId}
-              connectorId={connectorId}
-              revisions={configRevisions}
-            />
+            <>
+              {!archived ? <FolderExportHelp help={folderExportHelpFromManifest(manifest)} /> : null}
+              <ConnectionConfiguration
+                config={configuration}
+                connectionId={connectorInstanceId ?? connectionId}
+                connectorId={connectorId}
+                revisions={configRevisions}
+              />
+            </>
           ) : null}
           <SourceManage neverConnected={neverConnected}>
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} overdueStatedAbove={stateSentence.overdueScheduleStated === true} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}

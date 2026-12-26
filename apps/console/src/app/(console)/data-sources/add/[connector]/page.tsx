@@ -16,6 +16,7 @@ import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../../../sources/add/connect-parts.tsx";
 import { GettingReady } from "../../../sources/add/getting-ready.tsx";
 import { ProgramConnect } from "../../../sources/add/program-connect.tsx";
+import { FolderExportHelp } from "../../../sources/add/connect-bodies.tsx";
 import { DevelopmentSetup, OpenDevelopmentSetup } from "../../../sources/add/development-setup.tsx";
 import { connectPageHref, isProgramService } from "../../../sources/add/service-setup-href.ts";
 
@@ -79,6 +80,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     body = (
       <ConnectTask {...service}>
         <NewServiceNote name={entry.displayName} tier={entry.publicTier} />
+        <FolderExportHelp help={entry.folderExportHelp} />
         <ProgramConnect connectorKey={entry.connectorKey} name={entry.displayName} />
       </ConnectTask>
     );

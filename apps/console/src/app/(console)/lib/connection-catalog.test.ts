@@ -175,6 +175,49 @@ function ownerTemplate(
   };
 }
 
+test("folder export words reach the owner catalog without changing the setup action", () => {
+  const base: CatalogManifestLike = {
+    connector_id: "https://registry.pdpp.dev/connectors/example-folder",
+    connector_key: "example-folder",
+    runtime_requirements: { bindings: { filesystem: { required: true } } },
+  };
+  const withWords: CatalogManifestLike = {
+    ...base,
+    setup: {
+      manual_or_upload: {
+        label: "Archive",
+        description: "Read your archive.",
+        help_text: "Save it in your folder.",
+        help_url: "https://example.com/export",
+        acquisition_methods: [{ label: "Export", detail: "Save the archive.", posture: "primary" }],
+      },
+    },
+  };
+  const templates = [ownerTemplate({
+    connectorKey: "example-folder",
+    connectorModality: "local_collector",
+    disposition: "local_collector_enroll",
+    enrollmentKey: "example-folder",
+    setupModality: "local_collector",
+    nextStepKind: "enroll_local_collector",
+  })];
+  const before = buildOwnerConnectorCatalog([base], templates)[0];
+  const after = buildOwnerConnectorCatalog([withWords], templates)[0];
+  assert.ok(before);
+  assert.ok(after);
+  assert.equal(before.folderExportHelp, undefined);
+  assert.equal(after.setupDescription, "Read your archive.");
+  assert.equal(after.setupHelpText, "Save it in your folder.");
+  assert.equal(after.setupHelpUrl, "https://example.com/export");
+  assert.equal(after.folderExportHelp?.label, "Archive");
+  assert.deepEqual(after.acquisitionPaths, [{
+    detail: "Save the archive.", helpUrl: null, label: "Export", platform: null, posture: "primary",
+  }]);
+  assert.equal(after.setupModality, before.setupModality);
+  assert.equal(after.disposition, before.disposition);
+  assert.deepEqual(sourceSetupAction(after), sourceSetupAction(before));
+});
+
 test("owner catalog keeps manifest-known connectors when a template exists", () => {
   // Regression: one registered template used to collapse the whole catalog to
   // that single connector, so connecting a first source hid every other one.
