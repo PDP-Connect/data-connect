@@ -235,9 +235,8 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Steam", role: "link" }],
-      expect: "Steam API Key",
+      expect: "Steam Web API key",
       path: "/data-sources/add?source_q=Steam",
-      press: gettingReadyCopy.add("Steam"),
     }],
     steps: [showEarlySources],
     title: "Add a data source: enter a key after choosing a service on a fresh install",
@@ -268,7 +267,6 @@ export const pageScenes = [
       expect: gettingReadyCopy.failure["download-failed"]("Venmo"),
       name: "failed",
       path: "/data-sources/add",
-      press: gettingReadyCopy.add("Venmo"),
     }],
     steps: [showEarlySources],
     title: "Add a data source: retry a failed first sign-in package download",

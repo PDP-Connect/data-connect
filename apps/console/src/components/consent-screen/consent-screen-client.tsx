@@ -951,6 +951,15 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const hiddenTickedSummary = approvalHiddenTickedSummary(hiddenTickedCount, chosenSources.length - hiddenTickedCount);
   const activeSource = visibleSources[activeIndex];
   const technical = technicalLists(visibleSources);
+  /** The reason stands beside Allow while the list can be out of sight, so pressing it brings the person to the first box. */
+  function goToFirstSource() {
+    const list = pageRef.current?.querySelector("[data-approval-sources]");
+    const box = Array.from(list?.querySelectorAll<HTMLInputElement>("[data-approval-source-label] input:enabled") ?? []).find((input) => !input.closest("[hidden]"));
+    const target = box ?? searchRef.current;
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+  }
+
   function clearSearch() {
     setSearch("");
     setActiveIndex(-1);
@@ -1295,8 +1304,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         {approvalConfirmation}
       </label>
     ) : null,
-    // While Allow is greyed this line is its reason, as plain words directly above the two buttons.
-    reason: reason ? <p key="reason" data-approval-foot="reason" data-approval-reason>{reason}</p> : null,
+    // While Allow is greyed this line is its reason, directly above the two buttons. With nothing ticked, pressing it goes to the list.
+    reason: reason ? <p key="reason" data-approval-foot="reason" data-approval-reason>{nothingChosen ? <Button tone="link" className={styles.reasonAction} onClick={goToFirstSource}>{reason}</Button> : reason}</p> : null,
     summary: summary ? <p key="summary" data-approval-foot="summary" data-approval-summary>{summary}</p> : null,
     technical: null,
   }).bar;
@@ -1381,7 +1390,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       label={model.sources.length ? approvalLabels.read : undefined}
       note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
     >
-      <section aria-label="Data sources" className={styles.recordsSection}>
+      <section aria-label="Data sources" className={styles.recordsSection} data-approval-sources>
         {model.sources.length === 0 ? (
           <div className={styles.searchEmpty}>
             <p>{approvalSourceWords.empty}</p>

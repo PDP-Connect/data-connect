@@ -5056,6 +5056,16 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   ${approvalEndDayBounds.toString()}
   ${approvalEndDayPrefill.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
+  // The reason stands beside Allow while the list can be out of sight, so pressing it brings the person to the first box.
+  const goToSources = document.createElement("button");
+  goToSources.type = "button";
+  goToSources.className = "hosted-ui-picker-link";
+  goToSources.textContent = needsSource;
+  goToSources.addEventListener("click", () => {
+    const target = sourceBoxes().find(box => !box.disabled && !box.closest("[hidden]")) || form.querySelector("[data-approval-search]");
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+  });
   const checkDates = ${JSON.stringify(approvalCheckDates)};
   const chooseEndDate = ${JSON.stringify(approvalChooseEndDate)};
   // "Pick a date": the day the person picked, within the bounds of the person's own calendar.
@@ -5156,7 +5166,11 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       }
     }
     if (reasonLine) {
-      reasonLine.textContent = currentSelection.reason;
+      if (currentSelection.reason === needsSource) {
+        if (!reasonLine.contains(goToSources)) reasonLine.replaceChildren(goToSources);
+      } else {
+        reasonLine.textContent = currentSelection.reason;
+      }
       reasonLine.hidden = !currentSelection.reason;
     }
   };
