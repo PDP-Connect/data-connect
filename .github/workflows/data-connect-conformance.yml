@@ -157,6 +157,7 @@ jobs:
           # tests cannot begin), or the port for the test client's callback was taken (each run picks a new one).
           # Or P4-7 stopped the server only before or after the few milliseconds that count. Such a
           # slice is measured again and never published, so it is red itself and "Re-run failed jobs" repeats it.
+          # A slice in which a rule failed is never measured again: its first receipt is published and judged.
           for attempt in 1 2 3; do
             part="$RUNNER_TEMP/dc-part-$attempt"
             bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host" >/dev/null

@@ -40,6 +40,9 @@ test("a part whose own setup failed says why; a rule the suite cannot run is no 
   const missed = "The account. Here no kill landed between the first effect and that acknowledgement.";
   assess([...normal, row("input:statement-list", missed)]);
   assert.deepEqual(setupFailures(part), [`input:statement-list: ${missed}`], "a stop that missed its moment");
+  const failed = { state: "selected", verdict: "fail", reasons: [{ code: "assert", text: "Wrong answer." }] };
+  assess([...normal, taken, failed]);
+  assert.deepEqual(setupFailures(part), [], "a second run could hide the failure, so the first receipt stands");
 });
 
 test("stages only complete public receipts for the exact plan and checkout", (t) => {

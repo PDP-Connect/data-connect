@@ -44,12 +44,15 @@ const missedMoment = ({ code, text = "" }) => code === "input:statement-list" &&
 
 /**
  * Why this part has to be measured again, one line per cause: its own set-up failed, or a stop missed its moment.
- * Empty when it need not, or when the run left no assessment.
+ * Empty when it need not, or when the run left no assessment. Also empty when a rule failed: a second run could pass by
+ * chance and hide that failure, so this first receipt stands, and what its set-up left unmeasured shows as lost.
  */
 export function setupFailures(source) {
   const file = join(source, "executor", "assessment.json");
   if (!existsSync(file)) return [];
-  const reasons = read(file).records.flatMap((row) => row.reasons ?? [])
+  const { records } = read(file);
+  if (records.some((row) => row.state === "selected" && row.verdict === "fail")) return [];
+  const reasons = records.flatMap((row) => row.reasons ?? [])
     .filter((reason) => setupReasons.has(reason.code) || missedMoment(reason));
   return [...new Set(reasons.map(({ code, text }) => `${code}: ${text}`.replaceAll(/\s+/gu, " ")))];
 }
