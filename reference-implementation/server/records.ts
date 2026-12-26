@@ -247,6 +247,7 @@ import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
 import {
   askDeletionSqlite,
+  forgetAllDeletionsSqlite,
   forgetDeletionSqlite,
   isDeletionApprovedSqlite,
   isDeletionToDecide,
@@ -312,9 +313,11 @@ interface AttemptContext {
   streams?: Record<string, AttemptStreamFacts>;
 }
 type DeviceReservation = Record<string, unknown> & {
+  deviceId?: string;
   inputIndex: number;
   /** Records of this batch that were saved before it restarted. When such a record is gone, its owner cleared it. */
   savedInputIndexes?: ReadonlySet<number>;
+  sourceInstanceId?: string;
 };
 interface RecordIngestOptions {
   attemptContext?: AttemptContext;
@@ -2721,7 +2724,12 @@ async function ingestSqliteRecord(
     if (isDeletionToDecide(record, options)) {
       askDeletionSqlite(
         DERIVED_DELETE_SCOPE,
-        { ...requestedKey, emittedAt: effectiveEmittedAt, runId: options.runId ?? null },
+        {
+          ...requestedKey,
+          device: options.deviceReservation,
+          emittedAt: effectiveEmittedAt,
+          runId: options.runId ?? null,
+        },
         nowIso()
       );
       return finishDurableOutcome({ kind: "noop" });
@@ -7190,6 +7198,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
   writeTransaction(() => {
     advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, [stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
+    forgetAllDeletionsSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId, stream);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
     forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
@@ -7261,6 +7270,7 @@ export async function deleteAllRecordsForConnector(connectorId: string) {
         advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, instanceStreams);
         for (const stream of instanceStreams) {
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
+          forgetAllDeletionsSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId, stream);
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
           deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);

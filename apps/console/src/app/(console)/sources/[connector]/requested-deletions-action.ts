@@ -19,7 +19,7 @@ export async function answerRequestedDeletionsAction(_previous: string | null, f
   try {
     await answerRequestedDeletions(connectionId, answer, String(formData.get("shown_until") ?? ""));
   } catch {
-    return "Your answer was not saved. Nothing was removed. Try again.";
+    return "We could not confirm your answer. Reload this page: if the question is still there, answer it again.";
   }
   revalidatePath("/data-sources");
   revalidatePath(page);

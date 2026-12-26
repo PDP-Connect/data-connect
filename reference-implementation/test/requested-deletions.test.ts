@@ -17,8 +17,15 @@ import {
   postgresQuery,
   withPostgresTransaction,
 } from "../server/postgres-storage.ts";
-import { deleteRecord, ingestRecord, ingestRecords } from "../server/records.ts";
+import {
+  deleteAllRecords,
+  deleteAllRecordsForConnector,
+  deleteRecord,
+  ingestRecord,
+  ingestRecords,
+} from "../server/records.ts";
 import { applyApprovedDeletions } from "../server/requested-deletions.ts";
+import { issueCollectionRunSequence } from "../server/stores/collection-revision-store.ts";
 import {
   answerHeldDeletions,
   askDeletionPostgres,
@@ -326,28 +333,76 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await deleteRecord(source.target, LIKES, "r001");
     assert.deepEqual((await source.notice())?.held, [{ count: 14, stored: 19, stream: LIKES }]);
   },
-  "a sync on another computer decides about its own and earlier requests": async (source) => {
-    await source.save(undefined, keys(1, 20));
-    const ask = async (id: string, sequence: number): Promise<void> => {
-      await source.sql("UPDATE connector_instances SET run_sequence_issued = ? WHERE connector_instance_id = ?", [
-        sequence,
-        source.id,
-      ]);
-      const request = { connectorInstanceId: source.id, emittedAt: later(), recordKey: id, runId: null, stream: LIKES };
-      if (source.backend === "sqlite") {
-        askDeletionSqlite(SYSTEM, request, later());
-      } else {
-        await withPostgresTransaction((client) => askDeletionPostgres(SYSTEM, client, request, later()));
+  "each computer decides about its own requests, also while another one still syncs": async (source) => {
+    await source.save(undefined, keys(1, 40));
+    const start = async (deviceId: string): Promise<string> => {
+      const runId = `run_deletions_${++count}`;
+      const run = { connectorInstanceId: source.id, deviceId, runId, sourceInstanceId: `src_${deviceId}` };
+      await issueCollectionRunSequence(run);
+      return runId;
+    };
+    const ask = async (deviceId: string, ids: readonly string[]): Promise<void> => {
+      for (const recordKey of ids) {
+        const device = { deviceId, sourceInstanceId: `src_${deviceId}` };
+        const request = { connectorInstanceId: source.id, device, emittedAt: later(), recordKey, runId: null, stream: LIKES };
+        if (source.backend === "sqlite") {
+          askDeletionSqlite(SYSTEM, request, later());
+        } else {
+          await withPostgresTransaction((client) => askDeletionPostgres(SYSTEM, client, request, later()));
+        }
       }
     };
-    await ask("r001", 1);
-    await ask("r002", 2);
-    await ask("r003", 3);
-    const runId = `run_deletions_${++count}`;
-    await source.event(runId, "run.completed", { run_sequence: 2 }, "local_device");
+    const end = async (runId: string): Promise<void> => {
+      await source.event(runId, "run.completed", {}, "local_device");
+      await applyApprovedDeletions();
+    };
+    await start("a");
+    await ask("a", keys(1, 1));
+    const second = await start("a");
+    await ask("a", keys(2, 10));
+    const other = await start("b");
+    await ask("a", keys(11, 15));
+    await ask("b", keys(31, 32));
+    await end(other);
+    assert.deepEqual(await source.live(), [...keys(1, 30), ...keys(33, 40)], "only what computer b asked for");
+    assert.deepEqual(await source.states(), { waiting: 15 });
+    await ask("a", keys(16, 25));
+    await end(second);
+    assert.deepEqual(await source.states(), { held: 25 }, "with what its stopped sync had asked for");
+  },
+  "a sync of named records decides only about its own requests": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    const stopped = await source.start();
+    await source.ask(stopped, keys(1, 2));
+    await source.end(stopped, "cancelled");
+    const named = await source.start();
+    await source.ask(named, keys(3, 3));
+    await source.end(named, "completed", { named_records_only: true });
+    assert.equal(await applyApprovedDeletions(), 1);
+    assert.deepEqual(await source.live(), [...keys(1, 2), ...keys(4, 20)]);
+    assert.deepEqual(await source.states(), { waiting: 2 });
+  },
+  "clearing a kind of data ends its requests, so records sent again stay": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    await source.save(undefined, keys(1, 20), "lists");
+    await source.sync(keys(1, 15));
+    const stopped = await source.start();
+    await source.ask(stopped, keys(16, 17));
+    await source.ask(stopped, keys(1, 1), "lists");
+    await source.end(stopped, "failed");
+    await deleteAllRecords(source.target, LIKES);
+    assert.deepEqual(await source.states(), { waiting: 1 }, "the other kind keeps its request");
+    const again = await source.start();
+    await source.save(again, keys(1, 20));
+    await source.end(again);
     await applyApprovedDeletions();
-    assert.deepEqual(await source.live(), keys(3, 20));
-    assert.deepEqual(await source.states(), { waiting: 1 });
+    assert.deepEqual(await source.live(), keys(1, 20));
+  },
+  "clearing everything of a connector ends the requests too": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    await source.sync(keys(1, 15));
+    await deleteAllRecordsForConnector(CONNECTOR);
+    assert.deepEqual(await source.states(), {});
   },
 };
 

@@ -358,11 +358,10 @@ function completedSync(event: RunHistorySpineEvent, terminalStatus: string): Com
   if (!(connectorInstanceId && runId && isPersistedRunSucceeded(terminalStatus)) || event.data.recovery_only === true) {
     return null;
   }
-  const { run_sequence: sequence } = event.data;
   return {
-    at: new Date().toISOString(),
     connectorInstanceId,
-    device: event.actorType === "local_device" ? { sequence: typeof sequence === "number" ? sequence : null } : null,
+    namedRecordsOnly: event.data.named_records_only === true,
+    onDevice: event.actorType === "local_device",
     runId,
   };
 }

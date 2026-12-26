@@ -127,6 +127,7 @@ import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
 import { systemScope } from "./person-scope.ts";
 import {
   askDeletionPostgres,
+  forgetAllDeletionsPostgres,
   forgetDeletionsPostgres,
   isDeletionApprovedPostgres,
   isDeletionToDecide,
@@ -364,7 +365,12 @@ interface IngestRecord {
   stream: string;
 }
 
-type DeviceReservation = Record<string, unknown> & { inputIndex: number; savedInputIndexes?: ReadonlySet<number> };
+type DeviceReservation = Record<string, unknown> & {
+  deviceId?: string;
+  inputIndex: number;
+  savedInputIndexes?: ReadonlySet<number>;
+  sourceInstanceId?: string;
+};
 
 interface IngestOptions {
   /** See RecordIngestOptions.approvedDeletion in server/records.ts. */
@@ -2562,7 +2568,12 @@ export async function postgresIngestRecord(
         await askDeletionPostgres(
           REQUESTED_DELETION_SCOPE,
           client,
-          { ...requestedKey, emittedAt: effectiveEmittedAt, runId: options.runId ?? null },
+          {
+            ...requestedKey,
+            device: options.deviceReservation,
+            emittedAt: effectiveEmittedAt,
+            runId: options.runId ?? null,
+          },
           nowIso()
         );
         return finishDurableOutcome({ kind: "noop" });
@@ -4586,6 +4597,7 @@ async function deletePostgresRecordTailForPair(
     `DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2 AND NOT ${OWNER_HELD_ROW_SQL}`,
     [connectorInstanceId, stream]
   );
+  await forgetAllDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId, stream);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

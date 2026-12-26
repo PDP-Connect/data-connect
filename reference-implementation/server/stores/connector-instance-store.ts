@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isPersonDisabled } from "./people-store.ts";
-import { forgetConnectionDeletionsSqlite } from "./requested-deletion-store.ts";
+import { forgetAllDeletionsPostgres, forgetAllDeletionsSqlite } from "./requested-deletion-store.ts";
 import { assertNotRecoveredFragment } from "../recovered-fragment.ts";
 import { createHash } from "node:crypto";
 import {
@@ -1533,7 +1533,7 @@ export function createSqliteConnectorInstanceStore() {
         // run_id claim must never become reusable), and the browser-surface
         // replacement ledger.
         exec(referenceQueries.connectorInstancesDeleteDetailGapsByInstance, [connectorInstanceId]);
-        forgetConnectionDeletionsSqlite(REQUESTED_DELETION_SCOPE, connectorInstanceId);
+        forgetAllDeletionsSqlite(REQUESTED_DELETION_SCOPE, connectorInstanceId);
         exec(referenceQueries.connectorInstancesDeleteSchedulerLastRunTimeByInstance, [connectorInstanceId]);
         exec(referenceQueries.connectorInstancesDeleteSourceWebhookRunReceiptsByInstance, [connectorInstanceId]);
         exec(referenceQueries.connectorInstancesDeleteDeviceIngestBatchOutcomesByInstance, [connectorInstanceId]);
@@ -2534,10 +2534,10 @@ export function createPostgresConnectorInstanceStore() {
           await client.query("DELETE FROM grant_connector_state WHERE connector_instance_id = $1", [
             connectorInstanceId,
           ]);
+          await forgetAllDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId);
           // Per-connection tables with no FK cascade (see the SQLite arm).
           for (const table of [
             "connector_detail_gaps",
-            "connector_requested_deletions",
             "scheduler_last_run_times",
             "source_webhook_run_receipts",
             "device_ingest_batch_outcomes",

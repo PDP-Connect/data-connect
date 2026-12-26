@@ -1760,7 +1760,7 @@ test("the source’s page asks before many records are removed, and only mention
   model.source.requested_deletions = { decided_at: null, held: [], waiting: 2 };
   const few = await shown();
   assert.equal(few.held, null);
-  assert.match(few.waiting?.textContent ?? "", /^2 records are no longer on .+\. They will be removed here after the next complete sync\.$/u);
+  assert.match(few.waiting?.textContent ?? "", /^2 records are no longer on .+\. The next complete sync decides whether they are removed here\.$/u);
 
   model.source.requested_deletions = {
     decided_at: "2026-07-16T12:00:00.000Z",

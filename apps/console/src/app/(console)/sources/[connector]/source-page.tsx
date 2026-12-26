@@ -1267,8 +1267,8 @@ function RequestedDeletionsNotice({ connectionId, language, manifest, requested,
   if (held.length === 0) {
     return requested?.waiting && !running ? <p className="rr-g-second" data-testid="waiting-deletions">
       {countWords(requested.waiting, {
-        one: `record is no longer on ${serviceName}. It will be removed here after the next complete sync.`,
-        other: `records are no longer on ${serviceName}. They will be removed here after the next complete sync.`,
+        one: `record is no longer on ${serviceName}. The next complete sync decides whether it is removed here.`,
+        other: `records are no longer on ${serviceName}. The next complete sync decides whether they are removed here.`,
       }, language)}
     </p> : null;
   }

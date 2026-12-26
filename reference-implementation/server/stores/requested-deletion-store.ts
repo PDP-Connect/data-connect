@@ -10,7 +10,8 @@
  *   approved  will be deleted (server/requested-deletions.ts carries it out)
  *   kept      the owner keeps the record; the same request does not ask again
  *
- * The row goes away when the source sends the record again, whatever its state, and when the record is deleted. A row
+ * The row goes away when the source sends the record again, whatever its state, when the record is deleted, and when its
+ * kind of data is cleared. A row
  * whose record is no longer stored means nothing: no count includes it, and the next decision removes it.
  *
  * A source that answers wrongly one day (an empty list, another account) would otherwise delete most of what is stored.
@@ -36,7 +37,9 @@ export interface RequestedDeletionKey {
 
 export interface DeletionRequest extends RequestedDeletionKey {
   readonly emittedAt: string;
-  /** The server's own run that asked; null for a run on another computer, which is known by its number only. */
+  /** The computer whose batch asked. A batch does not name its run: that is the newest one this computer started. */
+  readonly device?: { readonly deviceId?: string; readonly sourceInstanceId?: string } | undefined;
+  /** The server's own run that asked; null for a run on another computer. */
   readonly runId: string | null;
 }
 
@@ -81,11 +84,11 @@ const STORED = `EXISTS (SELECT 1 FROM records r
   WHERE r.connector_instance_id = d.connector_instance_id AND r.stream = d.stream AND r.record_key = d.record_key
     AND r.deleted = FALSE)`;
 
-// The number of the newest run on another computer is read with the row: its batches do not name their run.
 const askSql = (_scope: SystemScope): string => `INSERT INTO connector_requested_deletions AS d
     (connector_instance_id, stream, record_key, state, asked_run_id, asked_run_sequence, emitted_at, asked_at)
   SELECT ?, ?, ?, 'waiting', ?,
-         (SELECT ci.run_sequence_issued FROM connector_instances ci WHERE ci.connector_instance_id = ?), ?, ?
+         (SELECT MAX(started.run_sequence) FROM collection_run_sequences started
+           WHERE started.connector_instance_id = ? AND started.device_id = ? AND started.source_instance_id = ?), ?, ?
    WHERE TRUE
   ON CONFLICT (connector_instance_id, stream, record_key) DO UPDATE
     SET asked_run_id = excluded.asked_run_id, asked_run_sequence = excluded.asked_run_sequence,
@@ -98,6 +101,8 @@ const askParams = (request: DeletionRequest, now: string): unknown[] => [
   request.recordKey,
   request.runId,
   request.connectorInstanceId,
+  request.device?.deviceId ?? null,
+  request.device?.sourceInstanceId ?? null,
   request.emittedAt,
   now,
 ];
@@ -118,7 +123,7 @@ export async function askDeletionPostgres(
   requireSystemScope(scope);
   // The casts name the types that a SELECT list does not give its parameters.
   const typed = numbered(askSql(scope)).replace("SELECT $1, $2, $3, 'waiting', $4,", "SELECT $1::text, $2::text, $3::text, 'waiting', $4::text,");
-  await client.query(typed.replace("$6, $7\n", "$6::text, $7::text\n"), askParams(request, now));
+  await client.query(typed.replace("$8, $9\n", "$8::text, $9::text\n"), askParams(request, now));
 }
 
 /** The source sent the record again, or it is deleted now. Call inside the transaction that saves or deletes it. */
@@ -168,40 +173,69 @@ export async function isDeletionApprovedPostgres(
   return (await client.query(numbered(sql), rowParams(key))).rows.length > 0;
 }
 
-/** The connection is removed; PostgreSQL does this in the same list as its other tables. */
-export function forgetConnectionDeletionsSqlite(scope: SystemScope, connectorInstanceId: string): void {
+/** The connection is removed, or one kind of its data is cleared: an old request must not meet a record sent later. */
+export function forgetAllDeletionsSqlite(scope: SystemScope, connectorInstanceId: string, stream?: string): void {
   requireSystemScope(scope);
-  getDb()
-    .prepare("DELETE FROM connector_requested_deletions WHERE connector_instance_id = ?")
-    .run(connectorInstanceId);
+  const sql = "DELETE FROM connector_requested_deletions WHERE connector_instance_id = ?";
+  if (stream === undefined) {
+    getDb().prepare(sql).run(connectorInstanceId);
+  } else {
+    getDb().prepare(`${sql} AND stream = ?`).run(connectorInstanceId, stream);
+  }
+}
+
+/** As `forgetAllDeletionsSqlite`. The rows are locked in one order, as the end of a sync locks them. */
+export async function forgetAllDeletionsPostgres(
+  scope: SystemScope,
+  client: PostgresClient,
+  connectorInstanceId: string,
+  stream?: string
+): Promise<void> {
+  requireSystemScope(scope);
+  const where = `connector_instance_id = $1${stream === undefined ? "" : " AND stream = $2"}`;
+  const params = [connectorInstanceId, ...(stream === undefined ? [] : [stream])];
+  await client.query(
+    `SELECT 1 FROM connector_requested_deletions WHERE ${where} ORDER BY stream, record_key FOR UPDATE`,
+    params
+  );
+  await client.query(`DELETE FROM connector_requested_deletions WHERE ${where}`, params);
 }
 
 /** A sync that ended completely. */
 export interface CompletedSync {
-  readonly at: string;
   readonly connectorInstanceId: string;
+  /** The run read only records that were named, so it says nothing about what other runs asked for. */
+  readonly namedRecordsOnly: boolean;
+  /** The run was on another computer. */
+  readonly onDevice: boolean;
   readonly runId: string;
-  /** Set for a run on another computer: its number, or null when it has none. */
-  readonly device: { readonly sequence: number | null } | null;
 }
 
 /**
  * The waiting rows that this sync decides about: its own and those of earlier syncs that no longer run. What a sync
- * that still runs has asked for stays waiting, so its end decides, when all of its requests are known.
+ * that still runs has asked for stays waiting, so its end decides, when all of its requests are known. The server is not
+ * told when a run on another computer fails, so each computer decides only about what it asked for itself. A computer
+ * that does not number its runs asks and decides without a number.
  */
 function decidedBy(sync: CompletedSync): { params: unknown[]; sql: string } {
+  const base = "d.connector_instance_id = ? AND d.state = 'waiting' AND";
+  if (sync.namedRecordsOnly) {
+    return { params: [sync.connectorInstanceId, sync.runId], sql: `${base} d.asked_run_id = ?` };
+  }
   const own = `(d.asked_run_id IS NOT NULL AND (d.asked_run_id = ? OR NOT EXISTS (
       SELECT 1 FROM run_history h WHERE h.run_id = d.asked_run_id
          AND h.connector_instance_id = d.connector_instance_id AND h.status = 'running')))`;
-  const base = "d.connector_instance_id = ? AND d.state = 'waiting' AND";
-  if (!sync.device) {
+  if (!sync.onDevice) {
     return { params: [sync.connectorInstanceId, sync.runId], sql: `${base} ${own}` };
   }
-  const { sequence } = sync.device;
-  const earlier = sequence === null ? "" : " AND (d.asked_run_sequence IS NULL OR d.asked_run_sequence <= ?)";
+  const sameComputer = `d.asked_run_sequence IN (SELECT started.run_sequence FROM collection_run_sequences ended
+      JOIN collection_run_sequences started ON started.connector_instance_id = ended.connector_instance_id
+       AND started.device_id = ended.device_id AND started.source_instance_id = ended.source_instance_id
+       AND started.run_sequence <= ended.run_sequence
+     WHERE ended.connector_instance_id = d.connector_instance_id AND ended.run_id = ?)`;
   return {
-    params: [sync.connectorInstanceId, sync.runId, ...(sequence === null ? [] : [sequence])],
-    sql: `${base} (${own} OR (d.asked_run_id IS NULL${earlier}))`,
+    params: [sync.connectorInstanceId, sync.runId, sync.runId],
+    sql: `${base} (${own} OR (d.asked_run_id IS NULL AND (d.asked_run_sequence IS NULL OR ${sameComputer})))`,
   };
 }
 
@@ -235,7 +269,8 @@ const forgetGoneSql = (_scope: SystemScope): string => `DELETE FROM connector_re
   WHERE d.connector_instance_id = ? AND NOT ${STORED}`;
 
 /**
- * Decide about the requests of a sync that ended completely, in the transaction that records its end. More than five
+ * Decide about the requests of a sync that ended completely, where its end is recorded: on PostgreSQL in the same
+ * transaction. A server that stops before the decision leaves the requests to the next complete sync. More than five
  * and more than half of one kind of data: all of them are held, of every kind, because it is one cause. While the owner
  * has not answered yet, new ones join the question. Otherwise they are approved.
  */
@@ -255,7 +290,7 @@ export function settleDeletionsSqlite(scope: SystemScope, sync: CompletedSync, d
   };
   const hold = counts.some(({ held }) => Number(held) > 0) || counts.some(isLarge);
   const decided = decidedBy(sync);
-  db.prepare(decideSql(scope, decided.sql)).run(hold ? "held" : "approved", sync.at, ...decided.params);
+  db.prepare(decideSql(scope, decided.sql)).run(hold ? "held" : "approved", new Date().toISOString(), ...decided.params);
   db.prepare(forgetGoneSql(scope)).run(sync.connectorInstanceId);
   tellDecided();
 }
@@ -285,7 +320,12 @@ export async function settleDeletionsPostgres(
     }
   }
   const decided = decidedBy(sync);
-  await client.query(numbered(decideSql(scope, decided.sql)), [hold ? "held" : "approved", sync.at, ...decided.params]);
+  // The time is taken after the lock, so that rows held now are always later than rows that the owner was already shown.
+  await client.query(numbered(decideSql(scope, decided.sql)), [
+    hold ? "held" : "approved",
+    new Date().toISOString(),
+    ...decided.params,
+  ]);
   await client.query(numbered(forgetGoneSql(scope)), [sync.connectorInstanceId]);
   tellDecided();
 }
