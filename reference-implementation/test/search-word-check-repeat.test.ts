@@ -212,25 +212,30 @@ test("a step of the word check does not read the whole index", { concurrency: fa
   });
 });
 
-test("without its row index the word index stays right, and the next start brings the index back", { concurrency: false }, async () => {
+test("without its row indexes the word index stays right, and the next start brings the indexes back", { concurrency: false }, async () => {
   const folder = mkdtempSync(join(tmpdir(), "word-rows-"));
   const file = join(folder, "data.sqlite");
-  const rowIndex = () => getDb().prepare("SELECT 1 FROM sqlite_master WHERE name = 'idx_lexical_search_rows'").get() !== undefined;
+  const rowIndexes = () =>
+    getDb()
+      .prepare("SELECT name FROM sqlite_master WHERE name IN ('idx_lexical_search_places', 'idx_lexical_search_rows') ORDER BY name")
+      .pluck()
+      .all();
+  const both = ["idx_lexical_search_places", "idx_lexical_search_rows"];
   const words = () =>
     getDb().prepare("SELECT record_key, text FROM lexical_search_index WHERE text MATCH 'subject' ORDER BY record_key").all<{ record_key: string; text: string }>().map((row) => `${row.record_key}: ${row.text}`);
   try {
     initDb(file);
     configureSemanticBackend(null);
-    assert.equal(rowIndex(), true);
+    assert.deepEqual(rowIndexes(), both);
     await registerConnector(MANIFEST);
-    // As with a SQLite that refuses the index.
-    getDb().exec("DROP INDEX idx_lexical_search_rows");
+    // As with a SQLite that refuses the indexes, and with a database from the version before.
+    getDb().exec("DROP INDEX idx_lexical_search_rows; DROP INDEX idx_lexical_search_places");
     for (const id of ["a", "b", "a"]) await save(id);
     await round();
     assert.deepEqual(words(), ["a: subject a", "b: subject b"]);
     closeDb();
     initDb(file);
-    assert.equal(rowIndex(), true);
+    assert.deepEqual(rowIndexes(), both);
     await save("c");
     await round();
     assert.deepEqual(words(), ["a: subject a", "b: subject b", "c: subject c"]);

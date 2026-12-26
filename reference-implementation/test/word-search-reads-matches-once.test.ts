@@ -89,7 +89,7 @@ test("a search reads the matches once for all sources and fields, and finds what
       await finishIndexes(source);
     }
     const found = await search("harbour");
-    assert.equal(found.matches, 2, "one statement ranks the matches and one reads the best of them");
+    assert.equal(found.matches, 2, "one statement ranks the matches and one reads the excerpts of the page");
     for (const source of sources) {
       const keys = keysOf(found, source);
       assert.ok(keys.length > 0, source);
@@ -145,7 +145,13 @@ const put = (db: Parameters<typeof putRecord>[0], list: string, key: string, tex
 interface Hit { matched_fields: string[]; record_key: string; snippet?: { field: string; text: string }; stream: string }
 
 /** All pages of a search in `lists`, and of these only in the records in `named`, if given: the owner's, or an app's. */
-async function searchAs(who: "app" | "owner", q: string, lists: readonly string[], named?: readonly string[]): Promise<Hit[]> {
+async function searchAs(
+  who: "app" | "owner",
+  q: string,
+  lists: readonly string[],
+  named?: readonly string[],
+  afterPage?: () => void
+): Promise<Hit[]> {
   const base = wordManifest(CONNECTOR, FIELDS);
   const manifest = { ...base, streams: LISTS.flatMap((name) => base.streams.map((stream) => ({ ...stream, name }))) };
   const streams = lists.map((name) => ({
@@ -179,6 +185,7 @@ async function searchAs(who: "app" | "owner", q: string, lists: readonly string[
     const page = envelope as { data: Hit[]; next_cursor?: string };
     hits.push(...page.data);
     cursor = page.next_cursor;
+    afterPage?.();
   } while (cursor);
   return hits.map(({ matched_fields, record_key, snippet, stream }) => ({ matched_fields, record_key, snippet, stream }) as Hit);
 }
@@ -331,30 +338,119 @@ test("each person's search returns only their own rows, also when it is handed a
       }
     }
     const everyone = [...connections.values()].flat();
-    const rowNumbers = getDb().prepare("SELECT rowid AS id FROM lexical_search_index").all<{ id: number }>().map(({ id }) => id);
     assert.equal(new Set(everyone).size, sources.length * people.length);
-    assert.equal(rowNumbers.length, everyone.length);
+    const everyWindow = everyone.flatMap((instance) => FIELDS.map((field) => ({ field, instance, stream: STREAM })));
+    const everyHit = people.flatMap((person) =>
+      sources.map((source, index) => ({
+        field: "title",
+        instance: connections.get(person)?.[index] as string,
+        key: `${person}-${source}`,
+        stream: STREAM,
+      }))
+    );
 
-    // Hands both statements everything there is, and looks at the rows that they return.
-    const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => Iterable<{ instance_id: string }> };
+    // Hands the three statements (ranks, dates, excerpts) everything there is, and looks at the rows that they return.
+    const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as {
+      iterate: (...args: unknown[]) => Iterable<{ instance_id?: string; number: number }>;
+    };
     const original = statement.iterate;
     const returned: string[][] = [];
     t.mock.method(statement, "iterate", function widened(this: { source: string }, ...args: unknown[]) {
-      if (!/\bMATCH\b/.test(this.source)) {
+      if (!/\bMATCH\b|\) asked\b/.test(this.source)) {
         return original.apply(this, args);
       }
-      const [words, , ...rest] = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
-      const rows = [...original.apply(this, [words, JSON.stringify(returned.length === 0 ? everyone : rowNumbers), ...rest])];
-      returned.push(rows.map((row) => row.instance_id));
+      const handed = returned.length === 0 ? everyWindow : everyHit;
+      const [, ...rest] = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+      const rows = [...original.apply(this, [JSON.stringify(handed), ...rest])];
+      returned.push(rows.map((row) => row.instance_id ?? (handed[row.number]?.instance as string)));
       return rows;
     });
     for (const person of people) {
       returned.length = 0;
       const found = await search("harbour", { subject: person });
       const own = (connections.get(person) ?? []).toSorted();
-      assert.deepEqual(returned.map((ids) => ids.toSorted()), [own, own], `both statements, for ${person}`);
+      assert.deepEqual(returned.map((ids) => ids.toSorted()), [own, own, own], `all three statements, for ${person}`);
       assert.deepEqual(found.data.map((hit) => hit.record_key).toSorted(), sources.map((source) => `${person}-${source}`).toSorted());
     }
+  } finally {
+    configureSemanticBackend(null);
+    closeDb();
+  }
+});
+
+test("a search reads the texts and records of the page it shows, and of no other match", { timeout: 120_000 }, async (t) => {
+  initDb(":memory:");
+  configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
+  try {
+    await declare(CONNECTOR, FIELDS);
+    getDb().transaction(() => {
+      for (let index = 0; index < 150; index += 1) {
+        put(getDb(), "granted_one", `r${index}`, { title: `harbour ${"filler ".repeat(index + 1)}` });
+      }
+    })();
+    const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => Iterable<object> };
+    const original = statement.iterate;
+    const read = new Map<string, number>();
+    const plans: string[] = [];
+    t.mock.method(statement, "iterate", function counted(this: { source: string }, ...args: unknown[]) {
+      const rows = [...original.apply(this, args)];
+      for (const column of ["record_json", "excerpt", "snippet_text"]) {
+        read.set(column, (read.get(column) ?? 0) + rows.filter((row) => column in row).length);
+      }
+      if (/bm25/.test(this.source)) {
+        const binds = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+        plans.push(...getDb().prepare(`EXPLAIN QUERY PLAN ${this.source}`).all<{ detail: string }>(...binds).map(({ detail }) => detail));
+      }
+      return rows;
+    });
+    const hits = await searchAs("owner", "harbour", LISTS.slice(0, 1));
+    assert.equal(hits.length, 150, "all pages");
+    assert.deepEqual(Object.fromEntries(read), { excerpt: 150, record_json: 150, snippet_text: 0 }, "each shown hit once");
+    const places = plans.filter((step) => /\bplace\b/.test(step));
+    assert.equal(places.length, 2);
+    for (const step of places) {
+      assert.match(step, /USING COVERING INDEX idx_lexical_search_places \(id=\?\)$/, "one lookup for each match, not in the text table");
+    }
+
+    // Without the index the search is slow, and finds the same.
+    t.mock.restoreAll();
+    getDb().exec("DROP INDEX idx_lexical_search_places");
+    assert.deepEqual(await searchAs("owner", "harbour", LISTS.slice(0, 1)), hits);
+    assert.equal((await searchAs("app", "harbour", LISTS.slice(0, 1))).length, hits.length);
+  } finally {
+    configureSemanticBackend(null);
+    closeDb();
+  }
+});
+
+test("a later page shows the records as they are then: a deleted one is gone, a changed one has no old excerpt", { timeout: 120_000 }, async () => {
+  initDb(":memory:");
+  configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
+  try {
+    await declare(CONNECTOR, FIELDS);
+    for (let index = 0; index < 60; index += 1) {
+      put(getDb(), "granted_one", `r${index}`, { title: `harbour ${"filler ".repeat(index + 1)}` });
+    }
+    let page = 0;
+    const hits = await searchAs("owner", "harbour", LISTS.slice(0, 1), undefined, () => {
+      page += 1;
+      if (page === 1) {
+        getDb().prepare("DELETE FROM lexical_search_index WHERE record_key IN ('r50', 'r55')").run();
+        getDb().prepare("UPDATE records SET deleted = 1 WHERE record_key = 'r50'").run();
+        getDb()
+          .prepare(
+            `INSERT INTO lexical_search_index(connector_id, connector_instance_id, stream, record_key, field, text)
+             VALUES (?, ?, 'granted_one', 'r55', 'title', 'something else')`
+          )
+          .run(CONNECTOR, instanceOf(CONNECTOR));
+      }
+    });
+    assert.equal(page, 2);
+    assert.equal(hits.length, 59);
+    assert.ok(!hits.some((hit) => hit.record_key === "r50"));
+    assert.equal(hits.find((hit) => hit.record_key === "r55")?.snippet, undefined);
+    assert.ok(hits.find((hit) => hit.record_key === "r55"), "a result of the search stays one");
+    assert.match(hits.find((hit) => hit.record_key === "r56")?.snippet?.text ?? "", /<mark>harbour<\/mark>/);
   } finally {
     configureSemanticBackend(null);
     closeDb();

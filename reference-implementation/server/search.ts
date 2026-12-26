@@ -2470,6 +2470,9 @@ function createLexicalSearchNativeDependencies({
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
     loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority),
     persistSnapshot: (snapshot) => persistSnapshot(snapshot),
+    ...(ownerPerson && !isPostgresStorageBackend()
+      ? { readShownHits: (hits, q) => readShownSqliteHits(hits, { person: ownerPerson, q }) }
+      : {}),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as LexicalManifest;
@@ -3342,7 +3345,7 @@ async function runFtsQueries({
   // asks for each window alone, where a match is ranked by its own text (SQLITE_OWN_TEXT_SCORE).
   const windows = isPostgres || readWindows === null || searches.some((search) => search.appGrant !== null)
     ? null
-    : readWindows({ allowsSnippets, ftsQuery: ftsUserTextQuery(q), searches: prepared.map((one) => one.branchArgs) });
+    : readWindows({ ftsQuery: ftsUserTextQuery(q), searches: prepared.map((one) => one.branchArgs) });
   return prepared.map(({ branchArgs, found, indexComplete }) => ({
     ...(found ?? runFtsQueryForConnectorSqlite({ ...branchArgs, windows: windows ?? new Map() })),
     indexComplete,
@@ -3407,6 +3410,7 @@ function applyFtsHitMatch({
   field,
   score,
   snippetText,
+  unread = false,
   allowsSnippets,
 }: {
   collapsed: Map<string, LexicalCollapsedHit>;
@@ -3420,12 +3424,15 @@ function applyFtsHitMatch({
   field: string;
   score: number;
   snippetText: string | null | undefined;
+  /** The date and the excerpt are not read yet: the page that shows the hit reads them. */
+  unread?: boolean;
   allowsSnippets: boolean;
 }): void {
+  const later = unread ? { connectorInstanceId, field } : null;
   const key = `${stream}:${recordKey}`;
   const existing = collapsed.get(key);
   if (existing) {
-    updateCollapsedFtsHit(existing, { allowsSnippets, field, score, snippetText });
+    updateCollapsedFtsHit(existing, { allowsSnippets, field, later, score, snippetText });
     return;
   }
   collapsed.set(
@@ -3436,6 +3443,7 @@ function applyFtsHitMatch({
       connectorInstanceId,
       emittedAt,
       field,
+      later,
       readAuthoredAt,
       recordKey,
       score,
@@ -3449,10 +3457,17 @@ function updateCollapsedFtsHit(
   hit: LexicalCollapsedHit,
   {
     field,
+    later,
     score,
     snippetText,
     allowsSnippets,
-  }: { field: string; score: number; snippetText: string | null | undefined; allowsSnippets: boolean }
+  }: {
+    field: string;
+    later: LexicalHit["unread"] | null;
+    score: number;
+    snippetText: string | null | undefined;
+    allowsSnippets: boolean;
+  }
 ): void {
   if (!hit.matchedFields.includes(field)) {
     hit.matchedFields.push(field);
@@ -3461,7 +3476,11 @@ function updateCollapsedFtsHit(
     return;
   }
   hit.score = score;
-  if (allowsSnippets && snippetText) {
+  if (hit.unread) {
+    hit.unread.field = field;
+  } else if (later) {
+    hit.unread = later;
+  } else if (allowsSnippets && snippetText) {
     hit.snippet = { field, text: snippetText };
   }
 }
@@ -3474,6 +3493,7 @@ function makeCollapsedFtsHit({
   emittedAt,
   readAuthoredAt,
   field,
+  later,
   score,
   snippetText,
   allowsSnippets,
@@ -3486,6 +3506,7 @@ function makeCollapsedFtsHit({
   /** Asked only for the first match of a record. */
   readAuthoredAt: () => string | null;
   field: string;
+  later: LexicalHit["unread"] | null;
   score: number;
   snippetText: string | null | undefined;
   allowsSnippets: boolean;
@@ -3499,6 +3520,7 @@ function makeCollapsedFtsHit({
     recordKey,
     stream,
     ...(allowsSnippets && snippetText ? { snippet: { field, text: snippetText } } : {}),
+    ...(later ? { unread: later } : {}),
     score,
   };
 }
@@ -3635,7 +3657,6 @@ const SQLITE_OWN_TEXT_SCORE = `-1.0 / (1.0 + (0.3 + length(lsi.text) / 600.0)
 type SqliteFtsWindows = ReadonlyMap<string, readonly SqliteFtsWindowRow[]>;
 
 interface SqliteFtsWindowsSearch {
-  allowsSnippets: boolean;
   ftsQuery: string;
   searches: readonly { planEntries: readonly LexicalQueryPlanEntry[]; resolvedConnectorInstanceId: string }[];
 }
@@ -3644,12 +3665,29 @@ interface SqliteFtsWindowsSearch {
 type ReadSqliteFtsWindows = (search: SqliteFtsWindowsSearch) => SqliteFtsWindows;
 
 /** A match without its record: a window holds up to 200, a search hundreds of windows, and one record can be large. */
-type SqliteFtsWindowRow = Pick<LexicalIndexRow, "emitted_at" | "record_key" | "score" | "snippet_text"> & {
-  authored_at: string | null;
-};
+interface SqliteFtsWindowRow {
+  record_key: string;
+  score: number | string | null;
+  /** What only a shown hit needs. Null: `readShownSqliteHits` reads it for the page that shows the hit. */
+  shown: { authored_at: string | null; emitted_at: string; snippet_text: string | null } | null;
+}
 
-/** Up to this many windows, a statement for each is faster than ranking the matches of all sources, lists and fields. */
-const SQLITE_FTS_SEPARATE_WINDOWS = 3;
+interface SqliteFtsWindow {
+  field: string;
+  instance: string;
+  stream: string;
+}
+
+/**
+ * Makes a statement read what a word index entry belongs to from the small index that `db.ts` keeps for it. Without that
+ * index the same statement reads the text table, slowly.
+ */
+const sqliteByPlace = (): string =>
+  hasRow("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_lexical_search_places'", [])
+    ? "INDEXED BY idx_lexical_search_places"
+    : "";
+
+const hasRow = (sql: string, binds: string[]): boolean => [...iterateDynamicSqlAcknowledged(sql, binds)].length > 0;
 
 const sqliteFtsWindowKey = (connectorInstanceId: string, stream: string, field: string): string =>
   JSON.stringify([connectorInstanceId, stream, field]);
@@ -3657,47 +3695,41 @@ const sqliteFtsWindowKey = (connectorInstanceId: string, stream: string, field: 
 /**
  * Reads the candidate windows of a whole search with one walk through the matches.
  *
- * FTS5 can look up words, but not the source, stream or field of a row (they are UNINDEXED), so each MATCH walks every
- * match in the index. One MATCH per window therefore costs (matches x windows), during which the server answers nobody.
- * Here the first statement ranks all matches once and keeps the best of each window, without their text; the second
- * reads the text and the record of only those.
+ * FTS5 can look up words, but not the source, stream or field of a row (they are UNINDEXED). It keeps them beside the
+ * text, so asking the word index for them reads the text table once for each match: with a common word in a large
+ * library that is most of the table. `idx_lexical_search_places` holds only them, and the record's key, by row number.
+ * No text and no record is read here; `readShownSqliteHits` reads those of the page that is shown.
  *
- * A window is left out, and the caller asks for it alone, when there are only a few, when the plan names the records to
- * look among, or when a deleted record took a place in a full window that another match should have.
+ * A window is left out, and the caller asks for it alone, when the plan names the records to look among, or when a
+ * deleted record took a place in a full window that another match should have.
  *
- * Both statements return only rows of the person's own connections (person-scope.ts).
- *
- * Both statements see the same state of the database: SQLite gives the row number of a deleted entry to a later one, and
- * another process can write between two statements. The second also compares what each entry belongs to, so that an entry
- * of a list that the caller may not read can never come back under the number of one that it may.
+ * Only rows of the person's own connections are returned (person-scope.ts).
  */
 function readSqliteFtsWindows({
-  allowsSnippets,
   ftsQuery,
   person,
   searches,
 }: SqliteFtsWindowsSearch & { person: PersonScope }): SqliteFtsWindows {
-  const wanted = new Set<string>();
-  const instanceIds = new Set<string>();
-  for (const { planEntries, resolvedConnectorInstanceId } of searches) {
-    for (const entry of planEntries.filter((candidate) => !Array.isArray(candidate.candidateRecordKeys))) {
-      for (const field of entry.searchableFields) {
-        wanted.add(sqliteFtsWindowKey(resolvedConnectorInstanceId, entry.streamName, field));
-        instanceIds.add(resolvedConnectorInstanceId);
+  const wanted = new Map<string, SqliteFtsWindow>();
+  for (const { planEntries, resolvedConnectorInstanceId: instance } of searches) {
+    const entries = planEntries.filter((entry) => !Array.isArray(entry.candidateRecordKeys));
+    for (const { searchableFields, streamName: stream } of entries) {
+      for (const field of searchableFields) {
+        wanted.set(sqliteFtsWindowKey(instance, stream, field), { field, instance, stream });
       }
     }
   }
-  if (wanted.size <= SQLITE_FTS_SEPARATE_WINDOWS) {
+  if (wanted.size === 0) {
     return new Map();
   }
   return transaction(() => {
-    const places = rankSqliteFtsMatches({ ftsQuery, instanceIds: [...instanceIds], person, wanted });
-    const found = readSqliteFtsMatches({ allowsSnippets, ftsQuery, person, places });
+    const ranked = rankSqliteFtsMatches({ ftsQuery, person, wanted: [...wanted.values()] });
+    const deleted = deletedSqliteMatches(ranked, person);
     const windows = new Map<string, SqliteFtsWindowRow[]>();
-    for (const key of wanted) {
-      const ids = places.get(key) ?? [];
-      const rows = ids.flatMap((id) => found.get(id) ?? []);
-      if (rows.length === ids.length || ids.length < SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT) {
+    for (const [key, { instance, stream }] of wanted) {
+      const all = ranked.get(key) ?? [];
+      const rows = all.filter((row) => !deleted.has(JSON.stringify([instance, stream, row.record_key])));
+      if (rows.length === all.length || all.length < SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT) {
         windows.set(key, rows);
       }
     }
@@ -3705,123 +3737,154 @@ function readSqliteFtsWindows({
   });
 }
 
-/** The row numbers of the best matches of each wanted window, best first. */
+/** The best matches of each wanted window, best first. */
 function rankSqliteFtsMatches({
   ftsQuery,
-  instanceIds,
   person,
   wanted,
 }: {
   ftsQuery: string;
-  instanceIds: readonly string[];
   person: PersonScope;
-  wanted: ReadonlySet<string>;
-}): Map<string, number[]> {
-  const own = sqlitePersonConnectionFilter(person);
-  const places = new Map<string, number[]>();
-  // REVIEWED-DYNAMIC: the window size is a numeric literal. MATERIALIZED, because bm25() works only where the MATCH is.
-  for (const { field, id, instance_id: instanceId, stream } of iterateDynamicSqlAcknowledged<{
+  wanted: readonly SqliteFtsWindow[];
+}): Map<string, SqliteFtsWindowRow[]> {
+  const own = sqlitePersonConnectionFilter(person, "place.c1");
+  const byPlace = sqliteByPlace();
+  const windows = new Map<string, SqliteFtsWindowRow[]>();
+  // REVIEWED-DYNAMIC: the window size is a numeric literal. MATERIALIZED, because bm25() works only where the MATCH is,
+  // and CROSS JOIN keeps the walk through the matches outermost.
+  for (const row of iterateDynamicSqlAcknowledged<{
     field: string;
-    id: number;
     instance_id: string;
+    record_key: string;
+    score: number;
     stream: string;
   }>(
     `
-        WITH matches AS MATERIALIZED (
-          SELECT rowid AS id, connector_instance_id AS instance_id, stream, field, bm25(lexical_search_index) AS score
-          FROM lexical_search_index
-          WHERE text MATCH ? AND connector_instance_id IN (SELECT value FROM json_each(?)) AND ${own.sql}
+        WITH wanted AS MATERIALIZED (
+          SELECT key AS number, value->>'instance' AS instance_id, value->>'stream' AS stream, value->>'field' AS field
+          FROM json_each(?)
+        ), matches AS MATERIALIZED (
+          SELECT lsi.rowid AS id, wanted.number AS number, bm25(lexical_search_index) AS score
+          FROM lexical_search_index lsi
+          CROSS JOIN lexical_search_index_content place ${byPlace} ON place.id = lsi.rowid
+          CROSS JOIN wanted
+            ON wanted.instance_id = place.c1 AND wanted.stream = place.c2 AND wanted.field = place.c4
+          WHERE lsi.text MATCH ? AND ${own.sql}
         )
-        SELECT id, instance_id, stream, field
-        FROM (
-          SELECT *, row_number() OVER (PARTITION BY instance_id, stream, field ORDER BY score, id) AS place
-          FROM matches
-        )
-        WHERE place <= ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
-        ORDER BY score, id
+        SELECT place.c1 AS instance_id, place.c2 AS stream, place.c4 AS field, place.c3 AS record_key, best.score AS score
+        FROM (SELECT *, row_number() OVER (PARTITION BY number ORDER BY score, id) AS nth FROM matches) best
+        CROSS JOIN lexical_search_index_content place ${byPlace} ON place.id = best.id
+        WHERE best.nth <= ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
+        ORDER BY best.score, best.id
       `,
-    [ftsQuery, JSON.stringify(instanceIds), ...own.binds]
+    [JSON.stringify(wanted), ftsQuery, ...own.binds]
   )) {
-    const key = sqliteFtsWindowKey(instanceId, stream, field);
-    if (wanted.has(key)) {
-      const ids = places.get(key) ?? [];
-      ids.push(id);
-      places.set(key, ids);
-    }
+    const key = sqliteFtsWindowKey(row.instance_id, row.stream, row.field);
+    const rows = windows.get(key) ?? [];
+    rows.push({ record_key: row.record_key, score: row.score, shown: null });
+    windows.set(key, rows);
   }
-  return places;
+  return windows;
 }
 
-/** The ranked matches by row number, without those whose record is deleted or that belong to another window now. */
-function readSqliteFtsMatches({
-  allowsSnippets,
-  ftsQuery,
-  person,
-  places,
-}: {
-  allowsSnippets: boolean;
-  ftsQuery: string;
-  person: PersonScope;
-  places: ReadonlyMap<string, readonly number[]>;
-}): Map<number, SqliteFtsWindowRow> {
-  const found = new Map<number, SqliteFtsWindowRow>();
-  if (places.size === 0) {
-    return found;
+/** The ranked matches whose record is deleted. Only streams that hold deleted records are asked. */
+function deletedSqliteMatches(ranked: ReadonlyMap<string, readonly SqliteFtsWindowRow[]>, person: PersonScope): Set<string> {
+  const own = sqlitePersonConnectionFilter(person, "r.connector_instance_id");
+  const asked = new Map<string, boolean>();
+  const keys = new Set<string>();
+  for (const [window, rows] of ranked) {
+    const [instance, stream] = JSON.parse(window) as [string, string, string];
+    const list = JSON.stringify([instance, stream]);
+    const holdsDeleted =
+      asked.get(list) ??
+      hasRow("SELECT 1 FROM records WHERE connector_instance_id = ? AND deleted = 1 AND stream = ? LIMIT 1", [instance, stream]);
+    asked.set(list, holdsDeleted);
+    for (const { record_key: key } of holdsDeleted ? rows : []) {
+      keys.add(JSON.stringify([instance, stream, key]));
+    }
   }
-  const own = sqlitePersonConnectionFilter(person, "lsi.connector_instance_id");
-  const windowOf = new Map([...places].flatMap(([key, ids]) => ids.map((id) => [id, key] as const)));
-  // The date is read here, one record at a time, and the record is let go. A record that matches in several fields
-  // comes once for each; its date is worked out once.
-  const authoredAt = new Map<string, string | null>();
-  // REVIEWED-DYNAMIC: conditional snippet. The plus sign keeps SQLite from looking up each rowid with a MATCH of its own,
-  // and CROSS JOIN keeps it from starting at the records.
-  for (const row of iterateDynamicSqlAcknowledged<LexicalIndexRow & { id: number; instance_id: string; stream: string }>(
-    `
-        SELECT
-          lsi.rowid                               AS id,
-          lsi.connector_instance_id               AS instance_id,
-          lsi.stream                              AS stream,
-          lsi.field                               AS field,
-          lsi.record_key                          AS record_key,
-          ${sqliteFtsSnippet(allowsSnippets)}     AS snippet_text,
-          bm25(lexical_search_index)              AS score,
-          r.emitted_at                            AS emitted_at,
-          r.record_json                           AS record_json
-        FROM lexical_search_index lsi
+  if (keys.size === 0) {
+    return keys;
+  }
+  return new Set(
+    [
+      ...iterateDynamicSqlAcknowledged<{ connector_instance_id: string; record_key: string; stream: string }>(
+        `
+        SELECT r.connector_instance_id, r.stream, r.record_key
+        FROM json_each(?) asked
         CROSS JOIN records r
-          ON r.connector_instance_id = lsi.connector_instance_id
-         AND r.stream       = lsi.stream
-         AND r.record_key   = lsi.record_key
-        WHERE lsi.text MATCH ?
-          AND +lsi.rowid IN (SELECT value FROM json_each(?))
-          AND ${own.sql}
-          AND r.deleted = 0
+          ON r.connector_instance_id = asked.value->>0 AND r.stream = asked.value->>1 AND r.record_key = asked.value->>2
+        WHERE r.deleted = 1 AND ${own.sql}
       `,
-    [ftsQuery, JSON.stringify([...windowOf.keys()]), ...own.binds]
+        [`[${[...keys].join(",")}]`, ...own.binds]
+      ),
+    ].map((row) => JSON.stringify([row.connector_instance_id, row.stream, row.record_key]))
+  );
+}
+
+/**
+ * Reads what a page shows of its hits: the dates of the record and the excerpt. A record that was deleted since the
+ * search leaves the page; one whose text changed and no longer matches stays, without an excerpt.
+ */
+function readShownSqliteHits(
+  hits: readonly SearchLexicalSnapshotResult[],
+  { person, q }: { person: PersonScope; q: string }
+): SearchLexicalSnapshotResult[] {
+  const asked = JSON.stringify(
+    hits.map(({ recordKey, stream, unread }) =>
+      unread ? { field: unread.field, instance: unread.connectorInstanceId, key: recordKey, stream } : null
+    )
+  );
+  const ownRecords = sqlitePersonConnectionFilter(person, "r.connector_instance_id");
+  const ownTexts = sqlitePersonConnectionFilter(person, "place.c1");
+  const records = new Map<number, Pick<SearchLexicalSnapshotResult, "authoredAt" | "emittedAt">>();
+  for (const row of iterateDynamicSqlAcknowledged<{ emitted_at: string; number: number; record_json: string }>(
+    `
+      SELECT asked.key AS number, r.emitted_at AS emitted_at, r.record_json AS record_json
+      FROM json_each(?) asked
+      CROSS JOIN records r
+        ON r.connector_instance_id = asked.value->>'instance'
+       AND r.stream = asked.value->>'stream'
+       AND r.record_key = asked.value->>'key'
+      WHERE r.deleted = 0 AND ${ownRecords.sql}
+    `,
+    [asked, ...ownRecords.binds]
   )) {
-    if (windowOf.get(row.id) !== sqliteFtsWindowKey(row.instance_id, row.stream, row.field)) {
-      continue;
-    }
-    const record = JSON.stringify([row.instance_id, row.stream, row.record_key]);
-    if (!authoredAt.has(record)) {
-      authoredAt.set(record, authoredTimestampFromRecordJson(row.record_json, null)); // the owner may see every field
-    }
-    found.set(row.id, sqliteFtsWindowRow(row, authoredAt.get(record) ?? null));
+    // The owner may see every field.
+    records.set(row.number, { authoredAt: authoredTimestampFromRecordJson(row.record_json, null), emittedAt: row.emitted_at });
   }
-  return found;
+  const excerpts = new Map<number, string>();
+  // One statement finds the entry by its record and reads it, so another entry can not come in under its row number.
+  for (const row of iterateDynamicSqlAcknowledged<{ excerpt: string | null; number: number }>(
+    `
+      SELECT asked.key AS number, ${sqliteFtsSnippet(true)} AS excerpt
+      FROM json_each(?) asked
+      CROSS JOIN lexical_search_index_content place
+        ON place.c1 = asked.value->>'instance'
+       AND place.c2 = asked.value->>'stream'
+       AND place.c3 = asked.value->>'key'
+       AND place.c4 = asked.value->>'field'
+      CROSS JOIN lexical_search_index ON lexical_search_index.rowid = place.id
+      WHERE lexical_search_index.text MATCH ? AND ${ownTexts.sql}
+    `,
+    [asked, ftsUserTextQuery(q), ...ownTexts.binds]
+  )) {
+    if (row.excerpt) {
+      excerpts.set(row.number, row.excerpt);
+    }
+  }
+  return hits.flatMap(({ unread, ...hit }, number) => {
+    if (!unread) {
+      return [hit];
+    }
+    const record = records.get(number);
+    const text = excerpts.get(number);
+    return record ? [{ ...hit, ...record, ...(text === undefined ? {} : { snippet: { field: unread.field, text } }) }] : [];
+  });
 }
 
 const sqliteFtsSnippet = (allowsSnippets: boolean): string =>
   allowsSnippets ? `snippet(lexical_search_index, 5, '<mark>', '</mark>', '…', 48)` : "NULL";
-
-/** What a search keeps of a match: not the record itself. */
-const sqliteFtsWindowRow = (row: LexicalIndexRow, authoredAt: string | null): SqliteFtsWindowRow => ({
-  authored_at: authoredAt,
-  emitted_at: row.emitted_at,
-  record_key: row.record_key,
-  score: row.score,
-  snippet_text: row.snippet_text ?? null,
-});
 
 function querySqliteFtsPlanEntry({
   appGrant,
@@ -3842,7 +3905,7 @@ function querySqliteFtsPlanEntry({
   // (negative-leaning). The public score exposes that implementation-relative
   // ordering honestly rather than normalizing it.
   const recordKeyConstraint = Array.isArray(entry.candidateRecordKeys)
-    ? "AND r.record_key IN (SELECT value FROM json_each(?))"
+    ? "AND +place.c3 IN (SELECT value FROM json_each(?))"
     : "";
   // REVIEWED-DYNAMIC: FTS query has conditional snippet/candidate predicates;
   // SQL composed at call time; the bounded candidate window
@@ -3850,24 +3913,25 @@ function querySqliteFtsPlanEntry({
   // literal.
   const sql = `
         SELECT
-          lsi.record_key                          AS record_key,
+          place.c3                                AS record_key,
           ${sqliteFtsSnippet(allowsSnippets)}     AS snippet_text,
           ${appGrant ? SQLITE_OWN_TEXT_SCORE : "bm25(lexical_search_index)"} AS score,
           r.emitted_at                            AS emitted_at,
           r.record_json                           AS record_json,
           r.deleted                               AS deleted
         FROM lexical_search_index lsi
-        JOIN records r
-          ON r.connector_instance_id = lsi.connector_instance_id
-         AND r.stream       = lsi.stream
-         AND r.record_key   = lsi.record_key
-        WHERE lsi.connector_instance_id = ?
-          AND lsi.stream       = ?
-          AND lsi.field        = ?
-          AND lsi.text MATCH   ?
+        CROSS JOIN lexical_search_index_content place ${sqliteByPlace()} ON place.id = lsi.rowid
+        CROSS JOIN records r
+          ON r.connector_instance_id = place.c1
+         AND r.stream       = place.c2
+         AND r.record_key   = place.c3
+        WHERE place.c1 = ?
+          AND place.c2 = ?
+          AND place.c4 = ?
+          AND lsi.text MATCH ?
           AND r.deleted = 0
           ${recordKeyConstraint}
-        ORDER BY score ASC${appGrant ? ", lsi.record_key ASC" : ""}
+        ORDER BY score ASC${appGrant ? ", place.c3 ASC" : ""}
         LIMIT ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
       `;
   const rows: SqliteFtsWindowRow[] = [];
@@ -3879,7 +3943,11 @@ function querySqliteFtsPlanEntry({
     ...(entry.candidateRecordKeys ? [JSON.stringify(entry.candidateRecordKeys)] : []),
   ])) {
     const authoredAt = authoredTimestampFromRecordJson(row.record_json, readerFieldsOf(appGrant, entry.streamName));
-    rows.push(sqliteFtsWindowRow(row, authoredAt));
+    rows.push({
+      record_key: row.record_key,
+      score: row.score,
+      shown: { authored_at: authoredAt, emitted_at: row.emitted_at, snippet_text: row.snippet_text ?? null },
+    });
   }
   return rows;
 }
@@ -3938,12 +4006,13 @@ function runFtsQueryForConnectorSqlite({
           collapsed,
           connectorId,
           connectorInstanceId: resolvedConnectorInstanceId,
-          emittedAt: row.emitted_at,
+          emittedAt: row.shown?.emitted_at ?? "",
           field,
-          readAuthoredAt: () => row.authored_at,
+          readAuthoredAt: () => row.shown?.authored_at ?? null,
           recordKey: row.record_key,
           score: Number(row.score),
-          snippetText: row.snippet_text,
+          snippetText: row.shown?.snippet_text,
+          unread: row.shown === null,
           stream: entry.streamName,
         });
       }
