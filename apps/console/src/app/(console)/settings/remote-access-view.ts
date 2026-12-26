@@ -128,6 +128,8 @@ export type StepView = {
   blockedNote: string | null;
   /** The next five are filled for a setup approval only. */
   facts: FactRow[];
+  /** The step's plain words say what it does: the facts wait behind "Connection details". */
+  factsFolded: boolean;
   target: string | null;
   reach: string | null;
   checkedFrom: string | null;
@@ -190,14 +192,17 @@ export function stepView(step: RouteStep): StepView {
   const approval = step.kind === "approve" && !confirm;
   const changed = approval && step.reason === "changed";
   const setupApproval = approval && !changed;
+  // A step with its own technical text (`support`) says in plain words what to do; without one its body is that technical text.
+  const plain = text(step.words.support) !== null;
+  const technical = setupApproval && !plain;
   const sentences = changed ? changedWaySentences(step.disclosures) : [];
   return {
     kind: step.kind,
     confirm,
     support: text(step.words.support),
     title: text(step.words.title),
-    body: setupApproval ? null : text(step.words.body),
-    help: setupApproval ? null : text(step.words.help),
+    body: technical ? null : text(step.words.body),
+    help: technical ? null : text(step.words.help),
     field: text(step.words.field),
     format: step.kind === "value" ? (step.format ?? "text") : null,
     options: step.kind === "choice" ? (step.options ?? []).map(({ value, label }) => ({ value, label })) : [],
@@ -205,11 +210,12 @@ export function stepView(step: RouteStep): StepView {
     blockedNote: step.kind === "secret" && step.blocked ? ERROR_MESSAGES.secret_backend_unavailable! : null,
     // A changed approval lists no raw value: its facts, the local address and how it was checked stay in `support`
     // ("Copy details for support"), where every other technical text of a step is.
+    factsFolded: setupApproval && plain,
     facts: setupApproval ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
     target: setupApproval ? text(step.target) : null,
     reach: setupApproval ? place(step.reach) : null,
     checkedFrom: setupApproval ? place(step.check?.vantage) : null,
-    technicalNotes: setupApproval ? [text(step.words.body), text(step.words.help)].filter((note): note is string => note !== null) : [],
+    technicalNotes: technical ? [text(step.words.body), text(step.words.help)].filter((note): note is string => note !== null) : [],
     changes: changed ? (sentences.length > 0 ? sentences : [WAY_SETUP_CHANGED]) : null,
   };
 }
@@ -251,26 +257,15 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
 }
 
 /**
- * The way to offer first to an assistant on the internet: it keeps its address, it costs nothing, and the service that
- * gives the address cannot read what passes through. Read from what each way states about itself, so no way is named
- * here; when none states all three, none is recommended.
- */
-function suitsAssistant(way: ListedWay): boolean {
-  return !way.addressMayChange && way.disclosures?.cost.kind === "free" && way.disclosures.readers.provider === false;
-}
-
-/**
- * The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. For
- * such an assistant the recommended way, if there is one, comes first.
+ * The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. The
+ * library lists its best way first; for such an assistant that one is recommended when its address stays the same.
  */
 export function wayRows(ways: WaysAnswer | null, assistant: ViewInput["assistant"]): WayRow[] {
   const listed = (ways?.ways ?? []).filter((way) => assistant?.reach !== "internet" || way.need === "internet");
-  const first = assistant?.reach === "internet" ? listed.find(suitsAssistant) : undefined;
-  if (!first) return listed.map((way) => wayRow(way, assistant));
-  return [
-    { ...wayRow(first, assistant), recommended: true },
-    ...listed.filter((way) => way !== first).map((way) => wayRow(way, assistant)),
-  ];
+  return listed.map((way, index) => ({
+    ...wayRow(way, assistant),
+    recommended: index === 0 && assistant?.reach === "internet" && !way.addressMayChange,
+  }));
 }
 
 function placeAddressWorks(address: NonNullable<RouteSnapshot["address"]>): string {

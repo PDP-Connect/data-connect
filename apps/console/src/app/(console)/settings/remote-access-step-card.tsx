@@ -93,9 +93,9 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
               ))}
             </div>
           ) : null}
-          <Disclosure rows={step.facts} />
+          <Disclosure rows={step.factsFolded ? [] : step.facts} />
           <Disclosure rows={step.reach ? [{ label: "Reachable from", value: step.reach }] : []} />
-          {step.target || step.checkedFrom || step.technicalNotes.length > 0 ? (
+          {step.target || step.checkedFrom || step.technicalNotes.length > 0 || (step.factsFolded && step.facts.length > 0) ? (
             <Fold label="Connection details">
               {step.technicalNotes.map((note) => (
                 <p className="rr-g-text-body" key={note}>
@@ -104,6 +104,7 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
               ))}
               <Disclosure
                 rows={[
+                  ...(step.factsFolded ? step.facts : []),
                   ...(step.target ? [{ label: "Sends to", value: step.target }] : []),
                   ...(step.checkedFrom ? [{ label: "Checked from", value: step.checkedFrom }] : []),
                 ]}

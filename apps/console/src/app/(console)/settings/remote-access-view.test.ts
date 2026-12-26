@@ -308,24 +308,23 @@ test("a changed approval states cost, readers and address in the way's own plain
   assert.deepEqual(bare.changes, ["The way this address is set up has changed. What it costs and who can read it have not."]);
 });
 
-test("for an assistant on the internet, the way that keeps its address, is free and is not read by its service comes first", () => {
-  const facts = (provider: boolean | null, cost: "free" | "paid" | "unknown") =>
-    ({ cost: { kind: cost, summary: "" }, readers: { provider, others: [], metadata: [] } }) as unknown as NonNullable<ReturnType<typeof way>["disclosures"]>;
-  const good = way("good:attached", "Good", { addressMayChange: false, disclosures: facts(false, "free") });
-  const rows = (ways: ReturnType<typeof way>[]) =>
+test("for an assistant on the internet the library's first way is recommended when its address stays the same; the order is the library's", () => {
+  const stays = way("stays:attached", "Stays", { addressMayChange: false });
+  const changes = way("changes:session", "Changes", { addressMayChange: true });
+  const rows = (...ways: ReturnType<typeof way>[]) =>
     wayRows({ ways, absent: [] }, { name: "Claude", reach: "internet" }).map((row) => [row.id, row.recommended]);
+  assert.deepEqual(rows(stays, changes), [["stays:attached", true], ["changes:session", false]]);
+  assert.deepEqual(rows(changes, stays), [["changes:session", false], ["stays:attached", false]], "an address that can change is not recommended for an assistant");
+  // The settings page has no assistant to choose for.
+  assert.deepEqual(wayRows({ ways: [stays, changes], absent: [] }, undefined).map((row) => row.recommended), [false, false]);
+});
 
-  const worse = [
-    way("changes:session", "Changes", { addressMayChange: true, disclosures: facts(false, "free") }),
-    way("read:attached", "Read", { addressMayChange: false, disclosures: facts(true, "free") }),
-    way("not-known:attached", "Reader not known", { addressMayChange: false, disclosures: facts(null, "free") }),
-    way("paid:attached", "Paid", { addressMayChange: false, disclosures: facts(false, "paid") }),
-    way("price:attached", "Price not known", { addressMayChange: false, disclosures: facts(false, "unknown") }),
-    way("silent:attached", "States nothing", { addressMayChange: false, disclosures: null }),
-  ];
-  assert.deepEqual(rows([...worse, good]), [["good:attached", true], ...worse.map((other) => [other.id, false])]);
-  assert.deepEqual(rows(worse), worse.map((other) => [other.id, false]), "none is recommended when none states all three");
-  assert.deepEqual(rows([good, way("good-too:attached", "Good too", { addressMayChange: false, disclosures: facts(false, "free") })]), [["good:attached", true], ["good-too:attached", false]]);
-  // The settings page has no assistant to choose for: the server's order, and nothing recommended.
-  assert.deepEqual(wayRows({ ways: [...worse, good], absent: [] }, undefined).map((row) => [row.id, row.recommended]), [...worse, good].map((other) => [other.id, false]));
+test("a setup step with plain words shows them, and keeps its facts behind Connection details", () => {
+  const facts = [{ id: "action.command", label: "Runs", value: "start --now", group: "g", affectsConsent: true, source: "action", asOf: null, known: true as const }];
+  const words = { title: "Start the program", body: "Open it on this computer.", help: "When it is done, the next step comes by itself.", support: "start --now" };
+  const plain = stepView(step({ kind: "approve", facts, words }));
+  assert.deepEqual([plain.body, plain.help, plain.factsFolded, plain.technicalNotes], [words.body, words.help, true, []]);
+  assert.deepEqual(plain.facts, [{ label: "Runs", value: "start --now" }], "what the yes covers can still be read");
+  const bare = stepView(step({ kind: "approve", facts, words: { title: "Start", body: "Technical text", help: null } }));
+  assert.deepEqual([bare.body, bare.factsFolded, bare.technicalNotes], [null, false, ["Technical text"]]);
 });
