@@ -23,6 +23,7 @@ import type {
   createGozar,
 } from "@tnunamak/gozar";
 import { ReachabilityError } from "./approvals.ts";
+import { flushFolder } from "./flush-folder.ts";
 import { type AddressMemory, offOnlyWhenKnown, provenOn, type StayOnStatus, stayOnStatus } from "./stay-on.ts";
 
 /** How long a shutdown waits for the library to hand the route back, inside the supervisor's 5 s grace. */
@@ -615,11 +616,6 @@ export class RemoteAccessRoute {
       await file.close();
     }
     await rename(pending, this.options.wayFile);
-    const directory = await open(folder, "r");
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+    await flushFolder(folder);
   }
 }
