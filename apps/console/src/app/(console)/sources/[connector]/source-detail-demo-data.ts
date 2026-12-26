@@ -622,6 +622,9 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     case 24:
       source = { ...source, owner_state: undefined, rendered_verdict: null, status: undefined, source_visibility: undefined };
       break;
+    case 25:
+      source = { ...source, source_kind: "local_device", local_device_progress: { ...source.local_device_progress!, records_pending: 0, reading_stopped: { since: demoSuccess(), reason: "incomplete", device_name: "Den PC" } } };
+      break;
   }
 
   const status = sourceStatusWords(source, { now: new Date() });
@@ -698,7 +701,7 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     setupFailed,
     source,
     sourceBindingKind: source.source_binding_kind ?? null,
-    sourceInstances: row === 1 || includePendingDetails ? model.sourceInstances : [],
+    sourceInstances: row === 1 || row === 25 || includePendingDetails ? model.sourceInstances : [],
   };
 }
 

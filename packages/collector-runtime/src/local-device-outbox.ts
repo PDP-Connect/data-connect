@@ -768,10 +768,17 @@ export class LocalDeviceOutbox {
 
   /** One durable, source-scoped reading result, independent of the upload queue. */
   readingDiagnostics(sourceInstanceId: string): HeartbeatReadingDiagnostics | null {
-    const row = this.#db.prepare(`SELECT state, last_complete_read_at, last_progress_at, state_since
-      FROM local_device_reading_state WHERE source_instance_id = ?`).get(sourceInstanceId);
-    if (!isRecord(row) || typeof row.state_since !== "string" ||
-        !["complete", "limited", "skipped", "incomplete"].includes(String(row.state))) return null;
+    const row = this.#db
+      .prepare(`SELECT state, last_complete_read_at, last_progress_at, state_since
+      FROM local_device_reading_state WHERE source_instance_id = ?`)
+      .get(sourceInstanceId);
+    if (
+      !isRecord(row) ||
+      typeof row.state_since !== "string" ||
+      !["complete", "limited", "skipped", "incomplete"].includes(String(row.state))
+    ) {
+      return null;
+    }
     return {
       state: row.state as HeartbeatReadingDiagnostics["state"],
       last_complete_read_at: typeof row.last_complete_read_at === "string" ? row.last_complete_read_at : null,
@@ -780,9 +787,14 @@ export class LocalDeviceOutbox {
     };
   }
 
-  noteReading(sourceInstanceId: string, state: HeartbeatReadingDiagnostics["state"], madeProgress: boolean): HeartbeatReadingDiagnostics {
+  noteReading(
+    sourceInstanceId: string,
+    state: HeartbeatReadingDiagnostics["state"],
+    madeProgress: boolean
+  ): HeartbeatReadingDiagnostics {
     const at = this.#now();
-    this.#db.prepare(`INSERT INTO local_device_reading_state
+    this.#db
+      .prepare(`INSERT INTO local_device_reading_state
       (source_instance_id, state, last_complete_read_at, last_progress_at, state_since) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(source_instance_id) DO UPDATE SET
       state = excluded.state,
@@ -790,8 +802,19 @@ export class LocalDeviceOutbox {
       last_progress_at = COALESCE(excluded.last_progress_at, local_device_reading_state.last_progress_at),
       state_since = CASE WHEN excluded.state = 'complete' OR local_device_reading_state.state = 'complete'
         THEN excluded.state_since ELSE local_device_reading_state.state_since END
-      `).run(sourceInstanceId, state, state === "complete" ? at : null, madeProgress || state === "complete" ? at : null, at);
-    return this.readingDiagnostics(sourceInstanceId)!;
+      `)
+      .run(
+        sourceInstanceId,
+        state,
+        state === "complete" ? at : null,
+        madeProgress || state === "complete" ? at : null,
+        at
+      );
+    const noted = this.readingDiagnostics(sourceInstanceId);
+    if (!noted) {
+      throw new Error("The reading state was not saved.");
+    }
+    return noted;
   }
 
   latestTerminalCoverageReceipt(input: { sourceInstanceId: string }): {

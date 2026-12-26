@@ -164,6 +164,7 @@ function fixture(row: SourceStatusRow): RefConnectorSummary {
     case 22: return source({ ...base, owner_state: { ...healthyState, resolver: "not_measured" }, last_successful_run: null, source_kind: "manual", connection_health: health({ last_success_at: null }) });
     case 23: return source({ ...base, owner_state: undefined, rendered_verdict: verdict("Healthy") });
     case 24: return source({ ...base, owner_state: undefined, rendered_verdict: null, connection_health: health({ last_success_at: null }), status: undefined, source_visibility: undefined });
+    case 25: return source({ ...base, source_kind: "local_device", local_device_progress: { records_pending: 0, reading_stopped: { since: SUCCESS, reason: "incomplete", device_name: "Den PC" } } as RefConnectorSummary["local_device_progress"] });
   }
 }
 
@@ -409,10 +410,10 @@ test("row 19 requires all four facts, and each missing or false fact gives anoth
 });
 
 test("needsYou is true exactly on the rows where the person must act", () => {
-  for (let row = 1; row <= 24; row += 1) {
+  for (let row = 1; row <= 25; row += 1) {
     const result = sourceStatusWords(fixture(row as SourceStatusRow), { now: NOW });
-    // DIRECTION.md, "One status table": row 2 does not count as needs-you.
-    assert.equal(result.needsYou, row !== 2 && result.action?.filled === true, `row ${row}`);
+    // DIRECTION.md, "One status table": row 2 does not count as needs-you. Row 25 does: its step is on the computer, so its link here is plain.
+    assert.equal(result.needsYou, row === 25 || (row !== 2 && result.action?.filled === true), `row ${row}`);
   }
 });
 
@@ -557,7 +558,7 @@ test("coming times are relative, and a late schedule is said plainly", () => {
 
 test("all returned screen strings omit raw dates, ids, and internal vocabulary", () => {
   const forbidden = /\b(verdict|coverage|fleet|projection|grant|bearer|manifest|connector|run)\b|\b(?:cin|source|conn|run)_[A-Za-z0-9_-]+\b|\b\d{4}-\d{2}-\d{2}(?:T\S+)?/i;
-  for (let row = 1; row <= 24; row += 1) {
+  for (let row = 1; row <= 25; row += 1) {
     const candidate = fixture(row as SourceStatusRow);
     const strings = [
       sourceStatusWords(candidate, { now: NOW }).words,

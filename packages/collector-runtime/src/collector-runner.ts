@@ -815,8 +815,6 @@ export interface CollectorRunConfig {
 }
 
 export interface CollectorRunResult {
-  /** Source read result, independent of the upload drain. */
-  reading?: HeartbeatReadingDiagnostics;
   /**
    * Transient local-device request dead letters requeued before the pre-scan
    * drain. Terminal dead letters stay dead-lettered and are not counted here.
@@ -848,6 +846,8 @@ export interface CollectorRunResult {
    * rows — those are not prune candidates.
    */
   prunedSent: CollectorAutoPruneResult;
+  /** Source read result, independent of the upload drain. */
+  reading?: HeartbeatReadingDiagnostics;
   recordsQueued: number;
   /**
    * Number of leases recovered before scan/spawn. Non-zero means the
