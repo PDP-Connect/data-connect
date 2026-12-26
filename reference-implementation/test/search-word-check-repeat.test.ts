@@ -12,13 +12,16 @@ import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { referenceQueries } from "../server/queries/index.ts";
-import { ingestRecord } from "../server/records.ts";
+import { deleteAllRecords, ingestRecord } from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
-import { listDirtySearchIndexScopes, markSearchIndexDirtySqlite, rearmSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
+import { listDirtySearchIndexScopes, markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, rearmSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Index writes wait until a source was not saved to for a while. No test here is about that wait.
 process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
@@ -66,9 +69,14 @@ async function round(): Promise<{ checked: number; outcome: string }> {
   return await roundAfterTheWait();
 }
 
+/** The wait after a failed try is over; nothing else about the mark changes. */
+async function endTheWait(): Promise<void> {
+  if (isPostgresStorageBackend()) await postgresQuery("UPDATE search_index_dirty SET next_attempt_at = NULL");
+  else getDb().prepare("UPDATE search_index_dirty SET next_attempt_at = NULL").run();
+}
+
 async function roundAfterTheWait(): Promise<{ checked: number; outcome: string }> {
-  // The wait after a failed try is over; nothing else about the mark changes.
-  getDb().prepare("UPDATE search_index_dirty SET next_attempt_at = NULL").run();
+  await endTheWait();
   const [scope] = await listDirtySearchIndexScopes(1);
   assert.ok(scope, "the list is still marked");
   let checked = 0;
@@ -80,6 +88,39 @@ async function roundAfterTheWait(): Promise<{ checked: number; outcome: string }
   } finally {
     __setLexicalBackfillPhaseHookForTest(null);
   }
+}
+
+async function markEverythingAnew(): Promise<void> {
+  const key = { connectorId: CONNECTOR, connectorInstanceId: INSTANCE, stream: "items" };
+  if (isPostgresStorageBackend()) await withPostgresTransaction((client) => markSearchIndexDirtyPostgres(client, key, new Date().toISOString(), true));
+  else markSearchIndexDirtySqlite(key, new Date().toISOString(), true);
+}
+
+/**
+ * v0.14.0 opens a database that this version has used, saves a record, and this version opens it again. v0.14.0 does
+ * not know `words_checked_revision`: it leaves the column as it is and raises `revision` with every change it marks.
+ * Here the save does the same two things, which the test proves first.
+ */
+async function savedByTheVersionBefore(): Promise<void> {
+  await endTheWait();
+  const [before] = await listDirtySearchIndexScopes(1);
+  assert.ok(before, "the meanings are still to do, so the list is still marked");
+  assert.equal(before.wordsCheckedRevision, before.revision, "this version proved the words");
+  await save("c");
+  const [after] = await listDirtySearchIndexScopes(1);
+  assert.ok(after);
+  assert.equal(after.wordsCheckedRevision, before.wordsCheckedRevision, "a save does not touch the new column");
+  assert.ok(after.revision > before.revision, "a save raises the revision");
+  assert.ok(!(await indexedKeys()).includes("c"), "the words of the new record are not there yet");
+  assert.ok((await roundAfterTheWait()).checked > 0, "the words are checked again");
+  assert.deepEqual(await indexedKeys(), ["a", "b", "c"]);
+  assert.equal((await roundAfterTheWait()).checked, 0, "and then not a second time");
+}
+
+async function indexedKeys(): Promise<string[]> {
+  const sql = "SELECT record_key FROM lexical_search_index ORDER BY record_key";
+  const rows = isPostgresStorageBackend() ? (await postgresQuery<{ record_key: string }>(sql)).rows : getDb().prepare(sql).all<{ record_key: string }>();
+  return rows.map((row) => row.record_key);
 }
 
 async function withList(body: () => Promise<void>): Promise<void> {
@@ -108,6 +149,56 @@ test("words that were checked are not checked again while search by meaning is n
   });
 });
 
+test("words saved by the version before, which does not know of the check, are checked", { concurrency: false }, async () => {
+  await withList(async () => {
+    await markEverythingAnew();
+    await roundAfterTheWait();
+    await savedByTheVersionBefore();
+  });
+});
+
+test("PostgreSQL: words saved by the version before, which does not know of the check, are checked", {
+  concurrency: false,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase(
+    { closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl, databaseName: `pdpp_word_check_${process.pid}_${Date.now().toString(36)}` },
+    async (databaseUrl) => {
+      initDb(":memory:");
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      configureSemanticBackend(null);
+      try {
+        await registerConnector(MANIFEST);
+        await save("a");
+        await save("b");
+        await round();
+        await markEverythingAnew();
+        await roundAfterTheWait();
+        assert.equal((await roundAfterTheWait()).checked, 0, "words that were checked are not checked again");
+        await savedByTheVersionBefore();
+      } finally {
+        configureSemanticBackend(null);
+        await closePostgresStorage();
+        closeDb();
+      }
+    }
+  );
+});
+
+test("words left behind when a whole list was deleted are removed at the next try", { concurrency: false }, async () => {
+  await withList(async () => {
+    await markEverythingAnew();
+    await roundAfterTheWait();
+    assert.equal((await roundAfterTheWait()).checked, 0);
+    await deleteAllRecords({ connector_id: CONNECTOR, connector_instance_id: INSTANCE }, "items");
+    // As if removing the words had failed after the records were gone.
+    getDb().prepare("INSERT INTO lexical_search_index VALUES (?, ?, 'items', 'a', 'subject', 'subject a')").run(CONNECTOR, INSTANCE);
+    await roundAfterTheWait();
+    assert.deepEqual(await indexedKeys(), []);
+  });
+});
+
 test("a step of the word check does not read the whole index", { concurrency: false }, async () => {
   await withList(async () => {
     for (const name of ["searchIndexRowsByRecordKeys", "searchIndexPageAfterKey", "searchIndexPageByRecordKeysAfterRowid", "searchIndexCountByStream", "searchIndexDeleteByRecordKey", "searchIndexDeleteByStream"] as const) {
@@ -116,7 +207,7 @@ test("a step of the word check does not read the whole index", { concurrency: fa
         .prepare(`EXPLAIN QUERY PLAN ${sql}`)
         .all<{ detail: string }>(...Array.from({ length: (sql.replace(/--.*$/gm, "").match(/\?/g) ?? []).length }, () => null))
         .map((step) => step.detail);
-      assert.ok(!plan.some((step) => /SCAN \w+ VIRTUAL TABLE INDEX 0:$/.test(step)), `${name}: ${plan.join("; ")}`);
+      assert.ok(!plan.some((step) => /SCAN \w+ VIRTUAL TABLE INDEX 0:$|SCAN lexical_search_index_content/.test(step)), `${name}: ${plan.join("; ")}`);
     }
   });
 });
