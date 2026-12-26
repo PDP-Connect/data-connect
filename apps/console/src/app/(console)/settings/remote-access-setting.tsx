@@ -14,8 +14,9 @@ import type { HostSettings } from "pdpp-reference-implementation/reachability-ho
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
-import { Button } from "../components/button.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
+import { OpenExternalLink } from "../components/open-external-link.tsx";
 import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
 import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { CopyAddress } from "../connect/copy-address.tsx";
@@ -48,6 +49,9 @@ import {
   CHECK_AGAIN,
   COPY_DETAILS,
   CHOOSE_A_WAY,
+  INSTALL_POLL_MS,
+  LASTING_ADDRESS,
+  lastingAddressMissing,
   NO_WAYS,
   SETTINGS_UNREADABLE,
   SETTINGS_UNREADABLE_LABEL,
@@ -68,6 +72,9 @@ import { technicalCapabilityLabel, technicalPasswordState } from "./technical/te
 
 /** Operating systems the host can run remote access on. The server reports its own as `host.platform`. */
 const REMOTE_ACCESS_PLATFORMS: ReadonlySet<string> = new Set(["linux", "darwin"]);
+
+/** Looking for the ways can take this long when a program on this computer does not answer; only then is the page stuck. */
+const WAYS_LOADING_DELAY_MS = 45_000;
 
 const gotNoAnswer = (code: string) => code === "service_unreachable";
 
@@ -135,14 +142,32 @@ function WayItem({ way, heading, label, disabled, quiet = false, onTurnOn }: { w
   );
 }
 
-function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: WayRow[]; label: string; disabled: boolean; onTurnOn: (way: WayRow) => void; onCheckAgain: () => void }) {
+/** How to get an address that stays, where the program that gives it is not ready on this computer. */
+function LastingAddress() {
+  return (
+    <div className="grid gap-2 border-border/70 border-t py-3">
+      <Caption as="p">{RECOMMENDED}</Caption>
+      <p className="rr-g-text-body font-medium">{LASTING_ADDRESS.name}</p>
+      <p className="rr-g-text-body text-muted-foreground">{LASTING_ADDRESS.what}</p>
+      <p className="rr-g-text-body text-muted-foreground">{LASTING_ADDRESS.how}</p>
+      <div>
+        <OpenExternalLink className={buttonClass({ tone: "filled" })} href={LASTING_ADDRESS.link} rel="noreferrer" target="_blank">
+          {LASTING_ADDRESS.button}
+        </OpenExternalLink>
+      </div>
+    </div>
+  );
+}
+
+function WaysList({ ways, label, disabled, lasting, onTurnOn, onCheckAgain }: { ways: WayRow[]; label: string; disabled: boolean; lasting: boolean; onTurnOn: (way: WayRow) => void; onCheckAgain: () => void }) {
   const recommended = ways.find((way) => way.recommended);
   const others = ways.filter((way) => way !== recommended);
-  const headingOf = (way: WayRow) => recommended ? OTHER_WAYS : way.heading;
+  const headingOf = (way: WayRow) => recommended || lasting ? OTHER_WAYS : way.heading;
   return (
     <fieldset aria-label={CHOOSE_A_WAY} className="grid gap-1" disabled={disabled}>
       <legend className="rr-g-text-body">{CHOOSE_A_WAY}</legend>
       {recommended ? <WayItem disabled={disabled} heading={RECOMMENDED} label={label} onTurnOn={onTurnOn} way={recommended} /> : null}
+      {lasting ? <LastingAddress /> : null}
       {others.map((way, index) => (
         <WayItem
           disabled={disabled}
@@ -150,7 +175,7 @@ function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: Way
           key={way.key}
           label={label}
           onTurnOn={onTurnOn}
-          quiet={recommended !== undefined}
+          quiet={recommended !== undefined || lasting}
           way={way}
         />
       ))}
@@ -352,10 +377,11 @@ export function RemoteAccessSetting({
   const unsupportedPlatform = reportedName !== null && !REMOTE_ACCESS_PLATFORMS.has(reportedName) ? reportedName : null;
   const platformConfirmed = reportedName !== null && unsupportedPlatform === null;
   const platformUnknown = capabilitiesRead && reportedName === null;
+  const assistant = assistantName || assistantReach ? { ...(assistantName ? { name: assistantName } : {}), ...(assistantReach ? { reach: assistantReach } : {}) } : undefined;
   const view: RemoteAccessView = remoteAccessView({
     state: answer,
     ways,
-    assistant: { ...(assistantName ? { name: assistantName } : {}), ...(assistantReach ? { reach: assistantReach } : {}) },
+    assistant,
     now: readAt,
     dates,
   });
@@ -370,6 +396,16 @@ export function RemoteAccessSetting({
       current = false;
     };
   }, [passwordMissing, canOpenPasswordWindow]);
+
+  // Only the desktop app runs on the person's own computer; on a server, Tailscale would belong on its host.
+  const lasting = view.screen === "off" && !view.passwordMissing && host.known && lastingAddressMissing(ways, assistant);
+  useEffect(() => {
+    if (!lasting) return;
+    const timer = setInterval(() => {
+      waysCurrent.current = false;
+    }, INSTALL_POLL_MS);
+    return () => clearInterval(timer);
+  }, [lasting]);
 
   async function send<T>(path: string, body?: Record<string, unknown>): Promise<T> {
     const result = await request(path, body);
@@ -650,12 +686,12 @@ export function RemoteAccessSetting({
                     <Button onClick={checkAgain} tone="outlined">{CHECK_AGAIN}</Button>
                   </div>
                 ) : ways === null ? (
-                  assistantName ? null : <BoundedLoading>
+                  <BoundedLoading delayMs={WAYS_LOADING_DELAY_MS}>
                     <p className="rr-g-text-body text-muted-foreground" role="status">
                       Checking this computer…
                     </p>
                   </BoundedLoading>
-                ) : view.ways.length === 0 ? (
+                ) : view.ways.length === 0 && !lasting ? (
                   <div className="grid gap-3">
                     <p className="rr-g-text-body" role="status">
                       {NO_WAYS}
@@ -667,7 +703,7 @@ export function RemoteAccessSetting({
                     </div>
                   </div>
                 ) : (
-                  <WaysList disabled={waiting} label={view.turnOnLabel} onCheckAgain={checkAgain} onTurnOn={(way) => void turnOn(way)} ways={view.ways} />
+                  <WaysList disabled={waiting} lasting={lasting} label={view.turnOnLabel} onCheckAgain={checkAgain} onTurnOn={(way) => void turnOn(way)} ways={view.ways} />
                 )}
               </div>
             )}

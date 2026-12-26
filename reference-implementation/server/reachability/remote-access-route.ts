@@ -312,9 +312,13 @@ export class RemoteAccessRoute {
     const ways: ListedWay[] = [];
     const absent: WayList["absent"] = [];
     const seen = new Set<string>();
-    for (const need of this.options.reaches ?? WAY_REACHES) {
+    // Asked together: each look at this computer takes seconds when a program it asks (Tailscale, not signed in) does not answer.
+    const answers = await Promise.all((this.options.reaches ?? WAY_REACHES).map(async (need) => {
       const request = { app: REMOTE_ACCESS_APP, appName: REMOTE_ACCESS_APP_NAME, port, needs: { reach: need }, protection: "sign-in-required" as const, owner: this.options.owner };
       const [listed, missing] = await Promise.all([this.library.plan(request), this.library.plan.diagnostics(request)]);
+      return { need, listed, missing };
+    }));
+    for (const { need, listed, missing } of answers) {
       for (const way of listed) {
         if (seen.has(way.id)) continue;
         seen.add(way.id);

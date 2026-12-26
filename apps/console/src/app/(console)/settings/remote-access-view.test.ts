@@ -9,6 +9,7 @@ import { needsYou, onAt, snapshot, step, way } from "./remote-access-snapshots.f
 import { stayOnForDisplay, stayOnWords } from "./stay-on-status.ts";
 import {
   answerFor,
+  lastingAddressMissing,
   pollDelay,
   provenAddress,
   remoteAccessView,
@@ -328,4 +329,20 @@ test("for an assistant on the internet, the way that keeps its address, is free 
   assert.deepEqual(rows([good, way("good-too:attached", "Good too", { addressMayChange: false, disclosures: facts(false, "free") })]), [["good:attached", true], ["good-too:attached", false]]);
   // The settings page has no assistant to choose for: the server's order, and nothing recommended.
   assert.deepEqual(wayRows({ ways: [...worse, good], absent: [] }, undefined).map((row) => [row.id, row.recommended]), [...worse, good].map((other) => [other.id, false]));
+});
+
+test("a new person is told how to get an address that stays exactly while Tailscale is not ready here and no listed way keeps its address", () => {
+  const free = { cost: { kind: "free", summary: "" }, readers: { provider: false, others: [], metadata: [] } } as unknown as NonNullable<ReturnType<typeof way>["disclosures"]>;
+  const temporary = way("localhost-run:session", "Temporary address");
+  const funnel = way("tailscale-funnel:durable", "Tailscale", { addressMayChange: false, disclosures: free });
+  // As the library answered on a clean Mac, and again with Tailscale installed but not signed in.
+  const notReady = { way: "tailscale-funnel:durable", provider: "tailscale-funnel", need: "internet" as const, missing: ["account", "ready route"] };
+  const claude = { name: "Claude", reach: "internet" as const };
+  assert.equal(lastingAddressMissing({ ways: [temporary], absent: [notReady] }, claude), true);
+  assert.equal(lastingAddressMissing({ ways: [temporary], absent: [notReady] }, undefined), true, "the settings page says it too");
+  assert.equal(lastingAddressMissing({ ways: [temporary, funnel], absent: [] }, claude), false, "Tailscale is ready");
+  assert.equal(lastingAddressMissing({ ways: [temporary], absent: [{ ...notReady, missing: ["account"] }] }, claude), false, "installing is not what is missing");
+  assert.equal(lastingAddressMissing({ ways: [temporary], absent: [] }, claude), false);
+  assert.equal(lastingAddressMissing({ ways: [temporary], absent: [notReady] }, { name: "Claude Code" }), false, "it needs no address");
+  assert.equal(lastingAddressMissing(null, claude), false);
 });
