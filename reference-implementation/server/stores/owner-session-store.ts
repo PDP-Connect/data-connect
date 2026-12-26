@@ -77,7 +77,8 @@ function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
   return {
     id: publicBearerId(row.token_id),
     ...(row.client_id ? { clientId: row.client_id } : {}),
-    ...(row.internal_owner_bearer ? { internal: true } : {}),
+    // The mark that the server set decides, not the client id.
+    ...(!row.internal_owner_bearer ? {} : row.client_id === CONSOLE_OWNER_CLIENT_ID ? { ownPages: true } : { internal: true }),
     label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
       ? LEGACY_POLYFILL_OWNER_KEY_LABEL
       : row.client_name || row.client_id || "Command line app",

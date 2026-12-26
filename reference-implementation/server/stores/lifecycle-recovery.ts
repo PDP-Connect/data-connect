@@ -66,6 +66,23 @@ function postgresParameters(sql: string): string {
   return sql.replaceAll("?", () => `$${++index}`);
 }
 
+/** What a client must present to redeem an approval: the code, and the address and challenge it was stored with. */
+interface RecoveryBinding {
+  readonly code: string;
+  readonly codeChallenge: string;
+  readonly redirectUri: string;
+}
+
+/**
+ * A device sign-in has no address and no challenge: the device code alone redeems it. The prefix keeps it apart from
+ * the codes that the authorization-code exchange takes.
+ */
+const deviceBinding = (deviceCode: string): RecoveryBinding => ({
+  code: `lrd_${deviceCode}`,
+  codeChallenge: base64UrlSha256(deviceCode),
+  redirectUri: "urn:ietf:params:oauth:grant-type:device_code",
+});
+
 /**
  * Call only after a registered-client, exact redirect/PKCE and authenticated owner decision has been
  * bound to this immutable, independently read review. Never call from provisional staging or a data grant.
@@ -76,11 +93,28 @@ export async function storeApprovedLifecycleRecoveryCode(
   codeChallenge: string,
   nowMs = Date.now(),
 ): Promise<string> {
+  const code = `lrc_${generateToken()}`;
+  await storeApproval(approval, { code, codeChallenge, redirectUri }, nowMs);
+  return code;
+}
+
+/** The same for a request that came from a device: the owner's decision is bound to its device code. */
+export async function storeApprovedDeviceLifecycleRecovery(
+  approval: FrozenLifecycleRecoveryApproval,
+  deviceCode: string,
+): Promise<void> {
+  await storeApproval(approval, deviceBinding(deviceCode), Date.now());
+}
+
+async function storeApproval(
+  approval: FrozenLifecycleRecoveryApproval,
+  { code, codeChallenge, redirectUri }: RecoveryBinding,
+  nowMs: number,
+): Promise<void> {
   verifiedGrantIds(approval);
   if (!nonEmpty(redirectUri) || !/^[A-Za-z0-9_-]{43}$/u.test(codeChallenge)) {
     throw new Error("Invalid lifecycle recovery ceremony binding");
   }
-  const code = `lrc_${generateToken()}`;
   const query = referenceQueries.authGrantLifecycleInsertRecoveryCode;
   const parameters = [
     lifecycleCredentialDigest(code), approval.subjectId, approval.clientId, redirectUri,
@@ -91,7 +125,6 @@ export async function storeApprovedLifecycleRecoveryCode(
   } else {
     exec(query, parameters);
   }
-  return code;
 }
 
 function redemptionOf(row: RecoveryCodeRow) {
@@ -127,8 +160,23 @@ export async function redeemApprovedLifecycleRecoveryCode(
 ): Promise<ReturnType<typeof redemptionOf>["reply"] | null> {
   const { code, clientId, redirectUri, codeVerifier } = args;
   if (!code.startsWith("lrc_") || !PKCE_CODE_VERIFIER_RE.test(codeVerifier)) return null;
+  return redeemApproval(clientId, { code, codeChallenge: base64UrlSha256(codeVerifier), redirectUri }, nowMs);
+}
+
+/** Call only after the token endpoint authenticated the client that the device code belongs to. Redeems once. */
+export function redeemApprovedDeviceLifecycleRecovery(
+  args: { readonly clientId: string; readonly deviceCode: string },
+): Promise<ReturnType<typeof redemptionOf>["reply"] | null> {
+  return redeemApproval(args.clientId, deviceBinding(args.deviceCode), Date.now());
+}
+
+async function redeemApproval(
+  clientId: string,
+  { code, codeChallenge, redirectUri }: RecoveryBinding,
+  nowMs: number,
+): Promise<ReturnType<typeof redemptionOf>["reply"] | null> {
   const query = referenceQueries.authGrantLifecycleConsumeRecoveryCode;
-  const parameters = [nowMs, lifecycleCredentialDigest(code), clientId, redirectUri, base64UrlSha256(codeVerifier), nowMs];
+  const parameters = [nowMs, lifecycleCredentialDigest(code), clientId, redirectUri, codeChallenge, nowMs];
   if (isPostgresStorageBackend()) {
     return withPostgresTransaction(async (tx) => {
       const row = (await tx.query<RecoveryCodeRow>(postgresParameters(query.sql), parameters)).rows[0];

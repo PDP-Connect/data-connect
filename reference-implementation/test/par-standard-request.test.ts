@@ -103,7 +103,6 @@ function details(manifest: Awaited<ReturnType<typeof registerSpotify>>): unknown
         id:
           manifest.source_declaration?.source?.id ??
           `https://registry.pdpp.dev/connectors/${encodeURIComponent(manifest.connector_id)}`,
-        kind: "connector",
       },
       streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
@@ -260,6 +259,14 @@ test("a pushed request is refused as OAuth refuses it", async () => {
     const wrongMethod = await push(asUrl, pushedForm(clientId, manifest, { code_challenge_method: "plain" }));
     assert.equal(wrongMethod.status, 400);
     assert.equal(wrongMethod.body.error, "invalid_request");
+    for (const name of ["redirect_uri", "response_type", "code_challenge", "code_challenge_method", "authorization_details"]) {
+      const form = pushedForm(clientId, manifest);
+      form.delete(name);
+      const incomplete = await push(asUrl, form);
+      assert.equal(incomplete.status, 400);
+      assert.equal(incomplete.body.error, "invalid_request");
+      assert.equal(incomplete.body.error_description, `${name} is required`);
+    }
     const unknownClient = await push(asUrl, pushedForm("client_that_does_not_exist", manifest));
     assert.equal(unknownClient.status, 401);
     assert.equal(unknownClient.body.error, "invalid_client");
@@ -341,6 +348,67 @@ test("the first-party shape still works", async () => {
       method: "POST",
     });
     assert.equal(refused.status, 400);
+  } finally {
+    await closeTestServer(server);
+  }
+});
+
+test("a request that names a source kind is refused on every way in, and the grant names the kind instead", async () => {
+  const server = await startTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const manifest = await registerSpotify(asUrl);
+    const clientId = await registerClient(asUrl, "Names a kind");
+    const [plain] = details(manifest) as Array<{ source: { id: string } }>;
+    assert.ok(plain);
+    for (const source of [
+      { ...plain.source, kind: "connector" },
+      { ...plain.source, kind: "provider_native" },
+      { ...plain.source, kind: null },
+      { id: "https://registry.pdpp.dev/connectors/not-here", kind: "connector" },
+    ]) {
+      const named: unknown[] = [{ ...plain, source }];
+      const label = JSON.stringify(source);
+
+      const form = await push(asUrl, pushedForm(clientId, manifest, { authorization_details: JSON.stringify(named) }));
+      assert.equal(form.status, 400, label);
+      assert.equal(form.body.error, "invalid_authorization_details", label);
+
+      const postJson = (authorizationDetails: unknown[]) =>
+        json(`${asUrl}/oauth/par`, {
+          body: JSON.stringify({ authorization_details: authorizationDetails, client_id: clientId }),
+          headers: { "Content-Type": "application/json" },
+          method: "POST",
+        });
+      for (const refused of [await postJson(named), await postJson([plain, ...named])]) {
+        assert.equal(refused.status, 400, label);
+        assert.equal((refused.body.error as { code?: string }).code, "invalid_authorization_details", label);
+      }
+
+      const authorizeUrl = new URL(`${asUrl}/oauth/authorize`);
+      authorizeUrl.search = pushedForm(clientId, manifest, { authorization_details: JSON.stringify(named) }).toString();
+      const authorize = await fetch(authorizeUrl, { redirect: "manual" });
+      assert.equal(authorize.status, 302, label);
+      const back = new URL(authorize.headers.get("location") ?? "");
+      assert.equal(back.origin, new URL(REDIRECT_URI).origin, label);
+      assert.equal(back.searchParams.get("error"), "invalid_authorization_details", label);
+
+      const device = await json(`${asUrl}/oauth/device_authorization`, {
+        body: new URLSearchParams({
+          authorization_details: JSON.stringify(named),
+          client_id: clientId,
+          resource: `http://localhost:${server.rsPort}/mcp`,
+        }).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+      assert.equal(device.status, 400, label);
+      assert.equal(device.body.error, "invalid_authorization_details", label);
+    }
+    // The newer grant version is still accepted in a request.
+    const versioned = [{ ...plain, grant_version: "0.2.0" }];
+    const accepted = await push(asUrl, pushedForm(clientId, manifest, { authorization_details: JSON.stringify(versioned) }));
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
   } finally {
     await closeTestServer(server);
   }

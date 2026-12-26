@@ -115,9 +115,13 @@ Default pre-registered public clients seeded at startup are the product
 clients `pdpp_cli` (the published CLI), `pdpp-web-dashboard` (the console's
 operator bootstrap), `dataconnect-console` (the console's owner bearer) and
 `dataconnect-connector-runtime` (the connector runtime's owner bearer). The
-console and the connector runtime hold one owner bearer per subject: an owner
-device approval for either client returns the live bearer that client already
-has while it has at least half its lifetime left, and the runtime keeps that
+last two names are for the server's own pages and runtime. Its metadata does not
+list them, and a device sign-in or a grant request under one of them is refused
+with `invalid_client`. A script that needs an owner bearer signs in as
+`pdpp_cli`. At each start the server ends the keys, grants, waiting requests and
+event subscriptions under these two names, except its own keys. The
+console and the connector runtime hold one owner bearer per subject, used again
+while it has at least half its lifetime left, and the runtime keeps that
 bearer in memory between runs. The
 runtime keeps the bearer in its own process: connector child processes never
 receive it. Each admitted run gets a random run-scoped credential
@@ -410,7 +414,7 @@ That pair lets a caller correlate a live query response to `GET /_ref/traces/:tr
 
 - `GET /_ref/traces/:traceId`
 - `GET /_ref/grants/:grantId/timeline`
-- `GET /_ref/runs/:runId/timeline`
+- `GET /_ref/runs/:runId/timeline` (`?newest=true`: the last events instead of the first)
 - `GET /_ref/dataset/summary`
 
 These `_ref` endpoints are intentionally reference-only artifacts, not core PDPP protocol requirements.
@@ -521,12 +525,12 @@ Three exceptions:
 [`server/stores/provider-app-config-store.ts`](server/stores/provider-app-config-store.ts))
 is the shipped, tested instance of this rule for provider OAuth app config
 (`identityGroup`/`logicalKey`-scoped); it is implemented in terms of the
-generic resolver above. No provider-app-config key is platform-owned.
+generic resolver above. No provider-app-config key is platform-owned, and
+none has an environment variable: Google app details are entered in Settings.
 
 This PR lands the rule, its generic form, and the platform-owned exception —
 it does not migrate additional env vars into the store. `PDPP_INSTANCE_NAME`,
-`PDPP_TRUSTED_HOSTS`/`PDPP_TRUSTED_PROXIES`, the `GOOGLE_DATAPORTABILITY_*`
-vars, operational limits
+`PDPP_TRUSTED_HOSTS`/`PDPP_TRUSTED_PROXIES`, operational limits
 (`PDPP_MANUAL_UPLOAD_MAX_BYTES`, `PDPP_RECORD_REJECTION_*_QUOTA_BYTES`,
 `PDPP_CHANGE_HISTORY_LIMIT`), feature toggles
 (`PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION`, `PDPP_DCR_INITIAL_ACCESS_TOKENS`,
@@ -842,6 +846,10 @@ in `.env.docker`:
 PDPP_DOCKER_SLACKDUMP_DIR=/home/user/go/bin
 SLACKDUMP_BIN=/opt/pdpp-tools/slackdump/slackdump
 ```
+
+`docker-compose.yml` lets the Slack connector read `SLACKDUMP_BIN`. Outside it, or
+with your own `PDPP_CONNECTOR_ENVIRONMENT_POLICY`, name the variable in that
+policy: see [what a connector may read](../docs/operator/connector-environment-policy.md).
 
 Alternatively, place or symlink an alternative executable at
 `packages/polyfill-connectors/.pdpp-tools/slackdump/slackdump`; that local

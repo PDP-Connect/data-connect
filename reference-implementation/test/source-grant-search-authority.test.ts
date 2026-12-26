@@ -110,7 +110,7 @@ async function approveClientGrant(asUrl: string, sourceId: string, resources: st
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/source-grant-search-test",
           purpose_description: "Use this data for source grant search test.",
-          source: { id: sourceId, kind: "provider_native" },
+          source: { id: sourceId },
           streams: [{ fields: ["id", "title"], name: "notes", ...(resources ? { resources } : {}) }],
           type: "https://pdpp.dev/data-access",
         },

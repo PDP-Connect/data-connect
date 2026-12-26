@@ -40,9 +40,9 @@ import {
 import { filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
 
 test("development visibility is tier-only filtering keyed on Settings' Developer mode alone", () => {
-  const catalog = [{ publicTier: "supported" as const }, { publicTier: "development" as const }];
+  const catalog = [{ publicTier: "supported" as const }, { publicTier: "preview" as const }, { publicTier: "development" as const }];
 
-  assert.deepEqual(filterCatalogForDevelopmentVisibility(catalog, false), [catalog[0]]);
+  assert.deepEqual(filterCatalogForDevelopmentVisibility(catalog, false), catalog.slice(0, 2));
   assert.deepEqual(filterCatalogForDevelopmentVisibility(catalog, true), catalog);
 });
 
@@ -280,8 +280,8 @@ test("development + a disposition with no safe action gets honest fallback guida
   assert.equal(sourceSetupAction(localCollectorUnproven), null);
   assert.match(
     sourceSetupGuidance(localCollectorUnproven),
-    /In development/,
-    "a real development entry without a safe action still gets development-framed guidance, not the unclassified dead-end"
+    /^This version of DataConnect can’t add this source\./,
+    "a real development entry without a safe action says that it cannot be added, not the unclassified dead-end"
   );
 });
 

@@ -809,6 +809,32 @@ test("what other programs are given is an https origin only, and the ways and st
   assert.deepEqual(world.route.snapshot()?.step?.facts, paid.facts, "a cost reaches the owner's review before they approve");
 });
 
+test("for an assistant the lasting ways are asked for first; both answers together list each service once", async (t) => {
+  const own = { addressMayChange: false, reach: "unknown" } as const;
+  const world = routeOver(t, { ways: (_reach, lifetime) =>
+    lifetime === "lasting" ? [wayOf("a:durable", { lifetime: "lasting" }), wayOf("own:durable", { ...own, lifetime: "lasting" })]
+    : lifetime === "session" ? [wayOf("b:session"), wayOf("a:session"), wayOf("own:session", own)]
+    : [wayOf("plain:session")] });
+  await world.route.boot();
+  const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>();
+  const allow = () => undefined;
+  mountOwnerReachability({ get: (path: string, ...args: unknown[]) => handlers.set(path, args.at(-1) as never), post() {} } as never, {
+    requireAdmin: allow, requireAdminBearer: allow, requireOwner: allow, requireToken: allow, service: world.route,
+  });
+  const read = async (query: Record<string, unknown>) => {
+    let sent: { data: { ways: { id: string; need: string }[] } } | undefined;
+    const res = { json: (value: never) => void (sent = value), setHeader() {}, status: () => res };
+    await handlers.get("/v1/owner/reachability/ways")!({ params: {}, query }, res);
+    return sent!.data.ways.map((way) => [way.id, way.need]);
+  };
+  assert.deepEqual(await read({ for: "assistant" }), [["a:durable", "internet"], ["b:session", "internet"], ["own:durable", "internet"]]);
+  assert.deepEqual(world.calls.filter(([name]) => name === "plan").map(([, request]) => (request as { policy?: unknown }).policy), [
+    { accounts: "allow-setup", lifetime: "lasting" },
+    { accounts: "allow-setup", lifetime: "session" },
+  ]);
+  assert.deepEqual(await read({}), [["plain:session", "internet"]], "every other page gets the library's own order");
+});
+
 test("a failure the owner sees as unavailable is logged by class and code, never by its words or values", async (t) => {
   const canary = "canary-7f3a-secret-value";
   const world = routeOver(t, {

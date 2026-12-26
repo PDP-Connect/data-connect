@@ -217,3 +217,34 @@ test("record row extraction covers canonical list envelope shapes", () => {
 test("stableInlineJson preserves authored key order for readable previews", () => {
   assert.equal(stableInlineJson({ z: 1, a: { b: 2, a: 1 } }), '{"z":1,"a":{"b":2,"a":1}}');
 });
+
+test("a record the server returns is linked by its own key, not by an id inside its data", () => {
+  const ladder = buildRecordContentLadder({
+    connection_id: "cin_1",
+    data: { body: "text", id: "inner-7" },
+    id: "a/b:c",
+    object: "record",
+    stream: "messages",
+  });
+  assert.equal(ladder?.record_id, "a/b:c");
+  assert.equal(ladder?.connection_id, "cin_1");
+  assert.equal(ladder?.id, "cin_1/messages:a/b:c");
+  assert.equal(ladder?.field_windows[0]?.read.args.id, "cin_1/messages:a/b:c");
+});
+
+test("a link without a connection keeps a key that holds / and : whole", () => {
+  const read = (id: string) => {
+    const ladder = buildRecordContentLadder({ id, data: { text: "hello" } });
+    return [ladder?.id, ladder?.connection_id ?? null, ladder?.stream, ladder?.record_id];
+  };
+  assert.deepEqual(read("issues:octocat/hello:7"), ["issues:octocat/hello:7", null, "issues", "octocat/hello:7"]);
+  assert.deepEqual(read("issues:octocat/hello"), ["issues:octocat/hello", null, "issues", "octocat/hello"]);
+  assert.deepEqual(read("cin_1/issues:a/b:c"), ["cin_1/issues:a/b:c", "cin_1", "issues", "a/b:c"]);
+  assert.equal(buildRecordContentLadder({ id: "https://example.test/a:b", data: { text: "hello" } }), null);
+});
+
+test("a deleted record gets no links to fields that are gone", () => {
+  const ladder = buildRecordContentLadder({ connection_id: "cin_1", deleted: true, deleted_at: "2026-12-01", id: "m1", object: "record", stream: "messages" });
+  assert.equal(ladder?.record_id, "m1");
+  assert.deepEqual(ladder?.field_windows, []);
+});

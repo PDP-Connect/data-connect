@@ -129,19 +129,25 @@ const resolved = async (path: string, real: RealPath = realpath): Promise<string
 const special = (entry: { isDirectory: () => boolean; isFile: () => boolean; isSymbolicLink: () => boolean }) =>
   !entry.isDirectory() && !entry.isFile() && !entry.isSymbolicLink();
 
+/** The file, in `<data folder>/reachability`, with the way of remote access that the owner chose (`RemoteAccessRoute`). */
+export const CHOSEN_WAY_FILE = "remote-access-way.json";
+const isChosenWay = (name: string) => name === CHOSEN_WAY_FILE || name.startsWith(`${CHOSEN_WAY_FILE}.`);
+
 /** A file, or a folder with something in it. An empty folder is free: publishing may take its place. */
-const occupied = (path: string) => stat(path).then(
+const occupied = (path: string, ignored: (name: string) => boolean = () => false) => stat(path).then(
   // The folder can go between the stat and the read (another start finished the move): then it is not there.
   // The ownership mark (see `OWNER_MARK`) is ours, not state: a folder with only that in it is free.
   async (info) => !info.isDirectory() || (await readdir(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return [];
     throw error;
-  })).filter((name) => name !== OWNER_MARK).length > 0,
+  })).filter((name) => name !== OWNER_MARK && !ignored(name)).length > 0,
   (error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return false;
     throw error;
   },
 );
+/** Whether an earlier version's files are at the earlier path. The owner's chosen way is in the same folder and in use, so it does not count. */
+const earlierFiles = (legacy: string) => occupied(legacy, isChosenWay);
 const present = (path: string) => stat(path).then(() => true, (error: NodeJS.ErrnoException) => {
   if (error.code === "ENOENT") return false;
   throw error;
@@ -523,7 +529,7 @@ async function moveLocked(legacy: string, target: string, files: MoveFiles): Pro
   }
   const kept = (other: string): SettledHome => ({ home: legacy, conflict: { kept: legacy, other } });
   // An empty earlier folder (recreated after a move finished, say) holds no identity.
-  const hasLegacy = await occupied(legacy);
+  const hasLegacy = await earlierFiles(legacy);
   if (hasLegacy && await notAFolder(target)) return kept(target);
   const hasTarget = await occupied(target);
   const custodies = await custodyFolders(legacy, files);
@@ -615,6 +621,8 @@ function leftoverOf(path: string, error: unknown, target: string, note: string, 
   return { path, why: `${code ?? (error as Error).message}${where}${also}. DataConnect uses ${target}; ${note}. This is tried again at every start` };
 }
 const EARLIER_NOTE = "this earlier folder is not used: delete it when you can";
+/** The earlier path itself, when cleanup failed before it could look: the owner's chosen way may be in it. */
+const UNCHECKED_NOTE = "leave this folder as it is";
 
 /**
  * The cleanup once the copy is published, with the new home already the one in use. It removes the custody
@@ -631,8 +639,10 @@ async function cleanUpAfterPublish(legacy: string, target: string, files: MoveFi
   if (custody !== null) custodyLeft = await removeCustody(custody, marker?.custodyId, target, files);
   const markerLeft = custodyLeft !== null || !(await present(join(target, MARKER))) ? null : await removeMarker(target, files);
   const modeLeft = custodyLeft !== null || markerLeft !== null || rootMode === null ? null : await applyRootMode(target, rootMode, files);
-  const strayLeft = (await occupied(legacy))
-    ? { path: legacy, why: `an earlier folder that this install did not move is here. DataConnect uses ${target}; this folder is not used and was not removed: check it, then delete it when you can. This is checked at every start` }
+  const strayLeft = (await earlierFiles(legacy))
+    ? { path: legacy, why: (await present(join(legacy, CHOSEN_WAY_FILE)))
+      ? `files that this install did not move are here. DataConnect uses ${target}, and only ${CHOSEN_WAY_FILE} here: keep that file, it holds your choice of remote access. Check the others, then delete them when you can. This is checked at every start`
+      : `an earlier folder that this install did not move is here. DataConnect uses ${target}; this folder is not used and was not removed: check it, then delete it when you can. This is checked at every start` }
     : null;
   return custodyLeft ?? markerLeft ?? modeLeft ?? strayLeft;
 }
@@ -708,7 +718,7 @@ async function tidyAfterRecord(legacy: string, target: string, files: MoveFiles)
     return await withMoveLock(target, () => cleanUpAfterPublish(legacy, target, files), 0);
   } catch (error) {
     const busy = /^Another DataConnect process/.test((error as Error).message);
-    return leftoverOf(legacy, error, target, busy ? "cleanup was not tried: it runs at the next start" : EARLIER_NOTE);
+    return leftoverOf(legacy, error, target, busy ? "cleanup was not tried: it runs at the next start" : UNCHECKED_NOTE);
   }
 }
 
@@ -1169,7 +1179,7 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
   const legacy = join(dataDir, "reachability");
   const files = filesOf(where);
   const waitMs = where.lockWaitMs ?? 30_000;
-  const hasLegacy = await occupied(legacy);
+  const hasLegacy = await earlierFiles(legacy);
   // The record is read first: only when nothing is recorded may an earlier folder that fits be used as it is.
   const record = await readRecord(dataDir);
   if (record === null && hasLegacy && socketHomeFit(legacy, platform).fits) return { home: legacy };
@@ -1212,7 +1222,7 @@ export async function settleDesktopGozarHome(dataDirGiven: string, where: HomeWh
       // Exactly what this attempt made, and nothing else, is what it may take back.
       const made: { created: boolean; folder: string | null; markId: string | null } = { created: false, folder: null, markId: null };
       // The home is recorded, and the lock is still held: now what the move left (the custody folder, a note) goes.
-      const recorded = async (): Promise<Saving> => ({ won: true, leftover: await cleanUpAfterPublish(legacy, target, files).catch((error: unknown) => leftoverOf(legacy, error, target, EARLIER_NOTE)) });
+      const recorded = async (): Promise<Saving> => ({ won: true, leftover: await cleanUpAfterPublish(legacy, target, files).catch((error: unknown) => leftoverOf(legacy, error, target, UNCHECKED_NOTE)) });
       const lost = async (winner: Recorded): Promise<Saving> => {
         if (winner.home === target) return recorded(); // the same home: the lock above ordered the two starts
         if ((await placeOf(target, where)) === "files") return { won: false, winner, ownFiles: true };

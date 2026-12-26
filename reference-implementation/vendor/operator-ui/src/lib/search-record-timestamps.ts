@@ -12,6 +12,7 @@ export interface SearchTimestampMetadata {
 }
 
 export interface SearchDisplayTimestamp {
+  /** Empty when the answer does not say when the record was saved. */
   emittedAt: string;
   /**
    * The canonical source field name behind a semantic `value` (for example
@@ -92,11 +93,12 @@ function pickDeclaredTimestamp(
 
 export function pickSearchDisplayTimestamp({
   data,
-  emittedAt,
+  emittedAt = "",
   metadata,
 }: {
   data: Record<string, unknown> | null | undefined;
-  emittedAt: string;
+  /** Absent when the search answer has no `emitted_at`. */
+  emittedAt?: string | undefined;
   metadata: SearchTimestampMetadata | null | undefined;
 }): SearchDisplayTimestamp {
   const semantic = pickDeclaredTimestamp(metadata, data);

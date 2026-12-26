@@ -117,12 +117,28 @@ export interface MountOwnerConnectionIntentContext {
   readReferenceLocalConnectorCatalogManifestResult: (connectorId: string) => PinnedLocalCollectorManifestResult;
   requireOwner: MiddlewareHandler;
   requireToken: MiddlewareHandler;
+  /** Which app settings of a provider sign-in are set, as the connector templates show it. */
+  resolveDeploymentEnv?: (manifest: ConnectorManifestLike) => Promise<Readonly<Record<string, string | undefined>>>;
   // Resolves the caller-visible trusted AS issuer base (forwarded-origin-safe).
   // The device-exporter enroll route lives on the AS app, so the enroll endpoint
   // the local collector should call is built from the AS base, not the RS base
   // this route is served from.
   resolveEnrollBaseUrl: (req: unknown) => string;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
+}
+
+async function deploymentView(
+  ctx: MountOwnerConnectionIntentContext,
+  manifest: ConnectorManifestLike | null
+): Promise<{ deploymentEnv?: Readonly<Record<string, string | undefined>>; deploymentEnvUnchecked?: true }> {
+  if (!(manifest && ctx.resolveDeploymentEnv)) {
+    return {};
+  }
+  try {
+    return { deploymentEnv: await ctx.resolveDeploymentEnv(manifest) };
+  } catch {
+    return { deploymentEnvUnchecked: true };
+  }
 }
 
 function stripTrailingSlash(value: string): string {
@@ -419,8 +435,10 @@ export function mountOwnerConnectionIntent(app: AppLike, ctx: MountOwnerConnecti
         const localManifest = localResult.kind === "verified" ? localResult.manifest : null;
         const manifest =
           localResult.kind === "not_local" ? await ctx.getConnectorManifest(connectorKey) : localManifest;
+        const deployment = await deploymentView(ctx, manifest);
         const plan = buildConnectionSetupPlan({
           connectorKey,
+          ...deployment,
           manifest,
           // Both sources are server-owned: the profile the server pins for
           // local collectors, or the registry.

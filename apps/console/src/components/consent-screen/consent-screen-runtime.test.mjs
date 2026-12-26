@@ -1149,9 +1149,15 @@ test("Allow is greyed with its reason in plain words directly above the buttons 
   );
   const allow = () => view.getByRole("button", { name: "Allow" });
   assert.equal(allow().disabled, true, "nothing ticked: Allow cannot be pressed");
-  const reason = view.getByText("Tick at least one data source.");
-  assert.equal(reason.tagName, "P");
-  assert.equal(reason.querySelector("a") ?? reason.closest("a"), null, "the reason is not a link");
+  const goToSources = view.getByRole("button", { name: "Tick at least one data source." });
+  const reason = goToSources.closest("p");
+  const spotify = view.getByRole("checkbox", { name: "Spotify" });
+  let cameIntoView = 0;
+  spotify.scrollIntoView = () => { cameIntoView += 1; };
+  fireEvent.click(goToSources);
+  assert.equal(cameIntoView, 1, "pressing the reason brings the list into view");
+  assert.equal(spotify.ownerDocument.activeElement, spotify);
+  assert.equal(spotify.checked, false, "it ticks nothing for the person");
   assert.ok(reason.nextElementSibling?.contains(allow()), "the reason sits directly above the buttons");
   await act(async () => fireEvent.click(allow()));
   assert.equal(accepted, 0, "a greyed Allow posts nothing");
@@ -2008,7 +2014,7 @@ test("the editable and the fixed request draw the same who-is-asking block, with
   }
 });
 
-test("a purpose shows only when the app declared it, worded as the app’s claim", () => {
+test("a purpose the app declared is worded as the app’s claim", () => {
   const shown = (view) => {
     const root = view.container.cloneNode(true);
     for (const details of root.querySelectorAll("details")) details.remove();
@@ -2018,16 +2024,6 @@ test("a purpose shows only when the app declared it, worded as the app’s claim
   assert.match(shown(declared), /says(?:: “| it wants your data )/);
   assert.doesNotMatch(shown(declared), /says this is for/);
   assert.doesNotMatch(shown(declared), /Used for:/);
-  cleanup();
-  const assigned = render(createElement(ConsentScreen, {
-    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
-    model: {
-      ...structuredClone(model),
-      purpose: { authorship: "server", code: "x", description: "use the data you select as context for your AI assistant", statement: "Used for: use the data you select as context for your AI assistant." },
-    },
-    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
-  }));
-  assert.doesNotMatch(shown(assigned), /Used for:|says: “|says it wants your data|context for your AI assistant/);
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
@@ -2641,4 +2637,31 @@ test("a grouped removed data source shows its account name with its archive note
   // The service is already named in the group heading.
   const checkbox = view.getByRole("checkbox", { name: `scene-account, ${SAVED("3 records")}` });
   assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
+});
+
+test("a purpose that the server wrote is shown in the server's words", () => {
+  const statement = "This app did not say what it wants your data for. DataConnect recorded this purpose: “Example.”";
+  const sample = { ...buildConsentDemoModel("one"), purpose: { authorship: "server", code: "assist.search", declared: false, description: "Example.", statement } };
+  const view = pickerRegressionView(sample);
+  assert.ok(view.getByText(statement));
+  assert.equal(view.queryByText(/says: “|says it wants your data/), null);
+});
+
+test("a date limit shows its facts as soon as the person sets it", async () => {
+  const { panel } = await journey();
+  assert.equal(within(panel).queryByText(/because its own date changed/), null);
+  fireEvent.change(within(panel).getByLabelText("added since"), { target: { value: "2026-03-01" } });
+  assert.ok(within(panel).getByText("The app can see when a record leaves these dates because its own date changed."));
+  assert.ok(within(panel).getByText("Without an end date, new records are included as they arrive."));
+  fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
+  assert.equal(within(panel).queryByText("Without an end date, new records are included as they arrive."), null);
+});
+
+test("an app without renewal says that it must ask again when it is allowed without an end", () => {
+  const note = "This app cannot renew its access by itself. After a year at the latest, it must ask you again.";
+  const sample = structuredClone(buildConsentDemoModel("one"));
+  sample.client.cannotRenew = true;
+  const view = pickerRegressionView(sample);
+  fireEvent.click(view.getByRole("button", { name: "Until I remove it" }));
+  assert.ok(view.getByText(note));
 });

@@ -277,8 +277,6 @@ export interface OwnerAuthPlaceholderOptions {
   instanceIdentity: () => InstanceIdentity;
   /** This server's own console as it answers now, or null (`reachability/desktop-host.ts`). */
   observeConsole?: (() => Promise<ObservedConsole | null>) | undefined;
-  /** Whether this server offers the file for Claude's desktop app now (the early feature of that name). */
-  offersClaudeDesktop?: (() => Promise<boolean>) | undefined;
   sameSite?: OwnerSessionSameSite;
   sessionTtlSeconds?: number;
   subjectId?: string | null;
@@ -797,7 +795,6 @@ interface OwnerAuthRouteContext {
   readonly desktopPairings: DesktopPairingStore;
   readonly instanceIdentity: () => InstanceIdentity;
   readonly observeConsole: () => Promise<ObservedConsole | null>;
-  readonly offersClaudeDesktop: () => Promise<boolean>;
   readonly changeAppPassword: (
     password: string,
     subjectId: string,
@@ -1465,8 +1462,7 @@ function handleDesktopPairingIdentity(
  * only a program that left its question in this account's folder (`this-computer-question.ts`), and signs that question
  * with what the server sees of its own console; nothing else in the request counts. After a move to another computer
  * with the same identity, a program at the old address could otherwise pass the question on to the new one and show its
- * answer as its own. The console asks here too, before it hands out the file with that program: `offered` says whether
- * it may.
+ * answer as its own. The console asks here too, before it hands out the file with that program.
  */
 async function handleThisComputerProof(req: AuthRequest, res: AuthResponse, context: OwnerAuthRouteContext): Promise<void> {
   const question = await questionFromThisComputer((req.body as Record<string, unknown> | undefined)?.ask);
@@ -1484,7 +1480,6 @@ async function handleThisComputerProof(req: AuthRequest, res: AuthResponse, cont
     .setHeader("Content-Type", "application/json")
     .json({
       console: console.id,
-      offered: await context.offersClaudeDesktop().catch(() => false),
       port: console.port,
       public_key: identity.publicKey,
       signature: identity.sign(thisComputerProofMessage(console, question)),
@@ -1661,7 +1656,6 @@ export function createOwnerAuthPlaceholder({
   hasActiveHouseholdProvider = false,
   instanceIdentity,
   observeConsole = async () => null,
-  offersClaudeDesktop = async () => false,
   sessionStore,
   passwordVerifierStore,
   peopleStore,
@@ -2002,7 +1996,6 @@ export function createOwnerAuthPlaceholder({
       desktopPairings,
       instanceIdentity,
       observeConsole,
-      offersClaudeDesktop,
       enabled,
       ensureCsrfToken,
       loginRateLimiter,

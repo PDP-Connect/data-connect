@@ -139,7 +139,7 @@ function authorizationDetail(instanceId: string, clientPurpose = "auth kill boun
     access_mode: "continuous",
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: clientPurpose,
-    source: { id: loadSpotifyManifest().connector_id, kind: "connector" },
+    source: { id: loadSpotifyManifest().connector_id },
     streams: [{ instance_ids: [instanceId], name: "top_artists", view: "basic" }],
     type: "https://pdpp.dev/data-access",
   };

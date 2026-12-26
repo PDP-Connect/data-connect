@@ -36,11 +36,13 @@ import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-number-digits.ts";
+import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
+import { subMillisecondDigits } from "../server/record-filters.ts";
 import { encodeKey } from "../server/records.ts";
 import { getDefaultCheckpointWithholdStore } from "../server/stores/checkpoint-withhold-store.ts";
 import { getDefaultConnectorObservationStore } from "../server/stores/connector-observation-store.ts";
@@ -156,15 +158,23 @@ import {
   validateProgressProviderBudget,
 } from "./progress-validators.ts";
 import { assertValidRecordEnvelope } from "./record-message-validator.ts";
+import { longestRecordWaitMs } from "./record-wait.ts";
 import { classifyRecoveryGap } from "./recovery-decision.ts";
 import { DEFAULT_QUARANTINE_POLICY } from "./recovery-quarantine.ts";
 import { isSlowedDownReason } from "./recovery-reason-codes.ts";
+import {
+  redactHeldSecretsInLine,
+  redactTypedValuesInMessage,
+  typedAnswerValues,
+} from "./held-secret-redaction.ts";
 import { redactStderrTail } from "./stderr-redact.ts";
 import type { StderrTail } from "./stderr-tail.ts";
 import { createStderrTailBuffer } from "./stderr-tail.ts";
 import { deriveTerminalReason } from "./terminal-reason.ts";
 import {
   createUnstorableRecordGaps,
+  MAX_REFUSED_RECORD_GAPS,
+  refusedRecordGapKey,
   UNSTORABLE_RECORD_LOCATOR_KIND,
   type UnstorableRecordGapStore,
 } from "./unstorable-record-gaps.ts";
@@ -204,6 +214,7 @@ interface ManifestStream {
   primary_key?: string | string[] | null;
   schema?: { required?: string[]; [key: string]: unknown } | null;
   selection?: { fields?: boolean; resources?: boolean; resource_field?: string } | null;
+  semantics?: string | null;
   state_stream?: string | null;
   [key: string]: unknown;
 }
@@ -410,6 +421,11 @@ interface RuntimeDetailGapStoreCapabilities {
     grantId: string | null;
   }) => Promise<unknown>;
   releaseLeasedGaps?: (leases: ServedGapLease[]) => unknown;
+  reopenSetAsideGapsForConnectorVersion?: (
+    connectorId: string,
+    connectorInstanceId: string,
+    connectorVersion: string
+  ) => Promise<unknown>;
   settleLeasedGapPending?: (lease: ServedGapLease, input: RuntimeDetailGapInput) => Promise<DurableDetailGap | null>;
   settleLeasedGapRecovered?: (lease: ServedGapLease) => Promise<DurableDetailGap | null>;
   upsertPendingGap?: (input: RuntimeDetailGapInput) => Promise<DurableDetailGap | null>;
@@ -492,6 +508,8 @@ interface BufferedRecord {
   line: string;
   lineBytes: number;
   op: unknown;
+  /** Sent with `only_if_absent`: the connector could not read all of this record. */
+  incomplete?: boolean;
   /** Reported through `reportUnstorableRecord`; sent only so that the server keeps the refused line. */
   unstorable: boolean;
 }
@@ -943,6 +961,16 @@ function recordMatchesScopeResource(
   return allowed.has(resourceKey);
 }
 
+/**
+ * Whether a delete leaves out the field that places it in the selection. A delete needs only its key fields (Collection
+ * Profile §5.2). It can be let through: the source no longer has this record, and for a key that is not stored it does
+ * nothing.
+ */
+function lacksResourceField(data: unknown, manifestStream: ManifestStream | null | undefined): boolean {
+  const field = readStreamResourceField(manifestStream);
+  return field !== null && isNullish((data as Record<string, unknown> | null | undefined)?.[field]);
+}
+
 function buildRunSourceDescriptor(
   connectorId: string,
   source?: RuntimeRunConnectorOptions["runSource"]
@@ -1052,6 +1080,8 @@ interface AcceptedKeysStore {
   distinctCount: (stream: string) => number;
   /** Whether this run's flush proved a record with this key accepted. */
   has: (stream: string, key: string) => boolean;
+  /** Distinct keys of `stream` that the RS rejected and never accepted in this run. */
+  rejectedCount: (stream: string) => number;
   /**
    * Of `keys` for the (`stream`, `parentStream`) coverage boundary: the keys
    * a record the RS rejected and never accepted answers for.
@@ -1088,6 +1118,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
   let hasStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let insertRefStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let rejectedStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
+  let rejectedCountStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
 
   function ensureOpen(): void {
     if (db) {
@@ -1132,6 +1163,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
     );
     const refsFor = "FROM record_refs r WHERE r.stream = ? AND r.ref = ? AND r.parent IN (?, ?)";
     rejectedStmt = db.prepare(`SELECT 1 AS hit ${refsFor} AND r.accepted = 0 LIMIT 1`);
+    rejectedCountStmt = db.prepare("SELECT COUNT(*) AS c FROM record_refs WHERE stream = ? AND parent = ? AND accepted = 0");
   }
 
   return {
@@ -1159,6 +1191,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       hasStmt = null;
       insertRefStmt = null;
       rejectedStmt = null;
+      rejectedCountStmt = null;
       if (dir) {
         try {
           rmSync(dir, { force: true, recursive: true });
@@ -1173,6 +1206,10 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
         return 0;
       }
       const row = countStmt.get(stream) as { c: number } | undefined;
+      return row?.c ?? 0;
+    },
+    rejectedCount(stream: string): number {
+      const row = rejectedCountStmt?.get(stream, OWN_KEY_PARENT) as { c: number } | undefined;
       return row?.c ?? 0;
     },
     has(stream: string, key: string): boolean {
@@ -1875,11 +1912,17 @@ function passesTimeRange(
   // An unparseable bound is never "no bound": fail closed, as record-filters.ts does.
   const sinceMs = timeRange.since ? new Date(timeRange.since).getTime() : null;
   const untilMs = timeRange.until ? new Date(timeRange.until).getTime() : null;
-  if ((sinceMs !== null && (Number.isNaN(sinceMs) || timestamp < sinceMs)) ||
-      (untilMs !== null && (Number.isNaN(untilMs) || timestamp >= untilMs))) {
+  if (Number.isNaN(sinceMs) || Number.isNaN(untilMs)) {
     return false;
   }
-  return true;
+  // A Date holds whole milliseconds; the digits below them decide between two equal ones.
+  const digits = subMillisecondDigits(value);
+  const isBefore = (boundMs: number, bound: unknown) =>
+    timestamp < boundMs || (timestamp === boundMs && digits < subMillisecondDigits(bound));
+  return !(
+    (sinceMs !== null && isBefore(sinceMs, timeRange.since)) ||
+    (untilMs !== null && !isBefore(untilMs, timeRange.until))
+  );
 }
 
 // Test seams for the runtime reader's time-range gate, mirroring __buildPostgresGrantVisibilityForTest.
@@ -2970,9 +3013,9 @@ export function createJsonlLineDispatcher(): {
  * have that many DISTINCT (stream, key) tuples this run's own flush proved
  * durably accepted. Emitting the same key N times and claiming `emitted: N`
  * fails here because `acceptedKeysDb` collapses repeats via `INSERT OR
- * IGNORE`. Rejected records never entered the set, so this also closes
- * claiming coverage over records the RS permanently rejected — no separate
- * subtraction term is needed.
+ * IGNORE`. A connector also counts the records the RS permanently rejected:
+ * it cannot know of them. The caller moves those from `emitted` to `gapped`
+ * first, so they never pass as covered.
  */
 function assertStreamEvidenceEmittedMatchesAcceptedKeys(
   stream: string,
@@ -3301,6 +3344,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     (value): value is string => typeof value === "string" && value.length > 0
   );
 
+  // What a person types during the run joins both when it is handed over. The
+  // text of the connector's own messages is checked for these alone: the launch
+  // values also hold ordinary settings, such as an account name.
+  const typedValues: string[] = [];
+
   // A connector that declares BLOB and a usable `host_blob_write` gets a
   // private per-run spool directory. Any other connector gets none, so a
   // BLOB message from it fails closed. The directory is removed on every
@@ -3592,7 +3640,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       return;
     }
     try {
-      appendFileSync(_traceAppendFile, `${line}\n`);
+      appendFileSync(_traceAppendFile, `${redactHeldSecretsInLine(line, runKnownSecrets)}\n`);
     } catch {
       // Tracing is best-effort and must never affect runtime protocol handling.
     }
@@ -3617,6 +3665,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     runId,
   });
 
+  const connectorVersion = typeof manifest.version === "string" && manifest.version ? manifest.version : null;
   let startDetailGaps: unknown[] = [];
   let startDetailGapAdmission: unknown = null;
   try {
@@ -3629,6 +3678,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         currentRunId: spawnRunId,
         grantId,
       });
+    }
+    // An entry is set aside when this version of the connector could not read it. Another version gets one more try.
+    if (connectorVersion && normalizedConnectorInstanceId) {
+      await detailGapStore.reopenSetAsideGapsForConnectorVersion?.(
+        connectorId,
+        normalizedConnectorInstanceId,
+        connectorVersion
+      );
     }
     const page = await readDetailGapPage({
       streams: startScope.streams.map((stream) => stream.name),
@@ -3660,6 +3717,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const startMsg = {
     bindings: availableBindings,
     collection_mode: startCollectionMode,
+    detail_gap_reasons: [...RETRYABLE_DETAIL_GAP_REASONS, PERMANENT_DETAIL_GAP_REASON],
     detail_gaps: startDetailGaps,
     protocol_capabilities: RUNTIME_PROTOCOL_CAPABILITIES,
     run_id: runId,
@@ -3983,9 +4041,15 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     connectorInstanceId: normalizedConnectorInstanceId,
     store: detailGapStore,
   });
+  // Set with the message handlers, before the first record can arrive.
+  let reportRefusedRecord: ((stream: string, recordKey: string, cause: string) => Promise<void>) | null = null;
   // The key and data, digits as written, of each record that holds a whole number JavaScript cannot keep.
   const exactRecords = new WeakMap<object, { data: unknown; key: unknown }>();
   const BATCH_SIZE = Number(process.env.PDPP_RUNTIME_BATCH_SIZE) || 500;
+  /** When the source sent its first record: signing in before that can take minutes. */
+  let firstRecordAt: number | null = null;
+  /** When the first record since the last `flushIfWaitedLong` was buffered. */
+  let firstWaitsSince: number | null = null;
 
   function countBufferedRecords(): number {
     return Object.values(recordBatch).reduce((sum, batch) => sum + (batch?.length || 0), 0);
@@ -5179,7 +5243,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       rejectedIndexes,
       (record) => parentRefsOf(stream, record)
     );
-    const acceptedKeys = batch.flatMap((record, index) => (rejectedIndexes.has(index) ? [] : [encodeKey(record.key)]));
+    // An incomplete copy is not the record that could not be stored, so it closes nothing.
+    const acceptedKeys = batch.flatMap((record, index) =>
+      rejectedIndexes.has(index) || record.incomplete ? [] : [encodeKey(record.key)]
+    );
     for (const gap of await unstorableRecordGaps.closeStored(stream, acceptedKeys)) {
       durableDetailGaps.push(gap);
       dropKnownDetailGap(gap);
@@ -5224,6 +5291,53 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       type: "ingest",
     });
     recordBatch[stream] = [];
+    // A stopped run commits no position, so the next one asks for these records again.
+    if (!terminalStopRequested()) {
+      await reportRefusedRecords(stream, batch, result.rejections);
+    }
+  }
+
+  /**
+   * The server will never store these records, and the position moves past them: a permanent gap for each says that
+   * something is missing. A refused delete lost nothing, a later copy in the batch may be stored, and a record that
+   * was known to be unstorable has its gap.
+   */
+  async function reportRefusedRecords(
+    stream: string,
+    batch: readonly BufferedRecord[],
+    rejections: IngestResult["rejections"]
+  ): Promise<void> {
+    const refused = new Map(rejections.map((rejection) => [rejection.input_index, rejection.code]));
+    if (refused.size === 0) {
+      return;
+    }
+    const lastStored = new Map<string, number>();
+    for (const [index, record] of batch.entries()) {
+      if (!(refused.has(index) || record.incomplete)) {
+        lastStored.set(encodeKey(record.key), index);
+      }
+    }
+    for (const [index, cause] of refused) {
+      const record = batch[index];
+      if (!record || record.unstorable || record.op === "delete") {
+        continue;
+      }
+      const recordKey = encodeKey(record.key);
+      if ((lastStored.get(recordKey) ?? -1) < index) {
+        // biome-ignore lint/performance/noAwaitInLoops: rare, and the run's events keep their order.
+        await reportRefusedRecord?.(stream, recordKey, cause);
+      }
+    }
+  }
+
+  /** Saves what is buffered once a record has waited long enough, so a slow source can be searched while it syncs. */
+  async function flushIfWaitedLong(): Promise<void> {
+    const now = performance.now();
+    if (firstWaitsSince === null || now - firstWaitsSince < longestRecordWaitMs(now - (firstRecordAt ?? now))) {
+      return;
+    }
+    firstWaitsSince = null;
+    await flushAll();
   }
 
   async function emitDetailGapRecovered(gap: DurableDetailGap): Promise<void> {
@@ -5709,7 +5823,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
      */
     function pendingInteractionOutputViolation(msg: ConnectorMessage): RuntimeRunError {
       const violation: RuntimeRunError = new Error(
-        `Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`
+        msg.type === "__PARSE_ERROR__"
+          ? `Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${msg.error}`
+          : `Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`
       );
       if (msg.type === "DONE") {
         const doneError = validateDoneError(msg.status, msg.error as Parameters<typeof validateDoneError>[1]);
@@ -5830,6 +5946,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
       try {
         await handleMsg(msg);
+        // DONE saves what is left itself, before the run's last event.
+        if (msg.type !== "DONE") {
+          await flushIfWaitedLong();
+        }
       } catch (caught) {
         if (terminalStopRequested()) {
           return;
@@ -5930,15 +6050,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const evidenceStream = msg.stream as string;
       const evidenceConsidered = msg.considered as number;
       const outcomes = msg.outcomes as StreamEvidenceOutcomes;
-      // The connector emitted these records, but the run holds a gap for each instead. One that this run also stored
-      // in an earlier copy counts once, as emitted; its gap stays open for the copy that is missing.
+      // The connector counts every record it sent as emitted; it is not told which ones were not stored. Those move to
+      // `gapped`: the ones that cannot be stored, and the ones the server refused, with or without a gap of their own.
+      // One that this run also stored in another copy counts once, as emitted.
       const unstorable = [...unstorableRecordGaps.reportedKeys(evidenceStream)];
-      const notStored = unstorable.filter((key) => !acceptedKeysDb.has(evidenceStream, key)).length;
-      const countedAsEmitted = new Set(
-        unstorable
-          .filter((key) => acceptedKeysDb.has(evidenceStream, key))
-          .flatMap((key) => [...unstorableRecordGaps.openGapIds(evidenceStream, key)])
-      );
+      const alsoRejected = acceptedKeysDb.rejectedKeys(evidenceStream, OWN_KEY_PARENT, unstorable);
+      const notStored =
+        unstorable.filter((key) => !(acceptedKeysDb.has(evidenceStream, key) || alsoRejected.has(key))).length +
+        acceptedKeysDb.rejectedCount(evidenceStream);
       const evidenceEmitted = outcomes.emitted - notStored;
       const evidenceGapped = outcomes.gapped + notStored;
       const normalizedEvidencePayload = {
@@ -5993,8 +6112,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         assertStreamEvidenceEmittedMatchesAcceptedKeys(evidenceStream, evidenceEmitted, acceptedKeysDb);
         assertStreamEvidenceGappedMatchesDurableGaps(
           evidenceStream,
-          evidenceGapped,
-          durableDetailGaps.filter((gap) => !countedAsEmitted.has(gap.gap_id))
+          outcomes.gapped,
+          durableDetailGaps.filter((gap) => !unstorableRecordGaps.madeGapIds().has(gap.gap_id))
         );
       }
 
@@ -6055,6 +6174,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       validateAssistanceMessage(assistanceMsg, scopeByStream);
       if (openStructuredAssistance.has(assistanceRequestId)) {
         throw new Error(`Connector emitted duplicate ASSISTANCE.assistance_request_id: ${assistanceRequestId}`);
+      }
+      // The person can take minutes to answer: what is here already must not wait for that.
+      await flushAll();
+      // Stopped during the save: nobody is asked for a sync that is ending.
+      if (terminalStopRequested()) {
+        return;
       }
       askedPerson ||= assistanceMsg.owner_action !== "none";
       openStructuredAssistance.set(assistanceRequestId, {
@@ -6489,6 +6614,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
             {
               reason: gapReason,
               stream: gapStream,
+              ...(connectorVersion ? { connector_version: connectorVersion } : {}),
               ...(gapLastError?.class ? { failure_class: String(gapLastError.class) } : {}),
             },
             DEFAULT_QUARANTINE_POLICY
@@ -6620,7 +6746,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       data: unknown,
       op: unknown
     ): boolean {
-      if (!recordMatchesScopeResource(streamScope.resources, key, data, manifestStream)) {
+      if (
+        !(
+          recordMatchesScopeResource(streamScope.resources, key, data, manifestStream) ||
+          (op === "delete" && lacksResourceField(data, manifestStream))
+        )
+      ) {
         throw new Error(`Connector emitted RECORD outside declared resources for stream: ${stream}`);
       }
       if (Array.isArray(streamScope.fields) && data && typeof data === "object") {
@@ -6754,6 +6885,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const manifestStream = manifestByStream.get(stream) || null;
+      // Collection Profile Section 5.2. The owner can still delete: that does not come through a connector.
+      if (op === "delete" && isAppendOnlyStream(manifestStream)) {
+        throw new Error(`Connector emitted a delete for stream '${stream}', which only ever adds records (append_only)`);
+      }
       const admitted = admitRecord(stream, streamScope, manifestStream, key, data, op);
 
       // A host blob is stored before its record is buffered, so no accepted
@@ -6772,10 +6907,22 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const exact = exactRecords.get(msg);
-      const line = JSON.stringify({ data: storedData, emitted_at, key, op, ...exact });
+      // The server decides with these three, in the transaction that writes. JSON leaves out what the connector did.
+      const { missing_fields, only_if_absent, replaced_by } = msg;
+      const line = JSON.stringify({
+        data: storedData,
+        emitted_at,
+        key,
+        missing_fields,
+        only_if_absent,
+        op,
+        replaced_by,
+        ...exact,
+      });
       const record: BufferedRecord = {
         data: storedData,
         emitted_at,
+        incomplete: Boolean(only_if_absent),
         key,
         line,
         lineBytes: Buffer.byteLength(line, "utf8"),
@@ -6799,6 +6946,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const streamBatch = recordBatch[stream] ?? [];
       recordBatch[stream] = streamBatch;
       streamBatch.push(record);
+      firstRecordAt ??= performance.now();
+      firstWaitsSince ??= performance.now();
       if (streamBatch.length >= BATCH_SIZE) {
         await flushBatch(stream);
       }
@@ -6819,10 +6968,22 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (recordBatch[stream]?.some((record) => encodeKey(record.key) === recordKey)) {
         await flushBatch(stream);
       }
+      const gapId = await openPermanentRecordGap(stream, recordKey, detailLocator);
+      if (gapId) {
+        unstorableRecordGaps.report(stream, recordKey, gapId);
+      }
+    }
+
+    /** Opens, or meets again, the permanent gap of one record of this stream. Returns its id. */
+    async function openPermanentRecordGap(
+      stream: string,
+      gapKey: string,
+      detailLocator: Record<string, unknown>
+    ): Promise<string | null> {
       await handleDetailGapMessage({
         detail_locator: { ...detailLocator, kind: UNSTORABLE_RECORD_LOCATOR_KIND },
         reason: PERMANENT_DETAIL_GAP_REASON,
-        record_key: recordKey,
+        record_key: gapKey,
         retryable: false,
         status: "pending",
         stream,
@@ -6830,10 +6991,19 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       });
       // The handler ends with the stored row as the last of the run's durable gaps.
       const gap = durableDetailGaps.at(-1);
-      if (gap?.record_key === recordKey) {
-        unstorableRecordGaps.report(stream, recordKey, gap.gap_id);
-      }
+      return gap?.record_key === gapKey ? gap.gap_id : null;
     }
+
+    reportRefusedRecord = async (stream, recordKey, cause) => {
+      if (unstorableRecordGaps.refusedCount() >= MAX_REFUSED_RECORD_GAPS) {
+        return;
+      }
+      const gapKey = refusedRecordGapKey(recordKey);
+      const gapId = await openPermanentRecordGap(stream, gapKey, { cause });
+      if (gapId) {
+        unstorableRecordGaps.reportRefused(stream, gapKey, gapId);
+      }
+    };
 
     async function handleSkipResultMessage(msg: ConnectorMessage): Promise<void> {
       validateSkipResultMessage(msg, scopeByStream);
@@ -7049,6 +7219,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.kind === "otp") {
         completedOtpInteractionRequestIds.add(interactionRequestId);
       }
+      const typed = typedAnswerValues(response.data, msg.schema);
+      typedValues.push(...typed);
+      runKnownSecrets.push(...typed);
       if (!writeChildStdin(stringifyForJsonl({ ...response, status: responseStatus }), "interaction_response")) {
         onProgress({ phase: "interaction_response", reason: childStdinClosedReason, type: "connector_stdin_closed" });
       }
@@ -7099,6 +7272,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         // Protocol violation
         terminateChild();
         throw new Error("Connector emitted INTERACTION while already waiting");
+      }
+      // The person can take minutes to answer, or never do: what is here already must not wait for that.
+      await flushAll();
+      // Stopped during the save: the stop found no open question to settle, so one asked now would hold the ending.
+      if (terminalStopRequested()) {
+        return;
       }
       askedPerson = true;
       pendingInteraction = msg;
@@ -7414,18 +7593,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (!wire.ok || typeof wire.value !== "object" || wire.value === null) {
         const detail = `${wire.ok ? "not a JSON object" : "not valid JSON"} (line_length=${line.length})`;
-        if (
-          failPendingInteraction(
-            new Error(`Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${detail}`)
-          )
-        ) {
+        const parseError: ConnectorMessage = { error: detail, type: "__PARSE_ERROR__" };
+        if (failPendingInteraction(pendingInteractionOutputViolation(parseError))) {
           return;
         }
-        msgQueue.push({ error: detail, type: "__PARSE_ERROR__" });
+        msgQueue.push(parseError);
         processNext().catch(rejectAfterDiagnosis);
         return;
       }
       const msg = wire.value as ConnectorMessage;
+      redactTypedValuesInMessage(msg, typedValues);
       if (resolvePendingOtpInteraction(msg)) {
         // The matching resolution releases the protocol gate immediately.
         // DONE can arrive on the next line before the async interaction

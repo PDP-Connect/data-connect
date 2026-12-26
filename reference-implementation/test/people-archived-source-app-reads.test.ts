@@ -63,7 +63,7 @@ async function approveForEveryGmailSource(): Promise<{ grant: Record<string, unk
 				access_mode: "continuous",
 				purpose_code: "https://pdpp.dev/purpose/personalization",
 				purpose_description: "approved after the data source was archived",
-				source: { id: gmailManifest().source.id, kind: "connector" },
+				source: { id: gmailManifest().source.id },
 				streams: [{ fields: ["id", "received_at", "subject"], name: "messages" }],
 				type: "https://pdpp.dev/data-access",
 			},

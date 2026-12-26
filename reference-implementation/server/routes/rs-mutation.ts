@@ -37,6 +37,7 @@ import {
   executeGetSubscription,
   executeListSubscriptions,
   executeUpdateSubscription,
+  type ProjectedSubscription,
 } from "../../operations/as-client-event-subscriptions/index.ts";
 import {
   type BlobsUploadDependencies,
@@ -80,6 +81,7 @@ import {
   lineOutcomeOf,
   parseLines as parseIngestLines,
   type RecordsIngestDependencies,
+  RecordsIngestConnectionEndedError,
   RecordsIngestInvalidRequestError,
   RecordsIngestNotFoundError,
   type RecordsIngestOutput,
@@ -96,6 +98,7 @@ import {
   pairwiseOwnerReadMap,
   parsePairwiseReadSelector,
 } from "../pairwise-rs-identity.ts";
+import { clientReadScope } from "../pairwise-rs-list.ts";
 import { personScopeFromOwnerToken } from "../person-scope.ts";
 import { noteOwnerDelete, noteRecordsCleared } from "../records-renamed-notice.ts";
 import { READABLE_CONNECTION_STATUSES } from "../stores/connector-instance-store.ts";
@@ -764,6 +767,24 @@ function buildBearerActorFromTokenInfo(req: RouteRequest): BearerActor | null {
   return null;
 }
 
+/**
+ * A subscription as its reader may see it: an app gets its own handles for the accounts of its grant, never the stored
+ * ids, and an account it has no handle for is left out. The owner's agent has no such list.
+ */
+function subscriptionForReader(req: RouteRequest, subscription: ProjectedSubscription): ProjectedSubscription {
+  const token = (req.tokenInfo || {}) as TokenInfo;
+  if (token.pdpp_token_kind !== "client") {
+    return subscription;
+  }
+  const handles = clientReadScope(token as PairwiseReadToken).all.byInternalId;
+  const streams = subscription.scope.streams.map((stream) =>
+    stream.instance_ids
+      ? { ...stream, instance_ids: stream.instance_ids.flatMap((id) => handles.get(id) ?? []) }
+      : stream
+  );
+  return { ...subscription, scope: { ...subscription.scope, streams } };
+}
+
 function rejectMissingClientGrant(ctx: MountRsMutationContext, res: RouteResponse): unknown {
   const message = "event subscription requires an active client grant or a registered trusted owner-agent bearer";
   return ctx.pdppError(res, 403, "grant_invalid", message);
@@ -852,7 +873,7 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
           actor,
           clientEventSubsDeps() as Parameters<typeof executeListSubscriptions>[1]
         );
-        return res.json(out);
+        return res.json({ data: out.data.map((subscription) => subscriptionForReader(req, subscription)) });
       } catch (err) {
         return handleClientEventSubError(ctx, res, err);
       }
@@ -876,7 +897,7 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
           subscriptionIdFromParams(req.params),
           clientEventSubsDeps() as Parameters<typeof executeGetSubscription>[2]
         );
-        return res.json(out);
+        return res.json(subscriptionForReader(req, out));
       } catch (err) {
         return handleClientEventSubError(ctx, res, err);
       }
@@ -905,7 +926,7 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
           } as Parameters<typeof executeUpdateSubscription>[2],
           clientEventSubsDeps() as Parameters<typeof executeUpdateSubscription>[3]
         );
-        return res.json(out);
+        return res.json({ ...out, subscription: subscriptionForReader(req, out.subscription) });
       } catch (err) {
         return handleClientEventSubError(ctx, res, err);
       }
@@ -1445,6 +1466,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           opErr instanceof RecordsIngestInvalidRequestError ||
           opErr instanceof RecordsIngestNotFoundError ||
           opErr instanceof RecordsIngestResourceLimitError ||
+          opErr instanceof RecordsIngestConnectionEndedError ||
           opErr instanceof RecordsIngestSystemicFailureError
         ) {
           const mappedMessage =

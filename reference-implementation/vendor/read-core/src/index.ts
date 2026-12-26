@@ -175,6 +175,10 @@ export function buildRecordContentLadder(record: unknown, options: AnyOptions = 
   }
 
   const encodeResourceUri = resourceUriEncoder(options.encodeResourceUri);
+  if (objectValue(record)?.deleted === true) {
+    // Nothing is left to read in a deleted record: its fields get no links.
+    return { ...recordHandles(identity, encodeResourceUri), field_windows: [] };
+  }
   const fieldWindows = recordContentFields(record, identity, {
     encodeResourceUri,
     fieldLimit: numberOption(options.fieldLimit, DEFAULT_FIELD_WINDOW_LIMIT),
@@ -189,6 +193,15 @@ export function buildRecordContentLadder(record: unknown, options: AnyOptions = 
   });
 
   return {
+    ...recordHandles(identity, encodeResourceUri),
+    field_windows: fieldWindows,
+    ...(jsonFields.length > 0 ? { json_fields: jsonFields } : {}),
+    ...(binaryFields.length > 0 ? { binary_fields: binaryFields } : {}),
+  };
+}
+
+function recordHandles(identity: NonNullable<ReturnType<typeof recordContentIdentity>>, encodeResourceUri: ResourceUriEncoder) {
+  return {
     id: identity.id,
     connection_id: identity.connectionId,
     stream: identity.stream,
@@ -199,9 +212,6 @@ export function buildRecordContentLadder(record: unknown, options: AnyOptions = 
       stream: identity.stream,
       record_id: identity.recordId,
     }),
-    field_windows: fieldWindows,
-    ...(jsonFields.length > 0 ? { json_fields: jsonFields } : {}),
-    ...(binaryFields.length > 0 ? { binary_fields: binaryFields } : {}),
   };
 }
 
@@ -303,7 +313,10 @@ function recordContentIdentity(record: unknown, fallback: AnyRecord = {}) {
     recordObject.record_id,
     recordObject.recordId
   );
-  const parsed = directId ? parseRecordResultId(directId) : null;
+  // A record as the server returns it names its own key. The key may look like a search result's ID, and the record's
+  // data may have an `id` of its own that is not the key.
+  const ownKey = recordObject.object === "record" ? firstString(recordObject.id) : null;
+  const parsed = directId && !ownKey ? parseRecordResultId(directId) : null;
   const stream = firstString(
     fallback.stream,
     recordObject.stream,
@@ -316,6 +329,7 @@ function recordContentIdentity(record: unknown, fallback: AnyRecord = {}) {
     fallback.record_id,
     recordObject.record_id,
     recordObject.recordId,
+    ownKey,
     payload.id,
     payload.record_id,
     parsed?.recordId
@@ -498,22 +512,18 @@ function blobRefMetadata(value: unknown) {
   };
 }
 
+// Same grammar as the MCP server's result ids: the record id is everything after the first `:`, so it may hold `/` and
+// `:` itself. Only a `/` before that `:` ends a connection id.
 function parseRecordResultId(id: string) {
-  const slash = id.indexOf("/");
-  const colon = id.indexOf(":", slash + 1);
-  if (colon <= 0) {
+  const colon = id.indexOf(":");
+  if (colon <= 0 || id.startsWith("://", colon)) {
     return null;
   }
-  if (slash > 0) {
-    return {
-      connectionId: id.slice(0, slash),
-      stream: id.slice(slash + 1, colon),
-      recordId: id.slice(colon + 1),
-    };
-  }
+  const scope = id.slice(0, colon);
+  const slash = scope.indexOf("/");
   return {
-    connectionId: null,
-    stream: id.slice(0, colon),
+    connectionId: slash > 0 ? scope.slice(0, slash) : null,
+    stream: scope.slice(slash + 1),
     recordId: id.slice(colon + 1),
   };
 }

@@ -70,6 +70,8 @@ import { RUNTIME_GENERIC_REASON_CODES } from "./recovery-reason-codes.ts";
 /** Vetted end-user copy for the RI-owned generic recovery vocabulary. */
 const RUNTIME_GENERIC_DISPLAY_MESSAGES: Record<string, string> = {
   auth_failure: "Your sign-in expired and needs to be renewed before we can continue",
+  connector_transform_failed:
+    "We can't read this item yet, so we'll try it again on the next runs, and once more after each connector update",
   gone: "That item is no longer available at the source",
   not_available_in_mode: "This data isn't available through the current connection",
   not_found: "We couldn't find that item at the source",

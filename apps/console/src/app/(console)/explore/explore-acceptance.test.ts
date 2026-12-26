@@ -19,11 +19,7 @@
  *        the endpoint reports has_more=false (end of feed).
  *
  *  P2 invariants:
- *    (a) Sort toggle re-orders the same set — count identical across "relevance" and
- *        "recent" orderings.
- *    (b) The labeled escape "Browse all matching records, newest first" exists in the
- *        canvas source and links to the chronological surface (search_sort=recent).
- *    (c) Lexical Load-more forwards the cursor to the next assembler call.
+ *    (a) Lexical Load-more forwards the cursor to the next assembler call.
  */
 
 import assert from "node:assert/strict";
@@ -44,11 +40,6 @@ import type {
 
 const REPO_ROOT = new URL("../../../../../../", import.meta.url);
 const CANVAS_FILE = fileURLToPath(new URL("apps/console/src/app/(console)/explore/explore-canvas.tsx", REPO_ROOT));
-// The pure href builders (`buildHref`, `buildNavigateHref`, …) live in the
-// no-React navigation module; the canvas imports them. URL-shape assertions read
-// from here, behavioral wiring (`buildSearchSortHref`) stays in the canvas.
-const NAV_FILE = fileURLToPath(new URL("apps/console/src/app/(console)/explore/explore-navigation.ts", REPO_ROOT));
-
 // ─── Source-assertion patterns (top-level so they compile once) ─────────────────
 const STREAM_SEE_ALL_LINKS_READ_RE = /data\.streamSeeAllLinks/;
 const STREAM_SEE_ALL_COMPONENT_RE = /StreamSeeAllLink/;
@@ -59,12 +50,6 @@ const ENCODES_STREAM_RE = /encodeURIComponent\(subject\.stream\)/;
 const RECORDS_BASE_PATH_RE = /recordsBasePath/;
 const DAY_GROUP_CLASS_RE = /rr-x-day/;
 const BURST_CLASS_RE = /rr-x-burst/;
-const BROWSE_ALL_MATCHING_RE = /Browse all matching records, newest first/;
-const BUILD_SEARCH_SORT_HREF_RECENT_RE = /buildSearchSortHref\(["']recent["']\)/;
-const SEARCH_SORT_THREADED_RE =
-  /const buildSearchSortHref = useCallback\(\s*\(searchSort:[^)]*\)\s*=>\s*(?:rememberedSavedViewHref\()?buildHref\(explorePath,\s*\{[^}]*\bsearchSort,\s*\}\)/;
-const SEARCH_SORT_PARAM_RE =
-  /opts\.searchSort === ["']recent["'][\s\S]*params\.set\(["']search_sort["'], ["']recent["']\)/;
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -518,68 +503,6 @@ test("P3 Load-more trail: second page ACCUMULATES (page 1 stays, page 2 appended
     "cursor:composite-cursor-p2",
     "accumulate: trail cursor fetched verbatim for page 2"
   );
-});
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// P2 Option D: Sort toggle + labeled escape invariants
-// ═══════════════════════════════════════════════════════════════════════════════
-
-test("P2 Option D invariant: 'Browse all matching records, newest first' escape exists in canvas", async () => {
-  const src = await readFile(CANVAS_FILE, "utf8");
-  assert.match(src, BROWSE_ALL_MATCHING_RE, "canvas must contain the labeled chronological escape per Option D spec");
-});
-
-test("P2 Option D invariant: escape links to search_sort=recent in the URL builder", async () => {
-  const src = await readFile(CANVAS_FILE, "utf8");
-  // The chronological escape href is built by `buildSearchSortHref("recent")`,
-  // which routes the recent sort into `buildHref({ searchSort })`. Assert both
-  // the call (the escape ramps use it) and that the builder threads searchSort
-  // through to the `search_sort=recent` URL param.
-  assert.match(src, BUILD_SEARCH_SORT_HREF_RECENT_RE, "Option D escape must link via buildSearchSortHref('recent')");
-  assert.match(src, SEARCH_SORT_THREADED_RE, "buildSearchSortHref must thread searchSort into the href builder");
-  // buildHref now lives in the pure navigation module; assert the search_sort=recent
-  // URL wiring there.
-  const navSrc = await readFile(NAV_FILE, "utf8");
-  assert.match(navSrc, SEARCH_SORT_PARAM_RE, "buildHref must emit search_sort=recent for the recent sort");
-});
-
-test("P2 sort toggle: lexical Most-relevant and Most-recent return same hit count (same pool)", async () => {
-  const summary = makeSummary({ connection_id: "ynab-1", connector_id: "ynab", streams: ["transactions"] });
-  const hit1 = makeHit({ connection_id: "ynab-1", connector_id: "ynab", record_key: "r1", stream: "transactions" });
-  const hit2 = makeHit({ connection_id: "ynab-1", connector_id: "ynab", record_key: "r2", stream: "transactions" });
-
-  // Both orderings use the same assembler data source with the same hits.
-  // Most-relevant: lexical call returns the hits ranked by relevance.
-  // Most-recent (single-stream): switches to queryRecords for the same stream.
-  // The feed count must be the same (same pool, different ordering).
-  const dsRelevance = makeDataSource({
-    isHybridRetrievalAdvertised: async () => false,
-    listConnectorManifests: async () => [makeManifest("ynab", ["transactions"])],
-    listConnectorSummaries: (async () =>
-      summaryListResponse([summary])) as unknown as DashboardDataSource["listConnectorSummaries"],
-    searchRecordsLexical: async () => makeLexicalPage([hit1, hit2], { has_more: false }),
-  });
-
-  const dsRecent = makeDataSource({
-    isHybridRetrievalAdvertised: async () => false,
-    listConnectorManifests: async () => [makeManifest("ynab", ["transactions"])],
-    listConnectorSummaries: (async () =>
-      summaryListResponse([summary])) as unknown as DashboardDataSource["listConnectorSummaries"],
-    // Then queryRecords for the same 2 records in time order
-    queryRecords: async () => makeRecordsPage(["r1", "r2"], { has_more: false }),
-    // Most-recent detection path: lexical to find stream door
-    searchRecordsLexical: async () => makeLexicalPage([hit1, hit2], { has_more: false }),
-  });
-
-  const relevanceResult = await assembleExplorerData({ q: "rent" }, dsRelevance, "https://rs.test");
-  const recentResult = await assembleExplorerData({ q: "rent", search_sort: "recent" }, dsRecent, "https://rs.test");
-
-  assert.equal(
-    relevanceResult.feed.length,
-    recentResult.feed.length,
-    "Most-relevant and Most-recent must return the same number of results (same pool)"
-  );
-  assert.equal(relevanceResult.feed.length, 2, "pool size must be 2");
 });
 
 test("P2 lexical Load-more forwards cursor (assembler advances, does not re-fetch from top)", async () => {

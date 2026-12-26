@@ -102,9 +102,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Restore pnpm store downloads
@@ -127,7 +127,7 @@ jobs:
         run: |
           node -e '
             const [expectedPlatform, expectedArch] = process.argv.slice(1);
-            if (process.versions.node !== "24.22.1") throw new Error(`expected Node 24.22.1, got ${process.versions.node}`);
+            if (process.versions.node !== "24.24.0") throw new Error(`expected Node 24.24.0, got ${process.versions.node}`);
             if (process.platform !== expectedPlatform) throw new Error(`expected ${expectedPlatform}, got ${process.platform}`);
             if (process.arch !== expectedArch) throw new Error(`expected ${expectedArch}, got ${process.arch}`);
             console.log(`${process.version} ${process.platform}/${process.arch}`);

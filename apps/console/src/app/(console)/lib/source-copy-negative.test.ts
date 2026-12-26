@@ -52,8 +52,6 @@ const OVERRULED_STATUS_LABEL_RE = /Not self-service yet/;
 const CONTRADICTORY_CHIP_RE = /moves into the dashboard soon/i;
 const RUNBOOK_COPY_RE = /runbook/i;
 const BROWSER_COLLECTOR_ACTION_HREF_RE = /\/connect\/browser-session\/stub-browser_collector_manual/;
-const PREVIEW_GUIDANCE_RE = /^Preview:/;
-const LIVE_VALIDATION_CAVEAT_RE = /not completed live validation/;
 
 /**
  * Forbidden owner-facing copy. Each entry is a human-readable class + the regex
@@ -241,8 +239,7 @@ test("public setup tiers are Supported or Preview, while actions retain their ve
     label: "Add account",
   });
   assert.equal(sourceSetupStatus(preview).label, "Preview");
-  assert.match(sourceSetupGuidance(preview), PREVIEW_GUIDANCE_RE);
-  assert.match(sourceSetupGuidance(preview), LIVE_VALIDATION_CAVEAT_RE);
+  assert.equal(sourceSetupGuidance(preview), sourceSetupGuidance(supported));
   assert.deepEqual(sourceSetupAction(preview), {
     href: "/connect/static-secret/stub-static_secret_experimental",
     label: "Add account",

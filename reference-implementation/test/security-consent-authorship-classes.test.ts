@@ -155,7 +155,7 @@ async function initiate(
         },
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: CLIENT_PURPOSE,
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ fields: ["*"], name: "top_artists" }],
         type: "https://pdpp.dev/data-access",
         ...overrides,
@@ -323,7 +323,7 @@ test("security: hosted consent renders the three authorship classes distinctly",
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               purpose_description: CLIENT_PURPOSE,
-              source: { id: spotifyManifest.connector_id, kind: "connector" },
+              source: { id: spotifyManifest.connector_id },
               streams: [
                 {
                   client_claims: {

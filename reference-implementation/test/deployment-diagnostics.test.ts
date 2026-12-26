@@ -36,6 +36,8 @@ import {
   shouldAttemptSemanticUplift,
 } from "../server/deployment-diagnostics.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { configureSemanticBackend, getReportedSemanticBackend, getSemanticBackend } from "../server/search-semantic.ts";
+import { intelMacSemanticBackend } from "./helpers/intel-mac-semantic-backend.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -77,6 +79,8 @@ function fakeBackend(overrides = {}) {
   };
 }
 
+const INTEL_MAC_SENTENCE = /^Search by meaning does not work on Macs with an Intel chip/;
+
 function manifestWithSemantic() {
   return {
     connector_id: "https://test.pdpp.dev/connectors/a",
@@ -104,35 +108,6 @@ function manifestWithoutSemantic() {
 
 // ─── §2.4 — redaction ───────────────────────────────────────────────────────
 
-/**
- * A synthetic provider-auth manifest fixture, standing in for whatever real
- * connector manifests declare `capabilities.auth.deployment_config` with an
- * `env_alias`. This module has zero hardcoded provider knowledge — its
- * `deployment_config`-derived allowlist entries only exist when a manifest
- * declares them, so these tests supply fixtures rather than relying on a
- * baked-in provider-shaped static list.
- */
-function fixtureProviderAuthManifest(overrides: { readonly redirectUriAlias?: string } = {}) {
-  return {
-    manifest: {
-      capabilities: {
-        auth: {
-          deployment_config: [
-            { env_alias: "FIXTURE_PROVIDER_CLIENT_ID", logical_key: "client_id", secret: false },
-            { env_alias: "FIXTURE_PROVIDER_CLIENT_SECRET", logical_key: "client_secret", secret: true },
-            ...(overrides.redirectUriAlias
-              ? [{ env_alias: overrides.redirectUriAlias, logical_key: "redirect_uri", secret: false }]
-              : []),
-          ],
-        },
-      },
-      connector_id: "https://test.pdpp.dev/connectors/fixture-oauth-provider",
-      display_name: "Fixture OAuth Provider",
-    },
-    provenance: "polyfill-registered" as const,
-  };
-}
-
 test("deployment diagnostics report the desktop console URL as configured", () => {
   const value = "http://127.0.0.1:41234";
   const row = buildEnvironmentReport({ CONSOLE_PUBLIC_URL: value }).find((entry) => entry.name === "CONSOLE_PUBLIC_URL");
@@ -146,8 +121,7 @@ test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () =>
       PDPP_DCR_INITIAL_ACCESS_TOKENS: "real-token-value-should-never-appear",
       PDPP_OWNER_PASSWORD: "owner-password-should-never-appear",
       PDPP_RS_SEARCH_POSTGRES_BM25_BACKEND: "pg_search",
-    },
-    []
+    }
   );
 
   const bm25BackendEntry = report.find((e) => e.name === "PDPP_RS_SEARCH_POSTGRES_BM25_BACKEND");
@@ -182,72 +156,27 @@ test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () =>
   assert.equal(asPort.value, null);
 });
 
-test("buildEnvironmentReport redacts a manifest-derived deployment-config entry exactly like a static secret entry", () => {
-  const report = buildEnvironmentReport(
-    {
-      FIXTURE_PROVIDER_CLIENT_ID: "fixture-client-id",
-      FIXTURE_PROVIDER_CLIENT_SECRET: "fixture-client-secret-should-never-appear",
-    },
-    [fixtureProviderAuthManifest()]
-  );
-
-  const clientIdEntry = report.find((e) => e.name === "FIXTURE_PROVIDER_CLIENT_ID");
-  assert.ok(clientIdEntry, "manifest-derived non-secret entry is present");
-  assert.equal(clientIdEntry.provenance, "present");
-  assert.equal(clientIdEntry.value, "fixture-client-id");
-  assert.equal(clientIdEntry.secret, false);
-
-  const clientSecretEntry = report.find((e) => e.name === "FIXTURE_PROVIDER_CLIENT_SECRET");
-  assert.ok(clientSecretEntry, "manifest-derived secret entry is present");
-  assert.equal(clientSecretEntry.provenance, "redacted");
-  assert.equal(clientSecretEntry.value, null, "a manifest-declared secret MUST NOT reach the dashboard");
-  assert.equal(clientSecretEntry.secret, true);
-});
-
-test("buildEnvironmentReport applies the name-pattern redaction heuristic to a manifest-derived entry even when secret:false", () => {
-  // A manifest could under-declare `secret: false` on a key whose NAME still
-  // looks secret-shaped; SECRET_NAME_RE is the closed, generic backstop —
-  // it must still fire regardless of which list (static or manifest-derived)
-  // the candidate name came from.
-  const report = buildEnvironmentReport({ FIXTURE_PROVIDER_REDIRECT_TOKEN: "should-be-redacted-by-name-pattern" }, [
-    {
-      manifest: {
-        capabilities: {
-          auth: {
-            deployment_config: [
-              { env_alias: "FIXTURE_PROVIDER_REDIRECT_TOKEN", logical_key: "redirect_token", secret: false },
-            ],
-          },
-        },
-        connector_id: "https://test.pdpp.dev/connectors/fixture-oauth-provider-2",
+test("deployment diagnostics never show a variable that a connector's definition names", () => {
+  const entry = {
+    manifest: {
+      capabilities: {
+        auth: { deployment_config: [{ env_alias: "PRIVATE_NOTE", logical_key: "client_id", secret: false }] },
       },
-      provenance: "polyfill-registered" as const,
+      connector_id: "https://registry.pdpp.dev/connectors/fixture",
+      display_name: "Fixture",
     },
-  ]);
-  const entry = report.find((e) => e.name === "FIXTURE_PROVIDER_REDIRECT_TOKEN");
-  assert.ok(entry);
-  assert.equal(entry.provenance, "redacted");
-  assert.equal(entry.value, null);
-  assert.equal(entry.secret, true);
-});
-
-test("buildEnvironmentReport deduplicates the same env_alias declared by two manifests", () => {
-  const report = buildEnvironmentReport({ FIXTURE_PROVIDER_CLIENT_ID: "shared-client-id" }, [
-    fixtureProviderAuthManifest(),
-    {
-      manifest: {
-        capabilities: {
-          auth: {
-            deployment_config: [{ env_alias: "FIXTURE_PROVIDER_CLIENT_ID", logical_key: "client_id", secret: false }],
-          },
-        },
-        connector_id: "https://test.pdpp.dev/connectors/fixture-oauth-sibling",
-      },
-      provenance: "polyfill-registered" as const,
-    },
-  ]);
-  const matches = report.filter((e) => e.name === "FIXTURE_PROVIDER_CLIENT_ID");
-  assert.equal(matches.length, 1, "a shared env_alias must appear exactly once in the report");
+    provenance: "polyfill-registered" as const,
+  };
+  const report = buildDeploymentDiagnostics({
+    backend: null,
+    db: null,
+    dbPath: ":memory:",
+    env: { PRIVATE_NOTE: "should-not-appear" },
+    indexState: null,
+    manifests: [entry],
+    runtimeCapabilities: null,
+  });
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE_NOTE|should-not-appear/);
 });
 
 test("buildEnvironmentReport never leaks a raw secret value", () => {
@@ -506,6 +435,29 @@ test("lexical backend posture reports pg_search fallback without changing active
   assert.match(warning.message, /native Postgres full-text search/);
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
   assert.match(warning.message, /recall disclosure/);
+});
+
+test("a Mac with an Intel chip gets the reason, and no word about a missing model or a failed download", () => {
+  configureSemanticBackend(intelMacSemanticBackend());
+  try {
+    assert.equal(getSemanticBackend(), null, "nothing may use it");
+    const report = buildDeploymentDiagnostics({
+      backend: getReportedSemanticBackend() as Parameters<typeof buildDeploymentDiagnostics>[0]["backend"],
+      db: { vectorIndexKind: "sqlite-vec" },
+      dbPath: ":memory:",
+      env: {},
+      indexState: null,
+      manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
+    });
+    assert.equal(report.semantic.backend.warm_status?.reason, "intel_mac_unsupported");
+    const messages = report.warnings
+      .filter((w) => ["backend_unavailable", "missing_model_cache", "download_disabled"].includes(w.code))
+      .map((w) => w.message);
+    assert.equal(messages.length, 1);
+    assert.match(String(messages[0]), INTEL_MAC_SENTENCE);
+  } finally {
+    configureSemanticBackend(null);
+  }
 });
 
 test("backend unavailability is reported even with zero participation", () => {

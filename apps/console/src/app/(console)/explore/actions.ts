@@ -6,9 +6,41 @@
 import type { ExploreBucketRequest } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { BUCKET_TIME_ZONE, type BucketSeries, chartIsVisible } from "@pdpp/operator-ui/explore/over-time-chart";
 import { mapBucketsResponseToSeries } from "@pdpp/operator-ui/explore/over-time-chart-bucket-mapping";
+import { FEED_TOTAL_CAP as SEARCH_SCREEN } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getOwnerToken, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
+import type { SearchBackStep } from "./search-back.ts";
+
+export interface SearchBackRequest {
+  connectionIds: readonly string[];
+  cursor: string;
+  excludeConnectionIds: readonly string[];
+  excludeStreams: readonly string[];
+  /** "next" starts the screen after the cursor, "fill" goes on with its unfinished one. */
+  read: "fill" | "next";
+  streams: readonly string[];
+  words: string;
+}
+
+/** One step of a "Newest first" search: looks at a fixed number of older records. The page shows the found ones by the cursor. */
+export async function searchBackStep({ cursor, read, words, ...scope }: SearchBackRequest): Promise<SearchBackStep> {
+  await verifyDashboardSession();
+  const startedAt = performance.now();
+  const page = await liveDashboardDataSource.listExploreTimeline({
+    ...scope,
+    cursor,
+    fillScreen: read === "fill",
+    limit: SEARCH_SCREEN,
+    words,
+  });
+  return {
+    added: page.data.length,
+    cursor: page.page_cursor ?? cursor,
+    searchedBackTo: page.searched_back_to ?? null,
+    tookMs: performance.now() - startedAt,
+  };
+}
 
 /**
  * DEFERRED over-time chart load (the ~7s-Explore fix).

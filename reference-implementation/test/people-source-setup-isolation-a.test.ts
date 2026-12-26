@@ -15,11 +15,11 @@ import { changedTables, hashPersonRows } from "./helpers/people/row-fingerprint.
 import { containsTarget } from "./helpers/people/server-isolation.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
-const PUBLIC_DETAIL = "/connectors/gmail";
+const CONNECTOR_DETAIL = "/connectors/gmail";
 const MANIFEST_LIST = "/_ref/connector-manifests";
 const MANUAL_SETUP = "/_ref/connectors/whatsapp/manual-upload-setup";
 const STATIC_SETUP = "/_ref/connectors/gmail/static-secret-setup";
-const SHARED_READS = [PUBLIC_DETAIL, MANIFEST_LIST, MANUAL_SETUP, STATIC_SETUP] as const;
+const SHARED_READS = [CONNECTOR_DETAIL, MANIFEST_LIST, MANUAL_SETUP, STATIC_SETUP] as const;
 type SharedReadPath = (typeof SHARED_READS)[number];
 
 let world: PeopleWorld | undefined;
@@ -67,7 +67,7 @@ function assertNoPersonMarkers(reply: ActorResponse, current: PeopleWorld): void
 	}
 }
 
-async function assertSharedRead(path: SharedReadPath, anonymousStatus: 200 | 401) {
+async function assertSharedRead(path: SharedReadPath) {
 	const current = peopleWorld();
 	const earlier = beforePersonB.get(path);
 	assert.ok(earlier, `A read the same route before seeding B: ${path}`);
@@ -79,28 +79,23 @@ async function assertSharedRead(path: SharedReadPath, anonymousStatus: 200 | 401
 	assert.equal(earlier.status, 200);
 	assert.equal(a.status, 200);
 	assert.equal(b.status, 200);
-	assert.equal(anonymous.status, anonymousStatus);
+	assert.equal(anonymous.status, 401);
 	assert.deepEqual(a.body, earlier.body, "adding B's own fixture data does not change A's answer");
 	assert.deepEqual(b.body, a.body, "both signed-in people see the same registry projection");
-	if (anonymousStatus === 200) {
-		assert.deepEqual(anonymous.body, a.body, "public response needs no session");
-	} else {
-		const error = record(record(anonymous.body).error);
-		assert.equal(error.code, "owner_session_required");
-	}
+	assert.equal(record(record(anonymous.body).error).code, "owner_session_required");
 	for (const reply of [earlier, a, b, anonymous]) assertNoPersonMarkers(reply, current);
 	return record(a.body);
 }
 
 test("AS GET /connectors/:connectorId", async (t) => {
-	const manifest = await assertSharedRead(PUBLIC_DETAIL, 200);
+	const manifest = await assertSharedRead(CONNECTOR_DETAIL);
 	assert.equal(manifest.connector_key, "gmail");
 	assert.ok(Array.isArray(manifest.streams) && manifest.streams.length > 0);
 	t.diagnostic(`People source/setup backend: ${peopleWorld().backend}`);
 });
 
 test("AS GET /_ref/connector-manifests", async (t) => {
-	const manifestList = await assertSharedRead(MANIFEST_LIST, 401);
+	const manifestList = await assertSharedRead(MANIFEST_LIST);
 	assert.equal(manifestList.object, "list");
 	assert.ok(Array.isArray(manifestList.data));
 	const keys = manifestList.data.map((item: unknown) => record(item).connector_key);
@@ -109,7 +104,7 @@ test("AS GET /_ref/connector-manifests", async (t) => {
 });
 
 test("AS GET /_ref/connectors/:connectorId/manual-upload-setup", async (t) => {
-	const setup = await assertSharedRead(MANUAL_SETUP, 401);
+	const setup = await assertSharedRead(MANUAL_SETUP);
 	assert.equal(setup.object, "manual_upload_setup");
 	assert.equal(setup.connector_id, "whatsapp");
 	assert.ok(Array.isArray(setup.accepted_file_extensions) && setup.accepted_file_extensions.includes(".txt"));
@@ -117,7 +112,7 @@ test("AS GET /_ref/connectors/:connectorId/manual-upload-setup", async (t) => {
 });
 
 test("AS GET /_ref/connectors/:connectorId/static-secret-setup", async (t) => {
-	const setup = await assertSharedRead(STATIC_SETUP, 401);
+	const setup = await assertSharedRead(STATIC_SETUP);
 	assert.equal(setup.object, "static_secret_setup");
 	assert.equal(setup.connector_id, "gmail");
 	const fields = record(setup.credential_capture).fields;

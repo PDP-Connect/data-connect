@@ -10,16 +10,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Stage } from "./stage.tsx";
 
-const TILES = [{ id: "ynab", mark: "Y" }, { id: "amazon", mark: "A" }];
+const TILES = [{ id: "ynab", mark: "Y", offered: true }, { id: "amazon", mark: "A", offered: true }];
 
-const stageOf = (tabs: readonly string[]): string =>
+const stageOf = (tabs: readonly string[], tiles = TILES): string =>
   renderToStaticMarkup(
     createElement(Stage, {
       cards: tabs.map((tab) => createElement("p", { key: tab }, `card ${tab}`)),
       drawnFrom: tabs.map(() => ["ynab"]),
       label: "Things an AI can do",
       tabs,
-      tiles: TILES,
+      tiles,
     }),
   );
 

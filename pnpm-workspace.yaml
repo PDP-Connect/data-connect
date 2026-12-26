@@ -11,7 +11,16 @@ preferWorkspacePackages: true
 overrides:
   "@huggingface/transformers>sharp": ^0.35.4
   qs: ^6.16.1
+  "linkedom>htmlparser2": ^12.0.0
+  # The vendored connector package (tests only) names an exact Patchright.
+  "@pdpp/polyfill-connectors>patchright": 1.66.1
   "@pdpp/reference-contract": file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz
+  # The vendored installer core declares tar 7; the patch below ports it.
+  "@opendatalabs/data-connectors-tools>tar": ^8.2.0
+
+# Matches the vendored installer core (vendor/data-connectors-tools.md).
+patchedDependencies:
+  "@opendatalabs/data-connectors-tools": vendor/data-connectors-tools-tar-8.patch
 
 childConcurrency: 1
 
@@ -33,4 +42,4 @@ permissions:
   ultracite:
     skills: false
 minimumReleaseAgeExclude:
-  - "@tnunamak/gozar@0.7.0"
+  - "@tnunamak/gozar@0.7.6"

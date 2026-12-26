@@ -209,8 +209,8 @@ jobs:
           # run-script hardcodes its own bundled node-gyp for automatic native rebuilds
           # during `pnpm install`, ignoring that config (npm/cli#2839).
           #
-          # That blocker is gone. This workflow runs Node 24.22.1, which bundles npm
-          # 11.19.1 and node-gyp 12.4.0 — past the node-gyp 12.1.0 that added VS2026
+          # That blocker is gone. This workflow runs Node 24.24.0, which bundles npm
+          # 11.21.3 and node-gyp 12.4.0 — past the node-gyp 12.1.0 that added VS2026
           # detection. (The old note here said to wait for Node 22 LTS to bundle
           # npm>=11.6.3; that will not happen, because a Node line does not take a major
           # npm bump mid-life and npm 11 shipped with Node 24.) The runner is therefore
@@ -283,9 +283,9 @@ jobs:
           New-Item -ItemType Junction -Path $targetLink -Target $env:CARGO_TARGET_DIR | Out-Null
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           architecture: ${{ matrix.node_arch }}
           package-manager-cache: false
 
@@ -533,7 +533,7 @@ jobs:
       # before it signs. The entitlement files that its hardened-runtime
       # signature needs is playwright-runner/entitlements.plist.
       - name: Build unsigned Tauri app
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         env:
           ARCH: ${{ matrix.os_family == 'linux' && 'x86_64' || '' }}
           # Tauri's beforeBuildCommand runs the same ensure-* scripts the
@@ -672,9 +672,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Download branch-built Windows installer
@@ -1039,9 +1039,10 @@ jobs:
       matrix:
         include:
           - platform: macos-15
-            asset_pattern: "*_aarch64.dmg"
+            # The signing run replaces the Mac files of a release with these.
+            asset_pattern: "*_aarch64_signed.dmg"
           - platform: macos-15-intel
-            asset_pattern: "*_x86_64.dmg"
+            asset_pattern: "*_x86_64_signed.dmg"
           - platform: windows-latest
             asset_pattern: "*-setup.exe"
     runs-on: ${{ matrix.platform }}
@@ -1058,9 +1059,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Download release installer

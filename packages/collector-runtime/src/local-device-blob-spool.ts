@@ -148,8 +148,7 @@ export interface LocalDeviceBlobSpoolReclaimResult {
 export const DEFAULT_SPOOL_RECLAIM_MIN_AGE_MS = 60 * 60_000;
 
 export type LocalDeviceBlobSpoolContent =
-  | AsyncIterable<Buffer | Uint8Array | string>
-  | Iterable<Buffer | Uint8Array | string>;
+  AsyncIterable<Buffer | Uint8Array | string> | Iterable<Buffer | Uint8Array | string>;
 
 /**
  * Raised when a spool entry a `blob_upload` row names is not on disk.

@@ -64,19 +64,20 @@ function fakeResponse(): FakeResponse {
 }
 
 const FIXTURE_GROUP: ProviderIdentityGroupDescriptor = {
+  connectors: ["Fixture One", "Fixture Two"],
   fields: [
-    { envAlias: "FIXTURE_CLIENT_ID", label: "Client ID", logicalKey: "client_id", secret: false },
-    { envAlias: "FIXTURE_CLIENT_SECRET", label: "Client Secret", logicalKey: "client_secret", secret: true },
+    { label: "Client ID", logicalKey: "client_id", secret: false },
+    { label: "Client Secret", logicalKey: "client_secret", secret: true },
   ],
   identityGroup: "shared-fixture-oauth-app",
   providerIdentityLabel: "Shared Fixture OAuth App",
+  signIn: { host: "fixture.example", version: "version-1" },
 };
 
 interface Harness {
   ctx: MountRefProviderAppConfigContext;
   getHandler: FakeRouteHandler;
   postHandler: FakeRouteHandler;
-  satisfiedEnvAliases: Set<string>;
   setManyCalls: Array<{ identityGroup: string; values: Readonly<Record<string, string>>; updatedAt: string }>;
   storedByKey: Map<string, string>;
 }
@@ -84,13 +85,16 @@ interface Harness {
 function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {}): Harness {
   const storedByKey = new Map<string, string>();
   const setManyCalls: Harness["setManyCalls"] = [];
-  const satisfiedEnvAliases = new Set<string>();
 
   const store: ProviderAppConfigStore = {
-    listConfiguredKeys: (identityGroup) =>
-      Promise.resolve(
-        [...storedByKey.keys()].filter((k) => k.startsWith(`${identityGroup}:`)).map((k) => k.split(":")[1] as string)
-      ),
+    readKeys: (identityGroup) =>
+      Promise.resolve({
+        configured: [...storedByKey.keys()]
+          .filter((k) => k.startsWith(`${identityGroup}:`))
+          .map((k) => k.split(":")[1] as string),
+        encryptionKeyMissing: false,
+        unreadable: [],
+      }),
     setMany: ({ identityGroup, values, updatedAt }) => {
       setManyCalls.push({ identityGroup, updatedAt, values });
       for (const [logicalKey, value] of Object.entries(values)) {
@@ -105,7 +109,6 @@ function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {})
     handleError: (_res, err) => {
       throw err;
     },
-    isEnvAliasSatisfied: (envAlias) => satisfiedEnvAliases.has(envAlias),
     listProviderIdentityGroups: () => Promise.resolve([FIXTURE_GROUP]),
     now: () => "2026-08-09T00:00:00.000Z",
     pdppError: (_res, status, code, message) => {
@@ -138,12 +141,12 @@ function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {})
   if (!(getHandler && postHandler)) {
     throw new Error("route handlers were not captured");
   }
-  return { ctx, getHandler, postHandler, satisfiedEnvAliases, setManyCalls, storedByKey };
+  return { ctx, getHandler, postHandler, setManyCalls, storedByKey };
 }
 
 // ─── GET ────────────────────────────────────────────────────────────────────
 
-test("GET returns the opaque identity_group token plus label + logical field labels/secret/configured only, never env_alias or a value", async () => {
+test("GET returns the opaque identity_group token plus label + logical field labels/secret/configured only, never a value", async () => {
   const { getHandler } = buildHarness();
   const res = fakeResponse();
   await getHandler({ query: { identity_group: FIXTURE_GROUP.identityGroup } }, res);
@@ -160,25 +163,11 @@ test("GET returns the opaque identity_group token plus label + logical field lab
     "identity_group is returned as a hidden addressing token"
   );
   assert.equal(body.provider_identity_label, "Shared Fixture OAuth App");
+  assert.deepEqual((res.body as { connectors: string[] }).connectors, ["Fixture One", "Fixture Two"]);
   assert.equal(body.logical_keys.length, 2);
   for (const field of body.logical_keys) {
-    assert.deepEqual(Object.keys(field).sort(), ["configured", "label", "logical_key", "secret"]);
+    assert.deepEqual(Object.keys(field).sort(), ["configured", "label", "logical_key", "secret", "unreadable"]);
   }
-  const serialized = JSON.stringify(body);
-  assert.ok(!serialized.includes("FIXTURE_CLIENT_ID"), "env_alias must never appear in the GET response");
-  assert.ok(!serialized.includes("FIXTURE_CLIENT_SECRET"), "env_alias must never appear in the GET response");
-});
-
-test("GET reports configured:true for a field satisfied by env, without ever naming the env var", async () => {
-  const { getHandler, satisfiedEnvAliases } = buildHarness();
-  satisfiedEnvAliases.add("FIXTURE_CLIENT_ID");
-  const res = fakeResponse();
-  await getHandler({ query: { identity_group: FIXTURE_GROUP.identityGroup } }, res);
-  const body = res.body as { logical_keys: Array<{ logical_key: string; configured: boolean }> };
-  const clientId = body.logical_keys.find((f) => f.logical_key === "client_id");
-  assert.equal(clientId?.configured, true);
-  const clientSecret = body.logical_keys.find((f) => f.logical_key === "client_secret");
-  assert.equal(clientSecret?.configured, false);
 });
 
 test("GET with no identity_group lists every registered group, in the same per-group shape", async () => {
@@ -212,7 +201,7 @@ test("POST rejects an unrecognized logical key with zero writes", async () => {
   await assert.rejects(
     () =>
       postHandler(
-        { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { not_a_real_key: "x" } } },
+        { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { not_a_real_key: "x" } } },
         fakeResponse()
       ),
     (err: unknown) => (err as { code: string }).code === "provider_app_config_unknown_key"
@@ -225,7 +214,7 @@ test("POST rejects an incomplete first-setup call (missing required key) with ze
   await assert.rejects(
     () =>
       postHandler(
-        { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { client_id: "id-only" } } },
+        { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { client_id: "id-only" } } },
         fakeResponse()
       ),
     (err: unknown) => (err as { code: string }).code === "provider_app_config_missing_required"
@@ -240,6 +229,7 @@ test("POST succeeds when all declared keys are present on first setup, committed
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "secret-1" },
       },
     },
@@ -258,6 +248,7 @@ test("POST allows omitting an already-configured field on a follow-up update", a
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "secret-1" },
       },
     },
@@ -268,25 +259,12 @@ test("POST allows omitting an already-configured field on a follow-up update", a
   // Follow-up: rotate only the secret, omitting client_id entirely.
   const res = fakeResponse();
   await harness.postHandler(
-    { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { client_secret: "secret-2" } } },
+    { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { client_secret: "secret-2" } } },
     res
   );
   assert.equal(res.statusCode, 200);
   assert.equal(harness.setManyCalls.length, 1);
   assert.deepEqual(harness.setManyCalls[0]?.values, { client_secret: "secret-2" });
-});
-
-test("POST allows omitting a field satisfied by env on first setup — never requires the DB to duplicate an env-configured value", async () => {
-  const { postHandler, setManyCalls, satisfiedEnvAliases } = buildHarness();
-  satisfiedEnvAliases.add("FIXTURE_CLIENT_ID");
-  const res = fakeResponse();
-  await postHandler(
-    { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { client_secret: "secret-1" } } },
-    res
-  );
-  assert.equal(res.statusCode, 200);
-  assert.equal(setManyCalls.length, 1);
-  assert.deepEqual(setManyCalls[0]?.values, { client_secret: "secret-1" });
 });
 
 test("POST with nothing to write (all fields already configured, none sent) is a no-op success, not an error", async () => {
@@ -295,6 +273,7 @@ test("POST with nothing to write (all fields already configured, none sent) is a
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "secret-1" },
       },
     },
@@ -303,7 +282,7 @@ test("POST with nothing to write (all fields already configured, none sent) is a
   harness.setManyCalls.length = 0;
 
   const res = fakeResponse();
-  await harness.postHandler({ body: { identity_group: FIXTURE_GROUP.identityGroup, values: {} } }, res);
+  await harness.postHandler({ body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: {} } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(harness.setManyCalls.length, 0, "nothing changed, so no store write should occur");
 });
@@ -324,6 +303,7 @@ test("POST response never echoes a submitted value back", async () => {
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "super-secret-value" },
       },
     },

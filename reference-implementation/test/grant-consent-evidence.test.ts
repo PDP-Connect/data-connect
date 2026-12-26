@@ -128,3 +128,11 @@ test("the purpose and retention terms the app asked under are kept with their ve
   });
   assert.equal(Object.hasOwn(projectGrantConsentEvidence(input) ?? {}, "recipient_terms"), false);
 });
+
+test("a purpose that this server wrote is kept as the server's, never as the app's", () => {
+  const raw = { ...review, source_declaration: { version: "3" }, purpose_code: "https://purposes.example/budget", purpose_set_by: "server" };
+  const terms = projectGrantConsentEvidence({ ...input, raw })?.recipient_terms as JsonRecord;
+  assert.equal(terms.purpose_set_by, "server");
+  const stated = projectGrantConsentEvidence({ ...input, raw: { ...raw, purpose_set_by: undefined } })?.recipient_terms as JsonRecord;
+  assert.equal(stated.purpose_set_by, undefined);
+});

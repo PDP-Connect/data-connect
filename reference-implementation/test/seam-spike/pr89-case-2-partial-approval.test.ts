@@ -166,12 +166,12 @@ test("real authorization-code PKCE flow preserves narrowed approval and policy t
     const declaration = fixture("source.json");
     (declaration.source as Record<string, unknown>).id = SOURCE_ID;
     const requestDetail = fixture("rar-request.json");
-    requestDetail.source = structuredClone(declaration.source);
+    requestDetail.source = { id: SOURCE_ID };
     const requestStreams = requestDetail.streams as Record<string, unknown>[];
     requestStreams[0] = { ...requestStreams[0], instance_ids: [INSTANCE_A] };
     requestStreams[1] = { ...requestStreams[1], instance_ids: [INSTANCE_B] };
     const invalidDetail = fixture("rar-request-invalid.json");
-    invalidDetail.source = structuredClone(declaration.source);
+    invalidDetail.source = { id: SOURCE_ID };
     const manifest = connectorManifest(declaration);
     const registered = await fetch(`${asUrl}/connectors`, {
       body: JSON.stringify(manifest),

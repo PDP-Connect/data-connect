@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { IcSelect } from "@pdpp/brand-react";
+import { MANUAL_SCHEDULE_WORDS } from "../lib/source-status-words.ts";
 
 const MANUAL = "manual";
 
@@ -32,7 +33,7 @@ export function SourceCadenceControl({
       }}
       options={[
         ...choices.map((choice) => ({ value: String(choice.seconds), label: choice.label })),
-        { value: MANUAL, label: "Only when I press Sync now" },
+        { value: MANUAL, label: MANUAL_SCHEDULE_WORDS },
       ]}
     />
   );

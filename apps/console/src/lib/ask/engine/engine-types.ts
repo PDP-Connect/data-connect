@@ -49,8 +49,9 @@ export type ChatRequestMessage =
 export interface ChatRequest {
 	max_tokens: number;
 	messages: ChatRequestMessage[];
+	min_p: number;
 	model: string;
-	reasoning?: { effort: "none" };
+	reasoning_effort?: "none";
 	repetition_penalty: number;
 	stream: true;
 	stream_options: { include_usage: true };
@@ -60,7 +61,7 @@ export interface ChatRequest {
 		type: "function";
 	}[];
 	top_k: number;
-	top_p?: number;
+	top_p: number;
 }
 
 export type ChatClient = (

@@ -59,6 +59,8 @@ const DECIDED = [
   // A client document whose security fields changed: the server ends its access by itself, on any lookup of the app.
   "revokeCimdClientAccessForSecurityMetadataChange",
   "onSecurityRelevantMetadataChange",
+  // The start of the server, before any route is open: what is not its own under a reserved client name ends.
+  "endOutsideAccessUnderReservedNames",
   // Uses `inOneTransaction` only to record the tokens of a person who was removed long ago.
   "purgeExpiredPeople",
   // Store methods behind `revokeGrantPackage` and the lifecycle operation, both followed above.
@@ -100,7 +102,7 @@ async function approve(person: Person, clientId: string, issuerBase = world.asUr
       access_mode: "continuous",
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "plan trips",
-      source: { id: gmailManifest().source.id, kind: "connector" },
+      source: { id: gmailManifest().source.id },
       streams: [{ fields: ["id", "received_at", "subject"], instance_ids: [person.connectionId], name: "messages" }],
       type: "https://pdpp.dev/data-access",
     }],

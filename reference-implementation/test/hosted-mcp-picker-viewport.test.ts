@@ -33,6 +33,7 @@ import {
 } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { HOSTED_UI_FONTS } from "../server/hosted-ui-fonts.ts";
 import { encodeHostedMcpSelection, encodeHostedMcpStreamSelection, hostedMcpSourceKey } from "../server/hosted-mcp-selection.ts";
 import {
   HOSTED_UI_CSS,
@@ -126,7 +127,7 @@ let browser: Browser;
 let html = "";
 before(async () => {
   const page = await renderHostedMcpSourceSelection("owner_local", QUERY, "csrf-token", "DataConnect", caps, ui, {
-    client: { client_display: { name: "Scene Assistant" }, client_id: "client_demo", registration_mode: "pre_registered_public" },
+    client: { cannot_renew: true, client_display: { name: "Scene Assistant" }, client_id: "client_demo", registration_mode: "pre_registered_public" },
     registeredRedirectUris: [QUERY.redirect_uri],
   });
   // The server serves the stylesheet from a path; the test puts the same sheet in the page.
@@ -173,7 +174,12 @@ async function open(size: (typeof SIZES)[number], options: { locale?: string; no
   const page = await context.newPage();
   await page.clock.setFixedTime(options.now ?? NOW);
   await page.route("https://picker.test/**", (route) => route.fulfill({ body: html, contentType: "text/html" }));
+  // The page's own font: another one wraps the text elsewhere, so what fits on the first screen would differ.
+  for (const { bytes, url } of HOSTED_UI_FONTS) {
+    await page.route(`https://picker.test${url}`, (route) => route.fulfill({ body: bytes, contentType: "font/ttf" }));
+  }
   await page.goto("https://picker.test/oauth/authorize/mcp-package");
+  await page.evaluate("document.fonts.ready.then(() => undefined)");
   return page;
 }
 
@@ -270,6 +276,61 @@ test("the desktop confirmation checkbox uses the same style as the source and ty
     await close(page);
   }
 });
+
+test("an app that cannot renew: the yearly note stands only beside access longer than a year", async () => {
+  const page = await open(SIZES[0]);
+  try {
+    const note = page.locator("[data-approval-renewal]");
+    const day = page.locator("input.hosted-ui-end-date");
+    assert.equal(await note.isVisible(), false, "90 days");
+    await page.locator(".hosted-ui-custom-length input[type=radio]").check({ force: true });
+    await day.fill("2027-03-26");
+    assert.equal(await note.isVisible(), false, "a day within the year");
+    await day.fill("2028-03-26");
+    assert.equal(await note.isVisible(), true, "a day after the year");
+    await page.locator('input[data-grant-expiry="never"][data-access-mode="continuous"]').check({ force: true });
+    assert.equal(await note.isVisible(), true, "no end");
+  } finally {
+    await close(page);
+  }
+});
+
+test("the yearly note counts the picked day in the person's own time zone", async () => {
+  for (const { now, timeZone, year, beyond } of [
+    { beyond: "2027-12-25", now: "2026-12-26T00:30:00Z", timeZone: "America/Chicago", year: "2027-12-24" },
+    { beyond: "2027-12-26", now: "2026-12-25T20:00:00Z", timeZone: "Asia/Tokyo", year: "2027-12-25" },
+  ]) {
+    const page = await open(SIZES[0], { now: Date.parse(now), timeZone });
+    try {
+      const note = page.locator("[data-approval-renewal]");
+      await page.locator(".hosted-ui-custom-length input[type=radio]").check({ force: true });
+      for (const [picked, shown] of [[year, false], [beyond, true]] as const) {
+        await page.locator("input.hosted-ui-end-date").fill(picked);
+        assert.equal(await note.isVisible(), shown, `${timeZone}, ${picked}`);
+      }
+    } finally {
+      await close(page);
+    }
+  }
+});
+
+for (const size of SIZES.filter(({ height }) => height >= 800)) {
+  test(`the hosted picker at ${size.width}x${size.height} (${size.name}): with a date field, the first screen still shows all of the keep sentence`, async () => {
+    const page = await open(size);
+    try {
+      await tickASource(page);
+      await chooseLength(page, "custom");
+      const room = await page.evaluate(`(() => {
+        for (const scroller of [document.scrollingElement, document.querySelector(".hosted-ui-picker-scroll")]) if (scroller) scroller.scrollTop = 0;
+        const keep = document.querySelector(".hosted-ui-approval-copies p:first-child").getBoundingClientRect();
+        return document.querySelector(".hosted-ui-consent-pair").getBoundingClientRect().top - keep.bottom;
+      })()`) as number;
+      assert.ok(room >= 0, `the decision bar covers ${-room}px of the keep sentence`);
+    } finally {
+      await close(page);
+    }
+  });
+}
 
 for (const size of SIZES) {
   test(`the hosted picker at ${size.width}x${size.height} (${size.name}): nothing pinned covers a terms sentence`, async () => {

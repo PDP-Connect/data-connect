@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { bearerToken } from "../lib/bearer-token.ts";
 import { localReference, pairwiseClientReadMap, type PairwiseReadToken } from "./pairwise-rs-identity.ts";
 import { readQueryKeyVocabulary } from "./read-query-params.ts";
 
@@ -10,7 +11,6 @@ const BRACKET_SUFFIX = /\[.*$/u;
 const ECHOED_RECORD_QUERY_KEYS: ReadonlySet<string> = new Set(
   [...readQueryKeyVocabulary("record")].filter((key) => !SELECTOR_QUERY_KEYS.has(key))
 );
-const BEARER = /^bearer +(\S.*)$/i;
 const RECORD_DETAIL = /^\/v1\/streams\/([^/]+)\/records\/[^/]+$/;
 
 type Introspection = PairwiseReadToken & { active: boolean; pdpp_token_kind?: unknown };
@@ -40,7 +40,7 @@ export function createHostedRecordFetch(
     const route = RECORD_DETAIL.exec(url.pathname);
     const [storedId, ...duplicates] = url.searchParams.getAll("connection_id");
     const authorization = new Headers(init?.headers ?? request?.headers).get("authorization");
-    const token = authorization ? BEARER.exec(authorization)?.[1] : undefined;
+    const token = bearerToken(authorization);
     if (url.origin !== origin || !route?.[1] || !storedId || duplicates.length > 0 ||
         url.searchParams.has("instance_id") || !token) {
       return fetchImpl(input, init);

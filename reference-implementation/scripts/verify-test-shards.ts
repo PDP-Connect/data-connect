@@ -5,6 +5,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
+import { shardedFiles } from "./run-tests-postgres-lane.ts";
 import {
   readShardTimings,
   selectTestShard,
@@ -86,7 +87,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
   const fullFiles = repositoryPaths(
     "reference-implementation",
-    await discoverSelectedTestFiles(repoRoot, join(repoRoot, "test"), undefined)
+    shardedFiles(
+      repoRoot,
+      await discoverSelectedTestFiles(repoRoot, join(repoRoot, "test"), undefined),
+      profile,
+      process.env
+    )
   );
   const receiptNames = (await readdir(receiptDir)).filter((name) => name.endsWith(".json"));
   const receipts = await Promise.all(

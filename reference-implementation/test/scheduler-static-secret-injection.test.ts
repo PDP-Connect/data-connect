@@ -831,12 +831,10 @@ test("startServer controller and scheduler-manager pass operator policy into spa
     });
     await server.controller.awaitRun(providerHandle.run_id);
     const providerEnv = JSON.parse(readFileSync(provider.snapshotPath, "utf8"));
-    assert.equal(providerEnv.GOOGLE_DATAPORTABILITY_CLIENT_ID, "operator-google-dataportability-client-id");
-    assert.equal(providerEnv.GOOGLE_DATAPORTABILITY_CLIENT_SECRET, "operator-google-dataportability-client-secret");
-    assert.equal(
-      providerEnv.GOOGLE_DATAPORTABILITY_REDIRECT_URI,
-      "https://operator.example/oauth/google-dataportability/callback"
-    );
+    // Sign-in settings come only from Settings: the policy that names them is accepted and carries none.
+    assert.equal(providerEnv.GOOGLE_DATAPORTABILITY_CLIENT_ID, null);
+    assert.equal(providerEnv.GOOGLE_DATAPORTABILITY_CLIENT_SECRET, null);
+    assert.equal(providerEnv.GOOGLE_DATAPORTABILITY_REDIRECT_URI, null);
     assert.equal(providerEnv.HTTP_PROXY, "http://operator:proxy-password@proxy.example");
     assert.equal(providerEnv.SIBLING_SECRET, null);
 

@@ -201,7 +201,7 @@ async function build() {
 
     // Create compressed DMG
     execSync(
-      `hdiutil create -volname "DataConnect" -srcfolder "${stagingDir}" -ov -format UDZO "${dmgPath}"`,
+      `node "${join(ROOT, "scripts", "create-macos-dmg.mjs")}" --volume-name DataConnect --source-folder "${stagingDir}" --output "${dmgPath}"`,
       { stdio: "inherit" }
     )
 

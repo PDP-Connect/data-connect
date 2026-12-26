@@ -11,7 +11,8 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
@@ -55,6 +56,9 @@ import {
   RECOMMENDED,
   STILL_GETTING_READY,
   remoteAccessView,
+  HEADLINE_TURNING_ON,
+  type ListedWay,
+  pressAnswers,
   type RemoteAccessView,
   type StateAnswer,
   TURN_OFF,
@@ -67,6 +71,12 @@ import { technicalCapabilityLabel, technicalPasswordState } from "./technical/te
 
 /** Operating systems the host can run remote access on. The server reports its own as `host.platform`. */
 const REMOTE_ACCESS_PLATFORMS: ReadonlySet<string> = new Set(["linux", "darwin"]);
+
+/** Looking for the ways can take this long when a program on this computer does not answer; only then is the page stuck. */
+const WAYS_LOADING_DELAY_MS = 45_000;
+
+const isSameStep = (step: RouteStep, other: Pick<RouteStep, "id" | "revision" | "generation"> | null) =>
+  other !== null && step.id === other.id && step.revision === other.revision && step.generation === other.generation;
 
 const gotNoAnswer = (code: string) => code === "service_unreachable";
 
@@ -175,6 +185,7 @@ export function RemoteAccessSetting({
   openPasswordWindow = requestOwnerPasswordWindowAction,
   frame,
   onCheckStatus,
+  detailsTarget,
 }: {
   assistantName?: string;
   /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
@@ -192,6 +203,11 @@ export function RemoteAccessSetting({
   canOpenPasswordWindow?: typeof canOpenOwnerPasswordWindowAction;
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
   onCheckStatus?: (status: RemoteAccessCheckStatus) => void;
+  /**
+   * Where the technical details are drawn when the page keeps them apart from what went wrong; null until that
+   * place is on the page. Without it they are drawn here.
+   */
+  detailsTarget?: HTMLElement | null;
 }) {
   const dates = usePersonDate();
   const [answer, setAnswer] = useState<StateAnswer | null>(null);
@@ -210,6 +226,11 @@ export function RemoteAccessSetting({
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [canSetPasswordHere, setCanSetPasswordHere] = useState<boolean | null>(null);
+  // The way whose Turn on was just pressed, with the facts the list stated beside it. That press also answers the way's own
+  // first approval when it states the same facts (`pressAnswers`); a reload forgets it, and the page then asks.
+  const [pressedWay, setPressedWay] = useState<ListedWay | null>(null);
+  // The step the person said they did themselves. The library takes a step away with its answer, so the same one again means "not done yet".
+  const [saidDone, setSaidDone] = useState<Pick<RouteStep, "id" | "revision" | "generation"> | null>(null);
   const [port, setPort] = useState("");
   const [confirmPortSave, setConfirmPortSave] = useState(false);
   const mounted = useRef(true);
@@ -289,7 +310,7 @@ export function RemoteAccessSetting({
     } else if (!waysCurrent.current && next.passwordSet !== false) {
       waysCurrent.current = true;
       const requestId = ++waysRequest.current;
-      const waysRead = await settle("/ways");
+      const waysRead = await settle(assistantReach === "internet" ? "/ways?for=assistant" : "/ways");
       if (!mounted.current || requestId !== waysRequest.current) return;
       if (waysRead?.ok) {
         setWays(waysRead.data as WaysAnswer);
@@ -299,7 +320,7 @@ export function RemoteAccessSetting({
         setWaysFailed(true);
       }
     }
-  }, [request, technical]);
+  }, [assistantReach, request, technical]);
 
   // The poll: fast while the route moves or waits for the owner, slow otherwise.
   useEffect(() => {
@@ -406,11 +427,20 @@ export function RemoteAccessSetting({
     waysRequest.current++;
     void refresh();
   };
-  const turnOn = (way: WayRow) =>
-    change(async () => {
-      adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
+  const turnOn = (way: WayRow) => {
+    // With a setup in between, the way's own question comes much later than this press: then it is asked.
+    setPressedWay(ways?.ways.find(({ id, need, steps }) => id === way.id && need === way.need && steps <= 1) ?? null);
+    return change(async () => {
+      try {
+        adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
+      } catch (failure) {
+        // It did not start, so the press answers nothing that is started later or elsewhere.
+        setPressedWay(null);
+        throw failure;
+      }
       await refresh();
     });
+  };
   const turnOnAgain = (revision: number) =>
     change(async () => {
       adopt(await send<RouteSnapshot>("/start", { retryRevision: revision }));
@@ -424,14 +454,17 @@ export function RemoteAccessSetting({
         if (result.code === "step_changed") return refresh();
         throw new ReachabilityFailure(result);
       }
+      setSaidDone(step);
       adopt(result.data as RouteSnapshot);
       await refresh();
     });
-  const turnOff = () =>
-    change(async () => {
+  const turnOff = () => {
+    setPressedWay(null);
+    return change(async () => {
       adopt(await send<RouteSnapshot>("/stop", {}));
       await refresh();
     }, "turn-off");
+  };
   /** Turning off an address this page was opened through closes the page: the owner confirms first. */
   const requestTurnOff = () => {
     const url = answer?.route?.address?.url ?? null;
@@ -499,6 +532,19 @@ export function RemoteAccessSetting({
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
+  const alreadyAnswered = pressedWay !== null && pressAnswers(pressedWay, answer?.route);
+  // Any other step ends what the press said yes to: a question that comes after it is asked.
+  if (pressedWay && step && !alreadyAnswered) setPressedWay(null);
+  // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
+  const answerFromPress = useEffectEvent(() => {
+    // Compared again at the moment of sending: the step may have been replaced since the page was drawn.
+    if (step && pressedWay && pressAnswers(pressedWay, answer?.route)) void answerStep(step, { approve: true }).finally(() => { if (mounted.current) setPressedWay(null); });
+  });
+  useEffect(() => {
+    if (!alreadyAnswered || busy) return;
+    const send = setTimeout(() => answerFromPress(), 0);
+    return () => clearTimeout(send);
+  }, [alreadyAnswered, busy]);
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
 
   const turnOffButton = (
@@ -507,6 +553,13 @@ export function RemoteAccessSetting({
         {TURN_OFF}
       </Button>
     </div>
+  );
+
+  const turningOn = (headline: string, words: string | null) => (
+    <section aria-label="Turning on" className="grid">
+      <StatusRow headline={headline} rest={words} />
+      <div className="grid gap-3 py-3">{turnOffButton}</div>
+    </section>
   );
 
   function screen(): ReactNode {
@@ -520,20 +573,18 @@ export function RemoteAccessSetting({
           </BoundedLoading>
         );
       case "starting":
-        return (
-          <section aria-label="Turning on" className="grid">
-            <StatusRow headline={view.headline} rest={view.words} />
-            <div className="grid gap-3 py-3">{turnOffButton}</div>
-          </section>
-        );
+        return turningOn(view.headline, view.words);
       case "needs-you":
+        if (alreadyAnswered) {
+          return turningOn(HEADLINE_TURNING_ON, null);
+        }
         return (
           <section aria-label={view.headline ?? view.step?.title ?? NEEDS_YOU} className="grid gap-3">
             {view.headline ? <StatusRow headline={view.headline} /> : null}
             {view.step && step ? (
-              <StepCard busy={waiting} key={step.id} onAnswer={(given) => answerStep(step, given)} step={view.step} />
+              <StepCard busy={waiting} key={step.id} notDoneYet={view.step.byPerson && isSameStep(step, saidDone)} onAnswer={(given) => answerStep(step, given)} step={view.step} />
             ) : null}
-            {view.step?.kind === "approve" ? null : turnOffButton}
+            {view.step?.kind === "approve" && !view.step.byPerson ? null : turnOffButton}
           </section>
         );
       case "on":
@@ -643,7 +694,7 @@ export function RemoteAccessSetting({
                     <Button onClick={checkAgain} tone="outlined">{CHECK_AGAIN}</Button>
                   </div>
                 ) : ways === null ? (
-                  assistantName ? null : <BoundedLoading>
+                  <BoundedLoading delayMs={WAYS_LOADING_DELAY_MS}>
                     <p className="rr-g-text-body text-muted-foreground" role="status">
                       Checking this computer…
                     </p>
@@ -668,6 +719,62 @@ export function RemoteAccessSetting({
         );
     }
   }
+
+  const details = technical ? (
+    <Diagnostics label="Remote access details">
+      <RemoteAccessFiles request={request} />
+      {Object.entries(capabilities).map(([id, observation]) => {
+        const label = technicalCapabilityLabel(id);
+        if (!label) return null;
+        return (
+          <p key={id}>
+            {label}:{" "}
+            {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
+          </p>
+        );
+      })}
+      {host.known ? (
+        <>
+          <p>
+            {host.value.password.known
+              ? technicalPasswordState(host.value.password.value)
+              : <>Password state not known. Code: <code>{host.value.password.reason}</code></>}
+          </p>
+          <p className="break-words">
+            Target: {host.value.target.known ? host.value.target.value : <>Not known. Code: <code>{host.value.target.reason}</code></>}
+          </p>
+          <div className="grid gap-2">
+            <Field id="remote-access-port" label="Port">
+              <Input
+                id="remote-access-port"
+                inputMode="numeric"
+                onChange={(event) => setPort(event.target.value)}
+                placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
+                value={port}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-3">
+              {confirmPortSave ? (
+                <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
+                  <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
+                  <div className="flex flex-wrap gap-3">
+                    <Button disabled={busy} onClick={() => void savePort()} tone="filled" type="button">Save port</Button>
+                    <Button disabled={busy} onClick={() => setConfirmPortSave(false)} tone="outlined" type="button">Cancel</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button disabled={waiting} onClick={() => setConfirmPortSave(true)} tone="outlined" type="button">
+                  Save port
+                </Button>
+              )}
+            </div>
+          </div>
+        </>
+      ) : (
+        <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
+      )}
+    </Diagnostics>
+  ) : null;
 
   const content = (
     <DiagnosticsContext.Provider value={{ ...(appVersion ? { appVersion } : {}), technical }}>
@@ -733,61 +840,7 @@ export function RemoteAccessSetting({
             <a className="underline" href="/settings/remote-access">Open Remote access</a>.
           </p>
         ) : null}
-        {technical ? (
-          <Diagnostics label="Remote access details">
-            <RemoteAccessFiles request={request} />
-            {Object.entries(capabilities).map(([id, observation]) => {
-              const label = technicalCapabilityLabel(id);
-              if (!label) return null;
-              return (
-                <p key={id}>
-                  {label}:{" "}
-                  {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
-                </p>
-              );
-            })}
-            {host.known ? (
-              <>
-                <p>
-                  {host.value.password.known
-                    ? technicalPasswordState(host.value.password.value)
-                    : <>Password state not known. Code: <code>{host.value.password.reason}</code></>}
-                </p>
-                <p className="break-words">
-                  Target: {host.value.target.known ? host.value.target.value : <>Not known. Code: <code>{host.value.target.reason}</code></>}
-                </p>
-                <div className="grid gap-2">
-                  <Field id="remote-access-port" label="Port">
-                    <Input
-                      id="remote-access-port"
-                      inputMode="numeric"
-                      onChange={(event) => setPort(event.target.value)}
-                      placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
-                      value={port}
-                    />
-                  </Field>
-                  <div className="flex flex-wrap gap-3">
-                    {confirmPortSave ? (
-                      <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
-                        <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
-                        <div className="flex flex-wrap gap-3">
-                          <Button disabled={busy} onClick={() => void savePort()} tone="filled" type="button">Save port</Button>
-                          <Button disabled={busy} onClick={() => setConfirmPortSave(false)} tone="outlined" type="button">Cancel</Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button disabled={waiting} onClick={() => setConfirmPortSave(true)} tone="outlined" type="button">
-                        Save port
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
-            )}
-          </Diagnostics>
-        ) : null}
+        {detailsTarget === undefined ? details : detailsTarget ? createPortal(details, detailsTarget) : null}
       </section>
     </DiagnosticsContext.Provider>
   );

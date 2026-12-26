@@ -19,7 +19,7 @@ import { enumLabel } from "../lib/enum-labels.ts";
 import type { LocalTimeOptions } from "./plain-text.ts";
 import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
 import { CLEANUP_UNCONFIRMED_SENTENCE } from "./route-display.ts";
-import { CHECKING_WHAT_WAS_LEFT_ON, NEW_ADDRESS_LEAD, stayOnForDisplay, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
+import { CHECKING_WHAT_WAS_LEFT_ON, NEW_ADDRESS_LEAD, stayOnForDisplay, stayOnOf, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
 import { changedWaySentences, newAddressNote, stableAddressNeeded, WAY_SETUP_CHANGED } from "./way-words.ts";
 
 export type NeedReach = "internet" | "tailnet" | "lan";
@@ -41,6 +41,11 @@ export const DONT_ALLOW = "Don’t allow";
 export const CANCEL = "Cancel";
 export const COPY_DETAILS = "Copy details for support";
 export const OPEN_STEP_DONE = "Done";
+/** The person said a step was done and the library asks the same step again: it looked and did not find it done. */
+export const NOT_DONE_YET = "DataConnect can’t see that this is done yet.";
+export const COMMAND_LEAD = "Command for the terminal";
+/** The library's fact that holds the command of a setup step, on one line as a shell takes it. */
+const COMMAND_FACT = "action.command";
 export const CONTINUE = "Continue";
 export const SAVE_SECRET = "Save";
 export const HEADLINE_ON = "On";
@@ -113,6 +118,10 @@ export type StepView = {
    * what the way states changed: that one shows its facts and is answered with Allow or Don't allow.
    */
   confirm: boolean;
+  /** The person does this step on their own (in a browser, in another app) and answers Done; the page does nothing for them. */
+  byPerson: boolean;
+  /** The command the person runs for such a step. */
+  command: string | null;
   /** The step's technical text, for "Copy details for support". */
   support: string | null;
   title: string | null;
@@ -128,6 +137,8 @@ export type StepView = {
   blockedNote: string | null;
   /** The next five are filled for a setup approval only. */
   facts: FactRow[];
+  /** The step's plain words say what it does: the facts wait behind "Connection details". */
+  factsFolded: boolean;
   target: string | null;
   reach: string | null;
   checkedFrom: string | null;
@@ -190,14 +201,23 @@ export function stepView(step: RouteStep): StepView {
   const approval = step.kind === "approve" && !confirm;
   const changed = approval && step.reason === "changed";
   const setupApproval = approval && !changed;
+  // A step with its own technical text (`support`) says in plain words what to do; without one its body is that technical text.
+  const plain = text(step.words.support) !== null;
+  const technical = setupApproval && !plain;
+  // The library gives a setup approval a help line only when the step is done elsewhere and goes on by itself. One it carries out has none.
+  const byPerson = step.kind === "open" || (setupApproval && plain && step.reason === null && text(step.words.help) !== null);
+  // Only a setup approval says what it runs. A command that came with another step stays off the page.
+  const command = byPerson && setupApproval ? step.facts.find((fact) => fact.id === COMMAND_FACT) : undefined;
   const sentences = changed ? changedWaySentences(step.disclosures) : [];
   return {
     kind: step.kind,
     confirm,
+    byPerson,
+    command: command ? factValue(command) : null,
     support: text(step.words.support),
     title: text(step.words.title),
-    body: setupApproval ? null : text(step.words.body),
-    help: setupApproval ? null : text(step.words.help),
+    body: technical ? null : text(step.words.body),
+    help: technical ? null : text(step.words.help),
     field: text(step.words.field),
     format: step.kind === "value" ? (step.format ?? "text") : null,
     options: step.kind === "choice" ? (step.options ?? []).map(({ value, label }) => ({ value, label })) : [],
@@ -205,13 +225,29 @@ export function stepView(step: RouteStep): StepView {
     blockedNote: step.kind === "secret" && step.blocked ? ERROR_MESSAGES.secret_backend_unavailable! : null,
     // A changed approval lists no raw value: its facts, the local address and how it was checked stay in `support`
     // ("Copy details for support"), where every other technical text of a step is.
-    facts: setupApproval ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
+    factsFolded: setupApproval && plain,
+    facts: setupApproval ? step.facts.filter((fact) => fact !== command).map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
     target: setupApproval ? text(step.target) : null,
     reach: setupApproval ? place(step.reach) : null,
     checkedFrom: setupApproval ? place(step.check?.vantage) : null,
-    technicalNotes: setupApproval ? [text(step.words.body), text(step.words.help)].filter((note): note is string => note !== null) : [],
+    technicalNotes: technical ? [text(step.words.body), text(step.words.help)].filter((note): note is string => note !== null) : [],
     changes: changed ? (sentences.length > 0 ? sentences : [WAY_SETUP_CHANGED]) : null,
   };
+}
+
+/**
+ * Whether the way's own approval only repeats the question the person just answered. The list states each way's cost,
+ * address and readers beside its Turn on, so that press is the yes. The approval is asked on the page when it is not a
+ * first one, is for another way, or states any fact that differs from what the list stated.
+ */
+export function pressAnswers(pressed: ListedWay, route: RouteSnapshot | null | undefined): boolean {
+  const step = route?.step;
+  if (route?.status !== "needs-you" || step?.kind !== "approve" || step.reason !== "first-time") return false;
+  if (route.way && route.way.id !== pressed.id) return false;
+  if (!pressed.disclosures || !step.disclosures || !pressed.words.cost || !pressed.words.readers || !pressed.words.address) return false;
+  const confirm = pressed.words.confirm;
+  if (!confirm || step.words.title !== confirm.title || step.words.body !== confirm.body) return false;
+  return JSON.stringify(step.disclosures) === JSON.stringify(pressed.disclosures);
 }
 
 /** Why a value cannot be sent yet, in words; null when it may be. The library checks it again. */
@@ -251,26 +287,16 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
 }
 
 /**
- * The way to offer first to an assistant on the internet: it keeps its address, it costs nothing, and the service that
- * gives the address cannot read what passes through. Read from what each way states about itself, so no way is named
- * here; when none states all three, none is recommended.
- */
-function suitsAssistant(way: ListedWay): boolean {
-  return !way.addressMayChange && way.disclosures?.cost.kind === "free" && way.disclosures.readers.provider === false;
-}
-
-/**
- * The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. For
- * such an assistant the recommended way, if there is one, comes first.
+ * The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. The
+ * server lists the lasting ways first for such an assistant, and the first one is recommended. A way whose reach is not
+ * known is the owner's own address: it is there to be chosen, never recommended.
  */
 export function wayRows(ways: WaysAnswer | null, assistant: ViewInput["assistant"]): WayRow[] {
   const listed = (ways?.ways ?? []).filter((way) => assistant?.reach !== "internet" || way.need === "internet");
-  const first = assistant?.reach === "internet" ? listed.find(suitsAssistant) : undefined;
-  if (!first) return listed.map((way) => wayRow(way, assistant));
-  return [
-    { ...wayRow(first, assistant), recommended: true },
-    ...listed.filter((way) => way !== first).map((way) => wayRow(way, assistant)),
-  ];
+  return listed.map((way, index) => ({
+    ...wayRow(way, assistant),
+    recommended: index === 0 && assistant?.reach === "internet" && way.lifetime === "lasting" && way.reach === "internet",
+  }));
 }
 
 function placeAddressWorks(address: NonNullable<RouteSnapshot["address"]>): string {
@@ -289,9 +315,11 @@ function startError(error: NonNullable<RouteSnapshot["error"]>): string {
   return publicError(error.code, error.message, "turn-on").message;
 }
 
-/** The address other programs may be given: what GET /state names while the route is on, and only inside its proof's validity. Null otherwise. */
+/** The address other programs may be given: what GET /state names while the route is on, and only inside its proof's validity.
+ * Null otherwise, also while the same answer says that the address is still returning: after a restart it waits for its first check. */
 export function provenAddress(data: unknown, now = Date.now()): NonNullable<RouteSnapshot["address"]> | null {
   const route = (data as { route?: RouteSnapshot | null } | null)?.route;
+  if (stayOnOf(data)?.state === "returning") return null;
   return route?.status === "on" && route.address && Date.parse(route.address.validUntil) > now ? route.address : null;
 }
 

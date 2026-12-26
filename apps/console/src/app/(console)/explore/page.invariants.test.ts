@@ -357,7 +357,7 @@ test("Explore row titles use the human title rule and keep one context line", as
   assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.match(row, /const \{ context, preview \} = exploreRecordSecondParts\(entry, \{/);
-  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
+  assert.ok(row.includes('<span className={saidClass} title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
@@ -414,7 +414,7 @@ test("honesty-copy: the search-fallback warning uses non-engine copy (L4)", asyn
 
 // ─── honesty-copy cell: SIBLING WarningList messages carry no engine/impl ──────
 // vocabulary and no raw-error interpolation (THE-LENS Part 0: "implementation
-// nouns leaking to the owner" + "machine/AI output to a human"). These three
+// nouns leaking to the owner" + "machine/AI output to a human"). These
 // warnings render through the SAME WarningList <span className="rr-x-warn__msg">
 // path as the L4 fix, unconditionally (no debug flag), so the same principle
 // applies. The raw error stays as debug evidence in a server-side console.warn —
@@ -423,11 +423,11 @@ test("honesty-copy: the search-fallback warning uses non-engine copy (L4)", asyn
 // We extract the `message:` line that FOLLOWS each `code: "<code>"` line so the
 // guard targets ONLY the owner-rendered string, never the sibling console.warn
 // debug line (which legitimately interpolates describeError(err) / peek.error).
-const WARNING_CODES_UNDER_GUARD = ["search_meta_warning", "search_cursor_unavailable", "peek_unreachable"] as const;
+const WARNING_CODES_UNDER_GUARD = ["search_meta_warning", "peek_unreachable"] as const;
 
 // Implementation/engine nouns that must never reach an owner-facing message.
 const IMPL_NOUN_RE =
-  /grant projection|blob affordance|stream metadata unavailable|Most-recent mode failed|Peek read failed|Most-recent mode/i;
+  /grant projection|blob affordance|stream metadata unavailable|Peek read failed/i;
 // Raw-error / internal-path interpolation that must never reach a message.
 const RAW_ERROR_INTERP_RE =
   /\$\{describeError\(|\$\{peek\.error\}|\$\{peek\.connectorId\}|\$\{peek\.stream\}|\$\{peek\.recordId\}/;
@@ -436,8 +436,6 @@ const MESSAGE_LITERAL_RE = /message:\s*(`[^`]*`|"[^"]*"|'[^']*')/;
 // The raw error/path must still be logged server-side (debug evidence preserved).
 const META_WARNING_LOG_RE =
   /console\.warn\(\s*`\[explore\] search metadata unavailable for [^`]*\$\{describeError\(err\)\}`/;
-const CURSOR_WARNING_LOG_RE =
-  /console\.warn\(\s*`\[explore\] most-recent ordering failed for [^`]*\$\{describeError\(err\)\}`/;
 const PEEK_WARNING_LOG_RE = /console\.warn\(\s*`\[explore\] peek read failed for [^`]*\$\{peek\.error\}`/;
 
 function messageForWarningCode(source: string, code: string): string {
@@ -478,11 +476,6 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
     META_WARNING_LOG_RE,
     "search_meta_warning must still log describeError(err) via console.warn"
   );
-  assert.match(
-    assembler,
-    CURSOR_WARNING_LOG_RE,
-    "search_cursor_unavailable must still log describeError(err) via console.warn"
-  );
   assert.match(assembler, PEEK_WARNING_LOG_RE, "peek_unreachable must still log peek.error via console.warn");
 });
 
@@ -504,7 +497,7 @@ test("Explore desktop row opens the record and the full record link is at the to
   assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.match(row, /const \{ context, preview \} = exploreRecordSecondParts\(entry, \{/);
-  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
+  assert.ok(row.includes('<span className={saidClass} title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 

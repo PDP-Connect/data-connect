@@ -31,6 +31,7 @@ import { delimiter, join } from "node:path";
 import type { EmittedMessage, RunCoverageVerdict, StartMessage, StreamScope } from "@pdpp/connector-protocol";
 import {
   COLLECTION_PROFILE_VERSIONS,
+  CONDITIONAL_RECORDS_CAPABILITY,
   collectionProfileDeclarationError,
   JsonlLineReader,
   OBSERVATION_CAPABILITY,
@@ -56,6 +57,7 @@ import type {
   HeartbeatLastError,
   HeartbeatOutboxDiagnostics,
   IngestBatchReceipt,
+  SourceInstanceStateResponse,
   TerminalCollectionFact,
   TerminalCoverageFact,
   TerminalRunCommitRequest,
@@ -73,6 +75,8 @@ import {
   buildLocalDeviceRecordEnvelope,
   canonicalRecordKey,
   hashCanonicalJson,
+  isConditionalRecord,
+  recordConditions,
   recordDeliveryDigests,
 } from "./local-device-envelope.ts";
 import { migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
@@ -135,6 +139,29 @@ const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
 const TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE =
   // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
   /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b|fetch failed\b|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)/i;
+
+/**
+ * Stored refusals of a source that was not active (see
+ * {@link isInactiveSourceRefusal}). Rows that an earlier version set aside for
+ * this reason go out again on the first run whose check-in the server accepts,
+ * because only then is the source back.
+ */
+const INACTIVE_SOURCE_DEAD_LETTER_CLASS_RE =
+  /^local device request failed: 403 permission_error param=source_instance_id(?:\s|$)/u;
+
+/**
+ * True when the server refused because the person removed or paused the source.
+ * The batch itself is good and goes out when the source is back. A refused
+ * device sign-in is a 403 too, but names no `source_instance_id`.
+ */
+function isInactiveSourceRefusal(error: unknown): error is LocalDeviceHttpError {
+  return (
+    error instanceof LocalDeviceHttpError &&
+    error.status === 403 &&
+    error.code === "permission_error" &&
+    error.param === "source_instance_id"
+  );
+}
 
 /**
  * Transport-level error codes that indicate the request never reached (or
@@ -217,6 +244,8 @@ function classifyLocalDeviceFailure(error: unknown): boolean {
  *   server explicitly marked retryable (see `maxRetryAfterMs`) — those stay
  *   durably `ready`/backed-off instead of consuming this terminal budget,
  *   because the server already told the client authoritatively to retry.
+ *   A refusal because the source was removed or paused does not count either:
+ *   the drain ends, and the row waits for the source to come back.
  * - `maxRetryAfterMs`: ceiling on how long a single explicit-retryable
  *   failure (`device_ingest_retryable`/408/429/5xx/timeout — see
  *   `TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE`) is allowed to back off
@@ -391,10 +420,14 @@ function requeueTransientLocalDeviceDeadLetters(input: {
   outbox: LocalDeviceOutbox;
   sourceInstanceId: string;
 }): number {
-  return input.outbox.requeueDeadLetters({
-    errorClassPattern: TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE,
-    sourceInstanceId: input.sourceInstanceId,
-  }).requeued;
+  let requeued = 0;
+  for (const errorClassPattern of [TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE, INACTIVE_SOURCE_DEAD_LETTER_CLASS_RE]) {
+    requeued += input.outbox.requeueDeadLetters({
+      errorClassPattern,
+      sourceInstanceId: input.sourceInstanceId,
+    }).requeued;
+  }
+  return requeued;
 }
 
 export interface CollectorAutoPruneResult {
@@ -1065,6 +1098,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       policy,
       priorState,
       runId,
+      storesConditionalRecords: priorStateProjection.storesConditionalRecords,
       trustDeliveredRecords: destination !== "unverified",
     });
     const { done, bufferedState } = streamResult;
@@ -1462,6 +1496,12 @@ async function checkDestinationOfWaitingPosition(input: {
   return await bindRunToDestination({ ...input, connectorInstanceId });
 }
 
+/** Whether the server applies `only_if_absent`, `missing_fields` and `replaced_by` to what this device sends. */
+function storesConditionalRecords(state: Pick<SourceInstanceStateResponse, "protocol_capabilities">): boolean {
+  const { protocol_capabilities: listed } = state;
+  return Array.isArray(listed) && listed.includes(CONDITIONAL_RECORDS_CAPABILITY);
+}
+
 async function readPriorStateOrBlock(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "heartbeat">;
   config: CollectorRunConfig;
@@ -1470,6 +1510,7 @@ async function readPriorStateOrBlock(input: {
 }): Promise<{
   connectorInstanceId: string;
   state: Readonly<Record<string, unknown>>;
+  storesConditionalRecords: boolean;
 }> {
   try {
     throwIfAborted(input.config.abortSignal);
@@ -1482,6 +1523,7 @@ async function readPriorStateOrBlock(input: {
         projection.state && typeof projection.state === "object"
           ? Object.freeze({ ...projection.state })
           : Object.freeze({}),
+      storesConditionalRecords: storesConditionalRecords(projection),
     };
   } catch (error) {
     await safeHeartbeat(input.client, {
@@ -1517,6 +1559,8 @@ interface StreamConnectorIntoOutboxInput {
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
   runId: string;
+  /** The server lists CONDITIONAL_RECORDS, so the connector is told that it may send conditions. */
+  storesConditionalRecords: boolean;
   /** Whether a record the outbox lists as delivered may be passed by. */
   trustDeliveredRecords: boolean;
 }
@@ -1756,8 +1800,12 @@ async function streamConnectorIntoOutbox(
     collectorScopeFingerprint(input.config.connector.scope),
     connectorRequestsRunCoverage(input.config.connector) ? 1 : undefined
   );
-  if (input.observation) {
-    startMessage.protocol_capabilities = [OBSERVATION_CAPABILITY];
+  const capabilities = [
+    ...(input.observation ? [OBSERVATION_CAPABILITY] : []),
+    ...(input.storesConditionalRecords ? [CONDITIONAL_RECORDS_CAPABILITY] : []),
+  ];
+  if (capabilities.length > 0) {
+    startMessage.protocol_capabilities = capabilities;
   }
   const child = spawnConnector(
     input.config.connector,
@@ -1791,8 +1839,15 @@ async function streamConnectorIntoOutbox(
   let sentBatches = 0;
   let done: Extract<EmittedMessage, { type: "DONE" }> | null = null;
   let scanBudgetExceeded = false;
+  const newBatchBudgetUsed = (): boolean => batchesWithNewRecords >= input.policy.maxEnqueuedBatchesPerRun;
   const flushPendingBatch = (): void => {
     if (pendingRecords.length === 0) {
+      return;
+    }
+    // Adding a new record is gated below, so a partial batch containing one
+    // normally still has a batch available. Keep the final flush bounded too.
+    if (pendingHasNewRecord && newBatchBudgetUsed()) {
+      stopAtRunLimit();
       return;
     }
     const chunk = pendingRecords;
@@ -1839,9 +1894,6 @@ async function streamConnectorIntoOutbox(
     batchSeq += 1;
     if (hasNewRecord) {
       batchesWithNewRecords += 1;
-    }
-    if (batchesWithNewRecords >= input.policy.maxEnqueuedBatchesPerRun) {
-      stopAtRunLimit();
     }
   };
   const stopAtRunLimit = (): void => {
@@ -1902,6 +1954,7 @@ async function streamConnectorIntoOutbox(
     const digests = recordDeliveryDigests({
       data: message.data,
       ...(message.op === "delete" ? { op: message.op } : {}),
+      ...recordConditions(message),
       record_key: canonicalRecordKey(message.key),
       stream: message.stream,
     });
@@ -1913,7 +1966,21 @@ async function streamConnectorIntoOutbox(
     }
     const heldDelete = heldDeletes.get(recordId);
     heldDeletes.delete(recordId);
-    if (delivery === "same" && input.trustDeliveredRecords && !pendingRecordIds.has(recordId)) {
+    // The server may have kept a record whose delete names replacements it did not have yet, so that delete is asked again.
+    if (
+      delivery === "same" &&
+      input.trustDeliveredRecords &&
+      !pendingRecordIds.has(recordId) &&
+      message.replaced_by === undefined
+    ) {
+      return;
+    }
+    // A full new-record budget is not itself an incomplete scan. Already
+    // acknowledged, unchanged records can still be skipped above. Any
+    // further record requiring delivery (including a changed record or a
+    // held delete with its successor) belongs to the next run.
+    if (newBatchBudgetUsed()) {
+      stopAtRunLimit();
       return;
     }
     if (heldDelete) {
@@ -1934,6 +2001,12 @@ async function streamConnectorIntoOutbox(
   const queueHeldDeletes = async (): Promise<void> => {
     for (const [recordId, heldDelete] of heldDeletes) {
       if (scanBudgetExceeded) {
+        return;
+      }
+      if (newBatchBudgetUsed()) {
+        // This delete did not fit in the finished scan. Leave the cursor
+        // uncommitted so the next run can replay it.
+        stopAtRunLimit();
         return;
       }
       addToBatch(heldDelete, recordId);
@@ -1963,7 +2036,7 @@ async function streamConnectorIntoOutbox(
       recordsObserved += 1;
       input.onRecordObserved?.();
       recordsObservedByStream.set(message.stream, (recordsObservedByStream.get(message.stream) ?? 0) + 1);
-      queueRecord(message);
+      queueRecord(input.storesConditionalRecords ? message : withoutConditions(message));
       return;
     }
     if (message.type === "STATE") {
@@ -2192,6 +2265,16 @@ async function streamConnectorIntoOutbox(
   };
 }
 
+const RECORD_CONDITION_FIELDS: ReadonlySet<string> = new Set(["missing_fields", "only_if_absent", "replaced_by"]);
+
+/** A connector that was not told of CONDITIONAL_RECORDS sends no conditions. A host without it drops them. */
+function withoutConditions(
+  message: Extract<EmittedMessage, { type: "RECORD" }>
+): Extract<EmittedMessage, { type: "RECORD" }> {
+  const plain = Object.entries(message).filter(([field]) => !RECORD_CONDITION_FIELDS.has(field));
+  return Object.fromEntries(plain) as typeof message;
+}
+
 function readCollectorProtocolLine(
   line: string,
   lineNumber: number,
@@ -2341,8 +2424,7 @@ function recordConnectorChildFailureGap(input: {
 }
 
 type TerminalEvidence =
-  | { facts: readonly TerminalCollectionFact[]; version: 1 }
-  | { facts: readonly TerminalCoverageFact[]; version: 2 };
+  { facts: readonly TerminalCollectionFact[]; version: 1 } | { facts: readonly TerminalCoverageFact[]; version: 2 };
 
 /**
  * The server binds one terminal record to one run identity. A caller that
@@ -2990,7 +3072,7 @@ export interface DrainCollectorOutboxInput {
    */
   blobUpload?: DrainBlobUploadFn;
   client: Pick<LocalDeviceClient, "ackLocalCollectorGap" | "ingestBatch" | "putSourceInstanceState"> &
-    Partial<Pick<LocalDeviceClient, "commitTerminalRun">>;
+    Partial<Pick<LocalDeviceClient, "commitTerminalRun" | "getSourceInstanceState">>;
   connectorId: string;
   holderId: string;
   outbox: LocalDeviceOutbox;
@@ -3121,7 +3203,42 @@ async function reclaimDrainedBlobSpool(input: DrainCollectorOutboxInput): Promis
   }
 }
 
-async function runCollectorOutboxDrain(input: DrainCollectorOutboxInput): Promise<DrainCollectorOutboxResult> {
+/** One drain, with what it has learned about the server. */
+interface DrainRun extends DrainCollectorOutboxInput {
+  /** Sources whose server said in this drain that it applies conditions. */
+  conditionsStoredFor: Set<string>;
+}
+
+/**
+ * A queued batch with conditions goes only to a server that applies them. The server can have been taken back to an
+ * older version since the scan. That one drops the conditions: it would delete the only copy of a record, or store an
+ * incomplete one over the whole one. The batch then waits in the queue.
+ */
+async function assertServerStoresConditions(input: DrainRun, item: LocalDeviceOutboxItem): Promise<void> {
+  const { records } = isRecord(item.payload) ? item.payload : { records: null };
+  if (item.kind !== "record_batch" || !Array.isArray(records) || !records.some(isConditionalRecord)) {
+    return;
+  }
+  const sourceInstanceId = item.source_instance_id;
+  if (input.conditionsStoredFor.has(sourceInstanceId)) {
+    return;
+  }
+  const state = await input.client.getSourceInstanceState?.({ sourceInstanceId });
+  if (!(state && storesConditionalRecords(state))) {
+    throw new ServerLacksConditionsError();
+  }
+  input.conditionsStoredFor.add(sourceInstanceId);
+}
+
+class ServerLacksConditionsError extends Error {
+  constructor() {
+    super("These entries need a newer version of the DataConnect server. They wait until the server is updated.");
+    this.name = "ServerLacksConditionsError";
+  }
+}
+
+async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promise<DrainCollectorOutboxResult> {
+  const input: DrainRun = { ...given, conditionsStoredFor: new Set() };
   const sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>> = {};
   const result: DrainCollectorOutboxResult = {
     deadLettered: 0,
@@ -3156,18 +3273,15 @@ async function runCollectorOutboxDrain(input: DrainCollectorOutboxInput): Promis
       continue;
     }
     result.iterations += 1;
-    for (const item of claimed) {
-      await drainClaimedOutboxItem(input, item, result, sentByKind);
+    if (await sendClaimedUntilInactive(input, claimed, result, sentByKind)) {
+      return result;
     }
   }
   return result;
 }
 
 type EmptyClaimOutcome =
-  | { kind: "budget_exceeded" }
-  | { kind: "exit" }
-  | { kind: "recheck" }
-  | { kind: "wait"; waitMs: number };
+  { kind: "budget_exceeded" } | { kind: "exit" } | { kind: "recheck" } | { kind: "wait"; waitMs: number };
 
 /**
  * Decide how the drain loop proceeds when no ready row was claimable.
@@ -3288,12 +3402,36 @@ function hasCheckpointPredecessorBlockingWork(outbox: LocalDeviceOutbox, checkpo
   });
 }
 
+/**
+ * Sends the claimed rows in order. After a refusal because the source is not
+ * active, the rest go back to the queue without asking the server again.
+ * Returns true in that case, so that the drain ends.
+ */
+async function sendClaimedUntilInactive(
+  input: DrainRun,
+  claimed: readonly LocalDeviceOutboxItem[],
+  result: DrainCollectorOutboxResult,
+  sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>
+): Promise<boolean> {
+  let refusal: LocalDeviceHttpError | null = null;
+  for (const item of claimed) {
+    if (refusal) {
+      failOutboxItem(input, item, refusal, result);
+    } else {
+      // biome-ignore lint/performance/noAwaitInLoops: rows go out one after the other, in queue order.
+      refusal = await drainClaimedOutboxItem(input, item, result, sentByKind);
+    }
+  }
+  return refusal !== null;
+}
+
+/** Sends one claimed row. Returns the refusal when it came because the source is not active. */
 async function drainClaimedOutboxItem(
-  input: DrainCollectorOutboxInput,
+  input: DrainRun,
   item: LocalDeviceOutboxItem,
   result: DrainCollectorOutboxResult,
   sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>
-): Promise<void> {
+): Promise<LocalDeviceHttpError | null> {
   throwIfAborted(input.abortSignal);
   try {
     const current = input.outbox.renewLease({
@@ -3302,6 +3440,7 @@ async function drainClaimedOutboxItem(
       leaseEpoch: item.lease_epoch,
       leaseMs: input.policy.leaseMs,
     });
+    await assertServerStoresConditions(input, current);
     const { recordsRefused = 0, terminalAck } = await sendOutboxItem(input.client, current, {
       ...(input.blobUpload ? { blobUpload: input.blobUpload } : {}),
       ...(input.spool ? { spool: input.spool } : {}),
@@ -3317,7 +3456,9 @@ async function drainClaimedOutboxItem(
     sentByKind[current.kind] = (sentByKind[current.kind] ?? 0) + 1;
   } catch (error) {
     failOutboxItem(input, item, error, result);
+    return isInactiveSourceRefusal(error) ? error : null;
   }
+  return null;
 }
 
 function failOutboxItem(
@@ -3335,6 +3476,18 @@ function failOutboxItem(
   // regardless of which error reached this path.
   const message = sanitizeCollectorGapDetails(error instanceof Error ? error.message : String(error));
   try {
+    if (isInactiveSourceRefusal(error) || error instanceof ServerLacksConditionsError) {
+      input.outbox.failRetryable({
+        countsAttempt: false,
+        error: message,
+        holder: input.holderId,
+        id: item.id,
+        leaseEpoch: item.lease_epoch,
+        retryBackoffMs: input.policy.maxRetryAfterMs,
+      });
+      result.failed += 1;
+      return;
+    }
     const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
     const isTerminalCommitRejection =
       item.kind === "terminal_run_commit" &&
@@ -3793,6 +3946,7 @@ function buildOutboxBatchId(input: {
       emitted_at: record.emitted_at,
       key: String(record.key),
       ...(record.op === "delete" ? { op: record.op } : {}),
+      ...recordConditions(record),
       stream: record.stream,
     })),
     source_instance_id: input.sourceInstanceId,

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "build": "next build --webpack && node --import tsx scripts/mark-pinned-build.ts",
+    "build": "next build --webpack && node --import tsx scripts/mark-pinned-build.ts && node --import tsx scripts/check-offered.ts",
     "types:check": "next typegen && tsc --noEmit",
     "test": "node --import tsx --import ../../reference-implementation/vendor/operator-ui/css-stub-register.ts --test src/**/*.test.ts edge/*.test.ts",
     "compare:example": "node scripts/compare-example-to-app.mjs",
@@ -16,16 +16,17 @@
     "@pdpp/display": "*",
     "@pdpp/operator-ui": "*",
     "@tailwindcss/postcss": "^4.3.5",
-    "next": "16.4.6",
+    "lucide-react": "^1.96.0",
+    "next": "16.5.3",
     "pdpp-reference-implementation": "*",
-    "postcss": "^8.5.34",
+    "postcss": "^8.5.35",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwindcss": "^4.3.3"
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }

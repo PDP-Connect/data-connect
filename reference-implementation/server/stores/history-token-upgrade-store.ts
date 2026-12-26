@@ -307,7 +307,7 @@ export async function upgradeHistoryTokenNames(options: HistoryUpgradeOptions): 
 
 async function newestEventSeq(scope: SystemScope): Promise<number> {
   requireSystemScope(scope);
-  const sql = "SELECT MAX(event_seq) AS newest FROM spine_events";
+  const sql = "SELECT MAX(event_seq) AS newest FROM spine_events WHERE event_seq IS NOT NULL";
   if (isPostgresStorageBackend()) {
     return Number((await postgresQuery<{ newest: string | null }>(sql)).rows[0]?.newest ?? 0);
   }

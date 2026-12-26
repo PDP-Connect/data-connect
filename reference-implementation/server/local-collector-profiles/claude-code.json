@@ -9,7 +9,7 @@
 	},
 	"connector_key": "claude-code",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/claude-code",
-	"version": "0.3.48",
+	"version": "0.3.54",
 	"display_name": "Claude Code",
 	"brand": {
 		"icon": "icon.svg",
@@ -1017,6 +1017,7 @@
 		"source_read_error": "This Claude Code session log could not be collected and will be retried on the next run",
 		"source_unreadable": "We couldn't read this folder, so we don't know what's in it",
 		"symlink_skipped": "A symbolic link was skipped without reading its target. The skipped path is listed in the source diagnostics",
+		"transcript_budget_deferred": "Part of your Claude Code history is not copied yet, and the rest will come on the next syncs",
 		"truncated_jsonl_tail": "The last line of this Claude Code session log is incomplete and will be checked again on the next run"
 	},
 	"options_schema": {

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { connectProvider } from "../src/connect/flow.ts";
-import { normalizeProviderUrl, runCli } from "../src/index.ts";
+import { normalizeProviderUrl, readStoredCredential, runCli } from "../src/index.ts";
 import {
   createPdppCliCommand,
   getPdppCliPackageInfo,
@@ -157,6 +157,7 @@ test("connect discovers metadata, polls approval, verifies schema, and stores pr
       return jsonResponse({
         status: "approved",
         access_token: "test-access-token",
+        expires_at: "2099-01-01T00:00:00.000Z",
         grant_id: "grant_test",
         token_type: "Bearer",
         scope: "pdpp:read",
@@ -222,6 +223,11 @@ test("connect discovers metadata, polls approval, verifies schema, and stores pr
   assert.equal(tokenCode, 0);
   assert.equal(tokenStderr, "");
   assert.equal(tokenStdout, "test-access-token\n");
+
+  await assert.rejects(
+    () => readStoredCredential("https://provider.test/path", { cacheRoot, now: () => Date.parse("2099-01-01T00:00:01Z") }),
+    /Credential for https:\/\/provider\.test\/path expired\. Run pdpp connect https:\/\/provider\.test\/path again\./
+  );
 
   assert.deepEqual(
     calls.map((call) => call.url),

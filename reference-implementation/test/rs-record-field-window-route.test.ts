@@ -193,7 +193,7 @@ interface GrantRequestParams {
   connector_id?: string;
   purpose_code: string;
   purpose_description: string;
-  source?: { id: string; kind: string };
+  source?: { id: string };
   streams: Array<{ fields?: string[]; instance_ids?: string[]; name: string }>;
 }
 
@@ -234,7 +234,7 @@ async function startGrantRequest(asUrl: string, params: GrantRequestParams) {
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: params.source || { id: params.connector_id, kind: "connector" },
+          source: { id: params.source?.id ?? params.connector_id },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },
@@ -460,7 +460,7 @@ test("field-window route enforces client grant field projections", async () => {
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "field window grant test",
-      source: { id: SOURCE_ID, kind: "connector" },
+      source: { id: SOURCE_ID },
       streams: [{ fields: ["id", "created_at", "body"], instance_ids: [CONNECTOR_INSTANCE_ID], name: STREAM }],
     });
     assert.ok(approved.token, `expected issued grant token, got ${JSON.stringify(approved)}`);

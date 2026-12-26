@@ -38,6 +38,8 @@ export const CONNECTOR_ID_RENAME_MIGRATION_ID = "renamed_connector_ids_v3";
 
 export const CONNECTOR_DEFINITION_ORIGIN_TABLE = "connector_definition_origins";
 
+const LARGE_TABLES: ReadonlySet<string> = new Set(["records", "record_changes", "lexical_search_index"]);
+
 const ID_COLUMN_NAMES = ["connector_id", "connector_key"] as const;
 
 /**
@@ -494,12 +496,31 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
   const columns = sqliteIdColumns(raw);
   const olds = renameEntries().map(([oldId]) => oldId);
   const marks = renamedInList(() => "?", renameEntries());
+  // The large tables have no index by connector id, so looking for an old one reads them whole. They are read once per
+  // version of this migration. After that an old id can only come from an older server, and one that writes records
+  // under an old id also has it in `connector_instances`, which is always looked at.
+  const largeTablesDone =
+    raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id = ? AND status = 'complete'").get(CONNECTOR_ID_RENAME_MIGRATION_ID) !== undefined;
   const anyStored = columns.some(
     (c) =>
+      !(largeTablesDone && LARGE_TABLES.has(c.table)) &&
       raw.prepare(`SELECT 1 FROM ${quote(c.table)} WHERE ${quote(c.column)} IN (${marks}) LIMIT 1`).get(...olds) !==
       undefined
   );
+  const markLargeTablesDone = () => {
+    const now = new Date().toISOString();
+    raw
+      .prepare(
+        `INSERT INTO storage_migration_ledger(migration_id, status, attempt_count, changed_rows, started_at, updated_at, completed_at)
+         VALUES (?, 'complete', 1, 0, ?, ?, ?)
+         ON CONFLICT(migration_id) DO UPDATE SET status = 'complete', updated_at = excluded.updated_at, completed_at = excluded.completed_at`
+      )
+      .run(CONNECTOR_ID_RENAME_MIGRATION_ID, now, now, now);
+  };
   if (!anyStored) {
+    if (!largeTablesDone) {
+      markLargeTablesDone();
+    }
     return NO_RENAME;
   }
   const run = raw.transaction((): ConnectorIdRenameResult => {
@@ -544,6 +565,21 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
       if (!columnEntries.length) continue;
       const rename = renameCaseSql(c.column, () => "?", columnEntries);
       try {
+        if (c.table === "semantic_search_vec") {
+          // vec0 accepts a metadata change at an exact rowid, but even an
+          // UPDATE of non-partition metadata over a full scan is rejected
+          // as a partition-key update. Keep each vector and rowid intact.
+          const byOld = new Map(columnEntries.map(([oldId, newId]) => [oldId, newId]));
+          const rows = raw.prepare(`SELECT CAST(rowid AS TEXT) AS rowid, ${quote(c.column)} AS old_id FROM ${quote(c.table)}
+            WHERE ${quote(c.column)} IN (${renamedInList(() => "?", columnEntries)})`).all(...columnEntries.map(([oldId]) => oldId));
+          const update = raw.prepare(`UPDATE ${quote(c.table)} SET ${quote(c.column)} = ? WHERE rowid = ?`);
+          for (const row of rows) {
+            const newId = byOld.get(String(row.old_id));
+            if (newId === undefined) throw new Error("Unknown vec0 connector rename source");
+            changed += sqliteChanges(update.run(newId, BigInt(String(row.rowid))));
+          }
+          continue;
+        }
         changed += sqliteChanges(
           raw
             .prepare(
@@ -566,6 +602,7 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
     for (const [oldId, newId] of renameEntries()) {
       changed += sqliteChanges(raw.prepare(renamePlaceholderLabelSql(() => "?")).run(newId, oldId, newId));
     }
+    markLargeTablesDone();
     return {
       changedRows: changed + sumSuperseded(superseded),
       supersededRows: superseded,

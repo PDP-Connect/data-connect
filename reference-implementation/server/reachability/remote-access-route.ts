@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type {
+  ForwardPolicy,
   ManagedRoute,
   OriginAcknowledgmentReply,
   OriginAcknowledgmentRequest,
@@ -116,6 +117,7 @@ export class RemoteAccessRoute {
   private originProof: OriginProof | null = null;
   private exposureAtBoot: RouteExposure = "unknown";
   private unfollow: (() => void) | null = null;
+  private readonly watchingSince = performance.now();
   private memory: AddressMemory = { changedFrom: null, lastOn: null, seenAt: new Date().toISOString() };
   private lastStatus: string | null = null;
   /** Saves of the chosen way, one after another, so the last address seen is the one kept. */
@@ -248,12 +250,17 @@ export class RemoteAccessRoute {
     return next;
   }
 
+  /** How long this run has watched the route, on a clock that a correction of the computer's time does not move. */
+  private upMs(): number {
+    return performance.now() - this.watchingSince;
+  }
+
   /** The one status Home, Settings and Connect show for an address that stays on. */
   stayOn(): StayOnStatus {
     const snapshot = this.snapshot();
     // An address left on is being checked, before the check starts and in every phase of it: every surface says so.
     if (this.leftOn && this.exposureCheckPending()) return { routeId: null, state: "checking" };
-    const status: StayOnStatus = this.held && !this.route ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory);
+    const status: StayOnStatus = this.held && !this.route ? { ...this.held, routeId: null, state: "off-since" } : stayOnStatus(snapshot, this.memory, Date.now(), this.upMs());
     return offOnlyWhenKnown(status, this.exposure());
   }
 
@@ -286,7 +293,7 @@ export class RemoteAccessRoute {
         this.lastStatus = snapshot.status;
         this.memory.seenAt = new Date().toISOString();
       }
-      const url = provenOn(snapshot) ? httpsOrigin(snapshot.address?.url) : null;
+      const url = provenOn(snapshot, Date.now(), this.upMs()) ? httpsOrigin(snapshot.address?.url) : null;
       if (!url) return;
       // The proven address is the one the server answers for from now on.
       this.acknowledged.add(url.host);
@@ -306,23 +313,38 @@ export class RemoteAccessRoute {
     };
   }
 
-  /** The ways this install can be reached now, recommended first within each reach. Read-only. */
-  async ways(): Promise<WayList> {
+  /**
+   * The ways this install can be reached now, recommended first within each reach. Read-only.
+   * `forAssistant`: an assistant on the internet keeps the address it is given, so the lasting ways come first, also
+   * when one still needs a setup; the library's plain list puts what is ready first.
+   */
+  async ways({ forAssistant = false }: { forAssistant?: boolean } = {}): Promise<WayList> {
     const port = portOf(await this.options.gate.currentTarget());
     const ways: ListedWay[] = [];
     const absent: WayList["absent"] = [];
     const seen = new Set<string>();
-    for (const need of this.options.reaches ?? WAY_REACHES) {
-      const request = { app: REMOTE_ACCESS_APP, appName: REMOTE_ACCESS_APP_NAME, port, needs: { reach: need }, protection: "sign-in-required" as const, owner: this.options.owner };
+    const asks: { need: WayReach; policy?: ForwardPolicy }[] = forAssistant
+      ? (["lasting", "session"] as const).map((lifetime) => ({ need: "internet", policy: { accounts: "allow-setup", lifetime } }))
+      : (this.options.reaches ?? WAY_REACHES).map((need) => ({ need }));
+    // Asked together: each look at this computer takes seconds when a program it asks does not answer.
+    const answers = await Promise.all(asks.map(async ({ need, policy }) => {
+      const request = { app: REMOTE_ACCESS_APP, appName: REMOTE_ACCESS_APP_NAME, port, needs: { reach: need }, protection: "sign-in-required" as const, owner: this.options.owner, ...(policy ? { policy } : {}) };
       const [listed, missing] = await Promise.all([this.library.plan(request), this.library.plan.diagnostics(request)]);
+      return { need, listed, missing };
+    }));
+    // A way's id is `provider:kind`. One answer lists a provider once; the lasting and the session answer can both list it.
+    const keyOf = (id: string) => (forAssistant ? id.slice(0, id.lastIndexOf(":")) : id);
+    for (const { need, listed, missing } of answers) {
       for (const way of listed) {
-        if (seen.has(way.id)) continue;
-        seen.add(way.id);
+        if (seen.has(keyOf(way.id))) continue;
+        seen.add(keyOf(way.id));
         ways.push({ ...way, need });
       }
       for (const row of missing) absent.push({ ...row, need });
     }
-    return { ways, absent: absent.filter((row) => !row.way || !seen.has(row.way)) };
+    // Where an address the owner runs themselves reaches is not known before they give it: such a way stays last, as in the library's list.
+    if (forAssistant) ways.sort((a, b) => Number(a.reach === "unknown") - Number(b.reach === "unknown"));
+    return { ways, absent: absent.filter((row) => !row.way || !seen.has(keyOf(row.way))) };
   }
 
   /** Turn remote access on through the way the owner chose. A route already open through another way is turned off first. */
@@ -499,7 +521,7 @@ export class RemoteAccessRoute {
   /** The address other programs may be given: the proven one, only while it is proven. */
   publishedOrigins(now = Date.now()): string[] {
     const snapshot = this.snapshot();
-    if (!provenOn(snapshot, now)) return [];
+    if (!provenOn(snapshot, now, this.upMs())) return [];
     const url = URL.parse(snapshot!.address!.url);
     return url?.protocol === "https:" ? [url.origin] : [];
   }

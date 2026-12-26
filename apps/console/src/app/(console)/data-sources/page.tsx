@@ -26,7 +26,7 @@ import { StateMark } from "../components/state-mark.tsx";
  * before first paint. The route id is unchanged
  * (`/sources`); redirects + tests pin it. The Sync and Revoke
  * mutations bind to the same server actions the prior surface used
- * (`runConnectorNowAction`, `revokeConnectionAction`, `reactivateConnectionAction`).
+ * (`runConnectorNowAction`, `reactivateConnectionAction`).
  *
  * A DEV-ONLY seeded demo (`?demo=mixed|healthy|attention`, blocked in
  * production) lets a reviewer screenshot every status flag and the revoke
@@ -52,8 +52,6 @@ import {
   purgeBrowserProfileAction,
   reactivateConnectionAction,
   resumeConnectionAction,
-  resumeConnectorScheduleAction,
-  revokeConnectionAction,
 } from "../sources/[connector]/actions.ts";
 import { runConnectorNowAction } from "../sources/actions.ts";
 import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "../sources/connector-updates-read.ts";
@@ -147,8 +145,6 @@ export default async function RecordsIndexPage({
               interactive={false}
               reactivateAction={reactivateConnectionAction}
               resumeAction={resumeConnectionAction}
-              resumeScheduleAction={resumeConnectorScheduleAction}
-              revokeAction={revokeConnectionAction}
               runNowAction={runConnectorNowAction}
               updatesReadyDemo={updatesReadyDemo}
             />
@@ -220,8 +216,6 @@ export default async function RecordsIndexPage({
               pagingInPlay={isPagedRequest(pageState) || page.hasMore}
               reactivateAction={reactivateConnectionAction}
               resumeAction={resumeConnectionAction}
-              resumeScheduleAction={resumeConnectorScheduleAction}
-              revokeAction={revokeConnectionAction}
               runNowAction={runConnectorNowAction}
               runtimeAdvisory={runtimeAdvisory}
               updatesReady={updatesReady}

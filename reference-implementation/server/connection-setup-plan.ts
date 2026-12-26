@@ -447,22 +447,19 @@ export function staticSecretCredentialCaptureFromManifest(
   return normalizeStaticSecretCredentialCapture(connectorKey, manifest?.setup?.credential_capture);
 }
 
-export function manualUploadSetupFromManifest(
+export interface FileExportInstructions {
+  readonly acquisitionMethods: readonly ManualUploadAcquisitionMethod[];
+  readonly description: string | null;
+  readonly helpText: string | null;
+  readonly helpUrl: string | null;
+  readonly label: string | null;
+}
+
+/** Descriptive export instructions alone do not declare a file-import setup. */
+export function fileExportInstructionsFromManifest(
   manifest: ConnectorManifestLike | null | undefined
-): ManualUploadSetup | null {
-  if (manifest?.setup?.modality !== "manual_or_upload") {
-    return null;
-  }
-  const meta = manifest.setup.manual_or_upload;
-  const acceptedFileNames = Array.isArray(meta?.accepted_file_names)
-    ? meta.accepted_file_names.filter((value): value is string => cleanString(value) !== null)
-    : [];
-  const acceptedFileExtensions = Array.isArray(meta?.accepted_file_extensions)
-    ? meta.accepted_file_extensions
-        .map((value) => cleanString(value))
-        .filter((value): value is string => value !== null)
-        .map((value) => (value.startsWith(".") ? value.toLowerCase() : `.${value.toLowerCase()}`))
-    : [];
+): FileExportInstructions | null {
+  const meta = manifest?.setup?.manual_or_upload;
   const acquisitionMethods = Array.isArray(meta?.acquisition_methods)
     ? meta.acquisition_methods
         .map((method): ManualUploadAcquisitionMethod | null => {
@@ -480,6 +477,32 @@ export function manualUploadSetupFromManifest(
         })
         .filter((method): method is ManualUploadAcquisitionMethod => method !== null)
     : [];
+  const description = cleanString(meta?.description);
+  const helpText = cleanString(meta?.help_text);
+  const helpUrl = cleanString(meta?.help_url);
+  const label = cleanString(meta?.label);
+  return label || description || helpText || helpUrl || acquisitionMethods.length
+    ? { acquisitionMethods, description, helpText, helpUrl, label }
+    : null;
+}
+
+export function manualUploadSetupFromManifest(
+  manifest: ConnectorManifestLike | null | undefined
+): ManualUploadSetup | null {
+  if (manifest?.setup?.modality !== "manual_or_upload") {
+    return null;
+  }
+  const meta = manifest.setup.manual_or_upload;
+  const acceptedFileNames = Array.isArray(meta?.accepted_file_names)
+    ? meta.accepted_file_names.filter((value): value is string => cleanString(value) !== null)
+    : [];
+  const acceptedFileExtensions = Array.isArray(meta?.accepted_file_extensions)
+    ? meta.accepted_file_extensions
+        .map((value) => cleanString(value))
+        .filter((value): value is string => value !== null)
+        .map((value) => (value.startsWith(".") ? value.toLowerCase() : `.${value.toLowerCase()}`))
+    : [];
+  const instructions = fileExportInstructionsFromManifest(manifest);
   const validationKind = cleanString(meta?.validation?.kind);
   const maxFileBytes =
     typeof meta?.validation?.max_file_bytes === "number" && Number.isFinite(meta.validation.max_file_bytes)
@@ -489,12 +512,12 @@ export function manualUploadSetupFromManifest(
   return {
     acceptedFileExtensions,
     acceptedFileNames,
-    acquisitionMethods,
-    description: cleanString(meta?.description),
-    helpText: cleanString(meta?.help_text),
-    helpUrl: cleanString(meta?.help_url),
+    acquisitionMethods: instructions?.acquisitionMethods ?? [],
+    description: instructions?.description ?? null,
+    helpText: instructions?.helpText ?? null,
+    helpUrl: instructions?.helpUrl ?? null,
     importDirEnvVar: cleanString(meta?.import_dir_env_var),
-    label: cleanString(meta?.label) ?? "Import file",
+    label: instructions?.label ?? "Import file",
     largeFileFallback: cleanString(meta?.large_file_fallback),
     validation: validationKind ? { fileBacked, kind: validationKind, maxFileBytes } : null,
     validationExpectations: Array.isArray(meta?.validation_expectations)
@@ -546,6 +569,20 @@ function authKindFromManifest(manifest: ConnectorManifestLike | null): string | 
     manifest?.capabilities?.auth?.type ??
     null;
   return typeof raw === "string" && raw.trim() ? raw.trim().toLowerCase() : null;
+}
+
+/**
+ * Whether signing in again returns to this same connection, so a removed one can be offered back. A provider sign-in
+ * finds the connection by the account id the connector reports: only an id the connector marks verified
+ * (`account_id_verified`) is promised to be the same next time. A saved key, a browser sign-in or no sign-in keeps the
+ * connection it is entered on.
+ */
+export function signInReturnsToConnection(sourceBinding: unknown, manifest: ConnectorManifestLike | null): boolean {
+  const binding = sourceBinding as { account_id_verified?: unknown; kind?: unknown } | null | undefined;
+  if (binding?.kind === "provider_auth_account") {
+    return binding.account_id_verified === true;
+  }
+  return classifyConnectorSetupModality("", manifest) !== "provider_authorization";
 }
 
 export function classifyConnectorSetupModality(
@@ -688,10 +725,10 @@ function deploymentConfigEntriesFromManifest(
  * The observed deployment environment. Injected rather than read directly so
  * this module stays a pure function of its inputs and a test can describe a
  * deployment without mutating the process. Callers ahead of a
- * provider-auth-relevant response pre-resolve this by merging `process.env`
- * with a DB-backed provider-app-config lookup (env-first, then DB) for any
- * declared `env_alias` missing from the process environment — this module
- * itself never talks to that store, keeping it a pure sync function.
+ * provider-auth-relevant response build it from the settings the sign-in will
+ * have (index.ts `providerAppSettingsEnv`): each present setting under its
+ * declared name, without its value. This module itself never talks to that
+ * store or to the environment, keeping it a pure sync function.
  */
 export interface DeploymentEnvLike {
   readonly [key: string]: string | undefined;
@@ -738,7 +775,9 @@ function buildDeploymentReadiness(args: {
   // Only a manifest declaring NO entries falls back to the adapter allowlist
   // below, which is the one case where this module has nothing to measure.
   if (requiredEntries.length > 0) {
-    const env = args.deploymentEnv ?? process.env;
+    // Without that view nothing is known to be set. The server's own environment is never searched for names from a
+    // manifest.
+    const env = args.deploymentEnv ?? {};
     // A setting counts as supplied only when it holds a non-blank value,
     // read by its declared env_alias (or its own key, for legacy entries
     // with no separate alias) — never by logicalKey directly, since

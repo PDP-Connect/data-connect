@@ -197,7 +197,7 @@ export const peopleScenes = [
         also: [
           "Steam · Account 1",
           "Steam · Account 2",
-          "These data sources no longer sync.",
+          "These no longer sync.",
           { in: "Removed · 1", text: "Steam" },
           { in: "Removed · 1", text: "Saved from a data source that was removed." },
         ],
@@ -207,10 +207,10 @@ export const peopleScenes = [
         path: "/data-sources",
       },
       {
-        // Its own page: what can read it (here the scene's own key, which has full access), and an app offered, since the
+        // Its own page: no app can read it (DataConnect's own pages are no app), and an app offered, since the
         // approval chooser offers it.
-        absent: ["Sync now", "No app can read this.", "No app can read your data yet.", "Account 1", "Account 2"],
-        also: [{ in: "Full access", text: "DataConnect console" }, "Connect an app"],
+        absent: ["Sync now", "Full access", "No app can read your data yet.", "Account 1", "Account 2"],
+        also: ["No app can read this.", "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
         path: "/data-sources/{conn:removed}",
@@ -618,7 +618,7 @@ export const peopleScenes = [
       path: "/apps", signedInAs: "maya", heading: "Apps", expect: "Practice Assistant",
       also: [
         { in: "Can read your data", text: "Practice Assistant" },
-        { in: "Full access", text: "DataConnect console" },
+        "DataConnect’s own pages",
       ],
       heardOnce: ["Practice Assistant", "Can read everything"],
       absent: ["Practice Assistant on this computer"],

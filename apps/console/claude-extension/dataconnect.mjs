@@ -559,6 +559,7 @@ function main([address, version, key]) {
   process.on("SIGTERM", end);
 }
 
-// Claude may start this file through a link to its folder, or load it from a program of its own. What stays the same
-// is what the manifest gives it.
-if (/^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(process.argv[2] ?? "")) main(process.argv.slice(2));
+// Claude may start this file through a link to its folder, or load it from a program of its own, which can put words
+// of its own before the manifest's. What stays the same is what the manifest gives it, beginning with the address.
+const given = process.argv.findIndex((word) => /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(word));
+if (given !== -1) main(process.argv.slice(given));

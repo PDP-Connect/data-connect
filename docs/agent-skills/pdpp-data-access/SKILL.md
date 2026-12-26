@@ -85,9 +85,9 @@ Notes:
 - `purpose_description` is read by the owner. Write it as one sentence the owner would accept on a consent screen.
 - Pick the smallest set of streams that can answer the current task. Adding fields later is cheap; explaining why you grabbed extra is expensive.
 - `access_mode` should be `single_use` for one-shot tasks. The reference consumes the grant at first token issuance, but the issued token remains usable for pagination and retries until token expiry or revocation. Long-lived agents use `continuous` only when the user has explicitly asked for it.
-- Set one `source` object: `{ "kind": "connector", "id": "<registry URI>" }` for polyfill-style providers or `{ "kind": "provider_native", "id": "<provider id>" }` for native PDPP providers. Use the exact connector source id from `/v1/schema` or `/v1/connectors` (for example `https://registry.pdpp.dev/sources/github`), not a guessed short name.
+- Set one `source` object with only its id: `{ "id": "<source URI>" }`. Do not send `source.kind`: the server refuses it. The issued grant names the kind. Use the exact connector source id from `/v1/schema` or `/v1/connectors` (for example `https://registry.pdpp.dev/sources/github`), not a guessed short name.
 
-Previously known as: older docs used top-level `connector_id` for connector sources and `provider_id` for native providers. Those names now map to `source.id` under the matching `source.kind`; do not send them as public request fields.
+Previously known as: older docs used top-level `connector_id` for connector sources and `provider_id` for native providers. Both are now `source.id`; do not send them as public request fields.
 
 The command prints an approval URL and access summary. You cannot approve for the owner. Do not try.
 
@@ -255,6 +255,8 @@ MCP tool surface.
 
 Record bodies are **never included** in event payloads. Use the `changes_since`
 cursor from the event payload with the §7 query tools to fetch changed records.
+A notice's `time` is the start of the hour, not the moment of the change, so do
+not sort notices by it.
 
 **Subscription lifecycle:**
 
@@ -351,7 +353,6 @@ Don't grab all email. Build:
   "authorization_details": [{
     "type": "https://pdpp.dev/data-access",
     "source": {
-      "kind": "connector",
       "id": "https://registry.pdpp.dev/sources/gmail"
     },
     "purpose_code": "https://pdpp.dev/purpose/assist_summarize",

@@ -205,6 +205,84 @@ test("a trusted internal publication replaces the accepted content for its versi
   });
 });
 
+/** A connector whose source description has its own version and does not repeat the connector's. */
+function describedManifest(version: string, declarationVersion: string, streamNames: string[]): Record<string, unknown> {
+  const [name = ""] = streamNames;
+  const base = manifest(version, name);
+  const [stream] = base.streams as Record<string, unknown>[];
+  const declaration = manifest("1.0.0", name).source_declaration as Record<string, unknown>;
+  const [declared] = declaration.streams as Record<string, unknown>[];
+  return {
+    ...base,
+    source_declaration: {
+      ...declaration,
+      declaration_version: declarationVersion,
+      streams: streamNames.map((each) => ({ ...declared, name: each })),
+    },
+    streams: streamNames.map((each) => ({ ...stream, name: each })),
+  };
+}
+
+test("a source description is accepted once per declaration_version, whatever the connector's own version", async () => {
+  await withServer(async (asUrl) => {
+    assert.equal((await register(asUrl, describedManifest("1.0.0", "D", ["alpha"]))).status, 201);
+
+    const changed = await register(asUrl, describedManifest("1.0.1", "D", ["alpha", "beta"]));
+    assert.equal(changed.status, 409);
+    const { error } = (await changed.json()) as { error: { code: string; message: string } };
+    assert.equal(error.code, "declaration_equivocation");
+    assert.match(error.message, /new declaration_version/);
+    assert.deepEqual(await retainedStreamNames(asUrl), ["alpha"]);
+
+    // The refused attempt leaves nothing behind: the same description is fine under any connector version.
+    assert.equal((await register(asUrl, describedManifest("1.0.1", "D", ["alpha"]))).status, 201);
+    assert.equal((await register(asUrl, describedManifest("1.0.2", "E", ["alpha", "beta"]))).status, 201);
+    assert.deepEqual(await retainedStreamNames(asUrl), ["alpha", "beta"]);
+    // A version that is no longer current keeps its content too.
+    assert.equal((await register(asUrl, describedManifest("1.0.3", "D", ["beta"]))).status, 409);
+  });
+});
+
+test("the server's own note about a source is no part of the description that is compared", async () => {
+  await withServer(async (asUrl) => {
+    const unnamed = describedManifest("1.0.0", "D", ["alpha"]);
+    const { source } = unnamed.source_declaration as { source: { id: string } };
+    assert.equal((await register(asUrl, { ...unnamed, source: { id: source.id } })).status, 201);
+    assert.equal((await register(asUrl, { ...unnamed, version: "1.0.1" })).status, 201);
+    assert.equal((await register(asUrl, describedManifest("1.0.2", "D", ["alpha", "beta"]))).status, 409);
+  });
+});
+
+test("the install path refuses other content under an accepted declaration_version and still takes updates", async () => {
+  await withServer(async (asUrl) => {
+    const { registerConnector } = await import("../server/auth.ts");
+    const install = (body: Record<string, unknown>) =>
+      registerConnector(body, { replaceAcceptedDigest: true, verifiedSourceDeclaration: true });
+    await install(describedManifest("1.0.0", "D", ["alpha"]));
+    await assert.rejects(install(describedManifest("1.0.1", "D", ["alpha", "beta"])), { code: "declaration_equivocation" });
+    assert.deepEqual(await retainedStreamNames(asUrl), ["alpha"], "the installed connector stays as it was");
+    await install(describedManifest("1.0.0", "D", ["alpha"]));
+    await install(describedManifest("1.0.1", "D", ["alpha"]));
+    await install(describedManifest("1.1.0", "E", ["alpha", "beta"]));
+    assert.deepEqual(await retainedStreamNames(asUrl), ["alpha", "beta"]);
+  });
+});
+
+test("a description stored before versions were kept is the accepted one", async () => {
+  await withServer(async (asUrl) => {
+    assert.equal((await register(asUrl, describedManifest("1.0.0", "D", ["alpha"]))).status, 201);
+    const { isPostgresStorageBackend, postgresQuery } = await import("../server/postgres-storage.ts");
+    if (isPostgresStorageBackend()) {
+      await postgresQuery("DELETE FROM connector_accepted_declarations");
+    } else {
+      const { getDb } = await import("../server/db.ts");
+      getDb().prepare("DELETE FROM connector_accepted_declarations").run();
+    }
+    assert.equal((await register(asUrl, describedManifest("1.0.1", "D", ["beta"]))).status, 409);
+    assert.deepEqual(await retainedStreamNames(asUrl), ["alpha"]);
+  });
+});
+
 test("the declaration digest keeps an own __proto__ key as content", async () => {
   const { connectorDeclarationDigest } = await import("../server/auth.ts");
   const base = JSON.parse('{"connector_id":"eqv","version":"v1","extra":{"a":1}}');

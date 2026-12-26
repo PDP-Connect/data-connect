@@ -15,7 +15,6 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +38,7 @@ import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { disableOidc, findOidcLoginSubject, hasActiveOidcLink, isOidcIdentityLinked, isPersonLinkedToActiveOidc, isPersonWaitingOnActiveOidc, linkOidcIdentity, listActiveOidcSubjects, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
 import { changePersonAccess, createPeopleStore, type PeopleStore, type PersonRecord, redeemPeopleInvite, setPersonAdmin } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
@@ -52,15 +52,6 @@ const BROWSER_COOKIE = "pdpp_people_oidc";
 
 type Fixture = Awaited<ReturnType<typeof startHouseholdProviderFixture>>;
 type Person = "sam" | "maya" | "maya-other";
-
-async function loopbackPort() {
-	const probe = createServer().listen(0, "127.0.0.1");
-	await once(probe, "listening");
-	const address = probe.address();
-	assert.ok(address && typeof address === "object");
-	await new Promise<void>((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
-	return address.port;
-}
 
 function cookieOf(response: Response, name: string): string | undefined {
 	return response.headers.getSetCookie().find((item) => item.startsWith(`${name}=`))?.split(";")[0];

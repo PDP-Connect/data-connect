@@ -35,3 +35,16 @@ test("in the desktop window it opens Claude, and names the folder where the file
   assert.equal(button.getAttribute("href"), "/__desktop/add-to-claude");
   assert.match(text, /choose DataConnect\.mcpb in your Downloads folder/);
 });
+
+test("without the Claude app, or with an old one, there is one next step; the way with an address is one click away", async () => {
+  for (const [desktop, press] of [[true, "Add to Claude"], [false, "Download for Claude"]] as const) {
+    const { fold } = await shown(desktop);
+    await act(async () => fold.click());
+    const opened = document.getElementById(fold.getAttribute("aria-controls")!)!;
+    assert.equal(opened.hidden, false);
+    assert.match(opened.textContent ?? "", new RegExp(`^Get or update the Claude app, then press “${press}” again\\.`, "u"));
+    assert.equal(opened.querySelector("a")?.getAttribute("href"), "https://claude.com/download");
+    const other = [...document.querySelectorAll("a")].find((link) => link.textContent === "Use Claude on the web or your phone instead");
+    assert.equal(other?.getAttribute("href"), "/connect-an-app?app=claude");
+  }
+});

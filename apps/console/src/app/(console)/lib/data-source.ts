@@ -66,6 +66,7 @@ import {
   queryRecords,
   type RecordsPage,
   type SearchResultPage,
+  type SearchScope,
   type StreamMetadata,
   type StreamRecord,
   type StreamSummary,
@@ -164,6 +165,10 @@ export interface DashboardDataSource {
   }) => Promise<ExploreRecordBucketsResponse>;
   // ── Explore merged timeline (Phase 3) ─────────────────────────────────
   listExploreTimeline: (opts?: {
+    /** Only records that contain these words, newest first. */
+    words?: string;
+    /** With `words` and `cursor`: go on searching for the rest of that screen. */
+    fillScreen?: boolean;
     connectionIds?: readonly string[];
     cursor?: string | null;
     limit?: number;
@@ -236,10 +241,13 @@ export interface DashboardDataSource {
     runs: RunSummary[];
     exact: { kind: "trace" | "grant" | "run"; id: string } | null;
   }>;
-  searchRecordsHybrid: (query: string, opts?: { streams?: string[]; limit?: number }) => Promise<SearchResultPage>;
+  searchRecordsHybrid: (
+    query: string,
+    opts?: { streams?: string[]; limit?: number; scope?: SearchScope }
+  ) => Promise<SearchResultPage>;
   searchRecordsLexical: (
     query: string,
-    opts?: { streams?: string[]; limit?: number; cursor?: string; order?: "relevance" | "recent" }
+    opts?: { streams?: string[]; limit?: number; cursor?: string; scope?: SearchScope }
   ) => Promise<SearchResultPage>;
   searchRecordsSemantic: (
     query: string,

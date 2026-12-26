@@ -49,6 +49,7 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { buildSearchPlanForGrant, lexicalIndexBackfillForManifest, parseSearchParams } from "../server/search.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withContentDeclarationVersion } from "./helpers/fixture-source-declaration.ts";
 
 // ─── harness ────────────────────────────────────────────────────────────────
 
@@ -220,7 +221,7 @@ interface ApprovedGrantResponse {
 function withCoreSourceDeclaration<
   T extends { connector_id: string; display_name: string; protocol_version: string; streams: unknown[] },
 >(manifest: T) {
-  return {
+  return withContentDeclarationVersion({
     ...manifest,
     manifest_uri: `https://implementations.example/connectors/${manifest.connector_id}`,
     source_declaration: {
@@ -231,7 +232,7 @@ function withCoreSourceDeclaration<
       source: { id: `https://registry.pdpp.dev/connectors/${manifest.connector_id}`, kind: "connector" },
       streams: manifest.streams,
     },
-  };
+  });
 }
 
 // Two manifests with declared lexical_fields, designed to exercise
@@ -396,7 +397,7 @@ async function approveClientGrant(asUrl: string, params: ApproveClientGrantParam
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: { id: params.source_id, kind: "connector" },
+          source: { id: params.source_id },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },

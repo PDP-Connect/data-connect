@@ -398,7 +398,7 @@ async function completeScopedMcpFlow(
       access_mode: "continuous",
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "Read the fixture mailbox through hosted MCP.",
-      source: { id: sourceId, kind: "connector" },
+      source: { id: sourceId },
       streams: [{ fields: ["id", "subject"], name: "messages" }],
       type: "https://pdpp.dev/data-access",
     },

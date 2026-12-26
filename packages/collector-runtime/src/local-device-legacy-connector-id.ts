@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { hashCanonicalJson } from "./local-device-envelope.ts";
+import type { RecordConditions } from "./local-device-envelope.ts";
+import { hashCanonicalJson, recordConditions } from "./local-device-envelope.ts";
 import type { LocalDeviceOutbox, LocalDeviceOutboxKind } from "./local-device-outbox.ts";
 
 /**
@@ -118,6 +119,7 @@ function rewriteEnvelope(envelope: unknown, connectorKey: string, batchId: unkno
     data: envelope.data,
     emitted_at: envelope.emitted_at,
     ...(envelope.op === "delete" ? { op: "delete" } : {}),
+    ...recordConditions(envelope as RecordConditions),
     record_key: envelope.record_key,
     stream: envelope.stream,
   };

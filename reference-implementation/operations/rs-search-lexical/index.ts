@@ -187,6 +187,11 @@ export interface SearchLexicalSnapshotResult {
   score?: number;
   snippet?: { field: string; text: string } | null;
   stream: string;
+  /**
+   * Set while the dates and the excerpt of the hit are not read yet (then `emittedAt` is empty): where its best match is.
+   * `readShownHits` reads them for the page that shows the hit.
+   */
+  unread?: { connectorInstanceId: string; field: string };
   [extra: string]: unknown;
 }
 
@@ -377,6 +382,15 @@ export interface SearchLexicalDependencies {
    * Persist a freshly-built snapshot for cursor reuse.
    */
   persistSnapshot: (snapshot: SearchLexicalSnapshot) => Promise<void> | void;
+
+  /**
+   * Reads what a page shows of its hits, where `buildSnapshot` left it out (`unread`). A hit whose record was deleted
+   * since the search is left out of the answer.
+   */
+  readShownHits?: (
+    hits: readonly SearchLexicalSnapshotResult[],
+    q: string
+  ) => Promise<SearchLexicalSnapshotResult[]> | SearchLexicalSnapshotResult[];
   /**
    * Client cross-binding fan-out (optional): resolve the set of bindings the
    * grant authorizes. Each entry carries a manifest pinned to one binding
@@ -457,7 +471,8 @@ export interface SearchLexicalResultItem {
    * uniform form across read surfaces.
    */
   display_name?: string;
-  emitted_at: string;
+  /** Only for the owner. Core: "A client-token response MUST NOT include `emitted_at`". */
+  emitted_at?: string;
   evidence_excerpts?: SearchLexicalEvidenceExcerpt[];
   matched_fields: string[];
   object: "search_result";
@@ -836,7 +851,7 @@ function buildResultItem(
 ): SearchLexicalResultItem {
   const item: SearchLexicalResultItem = {
     connector_id: hit.connectorId,
-    emitted_at: hit.emittedAt,
+    ...(isOwner ? { emitted_at: hit.emittedAt } : {}),
     matched_fields: hit.matchedFields,
     object: "search_result",
     record_key: hit.recordKey,
@@ -1194,7 +1209,11 @@ export async function executeSearchLexical(
 
   // 5. Slice the snapshot.
   const allHits = snapshot.results;
-  const slice = allHits.slice(offset, offset + params.limit);
+  const page = allHits.slice(offset, offset + params.limit);
+  const slice =
+    dependencies.readShownHits && page.some((hit) => hit.unread)
+      ? await dependencies.readShownHits(page, params.q)
+      : page;
   const hasMore = offset + params.limit < allHits.length;
   const nextCursor = hasMore ? encodeSearchLexicalCursor({ off: offset + params.limit, snap: snapshotId }) : null;
 

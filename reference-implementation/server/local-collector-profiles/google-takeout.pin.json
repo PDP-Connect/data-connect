@@ -1,6 +1,6 @@
 {
   "connector_key": "google-takeout",
-  "version": "0.1.38",
-  "digest": "sha256:f1d2f49b2633977216e6a68f0ef8b5a13d489b9a20f8fe99568cd4b8a60b6fa8",
-  "profile_sha256": "sha256:b3bb5a7ca6df77e2633551ca3be15e32b1a569d4d87263b3e6f80f41f2a8ad88"
+  "version": "0.1.44",
+  "digest": "sha256:0ca6441885eab11df04886996158ade7d670fd392a0f9623f6c0d801307222de",
+  "profile_sha256": "sha256:8b9ac1384ce3060aeee95b709305660e87c3b5d95750eb2bac29d505000fd793"
 }

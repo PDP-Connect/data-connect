@@ -10,7 +10,6 @@ import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts
 const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
 
 const showEarlySources = { enableEarlyFeature: "Data sources still in development" } as const
-const showDeviceSources = { enableEarlyFeature: "Data sources that copy from your own devices" } as const
 
 const homeReadyRows = [
   { in: "Data sources", text: "Steam" },
@@ -22,7 +21,7 @@ export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }, { absent: ["Claude Code"], expect: "Add a data source", path: "/data-sources/add" }],
+    pages: [{ expect: "Set up DataConnect", path: "/" }, { also: ["Claude Code"], expect: "Add a data source", path: "/data-sources/add" }],
     step: 1,
     steps: [],
     title: "Home: nothing connected",
@@ -52,10 +51,10 @@ export const pageScenes = [
   defineScene({
     id: "home-one-source-no-apps",
     journey: "home",
-    // One source and no app: Home is its usual page, and the Apps section offers to connect one. The scene's own key has full access,
-    // so the section says that, never that nothing can read the data.
+    // One source and no app: Home is its usual page, and the Apps section offers to connect one. The only key is the one of
+    // DataConnect's own pages, which are no app, so the section says that no app can read the data.
     pages: [
-      { absent: ["Set up DataConnect", "No app can read your data yet."], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "1 script or tool has full access", heading: "Home", path: "/" },
+      { absent: ["Set up DataConnect", "has full access"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Home", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
@@ -228,7 +227,7 @@ export const pageScenes = [
     id: "add-picker-installing",
     journey: "add-source",
     pages: [{ expect: "Adding Claude Code", holdFirstAction: true, path: "/data-sources/add/claude-code", press: gettingReadyCopy.add("Claude Code") }],
-    steps: [showDeviceSources],
+    steps: [],
     title: "Add a data source: waiting for a service download",
   }),
   defineScene({
@@ -236,9 +235,8 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Steam", role: "link" }],
-      expect: "Steam API Key",
+      expect: "Steam Web API key",
       path: "/data-sources/add?source_q=Steam",
-      press: gettingReadyCopy.add("Steam"),
     }],
     steps: [showEarlySources],
     title: "Add a data source: enter a key after choosing a service on a fresh install",
@@ -269,7 +267,6 @@ export const pageScenes = [
       expect: gettingReadyCopy.failure["download-failed"]("Venmo"),
       name: "failed",
       path: "/data-sources/add",
-      press: gettingReadyCopy.add("Venmo"),
     }],
     steps: [showEarlySources],
     title: "Add a data source: retry a failed first sign-in package download",
@@ -325,7 +322,7 @@ export const pageScenes = [
       path: "/data-sources/add/claude-code",
       press: gettingReadyCopy.add("Claude Code"),
     }],
-    steps: [showDeviceSources],
+    steps: [],
     title: "Add a data source: fetching support for a service fails",
   }),
   defineScene({
@@ -335,14 +332,14 @@ export const pageScenes = [
       { absent: ["No data sources match"], expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
       { also: ["Open sign-in settings"], expect: "Sign-in for Google Calendar needs to be set up on this server.", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
     ],
-    steps: [{ register: ["google_calendar"] }, showEarlySources, showDeviceSources],
+    steps: [{ register: ["google_calendar"] }, showEarlySources],
     title: "Add a data source: experimental source search and a missing sign-in app",
   }),
   defineScene({
     id: "add-picker-development-direct",
     journey: "add-source",
     pages: [{ also: ["is still in testing here"], expect: "Twitter/X Archive", path: "/data-sources/add/twitter-archive" }],
-    steps: [showDeviceSources],
+    steps: [],
     title: "Add a data source: a direct link to a development service",
   }),
   defineScene({
@@ -428,7 +425,7 @@ export const pageScenes = [
       { expect: "Sign-in apps", name: "provider-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
     ],
     step: 2,
-    steps: [{ enableEarlyFeature: "Data sources that copy from your own devices" }],
+    steps: [],
     title: "Settings: each section as it loads on a fresh server",
   }),
   defineScene({
@@ -458,11 +455,11 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    // The revoked approval is separate from the Console key’s full access.
+    // The revoked approval is separate from DataConnect's own pages, which stay listed.
     pages: [{
       actions: [{ name: "1 app no longer has access", role: "button" }],
-      also: ["Full access", "DataConnect console", "Removed just now", "Connect an app"],
-      absent: ["Can read your data", "No longer have access"],
+      also: ["DataConnect’s own pages", "Removed just now", "Connect an app"],
+      absent: ["Can read your data", "No longer have access", "Full access"],
       expect: "Scene Assistant",
       path: "/apps",
     }, {

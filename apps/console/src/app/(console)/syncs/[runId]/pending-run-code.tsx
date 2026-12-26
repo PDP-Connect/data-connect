@@ -8,6 +8,7 @@ import {
   getCurrentRunAssistance,
   type CurrentRunAssistance,
   pendingCodeAssistance,
+  serviceMessage,
 } from "../../lib/run-assistance.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { isRunHandleActive } from "./run-terminal-status.ts";
@@ -26,7 +27,7 @@ export function RunCodeEntry({ runId, assistance, preview = false, inNeedsRow = 
       interactionId={assistance.id}
       key={assistance.id}
       kind="otp"
-      message={assistance.message}
+      message={inNeedsRow ? serviceMessage(assistance) : assistance.message}
       preview={preview}
       runId={runId}
     />
@@ -42,7 +43,7 @@ export async function PendingRunCode({ runId, connectionId, fallback, inNeedsRow
 }) {
   let assistance: ReturnType<typeof pendingCodeAssistance>;
   try {
-    const [status, timeline] = await Promise.all([getRunStatus(runId), getRunTimeline(runId, { cursor: null })]);
+    const [status, timeline] = await Promise.all([getRunStatus(runId), getRunTimeline(runId, { newest: true })]);
     if (!status || !timeline || timeline.terminal_status || !isRunHandleActive(status.status) ||
         status.connector_instance_id !== connectionId) return fallback;
     assistance = pendingCodeAssistance(getCurrentRunAssistance(timeline.events));

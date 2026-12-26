@@ -1,31 +1,28 @@
 # DataConnect
 
-DataConnect copies data from supported services to your own computer or
+DataConnect copies your data from the services you use to your own computer or
 server and asks your approval before an assistant such as ChatGPT or Claude
 can read it.
 
 Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnectapp.com).
 
-## PDPP conformance
-
-The suite measures this server's authorization and resource roles on a disposable deployment. Most Core requirements are not yet measured. See the [conformance assessment](conformance/reports/assessment.md) for the suite revision, Core text, date, verdicts, and evidence gaps, or read [how to reproduce the measurement](conformance/v3/README.md). The readable assessment will be added from the next complete CI run; until then, see the linked kit instructions.
-
 ## Download the desktop app
+
+You need:
+
+- A Mac with macOS 13.5 or later, a Windows computer (x64), or a Linux computer (x86-64).
+- An AI assistant that can add an MCP server, such as ChatGPT, Claude, Claude Code or Codex.
 
 Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).
 
-- On macOS, open the `aarch64.dmg` for Apple silicon or the `x86_64.dmg` for Intel.
-  Move DataConnect to Applications. It needs macOS 13.5 or later.
-- On Windows (x64), run the `x64-setup.exe` installer.
-- On Linux (x86-64), install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
+- On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
+  (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Move DataConnect to Applications.
+- On Windows, run the `x64-setup.exe` installer. Windows warns about it because it is not
+  signed yet: choose **More info**, then **Run anyway**.
+- On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
-If a signed macOS installer is available, choose the DMG ending in `_signed.dmg`.
-If macOS blocks an unsigned app after you move it to Applications, run this in
-Terminal and open the app again.
-
-```bash
-xattr -cr /Applications/DataConnect.app
-```
+If macOS blocks the app, you have a file without `_signed` in its name. Delete
+that app and use the `_signed.dmg` file.
 
 Download a new installer when you want to update the app.
 
@@ -45,6 +42,13 @@ docker run -d --name pdpp --restart unless-stopped \
   ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
 ```
 
+If that machine has no screen, run this on your own computer and open the
+address below in a browser on that computer:
+
+```sh
+ssh -L 7662:localhost:7662 you@your-server
+```
+
 On the Docker host, open <http://localhost:7662/setup>, enter the
 `setupToken` from the logs and choose a password. Press Ctrl+C to stop
 following the logs. Your data stays in the `pdpp_data` volume.
@@ -55,7 +59,9 @@ These steps are for the command above. If you installed with Docker Compose, use
 [the Compose steps](#update-a-docker-compose-server).
 
 Allow time for this. The server is off while the backup runs, and the backup needs
-free disk space, up to about the size of your data.
+free disk space, up to about the size of your data. Read the
+[release notes](https://github.com/PDP-Connect/data-connect/releases) of the new version
+first: they say if there is something to do before you update.
 
 1. Note the version you have and the volume that holds your data. You need both:
 
@@ -70,12 +76,13 @@ free disk space, up to about the size of your data.
    BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S).tgz
    docker stop pdpp &&
      (umask 077 && docker run --rm --entrypoint tar --volumes-from pdpp:ro \
-       ghcr.io/pdp-connect/data-connect/core:latest -czf - -C /var/lib/pdpp . > "$BACKUP") &&
+       "$(docker inspect pdpp --format '{{.Image}}')" -czf - -C /var/lib/pdpp . > "$BACKUP") &&
      echo "Backup saved: $BACKUP"
    ```
 
-   Continue only if you see "Backup saved". If you don't, `docker start pdpp` starts
-   the server again as it was.
+   Continue only if you see "Backup saved". If you don't, or if you only want a backup,
+   `docker start pdpp` starts the server again as it was. Copy the backup to another
+   computer too: [why, and how to move there](deploy/docker/README.md#back-up-regularly).
 
 3. Get the newest version and remove the old container:
 
@@ -100,8 +107,7 @@ docker run --rm -i --user 0 --entrypoint tar -v "$VOLUME":/var/lib/pdpp \
   docker run --rm -v "$VOLUME":/var/lib/pdpp "$IMAGE" \
     node --import tsx reference-implementation/scripts/mark-storage-restored.ts \
     --db /var/lib/pdpp/pdpp.sqlite &&
-  docker rm -f pdpp &&
-  echo "Restored into the volume $VOLUME"
+  { docker rm -f pdpp; echo "Restored into the volume $VOLUME"; }
 ```
 
 The second command makes your computers send again what the backup does not hold. Don't
@@ -109,6 +115,8 @@ start the server without it: [why](deploy/docker/README.md#after-you-restore-a-b
 If you set `PDPP_DATABASE_ENCRYPTION_KEY` for your server, add it to the second command
 with `-e` too. If you go back to a version before 0.10.0, leave the second command out:
 that version does not have it.
+
+If this stops halfway, run the whole block again: it uses a new volume each time.
 
 When you see "Restored into the volume", run the `docker run` command above with that
 volume instead of `pdpp_data`, the version you noted instead of `latest` (for example
@@ -122,7 +130,8 @@ made it. Remove them again.
 
 These steps are for the PostgreSQL setup in the
 [Docker deployment guide](deploy/docker/README.md#production). Run them in the folder
-that contains `docker-compose.yml` and `.env`.
+that contains `docker-compose.yml` and `.env`. Here too, read the
+[release notes](https://github.com/PDP-Connect/data-connect/releases) first.
 
 1. Note the version you have. You need it to go back:
 
@@ -134,38 +143,55 @@ that contains `docker-compose.yml` and `.env`.
    contains your keys and passwords, so keep it private:
 
    ```sh
+   BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S)
    docker compose stop core &&
-     (umask 077 && mkdir pdpp-backup && cp .env docker-compose.yml pdpp-backup/ &&
-       docker compose exec -T postgres pg_dump -U pdpp -Fc pdpp > pdpp-backup/database.dump &&
+     (umask 077 && mkdir "$BACKUP" && cp .env docker-compose.yml "$BACKUP"/ &&
+       docker compose exec -T postgres pg_dump -U pdpp -Fc pdpp > "$BACKUP"/database.dump &&
        docker compose run --rm --no-deps -T --entrypoint tar core \
-         -czf - -C /var/lib/pdpp . > pdpp-backup/files.tgz) &&
-     echo "Backup saved"
+         -czf - -C /var/lib/pdpp . > "$BACKUP"/files.tgz) &&
+     echo "Backup saved: $BACKUP"
    ```
 
-   Continue only if you see "Backup saved". The command stops if a `pdpp-backup`
-   folder exists: rename the old one first. `docker compose start core` starts the
-   server again as it was.
+   Continue only if you see "Backup saved". If you don't, or if you only want a backup,
+   `docker compose start core` starts the server again as it was. Copy the folder to
+   another computer too: [why, and how to move there](deploy/docker/README.md#back-up-regularly).
 
-3. If `.env` names a version in `PDPP_CORE_IMAGE`, change it to the new one. If the name
-   stands there more than once, as after going back, change the last one. Then update:
+3. See which version the update will start:
+
+   ```sh
+   docker compose config --images
+   ```
+
+   The line with `data-connect/core` must end in `:latest` or in the version you want. If it
+   does not, set it in `.env`. A `docker-compose.yml` that you downloaded before
+   24 December 2026 names the old version 0.7.62, so it needs this line:
+
+   ```sh
+   PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:latest
+   ```
+
+   If `PDPP_CORE_IMAGE` stands in `.env` more than once, as after going back, change the
+   last one. Then update:
 
    ```sh
    docker compose pull && docker compose up -d
    ```
 
-**To go back**, restore the backup into new volumes. Change `0.10.0` to the version
-you noted:
+**To go back**, restore the backup into new volumes. Change the first two lines to your
+backup and the version you noted:
 
 ```sh
+BACKUP=pdpp-backup-20261224-201500
+VERSION=0.10.0
 PROJECT=pdpp-restored-$(date +%Y%m%d-%H%M%S)
 docker compose down &&
-  cp pdpp-backup/.env pdpp-backup/docker-compose.yml . &&
+  cp "$BACKUP"/.env "$BACKUP"/docker-compose.yml . &&
   printf '\n%s\n' "COMPOSE_PROJECT_NAME=$PROJECT" \
-    PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:0.10.0 >> .env &&
+    "PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:$VERSION" >> .env &&
   docker compose up -d --wait postgres &&
-  docker compose exec -T postgres pg_restore -U pdpp -d pdpp --exit-on-error < pdpp-backup/database.dump &&
+  docker compose exec -T postgres pg_restore -U pdpp -d pdpp --exit-on-error < "$BACKUP"/database.dump &&
   docker compose run --rm --no-deps -T --user 0 --entrypoint tar core \
-    -xzf - -C /var/lib/pdpp < pdpp-backup/files.tgz &&
+    -xzf - -C /var/lib/pdpp < "$BACKUP"/files.tgz &&
   docker compose run --rm -T core \
     node --import tsx reference-implementation/scripts/mark-storage-restored.ts &&
   docker compose up -d
@@ -181,17 +207,21 @@ If your proxy runs in its own container, connect it to the new network. The upda
 server's volumes stay until you delete them. Here too, app access and data that you
 removed after the backup come back: remove them again.
 
-For access over HTTPS or a PostgreSQL setup, see the
-[Docker deployment guide](deploy/docker/README.md#production).
+For what your server needs, your first data source, access over HTTPS or a PostgreSQL
+setup, see the
+[Docker deployment guide](deploy/docker/README.md).
 
 ## Connect an assistant
 
-End-to-end setup with ChatGPT is still unverified.
+DataConnect works with assistants that can add an MCP server, such as ChatGPT, Claude,
+Claude Code and Codex. In a team workspace, an admin may have to add it.
 
 1. On Home, choose **Add a data source** and follow its steps to bring in your data.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps
    to get an address it can reach. ChatGPT and Claude on the web need a public
-   HTTPS address.
+   HTTPS address. The app can get one on a Mac or Linux, not on Windows yet; there,
+   use Claude Code or Codex. On your own server, you set up that address yourself and start the
+   container again with new settings: [the steps](deploy/docker/README.md#use-a-tunnel-for-remote-mcp-access).
 3. Copy **Server address** into the assistant's custom connection settings.
    When it asks for access, choose what it may read and approve the request.
 4. In a chat, select DataConnect and ask a question about the records you shared.
@@ -212,7 +242,7 @@ Use this path if a binary is not available for your platform.
 
 ### Requirements
 
-- Node.js 24.15.0 or later. Desktop release CI uses 24.22.1.
+- Node.js 24.15.0 or later. Desktop release CI uses 24.24.0.
 - Rust stable and the Tauri build prerequisites for your operating system.
 - Internet access during setup to install dependencies.
 
@@ -238,9 +268,6 @@ The command builds the frontend, the Personal Server, and the Playwright
 runner. It creates Linux and macOS packages from a local checkout. Release CI
 also builds the Windows NSIS installer.
 
-Treat local build output as a development build. Do not treat it as a signed
-public release.
-
 ## Try sample data
 
 From the repository folder, run:
@@ -250,77 +277,17 @@ pnpm install
 pnpm --dir apps/console run dev
 ```
 
-Open <http://localhost:3000/?demo=calm>. This development-only demo uses
-fictional sample data. It does not need an account or a Personal Server.
-
-## Browser Requirements
-
-DataConnect uses browser automation for browser-based PDPP collection profiles.
-
-1. If you installed Chrome or Edge, DataConnect can use that browser.
-2. If no supported system browser is found, DataConnect can use the Chromium
-   build bundled with the installer.
-
-If an earlier version of DataConnect downloaded a browser to
-`~/.dataconnect/browsers/`, DataConnect uses it before the bundled one.
+Open <http://localhost:3000/?demo=calm>. The demo uses made-up data
+and needs no account.
 
 ## Data sources
 
-### GitHub PDPP Collection Profile
+Choose **Add a data source** in DataConnect to see the services it can copy from, and
+follow the steps for the one you pick. The connectors come from the
+[PDP-Connect Data Connectors repository](https://github.com/PDP-Connect/data-connectors).
 
-GitHub is a PDPP-native collection path. DataConnect prefers this path when the
-GitHub PDPP connector is available. It collects GitHub profile, repositories,
-stars, issues, pull requests, and gists through the PDPP Collection Profile
-protocol.
-
-To collect GitHub data:
-
-1. Select **GitHub** on the Home page.
-2. Enter a GitHub personal access token when DataConnect requests one.
-3. Give the token the GitHub permissions needed for the data that you want to
-   collect.
-4. Select **Start import**.
-
-The desktop app uses the token for that import only and does not save it. A
-Personal Server can store the token encrypted so it can collect again later.
-Use a token that you can revoke in GitHub if you no longer want to use it.
-
-### ChatGPT PDPP Collection Profile
-
-ChatGPT is also available as a PDPP Collection Profile. It uses a browser
-session to collect conversations, messages, memories, custom GPTs, custom
-instructions, and shared conversations.
-
-To collect ChatGPT data:
-
-1. Select **ChatGPT** on the Home page.
-2. Enter your ChatGPT sign-in details when DataConnect requests them.
-3. Complete any browser sign-in or verification step.
-4. Select **Start import**.
-
-### Connector artifacts
-
-The [PDP-Connect Data Connectors repository](https://github.com/PDP-Connect/data-connectors)
-contains the connector artifacts and their signed index.
-
-## Use Timeline locally
-
-Timeline gives a chronological view of records from connected sources. The
-current Timeline reads verified GitHub records from your local Personal Server.
-
-1. Collect GitHub data with the GitHub PDPP Collection Profile.
-2. Open **Apps > Timeline**.
-3. Select **Review local Timeline access**.
-4. Review the requested GitHub streams, access mode, retention, and expiry.
-5. Select **Approve local Timeline access**.
-6. View the Timeline.
-
-The approval applies only to the local Personal Server on that device.
-Timeline access expires after its issued lifetime, which is eight hours by
-default.
-
-To stop Timeline access, select **Revoke Timeline access** in Timeline. The
-app revokes the local approval and returns you to the consent screen.
+For a service that needs a browser, DataConnect uses Chrome or Edge if you have one of
+them, and otherwise the Chromium that comes with the installer.
 
 ## Releasing
 
@@ -339,21 +306,16 @@ CI workflow checks that `tauri.conf.json` matches the release tag.
 
 The release workflow publishes macOS DMGs, Linux `.deb` and AppImage files,
 and Windows NSIS installers. It attests where the macOS builds came from so a
-downstream signer can verify them. Once signing is configured, a successful
-signing run adds signed and notarized DMGs after publication.
+downstream signer can verify them. After publication, `pnpm run release:sign-macos vX.Y.Z`
+adds the signed and notarized DMGs.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.
 
-## Not supported yet
+## PDPP conformance
 
-- Timeline data from sources other than verified GitHub PDPP records.
-- A guarantee that every connector works with every account, browser, or service
-  change.
+DataConnect's server follows the Personal Data Portability Protocol (PDPP). The public PDPP suite measures its authorization server and resource server on a throwaway copy. The [result](conformance/reports/assessment.md) shows what passes, what a named person answers for, and what is still open. You can [run it yourself](conformance/v3/README.md).
 
 ## License
 
-DataConnect uses the Apache License 2.0. See [LICENSE](LICENSE) for details.
-This software is open-source utility software. It is not a managed or hosted
-service. See [LEGAL.md](LEGAL.md) for legal disclaimers and responsibility
-information.
+[Apache License 2.0](LICENSE). See also [LEGAL.md](LEGAL.md).

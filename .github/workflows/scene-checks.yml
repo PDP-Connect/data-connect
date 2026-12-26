@@ -24,7 +24,7 @@ on:
     branches-ignore: [testeng/integration]
   merge_group: {}
   push:
-    branches: [integration]
+    branches: [main]
   # Every run uploads its pictures. A manual run can also photograph every scene instead of the
   # CI scope, in both themes, on any branch (`ref`) without adding this workflow to that branch.
   workflow_dispatch:
@@ -135,9 +135,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Setup pnpm
@@ -147,7 +147,7 @@ jobs:
       # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
       # fixes the Playwright revision, and so which headless shell the scenes launch.
       # Pull requests only restore. Each PR ref is its own cache scope, so saving there
-      # stored a 724 MB copy per PR and evicted integration's shared caches.
+      # stored a 724 MB copy per PR and evicted main's shared caches.
       - name: Restore installed node_modules
         id: node-modules-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -170,7 +170,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v3-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v3-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore pnpm store downloads
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -238,7 +238,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v3-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v3-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache

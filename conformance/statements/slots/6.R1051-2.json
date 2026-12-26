@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1051-2",
+    "status": "held",
+    "reason": "Not signed: the text does not yet hold for approving an assistant or signing in from another device.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1051,
+    "coreText": "The AS MUST NOT render client claims in the same visual register as protocol-enforced grant terms, structured policy declarations, or declaration-authored data descriptions.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1051-2"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Commitments render in a block headed \"What this app says it will do\", under the eyebrow \"The app says\", ending \"These are the app's own claims, not enforced by your server.\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2485-2498). That eyebrow is distinct from \"Your server enforces\" and \"Your server describes\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2244-2268). Single-source final review, narrowable or not, puts it in the identity section (reference-implementation/server/routes/as-consent-ui-helpers.ts:3560-3567). Several-source final review keeps each block separate likewise, but inside collapsed Technical details (reference-implementation/server/routes/as-consent-ui-helpers.ts:3185-3201). Test security-consent-authorship-classes.test.ts pins this (reference-implementation/test/security-consent-authorship-classes.test.ts:4-15). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

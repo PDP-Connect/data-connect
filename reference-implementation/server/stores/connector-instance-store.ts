@@ -156,6 +156,8 @@ interface ConnectorInstanceDeletePurge {
   deleteRecordRejectionsSqlite: (connectorInstanceId: string, ownerSubjectId: string) => number;
   deleteRecordRowsPostgres: (client: unknown, connectorInstanceId: string) => Promise<number>;
   deleteRecordRowsSqlite: (connectorInstanceId: string) => number;
+  /** Before the delete locks its own row: wait for deletes of connections that share files with this one. */
+  takeDeleteTurnPostgres?: (client: unknown, connectorInstanceId: string) => Promise<void>;
   enumerateStreams: (storageTarget: { connector_id: string; connector_instance_id: string }) => Promise<{
     connectorId: string;
     connectorInstanceId: string;
@@ -195,6 +197,7 @@ import {
   removeSourceImportDirectory,
 } from "../manual-import-set-deletion.ts";
 import { getDb } from "../db.ts";
+import { dropNewestIndexesOfConnection } from "../sqlite-newest-indexes.ts";
 import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -602,6 +605,23 @@ export class ConnectorInstanceDeleteError extends Error {
     this.code = code;
     Object.assign(this, details);
   }
+}
+
+/**
+ * A delete that could not get its locks, or that PostgreSQL ended to free another transaction, was undone whole. Say so
+ * to the person; the database's own words would not help.
+ */
+function sourceDeleteFailure(err: unknown): unknown {
+  const code = (err as { code?: string } | null)?.code;
+  return code === "storage_lock_timeout" || code === "55P03" || code === "40P01"
+    ? Object.assign(
+        new ConnectorInstanceDeleteError(
+          "storage_lock_timeout",
+          "Nothing was deleted, because another source that uses the same files is saving or being deleted. Try again in a moment."
+        ),
+        { cause: err }
+      )
+    : err;
 }
 
 // Shared precondition check for `deleteConnection` on both backends. Resolves
@@ -1543,6 +1563,7 @@ export function createSqliteConnectorInstanceStore() {
           stamp,
         ]);
         exec(referenceQueries.connectorInstancesDeleteById, [connectorInstanceId]);
+        dropNewestIndexesOfConnection(getDb(), connectorInstanceId);
         return {
           deletedRecordCount: recordCount,
           sets,
@@ -2481,6 +2502,7 @@ export function createPostgresConnectorInstanceStore() {
           // Order table and source locks before inspecting claims. The source
           // lock fences a publisher attaching a previously unbound claim.
           await client.query("LOCK TABLE manual_import_sets IN ROW EXCLUSIVE MODE");
+          await purge.takeDeleteTurnPostgres?.(client, connectorInstanceId);
           await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [connectorInstanceId]);
           // Get row locks in a separate statement so the next read sees any
           // reservation that committed while those locks were being acquired.
@@ -2568,7 +2590,9 @@ export function createPostgresConnectorInstanceStore() {
           };
         },
         { lockConnectorInstanceId: connectorInstanceId }
-      );
+      ).catch((err: unknown) => {
+        throw sourceDeleteFailure(err);
+      });
       await removeManualImportSetDirectories(importBaseDir, sets);
       await removeSourceImportDirectory(importBaseDir, instance);
 

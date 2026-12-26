@@ -213,6 +213,20 @@ export function createSlackRunHarness(
 	setEnv("PDPP_DATA_DIR", dataDir);
 	setEnv("PDPP_CONNECTOR_ARTIFACT_ROOT", artifactRoot);
 	setEnv("SLACKDUMP_BIN", join(SLACK_PROFILE_FIXTURES, "slackdump-stub.mjs"));
+	// The same line that docker-compose.yml brings for this path.
+	setEnv(
+		"PDPP_CONNECTOR_ENVIRONMENT_POLICY",
+		JSON.stringify({
+			bindings: [
+				{
+					connector_id: "slack",
+					logical_key: "SLACKDUMP_BIN",
+					source: { kind: "process_env", key: "SLACKDUMP_BIN" },
+					target_key: "SLACKDUMP_BIN",
+				},
+			],
+		}),
+	);
 	for (const name of AMBIENT_CHILD_ENV) {
 		setEnv(name, "");
 		delete process.env[name];
@@ -411,7 +425,6 @@ export async function mintClientGrant(
 					purpose_description: "Use this data for legacy profile test.",
 					source: {
 						id: "https://registry.pdpp.dev/connectors/slack",
-						kind: "connector",
 					},
 					streams: [{ fields, name: stream }],
 					type: "https://pdpp.dev/data-access",

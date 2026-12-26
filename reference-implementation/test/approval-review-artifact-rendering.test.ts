@@ -9,7 +9,7 @@ import test from "node:test";
 import { parseHTML } from "linkedom";
 import { fileURLToPath } from "node:url";
 
-import { parsePendingConsentRequestUri, registerConnector, seedPreRegisteredClients } from "../server/auth.ts";
+import { parsePendingConsentRequestUri, registerConnector as registerManifest, seedPreRegisteredClients } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { createConnectorInstallService } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
@@ -18,6 +18,9 @@ import { escapeHtml } from "../server/hosted-ui.ts";
 import { startServer } from "../server/index.ts";
 import { buildHostedMcpHeldDataDisclosure, renderReviewedScopeFacts } from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { withContentDeclarationVersion } from "./helpers/fixture-source-declaration.ts";
+
+const registerConnector = (manifest: Record<string, unknown>) => registerManifest(withContentDeclarationVersion(manifest));
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLIENT_ID = "approval_artifact_rendering_client";
@@ -205,7 +208,7 @@ function selection(purposeDescription: string, claims?: { commitments: string[] 
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: purposeDescription,
     retention: { max_duration: "P30D", on_expiry: "delete" },
-    source: { id: SOURCE_ID, kind: "connector" },
+    source: { id: SOURCE_ID },
     streams: [
       {
         fields: ["id", "name", "genres"],

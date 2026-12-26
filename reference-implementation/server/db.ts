@@ -22,12 +22,10 @@
  */
 
 import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
-import { parseRecordInstantKeyBigInt, subMillisecondDigits } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { dirname } from "node:path";
-import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -54,9 +52,9 @@ import {
 import { upgradeGrantRequiredFields } from "./required-fields-upgrade.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { registerSqliteFunctions } from "./sqlite-functions.ts";
 import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
-import { sortInstant } from "./sort-instant.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
   openSqliteDatabase,
@@ -591,7 +589,8 @@ CREATE TABLE IF NOT EXISTS connector_definition_origins (
 
 -- Content digest of the manifest first accepted under each (connector, version),
 -- kept independent of which revision is current so a superseded version's
--- accepted content is still protected from equivocation.
+-- accepted content is still protected from equivocation. The same table holds the
+-- digest of each accepted source declaration, with its source.id as connector_id.
 CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
   connector_id        TEXT NOT NULL,
   declaration_version TEXT NOT NULL,
@@ -1589,6 +1588,7 @@ CREATE TABLE IF NOT EXISTS device_ingest_batch_outcomes (
   durable_prefix_count INTEGER NOT NULL DEFAULT 0,
   manifest_fingerprint TEXT NOT NULL DEFAULT '',
   semantic_capability_identity TEXT NOT NULL DEFAULT '',
+  record_positions_json TEXT,
   created_at      TEXT NOT NULL,
   accepted_at     TEXT,
   CHECK (status IN ('processing', 'accepted')),
@@ -3413,6 +3413,7 @@ function migrateDeviceIngestBatchOutcomes(raw: SqliteDatabase): void {
   if (!needsRebuild) {
     addColumnIfMissing(raw, "device_ingest_batch_outcomes", "manifest_fingerprint", "TEXT NOT NULL DEFAULT ''");
     addColumnIfMissing(raw, "device_ingest_batch_outcomes", "semantic_capability_identity", "TEXT NOT NULL DEFAULT ''");
+    addColumnIfMissing(raw, "device_ingest_batch_outcomes", "record_positions_json", "TEXT");
     return;
   }
   raw.exec(`
@@ -3432,6 +3433,7 @@ function migrateDeviceIngestBatchOutcomes(raw: SqliteDatabase): void {
       durable_prefix_count INTEGER NOT NULL DEFAULT 0,
       manifest_fingerprint TEXT NOT NULL DEFAULT '',
       semantic_capability_identity TEXT NOT NULL DEFAULT '',
+      record_positions_json TEXT,
       created_at TEXT NOT NULL,
       accepted_at TEXT,
       CHECK (durable_prefix_count >= 0 AND durable_prefix_count <= record_count),
@@ -4272,6 +4274,20 @@ CREATE INDEX IF NOT EXISTS idx_client_event_subscriptions_authority
   ON client_event_subscriptions(authority_kind, subject_id, client_id, status);
 `);
   })();
+}
+
+// Earlier versions queued an app's notice with the stored id of the account. The app must not get that id, so it goes out
+// of the notices that still wait; a notice may name no account. The owner's own agent keeps it. Safe to repeat: this
+// version names the account by the app's own handle, which stays.
+function removeStoredIdsFromQueuedAppNotices(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
+  raw.exec(`
+    UPDATE client_event_queue
+       SET payload_json = json_remove(payload_json, '$.data.connection_id')
+     WHERE status = 'pending'
+       AND subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE authority_kind = 'client_grant')
+       AND CASE WHEN json_valid(payload_json)
+                THEN substr(json_extract(payload_json, '$.data.connection_id'), 1, 8) <> 'inst_v1_' END`);
 }
 
 function ensureClientEventSubscriptionAuthorityIndex(raw: SqliteDatabase): void {
@@ -7536,6 +7552,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
   // Marks after the newest one that asked for a full check (see the PostgreSQL schema).
   addColumnIfMissing(raw, "search_index_dirty", "marks_since_full_check", "INTEGER NOT NULL DEFAULT 0");
+  // The revision at which the words were last proven right (see DirtySearchIndexScope).
+  addColumnIfMissing(raw, "search_index_dirty", "words_checked_revision", "INTEGER");
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
       raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
@@ -7736,6 +7754,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   addColumnIfMissing(raw, "connector_instance_credentials", "state_change_json", "TEXT");
   migrateClientEventSubscriptionAuthority(raw);
   ensureClientEventSubscriptionAuthorityIndex(raw);
+  removeStoredIdsFromQueuedAppNotices(scope, raw);
   addColumnIfMissing(raw, "client_event_queue", "delivery_claim_id", "TEXT");
   addColumnIfMissing(raw, "client_event_queue", "delivery_claim_until", "TEXT");
   // Additive and NULL-tolerant: rows written before this column existed read
@@ -7759,6 +7778,8 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
       WHERE event_type = 'run.abandoned'`
   );
   raw.exec(
+    // SQLite uses it only for a statement that also says "event_seq IS NOT NULL". Without that, taking the next number
+    // for an event reads the whole history.
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_spine_events_seq ON spine_events(event_seq) WHERE event_seq IS NOT NULL"
   );
   // Each start looks through the run starts for runs the last one left open
@@ -7963,6 +7984,29 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
   // migrations above, one of which rebuilds that table; the setting is stored in the database.
   raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
+  ensureLexicalRowIndexes(raw);
+}
+
+/**
+ * Lets the server find a record's words, and what a found word belongs to, without reading the whole word index.
+ * SQLite's full-text index cannot look its rows up by connection or record, but it keeps them in an ordinary table whose
+ * columns are documented (https://sqlite.org/fts5.html, "The Table Contents"): c1 connection, c2 stream, c3 record, c4
+ * field, c5 text. Every write still goes through the full-text index; SQLite keeps these indexes right with it, also
+ * when an older version of the server writes. SQLite counts that table as its own, so a version that refuses an index
+ * must not stop the server: the same statements then read every row, as before.
+ *
+ * - `idx_lexical_search_rows`: from a record to its rows.
+ * - `idx_lexical_search_places`: from a row to its connection, stream, field and record, without the text beside them. A
+ *   search asks this for every match. No trigger or table of our own could do it: SQLite does not open a database that
+ *   has a trigger on this table.
+ */
+function ensureLexicalRowIndexes(raw: SqliteDatabase): void {
+  try {
+    raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_rows ON lexical_search_index_content(c1, c2, c3)");
+    raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_places ON lexical_search_index_content(id, c1, c2, c4, c3)");
+  } catch (error) {
+    console.warn(`[db] Searches and syncs stay slow: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /**
@@ -8074,29 +8118,7 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
-    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own
-    // ISO text or a numeric epoch (seconds or milliseconds). A type that is not NULL, `date` or `date-time` reads
-    // nothing. The key is clamped to SQLite's int64 range: a nanosecond-scale epoch's key exceeds it and
-    // better-sqlite3 throws on an out-of-range BigInt, failing the whole query; clamping preserves every
-    // comparison against a four-digit-year bound.
-    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) => {
-      if (!((typeof at === "string" || typeof at === "number") && (type === null || type === "date" || type === "date-time"))) {
-        return null;
-      }
-      const key = parseRecordInstantKeyBigInt(at, type ?? undefined);
-      if (key === null) {
-        return null;
-      }
-      const int64Max = BigInt("9223372036854775807");
-      const int64Min = BigInt("-9223372036854775808");
-      return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
-    });
-    // What decides between two values with one key: the digits of a second below the millisecond.
-    raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
-    // The order of a stream sorted by a date or date-time: the instant the value names, not its text.
-    raw.function("pdpp_sort_instant", { deterministic: true }, (at) => sortInstant(at) ?? null);
-    raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
-      typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
+    registerSqliteFunctions(raw);
     const vectorIndexKind = loadVectorExtension(raw);
 
     // SQLite connection settings are not part of a serialized database. The

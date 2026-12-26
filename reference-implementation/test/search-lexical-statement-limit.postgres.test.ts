@@ -10,6 +10,7 @@ import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import {
   __setConnectorInstanceWritePhaseHookForTest,
+  ConnectorInstanceAdmissionError,
   connectorInstanceAdvisoryLockKey,
 } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, initDb } from "../server/db.ts";
@@ -311,6 +312,102 @@ if (POSTGRES_URL) {
       await lexicalPass();
       assert.equal(await cancelsSeen(), 2, "cancelled once, then written");
       assert.equal(await savedPosition(), await maxRecordVersion());
+    });
+  });
+
+  const cancelled = () =>
+    Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+
+  for (const [name, differs] of [
+    ["matching", false],
+    ["differing", true],
+  ] as const) {
+    test(`the check of a ${name} index goes on from the same place after one page was cancelled`, options, async () => {
+      await withQuickRetries(async () => {
+        await ingest(0, 1100);
+        await lexicalPass();
+        if (differs) {
+          await postgresQuery(
+            "UPDATE lexical_search_index SET value = 'wrong' WHERE connector_instance_id = $1 AND record_key = 'k1099'",
+            [INSTANCE_ID]
+          );
+        }
+        let checks = 0;
+        const { pages } = await lexicalPass({
+          onPhase: (phase) => {
+            if (phase !== "content-check-page") return;
+            checks += 1;
+            if (checks === 2) throw cancelled();
+          },
+          repair: true,
+        });
+        // 500 records, the cancelled 500, then 250, 250 and 100: a second read of the first page would add to them.
+        assert.equal(checks, differs ? 5 : 6, "a matching index ends with one empty page");
+        assert.equal(pages > 0, differs, "only a differing index is built again");
+        assert.deepEqual(await indexDump(), expectedIndexDump(range(0, 1100)));
+      });
+    });
+  }
+
+  test("a busy source does not throw away the check that came before the first write", options, async () => {
+    await withQuickRetries(async () => {
+      await ingest(0, 600);
+      await lexicalPass();
+      await postgresQuery(
+        "UPDATE lexical_search_index SET value = 'wrong' WHERE connector_instance_id = $1 AND record_key = 'k599'",
+        [INSTANCE_ID]
+      );
+      let refused = 0;
+      let checks = 0;
+      __setConnectorInstanceWritePhaseHookForTest((stage) => {
+        if (stage === "before_key_acquire" && refused < 2) {
+          refused += 1;
+          throw new ConnectorInstanceAdmissionError();
+        }
+      });
+      try {
+        await lexicalPass({
+          onPhase: (phase) => {
+            if (phase === "content-check-page") checks += 1;
+          },
+          repair: true,
+        });
+      } finally {
+        __setConnectorInstanceWritePhaseHookForTest(null);
+      }
+      assert.equal(refused, 2);
+      assert.equal(checks, 2, "600 records are compared once");
+      assert.deepEqual(await indexDump(), expectedIndexDump(range(0, 600)));
+    });
+  });
+
+  test("shutdown ends the check while it waits to try a page again", options, async () => {
+    await withStorage(async () => {
+      await ingest(0, 20);
+      await lexicalPass();
+      // Longer than this test may take, so only the shutdown can end the wait.
+      __setLexicalPageRetryWaitForTest(20 * 60_000);
+      const waiting = new AbortController();
+      let checks = 0;
+      try {
+        await assert.rejects(
+          lexicalPass({
+            onPhase: (phase) => {
+              if (phase !== "content-check-page") return;
+              checks += 1;
+              // 500, 250, 125, 62, 31, 15, 7, 3, 1: the ninth read is one record, and only that one waits.
+              if (checks === 9) setTimeout(() => waiting.abort(new Error("shutdown in the check")), 40);
+              throw cancelled();
+            },
+            repair: true,
+            signal: waiting.signal,
+          }),
+          /shutdown in the check/
+        );
+        assert.equal(checks, 9);
+      } finally {
+        __setLexicalPageRetryWaitForTest(null);
+      }
     });
   });
 

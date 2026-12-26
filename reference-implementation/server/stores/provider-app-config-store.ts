@@ -6,7 +6,7 @@ import { exclusiveProviderDefinition, lockConnectorDefinitionOwnership } from ".
 import { getDb } from "../db.ts";
 import { type PostgresTransactionClient, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { createConfigPrecedenceResolver } from "./config-precedence-resolver.ts";
-import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
+import { CredentialEncryptionError, createCredentialCipherFromEnv } from "./credential-encryption.ts";
 
 interface ProviderAppConfigRow {
   identity_group: string;
@@ -48,6 +48,13 @@ export interface ProviderAppConfigSetManyEntry {
   value: string;
 }
 
+export interface SavedProviderAppConfig {
+  /** The server has no encryption key: nothing saved can be read, and nothing new can be saved. */
+  readonly encryptionKeyMissing: boolean;
+  readonly unreadable: readonly string[];
+  readonly values: ReadonlyMap<string, string>;
+}
+
 export interface ProviderAppConfigStore {
   getOrCreate: (args: { identityGroup: string; logicalKey: string; create: () => string }) => Promise<string>;
   delete: (args: { identityGroup: string; logicalKey: string }) => Promise<void>;
@@ -55,9 +62,10 @@ export interface ProviderAppConfigStore {
   listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
   /**
    * Every saved value in one identity group, read in one query: one snapshot of the group as the owner last saved
-   * it with `setMany`, never part of one save and part of another.
+   * it with `setMany`, never part of one save and part of another. A value that the present encryption key cannot
+   * open is not among them; its name is in `unreadable`, so that the owner can enter it again.
    */
-  readGroup: (identityGroup: string) => Promise<ReadonlyMap<string, string>>;
+  readSaved: (identityGroup: string) => Promise<SavedProviderAppConfig>;
   set: (args: { identityGroup: string; logicalKey: string; value: string; updatedAt: string }) => Promise<void>;
   /**
    * Atomic multi-row upsert: every entry commits together, or (on any
@@ -167,6 +175,15 @@ function buildStore({
     return cipherFactory();
   }
 
+  function encryptionKeyMissing(): boolean {
+    try {
+      cipher();
+      return false;
+    } catch (err) {
+      return err instanceof CredentialEncryptionError && err.code === "credential_encryption_key_missing";
+    }
+  }
+
   return {
     async getOrCreate({ identityGroup, logicalKey, create }) {
       assertKeyArgs({ identityGroup, logicalKey });
@@ -205,7 +222,7 @@ function buildStore({
       return read.listConfiguredKeys(identityGroup);
     },
 
-    async readGroup(identityGroup: string) {
+    async readSaved(identityGroup: string) {
       if (typeof identityGroup !== "string" || !identityGroup) {
         throw new Error("identityGroup is required.");
       }
@@ -213,10 +230,18 @@ function buildStore({
       await readHook?.({ identityGroup, logicalKey: null });
       if (rows.length === 0) {
         // Like `get`: nothing saved needs no key, so environment-only settings work without one.
-        return new Map();
+        return { encryptionKeyMissing: encryptionKeyMissing(), unreadable: [], values: new Map() };
       }
-      const c = cipher();
-      return new Map(rows.map((row) => [row.logical_key, c.open(row.sealed_value)]));
+      const unreadable: string[] = [];
+      const values = new Map<string, string>();
+      for (const row of rows) {
+        try {
+          values.set(row.logical_key, cipher().open(row.sealed_value));
+        } catch {
+          unreadable.push(row.logical_key);
+        }
+      }
+      return { encryptionKeyMissing: encryptionKeyMissing(), unreadable, values };
     },
 
     async set({

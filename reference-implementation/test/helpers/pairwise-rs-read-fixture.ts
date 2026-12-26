@@ -29,7 +29,7 @@ export const { ingestRecord } = await import("../../server/records.ts");
 const { createRequestConnectorInstanceStore } = await import(
 	"../../server/request-store-factories.ts"
 );
-const { getConnectorManifest } = await import("../../server/auth.ts");
+const { getConnectorManifest, registerConnector } = await import("../../server/auth.ts");
 const { createConnectorInstallService, createConnectorInstallStore, inspectActiveConnector } =
 	await import("../../server/connector-install/index.ts");
 const { closePostgresStorage } = await import("../../server/postgres-storage.ts");
@@ -65,7 +65,15 @@ export type Fixture = {
 	client: (path: string) => Promise<Reply>;
 	owner: (path: string) => Promise<Reply>;
 	request: (path: string, authorization?: string) => Promise<Reply>;
+	/** The address of the resource server, for a request that needs its own method or headers. */
+	rsUrl: string;
 	registerSource: (connectorId: string, sourceId: string) => Promise<void>;
+	/** Publishes the next version of this source's declaration, with `change` made to its streams. */
+	redeclare: (
+		change: (streams: Record<string, any>[]) => void, // eslint-disable-line @typescript-eslint/no-explicit-any
+		/** Publish as an install does: the repair of stored columns is only queued. */
+		options?: { repairLater?: boolean },
+	) => Promise<void>;
 	introspection: Map<string, Record<string, unknown>>;
 	store: ReturnType<typeof createRequestConnectorInstanceStore>;
 	/** Restore the process-global semantic backend this fixture stubbed; idempotent, safe per case. */
@@ -79,12 +87,14 @@ export async function makeFixture(
 		installedDeclaration?: "active" | "retained" | "missing";
 		/** Adds a stream, `attachments`, whose records carry a `blob_ref`, and grants it on both instances. */
 		withBlobStream?: boolean;
-		/** Adds a stream, `mentions`, whose records carry a `resource_ref` in `target`, and grants it on both instances. */
+		/** Adds `mentions`, whose records carry a `resource_ref` in `target`, and `pairs`, whose key has two parts; grants both. */
 		withReferenceStream?: boolean;
 		/** Declares the members of that `resource_ref`, so a change session follows the links. */
 		declaredReference?: boolean;
 		/** Declares `name` of `top_artists` for search by word and by meaning. */
 		searchableNames?: boolean;
+		/** Also declares `image_url` for both searches and adds a date, `updated_at`; no grant lists either. */
+		searchableHiddenFields?: boolean;
 		/** Adds a declared stream, `folders`, that no grant lists. */
 		withUngrantedStream?: boolean;
 		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
@@ -113,6 +123,12 @@ export async function makeFixture(
 		...(options.searchableNames ? { search: { lexical_fields: ["name"], semantic_fields: ["name"] } } : {}),
 	};
 	declaration.streams[0].schema.properties.rank = { type: "integer" };
+	if (options.searchableHiddenFields) {
+		const fields = ["name", "image_url"];
+		declaration.streams[0].query.search = { lexical_fields: fields, semantic_fields: fields };
+		declaration.streams[0].schema.properties.image_url = { type: "string" };
+		declaration.streams[0].schema.properties.updated_at = { type: "string" };
+	}
 	// Application payload fields named like identity selectors must survive projection.
 	declaration.streams[0].schema.properties.connection_id = { type: "string" };
 	declaration.streams[0].schema.properties.connector_instance_id = { type: "string" };
@@ -179,6 +195,13 @@ export async function makeFixture(
 			selection: { fields: true, resources: true },
 			semantics: "mutable_state",
 		});
+		declaration.streams.push({
+			name: "pairs",
+			primary_key: ["left", "right"],
+			schema: { properties: { left: member, right: member }, required: ["left", "right"], type: "object" },
+			selection: { fields: true, resources: true },
+			semantics: "mutable_state",
+		});
 	}
 	if (options.withBlobStream) {
 		declaration.streams.push({
@@ -214,7 +237,8 @@ export async function makeFixture(
 		manifest_uri: `https://implementations.example/connectors/${connectorId}`,
 		version: "1.0.0",
 	};
-	const manifest = { ...legacyManifest, source, source_declaration: declaration };
+	const manifest: Record<string, any> = { ...legacyManifest, source, source_declaration: declaration }; // eslint-disable-line @typescript-eslint/no-explicit-any
+	let declarations = 0;
 
 	let rsUrl = "";
 	const introspection = new Map<string, Record<string, unknown>>();
@@ -452,7 +476,10 @@ export async function makeFixture(
 		? [{ fields: ["id", "blob_ref"], required_fields: ["id"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "attachments" }]
 		: [];
 	const referenceStreamGrants = options.withReferenceStream
-		? [{ fields: ["id", "target"], required_fields: ["id"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "mentions" }]
+		? [
+				{ fields: ["id", "target"], required_fields: ["id"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "mentions" },
+				{ fields: ["left", "right"], required_fields: ["left", "right"], instance_ids: [INTERNAL_A, INTERNAL_B], name: "pairs" },
+			]
 		: [];
 	const issuedAt = new Date().toISOString();
 	const grant = {
@@ -553,6 +580,7 @@ export async function makeFixture(
 		client: read(`Bearer ${CLIENT_TOKEN}`),
 		owner: read(`Bearer ${OWNER_TOKEN}`),
 		request: (path, authorization) => read(authorization)(path),
+		rsUrl,
 		registerSource: async (otherConnectorId, otherSourceId) => {
 			const otherManifest = structuredClone(manifest) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 			otherManifest.connector_id = otherConnectorId;
@@ -568,6 +596,22 @@ export async function makeFixture(
 					method: "POST",
 				},
 			);
+			assert.equal(reply.status, 201, await reply.text());
+		},
+		redeclare: async (change, { repairLater = false } = {}) => {
+			change(declaration.streams as Record<string, unknown>[]);
+			manifest.version = `1.0.${(declarations += 1)}`;
+			declaration.declaration_version = manifest.version;
+			manifest.streams = declaration.streams;
+			if (repairLater) {
+				await registerConnector(manifest, { queueDerivedRepair: true, skipDerivedRepair: true });
+				return;
+			}
+			const reply = await fetch(`http://localhost:${startedServer.asPort}/connectors`, {
+				body: JSON.stringify(manifest),
+				headers: { "Content-Type": "application/json" },
+				method: "POST",
+			});
 			assert.equal(reply.status, 201, await reply.text());
 		},
 		introspection,

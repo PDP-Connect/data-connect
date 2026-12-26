@@ -8,11 +8,11 @@ import { EARLY_FEATURES_OFF, returnedEarlyFeatures } from "../lib/early-feature-
 import { isConnectorTierShownInAdd } from "../lib/source-setup-development.ts";
 
 test("Add uses the existing single tier rule with the server's developmentSources flag", () => {
-  for (const tier of ["development", "preview"] as const) {
-    assert.equal(isConnectorTierShownInAdd(tier, EARLY_FEATURES_OFF.developmentSources), false);
-    assert.equal(isConnectorTierShownInAdd(tier, returnedEarlyFeatures({ ...EARLY_FEATURES_OFF, developmentSources: true }).developmentSources), true);
-  }
-  assert.equal(isConnectorTierShownInAdd("supported", false), true);
+  const on = returnedEarlyFeatures({ ...EARLY_FEATURES_OFF, developmentSources: true }).developmentSources;
+  assert.equal(isConnectorTierShownInAdd("development", EARLY_FEATURES_OFF.developmentSources), false);
+  assert.equal(isConnectorTierShownInAdd("development", on), true);
+  for (const tier of ["supported", "preview"] as const) assert.equal(isConnectorTierShownInAdd(tier, EARLY_FEATURES_OFF.developmentSources), true);
+  assert.equal(isConnectorTierShownInAdd("unknown", on), false);
   assert.throws(() => returnedEarlyFeatures({ chat: true }), /Invalid early features/);
 });
 test("the old browser flag is gone and a failed read cannot appear as a saved setting", async () => {

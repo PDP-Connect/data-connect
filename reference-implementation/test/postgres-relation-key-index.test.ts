@@ -69,6 +69,7 @@ import {
 } from "../server/relation-key-index-declarations.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { inBatches } from "./helpers/in-batches.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const scope = systemScope("test: build the declared indexes");
@@ -1749,11 +1750,13 @@ if (POSTGRES_URL) {
 		const connectorInstanceId = String(instance.rows[0]?.connector_instance_id);
 		// Many other messages' bodies, so a walk over the child stream is far larger than the one parent's child.
 		const fillerRows = 30_000;
-		await postgresQuery(
-			`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
-       SELECT $1, $2, $3, 'b_' || n, jsonb_build_object('id', 'b_' || n, 'message_id', 'm_' || n, 'body_text', repeat('x', 200)), '2026-01-01T00:00:00Z', 'b_' || n
-         FROM generate_series(1, $4::int) AS n`,
-			[connectorId, connectorInstanceId, childStream, fillerRows],
+		await inBatches(fillerRows, (first, last) =>
+			postgresQuery(
+				`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+         SELECT $1, $2, $3, 'b_' || n, jsonb_build_object('id', 'b_' || n, 'message_id', 'm_' || n, 'body_text', repeat('x', 200)), '2026-01-01T00:00:00Z', 'b_' || n
+           FROM generate_series($4::int, $5::int) AS n`,
+				[connectorId, connectorInstanceId, childStream, first, last],
+			),
 		);
 		await postgresQuery("ANALYZE records");
 
@@ -2579,6 +2582,29 @@ if (POSTGRES_URL) {
 				[indexName],
 			);
 			assert.match(String(rebuilt.rows[0]?.definition), /record_json/);
+		});
+
+		await t.test("an index of the declared name on a backup table is renamed, not dropped", async () => {
+			await postgresQuery(`DROP INDEX ${indexName}`);
+			await postgresQuery("CREATE TABLE records_relkey_backup (LIKE records)");
+			await postgresQuery(`CREATE INDEX ${indexName} ON records_relkey_backup (record_key)`);
+			try {
+				output.length = 0;
+				const result = await build();
+				assert.equal(result.exitCode, 0, output.join("\n"));
+				assert.doesNotMatch(output.join("\n"), /dropping/);
+				const indexes = await postgresQuery<{ name: string; table: string }>(
+					`SELECT indexrelid::regclass::text AS name, indrelid::regclass::text AS table FROM pg_index
+					  WHERE indrelid = 'records_relkey_backup'::regclass OR indexrelid = to_regclass($1) ORDER BY 2`,
+					[indexName],
+				);
+				assert.deepEqual(indexes.rows, [
+					{ name: indexName, table: "records" },
+					{ name: `old_${indexName}`.slice(0, 63), table: "records_relkey_backup" },
+				]);
+			} finally {
+				await postgresQuery("DROP TABLE records_relkey_backup");
+			}
 		});
 
 		await t.test("a unique index with the declared name and columns is not the declared index", async () => {

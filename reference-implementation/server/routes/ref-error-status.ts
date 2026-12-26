@@ -129,6 +129,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
+  // A registration or install offers other content under a version this server already accepted. Nothing changes.
+  declaration_equivocation: 409,
   // A person who is not an admin asked to install a catalog version other than the current one.
   connector_version_not_current: 403,
   // A person who is not an admin asked to install over an active version of that connector.
@@ -142,6 +144,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_instance_storage_stalled: 503,
   // A storage lock that is not the writer gate stayed taken past its wait.
   storage_lock_timeout: 503,
+  // A list that PostgreSQL cannot read from an index took too long (postgres-records.ts, `listTookTooLong`).
+  record_list_timeout: 503,
   // A revision exists but is not in a state the requested transition allows
   // (e.g. confirming an already-active or superseded revision).
   connector_instance_config_not_proposed: 409,
@@ -216,6 +220,16 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   provider_auth_accounts_incomplete: 500,
   // A provider sign-in whose release or app settings changed before the provider returned (ref-provider-auth.ts).
   provider_auth_release_changed: 409,
+  // A sync's connector renews its own token and the app settings for that are not saved (index.ts `renewalAppSettings`).
+  provider_app_settings_missing: 409,
+  // A connector asks for app settings that belong to a different sign-in (connector-environment-access.ts).
+  provider_auth_settings_foreign: 409,
+  // Connectors that share app settings sign in at different addresses, so a save could reach the wrong one.
+  provider_app_config_address_conflict: 409,
+  // The address that gets app settings changed after the owner's form showed it (index.ts, app settings save).
+  provider_app_config_address_changed: 409,
+  // A connector does not name its client ID and client secret (provider-auth/generic-dispatch.ts).
+  provider_auth_settings_unnamed: 409,
   // A provider sign-in needs the connector's release (index.ts `resolveProviderSignInRelease`).
   provider_auth_release_required: 409,
   // A provider sign-in could not read its release or app settings when the provider returned (ref-provider-auth.ts).
@@ -231,6 +245,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   run_not_writable: 409,
   run_owner_mismatch: 403,
   run_terminal: 503,
+  // This server runs no syncs, so a schedule cannot be changed (index.ts `scheduleControl`).
+  schedules_unavailable: 503,
   source_webhook_event_conflict: 409,
   "source.authorization_details_invalid": 400,
   // The owner approved a review that is no longer the current one.

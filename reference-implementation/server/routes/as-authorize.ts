@@ -25,7 +25,7 @@
 
 import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource, approvalRenewalNote } from "@pdpp/display";
 import { personLanguage } from "@pdpp/display/date-words";
 import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
@@ -75,6 +75,7 @@ import {
   requireAuthorizeString,
   requireRegisteredRedirectUri,
   type HostedMcpPickerDisplayValue,
+  type HostedMcpPickerTimeTerms,
   resolveHostedMcpPickerSnapshot,
   resolveHostedMcpSourceDescriptor,
   validateAuthorizePkce,
@@ -211,6 +212,7 @@ interface OAuthClient {
   readonly metadata?: {
     client_name?: string | null;
     client_uri?: string | null;
+    grant_types?: string[] | undefined;
     logo_uri?: string | null;
     policy_uri?: string | null;
     redirect_uris?: string[];
@@ -237,6 +239,7 @@ function toPendingGrantRequestClient(client: OAuthClient): NonNullable<PendingGr
     },
     client_id: client.client_id ?? null,
     registration_mode: client.registration_mode ?? "pre_registered_public",
+    cannot_renew: client.metadata?.grant_types?.includes("refresh_token") !== true,
     set_up_on_server: client.trust_signal?.method === "same_origin_document",
   };
 }
@@ -250,7 +253,7 @@ interface ConsentStoreOutput {
 interface ConsentStore {
   initiateGrant: (
     params: { client_id: string; authorization_details: unknown; client_display?: unknown },
-    opts: { baseUrl: string; nativeManifest: unknown }
+    opts: { baseUrl: string; nativeManifest: unknown; purposeSetByServer?: boolean }
   ) => Promise<ConsentStoreOutput>;
   parseRequestUri: (requestUri: string) => string | null;
 }
@@ -780,17 +783,20 @@ async function initiateGrantAndRedirect(
     const connectorId = selectedConnectorId as string;
     const manifest = await ctx.consentPickerCaps.getConnectorManifest(connectorId).catch(() => null);
     // What this server holds is for the owner to know: an unknown connector goes to review like any other request.
-    const source = (manifest && resolveHostedMcpSourceDescriptor(manifest)) ?? {
-      id: `urn:pdpp:connector:${encodeURIComponent(connectorId)}`,
-      kind: "connector",
-    };
-    details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
+    const source = manifest && resolveHostedMcpSourceDescriptor(manifest);
+    details = buildHostedMcpAuthorizationDetailsForConnector(
+      source?.id ?? `urn:pdpp:connector:${encodeURIComponent(connectorId)}`
+    );
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
   const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
     { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId, client_display: req.query?.client_display, ...(typeof req.query?.ui_locales === "string" ? { ui_locales: req.query.ui_locales } : {}) },
-    { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
+    {
+      baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl),
+      nativeManifest: ctx.nativeManifest,
+      ...(authorizationDetails ? {} : { purposeSetByServer: true }),
+    }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);
   await ctx.stageOAuthAuthorizationCodeRequest({
@@ -1002,25 +1008,13 @@ function rejectMissingHostedMcpSelection(
 // re-resolve that same snapshot FRESH — a real second read of connector
 // manifests and active bindings, not a reuse of anything from the GET — and
 // require the freshly computed digest to match what the POST carried.
-// Reject if the carried digest is present but tampered/mismatched, or if the
+// Reject if the carried digest is missing, tampered or mismatched, or if the
 // fresh re-resolve itself fails: a failed re-resolve is not evidence the
 // original digest was still valid, so it must not silently pass through to
-// minting. On rejection: typed re-render with a digest for the CURRENT
+// minting, and a submission without a digest does not say what the owner
+// reviewed. On rejection: typed re-render with a digest for the CURRENT
 // state (so the owner's next submission binds to what's actually there
 // now), nothing minted, no side effect has run yet.
-//
-// A submission with NO `review_digest` field at all skips this check
-// entirely rather than being rejected as stale — "absent" and "stale" are
-// different failures with different existing contracts (a request missing
-// required picker fields already fails downstream, e.g.
-// `rejectMissingHostedMcpSelection`; a request whose active-binding lookup
-// itself fails already gets a typed 500 from the approval route).
-// Conflating "never carried a digest" with "carried a stale one" would
-// duplicate and reshape those existing, independently-tested error
-// contracts. This keeps the guard strictly additive: it can only make a
-// request that DID carry a digest fail closed when that digest turns out
-// to be wrong; it never changes what happens to a request that never
-// claimed to have reviewed anything.
 async function verifyHostedMcpPickerReview(
   req: RouteRequest,
   res: RouteResponse,
@@ -1028,10 +1022,17 @@ async function verifyHostedMcpPickerReview(
   owner: PersonScope,
   client: OAuthClient,
   ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">
-): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
+): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[]; timeTerms: HostedMcpPickerTimeTerms }> {
   const carriedDigest = typeof body.review_digest === "string" ? body.review_digest : null;
   if (!carriedDigest) {
-    return { stale: false, displayValues: [] };
+    await renderHostedMcpPickerValidationPage(
+      req,
+      res,
+      ctx,
+      "We couldn't confirm what you approved. Review this request and approve again.",
+      client
+    );
+    return { stale: true };
   }
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   let fresh: Awaited<ReturnType<typeof resolveHostedMcpPickerSnapshot>>;
@@ -1058,7 +1059,7 @@ async function verifyHostedMcpPickerReview(
     );
     return { stale: true };
   }
-  return { stale: false, displayValues: fresh.displayValues };
+  return { stale: false, displayValues: fresh.displayValues, timeTerms: fresh.timeTerms };
 }
 
 async function renderHostedMcpChallengePicker(
@@ -1127,7 +1128,7 @@ async function renderNativeMcpConfirmation(
   ctx: Pick<MountAsAuthorizeContext, "consentUi" | "ensureCsrfToken" | "oauthError" | "providerName">,
   client: OAuthClient,
   acc: SourceEntryAccumulator,
-  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; grantExpiryZone: string | null; redirectUri: string },
+  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; grantExpiryZone: string | null; redirectUri: string; timeTerms: HostedMcpPickerTimeTerms },
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
@@ -1157,6 +1158,7 @@ async function renderNativeMcpConfirmation(
     const meta = acc.sourceMetadata[index]!;
     const service = meta.connector_display_name;
     const archived = acc.archivedWords[index];
+    const terms = decision.timeTerms.get(source.sourceKey) ?? {};
     return {
       // A chosen archived entry reads as it did on the chooser: its name, with its line under it.
       ...(archived ? { line: archived.line, name: archived.name } : { name: meta.display_name ? `${service} · ${meta.display_name}` : service }),
@@ -1164,8 +1166,12 @@ async function renderNativeMcpConfirmation(
       streams: source.streams.map(stream => ({
         name: stream.name,
         fields: stream.fields ? [...stream.fields] : null,
-        time_range: stream.timeRange ?? null,
+        ...(stream.timeRange && terms[stream.name]
+          ? { time_constraint: { field: terms[stream.name]?.field ?? null, ...stream.timeRange } }
+          : { time_range: stream.timeRange ?? null }),
       })),
+      continuous: decision.accessMode === "continuous",
+      display: { allStreamsCount: null, sourceName: null, streamLabels: {}, timeTerms: terms },
     };
   });
   return res.send(renderHostedMcpDecisionReview({
@@ -1173,6 +1179,11 @@ async function renderNativeMcpConfirmation(
     duration,
     hidden,
     keep,
+    renewal: approvalRenewalNote({
+      cannotRenew: clientDisplay.cannotRenew,
+      expiresAt: decision.grant.opts.grantExpiresAt ?? null,
+      mode: decision.accessMode,
+    }),
     returnTo: decision.redirectUri,
     sources,
   }, ctx.providerName, ctx.consentUi));
@@ -1194,9 +1205,10 @@ async function buildPackageAndRedirect(
     body: Record<string, unknown>;
     packageAccessMode: string;
     displayValues: readonly HostedMcpPickerDisplayValue[];
+    timeTerms: HostedMcpPickerTimeTerms;
   }
 ): Promise<unknown> {
-  const { body, packageAccessMode, displayValues } = approval;
+  const { body, packageAccessMode, displayValues, timeTerms } = approval;
   if (acc.sourcesWithEmptyStreams.length > 0) {
     // A checked source without checked streams is ambiguous owner intent. Re-render
     // the picker instead of silently dropping it or returning a raw JSON error.
@@ -1284,6 +1296,7 @@ async function buildPackageAndRedirect(
       grantExpiry,
       grantExpiryZone: expiryResult.zone ?? null,
       redirectUri: pkce.redirectUri,
+      timeTerms,
     }, approval.saveNativeReview);
   }
   if (submittedDecisionDigest !== resolvedDecisionDigest) {
@@ -1484,7 +1497,7 @@ async function handleHostedMcpPackageApproval(
     ownerSubjectId,
     ctx,
     client,
-    { ...approval, body, packageAccessMode, displayValues: pickerReview.displayValues }
+    { ...approval, body, packageAccessMode, displayValues: pickerReview.displayValues, timeTerms: pickerReview.timeTerms }
   );
 }
 

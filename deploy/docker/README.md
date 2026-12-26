@@ -15,11 +15,26 @@ published image is `ghcr.io/pdp-connect/data-connect/core:*`; it bundles
 Patchright/Chromium, enables semantic search downloads, and persists runtime
 state under `/var/lib/pdpp`.
 
-The repository also still has `deploy/docker/Dockerfile`. Its `core` stage is
-only `FROM reference-browser AS core`, so that path remains AS/RS-only and
-does not build the bundled console + AS/RS Core runtime. Use the root
-`Dockerfile --target core` for bundled Core images and for the OCI/runtime
-identity contract described below.
+The repository also still has `deploy/docker/Dockerfile`. Its `core` stage
+now bundles the console and AS/RS too, but it does not implement the
+OCI/runtime identity contract described below. Use the root
+`Dockerfile --target core` for the bundled Core release image and that
+identity contract.
+
+## What you need
+
+- A 64-bit Linux server, x86-64 or ARM, with Docker Engine. Production also needs the
+  Docker Compose plugin (`docker compose version` shows it), `curl` and OpenSSL.
+- Memory: 4 GB. With little data the server uses less than 1 GB, but data sources that sign
+  in through a browser and a long history need more. The production database settings are
+  made for a server with 4 GB.
+- Disk: about 4 GB for the images, up to 3 GB more for the newer image during an update, and
+  room for your data and for a backup of it. The production database can use about 8 GB
+  more for a while when it writes a lot. DataConnect warns under Settings >
+  Troubleshooting when less than 5 GB is free.
+- Outgoing internet access: to `ghcr.io` for DataConnect and the support for each service,
+  to Docker Hub for PostgreSQL, to `huggingface.co` for the model that searches by meaning,
+  and to the services you connect.
 
 ## Building from `main` (or any commit) with a real identity
 
@@ -81,7 +96,11 @@ and serves the claim wizard at `/setup`. Find the `setupToken` field in the
 reference server's startup logs.
 
 Open `http://localhost:7662/setup`, enter the setup token, and choose the
-owner password. Records, browser profiles, connector artifacts, and the
+owner password. If the server has no screen, see
+[Open a server without a screen](#open-a-server-without-a-screen). Then
+[connect your first data source](#connect-your-first-data-source).
+
+Records, browser profiles, connector artifacts, and the
 generated credential encryption key live on the `pdpp_data` volume; restarts
 and container replacements keep them. Prefer scripted setup? Add
 `-e PDPP_OWNER_PASSWORD=...` when you create the container. Keep that setting
@@ -110,8 +129,21 @@ sign-in there is refused. An image from before pages opened at the advertised
 origin needs it for your domain too, or every page answers "Host not allowed".
 See [Reverse proxy](#reverse-proxy) for what the proxy must send.
 
-Back up the volume before you recreate the container: the new one can be a newer
-version. See [Storage and upgrades](#storage-and-upgrades).
+[Back up the volume](#back-up-regularly) before you recreate the container: the new one
+can be a newer version. See [Storage and upgrades](#storage-and-upgrades).
+
+### Open a server without a screen
+
+`localhost` is the server itself. To use the page from your own computer without opening
+a port, run this on your own computer, with your sign-in name and your server's address,
+and leave it open:
+
+```sh
+ssh -L 7662:localhost:7662 you@your-server
+```
+
+Then open `http://localhost:7662/setup` in the browser on your own computer. This works
+for the production setup too.
 
 ### Use a tunnel for remote MCP access
 
@@ -145,23 +177,22 @@ the container, where only the console is published.
 [`docker-compose.yml`](./docker-compose.yml) runs one Core application service
 plus Postgres with pgvector. No repository clone required:
 
-Download the Compose file, example configuration, and secret helper into an empty directory. OpenSSL and Docker Compose are required.
+Download the Compose file, example configuration, and secret helper into an empty directory. The commands need `curl`, OpenSSL and Docker Compose.
 
 ```sh
-mkdir pdpp && cd pdpp
-for file in docker-compose.yml .env.example generate-secrets.sh; do
-  curl -fsSLO "https://raw.githubusercontent.com/PDP-Connect/data-connect/main/deploy/docker/$file"
-done
-umask 077
-cp .env.example .env
-bash generate-secrets.sh --write .env
-docker compose --env-file .env pull
-docker compose --env-file .env up -d
+FROM=https://raw.githubusercontent.com/PDP-Connect/data-connect/main/deploy/docker
+mkdir pdpp && cd pdpp &&
+  curl -fsSL --fail-early --remote-name-all \
+    "$FROM/docker-compose.yml" "$FROM/.env.example" "$FROM/generate-secrets.sh" &&
+  (umask 077 && cp .env.example .env) &&
+  bash generate-secrets.sh --write .env &&
+  docker compose pull &&
+  docker compose up -d
 ```
 
 The helper fills the credential encryption key and Postgres password without printing their values. It preserves any value already set. Both values are used by `docker-compose.yml`; the credential encryption key is required for Core to boot. The Postgres password otherwise defaults to `pdpp`, so generate it before starting a production node. Keep `.env` with your backups and out of version control.
 
-Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup` with the one-time setup token from `docker compose --env-file .env logs core`. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard.
+Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup` with the one-time setup token from `docker compose --env-file .env logs core`. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard. If the server has no screen, see [Open a server without a screen](#open-a-server-without-a-screen). Then [connect your first data source](#connect-your-first-data-source).
 
 For a local port other than 7662, for example 8080, set `PDPP_WEB_PORT=127.0.0.1:8080` and `PDPP_REFERENCE_ORIGIN=http://localhost:8080` in `.env`. The optional variables in `.env.example` are all read by this Compose file. For public access, configure HTTPS and the trusted host as described below.
 
@@ -188,20 +219,10 @@ connection to it is plain HTTP. For a proxy on another machine, set the port the
 way, and use the proxy's HTTPS origin and hostname in the other two.
 
 To enable the API-backed Google Maps Data Portability source, create a Google
-OAuth client for your PDPP origin and add the callback URL to Google exactly as
-shown:
-
-```sh
-GOOGLE_DATAPORTABILITY_CLIENT_ID=...
-GOOGLE_DATAPORTABILITY_CLIENT_SECRET=...
-GOOGLE_DATAPORTABILITY_REDIRECT_URI=https://pdpp.example.com/_ref/provider-auth/callback
-# Optional: comma-separated documented Maps resource groups; blank = connector default.
-GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS=
-```
-
-These are deployment-level OAuth app settings. They are not per-account Google
-credentials, and a Gmail/Google app password cannot authorize the Google Data
-Portability API.
+OAuth client for your PDPP origin and add this callback URL to it in Google:
+`https://pdpp.example.com/_ref/provider-auth/callback`. Google app details are
+entered in Settings, under Sign-in apps for data sources. A Gmail/Google app
+password cannot authorize the Google Data Portability API.
 
 **Browser-backed connectors:** the `core` image includes full Patchright
 Chromium and Xvfb. Core defaults every local browser session to headed mode
@@ -254,6 +275,15 @@ have no limit in nginx, because an export can be many gigabytes. nginx passes
 those on without keeping a copy, and DataConnect checks the sign-in before it
 reads them and applies its own limit.
 
+Caddy also gets the certificate for you. When Caddy runs on the same machine, this is the
+whole `Caddyfile`. Your domain must lead to the machine, and ports 80 and 443 must be open:
+
+```caddy
+your-domain {
+  reverse_proxy 127.0.0.1:7662
+}
+```
+
 #### A CDN in front of the proxy
 
 DataConnect limits sign-in attempts per visitor. With a CDN in front of your
@@ -278,10 +308,11 @@ at `127.0.0.1:7662`. Put the proxy on Core's Docker network and send requests to
 Core's container port, `3000`.
 
 With the production Compose file, the network is named after the folder the file
-is in. For a folder named `pdpp`:
+is in, or after `COMPOSE_PROJECT_NAME` if `.env` sets it, as after going back.
+`docker network ls` shows the name. For a folder named `pdpp`:
 
 ```sh
-docker network connect pdpp_default <your-proxy-container>
+docker network connect pdpp_default your-proxy-container
 ```
 
 Then point the proxy at `http://core:3000`. To keep the connection when the proxy
@@ -289,6 +320,19 @@ container is replaced, add `pdpp_default` as an external network in the proxy's
 own Compose file. For a quickstart container, make a network with
 `docker network create`, connect both containers to it, and use
 `http://pdpp:3000`.
+
+## Connect your first data source
+
+1. Sign in. Home shows **Add a data source**. Choose it, then choose a service.
+2. The first time you use a service, DataConnect downloads its support. This can take a
+   minute, and the page goes on by itself.
+3. The page says what the service needs: your sign-in, a key, or a file that you export
+   there. To try DataConnect without giving it a sign-in, choose **WhatsApp**: export one
+   chat on your phone, choose the file and select **Import**.
+4. When the page says that the import or the first sync is complete, choose **Open
+   records**. If you see your records, the server works.
+
+Next, [connect an assistant](../../README.md#connect-an-assistant).
 
 ## Logs
 
@@ -307,7 +351,7 @@ replacement container it starts.
   exists keeps the logging it was created with, so an existing node keeps
   growing its log until you recreate it. Recreating is an outage and
   needs your approval; `docker compose up -d` does it for Compose services
-  whose configuration changed, and the upgrade command above does it for the
+  whose configuration changed, and the [update steps](../../README.md#update-your-server) do it for the
   quickstart container. A Docker daemon default in `/etc/docker/daemon.json`
   also covers only containers created after it takes effect.
 - Check a container with
@@ -379,8 +423,9 @@ a recreated container can be a newer version than the one it replaces:
 
 - `core:latest` was pulled again after the old container was made.
 - The old container named another version, and the new command or a newly
-  downloaded Compose file says `core:latest`. Compose uses `core:latest` unless
-  `PDPP_CORE_IMAGE` is set in `.env`.
+  downloaded Compose file says `core:latest`. Compose uses the version in
+  `PDPP_CORE_IMAGE` in `.env`; without it, the one in `docker-compose.yml`, which is
+  `core:latest` in files downloaded since 24 December 2026.
 
 To change a setting and keep the version, name the version you have, for example
 `core:0.10.0`.
@@ -400,15 +445,10 @@ a single search can take half a minute or longer there, and the first search by
 meaning after a restart up to three minutes. No setting pauses the work. The only way
 back is a backup from before the upgrade, so make one first.
 
-Upgrade by pulling the newer image and recreating; volumes persist. If you
-pinned a version, change it first: in your `docker run` command, or for Compose
-in `PDPP_CORE_IMAGE` in `.env`.
-
-```sh
-docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp && <your docker run>
-# or, compose:
-docker compose pull && docker compose up -d
-```
+The steps, with the backup and the way back, are in the README:
+[for the quickstart](../../README.md#update-your-server) and
+[for Compose](../../README.md#update-a-docker-compose-server). You need no newer
+`docker-compose.yml` unless the release notes say so.
 
 **If you also replace `docker-compose.yml`:** up to version 0.11.0 it opened the port to
 every network. The newer file opens it only on the machine itself. If other devices or a
@@ -434,6 +474,39 @@ restore the backup you made before the upgrade,
 [mark the data as restored](#after-you-restore-a-backup), and start the version you had.
 What was synced after that backup is not in it. Access you ended and data you deleted after
 that backup come back too: end or delete them again.
+
+### Back up regularly
+
+Updates are not the only risk: a disk can fail. Make a backup with step 2 of the update
+steps ([quickstart](../../README.md#update-your-server),
+[Compose](../../README.md#update-a-docker-compose-server)), then start the server again
+with `docker start pdpp` or `docker compose start core`. Nothing in DataConnect does this
+for you.
+
+Write the version you have next to the backup, and copy both to another computer. The
+backup contains your data, your keys and your saved sign-ins, so keep every copy private.
+
+### Move to another computer
+
+This is also the way to test a backup. Do not let both servers run at the same time: they
+would sync the same accounts.
+
+1. On the old computer, make a backup and leave the server stopped.
+2. Copy the backup to the new computer. Compose: put the backup folder into a new, empty
+   folder and copy the two settings files out of it:
+
+   ```sh
+   BACKUP=pdpp-backup-20261224-201500
+   cp "$BACKUP"/.env "$BACKUP"/docker-compose.yml .
+   ```
+
+3. In the folder that holds the backup, follow "To go back" in the README, with the
+   version you had: [quickstart](../../README.md#update-your-server) or
+   [Compose](../../README.md#update-a-docker-compose-server).
+4. If the address changes, set `PDPP_REFERENCE_ORIGIN` and `PDPP_TRUSTED_HOSTS` to the new
+   one: in the `docker run` command, or in `.env` followed by `docker compose up -d`.
+5. Sign in and check that your records are there. Until then, keep the old server's data.
+   After a test, stop the new server before you start the old one again.
 
 ### After you restore a backup
 
@@ -509,8 +582,9 @@ docker run -v pdpp-data:/var/lib/pdpp ghcr.io/pdp-connect/data-connect/reference
 ```
 
 The compose files in this repository already do this (`pdpp-data:/var/lib/pdpp`). A SQLite database
-belongs on a kept volume too: `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`, or the compose default
-(`/root/.pdpp/pdpp.sqlite`), which is on its own named volume, `pdpp-home`.
+in a standalone SQLite-backed container belongs on a kept volume too: `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`.
+The current root Compose stack requires Postgres; its default SQLite path
+(`/root/.pdpp/pdpp.sqlite`, on `pdpp-home`) is not the record store in that stack.
 
 **Upgrading a container that already exists.** Before 4 December 2026 the identity file was in the
 container's own folder, `/app/data/instance-identity.json`, and a new container made a new one. To
@@ -703,21 +777,22 @@ The old container and the `backup` and `backup-scan` folders stay until you remo
 
 Production images bake `PDPP_REFERENCE_REVISION` at build time (see the
 Dockerfile). `check-prod-revision-drift.sh` reads that value back out of a
-running container, fetches origin, and confirms the running revision is
-actually reachable from origin and not too far behind `main`:
+running container, fetches the configured main branch (default `origin/main`),
+and checks the revision against locally tracked remote branches and the date of
+`main`. Run it from a checkout of this repository:
 
 ```sh
 deploy/docker/check-prod-revision-drift.sh <container-name>
 ```
 
 Exits nonzero on either finding, with the revision-not-on-origin case called
-out loudest since it means the running image cannot be traced to any
-reviewed commit:
+out loudest since it means the running revision cannot be traced to the
+locally known remote-tracking branches:
 
 - revision missing, `unknown`, or not a resolvable commit, or not reachable
-  from any origin branch — the loudest failure
-- revision resolves and is on origin, but more than
-  `PDPP_DRIFT_THRESHOLD_DAYS` (default 7) behind `main`
+  from an origin remote-tracking branch, or sharing no history with main — the loudest failure
+- revision resolves and is on an origin remote-tracking branch, but its commit
+  date is more than `PDPP_DRIFT_THRESHOLD_DAYS` (default 7) days behind `main`
 
 Run it on a schedule (e.g. a daily systemd timer) and alert on nonzero exit.
 

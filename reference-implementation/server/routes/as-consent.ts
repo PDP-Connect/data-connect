@@ -183,8 +183,13 @@ export interface MountAsConsentContext {
     approve: (
       deviceCode: string,
       scope: PersonScope
-    ) => Promise<{ code: string; issuer: string | null; redirectUri: string; state: string | null } | null>;
-    read: (deviceCode: string, scope: PersonScope) => Promise<{ review: LifecycleRecoveryReview | undefined } | null>;
+    ) => Promise<
+      { kind: "device" } | { code: string; issuer: string | null; kind: "redirect"; redirectUri: string; state: string | null } | null
+    >;
+    read: (
+      deviceCode: string,
+      scope: PersonScope
+    ) => Promise<{ review: LifecycleRecoveryReview | undefined; userCode: string | null } | null>;
   };
   ownerAuth: OwnerAuth;
   pdppError: PdppErrorFn;
@@ -906,7 +911,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                   csrf,
                   ctx.ownerAuth.csrfFieldName,
                   ctx.providerName,
-                  ctx.consentUi
+                  ctx.consentUi,
+                  recovery.userCode
                 )
               : renderUnmetRequestHtml(
                   RECOVERY_UNMET_REASON,
@@ -1205,6 +1211,31 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           const delivery = await recovery.approve();
           if (!delivery) {
             sendRecoveryRefusal(res);
+            return;
+          }
+          if (delivery.kind === "device") {
+            // The device that asked is waiting for the answer at the token endpoint.
+            if (isClientCall(req)) {
+              res.json({ status: "approved" });
+              return;
+            }
+            const title = "Access to grant history restored";
+            res.send(ctx.consentUi.renderHostedDocument({
+              body: [
+                ctx.consentUi.renderPageIntro({ title }),
+                ctx.consentUi.renderSurface({
+                  children: ctx.consentUi.renderResultState({
+                    body: "You can close this page and go back to the app.",
+                    title: "",
+                    tone: "neutral",
+                  }),
+                  surface: "human",
+                }),
+              ].join("\n"),
+              consoleStyle: true,
+              providerName: ctx.providerName,
+              title,
+            }));
             return;
           }
           const location = buildAuthorizationResponseUrl(

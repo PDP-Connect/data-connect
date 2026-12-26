@@ -16,6 +16,7 @@
  * ./request-helpers.js — this module imports from there; it does not re-export them.
  */
 
+import { bearerToken } from "../lib/bearer-token.ts";
 import { introspect } from "./auth.ts";
 import { bearerChallengeHeader } from "./metadata.ts";
 import {
@@ -138,7 +139,13 @@ function inferAuthGateQueryContext(req: RequestLike): AuthGateRouteContext | nul
 
 // ─── Auth middleware ──────────────────────────────────────────────────────────
 
+/** Tells the app what to do when its token has ended, it cannot renew it, and the approval may still be open. */
+export const FRESH_CONSENT_MESSAGE = "This access has ended. The app must ask the person for access again.";
+
 function inactiveTokenMessage(reason: string | undefined): string {
+  if (reason === "fresh_consent_required") {
+    return FRESH_CONSENT_MESSAGE;
+  }
   if (reason === "grant_revoked") {
     return "Grant has been revoked";
   }
@@ -209,16 +216,15 @@ async function respondToInactiveToken(req: RequestLike, res: ResponseLike, info:
   if (info.inactive_reason === "authorization_state.unsupported_legacy_shape") {
     return pdppError(res, 401, info.inactive_reason, "Fresh consent is required");
   }
-  return pdppError(res, 401, "authentication_error", "Invalid or expired token");
+  return pdppError(res, 401, "authentication_error", inactiveTokenMessage(info.inactive_reason));
 }
 
 export async function requireToken(req: RequestLike, res: ResponseLike, next: Next): Promise<void> {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) {
+  const token = bearerToken(req.headers.authorization);
+  if (!token) {
     setProtectedResourceMetadataChallenge(res);
     return pdppError(res, 401, "authentication_error", "Missing Bearer token");
   }
-  const token = auth.slice(7);
   const info = await introspect(token);
   if (!info.active) {
     const inactiveInfo: InactiveTokenInfo = "inactive_reason" in info ? info : {};

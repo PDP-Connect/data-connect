@@ -438,6 +438,7 @@ test("two connections of the same connector derive mode from their own state", a
   assert.ok(callB);
   assert.equal(callA.collectionMode, "incremental");
   assert.deepEqual(callA.state, SEEDED_ORDERS_STATE);
+  assert.notEqual(callA.persistState, false);
   assert.equal(callB.collectionMode, "full_refresh");
   assert.equal(callB.state, null);
 });
@@ -465,6 +466,7 @@ test("runNow forwards stream resources as runtime scope", async (t) => {
   assert.deepEqual(at(calls, 0).scope, {
     streams: [{ name: "messages", resources: ["C07JYF0U8BY"] }],
   });
+  assert.equal(at(calls, 0).persistState, false, "a sync of chosen records leaves the saved position alone");
 });
 
 test("runNow forwards recoveryOnly to the runtime", async (t) => {

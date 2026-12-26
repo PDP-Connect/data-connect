@@ -141,10 +141,40 @@ function timestamp(value: string | null): number {
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
 
-export function presentAppRegistrations(entries: readonly AppPresentationInput[]): AppPresentationRow[] {
+/** What the newest-read answer needs from one registration of an app. */
+export interface RegistrationReads {
+  readonly hrefId: string;
+  readonly lastLooked?: string | null | undefined;
+  readonly lastRead: string | null;
+  readonly presentationIdentity?: string | null | undefined;
+}
+
+const groupKey = (entry: RegistrationReads) => entry.presentationIdentity ? `verified:${entry.presentationIdentity}` : `registration:${entry.hrefId}`;
+
+/**
+ * When an app last read, and last looked: the newest over every registration of it that is given. Every place that
+ * says or judges "Last read" asks here, with the registrations that place may see.
+ */
+export function newestRegistrationReads(
+  app: RegistrationReads,
+  everyRegistration: readonly RegistrationReads[],
+): { lastLooked: string | null; lastRead: string | null } {
+  const members = [app, ...everyRegistration.filter((entry) => groupKey(entry) === groupKey(app))];
+  const newest = (values: readonly (string | null)[]) => values.filter((value) => Number.isFinite(timestamp(value))).sort((a, b) => timestamp(b) - timestamp(a))[0] ?? null;
+  return {
+    lastRead: newest(members.map((entry) => entry.lastRead)),
+    lastLooked: newest(members.map((entry) => entry.lastLooked ?? null)),
+  };
+}
+
+/**
+ * `everyRegistration` is what the row's times are read from. A list that draws only the registrations in one state
+ * still says when the app last read through any of them, so the list and the app's page agree.
+ */
+export function presentAppRegistrations(entries: readonly AppPresentationInput[], everyRegistration: readonly AppPresentationInput[] = entries): AppPresentationRow[] {
   const groups = new Map<string, AppPresentationInput[]>();
   for (const entry of entries) {
-    const key = entry.presentationIdentity ? `verified:${entry.presentationIdentity}` : `registration:${entry.hrefId}`;
+    const key = groupKey(entry);
     const previous = groups.get(key);
     if (previous) previous.push(entry);
     else groups.set(key, [entry]);
@@ -157,12 +187,9 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
     );
     const [primary, ...earlier] = ordered;
     if (!primary) return [];
-    const used = ordered.filter(({ lastRead }) => Number.isFinite(timestamp(lastRead))).sort((a, b) => timestamp(b.lastRead) - timestamp(a.lastRead));
-    const looked = ordered.filter(({ lastLooked }) => Number.isFinite(timestamp(lastLooked ?? null))).sort((a, b) => timestamp(b.lastLooked ?? null) - timestamp(a.lastLooked ?? null));
     return [{
       hrefId: primary.hrefId,
-      lastRead: used[0]?.lastRead ?? null,
-      lastLooked: looked[0]?.lastLooked ?? null,
+      ...newestRegistrationReads(primary, everyRegistration),
       searchText: ordered.map(({ name, place }) => `${name ?? ""} ${place ?? ""}`).join(" ").trim(),
       sources: [...new Set(ordered.filter(({ state }) => state === "reading").flatMap(({ sources }) => sources))],
       earlier: earlier.map(({ hrefId, lastRead }) => ({ hrefId, lastRead })),

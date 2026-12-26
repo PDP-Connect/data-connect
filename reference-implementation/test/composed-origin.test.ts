@@ -21,6 +21,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { ensureConsoleBuild, releaseConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -163,21 +164,6 @@ function emittedHrefsForPath(html: string, origin: string, expectedPath: string)
         return false;
       }
     });
-}
-
-async function allocatePort() {
-  const server = http.createServer((_req, res) => {
-    res.statusCode = 204;
-    res.end();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : null;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (!port) {
-    throw new Error("Failed to allocate an ephemeral port");
-  }
-  return port;
 }
 
 interface TrappedRequest {
@@ -509,7 +495,7 @@ interface ApprovedGrantBody {
 }
 
 test("composed browser origin carries metadata, owner session, console, device flow, and consent end to end", async () => {
-  const webPort = await allocatePort();
+  const webPort = await loopbackPort();
   const webOrigin = `http://127.0.0.1:${webPort}`;
   const spotifyManifest = JSON.parse(
     await readFile(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
@@ -744,7 +730,7 @@ test("composed browser origin carries metadata, owner session, console, device f
             purpose_code: "https://pdpp.dev/purpose/recommendation",
             purpose_description: "Review top artists",
             retention: { max_duration: "P30D", on_expiry: "delete" },
-            source: { id: SPOTIFY_CONNECTOR_ID, kind: "connector" },
+            source: { id: SPOTIFY_CONNECTOR_ID },
             streams: [{ fields: ["*"], instance_ids: [SPOTIFY_DEFAULT_CONNECTION_ID], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },

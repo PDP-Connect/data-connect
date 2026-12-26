@@ -17,7 +17,6 @@
         "reference-implementation/**",
         "packages/connector-protocol/**",
         "packages/collector-runtime/**",
-        "connectors/**",
         "scripts/test-sandbox/**",
         "package.json",
         "pnpm-lock.yaml",
@@ -89,6 +88,11 @@
       ]
     },
     "mergeGroup": {}
+  },
+  {
+    "name": "Follow the conformance suite",
+    "pullRequest": null,
+    "mergeGroup": null
   },
   {
     "name": "large-upload-proof",
@@ -216,6 +220,11 @@
         "main"
       ]
     },
+    "mergeGroup": null
+  },
+  {
+    "name": "scheduled run report",
+    "pullRequest": null,
     "mergeGroup": null
   },
   {

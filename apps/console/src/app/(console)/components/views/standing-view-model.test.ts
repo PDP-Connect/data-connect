@@ -702,7 +702,7 @@ test("needs-you rows contain their source or request details and follow the requ
   assert.equal(data.needs[0]?.detail, "Calendar and Browser");
   assert.equal(data.needs[0]?.syncNote, null);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
-  assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
+  assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs a repair.");
   // Each waiting request opens its own review page, never the Apps list.
   assert.deepEqual(
     data.needs.flatMap((need) => need.kind === "approval" ? [need.actionHref] : []),
@@ -1333,6 +1333,15 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime(),PERSON));
   assert.equal(home.reads,appReadsPhrase(app));
 });
+test("Home says the newest read over every registration of the app, stopped ones included", async () => {
+  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../apps/app-access.ts");
+  const inputs = base({ grants: [grant("a", "Atlas")] });
+  const [atlas] = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!, NOW.getTime());
+  const current = { ...atlas!, presentationIdentity: "verified-atlas", lastRead: "2026-11-20T00:00:00Z" };
+  const earlier = { ...current, hrefId: "earlier", state: "stopped" as const, lastRead: "2026-11-24T10:00:00Z" };
+  const rows = buildHomeViewModel({ ...withApps(inputs, { projectedApps: [current, earlier] }), language: "en-US" }).apps;
+  assert.deepEqual(rows.map((row) => row.lastRead), [formatAppLastRead(earlier.lastRead, NOW.getTime(), PERSON)]);
+});
 test("Home says an app looked at what it can read, and keeps 'never read' for an app that made no call", async () => {
   const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
   const { applyAppReading } = await import("../../apps/app-reading.ts");
@@ -1468,14 +1477,14 @@ test("Home groups multiple sources with the same action and keeps links to each 
   })];
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.equal(data.needs.length, 1);
-  assert.equal(data.needs[0]?.name, "2 data sources need installing again.");
+  assert.equal(data.needs[0]?.name, "2 data sources need a repair.");
   const [group] = data.needs;
   assert.ok(group?.kind === "group");
   assert.deepEqual(group.items.map((item) => item.actionHref), [
     HREFS.source(sources[1]!.connection_id), HREFS.source(sources[0]!.connection_id),
   ]);
   assert.equal(data.needs[0]?.detail, "Old books and Ava’s messages");
-  assert.ok(data.needs[0]?.syncNote?.startsWith("Oldest: "));
+  assert.equal(data.needs[0]?.syncNote, "Oldest last sync: Sep\u00a01");
 });
 
 test("Home caps Sources at five and orders syncing, retrying and last synced", () => {
@@ -1611,7 +1620,7 @@ test("Home keeps device names and the oldest copy date while sync totals are ref
     const group = model(sources);
     assert.ok(group?.kind === "group");
     assert.deepEqual(group.items.map((item) => item.name), ["Travel laptop", "Office computer", "Home computer"]);
-    assert.equal(group.syncNote, "Oldest: Nov 9");
+    assert.equal(group.syncNote, "Oldest last sync: Nov 9");
     assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
   }
 });
@@ -1624,6 +1633,23 @@ test("the sources summary counts only what was read, and drops what it cannot ba
   assert.equal(partial.sourcesSummary, null);
   const failed = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })), language: "en-US" });
   assert.equal(failed.sourcesSummary, null);
+});
+
+test("the sources summary counts what is not fully up to date and links to that group, only from a complete read", () => {
+  const behind = (name: string) => statusSource(20, name, { last_run: { ...statusSource(20, name).last_run!, status: "failed" } });
+  const home = (sources: RefConnectorSummary[], hasMore = false) =>
+    buildHomeViewModel({ ...(base({ sourcePage: { hasMore, kind: "ok", sources } })), language: "en-US" });
+  assert.equal(home([statusSource(20, "A")]).sourcesBehindCount, 0);
+  assert.doesNotMatch(home([statusSource(20, "A")]).sourcesSummary ?? "", /up to date/);
+  const one = home([statusSource(20, "A"), behind("B")]);
+  assert.equal(one.sourcesBehindCount, 1);
+  assert.match(one.sourcesSummary ?? "", / · 1 not fully up to date$/);
+  assert.equal(home([behind("A"), behind("B")]).sourcesBehindCount, 2);
+  assert.equal(home([behind("A")], true).sourcesBehindCount, 0);
+  // The row is drawn while something needs the person.
+  const needing = home([statusSource(4, "Late"), behind("B")]);
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data: needing }));
+  assert.match(html, new RegExp(`href="${HREFS.sources}#not-up-to-date"`));
 });
 
 test("homeSourcesSummary says synced today only when some synced today", async () => {
@@ -1738,6 +1764,18 @@ function needSince(at: string, name: string, overrides: Partial<RefConnectorSumm
   };
 }
 
+/** A source whose sign-in ended, dated the same way. Unlike a repair, this need leaves the top of Home after a week. */
+function signInSince(at: string, name: string, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  const source = needSince(at, name);
+  return {
+    ...source,
+    connector_implementation: undefined,
+    last_run: { ...source.last_run!, failure_reason: "session_expired" },
+    owner_state: { ...source.owner_state!, resolver: "needs_owner", owner_of_state: "owner" },
+    ...overrides,
+  };
+}
+
 const homeOf = (sources: RefConnectorSummary[], extra: Partial<HomeInputs> = {}) =>
   buildHomeViewModel({ ...{ ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }), ...extra } as HomeInputs, language: "en-US" });
 
@@ -1748,36 +1786,33 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
   assert.equal(home.olderNeeds, null);
 });
 
-test("older reinstall needs link to the Data sources group and count recent members too", () => {
+test("a source that needs a repair leads Home however long it has waited", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
-  assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week’s need is a row");
-  assert.deepEqual(home.olderNeeds, [{ href: "/sources?need=install#older-source-needs", line: "3 data sources need installing again." }]);
+  assert.deepEqual(home.needs.map((need) => need.name), ["3 data sources need a repair."]);
+  assert.equal(home.olderNeeds, null);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
-  assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
-  assert.equal(onlyOld.olderNeeds?.[0]?.line, "1 data source has been waiting more than a week");
-  assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
+  assert.equal(onlyOld.needsVisible, true);
+  assert.deepEqual(onlyOld.needs.map((need) => need.name), ["Photos"]);
+  assert.equal(onlyOld.olderNeeds, null);
 });
 
-test("the reinstall heading counts only sources that belong to the destination group", () => {
+test("the repair group counts only what Data sources lists in it", () => {
   const active = [needSince(ago(20), "Orders"), needSince(ago(95), "Photos")];
   const unfinished = needSince(ago(25), "Library", { total_records: 0, total_records_state: "known_zero" });
   const home = homeOf([...active, unfinished]);
 
-  assert.equal(home.needingSources.length, 3, "Home can see the unfinished source");
-  assert.deepEqual(home.olderNeeds, [
-    { href: "/sources?need=install#older-source-needs", line: "2 data sources need installing again." },
-    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
-  ]);
-  assert.deepEqual(homeOf([active[0]!, unfinished]).olderNeeds, [
-    { href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" },
-  ], "a single eligible source cannot open a group");
+  assert.deepEqual(home.needs.map((need) => need.name), ["2 data sources need a repair."]);
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" }]);
+
+  const lately = homeOf([...active, needSince(ago(2), "Library", { total_records: 0, total_records_state: "known_zero" })]);
+  assert.deepEqual(lately.needs.map((need) => need.name), ["2 data sources need a repair.", "Library"], "an unfinished setup from this week stands by itself");
 });
 
 test("a need is recent for exactly seven days, and a request is dated by when it was made", () => {
-  assert.equal(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY).toISOString(), "Edge")]).olderNeeds, null);
-  assert.ok(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY - 60_000).toISOString(), "Edge")]).olderNeeds);
-  const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
+  assert.equal(homeOf([signInSince(new Date(NOW.getTime() - 7 * DAY).toISOString(), "Edge")]).olderNeeds, null);
+  assert.ok(homeOf([signInSince(new Date(NOW.getTime() - 7 * DAY - 60_000).toISOString(), "Edge")]).olderNeeds);
+  const home = homeOf([signInSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
   assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
   assert.deepEqual(home.olderNeeds, [
     { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
@@ -1788,7 +1823,7 @@ test("a need is recent for exactly seven days, and a request is dated by when it
 });
 
 test("a failure streak is dated by when the streak began, only while it is the streak behind the need", () => {
-  const streak = (since: string | null, lastSuccess: string | null, count = 3) => needSince(ago(0.04), "Library", {
+  const streak = (since: string | null, lastSuccess: string | null, count = 3) => signInSince(ago(0.04), "Library", {
     connection_health: health({ last_success_at: lastSuccess }),
     scheduled_failure_streak: count,
     ...(since === null ? {} : { scheduled_failure_streak_since: since }),
@@ -1803,16 +1838,16 @@ test("a failure streak is dated by when the streak began, only while it is the s
   assert.equal(homeOf([streak(null, ago(95))]).olderNeeds, null);
   assert.equal(homeOf([streak(null, ago(95))]).needsVisible, true);
   // The reference says the streak is not behind the failure shown (a later manual run): the current run dates it.
-  const manual = (failedAt: string) => needSince(failedAt, "Library", { connection_health: health({ last_success_at: ago(95) }), scheduled_failure_streak: 3, scheduled_failure_streak_since: null });
+  const manual = (failedAt: string) => signInSince(failedAt, "Library", { connection_health: health({ last_success_at: ago(95) }), scheduled_failure_streak: 3, scheduled_failure_streak_since: null });
   assert.equal(homeOf([manual(ago(0.04))]).olderNeeds, null, "a manual failure today is a row, whatever old scheduled streak sits behind it");
   assert.deepEqual(homeOf([manual(ago(0.04))]).needs.map((need) => need.name), ["Library"]);
   assert.ok(homeOf([manual(ago(40))]).olderNeeds, "and a manual failure 40 days ago is old, not unknown");
   // One failure that is not a streak is dated by the failed run itself.
   assert.equal(homeOf([streak(null, ago(95), 1)]).olderNeeds, null);
-  assert.ok(homeOf([needSince(ago(40), "Library", { scheduled_failure_streak: 1 })]).olderNeeds);
+  assert.ok(homeOf([signInSince(ago(40), "Library", { scheduled_failure_streak: 1 })]).olderNeeds);
   // One failure, even when the reference reports a start for it: the failed run's end dates it, not its start.
   // A long run that began 8 days ago and failed today began needing the person today.
-  const longRun = needSince(ago(0.04), "Library", { scheduled_failure_streak: 1, scheduled_failure_streak_since: ago(8) });
+  const longRun = signInSince(ago(0.04), "Library", { scheduled_failure_streak: 1, scheduled_failure_streak_since: ago(8) });
   assert.equal(homeOf([longRun]).olderNeeds, null);
   assert.deepEqual(homeOf([longRun]).needs.map((need) => need.name), ["Library"]);
 });
@@ -1914,14 +1949,13 @@ test("a read dated in the future is not the newest activity, in either clock mod
   );
 });
 
-test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {
+test("phone order: subtitle, needs with the repair group, new records, apps, then the Data sources line", () => {
   const home = homeOf([needSince(ago(2), "Library"), needSince(ago(40), "Orders"), statusSource(20, "Spotify")]);
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", activitySlot: "ChatGPT read your Slack 34 minutes ago.", data: home, now: NOW.getTime(), timezoneOffset: 0 }));
-  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "2 data sources need installing again.", "Data sources"].map((text) => html.indexOf(text));
+  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "2 data sources need a repair.", "New in your data", "Apps that can read your data", "Data sources"].map((text) => html.indexOf(text));
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
   assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");
-  assert.ok(!html.includes(">Orders<"), "the 40-day-old need is not a row on Home");
 });
 
 test("source: on a wide screen the apps stay in the second column while the lead and the rest share the first", async () => {

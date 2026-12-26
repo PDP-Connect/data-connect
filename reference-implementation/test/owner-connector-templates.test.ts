@@ -22,6 +22,7 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { createBrowserArtifactFixtures, setBrowserHostCapability } from "./helpers/browser-artifact-fixtures.ts";
+import { saveAppSettings } from "./helpers/saved-app-settings.ts";
 
 const OWNER_SUBJECT_ID = "owner_local";
 const NOW = "2026-06-01T00:00:00.000Z";
@@ -157,7 +158,7 @@ async function approveClientGrant(
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/analytics",
               purpose_description: "owner-connector-template boundary test",
-              source: { id: sourceId, kind: "connector" },
+              source: { id: sourceId },
               streams: [{ fields: ["id"], instance_ids: [instanceId], name: streamName }],
               type: "https://pdpp.dev/data-access",
             },
@@ -505,13 +506,12 @@ test("owner-template setup plan offers a catalog-installed browser connector by 
 });
 
 test("owner-template readiness reflects configured provider authorization", async () => {
-  // Readiness is measured against the settings the manifest declares, so a
-  // "configured" deployment is described by supplying those settings rather
-  // than by naming the connector.
+  // Readiness is measured against the app details saved in Settings. The same
+  // details as server variables do not count.
   const declaredSettings = {
-    GOOGLE_DATAPORTABILITY_CLIENT_ID: "test-client-id",
-    GOOGLE_DATAPORTABILITY_CLIENT_SECRET: "test-client-secret",
-    GOOGLE_DATAPORTABILITY_REDIRECT_URI: "https://example.test/callback",
+    GOOGLE_DATAPORTABILITY_CLIENT_ID: "server-variable-client-id",
+    GOOGLE_DATAPORTABILITY_CLIENT_SECRET: "server-variable-client-secret",
+    GOOGLE_DATAPORTABILITY_REDIRECT_URI: "https://server-variable.test/callback",
   };
   const priorSettings = new Map(Object.keys(declaredSettings).map((key) => [key, process.env[key]]));
   Object.assign(process.env, declaredSettings);
@@ -523,9 +523,21 @@ test("owner-template readiness reflects configured provider authorization", asyn
         assert.equal(connectorKey, "google-maps-data-portability");
 
         const ownerToken = await issueOwnerToken(asUrl);
-        const { status, body } = await fetchJson(`${rsUrl}/v1/owner/connector-templates`, {
-          headers: { Authorization: `Bearer ${ownerToken}` },
+        const listTemplates = () =>
+          fetchJson(`${rsUrl}/v1/owner/connector-templates`, {
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          });
+        const before = await listTemplates();
+        assert.equal(before.status, 200);
+        const planBefore = asRecord(byConnector(before.body, "google-maps-data-portability").setup_plan);
+        assert.equal(planBefore.catalog_disposition, "provider_auth_deployment_blocked");
+
+        await saveAppSettings(manifest, {
+          client_id: "test-client-id",
+          client_secret: "test-client-secret",
+          redirect_uri: "https://example.test/callback",
         });
+        const { status, body } = await listTemplates();
         assert.equal(status, 200);
 
         const google = byConnector(body, "google-maps-data-portability");

@@ -6,8 +6,11 @@ name: site-follow
 # the password gate that is live now. Nothing is committed back. See
 # apps/site/notes/shots.md. A failure before deploy leaves the live site as it was.
 #
-# Which branch: repository variable SITE_FOLLOWS (integration while the site previews the
-# next release, main after); integration when the variable is unset.
+# Each desktop release also starts it (desktop-release.yml, job update-site), so the built page names the version and the
+# services of that release. Between releases the open page follows by itself: it reads the published connector catalog and
+# the files of the newest release each time a visitor opens it (apps/site/edge).
+#
+# Which branch: main, unless the repository variable SITE_FOLLOWS names another one.
 # Credential: repository secret CLOUDFLARE_API_TOKEN (see apps/site/notes/shots.md for its permissions).
 # A manual run defaults to a dry run: it takes the gate from the input, needs no credential,
 # and uploads the built site instead of deploying.
@@ -18,7 +21,7 @@ env:
 
 on:
   push:
-    branches: [integration, main]
+    branches: [main]
     paths:
       - "apps/console/**"
       - "apps/site/**"
@@ -51,7 +54,7 @@ jobs:
     name: retake the site pictures and deploy the site
     # Real deploys only from the followed branch; a manual dry run from any branch, so a change to
     # this workflow can be tried before it lands.
-    if: github.ref_name == (vars.SITE_FOLLOWS || 'integration') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+    if: github.ref_name == (vars.SITE_FOLLOWS || 'main') || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
     # Job-level, so a run skipped by the branch check never enters the group. Dry runs have their
     # own group. A deploy is never cancelled part-way: a newer follow waits, and only the newest
     # waiting one runs.
@@ -71,9 +74,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Setup pnpm
@@ -102,7 +105,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: site-follow-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
+          key: site-follow-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore pnpm store downloads
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -168,7 +171,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: site-follow-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
+          key: site-follow-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache
@@ -282,22 +285,27 @@ jobs:
           echo "gate=$gate" >> "$GITHUB_OUTPUT"
           echo "Building for gate: $gate"
 
+      # Before the build: the tests hold for the catalogs committed here, and the build takes the one published now.
+      - name: Test the site and check its types
+        run: |
+          pnpm --dir apps/site test
+          pnpm --dir apps/site run types:check
+
+      # A site anyone can open offers only what the released app offers: the catalog published now. Only a site behind the
+      # password shows the catalog of a change that is not published yet. The build itself fails when the page offers other
+      # services than the published catalog (apps/site/scripts/check-offered.ts).
       - name: Build the site
         env:
           GATE: ${{ steps.gate.outputs.gate }}
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           set -euo pipefail
-          if [[ "$GATE" == "open" ]]; then
-            pnpm --dir apps/site run build
-          else
+          if [[ "$GATE" == "password" ]]; then
             SITE_PINNED_CATALOG=1 pnpm --dir apps/site run build
+          else
+            pnpm --dir apps/site run catalog:refresh
+            pnpm --dir apps/site run build
           fi
-
-      - name: Test the site and check its types
-        run: |
-          pnpm --dir apps/site test
-          pnpm --dir apps/site run types:check
 
       # Wrangler is called at a pinned version rather than added to apps/site: the site's
       # manifest and the lockfile stay untouched by this workflow.

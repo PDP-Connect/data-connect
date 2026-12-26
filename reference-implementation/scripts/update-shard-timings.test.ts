@@ -6,6 +6,7 @@ import test from "node:test";
 import { PRIVATE_NETWORK_TEST_FILES } from "./run-tests-discovery.ts";
 import { parseShardTimings } from "./run-tests-shard.ts";
 import {
+  expectedRunFiles,
   formatShardTimings,
   mergeRunTimings,
   parseShardJobLog,
@@ -159,6 +160,17 @@ test("files absent from current runs are dropped, while an uninstrumented run pr
   const previous = { kept: [2, 3], removed: [7] };
   assert.deepEqual(mergeRunTimings([new Map([["kept", 4]])], previous), { kept: [2, 3, 4] });
   assert.deepEqual(mergeRunTimings([], previous), previous);
+});
+
+test("a run that leaves files out is complete without them, and they keep their history", () => {
+  const all = ["both", "only-default"];
+  const shard = new Map([["both", 4]]);
+  assert.deepEqual(expectedRunFiles(all, ["both"], [shard]), ["both"]);
+  assert.deepEqual(expectedRunFiles(all, ["both"], [shard, new Map([["only-default", 1]])]), all);
+  assert.deepEqual(mergeRunTimings([shard], { both: [2], "only-default": [7], removed: [9] }, all), {
+    both: [2, 4],
+    "only-default": [7],
+  });
 });
 
 test("a timings file lists keys in code-point order, one per line", () => {

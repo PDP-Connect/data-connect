@@ -29,7 +29,9 @@
 //     design-notes/express-5-query-parser-open-question-2026-04-22.md.
 
 import { randomUUID } from "node:crypto";
+import { STATUS_CODES } from "node:http";
 import { createRequire } from "node:module";
+import type { Socket } from "node:net";
 import { Readable } from "node:stream";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -63,7 +65,7 @@ import {
 } from "./contract-validation.ts";
 import { retainClientFilterEntries } from "./client-request-filters.ts";
 import { recordReceivedHead } from "./continuation-budget.ts";
-import { ORDINARY_REQUEST_MAX_BYTES } from "./hosted-ingest-limits.ts";
+import { LONGEST_STORED_ID, ORDINARY_REQUEST_MAX_BYTES } from "./hosted-ingest-limits.ts";
 import { READS_THROUGH_READ_AUTHORITY } from "./read-authority.ts";
 import { runAsRequest } from "./person-scope.ts";
 import { dropUnreadBody } from "./unread-request-body.ts";
@@ -157,7 +159,16 @@ interface CreateAppOptions {
   __requestValidationAllowlistForTest?: Iterable<string>;
   __startupProfileNameForTest?: "as" | "rs";
   logger?: FastifyBaseLogger;
+  refusalBeforeRoute?: RefusalBeforeRoute;
 }
+type RefusalBeforeRoute = (request: {
+  requestId: string;
+  requestedVersion: unknown;
+  status: number;
+  /** Null when the address could not be read. */
+  url: string | null;
+}) => { body: object; headers: Readonly<Record<string, string>> } | null;
+
 function isRouteOptions(value: unknown): value is RouteOptions {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -449,6 +460,49 @@ async function* answerThenDropBody(answer: string | Buffer, request: FastifyRequ
   });
 }
 
+const UNREADABLE_REQUEST: Readonly<Record<string, { message: string; status: number }>> = {
+  ERR_HTTP_REQUEST_TIMEOUT: { message: "Client Timeout", status: 408 },
+  HPE_HEADER_OVERFLOW: { message: "Exceeded maximum allowed HTTP header size", status: 431 },
+};
+
+/**
+ * Answer a request that Node could not read, as Fastify does by default, but in the app's own form when the address is
+ * too long: a long record key is the likely cause. There is no request object yet, only the last piece that arrived. It
+ * may start in the middle of the address, and then the address is unknown. The version field is read on a best effort:
+ * one that had not arrived, or arrived in an earlier piece, counts as absent.
+ */
+function answerUnreadableRequest(
+  error: Error & { code?: string; rawPacket?: unknown },
+  socket: Socket,
+  refusalBeforeRoute: RefusalBeforeRoute | undefined
+): void {
+  if (error.code === "ECONNRESET" || socket.destroyed) {
+    return;
+  }
+  const { message, status } = UNREADABLE_REQUEST[error.code ?? ""] ?? { message: "Client Error", status: 400 };
+  const received = status === 431 && Buffer.isBuffer(error.rawPacket) ? error.rawPacket.toString("latin1") : "";
+  const refusal = received
+    ? refusalBeforeRoute?.({
+        requestId: randomUUID(),
+        requestedVersion: /\r\npdpp-version:[ \t]*([^\r\n]*)/i.exec(received)?.[1],
+        status,
+        url: /^[A-Z]+ (\S+)/.exec(received)?.[1] ?? null,
+      })
+    : null;
+  if (socket.writable) {
+    const body = JSON.stringify(refusal?.body ?? { error: STATUS_CODES[status], message, statusCode: status });
+    const headers = {
+      ...refusal?.headers,
+      Connection: "close",
+      "Content-Length": Buffer.byteLength(body),
+      "Content-Type": "application/json",
+    };
+    const head = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`);
+    socket.write(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\n${head.join("")}\r\n${body}`);
+  }
+  socket.destroy(error);
+}
+
 /**
  * Build a fresh Fastify instance wired up the way PDPP wants it.
  *
@@ -460,11 +514,32 @@ async function* answerThenDropBody(answer: string | Buffer, request: FastifyRequ
  * request-completion log lines. We emit our own completion record in an
  * `onResponse` hook so it can carry PDPP's `trace_id` alongside `req_id`.
  */
-function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger }): FastifyInstance {
+function buildFastify({
+  loggerInstance,
+  refusalBeforeRoute,
+}: {
+  loggerInstance: FastifyBaseLogger;
+  refusalBeforeRoute?: RefusalBeforeRoute | undefined;
+}): FastifyInstance {
+  /** Answer a request that no route gets: in the app's own form where it has one, else in the framework's. */
+  const refuse = (request: FastifyRequest, reply: FastifyReply, status: number, frameworkBody: object) => {
+    const refusal = refusalBeforeRoute?.({
+      requestId: request.id,
+      requestedVersion: request.headers["pdpp-version"],
+      status,
+      url: request.raw.url ?? "",
+    });
+    reply.status(status).headers(refusal?.headers ?? {}).send(refusal?.body ?? frameworkBody);
+  };
   const fastify = Fastify({
     // A route that needs more states it, and then checks who is asking first (see `buildRouteOptions`).
     bodyLimit: ORDINARY_REQUEST_MAX_BYTES,
     disableRequestLogging: true,
+    clientErrorHandler: (error, socket) => answerUnreadableRequest(error, socket, refusalBeforeRoute),
+    frameworkErrors: (error, request, reply) => {
+      const { code, message, statusCode = 500 } = error;
+      refuse(request, reply, statusCode, { code, error: STATUS_CODES[statusCode], message, statusCode });
+    },
     // Fastify auto-registers HEAD shadow routes for every GET. PDPP relies
     // on this so HEAD probes return GET-equivalent status codes (RFC 7231
     // §4.3.2) — without it, an unauthenticated `HEAD /v1/streams` returns
@@ -495,6 +570,8 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
     // (the deprecated location warns FSTDEP022 and is removed in Fastify 6).
     routerOptions: {
       ignoreTrailingSlash: false,
+      // The default is 100 characters, and a record with a longer key is in every list.
+      maxParamLength: LONGEST_STORED_ID,
       // `qs.parse` decodes PDPP's nested bracket shape
       // (filter[field][gte]=..., expand[]=..., expand_limit[rel]=...) per
       // Core §8. Depth bounded to 8 + arrayLimit 64 to close the DoS surface
@@ -518,6 +595,11 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
   // reference source-webhook contract still emits the same typed envelope as
   // handler-owned resource_limit errors; other transport errors retain
   // Fastify's default handling.
+  fastify.setNotFoundHandler((request, reply) => {
+    const message = `Route ${request.method}:${request.raw.url} not found`;
+    refuse(request, reply, 404, { error: "Not Found", message, statusCode: 404 });
+  });
+
   fastify.setErrorHandler((error, request, reply) => {
     const { code, statusCode } = error as { readonly code?: unknown; readonly statusCode?: unknown };
     if (request.url.startsWith("/v1/owner/reachability")) {
@@ -1258,6 +1340,11 @@ function buildRouteOptions({
  *   logger
  *     Pre-built Pino logger; otherwise built from `buildLogger()`.
  *
+ *   refusalBeforeRoute
+ *     The app's own answer to a request that the HTTP layer refuses before a
+ *     route runs (no such route, an unreadable or too long address), or null
+ *     to keep the framework's.
+ *
  *   __requestValidationAllowlistForTest
  *     Test-only injection. When present (must be a Set or array of
  *     operation ids), this app instance treats those op ids as
@@ -1273,11 +1360,12 @@ function buildRouteOptions({
  */
 export function createApp({
   logger,
+  refusalBeforeRoute,
   __requestValidationAllowlistForTest,
   __startupProfileNameForTest,
 }: CreateAppOptions = {}) {
   const loggerInstance = logger ?? buildLogger();
-  const fastify = buildFastify({ loggerInstance });
+  const fastify = buildFastify({ loggerInstance, refusalBeforeRoute });
   if (logger === undefined) {
     // This app built its own logger, so closing the app releases the logger's
     // worker thread. A caller that passes a logger keeps ownership of it.

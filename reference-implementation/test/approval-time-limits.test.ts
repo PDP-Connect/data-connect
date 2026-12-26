@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalTimeLimits } from "../vendor/display/src/index.ts";
+import { approvalDateFacts, approvalTimeLimits } from "../vendor/display/src/index.ts";
 
 const plain = (lines: string[]) => lines.map((line) => line.replaceAll("\u00a0", " "));
 
@@ -40,4 +40,18 @@ test("a limit on a date the source can leave empty says that records without one
 
 test("no dates, no lines", () => {
   assert.deepEqual(approvalTimeLimits(null, { contentMayExceed: true, continuous: true, undatedPossible: true }), []);
+});
+
+test("a page where the person sets the dates says the same facts, and what an open end means", () => {
+  const facts = approvalDateFacts({ contentMayExceed: true, continuous: true, endOpen: true, undatedPossible: true });
+  assert.deepEqual(facts, [
+    "Records without a date are not included.",
+    "Some of these records can contain data from outside these dates.",
+    "Without an end date, new records are included as they arrive.",
+    "The app can see when a record leaves these dates because its own date changed.",
+  ]);
+  const stated = approvalTimeLimits({ field: "sent_on", since: "2026-01-05" }, { contentMayExceed: true, continuous: true, undatedPossible: true });
+  for (const fact of facts.filter((line) => !line.startsWith("Without an end"))) assert.ok(stated.includes(fact), fact);
+  assert.deepEqual(approvalDateFacts({}), []);
+  assert.deepEqual(approvalDateFacts({ continuous: true }), ["The app can see when a record leaves these dates because its own date changed."]);
 });

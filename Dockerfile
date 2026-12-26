@@ -41,7 +41,7 @@
 # binary into this image would silently reverse that policy, not just port
 # pdpp's Dockerfile.
 
-ARG NODE_VERSION=24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+ARG NODE_VERSION=24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 FROM node:${NODE_VERSION} AS base
 
@@ -95,6 +95,7 @@ COPY reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz reference
 # The reference implementation depends on @opendatalabs/data-connectors-tools
 # through a vendored tarball (see vendor/data-connectors-tools.md).
 COPY vendor/data-connectors-tools-*.tgz vendor/
+COPY vendor/data-connectors-tools-tar-8.patch vendor/
 
 # --frozen-lockfile installs exactly what pnpm-lock.yaml records. --prod leaves
 # devDependencies (including the excluded polyfill-connectors tarball) out.

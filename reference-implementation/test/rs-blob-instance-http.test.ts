@@ -112,11 +112,9 @@ test("an owner may name the file's instance by the handle the owner's rows carry
 	const rows = (await fx.owner(`/v1/streams/attachments/records?${OWNER}`)).body.data as { instance_id: string }[];
 	const handle = rows[0]?.instance_id as string;
 	assert.notEqual(handle, INTERNAL_A, "the row carries the owner's handle");
-	for (const key of ["instance_id", "connection_id"]) {
-		const file = await fx.owner(`/v1/blobs/${BLOB_ID}?${key}=${handle}&${OWNER}`);
-		assert.equal(file.status, 200, `${key}: ${file.text}`);
-		assert.equal(file.text, BYTES.toString());
-	}
+	const file = await fx.owner(`/v1/blobs/${BLOB_ID}?instance_id=${handle}&${OWNER}`);
+	assert.equal(file.status, 200, file.text);
+	assert.equal(file.text, BYTES.toString());
 	for (const path of ["/v1/streams", "/v1/streams/attachments", "/v1/streams/attachments/records"]) {
 		const reply = await fx.owner(`${path}?connection_id=${handle}&${OWNER}`);
 		assert.equal(reply.status, 200, `${path}: ${reply.text}`);
@@ -225,10 +223,15 @@ test("a search hit whose link names an instance outside the app's set loses the 
 	});
 });
 
-test("owner reads without an instance are unchanged: the bare link still serves the file", async (t) => {
+test("an owner's file request names its instance too: without one it is refused, whatever else it carries", async (t) => {
 	const fx = await oneInstanceFixture(t);
-	const bare = await fx.owner(`/v1/blobs/${BLOB_ID}?${OWNER}`);
-	assert.equal(bare.status, 200, bare.text);
+	for (const selector of ["", `connection_id=${INTERNAL_A}&`, `connector_instance_id=${INTERNAL_A}&`]) {
+		const bare = await fx.owner(`/v1/blobs/${BLOB_ID}?${selector}${OWNER}`);
+		assert.equal(bare.status, 400, `${selector}: ${bare.text}`);
+		const error = bare.body.error as { code: string; message: string; param: string };
+		assert.deepEqual([error.code, error.param], ["invalid_request", "instance_id"], selector);
+		assert.match(error.message, /fetch_url/);
+	}
 	const unknownInstance = await fx.owner(`/v1/blobs/${BLOB_ID}?${OWNER}&instance_id=cin_never_existed`);
 	assert.equal(unknownInstance.status, 404, unknownInstance.text);
 	assert.equal((unknownInstance.body.error as { code: string }).code, "blob_not_found");

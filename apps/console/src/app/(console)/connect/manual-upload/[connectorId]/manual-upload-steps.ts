@@ -41,3 +41,11 @@ export function exportInstructions(methods: readonly AcquisitionMethodLike[]): E
   }
   return { links, steps };
 }
+
+/** "Open Health. Tap your picture." becomes two lines; a sentence ends at . ! or ? before a capital or digit. */
+export function oneSentencePerLine(step: string): string[] {
+  return step
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'“(])/u)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}

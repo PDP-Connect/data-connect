@@ -42,6 +42,7 @@ let summaryFail = false;
 let summaryReads = 0;
 let markSummaryStarted = () => {};
 let todayChoicesGate: Promise<void> = Promise.resolve();
+let todayChoicesFail = false;
 const list = () => ({ data: [], has_more: false });
 const liveSource = {
   getDatasetSummary: async () => {
@@ -72,13 +73,15 @@ mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: {
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
   loadConnectorSummaryPage: async () => sourceReadFails ? { kind: "error", message: "Could not load this page." } : { kind: "ok", items: sources, hasMore: false },
 } });
-mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
+mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: addCatalog, catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: addLifecycle }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
-mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return { hidden: [], state: "ready" }; } } });
+mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return todayChoicesFail ? { state: "unavailable" } : { hidden: [], state: "ready" }; } } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { presentTimelineRecords: async () => [] } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
+let addCatalog: readonly unknown[] = [];
+let addLifecycle: (entry: { connectorKey: string }) => unknown = () => null;
 const demoInputs = import("./components/views/standing-demo-data.ts");
 const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/apps/${id}`, grants: "/apps", source: (id: string) => `/sources/${id}`, sources: "/sources" };
 const page = import("./page.tsx");
@@ -90,6 +93,7 @@ async function reset() {
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
   appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false; invited = false; roleReadFails = false;
+  todayChoicesFail = false;
   summaryFail = false;
   summaryReads = 0;
   markSummaryStarted = () => {};
@@ -491,6 +495,20 @@ test("with no data source the setup page still shows, with the apps read first",
   assert.equal((await standing(result)).type, await homeSetupType());
 });
 
+test("the setup page shows the marks of data sources that Add offers, and of no other", async () => {
+  const { amazon, claudeCode, installed, ynab } = await import("./sources/add/add-flow-fixtures.ts");
+  const { default: Page } = await page;
+  await reset(); sources = [];
+  addCatalog = [{ ...amazon, publicTier: "supported" }, { ...ynab, publicTier: "development" }, { ...claudeCode, publicTier: "supported" }];
+  addLifecycle = (entry) => installed(entry.connectorKey);
+  try {
+    const setup = await standing(await Page({ searchParams: Promise.resolve({}) }));
+    const slot = setup.props.offeredSourcesSlot.props.children;
+    const marks = (await slot.type(slot.props)).props.children as { props: { connectorId: string } }[];
+    assert.deepEqual(marks.map((mark) => mark.props.connectorId).sort(), [amazon.connectorKey, claudeCode.connectorKey].sort());
+  } finally { addCatalog = []; addLifecycle = () => null; }
+});
+
 test("the setup page is told whether the person was invited to this server", async () => {
   const { default: Page } = await page;
   for (const asInvited of [false, true]) {
@@ -557,4 +575,15 @@ test("Home counts the scripts Apps lists under Full access: not a small approval
   const unknown = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
   assert.match(unknown, /Atlas/);
   assert.doesNotMatch(unknown, /full access/);
+});
+
+test("Home hides new records when the choices for Home cannot load, says why and offers Try again", async () => {
+  const { default: Page } = await page;
+  await reset(); todayChoicesFail = true;
+  const body = await standing(await Page({ searchParams: Promise.resolve({}) }));
+  const region = body.props.recordsSlot.props.children.props.children;
+  const { document } = new JSDOM(renderToStaticMarkup(await region.type(region.props))).window;
+  assert.equal(document.querySelector("p")?.textContent, "New records are hidden because your choices for Home couldn’t load.");
+  assert.equal(document.querySelector("button")?.textContent, "Try again");
+  assert.ok(![...document.querySelectorAll("h2")].some((heading) => heading.textContent === "New in your data"));
 });

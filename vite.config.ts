@@ -54,6 +54,7 @@ export default defineConfig({
       "scripts/parent-lifeline.test.mjs",
       "scripts/check-polyfill-connector-type-shims.test.ts",
       "scripts/stage-generations.test.js",
+      "scripts/connector-archive-reader.test.mjs",
       "scripts/vendored-connector-tools.test.mjs",
       "scripts/verify-release-ref.test.mjs",
       "scripts/verify-installed-dependencies.test.mjs",

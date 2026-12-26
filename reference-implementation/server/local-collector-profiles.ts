@@ -177,7 +177,12 @@ function isLaterRelease(left: unknown, right: unknown): boolean {
 export function deviceProfileOverStored<T extends Manifest>(pinned: T, stored: Manifest | null | undefined): T {
   const merged = withStoredOnlyStreams(pinned, stored);
   if (merged === pinned || !pinned.source_declaration) return merged;
-  return { ...merged, source_declaration: withStoredOnlyStreams(pinned.source_declaration, stored?.source_declaration) };
+  const declaration = pinned.source_declaration as Manifest;
+  const kept = withStoredOnlyStreams(declaration, stored?.source_declaration);
+  if (kept === declaration) return merged;
+  // This server wrote the union, so it is not the content the publisher named: one version names one content.
+  const digest = createHash("sha256").update(JSON.stringify(kept.streams)).digest("hex");
+  return { ...merged, source_declaration: { ...kept, declaration_version: `${String(declaration.declaration_version)}+kept.${digest}` } };
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -63,11 +64,35 @@ test("installed connectors import shared ESM dependencies from the staged RI", (
   )
   writeFileSync(
     join(packageRoot, "index.mjs"),
-    'export const marker = "bundled patchright"\n'
+    `class Frame { evaluate(...args) { return args } evaluateHandle(...args) { return args } waitForFunction(...args) { return args } }
+class Page extends Frame { mainFrame() { return new Frame() } }
+const context = { pages: () => [new Page()], on() {} }
+const browser = { contexts: () => [context], on() {} }
+const chromium = {
+  connect: async () => browser,
+  connectOverCDP: async () => browser,
+  launch: async () => browser,
+  launchPersistentContext: async () => context,
+}
+export { chromium }
+export default { chromium }
+export const marker = "bundled patchright"
+`
   )
   writeFileSync(
     connectorEntrypoint,
-    'const { marker } = await import("patchright"); process.stdout.write(marker)\n'
+    `const { chromium, marker } = await import("patchright")
+const [page] = (await chromium.connectOverCDP("")).contexts()[0].pages()
+const calls = [
+  page.evaluate("script", "arg", { exposeFunctions: true }, false),
+  page.mainFrame().evaluateHandle("script", undefined, undefined, true),
+  page.evaluate("script", "arg", { isolatedContext: false }),
+  page.evaluate("script"),
+  page.waitForFunction("script", "arg", { timeout: 1 }),
+  page.waitForFunction("script", "arg", { isolatedContext: true }),
+]
+process.stdout.write(JSON.stringify({ calls, marker }))
+`
   )
   const unhooked = spawnSync(process.execPath, [connectorEntrypoint], {
     cwd: connectorRoot,
@@ -96,5 +121,15 @@ test("installed connectors import shared ESM dependencies from the staged RI", (
     0,
     `generated RI launcher failed: ${packaged.stderr}`
   )
-  assert.match(packaged.stdout, /bundled patchright$/)
+  assert.deepEqual(JSON.parse(packaged.stdout), {
+    calls: [
+      ["script", "arg", { exposeFunctions: true, isolatedContext: false }],
+      ["script", null, { isolatedContext: true }],
+      ["script", "arg", { isolatedContext: false }],
+      ["script"],
+      ["script", "arg", { isolatedContext: false, timeout: 1 }],
+      ["script", "arg", { isolatedContext: true }],
+    ],
+    marker: "bundled patchright",
+  })
 })

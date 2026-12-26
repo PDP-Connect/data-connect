@@ -34,6 +34,7 @@ import {
 import { awaitsBrowserLogin } from "../../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { normalizeInteractionPrompt } from "../../../syncs/[runId]/stream/interaction-prompt.ts";
 import {
+  browserStepWhileRunning,
   selectNoAssistanceStreamState,
 } from "../../../syncs/[runId]/stream/stream-state.ts";
 import { ResolvedSurface, StreamSurface } from "../../../syncs/[runId]/stream/stream-viewer.tsx";
@@ -165,7 +166,7 @@ export default async function RunInteractionStreamPage({
   let envelope: TimelineEnvelope | null;
   let runStatus: RunStatusEnvelope | null;
   try {
-    [envelope, runStatus] = await Promise.all([getRunTimeline(runId, { cursor: null }), getRunStatus(runId)]);
+    [envelope, runStatus] = await Promise.all([getRunTimeline(runId, { newest: true }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
@@ -201,7 +202,10 @@ export default async function RunInteractionStreamPage({
   if (!envelope.terminal_status && pendingCodeAssistance(currentAssistance)) {
     redirect(`/sync-history/${encodeURIComponent(runId)}`);
   }
-  const streamableAssistance = getCurrentBrowserSurfaceAssistance(envelope.events);
+  const streamableAssistance = browserStepWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), {
+    runHandleStatus: runStatus?.status ?? null,
+    terminalStatus: envelope.terminal_status,
+  });
   const connectorId = getConnectorIdFromTimeline(envelope.events);
   const connectorInstanceId = runStatus?.connector_instance_id ?? getConnectorInstanceIdFromTimeline(envelope.events);
   const connector = await resolveConnectorContext(connectorId, connectorInstanceId);

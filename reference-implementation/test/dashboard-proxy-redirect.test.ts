@@ -26,13 +26,13 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import http from "node:http";
 import { dirname } from "node:path";
 import type { Readable } from "node:stream";
 import test, { after } from "node:test";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { ensureConsoleBuild, releaseConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -94,21 +94,6 @@ async function closeServer(server: ClosableServer): Promise<void> {
     });
 
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
-}
-
-async function allocatePort(): Promise<number> {
-  const server = http.createServer((_req, res) => {
-    res.statusCode = 204;
-    res.end();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : null;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (!port) {
-    throw new Error("Failed to allocate an ephemeral port");
-  }
-  return port;
 }
 
 async function waitForHttpStatus(
@@ -254,7 +239,7 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
  */
 async function startStackOnFreePort(attempts = 3) {
   for (let attempt = 1; ; attempt += 1) {
-    const webOrigin = `http://127.0.0.1:${await allocatePort()}`;
+    const webOrigin = `http://127.0.0.1:${await loopbackPort()}`;
     const server = await startServer({
       asPort: 0,
       dbPath: ":memory:",

@@ -76,7 +76,7 @@ runs:
 
     - name: Install Patchright Chromium before saving
       id: prepare-save
-      if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.warm-only == 'true'))
+      if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.ref == 'refs/heads/main' && inputs.warm-only == 'true'))
       shell: bash
       run: pnpm exec patchright install chromium
 

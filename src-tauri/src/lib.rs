@@ -144,13 +144,10 @@ pub fn run() {
             #[cfg(desktop)]
             unified::focus_or_bootstrap(_app.clone());
         }))
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 // Restore only size/position. VISIBLE would fight the console

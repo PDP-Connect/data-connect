@@ -83,7 +83,11 @@ async function allow(authorizeUrl: string, connectorId: string): Promise<{ locat
     state: ask("state"),
   });
   form.set("redirect_uri", ask("redirect_uri"));
-  form.set("consent_challenge", mustExist(consent.searchParams.get("challenge"), "a consent challenge"));
+  const challenge = mustExist(consent.searchParams.get("challenge"), "a consent challenge");
+  form.set("consent_challenge", challenge);
+  const review = await fetch(new URL(`/oauth/authorize/consent-challenges/${challenge}`, asked));
+  assert.equal(review.status, 200, "the challenge offers a review");
+  form.set("review_digest", ((await review.json()) as { reviewDigest: string }).reviewDigest);
   form.set("confirm_reviewed_decision", "1");
   const allowed = await fetch(`${asked.origin}/oauth/authorize/mcp-package`, { body: form, method: "POST", redirect: "manual" });
   assert.equal(allowed.status, 302, await allowed.clone().text());

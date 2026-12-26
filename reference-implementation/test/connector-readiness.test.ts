@@ -537,6 +537,38 @@ test("a verified, browser-bound package that declares no collection is unavailab
   assert.equal(hostAsked, false, "no host probe for a package that cannot collect");
 });
 
+/** What a run needs, and whether this runtime starts it: the cases `planBindingPlacement` decides. */
+const RUN_CASES = [
+  { bindings: BROWSER_BINDINGS, name: "only what the runtime supplies", starts: true },
+  { bindings: { ...BROWSER_BINDINGS, browser: { features: ["host_download_capture"], required: true } }, name: "a required feature it lacks", starts: false },
+  { bindings: { ...BROWSER_BINDINGS, network: { constraints: { hosts: ["https://acme.example"] }, required: true } }, name: "a constraint it does not enforce", starts: false },
+  { bindings: { ...BROWSER_BINDINGS, network: { features: ["page_response_observation"], required: false } }, name: "an optional feature it lacks", starts: true },
+];
+
+for (const { bindings, name, starts } of RUN_CASES) {
+  test(`a connector that needs ${name} is ${starts ? "offered" : "not offered"}, before and after its package is installed`, async () => {
+    let hostAsked = false;
+    const checkHost = async () => {
+      hostAsked = true;
+      return { ready: true };
+    };
+    const resolverFor = (service: Pick<ConnectorInstallService, "catalog" | "inspectSelected">) =>
+      createBrowserEnrollmentReadinessResolver({ checkHost, installService: service });
+    const offered = await resolverFor({
+      catalog: async () => [catalogEntry("acme-shop", DIGEST_V1, "1.0.0", bindings)],
+      inspectSelected: async () => ({ status: "none" }),
+    }).resolve("acme-shop");
+    const installed = await resolverFor({
+      catalog: async () => [],
+      inspectSelected: async () => activeArtifact({ bindings }),
+    }).resolve("acme-shop");
+    assert.deepEqual([offered.action, offered.reason], starts ? ["install", "not_installed"] : ["unavailable", "not_supported"]);
+    assert.deepEqual([installed.action, installed.reason], starts ? ["connect", "runnable"] : ["unavailable", "not_supported"]);
+    assert.equal(hostAsked, starts, "the host is asked only for a connector that a run would start");
+    assert.equal(offered.browser_bound && installed.browser_bound, true, "the routes stay reachable for an existing connection");
+  });
+}
+
 test("only an explicit implemented:false withholds connect; an absent or other declaration does not", async () => {
   for (const capabilities of [undefined, {}, { collection: {} }, { collection: { implemented: true } }]) {
     const resolver = createBrowserEnrollmentReadinessResolver({

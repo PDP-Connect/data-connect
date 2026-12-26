@@ -9,6 +9,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import {
   REFERENCE_IMPL_DIR,
   SPOTIFY_CONNECTOR_KEY,
@@ -76,12 +77,12 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
   ) as TestManifest;
   let server = await startServer({
     ownerAuthSubjectId: "cli_owner",
-    asPort: 0,
+    asPort: await loopbackPort(),
     dbPath,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
-    rsPort: 0,
+    rsPort: await loopbackPort(),
   });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -108,7 +109,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
       client_id: "concert_recommendation_app",
       purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
       purpose_description: "Recommend concerts and nearby live events",
-      source: { id: spotifyManifest.connector_id, kind: "connector" },
+      source: { id: spotifyManifest.connector_id },
       streams: [{ fields: ["*"], name: "top_artists" }],
     });
 
@@ -235,7 +236,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts based on listening history",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -269,7 +270,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain grant-scoped state through the CLI timeline reader",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
@@ -519,7 +520,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
@@ -832,7 +833,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time using the basic top-artist subset",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [
           {
             fields: ["id", "name", "genres"],
@@ -914,7 +915,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts using a chosen artist subset",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [
           {
             fields: ["*"],
@@ -1003,7 +1004,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Recommend concerts using top artists only",
-          source: { id: spotifyManifest.connector_id, kind: "connector" },
+          source: { id: spotifyManifest.connector_id },
           streams: [{ name: "top_artists", view: "basic" }],
         });
 
@@ -1057,7 +1058,7 @@ describe("PDPP CLI smoke", () => {
             client_id: "concert_recommendation_app",
             purpose_code: "https://pdpp.dev/purpose/personalization",
             purpose_description: "Recommend concerts using top artists only",
-            source: { id: spotifyManifest.connector_id, kind: "connector" },
+            source: { id: spotifyManifest.connector_id },
             streams: [{ name: "top_artists", view: "basic" }],
           });
           const rejectedResp = await scenario.trigger(approved.token);
@@ -1137,7 +1138,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts from recent listening only",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [
           {
             fields: ["*"],

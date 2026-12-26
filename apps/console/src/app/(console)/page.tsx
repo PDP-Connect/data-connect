@@ -35,6 +35,7 @@ import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
 import { getWebPushConfig } from "./lib/ref-client.ts";
 import { WebPushSettings } from "./components/web-push-settings.tsx";
+import { TryAgain } from "./components/try-again.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
@@ -56,7 +57,7 @@ import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { readUpdateReadyFor } from "./sources/update-ready-for.ts";
 import { personMayChangeInstall } from "./settings/owner-sessions-data.ts";
 import { withDistinctMarks } from "./lib/resolve-connector-icon.ts";
-import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
+import { buildAddSourceList, offeredToEveryone } from "./sources/add/add-source-list-model.ts";
 import { ReferenceServerUnreachableError } from "./lib/owner-token.ts";
 import { readTodayKindChoices } from "./lib/show-on-today.ts";
 import { extractReadinessInputs } from "./components/deployment-readiness-rows.ts";
@@ -267,7 +268,7 @@ async function HomeApps({ apps, inputs, language, zone, offset, clock }: { apps:
 async function HomeOfferedSources() {
   const offered = await safeRead(
     "offered_sources",
-    async () => withDistinctMarks(buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows, 5),
+    async () => withDistinctMarks(offeredToEveryone(buildAddSourceList(await readAddSourceCatalog({ withAccounts: false }))), 5),
     [],
   );
   if (offered.value.length === 0) { return null; }
@@ -323,7 +324,7 @@ async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZo
 }) {
   const [read, language] = await Promise.all([records, readPersonLanguage()]);
   if (read.kind === "choices-unavailable") {
-    return <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup>;
+    return <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p><TryAgain /></RowGroup>;
   }
   return <HomeRecentRecords read={read} sources={sources} language={language} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }

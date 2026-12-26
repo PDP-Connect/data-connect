@@ -55,6 +55,7 @@ function reservation(overrides: Record<string, unknown> = {}) {
     deviceId: "dev_attempt_context",
     manifestFingerprint: fingerprintDeviceAttemptManifest(OLD_MANIFEST),
     recordCount: 1,
+    refusedPositions: [] as number[],
     semanticCapabilityIdentity: "model=attempt-a;dimensions=3;metric=cosine",
     sourceInstanceId: "src_attempt_context",
     ...overrides,
@@ -101,9 +102,10 @@ async function proveAttemptFences({ store, replaceManifest, advancePrefix }: Pro
     ...first,
     manifestFingerprint: fingerprintDeviceAttemptManifest(NEW_MANIFEST),
   };
-  await store.refreshProcessingAttemptContext({ ...rebuilt, submittedCount: 2 });
+  await store.refreshProcessingAttemptContext({ ...rebuilt, refusedPositions: [1], submittedCount: 2 });
   const restarted = mustExist(await store.getBatchOutcome(first.deviceId, first.batchId), "restarted outcome exists");
   assert.equal(restarted.durablePrefixCount, 0, "another manifest can accept other records, so the prefix restarts");
+  assert.deepEqual(restarted.recordPositions, { refused: [1], saved: [] }, "what the first attempt refused is not known");
   await advancePrefix(rebuilt);
   const accepted = mustExist(
     await store.completeProcessingBatch({

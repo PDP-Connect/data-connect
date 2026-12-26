@@ -42,9 +42,10 @@ export function nextVersion(base, messages) {
       : `${major}.${minor}.${patch + 1}`
 }
 
+// A release loses its unsigned Mac files once the signed ones are there.
 const DESKTOP_INSTALLERS = [
-  /_(?:arm64|aarch64)\.dmg$/,
-  /_x86_64\.dmg$/,
+  /_(?:arm64|aarch64)(?:_signed)?\.dmg$/,
+  /_x86_64(?:_signed)?\.dmg$/,
   /\.deb$/,
   /\.AppImage$/,
   /-setup\.exe$/,
@@ -142,14 +143,28 @@ function plan(ref = "origin/main") {
   if (result.reason) console.log(result.reason)
 }
 
+// What a change of the website's words or looks touches, and no installer or image is made from.
+const WEBSITE = ["apps/site", "README.md", ".github/workflows/site-follow.yml"]
+
+// The newest commit of main that changes more than the website. A merge that changes only the website releases nothing,
+// and the commit before it stays the one to release.
+export const newestAppCommit = (main, run = git) =>
+  run(["rev-list", "-1", "--first-parent", main, "--", ".", ...WEBSITE.map(path => `:(exclude,top)${path}`)])
+
 function prepare() {
   const repo = process.env.GITHUB_REPOSITORY
   const sha = git(["rev-parse", "HEAD"])
-  // workflow_run can complete out of order. Only release the current main head.
+  // workflow_run can complete out of order. Only the newest commit is released: by itself the newest that changes the
+  // app, and on a person's request whatever main is at.
   const main = JSON.parse(gh(["api", `repos/${repo}/git/ref/heads/main`]))
     .object.sha
-  if (sha !== main) {
-    console.log("Superseded by a newer main commit; skipping")
+  let target = main
+  if (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch") {
+    git(["fetch", "--quiet", "origin", main])
+    target = newestAppCommit(main)
+  }
+  if (sha !== target) {
+    console.log(sha === main ? "Only the website changed; nothing to release" : "Superseded by a newer main commit; skipping")
     return
   }
   const { base, version, releases, tags, reason } = releasePlan(repo, "HEAD", sha)

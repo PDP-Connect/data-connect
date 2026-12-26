@@ -31,7 +31,7 @@
 import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
 import { systemScope } from "./person-scope.ts";
-import { queueOffsetSortValueRepairs, runRecordDerivedRepairRound } from "./record-derived-repair.ts";
+import { queueOffsetSortValueRepairs, runBackgroundRecordDerivedRepairRound } from "./record-derived-repair.ts";
 import { runRecordLiveCountSeedRound } from "./record-live-count-seeding.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
@@ -72,6 +72,7 @@ export interface ConnectorMaintenanceSweepOptions {
   readonly evidenceSweepMaxDurationMs?: number;
   readonly evidenceSweepPageSize?: number;
   readonly nowIso?: () => string;
+  readonly offsetSortValueSearchMaxDurationMs?: number;
   /**
    * Fires once the eligible dirty backlog has gone `NO_PROGRESS_ALERT_THRESHOLD_PASSES`
    * consecutive rounds without shrinking or a complete-set prune (design
@@ -128,7 +129,6 @@ export interface ConnectorMaintenanceSweepOptions {
    * engine, no new table.
    */
   readonly runHistoryBackfillStage?: ResumableRunHistoryBackfillStage;
-  readonly recordDerivedRepairMaxDurationMs?: number;
   readonly recordLiveCountSeedMaxDurationMs?: number;
   readonly searchIndexDirtyReconcileMaxDurationMs?: number;
   readonly searchIndexDirtyReconcilePageSize?: number;
@@ -546,16 +546,9 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     }).catch((err) => {
       onPhaseError?.("search_index_dirty", err);
     }),
-    // Resumes record-column repairs a manifest publication queued (for
-    // example after the server stopped mid-repair), one bounded slice a tick.
-    runRecordDerivedRepairRound(RECORD_DERIVED_REPAIR_SCOPE, {
-      maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000,
-    }).catch((err) => {
-      onPhaseError?.("record_derived_repair", err);
-    }),
     // Finds, once per database, what an older version stored in an order that is not time order.
     queueOffsetSortValueRepairs(RECORD_DERIVED_REPAIR_SCOPE, {
-      maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000,
+      maxDurationMs: options.offsetSortValueSearchMaxDurationMs ?? 2000,
     }).catch((err) => {
       onPhaseError?.("record_derived_repair", err);
     }),
@@ -566,4 +559,29 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
       }
     ),
   ]);
+}
+
+/**
+ * How much of each minute the record-column repair may take. A page is about 256 records and gives the connection's
+ * write turn back, so a sync waits for one page. At 25 seconds a stream of some million records takes hours, not days.
+ */
+export const RECORD_DERIVED_REPAIR_MAX_DURATION_MS = 25_000;
+
+/**
+ * Resumes the record-column repairs that a manifest publication queued, one bounded round a tick. It is not a phase of
+ * `runConnectorMaintenanceSweep`, because a tick of that waits for its slowest phase.
+ */
+export function createRecordDerivedRepairSweep(options: { readonly maxDurationMs?: number } = {}): {
+  run: () => Promise<void>;
+  /** Ends a round after the page it is on. Later ticks do nothing. */
+  stop: () => void;
+} {
+  const maxDurationMs = options.maxDurationMs ?? RECORD_DERIVED_REPAIR_MAX_DURATION_MS;
+  let stopped = false;
+  return {
+    run: () => runBackgroundRecordDerivedRepairRound(RECORD_DERIVED_REPAIR_SCOPE, { maxDurationMs, stopped: () => stopped }),
+    stop: () => {
+      stopped = true;
+    },
+  };
 }

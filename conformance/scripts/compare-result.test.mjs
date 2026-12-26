@@ -26,6 +26,18 @@ test("lost measured pass is red after a decline or disappearance", () => {
   assert.equal(compare([row("pass")], [row("fail")]).findings[0].status, "REGRESSED");
 });
 
+test("a lost pass is shown with the suite's reason", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "dc-conformance-reason-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [base, current, summary] = ["base.json", "current.json", "step.md"].map((name) => join(dir, name));
+  const reasons = [{ code: "control:client-callback", text: "Could not bind\nport 31878 | taken." }];
+  writeFileSync(base, JSON.stringify(report([row("pass")])));
+  writeFileSync(current, JSON.stringify(report([{ ...row("not-run"), reasons }])));
+  assert.equal(main(["--base", base, "--new", current, "--summary", summary]), 1);
+  assert.ok(readFileSync(summary, "utf8").includes(
+    "| pass | not-run | LOST (control:client-callback: Could not bind port 31878 \\| taken.) |"));
+});
+
 test("new failure is red both from an old non-pass and under another role", () => {
   for (const [base, current] of [
     [[row("not-run")], [row("fail")]],
@@ -46,15 +58,19 @@ test("gains are reported and green", () => {
 
 test("stable fail, inconclusive and not-run are green with no new passes claimed", () => {
   const unchanged = [row("fail"), row("not-run", { id: "4.6-4" }), row("inconclusive", { id: "4.6-5" })];
-  assert.deepEqual(compare(unchanged, unchanged), { findings: [], exit: 0 });
+  assert.deepEqual(compare(unchanged, unchanged), { findings: [], moved: false, exit: 0 });
 });
 
-test("different suite revision or Core text refuses comparison", () => {
-  const records = [row("pass")];
-  const base = report(records);
+test("another suite revision or Core text shows the changes and stays red until a new baseline", () => {
+  const base = report([row("pass")]);
+  const records = [row("pass"), row("fail", { id: "4.6-4" })];
   for (const current of [report(records, "c".repeat(40)), report(records, base.suite.revision, "d".repeat(64))]) {
-    assert.throws(() => compareResults(base, current), /Record a new baseline with the pin change/u);
+    const out = compareResults(base, current);
+    assert.equal(out.moved, true);
+    assert.deepEqual(out.findings.map(({ status }) => status), ["NEW FAIL"]);
+    assert.equal(compareResults(base, { ...current, records: base.records }).exit, 1);
   }
+  assert.throws(() => compareResults(base, { records }), /Missing suite revision or Core digest/u);
 });
 
 test("duplicate or malformed rows cannot be silently collapsed", () => {

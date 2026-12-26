@@ -103,10 +103,12 @@ function expandBaseline(base) {
 }
 
 export function compareResults(base, current) {
-  // A suite or Core text change can change the test catalogue; compare only like for like.
-  if (!same(base?.suite?.revision, current?.suite?.revision) || !same(base?.spec?.sha256, current?.spec?.sha256)) {
-    throw new Error("Suite revision or Core text differs. Record a new baseline with the pin change.");
+  // Another suite revision or Core text can ask for more. The table then shows what changed, and the comparison stays
+  // red until a person has read it and recorded a new baseline with the pin change.
+  for (const { suite, spec } of [base, current]) {
+    if (!same(suite?.revision, suite?.revision) || !same(spec?.sha256, spec?.sha256)) throw new Error("Missing suite revision or Core digest.");
   }
+  const moved = base.suite.revision !== current.suite.revision || base.spec.sha256 !== current.spec.sha256;
   const before = base.format === undefined ? rows(base, "baseline") : expandBaseline(base);
   const after = rows(current, "joined assessment");
   const findings = [];
@@ -127,17 +129,23 @@ export function compareResults(base, current) {
       if (priorRank >= 0 && currentRank > priorRank) status = "WORSE";
       else if (failed(a) && !failed(b)) status = "FAILURE NO LONGER MEASURED";
     }
-    if (status) findings.push({ id, role, prior: description(a), now: description(b), status });
+    // A lost pass may come from the measurement itself, so the suite's own reason stands beside it.
+    const reason = status === "LOST" && b?.reasons?.map(({ code, text }) => `${code}: ${text}`).join("; ");
+    if (status) findings.push({ id, role, prior: description(a), now: description(b), status, ...(reason ? { reason } : {}) });
   }
-  return { findings, exit: findings.some(({ status }) => regressions.has(status)) ? 1 : 0 };
+  return { findings, moved, exit: moved || findings.some(({ status }) => regressions.has(status)) ? 1 : 0 };
 }
 
-function render({ findings }) {
+const cell = (text) => text.replaceAll(/\s+/gu, " ").replaceAll("|", "\\|");
+
+function render({ findings, moved }) {
   return [
     "\n### Regression comparison\n",
+    ...(moved ? ["The suite or the Core text changed since the baseline. A rule below can be new or stricter, so a failure can be a true gap. Read the table, then record a new baseline in this pull request.\n"] : []),
     "| Record | Role | Baseline | New | Status |",
     "| --- | --- | --- | --- | --- |",
-    ...findings.map(({ id, role, prior, now, status }) => `| ${id} | ${role || "-"} | ${prior} | ${now} | ${status} |`),
+    ...findings.map(({ id, role, prior, now, status, reason }) =>
+      `| ${id} | ${role || "-"} | ${prior} | ${now} | ${status}${reason ? ` (${cell(reason)})` : ""} |`),
     ...(findings.length ? [] : ["| — | — | — | — | No reportable changes |"]),
     "",
   ].join("\n");

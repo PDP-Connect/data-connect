@@ -121,6 +121,8 @@ describe("reference workflow classifier", () => {
     })
     expect(decide(postgresPath, "gate", "decide", paths)).toEqual({
       scope, run: String(scope !== "console-only"),
+      // The files that only repeat the memory lane are left out only where that lane runs too.
+      postgres_files_only: scope === "full" || scope === "reference" ? "1" : "0",
     })
   })
 
@@ -136,7 +138,13 @@ describe("reference workflow classifier", () => {
       test_file_ratchets: String(env.DIFF_FAIL === "true"),
     })
     expect(decide(postgresPath, "gate", "decide", [consoleStyle], env)).toEqual({
-      scope: "full", run: "true",
+      scope: "full", run: "true", postgres_files_only: env.BASE_REF === "main" ? "0" : "1",
+    })
+  })
+
+  it.each(["schedule", "workflow_dispatch"])("runs every PostgreSQL file on %s, where the memory lane does not run beside it", (event) => {
+    expect(decide(postgresPath, "gate", "decide", [consoleStyle], { EVENT: event, EVENT_NAME: event })).toEqual({
+      scope: "full", run: "true", postgres_files_only: "0",
     })
   })
 

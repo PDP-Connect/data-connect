@@ -15,6 +15,7 @@ import {
   hasPrimaryOwnerLocalDeviceRemediation,
   isSetupInProgressConnector,
   primaryOwnerActionRemediation,
+  formatPrimaryVerdictAction,
   primaryRequiredAction,
   projectSourceActionability,
   RESUME_PAUSED_CTA_LABEL,
@@ -1092,4 +1093,10 @@ test("a paused source offers Resume as an available action, not as owner-blockin
   // `needs_owner` here; the lifecycle check must still win.
   assert.equal(groups.needsOwner.length, 0);
   assert.equal(sourceAttentionHeadline(groups).needsYou, 0);
+});
+
+test("a switched-off schedule is a frequency the person chose, so it is never offered as a step", () => {
+  const verdict = { channel: "calm", required_actions: [{ affects: [], audience: "owner", cta: "Resume schedule", kind: "reattach_schedule", satisfied_when: { kind: "schedule_attached_and_enabled" }, surface: { kind: "schedule" }, terminal: false, urgency: "soon" }] } as never;
+  assert.equal(primaryRequiredAction(verdict), null);
+  assert.equal(formatPrimaryVerdictAction(verdict), null);
 });

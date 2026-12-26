@@ -45,10 +45,12 @@ async function connectOnDesktop(serverAddress: ServerAddress, answer: unknown = 
   }
 }
 
-test("an admin of a desktop-run server sees the password step and the remote-access panel", async () => {
+test("an admin of a desktop-run server sees the password step, and the remote-access panel once a password is set", async () => {
   const seen = await connectOnDesktop({ ...base });
   assert.match(seen.text, /Choose a password/);
-  assert.equal(seen.hostSetupShown, true);
+  assert.match(seen.text, /Get an address ChatGPT can reach/);
+  assert.equal(seen.hostSetupShown, false, "the panel would ask for the password a second time");
+  assert.equal((await connectOnDesktop({ ...base }, { ok: true, data: { passwordSet: true } })).hostSetupShown, true);
   // The password step and the stay-on notice both read the remote-access state; nothing else of it is read.
   assert.deepEqual([...new Set(seen.adminReads)], ["/api/reachability/state"]);
 });

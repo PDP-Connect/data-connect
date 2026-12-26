@@ -45,6 +45,7 @@
 
 /** The manifest facts the picker needs to decide what it may offer. */
 export interface StreamScopeSource {
+  readonly consent_time_content_may_exceed?: boolean | null;
   readonly consent_time_field?: string | null;
   readonly name: string;
   readonly schema?: {
@@ -62,6 +63,8 @@ export interface StreamScopeCapability {
   readonly requiredFields: readonly string[];
   /** True when this stream declares `selection.fields`. */
   readonly supportsFieldNarrowing: boolean;
+  /** The declaration says a record can hold data from outside its own date (a period or a summary). */
+  readonly timeContentMayExceed: boolean;
   /** The date or date-time field a person may filter, or null when no date limit is allowed. */
   readonly timeField: string | null;
   /**
@@ -69,6 +72,14 @@ export interface StreamScopeCapability {
    * its format is neither, in which case no date limit can be offered.
    */
   readonly timeFieldFormat: "date" | "date-time" | null;
+  /** A record of this stream can come without a date; a date limit leaves it out. */
+  readonly undatedPossible: boolean;
+}
+
+/** True when a record of this stream can come without a value in `field`: the schema leaves it out of `required` or allows null. */
+export function canLackValue(schema: { properties?: Record<string, unknown> | null; required?: unknown } | null | undefined, field: string): boolean {
+  const type = (schema?.properties?.[field] as { type?: unknown } | null | undefined)?.type;
+  return !(Array.isArray(schema?.required) && schema.required.includes(field)) || type === "null" || (Array.isArray(type) && type.includes("null"));
 }
 
 /** One stream's submitted narrowing, already validated against its capability. */
@@ -111,8 +122,10 @@ export function resolveStreamScopeCapability(stream: StreamScopeSource): StreamS
     optionalFields: Object.freeze(supportsFieldNarrowing ? allFields.filter((f) => !required.includes(f)) : []),
     requiredFields: Object.freeze(required),
     supportsFieldNarrowing,
+    timeContentMayExceed: timeFieldFormat !== null && stream.consent_time_content_may_exceed === true,
     timeField: timeFieldFormat ? timeField : null,
     timeFieldFormat,
+    undatedPossible: timeFieldFormat !== null && timeField !== null && canLackValue(stream.schema, timeField),
   });
 }
 

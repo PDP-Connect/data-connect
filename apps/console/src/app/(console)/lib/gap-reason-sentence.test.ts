@@ -11,6 +11,7 @@ const NOT_OWNER_VOICE_RE = /\bwe\b|\bwe'|—|–| - /i;
 
 test("each recorded reason has a sentence without a retry promise", () => {
   assert.equal(gapReasonSentence("temporary_unavailable", SOURCE), "DataConnect could not finish copying these records.");
+  assert.equal(gapReasonSentence("connector_transform_failed", SOURCE), "DataConnect can’t read these records yet.");
   assert.equal(gapReasonSentence("retry_exhausted", SOURCE), "DataConnect ran out of retries during the sync.");
   assert.equal(gapReasonSentence("run_cap_deferred", SOURCE), "The sync copied as much as one sync allows.");
   assert.equal(gapReasonSentence("rate_limited", SOURCE), "Steam asked DataConnect to slow down.");

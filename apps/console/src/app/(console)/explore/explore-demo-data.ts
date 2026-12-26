@@ -165,7 +165,6 @@ export function buildExploreDemoData(state: ExploreDemoState = "results"): Recor
     query: "",
     searchHasMore: false,
     searchNextCursor: null,
-    searchSort: "relevance",
     selectedConnectionIds: [],
     selectedStreams: [],
     serverFilterableFields: ["author", "status"],

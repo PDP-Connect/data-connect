@@ -909,15 +909,12 @@ test("semantic-capability-identity-only drift (no manifest change) is captured a
   });
 });
 
-test("device ingest preserves op and rejects unsupported op or malformed data before reservation", async () => {
+test("device ingest preserves op and rejects an unsupported op before reservation", async () => {
   await withServer(async ({ asUrl }) => {
     const device = await enrollDevice(asUrl, "shape-validation");
     const cases: [string, Record<string, unknown>][] = [
       ["unsupported-op", { data: { id: "same-key" }, op: "remove" }],
-      ["array-upsert-data", { data: ["not", "an", "object"] }],
-      ["null-upsert-data", { data: null }],
-      ["missing-upsert-data", {}],
-      ["null-delete-data", { data: null, op: "delete" }],
+      ["empty-op", { data: { id: "same-key" }, op: "" }],
     ];
     assert.notEqual(
       bodyHash([{ data: { id: "same-key" }, op: "upsert", record_key: "same-key", stream: "messages" }]),
@@ -933,9 +930,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
         stream: "messages",
         ...override,
       };
-      if (suffix === "missing-upsert-data") {
-        Reflect.deleteProperty(record, "data");
-      }
       const records = [record];
       const batch = {
         ...makeBatch(device, `batch-shape-${suffix}`, "unused"),
@@ -966,13 +960,18 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
   });
 });
 
-test("device ingest refuses a record whose data does not hold its key, and shows no private value", async () => {
+test("device ingest refuses only the record that has no key or no data that holds it, and shows no private value", async () => {
   await withServer(async ({ asUrl }) => {
     const device = await enrollDevice(asUrl, "identity-validation");
     const cases: [string, Record<string, unknown>][] = [
       ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
       ["empty-delete-data", { data: {}, op: "delete" }],
       ["identity-mismatch", { data: { id: "private-data-sentinel" }, record_key: "different-key" }],
+      ["array-upsert-data", { data: ["private-data-sentinel"] }],
+      ["null-upsert-data", { data: null }],
+      ["missing-upsert-data", { data: undefined }],
+      ["null-delete-data", { data: null, op: "delete" }],
+      ["missing-key", { record_key: undefined }],
     ];
     await runSerial(cases, async ([suffix, override]) => {
       const records = [
@@ -2353,6 +2352,39 @@ test("a rebind enrollment code rejects a self-contradicting or non-active target
       connector_instance_id: original.connector_instance_id,
     });
     assert.equal(revoked.status, 409);
+  });
+});
+
+test("a removed source refuses a batch by naming source_instance_id, and takes the same batch after its return", async () => {
+  // The collector waits for the source to come back on exactly this refusal
+  // (isInactiveSourceRefusal in packages/collector-runtime). A refused sign-in
+  // must stay distinct from it.
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "laptop-removed");
+    const other = await enrollDevice(asUrl, "laptop-other");
+    const send = (token: string) =>
+      postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        makeBatch(device, "batch-removed", { text: "synthetic" }),
+        authHeaders(token)
+      );
+    const setStatus = (status: string) =>
+      getDb()
+        .prepare("UPDATE connector_instances SET status = ? WHERE connector_instance_id = ?")
+        .run(status, device.connector_instance_id);
+
+    setStatus("revoked");
+    const refused = await send(device.device_token);
+    assert.equal(refused.status, 403);
+    assert.equal(errorCode(refused), "permission_error");
+    assert.equal(errorOf(refused).param, "source_instance_id");
+
+    const wrongDevice = await send(other.device_token);
+    assert.equal(wrongDevice.status, 403);
+    assert.notEqual(errorOf(wrongDevice).param, "source_instance_id");
+
+    setStatus("active");
+    assert.equal((await send(device.device_token)).status, 201);
   });
 });
 
@@ -4090,5 +4122,27 @@ test("bulk cleanup revokes an unused device and refuses a device that checked in
     assert.equal((await cleanup(used.device_id)).status, 409);
     assert.equal((await cleanup(unused.device_id)).status, 200);
     assert.equal((await heartbeat()).status, 200);
+  });
+});
+
+test("a removed device source takes its computer's records again after it is brought back, with the same device sign-in", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "laptop-removed-then-back");
+    const connection = `${asUrl}/_ref/connections/${encodeURIComponent(device.connector_instance_id)}`;
+    const send = (batchId: string) =>
+      postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        makeBatch(device, batchId, batchId),
+        authHeaders(device.device_token)
+      );
+    assert.equal((await send("before-removal")).status, 201);
+
+    assert.equal((await postJson(`${connection}/revoke`, {})).status, 200);
+    assert.equal((await send("while-removed")).status, 403);
+
+    assert.equal((await postJson(`${connection}/reactivate`, {})).status, 200);
+    const again = await send("after-return");
+    assert.equal(again.status, 201);
+    assert.equal(bodyOf(again).connector_instance_id, device.connector_instance_id);
   });
 });

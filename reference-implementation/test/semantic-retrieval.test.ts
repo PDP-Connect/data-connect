@@ -320,12 +320,12 @@ interface ClientGrantParams {
   subject_id?: string;
 }
 
-function sourceForConnector(connectorId: string): { id: string; kind: "connector" } {
+function sourceForConnector(connectorId: string): { id: string } {
   if (connectorId === MANIFEST_A.connector_id) {
-    return MANIFEST_A.source_declaration.source;
+    return { id: MANIFEST_A.source_declaration.source.id };
   }
   if (connectorId === MANIFEST_B.connector_id) {
-    return MANIFEST_B.source_declaration.source;
+    return { id: MANIFEST_B.source_declaration.source.id };
   }
   throw new Error(`No test SourceDeclaration for connector ${connectorId}`);
 }

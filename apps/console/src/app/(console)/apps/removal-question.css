@@ -1,0 +1,12 @@
+/* Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The question before access is removed stands in its own block, in the card style of Needs you. */
+.rr-g-stack.rr-a-question {
+  gap: var(--group-gap);
+  margin-block-start: var(--group-gap);
+  padding: var(--pad-block);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius);
+}

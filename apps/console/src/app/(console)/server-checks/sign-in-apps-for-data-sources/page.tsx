@@ -11,6 +11,7 @@ import { ServerUnreachable } from "../../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { getProviderAppConfig, type ProviderAppConfigGroup } from "../../lib/ref-client.ts";
 import { setProviderAppConfigAction } from "../../deployment/provider-apps/actions.ts";
+import { knownRefusal } from "../../deployment/provider-apps/owner-error-copy.ts";
 import { GroupForm } from "../../deployment/provider-apps/group-form.tsx";
 import { developersTrail } from "../../settings/settings-trail.ts"
 
@@ -59,7 +60,7 @@ export default async function ProviderAppConfigPage({ searchParams }: { searchPa
       >
         {params.error ? (
           <div className="rr-g-stack">
-            <InlineError message="The sign-in app couldn’t be saved. Try again." />
+            <InlineError message={knownRefusal(params.error) ?? "The sign-in app couldn’t be saved. Try again."} />
             <SupportCopy kind="load_failed" />
           </div>
         ) : null}

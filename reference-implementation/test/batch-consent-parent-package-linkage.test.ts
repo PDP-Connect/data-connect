@@ -129,7 +129,6 @@ async function withHarness(fn: (ctx: HarnessContext) => Promise<void>) {
 
 interface AuthorizationDetailSource {
   id: string;
-  kind: string;
 }
 
 interface AuthorizationDetailStream {
@@ -235,6 +234,15 @@ async function approveBatch(
   return { body: (await resp.json().catch(() => null)) as ApproveResponseBody | null, status: resp.status };
 }
 
+/** The app is told nothing yet, and the owner can only decline: no choice of sources makes the request reviewable. */
+async function assertOnlyDeclinable(asUrl: string, pushed: ParResult): Promise<void> {
+  assert.equal(pushed.status, 201);
+  const refused = await approveBatch(asUrl, unwrapBody(pushed).request_uri, [0]);
+  assert.equal(refused.status, 400);
+  assert.equal(unwrapBody(refused).error?.code, "invalid_request");
+  assert.match(unwrapBody(refused).error?.message ?? "", NOT_A_PARENT);
+}
+
 async function approveSingle(asUrl: string, requestUri: string | undefined, subjectId: string): Promise<ApproveResult> {
   const reviewResp = await fetch(`${asUrl}/consent/review`, {
     body: JSON.stringify({ request_uri: requestUri, subject_id: subjectId }),
@@ -306,8 +314,8 @@ test("parent linkage: a later same-client ceremony links a new package and issue
   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
     // Root ceremony: two sources.
     const first = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
+      detail({ id: spotify.connector_id }, [{ fields: ["*"], name: "top_artists" }]),
+      detail({ id: reddit.connector_id }, [{ fields: ["*"], name: "posts" }]),
     ]);
     assert.equal(first.status, 201);
     const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
@@ -337,7 +345,7 @@ test("parent linkage: a later same-client ceremony links a new package and issue
     // Add-source ceremony: one new source, linked to the root.
     const second = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: rootPackageId }
     );
     assert.equal(second.status, 201);
@@ -396,8 +404,8 @@ test("parent linkage: a later same-client ceremony links a new package and issue
 test("parent linkage: cumulative per-client view unions child grants across linked packages", async () => {
   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
     const first = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
+      detail({ id: spotify.connector_id }, [{ fields: ["*"], name: "top_artists" }]),
+      detail({ id: reddit.connector_id }, [{ fields: ["*"], name: "posts" }]),
     ]);
     const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
     const rootPackageId = unwrapBody(root).package_id;
@@ -405,7 +413,7 @@ test("parent linkage: cumulative per-client view unions child grants across link
 
     const second = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: rootPackageId }
     );
     const added = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
@@ -453,8 +461,8 @@ test("parent linkage: cumulative per-client view unions child grants across link
 test("parent linkage: revoking one child grant updates the cumulative active count, leaves others active", async () => {
   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
     const first = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
+      detail({ id: spotify.connector_id }, [{ fields: ["*"], name: "top_artists" }]),
+      detail({ id: reddit.connector_id }, [{ fields: ["*"], name: "posts" }]),
     ]);
     const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
     const rootPackageId = unwrapBody(root).package_id;
@@ -465,7 +473,7 @@ test("parent linkage: revoking one child grant updates the cumulative active cou
 
     const second = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: rootPackageId }
     );
     const added = await approveBatch(asUrl, unwrapBody(second).request_uri, [0]);
@@ -485,12 +493,10 @@ test("parent linkage: a non-existent parent fails closed before issuing", async 
   await withHarness(async ({ asUrl, github }) => {
     const resp = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: "gpkg_does_not_exist" }
     );
-    assert.equal(resp.status, 400);
-    assert.equal(unwrapBody(resp).error?.code, "invalid_request");
-    assert.match(unwrapBody(resp).error?.message ?? "", NOT_A_PARENT);
+    await assertOnlyDeclinable(asUrl, resp);
 
     const db = getDb();
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number }).n, 0);
@@ -502,8 +508,8 @@ test("parent linkage: a cross-client parent fails closed", async () => {
   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
     // Root package owned by 'longview'.
     const first = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
+      detail({ id: spotify.connector_id }, [{ fields: ["*"], name: "top_artists" }]),
+      detail({ id: reddit.connector_id }, [{ fields: ["*"], name: "posts" }]),
     ]);
     const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
     const rootPackageId = unwrapBody(root).package_id;
@@ -511,20 +517,19 @@ test("parent linkage: a cross-client parent fails closed", async () => {
     // A different registered client attempts to link to longview's package.
     const cross = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: rootPackageId },
       "concert_recommendation_app"
     );
-    assert.equal(cross.status, 400);
-    assert.match(unwrapBody(cross).error?.message ?? "", NOT_A_PARENT);
+    await assertOnlyDeclinable(asUrl, cross);
   });
 });
 
 test("parent linkage: an inactive (revoked) parent fails closed", async () => {
   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
     const first = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
+      detail({ id: spotify.connector_id }, [{ fields: ["*"], name: "top_artists" }]),
+      detail({ id: reddit.connector_id }, [{ fields: ["*"], name: "posts" }]),
     ]);
     const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
     const rootPackageId = unwrapBody(root).package_id;
@@ -535,11 +540,10 @@ test("parent linkage: an inactive (revoked) parent fails closed", async () => {
 
     const linked = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: rootPackageId }
     );
-    assert.equal(linked.status, 400);
-    assert.match(unwrapBody(linked).error?.message ?? "", NOT_A_PARENT);
+    await assertOnlyDeclinable(asUrl, linked);
   });
 });
 
@@ -547,7 +551,7 @@ test("parent linkage: a malformed parent_package_id fails closed", async () => {
   await withHarness(async ({ asUrl, github }) => {
     const resp = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: "   " }
     );
     assert.equal(resp.status, 400);
@@ -557,7 +561,7 @@ test("parent linkage: a malformed parent_package_id fails closed", async () => {
 
 test("parent linkage: a single-entry request without parent_package_id stays on the default grant path", async () => {
   await withHarness(async ({ asUrl, github }) => {
-    const resp = await par(asUrl, [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])]);
+    const resp = await par(asUrl, [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])]);
     assert.equal(resp.status, 201);
 
     const approved = await approveSingle(asUrl, unwrapBody(resp).request_uri, "owner_local");
@@ -576,8 +580,8 @@ test("parent linkage: a single-entry request without parent_package_id stays on 
 test("parent linkage: an ownership change stops an already staged add-source review", async () => {
   await withHarness(async ({ asUrl, spotify, reddit, github }) => {
     const first = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
+      detail({ id: spotify.connector_id }, [{ fields: ["*"], name: "top_artists" }]),
+      detail({ id: reddit.connector_id }, [{ fields: ["*"], name: "posts" }]),
     ]);
     const root = await approveBatch(asUrl, unwrapBody(first).request_uri, [0, 1]);
     const rootPackageId = unwrapBody(root).package_id;
@@ -586,7 +590,7 @@ test("parent linkage: an ownership change stops an already staged add-source rev
     // The request names a real, active package of the same client; the person who approves is not its owner.
     const second = await par(
       asUrl,
-      [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
+      [detail({ id: github.connector_id }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: rootPackageId }
     );
     assert.equal(second.status, 201, "same client, active package: the request is accepted before anyone approves");

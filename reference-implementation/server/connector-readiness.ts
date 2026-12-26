@@ -19,6 +19,7 @@
  * disagree.
  */
 
+import { BindingPlacementError, normalizeBindingDeclarations, planBindingPlacement } from "../runtime/binding-declarations.ts";
 import { checkAttendedEnrollmentHostReadiness } from "../runtime/scheduler-readiness.ts";
 import { type ConnectorManifestLike, classifyConnectorIntentModality } from "./connection-setup-plan.ts";
 import type { ConnectorCatalogEntry, ConnectorInstallService, SelectedConnectorArtifact } from "./connector-install/index.ts";
@@ -37,6 +38,7 @@ export const READINESS_REASONS = [
   "inspection_unavailable",
   "not_browser_bound",
   "not_implemented",
+  "not_supported",
   "host_requirement_unmet",
 ] as const;
 export type ReadinessReason = (typeof READINESS_REASONS)[number];
@@ -92,6 +94,8 @@ export interface ReadinessFacts {
   readonly catalog: CatalogFact;
   /** From the offered catalog entry's bindings. Used only when no artifact is selected. */
   readonly catalogBrowserBound: boolean | null;
+  /** Whether the offered catalog entry needs something this runtime cannot supply (`needsMoreThanRuntimeSupplies`). */
+  readonly catalogNotSupported?: boolean;
   readonly connectorKey: string;
   /** Null when the host was not asked. Never read as ready: a verified browser-bound artifact with a null host is `retry`. */
   readonly host: { readonly ready: boolean; readonly reason?: string } | null;
@@ -117,6 +121,21 @@ function declaresNoCollection(manifest: object | null): boolean {
   return (collection as { implemented?: unknown } | null | undefined)?.implemented === false;
 }
 
+/**
+ * Whether a run of this connector would be refused before it starts, by the same check the run makes. Asking it here
+ * keeps such a connector from being offered: the owner would otherwise sign in and get no data. Declarations this check
+ * cannot read are left to the checks that report them.
+ */
+function needsMoreThanRuntimeSupplies(manifest: object | null): boolean {
+  const requirements = (manifest as { runtime_requirements?: { bindings?: unknown } | null } | null)?.runtime_requirements;
+  try {
+    planBindingPlacement(normalizeBindingDeclarations(requirements?.bindings));
+    return false;
+  } catch (error) {
+    return error instanceof BindingPlacementError;
+  }
+}
+
 function artifactSummary(artifact: ArtifactFact): BrowserEnrollmentReadiness["artifact"] {
   switch (artifact.status) {
     case "active":
@@ -137,9 +156,11 @@ function artifactSummary(artifact: ArtifactFact): BrowserEnrollmentReadiness["ar
  *   artifact bytes fail verification                -> repair     artifact_invalid
  *   artifact verified, manifest not browser-bound   -> unavailable not_browser_bound
  *   artifact verified, declares no collection       -> unavailable not_implemented
+ *   artifact verified, a run would be refused       -> unavailable not_supported
  *   artifact verified, host not evaluated           -> retry      inspection_unavailable
  *   artifact verified, host requirement unmet       -> configure  host_requirement_unmet
  *   artifact verified, host ready                   -> connect    runnable
+ *   no artifact, offered, a run would be refused    -> unavailable not_supported
  *   no artifact, catalog offers it                  -> install    not_installed
  *   no artifact, catalog unreachable                -> retry      catalog_unavailable
  *   no artifact, catalog does not offer it          -> unavailable not_published
@@ -182,6 +203,9 @@ export function projectBrowserEnrollmentReadiness(facts: ReadinessFacts): Browse
     if (declaresNoCollection(artifact.manifest)) {
       return result("unavailable", "not_implemented");
     }
+    if (needsMoreThanRuntimeSupplies(artifact.manifest)) {
+      return result("unavailable", "not_supported");
+    }
     // Ready needs a positive host result. A host that was never asked is not a
     // host that passed: answer retry, never connect.
     if (!facts.host) {
@@ -193,7 +217,10 @@ export function projectBrowserEnrollmentReadiness(facts: ReadinessFacts): Browse
     return result("connect", "runnable", { host: "ready" });
   }
   if (facts.catalog === "offered") {
-    return browserBound ? result("install", "not_installed") : result("unavailable", "not_browser_bound");
+    if (!browserBound) {
+      return result("unavailable", "not_browser_bound");
+    }
+    return facts.catalogNotSupported ? result("unavailable", "not_supported") : result("install", "not_installed");
   }
   if (facts.catalog === "unavailable") {
     return result("retry", "catalog_unavailable");
@@ -227,6 +254,8 @@ export function readinessReasonMessage(reason: ReadinessReason): string {
       return "it does not use browser setup";
     case "not_implemented":
       return "it does not collect data yet";
+    case "not_supported":
+      return "this version of DataConnect cannot run it";
     case "host_requirement_unmet":
       return "this server is not set up to run it yet";
     case "runnable":
@@ -264,10 +293,10 @@ function messageOf(error: unknown): string {
 
 function catalogFactFor(connectorKey: string, entries: ReadinessCatalog) {
   if (entries === null) {
-    return { browserBound: null, fact: "unavailable" as const };
+    return { browserBound: null, fact: "unavailable" as const, notSupported: false };
   }
   if (entries === "loading") {
-    return { browserBound: null, fact: "loading" as const };
+    return { browserBound: null, fact: "loading" as const, notSupported: false };
   }
   const matches = entries.filter(
     (candidate) =>
@@ -276,7 +305,7 @@ function catalogFactFor(connectorKey: string, entries: ReadinessCatalog) {
   );
   const offered = matches.find((candidate) => candidate.latest === true) ?? matches[0];
   if (!offered) {
-    return { browserBound: null, fact: "not_offered" as const };
+    return { browserBound: null, fact: "not_offered" as const, notSupported: false };
   }
   return {
     // A catalog entry that declares no bindings says nothing about browser use.
@@ -285,6 +314,7 @@ function catalogFactFor(connectorKey: string, entries: ReadinessCatalog) {
         ? isBrowserBound({ runtime_requirements: { bindings: offered.bindings } })
         : null,
     fact: "offered" as const,
+    notSupported: needsMoreThanRuntimeSupplies({ runtime_requirements: { bindings: offered.bindings } }),
   };
 }
 
@@ -363,7 +393,10 @@ export function createBrowserEnrollmentReadinessResolver(deps: {
     const artifact = await deps.installService.inspectSelected(connectorKey);
     if (artifact.status === "active") rememberBrowserBound(isBrowserBound(artifact.manifest));
     const host =
-      artifact.status === "active" && isBrowserBound(artifact.manifest) && !declaresNoCollection(artifact.manifest)
+      artifact.status === "active" &&
+      isBrowserBound(artifact.manifest) &&
+      !declaresNoCollection(artifact.manifest) &&
+      !needsMoreThanRuntimeSupplies(artifact.manifest)
         ? await hostFor(connectorKey, artifact, reuseHostResult)
         : null;
     const hint =
@@ -371,11 +404,12 @@ export function createBrowserEnrollmentReadinessResolver(deps: {
     const catalog =
       artifact.status === "none"
         ? catalogFactFor(connectorKey, await readCatalog())
-        : { browserBound: null, fact: "not_consulted" as const };
+        : { browserBound: null, fact: "not_consulted" as const, notSupported: false };
     return projectBrowserEnrollmentReadiness({
       artifact,
       catalog: catalog.fact,
       catalogBrowserBound: catalog.browserBound,
+      catalogNotSupported: catalog.notSupported,
       connectorKey,
       hintBrowserBound: isBrowserBound(hint ?? null),
       host,

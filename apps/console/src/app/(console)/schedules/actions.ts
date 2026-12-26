@@ -7,10 +7,10 @@ import { revalidatePath } from "next/cache";
 import {
   deleteConnectionSchedule,
   deleteConnectorSchedule,
+  pauseConnection,
   pauseConnectionSchedule,
   pauseConnectorSchedule,
-  resumeConnectionSchedule,
-  resumeConnectorSchedule,
+  resumeConnection,
   saveConnectionSchedule,
   saveConnectorSchedule,
 } from "../lib/operator-runs.ts";
@@ -38,6 +38,7 @@ export async function upsertScheduleAction(
   }
 }
 
+/** Switches the timer off. The source stays connected and syncs when the person chooses Sync now. */
 export async function pauseScheduleAction(
   connectorId: string,
   connectionId?: string | null
@@ -52,18 +53,30 @@ export async function pauseScheduleAction(
   }
 }
 
-export async function resumeScheduleAction(
-  connectorId: string,
-  connectionId?: string | null
+async function changeSyncing(
+  connectionId: string,
+  change: () => Promise<{ status: string }>,
+  done: "paused" | "resumed"
 ): Promise<ScheduleActionResult> {
   try {
-    await (connectionId ? resumeConnectionSchedule(connectionId) : resumeConnectorSchedule(connectorId));
+    const { status } = await change();
     revalidatePath("/schedules");
     revalidatePath("/data-sources");
-    return { ok: true };
+    revalidatePath(`/data-sources/${encodeURIComponent(connectionId)}`);
+    // Resumed somewhere else already: the source is what the person asked for.
+    return status === done || (done === "resumed" && status === "not_paused") ? { ok: true } : { message: status, ok: false };
   } catch (err) {
     return { message: err instanceof Error ? err.message : String(err), ok: false };
   }
+}
+
+/** The same Pause and Resume as on the source’s own page, so either page undoes the other. */
+export async function pauseSyncingAction(connectionId: string): Promise<ScheduleActionResult> {
+  return changeSyncing(connectionId, () => pauseConnection(connectionId), "paused");
+}
+
+export async function resumeSyncingAction(connectionId: string): Promise<ScheduleActionResult> {
+  return changeSyncing(connectionId, () => resumeConnection(connectionId), "resumed");
 }
 
 export async function deleteScheduleAction(

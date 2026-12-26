@@ -48,7 +48,10 @@ export interface OwnerSessionSummary {
 
 export interface OwnerBearerSummary {
   readonly clientId?: string;
+  /** The key of DataConnect's own sync. No list shows it. */
   readonly internal?: true;
+  /** The key that DataConnect's own web pages got from the server. A list names it as such and offers no removal. */
+  readonly ownPages?: true;
   readonly id: string;
   readonly label: string;
   readonly createdAt: string;

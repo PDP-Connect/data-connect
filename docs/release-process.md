@@ -2,9 +2,9 @@
 
 ## Automatic desktop releases
 
-A merge to `main` runs `client-tests.yml` (client typecheck and client/console tests) and `reference-implementation.yml` (the server tests). When either push run finishes, `desktop-release.yml` checks that both have a successful push run for that exact SHA. If one is missing, it exits without releasing; the later of the two completions does the release. It then checks out the SHA, confirms it is still the current `main` head, and computes a version. Pull-request, fork, failed and cancelled CI runs cannot publish. Other CI workflows are not part of the gate.
+A merge to `main` runs `client-tests.yml` (client typecheck and client/console tests) and `reference-implementation.yml` (the server tests). When either push run finishes, `desktop-release.yml` checks that both have a successful push run for that exact SHA. If one is missing, it exits without releasing; the later of the two completions does the release. It then checks out the SHA, confirms that no newer commit of `main` changes the app, and computes a version. A merge that changes only the website (`apps/site`, the README, `site-follow.yml`) releases nothing: `site-follow.yml` deploys the site by itself, and a release that is being built goes on. Pull-request, fork, failed and cancelled CI runs cannot publish. Other CI workflows are not part of the gate.
 
-The version script reads all commit messages since the highest reachable, stable, published `vX.Y.Z` release that has all five desktop installers. Empty historical npm releases, drafts, prereleases and tags outside the selected history cannot become the baseline. It refuses to guess if no complete desktop release exists.
+The version script reads all commit messages since the highest reachable, stable, published `vX.Y.Z` release that has all five desktop installers (for a Mac the signed or the unsigned ones). Empty historical npm releases, drafts, prereleases and tags outside the selected history cannot become the baseline. It refuses to guess if no complete desktop release exists.
 
 | Commit | Bump |
 | --- | --- |
@@ -21,7 +21,7 @@ The coordinator calls `release.yml` as a reusable workflow. That workflow still 
 
 After desktop upload and Core publication/promotion succeed, the coordinator publishes the draft as a normal release with `--latest`. The Core image is `ghcr.io/pdp-connect/data-connect/core:<version>` for linux/amd64 and linux/arm64. Its existing serialized promoter moves `core:latest` only forward by SemVer. GitHub Latest and `core:latest` are separate pointers.
 
-The `desktop-release-main` concurrency group cancels older builds when a newer successful current-head run arrives. A late old CI completion does not cancel the current build. GitHub retains at most one pending run; queued intermediate merges can be replaced. Every eventual release includes qualifying commits since the last complete desktop release.
+The build job is in the `desktop-release-main` concurrency group: the build of a newer commit cancels an older one. Only a commit that `prepare` gave a tag gets there, so a late CI completion for an old commit, or a merge that changes only the website, cancels nothing. Every eventual release includes qualifying commits since the last complete desktop release.
 
 ## Read-only version plan
 
@@ -47,7 +47,7 @@ On the first npm run with no reachable `npm-v*` tag, `npm-release-tags.mjs` read
 
 ## Manual runs and recovery
 
-Re-run the failed automatic workflow in Actions, or dispatch `desktop-release.yml` on `main`. Dispatch requires successful `client-tests` and `reference-implementation` push runs for the exact commit too. A draft at that SHA can be rebuilt and published without moving its tag. A newer main head supersedes old automatic work; dispatch releases the current head only.
+Re-run the failed automatic workflow in Actions, or dispatch `desktop-release.yml` on `main`. Dispatch requires successful `client-tests` and `reference-implementation` push runs for the exact commit too. A draft at that SHA can be rebuilt and published without moving its tag. A newer commit that changes the app supersedes old automatic work; dispatch releases the current head only, whatever it changes.
 
 Existing manual commands remain available:
 
@@ -72,6 +72,10 @@ gh workflow run npm-release.yml -f release_type=patch -f reason='<reason>'
 ```
 
 A manual published prerelease builds desktop and its versioned Core image but does not promote `core:latest`. Draft release creation does not start a release-event build. The automatic path explicitly calls the reusable workflow, so it does not depend on events produced with `GITHUB_TOKEN` triggering another workflow.
+
+## Signed macOS installers
+
+A desktop release publishes unsigned Mac installers, which macOS blocks. After the release is out, run `pnpm run release:sign-macos vX.Y.Z` to add `DataConnect_X.Y.Z_aarch64_signed.dmg` and `DataConnect_X.Y.Z_x86_64_signed.dmg` to it. The script starts `sign-dataconnect-release.yml` in `vana-com/unity-surfaces`, which holds the Apple credentials, and waits for it (about 41 paid Mac minutes in October 2026). That run signs both installers, has Apple notarize them, checks them with Apple's tools on a Mac, and publishes them in its own private repository. The script checks that they come from this release's commit and were made from the exact unsigned installers that are public now (the signing run lists their SHA-256 digests), adds them without replacing any file, and downloads them again without credentials to compare SHA-256 digests. It needs `gh` 2.87 or later, signed in with write access to both repositories, and about 1 GB of temporary space (`TMPDIR` sets where); it needs no other secret. It is safe to run again after an interruption; if the signing run is still going, add `--run <id>` so that it does not start a second one. If an upload was cut off, GitHub can keep an unfinished file (state `starter`) under that name; the script then stops and names the one file to remove by hand, because it never deletes anything itself. If signing fails, read that run's log before you retry: HTTP 403 "A required agreement is missing or has expired" means the Apple Developer account holder must accept an agreement, and a retry will not help.
 
 ## Repository settings and first-run checks
 

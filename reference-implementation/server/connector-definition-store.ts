@@ -62,7 +62,7 @@ export function exclusiveProviderDefinition(rows: readonly DefinitionRow[], grou
     return !manifest || (manifestProviderIdentityGroup(manifest) ?? row.connector_id) === group;
   });
   const first = uses[0];
-  return first && uses.length === 1 && manifestProviderIdentityGroup(first.manifest) === group ? first.connector_id : null;
+  return first && uses.length === 1 && parsedManifest(first.manifest) ? first.connector_id : null;
 }
 
 export type DefinitionRemovalPage = { data: DefinitionRemovalActivity[]; truncated: boolean };

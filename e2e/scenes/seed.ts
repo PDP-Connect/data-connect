@@ -566,7 +566,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       : undefined
     const pushed = must<{ request_uri?: unknown }>(
       await call(request, "POST", `${origin}/oauth/par`, {
-        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, fields: ["*"], instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId }, streams: step.streams.map(name => ({ name, fields: ["*"], instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
       }, options),
       `The app's request for ${step.source}`,
@@ -603,7 +603,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       details.push({
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: { id: sourceId, kind: "connector" },
+        source: { id: sourceId },
         streams: entry.streams.map(name => {
           const instances = entry.accounts?.map(as => connections[as])
           const time_range = entry.since ? { since: entry.since } : undefined
@@ -765,12 +765,14 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       await approveRequest(step.approveRequest)
     }
     else if ("picker" in step) await pendingPicker(step.picker)
-    else if ("providerApp" in step)
-      must(
-        await call(request, "POST", `${stack.asUrl}/_ref/provider-app-config`, { identity_group: step.providerApp.group, values: step.providerApp.values }),
-        `Saving the sign-in app ${step.providerApp.group}`,
-        "A connector that declares this provider_identity_group must be registered first"
-      )
+    else if ("providerApp" in step) {
+      const url = `${stack.asUrl}/_ref/provider-app-config`
+      const { group, values } = step.providerApp
+      const hint = "A connector that declares this provider_identity_group must be registered first"
+      // A save names the sign-in address that the settings showed, as the page does.
+      const shown = must<{ sign_in_version: string | null }>(await call(request, "GET", `${url}?identity_group=${encodeURIComponent(group)}`), `Reading the sign-in app ${group}`, hint)
+      must(await call(request, "POST", url, { identity_group: group, sign_in_version: shown.sign_in_version, values }), `Saving the sign-in app ${group}`, hint)
+    }
     else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
     else if ("run" in step) await run(step)
     else if ("deleteSceneRecord" in step) await deleteSceneRecord(step.deleteSceneRecord)

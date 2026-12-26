@@ -8,6 +8,9 @@ import type { RefCollectionReportEntry, RefConnectorSummary } from "./ref-client
 import { sourceKindLine } from "./source-kind-line.ts";
 import { midSentenceKind, singularNoun, sourceRecordLabel } from "./source-record-label.ts";
 
+/** A kind with nothing saved because it was not copied: "None" would say the service holds none. */
+export const KIND_NOT_COPIED = "Not copied";
+
 /** Coverage conditions that say some of a kind did not come. */
 export const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
 
@@ -20,8 +23,14 @@ type Words = { readonly streams?: readonly StreamManifestEntry[]; readonly servi
 const DAY_MS = 86_400_000;
 const n = (count: number) => formatCount(count, DEFAULT_LANGUAGE);
 
-function missingItems(entry: RefCollectionReportEntry): { waiting: number; permanent: number } {
-  return { waiting: entry.pending_detail_gaps ?? 0, permanent: entry.permanent_items ?? entry.set_aside_items ?? 0 };
+/** `uncounted`: no item is on record, but the sync's own counts say that this many did not come. */
+function missingItems(entry: RefCollectionReportEntry): { waiting: number; permanent: number; uncounted: number } {
+  const waiting = entry.pending_detail_gaps ?? 0;
+  const permanent = entry.permanent_items ?? entry.set_aside_items ?? 0;
+  const { considered, covered } = entry;
+  const onlyInCounts = waiting + permanent === 0 && GAP_CONDITIONS.includes(entry.coverage_condition) && !isFloor(entry);
+  const uncounted = onlyInCounts && typeof considered === "number" && typeof covered === "number" ? Math.max(considered - covered, 0) : 0;
+  return { waiting, permanent, uncounted };
 }
 
 /** A count that came from a bounded read is a floor: it is not said, rather than said as if it were a count. */
@@ -68,8 +77,8 @@ export function mainLineKinds(source: RefConnectorSummary): MainKinds {
     // Only a measured held count can be a denominator; a receipt's tally of one attempt contradicting a measured zero makes no claim.
     if (held === null) continue;
     if (held === 0) { if (copied === 0) whole.push(entry.stream); continue; }
-    const { waiting, permanent } = missingItems(entry);
-    const missing = waiting + permanent;
+    const { waiting, permanent, uncounted } = missingItems(entry);
+    const missing = waiting + permanent + uncounted;
     if (isFloor(entry)) continue;
     if (missing > 0 && missing / (held + missing) > REAL_SHARE) share.push({ stream: entry.stream, missing, total: held + missing });
   }
@@ -143,8 +152,7 @@ export function gapDetailSentences(
     const noun = (count: number) => countNoun(entry.stream, count, words);
     const notCopiedCount = (count: number) => countWords(count, { one: `${noun(1)} was`, other: `${noun(2)} were` }, DEFAULT_LANGUAGE);
     const lines: Said[] = [];
-    const lost = missingItems(entry).permanent;
-    const waiting = entry.pending_detail_gaps ?? 0;
+    const { permanent: lost, waiting, uncounted } = missingItems(entry);
     if (lost > 0 && entry.permanent_items_is_floor !== true) {
       const buckets = entry.permanent_reasons ?? [{ reason: null, count: lost }];
       const worded = buckets.filter(({ reason }) => permanentReasonWords(reason, service, 2) !== null);
@@ -155,6 +163,7 @@ export function gapDetailSentences(
     const neutralLines: { at: string; line: Said }[] = [];
     const triedNow: number[] = [];
     const staleLines: Said[] = [];
+    if (uncounted > 0) neutralLines.push({ at: "", line: { adds: false, text: `${notCopiedCount(uncounted)} not copied.` } });
     if (waiting > 0 && entry.pending_detail_gaps_is_floor !== true) {
       const rows = entry.waiting_items ?? [];
       if (entry.waiting_items_complete !== true || rows.length !== waiting) {

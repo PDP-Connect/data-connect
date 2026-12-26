@@ -345,7 +345,7 @@ test("the source picker keeps its posted field names and values", async () => {
     namedInputs.filter(([name]) => ["_csrf", "review_digest", "decision_digest", "client_id", "redirect_uri", "response_type", "scope", "state", "code_challenge", "code_challenge_method"].includes(name)),
     [
       ["_csrf", "csrf-token"],
-      ["review_digest", "sha256:9_-Ke1wSUeMseuSJdR5YeVVEHYD9CJZi1r_3UmhjewQ"],
+      ["review_digest", "sha256:woNYc5EqJJv98C_bWD8wGPV5Vm6HB70vPj1sO64uek4"],
       ["decision_digest", ""],
       ["client_id", "client_demo"],
       ["redirect_uri", "https://client.example/callback"],
@@ -815,15 +815,11 @@ test("empty connector set renders a calm owner message with no form controls", a
   assert.equal(html.includes("data-hosted-mcp-select-sources"), false, "no bulk toolbar in empty state");
 });
 
-// ── FIX 2: the picker's own purpose is never shown ───────────────────────────
-// The hosted-MCP authorize shortcut never receives `authorization_details`
-// from the client — this picker assigns its own fixed purpose to every grant it
-// issues. The app declared nothing, so the page shows no purpose at all: a purpose
-// shows only when the app declared it, worded as the app's own quoted words (as the
-// console words it). Neither the server's default sentence, its description, nor its
-// registry code may reach the owner.
+// ── The picker's own purpose is shown as the server's ───────────────────────
+// The app sends no `authorization_details` here: this picker writes one fixed purpose into every grant it issues. The
+// owner reads that purpose before approving, and reads that the server wrote it. It is never worded as the app's claim.
 
-test("picker never shows its own default purpose, as a server sentence or as the app's claim", async () => {
+test("picker shows its default purpose as the server's own words, never as the app's claim", async () => {
   const html = await renderPicker(makeCaps(), { client: CIMD_CLIENT_SELF_DESCRIBED });
   const seen = html
     .replace(/<(?:style|script)\b[\s\S]*?<\/(?:style|script)>/gi, " ")
@@ -831,7 +827,6 @@ test("picker never shows its own default purpose, as a server sentence or as the
   for (const text of [
     "Used for",
     "context for your AI assistant",
-    HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     "says this is for",
     "says: “",
     "says it wants your data",
@@ -840,6 +835,9 @@ test("picker never shows its own default purpose, as a server sentence or as the
   ]) {
     assert.equal(seen.includes(text), false, `the default purpose reaches the owner as "${text}"`);
   }
+  assert.ok(
+    seen.includes(`did not say what it wants your data for. DataConnect recorded this purpose: “${HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION}”`)
+  );
   assert.equal(
     html.includes(HOSTED_MCP_PICKER_PURPOSE_CODE),
     false,
@@ -880,8 +878,8 @@ test("a purpose the app declared is shown as the app's claim, even when it match
   assert.equal(lines.split("ChatGPT says: “").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
     renderPurposeLines(VOUCHED_CHATGPT, [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
-    "",
-    "a server-assigned default that the app did not declare stays hidden"
+    `<p class="pdpp-caption" data-authorship="protocol"><bdi>ChatGPT did not say what it wants your data for. DataConnect recorded this purpose: “${HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION}”</bdi></p>`,
+    "a purpose that the app did not state is shown as the server's"
   );
 });
 
@@ -1187,7 +1185,7 @@ test("picker asks how long as one list, with the same four words as the console"
     assert.match(html, new RegExp(`name="grant_duration" value="${choice}"[^>]*data-duration-ms="${durationMs}"`), `${choice} uses its issued duration`);
   }
   // The choice stands alone: no extra line under it about what the app can or cannot do after 24 hours.
-  assert.doesNotMatch(html, /has to ask again|can read for up to|renew/i);
+  assert.doesNotMatch(html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " "), /has to ask again|can read for up to|renew/i);
   const durationIndex = html.indexOf('id="picker-duration-heading"');
   const controlIndex = html.indexOf("data-hosted-mcp-grant-duration");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
@@ -1795,4 +1793,41 @@ test("the page script keeps each row's count and the search words in step with w
   } finally {
     window.close();
   }
+});
+
+test("the date controls say what a date limit leaves out and lets through, before Allow", async () => {
+  const caps = makeCaps({
+    getConnectorManifest: () => Promise.resolve({
+      display_name: "Notes",
+      source_declaration: {
+        source: { id: SPOTIFY_ID, kind: "connector" },
+        streams: [{ consent_time_content_may_exceed: true, name: "notes" }, { name: "links" }],
+      },
+      streams: [
+        { consent_time_field: "written_at", name: "notes", schema: { properties: { id: {}, written_at: { format: "date-time", type: "string" } }, required: ["id"] }, selection: { fields: true } },
+        { name: "links", schema: { properties: { id: {} }, required: ["id"] }, selection: { fields: true } },
+      ],
+    }),
+    listActiveBindingsForGrant: () => Promise.resolve(BINDINGS[SPOTIFY_ID] ?? []),
+    listRegisteredConnectorIds: () => Promise.resolve([SPOTIFY_ID]),
+  });
+  const html = await renderPicker(caps);
+  const lines = [...html.matchAll(/data-approval-date-fact(="ongoing")?>([^<]+)</g)].map(([, ongoing, text]) => [text, Boolean(ongoing)]);
+  // Once, for the one type that has a date. The page hides the last two for the 24-hour choice.
+  assert.deepEqual(lines, [
+    ["Records without a date are not included.", false],
+    ["Some of these records can contain data from outside these dates.", false],
+    ["Without an end date, new records are included as they arrive.", true],
+    ["The app can see when a record leaves these dates because its own date changed.", true],
+  ]);
+  assert.match(html, /If you set a date:<\/p><p [^>]*data-approval-date-fact/);
+  assert.ok(html.lastIndexOf("data-approval-date-fact") < html.indexOf('name="decision" value="allow"'));
+  assert.match(html, /body:has\(input\[data-access-mode="single_use"\]:checked\) \[data-approval-date-fact="ongoing"\]/);
+});
+
+test("the picker says that an app without renewal must ask again, and nothing for one that can renew", async () => {
+  const note = "This app cannot renew its access by itself. After a year at the latest, it must ask you again.";
+  const client = CIMD_CLIENT_SELF_DESCRIBED;
+  assert.ok((await renderPicker(makeCaps(), { client: { ...client, cannot_renew: true } })).includes(note));
+  assert.equal((await renderPicker(makeCaps(), { client })).includes(note), false);
 });

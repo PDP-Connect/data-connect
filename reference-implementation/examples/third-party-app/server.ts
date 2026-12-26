@@ -48,7 +48,6 @@ interface Draft {
   purposeDescription: string;
   queryStream: string;
   sourceId: string;
-  sourceKind: string;
   streamName: string;
   subjectId: string;
 }
@@ -78,13 +77,6 @@ interface ExampleState {
   registeredClient: Record<string, unknown> | null;
   stagedRequest: StagedRequest | null;
   tokenInfo: TokenInfo | null;
-}
-
-function parseSourceKind(value: string): "connector" | "provider_native" {
-  if (value === "connector" || value === "provider_native") {
-    return value;
-  }
-  throw new Error("sourceKind must be 'connector' or 'provider_native'");
 }
 
 function errorMessage(error: unknown): string {
@@ -151,7 +143,6 @@ export function buildDefaultDraft() {
     purposeDescription: "Recommend concerts based on your listening history.",
     queryStream: "",
     sourceId: "https://registry.pdpp.dev/connectors/spotify",
-    sourceKind: "connector",
     streamName: "top_artists",
     subjectId: "owner_local",
   };
@@ -248,8 +239,6 @@ function renderPage() {
   <section>
     <h2><span class="tag">2</span>Request staging (PAR)</h2>
     <form method="post" action="/par" class="inline">
-      <label for="sourceKind">source.kind</label>
-      <input id="sourceKind" name="sourceKind" value="${escapeHtml(state.draft.sourceKind)}" />
       <label for="sourceId">source.id</label>
       <input id="sourceId" name="sourceId" value="${escapeHtml(state.draft.sourceId)}" />
       <label for="streamName">stream name</label>
@@ -400,7 +389,6 @@ app.post("/par", async (req: Request, res: Response) => {
       purposeCode: state.draft.purposeCode,
       purposeDescription: state.draft.purposeDescription,
       sourceId: state.draft.sourceId,
-      sourceKind: parseSourceKind(state.draft.sourceKind),
       streamName: state.draft.streamName,
     });
     const staged = await stageParRequest({ asUrl: AS_URL, request });

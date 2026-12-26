@@ -10,7 +10,7 @@
 # translation (pnpm workspaces; reference-implementation/vendor/*
 # instead of packages/*).
 
-ARG NODE_VERSION=24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+ARG NODE_VERSION=24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 FROM node:${NODE_VERSION} AS base
 
@@ -55,13 +55,11 @@ COPY reference-implementation/vendor/read-core/package.json reference-implementa
 # pnpm resolves and unpacks these tarballs during install, so they must be
 # present before the manifest-only install below runs.
 COPY reference-implementation/vendor/*.tgz reference-implementation/vendor/
-# The root devDependency data-connectors-legacy-installer is a vendored
-# tarball (see vendor/data-connectors-legacy-installer.md); the full install
-# below resolves it, so it must be present too.
-COPY vendor/data-connectors-legacy-installer-*.tgz vendor/
-# @opendatalabs/data-connectors-tools is vendored the same way
-# (see vendor/data-connectors-tools.md).
+# The root devDependency @opendatalabs/data-connectors-tools is a vendored
+# tarball (see vendor/data-connectors-tools.md); the full install below
+# resolves it, so it must be present too.
 COPY vendor/data-connectors-tools-*.tgz vendor/
+COPY vendor/data-connectors-tools-tar-8.patch vendor/
 
 # --frozen-lockfile installs exactly what pnpm-lock.yaml records, including
 # devDependencies (the vendored @opendatalabs/data-connectors-tools tarball).

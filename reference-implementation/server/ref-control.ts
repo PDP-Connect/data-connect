@@ -122,7 +122,8 @@ import {
 } from "../runtime/static-secret-setup-status.ts";
 import { pickMostUrgentAttention } from "./attention-urgency.ts";
 import {
-  canReadPendingConsent,
+  listPersonalPendingConsents,
+  listPersonalPendingOwnerDevices,
   getPersonalOwnerDeviceAuthorization,
   getPersonalPendingConsent,
   getConnectorManifest,
@@ -152,6 +153,7 @@ import {
   expectedStaticSecretCredentialKind,
   manualUploadSetupFromManifest,
   staticSecretCredentialCaptureFromManifest,
+  signInReturnsToConnection,
 } from "./connection-setup-plan.ts";
 import {
   type CoverageEvidenceStrategy,
@@ -1182,6 +1184,8 @@ export interface ConnectorSummary {
   readonly revoked_at: string | null;
   readonly schedule: unknown;
   readonly source_binding_kind: string | null;
+  /** Whether signing in again returns to this same connection. See {@link signInReturnsToConnection}. */
+  readonly sign_in_returns_to_this_connection: boolean;
   /** What the connection saved to sign in with, as its connector declares it ("api_key", "username_password"). Null when it saved nothing. */
   readonly credential_kind: string | null;
   /**
@@ -1419,6 +1423,7 @@ interface ConsentRequestEnvelope {
     client_display?: { name?: string | null } | null;
     client_id?: string;
     registration_mode?: string;
+    cannot_renew?: true;
     set_up_on_server?: true;
   };
   entries?: unknown[];
@@ -1483,6 +1488,7 @@ type Approval = ConsentApproval | OwnerDeviceApproval;
 type PendingConsentApproval = ConsentApproval & {
   /** The client the server validated and stored with this request; see `requestBoundClientFacts`. */
   readonly requestClient: RequestClientFacts | null;
+  readonly cannotRenew?: true;
   readonly setUpOnServer?: true;
   readonly requestReturnHost: string | null;
 };
@@ -4252,10 +4258,8 @@ export function buildCollectionReport(input: {
  *
  * `forward_disposition` is re-derived from the inherited condition so it never
  * disagrees with the entry it sits on (mirrors `buildCollectionReportEntry`).
- * One pass, no transitive walk: manifest validation already forbids a
- * `state_stream` chain (`state_stream` may only name a stream that itself does
- * not declare `state_stream` back), so a child's parent is never itself a
- * child awaiting inheritance.
+ * One pass, no transitive walk: a child whose parent is itself a child that
+ * awaits inheritance stays `unknown`, which claims nothing.
  */
 function inheritStateStreamCoverageCondition(
   entries: readonly CollectionReportEntry[],
@@ -6854,7 +6858,9 @@ export function shouldHydrateRunSummariesForInstance(
   // connectors and render them as indefinitely "checking". Drafts are also
   // hydrated so owner surfaces can reuse the same terminal setup disposition
   // without making a second lifecycle projection.
-  return instance.status === "active" || instance.status === "draft";
+  // A paused source says on the list what its own page says, so it reads the same runs. A removed one reads only its
+  // last successful run (see `hydrateLastSuccess`): no verdict of its own consults the others.
+  return instance.status === "active" || instance.status === "draft" || instance.status === "paused";
 }
 
 function groupRetainedSizeRowsByInstance(
@@ -7691,6 +7697,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     revoked_at: instance.revokedAt ?? null,
     schedule: localDeviceBacked ? null : schedule,
     source_binding_kind: connectionBindingKind(instance),
+    sign_in_returns_to_this_connection: signInReturnsToConnection(instance.sourceBinding, manifest),
     credential_kind: connectionBindingKind(instance) === "static_secret" ? expectedStaticSecretCredentialKind(instance.connectorId, manifest) : null,
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
@@ -8287,6 +8294,9 @@ async function projectConnectorSummaryForInstance(
     instance,
     activeVisibleConnectionCount
   );
+  // "Last synced" is one fact for the list and the source's own page, whatever the source's status. A page reads run
+  // history for all its connections in one batch, so asking for this one costs no query.
+  const hydrateLastSuccess = deps.includeRunSummaries !== false;
   const live = await getConnectorRecordProjection(
     recordStorageConnectorIdForConnection(instance),
     connectorInstanceId,
@@ -8349,7 +8359,7 @@ async function projectConnectorSummaryForInstance(
   ] = await Promise.all([
     schedulePromise,
     hydrateRunSummaries ? getLatestRunSummaryForConnectionId(connectorInstanceId) : Promise.resolve(null),
-    hydrateRunSummaries ? getLatestRunSummaryForConnectionId(connectorInstanceId, "succeeded") : Promise.resolve(null),
+    hydrateLastSuccess ? getLatestRunSummaryForConnectionId(connectorInstanceId, "succeeded") : Promise.resolve(null),
     // P1-1: the health/failure classification authority — the newest
     // TERMINAL run, independent of whether `lastRun` above is a still-
     // active/pending retry.
@@ -10436,6 +10446,7 @@ async function buildConsentApproval(row: PendingConsentRow): Promise<PendingCons
     batch: request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries),
     client: null,
     client_id: request.client?.client_id || null,
+    ...(request.client?.cannot_renew === true ? { cannotRenew: true as const } : {}),
     ...(request.client?.set_up_on_server === true ? { setUpOnServer: true as const } : {}),
     requestClient: requestClientFacts(request.client),
     requestReturnHost: requestReturnHost ?? null,
@@ -10580,7 +10591,7 @@ export async function listPendingApprovals(
   return approvals.map((approval) => {
     const registered = registeredByClient.get(approval.client_id ?? "") ?? null;
     if (approval.kind !== "consent") return { ...approval, client: registered ? projectRefApprovalClient(registered) : null };
-    const { requestClient, requestReturnHost, setUpOnServer, ...row } = approval;
+    const { cannotRenew, requestClient, requestReturnHost, setUpOnServer, ...row } = approval;
     const facts = requestBoundClientFacts(requestClient, registered);
     if (!facts) return { ...row, client: null };
     const client = projectRefApprovalClient(facts);
@@ -10589,67 +10600,24 @@ export async function listPendingApprovals(
       client: {
         ...client,
         return_host: requestReturnHost,
+        ...(cannotRenew ? { cannot_renew: cannotRenew } : {}),
         ...(client.verified_domain && setUpOnServer ? { set_up_on_server: setUpOnServer } : {}),
       },
     };
   });
 }
 
-function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
+async function readPendingApprovals(scope: PersonScope, allowUnbound: boolean | "single-person"): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
   const now = new Date().toISOString();
-  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Array<PendingConsentApproval | OwnerDeviceApproval>> {
-    const [consentRows, deviceRows] = await Promise.all([
-      Promise.all(consents.map(async (row) =>
-        (await canReadPendingConsent(row.device_code, scope, { allowUnbound, surface: "waiting" })) ? buildConsentApproval(row) : null
-      )),
-      Promise.all(devices.map(async (row) => {
-        if (!row.approval_id) {
-          return null;
-        }
-        const visible = await getPersonalOwnerDeviceAuthorization({ approvalId: row.approval_id }, scope);
-        return visible ? buildOwnerDeviceApproval(row) : null;
-      })),
-    ]);
-    const approvals = [...consentRows, ...deviceRows].filter((approval) => approval !== null);
-    approvals.sort((left, right) => right.created_at.localeCompare(left.created_at));
-    return approvals;
-  }
-  if (isPostgresStorageBackend()) {
-    return Promise.all([
-      postgresQuery(
-        `SELECT device_code, user_code, params_json::text AS params_json, created_at, approval_id
-         FROM pending_consents
-         WHERE status = 'pending'
-           AND expires_at > $1
-         ORDER BY created_at DESC`,
-        [now]
-      ),
-      postgresQuery(
-        `SELECT device_code, user_code, client_id, created_at, approval_id
-         FROM owner_device_auth
-         WHERE status = 'pending'
-           AND expires_at > $1
-         ORDER BY created_at DESC`,
-        [now]
-      ),
-    ]).then(([consents, devices]) =>
-      scopedApprovals(consents.rows as PendingConsentRow[], devices.rows as PendingOwnerDeviceRow[])
-    );
-  }
-  // REVIEWED-BOUNDED: pending consents form a human-driven queue trimmed by the
-  // expires_at predicate; the table cannot meaningfully exceed dozens of rows.
-  const pendingConsents = allowUnboundedReadAcknowledged<PendingConsentRow>(
-    referenceQueries.approvalsListPendingConsents,
-    [now]
-  );
-  // REVIEWED-BOUNDED: in-flight owner CLI device flows form a human-driven queue
-  // trimmed by the expires_at predicate; the table cannot meaningfully exceed
-  // dozens of rows.
-  const pendingDevices = allowUnboundedReadAcknowledged<PendingOwnerDeviceRow>(
-    referenceQueries.approvalsListPendingOwnerDevices,
-    [now]
-  );
-  return scopedApprovals([...pendingConsents], [...pendingDevices]);
+  const [consents, devices] = await Promise.all([
+    listPersonalPendingConsents(scope, allowUnbound, now),
+    listPersonalPendingOwnerDevices(scope, now),
+  ]);
+  const consentRows = await Promise.all(consents.map((row) => buildConsentApproval(row as PendingConsentRow)));
+  const deviceRows = devices.map((row) => buildOwnerDeviceApproval(row as PendingOwnerDeviceRow));
+  const approvals = [...consentRows, ...deviceRows].filter((approval) => approval !== null);
+  approvals.sort((left, right) => right.created_at.localeCompare(left.created_at));
+  return approvals;
 }
 
 /**

@@ -13,7 +13,7 @@
  * This component consumes the SAME `RecordsExplorerData` the live page already
  * assembles via `assembleExplorerData(...)` (see page.tsx). It renders that
  * shape; it never calls a data source itself. URL state (`q`, `connection`,
- * `stream`, `since`, `until`, `peek`, `order`, `search_sort`, `cursor`,
+ * `stream`, `since`, `until`, `peek`, `order`, `cursor`,
  * `anchor`) is the source of truth — every server-backed interaction navigates
  * with a local `buildHref`, so the SSR re-fetch stays authoritative. Client-only
  * operators filter the already-loaded feed in the browser.
@@ -24,8 +24,7 @@
  * descriptor; it never invents a completeness claim the descriptor does not
  * permit. The count line uses the exact total only for the current scope
  * (`scopeCount`); the search header label comes straight
- * from `feedHeaderLabel(descriptor)`; the exhaustive "Browse all matching
- * records" door appears only for descriptors that can page to the end.
+ * from `feedHeaderLabel(descriptor)`.
  *
  * ── SERVER-DECLARED SIGNALS (no client-side reinvention) ──────────
  *   - Blobs / images: every feed entry and peek field carries a server-declared
@@ -39,6 +38,7 @@
  */
 "use client";
 
+import { personMonth } from "@pdpp/display/date-words";
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE, zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -92,7 +92,8 @@ import {
 } from "react";
 import { RecordInspector } from "../components/record-inspector.tsx";
 import { ConnectorMark } from "../components/connector-mark.tsx";
-import { loadExploreBuckets } from "./actions.ts";
+import { loadExploreBuckets, searchBackStep } from "./actions.ts";
+import { type SearchBackState, useSearchBack } from "./use-search-back.ts";
 import { ChartLoadNotice, useChartLoadState } from "./use-chart-load-state.tsx";
 import {
   activeRangeKey,
@@ -272,10 +273,10 @@ function rangeNav(
 interface DateNormalizeState {
   excludeConnectionIds: readonly string[];
   excludeStreams: readonly string[];
+  newestFirst: boolean;
   order: SortOrder;
   peek?: string;
   query: string;
-  searchSort: "relevance" | "recent";
   selectedConnectionIds: readonly string[];
   selectedStreams: readonly string[];
   since: string;
@@ -308,8 +309,8 @@ function dateNormalizedHref(explorePath: string, state: DateNormalizeState): str
       excludeStreams: state.excludeStreams,
       // Preserve a peeked record from a shared `?q=after:X&peek=Y` link.
       peek: state.peek,
+      newestFirst: state.newestFirst,
       query: dateLift.rest,
-      searchSort: state.searchSort === "recent" ? "recent" : undefined,
       // Only the endpoint the URL actually typed overrides the canonical window; the
       // other side is carried forward from the existing window (never stacks/clears).
       since: dateNav.since ?? state.since,
@@ -961,7 +962,7 @@ function QueryInput(props: QueryInputProps) {
           aria-autocomplete="list"
           aria-controls="rr-x-typeahead-listbox"
           aria-expanded={menuOpen && suggestions.length > 0}
-          aria-label="Search or filter"
+          aria-label="Search your records"
           className="rr-x-search"
           onBlur={() => setMenuOpen(false)}
           onChange={(e: ChangeEvent<HTMLInputElement>) => {
@@ -973,7 +974,7 @@ function QueryInput(props: QueryInputProps) {
           }}
           onFocus={() => setMenuOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Search or filter…"
+          placeholder="Search your records"
           role="combobox"
           type="text"
           value={props.draft}
@@ -1512,47 +1513,63 @@ function FeedControls({
   );
 }
 
-// ─── Descriptor-driven search header ──────────────────────────────
+// ─── Search header ────────────────────────────────────────────────
 //
-// The header label and the available controls are CONSTRAINED by the
-// set-descriptor. A relevance_bounded set cannot claim "newest first" or
-// "complete"; only a descriptor that is time-ordered AND pages to the end may
-// offer an in-set recency toggle, and only such a descriptor may advertise the
-// exhaustive "Browse all matching records, newest first" door. For a bounded
-// sample (relevance_bounded — the candidate-window recall case) we offer the
-// honest chronological escape instead: it does not claim to surface ALL matches.
+// How many results, worded by the set-descriptor, and the order: best match, or newest first.
 
 export function SearchHeader({
+  buildSortHref,
   data,
-  buildSearchSortHref,
   shown,
 }: {
+  buildSortHref: (newestFirst: boolean) => string;
   data: RecordsExplorerData;
-  buildSearchSortHref: (searchSort: "relevance" | "recent") => string;
   shown: number;
 }) {
-  // One line: how many results, and the sort. A bounded sample is ordered by relevance only: it is
-  // never offered a "newest first" sort. Its way out is a quiet link to the chronological list.
-  if (data.descriptor.kind === "relevance_bounded") {
-    return (
-      <div className="rr-g-filters">
-        <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
-        <div className="rr-g-links">
-          <a href={buildSearchSortHref("recent")}>Browse matching records, newest first</a>
-        </div>
-      </div>
-    );
-  }
+  const newestFirst = Boolean(data.wordSearch);
   return (
     <div className="rr-g-filters">
-      <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
+      {shown > 0 ? <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p> : null}
       <FilterPill
         label="Sort"
         options={[
-          { href: buildSearchSortHref("relevance"), label: "Best match", selected: data.searchSort !== "recent" },
-          { href: buildSearchSortHref("recent"), label: "Newest first", selected: data.searchSort === "recent" },
+          { href: buildSortHref(false), label: "Best match", selected: !newestFirst },
+          { href: buildSortHref(true), label: "Newest first", selected: newestFirst },
         ]}
       />
+    </div>
+  );
+}
+
+/** How far back a "Newest first" search got, and the way to stop it or go on. */
+export function SearchBackNotice({
+  backTo,
+  onResume,
+  onStop,
+  phase,
+}: {
+  /** The month, in words. */
+  backTo: string;
+  onResume: () => void;
+  onStop: () => void;
+  phase: SearchBackState["phase"];
+}) {
+  if (phase === "idle") return null;
+  if (phase === "searching") {
+    return (
+      <div className="rr-g-filters">
+        <StateMark tone="accent"><span role="status">{backTo ? `Searching back, now at ${backTo}` : "Searching back"}</span></StateMark>
+        <Button onClick={onStop} tone="outlined" type="button">Stop</Button>
+      </div>
+    );
+  }
+  const reached = backTo ? `Searched back to ${backTo}.` : "";
+  return (
+    <div className="rr-g-filters">
+      <p className="rr-g-second" role={phase === "failed" ? "alert" : "status"}>
+        {phase === "failed" ? `The search stopped because of a problem. ${reached}`.trim() : reached || "Search stopped."}
+      </p>
+      <Button onClick={onResume} tone="outlined" type="button">Search further back</Button>
     </div>
   );
 }
@@ -2018,6 +2035,7 @@ interface ZeroResultsEscapeAction {
 }
 
 interface ZeroResultsExploreState {
+  newestFirst?: boolean;
   connectionIds: readonly string[];
   excludeConnectionIds: readonly string[];
   excludeStreams: readonly string[];
@@ -2047,6 +2065,7 @@ function buildRemoveLastChipAction(
       connectionIds: removedId ? s.connectionIds.filter((id) => id !== removedId) : s.connectionIds,
       excludeConnectionIds: s.excludeConnectionIds,
       excludeStreams: s.excludeStreams,
+      newestFirst: s.newestFirst ?? false,
       query: s.query,
       since: s.since,
       streams: s.streams,
@@ -2058,6 +2077,7 @@ function buildRemoveLastChipAction(
       connectionIds: s.connectionIds,
       excludeConnectionIds: s.excludeConnectionIds,
       excludeStreams: s.excludeStreams,
+      newestFirst: s.newestFirst ?? false,
       query: s.query,
       since: s.since,
       streams: s.streams.filter((v) => v !== lastChip.value),
@@ -2069,6 +2089,7 @@ function buildRemoveLastChipAction(
       connectionIds: s.connectionIds,
       excludeConnectionIds: s.excludeConnectionIds,
       excludeStreams: s.excludeStreams,
+      newestFirst: s.newestFirst ?? false,
       query: s.query,
       streams: s.streams,
     });
@@ -2079,6 +2100,7 @@ function buildRemoveLastChipAction(
       connectionIds: s.connectionIds,
       excludeConnectionIds: s.excludeConnectionIds,
       excludeStreams: s.excludeStreams,
+      newestFirst: s.newestFirst ?? false,
       query: s.query
         .split(QUERY_WHITESPACE_RE)
         .filter((t) => t !== tokenKey)
@@ -2130,6 +2152,7 @@ function buildZeroEscapeActions(
         connectionIds: s.connectionIds,
         excludeConnectionIds: s.excludeConnectionIds,
         excludeStreams: s.excludeStreams,
+        newestFirst: s.newestFirst ?? false,
         query: s.query,
         streams: s.streams,
       }),
@@ -2145,6 +2168,7 @@ function buildZeroEscapeActions(
         connectionIds: s.connectionIds,
         excludeConnectionIds: s.excludeConnectionIds,
         excludeStreams: s.excludeStreams,
+        newestFirst: s.newestFirst ?? false,
         query: s.query,
         since: s.since,
         streams: [],
@@ -2208,12 +2232,13 @@ function FeedDays({
     loadedCount: number;
     explorePath: string;
     rememberedViewScope?: string;
-    /** Set when the date window could not be read to its end: an empty list then says so, never "no records". */
-    windowCutMessage: string | null;
+    /** Set when the date window or the search did not cover everything: an empty list then says so, never "no records". */
+    emptyMessage: string | null;
     exploreState: {
       query: string;
       connectionIds: readonly string[];
       excludeConnectionIds: readonly string[];
+      newestFirst?: boolean;
       streams: readonly string[];
       excludeStreams: readonly string[];
       since: string;
@@ -2271,7 +2296,7 @@ function FeedDays({
     return (
       <div className="rr-x-empty">
         <p className="rr-x-empty__line">
-          {zeroResultsProps?.windowCutMessage ?? (searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE)}
+          {zeroResultsProps?.emptyMessage ?? (searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE)}
         </p>
         {emptyAction}
       </div>
@@ -2499,7 +2524,10 @@ function FeedBody({
   onClearSelection,
   onLoadMore,
   onLoadMoreUpcoming,
+  searchBackPhase,
 }: {
+  /** While a "Newest first" search goes on, stopped or failed, its own notice takes the place of "Load more". */
+  searchBackPhase: SearchBackState["phase"];
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   data: RecordsExplorerData;
   /** Minutes east of UTC; the day cut Home uses. */
@@ -2547,12 +2575,14 @@ function FeedBody({
   const zone = useViewerTimeZone(dayZone);
   const { language } = usePersonDate();
   // Grouping by date would move a lower-ranked result ahead of a better match.
-  const rankedResults = data.fromSearch && data.searchSort !== "recent";
+  const rankedResults = data.fromSearch && !data.wordSearch;
+  // A run of matches is never folded away: each one is a result.
+  const everyRow = kindChosen || Boolean(data.wordSearch);
   const past = useMemo(() => {
     if (rankedResults) return [];
-    const group = kindChosen ? groupFeedDaysNoBursts : groupFeedWithBursts;
+    const group = everyRow ? groupFeedDaysNoBursts : groupFeedWithBursts;
     return group(visibleFeed, now, zone, language);
-  }, [kindChosen, now, visibleFeed, zone, language, rankedResults]);
+  }, [everyRow, now, visibleFeed, zone, language, rankedResults]);
   const rowContext = useMemo(() => ({
     kindChosen,
     kindOf: kindLabeler(data.connections),
@@ -2565,7 +2595,7 @@ function FeedBody({
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language, "soonest"), [data.upcoming, now, zone, language]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
-    descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
+    searchBackPhase === "idle" && descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
       ? descriptorNextCursor(data.descriptor)
       : null;
   // After the hooks above, so they run in the same order on every render.
@@ -2630,13 +2660,14 @@ function FeedBody({
             connectionIds: data.selectedConnectionIds,
             excludeConnectionIds: data.excludeConnectionIds,
             excludeStreams: data.excludeStreams,
+            newestFirst: Boolean(data.wordSearch),
             query: data.query,
             since: data.since,
             streams: data.selectedStreams,
             until: data.until,
           },
           loadedCount: data.feed.length,
-          windowCutMessage,
+          emptyMessage: windowCutMessage ?? (data.wordSearch?.searchedBackTo ? "Nothing found yet." : null) ?? data.warnings.find((warning) => warning.code === "search_empty_unproven")?.message ?? null,
         }}
       />
 
@@ -2971,10 +3002,10 @@ export function ExploreCanvas({
     const href = dateNormalizedHref(explorePath, {
       excludeConnectionIds: data.excludeConnectionIds,
       excludeStreams: data.excludeStreams,
+      newestFirst: Boolean(data.wordSearch),
       order,
       peek: data.peek ? explorerPeekParam(data.peek) : undefined,
       query: data.query,
-      searchSort: data.searchSort === "recent" ? "recent" : "relevance",
       selectedConnectionIds: data.selectedConnectionIds,
       selectedStreams: data.selectedStreams,
       since: data.since,
@@ -2993,8 +3024,8 @@ export function ExploreCanvas({
     data.excludeStreams,
     data.since,
     data.until,
-    data.searchSort,
     data.peek,
+    data.wordSearch,
     explorePath,
     order,
     rememberedViewScope,
@@ -3096,9 +3127,9 @@ export function ExploreCanvas({
           cursorTrail: data.cursorTrail,
           excludeConnectionIds: optimisticSelectionRef.current.excludeConnectionIds,
           excludeStreams: optimisticSelectionRef.current.excludeStreams,
+          newestFirst: Boolean(data.wordSearch),
           order,
           query: data.query,
-          searchSort: data.searchSort === "recent" ? "recent" : "relevance",
           since: data.since,
           snapshotAnchor: data.snapshotAnchor,
           streams: optimisticSelectionRef.current.streams,
@@ -3110,7 +3141,9 @@ export function ExploreCanvas({
       setPendingKind(kind);
       // A soft same-route push does not fire loading.tsx; the transition gives us
       // `isPending` for the in-page loading affordances while the server re-renders.
-      startTransition(() => router.push(rememberedSavedViewHref(href, rememberedViewScope)));
+      // More results on the same screen are the same place in the history.
+      const go = opts.replaceCursor ? router.replace : router.push;
+      startTransition(() => go(rememberedSavedViewHref(href, rememberedViewScope), { scroll: !opts.replaceCursor }));
     },
     [
       router,
@@ -3118,14 +3151,30 @@ export function ExploreCanvas({
       data.query,
       data.since,
       data.until,
-      data.searchSort,
       data.snapshotAnchor,
       data.cursorTrail,
       data.upcomingTrail,
+      data.wordSearch,
       order,
       rememberedViewScope,
     ]
   );
+
+  const searchingBack = useSearchBack({
+    onFound: (cursor, screen) => navigate(screen === "new" ? { appendCursor: cursor } : { replaceCursor: cursor }, "loadmore"),
+    step: (cursor, read) =>
+      searchBackStep({
+        connectionIds: data.selectedConnectionIds,
+        cursor,
+        excludeConnectionIds: data.excludeConnectionIds,
+        excludeStreams: data.excludeStreams,
+        read,
+        streams: data.selectedStreams,
+        words: data.query,
+      }),
+    words: data.wordSearch ?? null,
+  });
+  const searchedBackTo = searchingBack.backTo ?? data.wordSearch?.searchedBackTo;
 
   const toggleConnection = useCallback(
     (connectionId: string) => {
@@ -3388,15 +3437,30 @@ export function ExploreCanvas({
   // Active facet-filter count powers the collapsed mobile "Filters (N)" label.
   // Includes BOTH include and exclude selections (both are active scope).
   const activeRange = activeRangeKey({ since: data.since, until: data.until }, exploreNow, timeZone);
+  const buildSortHref = (newestFirst: boolean) =>
+    rememberedSavedViewHref(
+      buildHref(explorePath, {
+        connectionIds: selectedConnectionIds,
+        excludeConnectionIds,
+        excludeStreams,
+        newestFirst,
+        query: data.query,
+        since: data.since,
+        streams: selectedStreams,
+        until: data.until,
+      }),
+      rememberedViewScope
+    );
+
   const currentViewHref = useMemo(
     () =>
       buildCurrentViewHref(explorePath, order, {
         connectionIds: selectedConnectionIds,
         excludeConnectionIds,
         excludeStreams,
+        newestFirst: Boolean(data.wordSearch),
         peek: data.peek ? explorerPeekParam(data.peek) : undefined,
         query: data.query,
-        searchSort: data.searchSort === "recent" ? "recent" : undefined,
         since: data.since,
         streams: selectedStreams,
         until: data.until,
@@ -3404,9 +3468,9 @@ export function ExploreCanvas({
     [
       data.peek,
       data.query,
-      data.searchSort,
       data.since,
       data.until,
+      data.wordSearch,
       explorePath,
       order,
       selectedConnectionIds,
@@ -3488,19 +3552,6 @@ export function ExploreCanvas({
     return exactRecordMatchHref(recordsBasePath, id, [...data.feed, ...data.upcoming]);
   }, [draft, data.query, data.feed, data.upcoming, recordsBasePath]);
 
-  const buildSearchSortHref = useCallback(
-    (searchSort: "relevance" | "recent") =>
-      rememberedSavedViewHref(buildHref(explorePath, {
-        connectionIds: selectedConnectionIds,
-        query: data.query,
-        since: data.since,
-        streams: selectedStreams,
-        until: data.until,
-        searchSort,
-      }), rememberedViewScope),
-    [data.query, data.since, data.until, explorePath, rememberedViewScope, selectedConnectionIds, selectedStreams]
-  );
-
   // D2 (review-gated 2026-06-22): the inspector is a 3rd column ONLY when a
   // record is selected/peeked. With no selection the grid is 2-col (rail | feed)
   // and the feed claims the freed width — no reserved-empty 420px inspector (the
@@ -3564,12 +3615,8 @@ export function ExploreCanvas({
   const dataSourcesControl = phoneFilters ? (
     <IcDialogTrigger className="rr-x-toolbar-button" type="button">Data sources</IcDialogTrigger>
   ) : (
-    <button
-      aria-controls="explore-data-sources"
-      className="rr-x-toolbar-button"
-      onClick={() => document.getElementById("explore-data-sources")?.scrollIntoView({ block: "nearest" })}
-      type="button"
-    >
+    // Stands in until the browser has said how wide it is; the style sheet does not draw it where the list is showing.
+    <button aria-controls="explore-data-sources" className="rr-x-toolbar-button rr-x-sources-button" type="button">
       Data sources
     </button>
   );
@@ -3670,9 +3717,9 @@ export function ExploreCanvas({
           warnings={feedStateOnly ? data.warnings.filter((warning) => warning.code === "explore_restarted") : data.warnings}
         />
 
-        {/* ── Descriptor-driven search header (escape ramps + recall-honest sort) ── */}
-        {!feedStateOnly && data.fromSearch && data.query && visibleFeed.length > 0 ? (
-          <SearchHeader buildSearchSortHref={buildSearchSortHref} data={data} shown={visibleFeed.length} />
+        {/* ── Descriptor-driven search header ── */}
+        {!feedStateOnly && data.fromSearch && data.query && (visibleFeed.length > 0 || data.wordSearch) ? (
+          <SearchHeader buildSortHref={buildSortHref} data={data} shown={visibleFeed.length} />
         ) : null}
 
         {/* The redundant feed-level read-request disclosure was REMOVED (feedback
@@ -3738,7 +3785,9 @@ export function ExploreCanvas({
             // fix). The lexical search lens (keyword_pageable) is an honest pager,
             // so it keeps single-cursor paging. Tagged "loadmore" so only the
             // Load-more button shows its inline spinner while this push is in flight.
-            if (data.descriptor.kind === "complete_chronological") {
+            if (data.wordSearch) {
+              searchingBack.next();
+            } else if (data.descriptor.kind === "complete_chronological") {
               navigate(cursor ? { appendCursor: cursor } : {}, "loadmore");
             } else {
               navigate({ cursor: cursor ?? undefined }, "loadmore");
@@ -3758,9 +3807,21 @@ export function ExploreCanvas({
           onToggleBurst={toggleBurst}
           pendingKind={pendingKind}
           recordsBasePath={recordsBasePath}
+          searchBackPhase={searchingBack.phase}
           selectedPeekParam={selectedPeekParam}
           visibleFeed={visibleFeed}
         />
+        {!feedStateOnly && data.wordSearch ? (
+          <SearchBackNotice
+            backTo={searchedBackTo ? personMonth(searchedBackTo, timeZone, language) : ""}
+            onResume={searchingBack.resume}
+            onStop={searchingBack.stop}
+            phase={searchingBack.phase}
+          />
+        ) : null}
+        {!feedStateOnly && data.wordSearch && !data.wordSearch.hasMore ? (
+          <p className="rr-g-second">Records without a date are only in Best match.</p>
+        ) : null}
       </div>
 
       {/* ── Record inspector (shared) ── */}

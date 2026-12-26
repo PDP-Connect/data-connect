@@ -66,6 +66,7 @@ import {
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
 } from "./connection-identity.ts";
+import { bindingsInSearchScope, type OwnerSearchScope } from "./owner-search-scope.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 import { withConnectorInstanceWrite, type WriteOptions } from "./connector-instance-write-coordinator.ts";
 import {
@@ -125,6 +126,7 @@ import {
 } from "./postgres-storage.ts";
 import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
+import { authoredTime, readerFieldsOf } from "./search-authored-time.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { meaningPages, type PageTurns, searchStarted } from "./search-priority.ts";
 import { searchRecordUrl } from "./search-record-url.ts";
@@ -215,6 +217,8 @@ interface SemanticResolvedGrant {
 interface SemanticRunArgs {
   buildOwnerReadGrantForManifest: (manifest: SearchSemanticManifest) => SemanticGrant;
   getOwnerSubjectId?: () => string | null;
+  /** Set when the owner searches a part of their data; see owner-search-scope.ts. */
+  searchScope?: OwnerSearchScope | undefined;
   opts: SemanticRunOptions;
   req: { query: Record<string, unknown> };
   resolveGrantManifest: (tokenInfo: SemanticRequestTokenInfo) => Promise<SemanticResolvedGrant>;
@@ -272,6 +276,7 @@ export interface SemanticEmbeddingWarmStatus {
   readonly last_observed_at: string;
   readonly last_progress_at: string | null;
   readonly mode: "lexical_only" | "semantic";
+  readonly reason?: "intel_mac_unsupported";
   readonly ready_at: string | null;
   readonly started_at: string | null;
   readonly status: SemanticEmbeddingPreparationState;
@@ -1038,8 +1043,14 @@ function semanticInputIdentity(frozenBackendIdentity: string, normalizedInput: s
  */
 export function makeLocalTransformerBackend(
   config: SemanticEmbeddingConfig = resolveLocalEmbeddingProfile(),
-  { executorOptions = {} }: { executorOptions?: Record<string, unknown> } = {}
+  {
+    executorOptions = {},
+    platform = process.platform,
+    arch = process.arch,
+  }: { executorOptions?: Record<string, unknown>; platform?: NodeJS.Platform; arch?: string } = {}
 ): SemanticEmbeddingBackend {
+  // ONNX Runtime has no native binary for Intel Macs; a cached model cannot make it run.
+  const intelMacUnsupported = platform === "darwin" && arch === "x64";
   let lastLoadError: unknown = null;
   const executor = new LocalTransformerExecutor(executorOptions);
   // Threads are sized to the ACTUAL effective semantic-work admission
@@ -1059,10 +1070,11 @@ export function makeLocalTransformerBackend(
     failed_at: null,
     last_observed_at: new Date().toISOString(),
     last_progress_at: null,
-    mode: initialCachePresent || config.downloadAllowed ? "semantic" : "lexical_only",
-    ready_at: initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
+    mode: !intelMacUnsupported && (initialCachePresent || config.downloadAllowed) ? "semantic" : "lexical_only",
+    ...(intelMacUnsupported ? { reason: "intel_mac_unsupported" as const } : {}),
+    ready_at: intelMacUnsupported || initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
     started_at: null,
-    status: initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
+    status: intelMacUnsupported || initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
   };
   let preparationPromise: Promise<void> | null = null;
 
@@ -1088,6 +1100,9 @@ export function makeLocalTransformerBackend(
   }
 
   async function embed(text: string): Promise<SemanticVector> {
+    if (intelMacUnsupported) {
+      throw new Error("intel_mac_unsupported");
+    }
     try {
       return normalizeEmbeddingVector(
         await executor.embed(
@@ -1176,7 +1191,7 @@ export function makeLocalTransformerBackend(
 
   return {
     available: () => {
-      if (lastLoadError) {
+      if (intelMacUnsupported || lastLoadError) {
         return false;
       }
       return config.downloadAllowed || modelCachePresent(config);
@@ -1184,7 +1199,7 @@ export function makeLocalTransformerBackend(
     close: () => executor.close(),
     dimensions: () => config.dimensions,
     distanceMetric: () => config.distanceMetric,
-    downloadAllowed: () => config.downloadAllowed,
+    downloadAllowed: () => !intelMacUnsupported && config.downloadAllowed,
     dtype: () => config.dtype,
     embedDocument: embed,
     embedQuery: embed,
@@ -1226,6 +1241,8 @@ export function resolveSemanticBackendFromEnv(env: NodeJS.ProcessEnv = process.e
 // Module-scoped backend, configured by configureSemanticBackend() or left
 // null (extension is not advertised).
 let backend: SemanticEmbeddingBackend | null = null;
+// A backend that can never run on this computer. It is kept only to say so.
+let unsupportedBackend: SemanticEmbeddingBackend | null = null;
 let activeBackfillCount = 0;
 let nextBackfillJobId = 1;
 const backfillJobs = new Map<string, SemanticBackfillJob>();
@@ -1303,12 +1320,20 @@ function embedSemanticQueryWithCache(input: unknown, subjectId: string | null): 
  *   - the vector index is never populated
  */
 export function configureSemanticBackend(b: SemanticEmbeddingBackend | null): void {
-  backend = b;
+  // One that cannot run here counts as none: nothing is queued for it, tried or reported as failed.
+  const unsupported = Boolean(b?.warmStatus?.()?.reason);
+  backend = unsupported ? null : b;
+  unsupportedBackend = unsupported ? b : null;
   semanticQueryVectorCache.clear();
 }
 
 export function getSemanticBackend(): SemanticEmbeddingBackend | null {
   return backend;
+}
+
+/** For the deployment report only: the backend in use, or the one that was asked for and cannot run on this computer. */
+export function getReportedSemanticBackend(): SemanticEmbeddingBackend | null {
+  return backend ?? unsupportedBackend;
 }
 
 export function startSemanticEmbeddingWarmup({ log }: { log?: (message: string) => void } = {}): Promise<void> {
@@ -5214,6 +5239,7 @@ export async function runSemanticSearch({
   resolveOwnerScopeForConnector,
   resolveOwnerManifestFromScope,
   buildOwnerReadGrantForManifest,
+  searchScope,
   resolveGrantManifest,
   getOwnerSubjectId,
 }: SemanticRunArgs): Promise<{ disclosureData: unknown; envelope: Record<string, unknown> }> {
@@ -5298,13 +5324,27 @@ export async function runSemanticSearch({
     getAdvertisement: () => advertisement,
     getCurrentBackendIdentity: () => hashBackendIdentity(backend),
     hydrateResult: ({ hit }) =>
-      hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
+      hydrateSemanticSearchResult({
+        hit: hit as SearchSemanticSnapshotResult & { topField: string },
+        readerFields: actor.kind === "client" ? readerFieldsOf(actor.grant, hit.stream) : null,
+      }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      const bindings = await listReadableOwnerBindingsForConnectors({
+      const readable = await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });
+      const bindings =
+        searchScope && ownerSubjectId
+          ? bindingsInSearchScope(
+              searchScope,
+              readable,
+              await resolveCanonicalConnectorInstanceIdsForBindings({
+                connectorInstanceIds: readable.map((binding) => binding.connectorInstanceId),
+                ownerSubjectId,
+              })
+            )
+          : readable;
       scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings;
     },
@@ -5755,8 +5795,10 @@ function getSemanticSearchStore(): SemanticSearchStore {
  */
 async function hydrateSemanticSearchResult({
   hit,
+  readerFields,
 }: {
   hit: SearchSemanticSnapshotResult & { topField: string };
+  readerFields: readonly string[] | null;
 }): Promise<{ authoredAt: string | null; emittedAt: string | null; snippet: { field: string; text: string } | null }> {
   const recordRow = await getSemanticSearchStore().getRecordRow({
     connectorId: hit.connectorId,
@@ -5772,7 +5814,7 @@ async function hydrateSemanticSearchResult({
     try {
       const data =
         typeof recordRow.record_json === "string" ? JSON.parse(recordRow.record_json) : recordRow.record_json;
-      authoredAt = authoredTimestampFromRecordData(data);
+      authoredAt = authoredTime(data, readerFields);
       const value = data?.[hit.topField];
       if (typeof value === "string" && value.length > 0) {
         snippet = { field: hit.topField, text: pickVerbatimExcerpt(value) };
@@ -5782,33 +5824,6 @@ async function hydrateSemanticSearchResult({
     }
   }
   return { authoredAt, emittedAt, snippet };
-}
-
-function authoredTimestampFromRecordData(data: unknown): string | null {
-  if (!data || typeof data !== "object") {
-    return null;
-  }
-  const record = data as SemanticRecordData;
-  for (const key of [
-    "sent_at",
-    "sentAt",
-    "authored_at",
-    "authoredAt",
-    "created_at",
-    "createdAt",
-    "source_created_at",
-    "sourceCreatedAt",
-    "occurred_at",
-    "occurredAt",
-    "updated_at",
-    "updatedAt",
-  ]) {
-    const value = record[key];
-    if (typeof value === "string" && value.length > 0) {
-      return value;
-    }
-  }
-  return null;
 }
 
 /**

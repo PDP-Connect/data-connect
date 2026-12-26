@@ -607,6 +607,9 @@ export function invalidateCimdCache(clientId: string): void {
   cimdCache.delete(clientId);
 }
 
+/** What an app set up on this server may use: it signs in once and renews its access by itself while the approval lasts. */
+export const HOSTED_CLIENT_GRANT_TYPES: readonly string[] = ["authorization_code", "refresh_token"];
+
 /**
  * Build a synthetic "registered client" shape from a CIMD doc.
  * This mirrors the shape returned by getRegisteredClient() in auth.js.

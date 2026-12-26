@@ -17,11 +17,9 @@ import {
   type AppAccessGrantRow,
   type AppAccessInstanceRow,
   type AppAccessMemberRow,
-  attachGrantLastReads,
   CLIENT_DOMAIN_VERIFICATIONS_SQL,
   projectAppAccess,
 } from "./app-access.ts";
-import { readAppReadingProjection } from "./app-history.ts";
 import {
   execNamedOn,
   getOne,
@@ -83,7 +81,7 @@ export async function listAppAccessSqlite(
     .all(subjectId) as AppAccessGrantRow[];
   const events = db
     .prepare(`SELECT e.grant_id, e.connector_instance_id,
-    NULL AS last_read_at,
+    MAX(CASE WHEN e.event_type = 'disclosure.served' THEN e.occurred_at END) AS last_read_at,
     MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
     SUM(CASE WHEN e.event_type = 'disclosure.served' AND e.occurred_at >= ? AND e.occurred_at <= ? THEN 1 ELSE 0 END) AS reads_last_7_days
     FROM spine_events e WHERE e.grant_id IN (SELECT grant_id FROM grants WHERE subject_id = ?)
@@ -102,14 +100,8 @@ export async function listAppAccessSqlite(
   const connections = db
     .prepare("SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = ?")
     .all(subjectId) as { connector_id: string; connector_instance_id: string }[];
-  const reading = await readAppReadingProjection(
-    subjectId,
-    { first: "0001-01-01", last: "9999-12-30", offset: 0 },
-    "sqlite",
-    async (sql, values) => ({ rows: db.prepare(sql).all(...values) })
-  );
   const recorded = new Set((db.prepare(CLIENT_DOMAIN_VERIFICATIONS_SQL).all() as { client_id: string }[]).map((row) => row.client_id));
-  return projectAppAccess(grants, attachGrantLastReads(events, reading.grants), members, instances, now, connections, recorded);
+  return projectAppAccess(grants, events, members, instances, now, connections, recorded);
 }
 
 export function listAppAccess(subjectId: string, now = new Date().toISOString()): AppAccess[] | Promise<AppAccess[]> {
@@ -777,6 +769,8 @@ export interface SpineEventPageOptions {
   readonly subjectId: string;
   readonly cursor?: string | null;
   readonly limit: number;
+  /** The last `limit` events, oldest first, and no cursor: what is going on now is at the end of a long run. */
+  readonly newest?: boolean;
 }
 
 export interface SpineEventPage {
@@ -830,16 +824,17 @@ export function listSpineEventsPage(
   const scoped = [...iterateDynamicSqlAcknowledged<Record<string, unknown>>(
     `SELECT * FROM spine_events
       WHERE ${CORRELATION_COLUMN[kind]} = ? AND event_seq > ? AND ${spineOwnerPredicate("?")}
-      ORDER BY event_seq ASC LIMIT ?`,
+      ORDER BY event_seq ${opts.newest ? "DESC" : "ASC"} LIMIT ?`,
     [id, cursorEventSeq, opts.subjectId, opts.limit + 1]
   )];
   const rows = scoped.slice(0, opts.limit);
+  if (opts.newest) rows.reverse();
   const tail = rows.at(-1);
   const truncated = scoped.length > opts.limit;
   return {
     events: hydrateRows(asSpineEventRows(rows)),
     limit: opts.limit,
-    next_cursor: truncated && tail ? wrapperEncodeCursor({ k: Number(tail.event_seq), r: Number(tail.event_seq), v: 1 }) : null,
+    next_cursor: truncated && tail && !opts.newest ? wrapperEncodeCursor({ k: Number(tail.event_seq), r: Number(tail.event_seq), v: 1 }) : null,
     truncated,
   };
 }

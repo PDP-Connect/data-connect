@@ -40,8 +40,10 @@ import {
   getPostgresPool,
   isPostgresStorageBackend,
   postgresQuery,
+  withPostgresTransaction,
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { inBatches } from "./helpers/in-batches.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -182,9 +184,9 @@ async function seedFleetWithRecordsPerConnection(phase: string, recordsPerConnec
       [instanceIds, OWNER, connectorId, JSON.stringify({ secret: SECRET }), displayNames, createdAts]
     );
 
-    // Bulk-insert every record for every connection/stream in this phase in
-    // one round-trip: build the full corpus in memory, then a single
-    // unnest(...)-driven INSERT — replacing what was previously
+    // Bulk-insert every record for every connection/stream in this phase:
+    // build the full corpus in memory, then insert it a thousand rows at a
+    // time through unnest(...) — replacing what was previously
     // CONNECTION_COUNT * STREAMS.length * recordsPerConnection individual
     // INSERTs (100,000 round-trips for the "large" phase before this fix).
     const recConnectorInstanceIds: string[] = [];
@@ -211,12 +213,15 @@ async function seedFleetWithRecordsPerConnection(phase: string, recordsPerConnec
         }
       }
     }
-    await postgresQuery(
-      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
-       SELECT $1, connector_instance_id, stream, record_key, '{}'::jsonb, emitted_at, 1, deleted, record_key
-       FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::boolean[])
-         AS t(connector_instance_id, stream, record_key, emitted_at, deleted)`,
-      [connectorId, recConnectorInstanceIds, recStreams, recKeys, recEmittedAts, recDeleted]
+    const columns = [recConnectorInstanceIds, recStreams, recKeys, recEmittedAts, recDeleted];
+    await inBatches(recKeys.length, (first, last) =>
+      postgresQuery(
+        `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
+         SELECT $1, connector_instance_id, stream, record_key, '{}'::jsonb, emitted_at, 1, deleted, record_key
+         FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::boolean[])
+           AS t(connector_instance_id, stream, record_key, emitted_at, deleted)`,
+        [connectorId, ...columns.map((column) => column.slice(first - 1, last))]
+      )
     );
     return;
   }
@@ -427,10 +432,15 @@ if (POSTGRES_URL) {
       async (url) =>
         await withMountedRoute(url, async () => {
           await seedFleetWithRecordsPerConnection("large", LARGE_RECORD_COUNT_PER_CONNECTION);
-          const result = await postgresQuery(
-            "EXPLAIN SELECT connector_instance_id, COUNT(*)::int AS total_records FROM records WHERE deleted = FALSE AND connector_instance_id = ANY($1::text[]) GROUP BY connector_instance_id",
-            [[instanceId("large", 0)]]
-          );
+          // Automatic statistics may have been taken while only the first connection was filled; the planner then rightly
+          // reads the whole table. With that choice made last, the plan says whether an index can serve the count.
+          const result = await withPostgresTransaction(async (client) => {
+            await client.query("SET LOCAL enable_seqscan = off");
+            return await client.query(
+              "EXPLAIN SELECT connector_instance_id, COUNT(*)::int AS total_records FROM records WHERE deleted = FALSE AND connector_instance_id = ANY($1::text[]) GROUP BY connector_instance_id",
+              [[instanceId("large", 0)]]
+            );
+          });
           const planText = (result.rows as readonly { "QUERY PLAN"?: string }[])
             .map((row) => row["QUERY PLAN"] ?? "")
             .join(" | ");

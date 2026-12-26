@@ -21,14 +21,31 @@
 
 export type OwnerFacingSaveError =
   | { kind: "unreachable" }
-  | { kind: "request_failed"; status: number }
+  | { code?: string | null; kind: "request_failed"; status: number }
   | { kind: "unknown" };
+
+/** The refusals that only the owner can settle, by the server's code. */
+const REFUSALS: Readonly<Record<string, string>> = {
+  provider_app_config_address_changed:
+    "Nothing was saved: the address that gets these details changed after this page was opened. Check the address below, then enter the details again.",
+  provider_app_config_address_conflict:
+    "Nothing was saved: the data sources that share these details do not sign in at the same address. Remove the one you do not trust, then enter the details again.",
+};
+
+/** `text` when it is one of the refusals above. The page reads it from its own address, where anyone can write. */
+export function knownRefusal(text: string | undefined): string | null {
+  return Object.values(REFUSALS).find((refusal) => refusal === text) ?? null;
+}
 
 export function ownerErrorCopy(err: OwnerFacingSaveError): string {
   if (err.kind === "unreachable") {
     return "Could not reach the deployment. Check that it is running and try again.";
   }
   if (err.kind === "request_failed") {
+    const refusal = err.code && Object.hasOwn(REFUSALS, err.code) ? REFUSALS[err.code] : null;
+    if (refusal) {
+      return refusal;
+    }
     if (err.status === 401) {
       return "Your session expired. Sign in again and retry.";
     }

@@ -7,6 +7,7 @@ import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
+import { buttonClass } from "../components/button.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 import { buildSettingsPractice } from "./settings-practice.ts";
@@ -205,6 +206,18 @@ test("a failed ways check in app setup stops loading and can be retried", async 
   }, { assistantName: "ChatGPT" });
 });
 
+test("while the ways are looked for, the page for an assistant says so", async () => {
+  let answer: (value: Result) => void = () => undefined;
+  await withScreen({ "/state": stateOf(null), "/ways": () => new Promise<Result>((resolve) => { answer = resolve; }) }, async ({ settle, text }) => {
+    assert.match(text(), /Checking this computer/u);
+    answer(waysOf(way("localhost-run:session", "Temporary address")));
+    await settle();
+    await settle();
+    assert.match(text(), /Temporary address/u);
+    assert.doesNotMatch(text(), /Checking this computer/u);
+  }, { assistantName: "Claude", assistantReach: "internet" });
+});
+
 test("Off reads the ways once, not on the poll, and again only when the owner asks", async () => {
   await withScreen({ "/state": stateOf(null) }, async ({ count, press }) => {
     assert.equal(count("/ways"), 1);
@@ -249,7 +262,8 @@ test("a start that ended says why in plain words and offers Turn on again", asyn
 });
 
 test("an assistant on the internet sees only internet ways", async () => {
-  await withScreen({ "/state": stateOf(null) }, async ({ text }) => {
+  await withScreen({ "/state": stateOf(null) }, async ({ calls, text }) => {
+    assert.deepEqual(calls.filter((call) => call.url.startsWith("/ways")).map((call) => call.url), ["/ways?for=assistant"], "the server is asked for an assistant's order");
     assert.match(text(), /Temporary address/u);
     assert.doesNotMatch(text(), /Tailscale/u);
     assert.match(text(), /You then have to add the new address to ChatGPT\./u);
@@ -400,6 +414,61 @@ test("a first turn-on asks its own question, and Turn on or Cancel answers it", 
   assert.deepEqual(declined.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: false }]);
 });
 
+test("Turn on in the list also answers the way's own first question when it states the same facts, and only then", async () => {
+  const confirm = { title: "Turn on a temporary address?", body: "DataConnect will get a public web address. It is free." };
+  const facts = changedDisclosures({ cost: { kind: "free", summary: "Free" } });
+  const listed = way("temporary:session", "Temporary address", { disclosures: facts, words: { ...way("x", "Temporary address").words, confirm } });
+  const run = async (asked: Parameters<typeof needsYou>[0], answer: () => unknown = () => ok(snapshot({ intent: "on", status: "starting", revision: 5 })), wayId = "temporary:session", startFails = false) => {
+    let route: unknown = null;
+    let result: { answers: unknown[]; text: string; asks: boolean } | null = null;
+    await withScreen({
+      "/state": () => stateOf(route),
+      "/ways": waysOf(listed),
+      "/start": () => {
+        route = { ...needsYou(asked), way: { id: wayId, kind: "session", lifetime: "session", words: { name: "Temporary address" }, provider: {} } };
+        return startFails ? fail("internal_error") : ok(route);
+      },
+      "/answer": () => { const given = answer() as { ok: boolean; data?: unknown }; if (given.ok) route = given.data; return given as never; },
+    }, async ({ calls, text, has, press, settle, container }) => {
+      const button = container.querySelector<HTMLButtonElement>("button[aria-label='Turn on Temporary address']");
+      assert.ok(button);
+      await act(async () => button.click());
+      await settle();
+      if (startFails) await press("Check again");
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+      await settle();
+      result = { answers: calls.filter((call) => call.url === "/answer").map((call) => call.body), text: text(), asks: has("Cancel") || has("Don’t allow") };
+    });
+    return result!;
+  };
+  const first = { kind: "approve" as const, reason: "first-time" as const, disclosures: facts, words: { ...confirm, help: null } };
+  const yes = { stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: true };
+  const same = await run(first);
+  assert.deepEqual(same.answers, [yes], "one press, one answer");
+  assert.match(same.text, /Turning on/u);
+  assert.equal(same.asks, false);
+
+  const dearer = await run({ ...first, disclosures: changedDisclosures() });
+  assert.deepEqual(dearer.answers, [], "a cost the list did not state is asked");
+  assert.equal(dearer.asks, true);
+  const reworded = await run({ ...first, words: { ...first.words, body: "Someone else can read it." } });
+  assert.deepEqual(reworded.answers, []);
+  const changed = await run({ ...first, reason: "changed" });
+  assert.deepEqual(changed.answers, [], "a way that changed since it was approved is asked");
+  const unstated = await run({ ...first, disclosures: null });
+  assert.deepEqual(unstated.answers, []);
+
+  const another = await run(first, undefined, "other:session");
+  assert.deepEqual(another.answers, [], "another way is asked, even with the same words and facts");
+  const notStarted = await run(first, undefined, undefined, true);
+  assert.deepEqual(notStarted.answers, [], "a start that failed answers nothing that is started later");
+  assert.equal(notStarted.asks, true);
+
+  const failed = await run(first, () => fail("internal_error"));
+  assert.deepEqual(failed.answers, [yes], "a failed answer is not sent again by itself");
+  assert.equal(failed.asks, true, "the person can answer it");
+});
+
 test("a value step asks for its field, checks its format and answers value", async () => {
   const route = needsYou({ kind: "value", format: "domain", words: { title: "Name it", body: null, help: null, field: "Domain" }, link: "https://example.test/get" });
   const answers = await answered(route, async ({ type, press, has, text }) => {
@@ -437,11 +506,118 @@ test("a choice step answers the chosen value", async () => {
 test("an open step links out and is answered by Done", async () => {
   const route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link: "https://login.example.test/x" });
   const answers = await answered(route, async ({ press, text }) => {
-    assert.ok(document.querySelector('a[href="https://login.example.test/x"]'));
+    const page = document.querySelector('a[href="https://login.example.test/x"]');
+    const done = [...document.querySelectorAll("button")].find((node) => node.textContent === "Done");
+    assert.equal(page?.className, buttonClass({ tone: "filled" }), "opening the page comes first, so it is the main button");
+    assert.equal(done?.dataset.tone, "outlined");
     assert.match(text(), /Open the page/u);
     await press("Done");
   });
   assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: true }]);
+});
+
+const ownStep = (revision = 2) => needsYou({
+  kind: "approve",
+  words: { title: "Start the program", body: "Open it on this computer.", help: "When it is done, the next step comes by itself.", support: "Start it" },
+  facts: [{ id: "action.command", label: "Command", value: "start --now", group: "g", affectsConsent: true, source: "action", asOf: null, known: true }],
+}, revision);
+
+test("a step the person does on their own shows its command to copy and is answered by Done", async () => {
+  const answers = await answered(ownStep(), async ({ press, has, container }) => {
+    const command = container.querySelector("[data-command]");
+    assert.equal(command?.textContent, "start --now");
+    assert.equal(command?.closest("[hidden]"), null, "the command is not folded away");
+    assert.ok(container.querySelector("button[aria-label='Copy command']"));
+    assert.ok(has("Turn off") && !has("Allow") && !has("Don’t allow"));
+    await press("Done");
+  });
+  assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: true }]);
+});
+
+test("Done too early says so when the same step is asked again; Done on a step that is over just shows the next one", async () => {
+  let route: unknown = ownStep();
+  let over = false;
+  await withScreen({
+    "/state": () => stateOf(route),
+    "/answer": () => {
+      if (over) return fail("step_changed");
+      route = ownStep(4);
+      return ok(snapshot({ intent: "on", status: "starting", revision: 3 }));
+    },
+  }, async ({ press, text }) => {
+    assert.doesNotMatch(text(), /done yet/u);
+    await press("Done");
+    assert.match(text(), /Start the program/u);
+    assert.match(text(), /DataConnect can’t see that this is done yet\./u);
+    // It went on by itself just before the next press.
+    over = true;
+    route = needsYou({ kind: "open", id: "step_2", revision: "rev_2", words: { title: "Sign in", body: null, help: null }, link: "https://login.example.test/x" }, 6);
+    await press("Done");
+    assert.match(text(), /Sign in/u);
+    assert.doesNotMatch(text(), /done yet|server words|Copy details for support/u);
+  });
+});
+
+test("an address closed outside DataConnect asks again on the page, says why, and Turn on answers it", async () => {
+  const route = needsYou({
+    kind: "approve",
+    reason: "approval-ended",
+    disclosures: changedDisclosures(),
+    words: { title: "Turn on a public address?", body: "DataConnect will get a public web address.", help: null, support: "Details" },
+  });
+  const answers: Call[] = [];
+  await withScreen({
+    "/state": stateOf(route, { stayOn: { state: "needs-you", reason: "approval-ended", routeId: null } }),
+    "/answer": (call) => { answers.push(call); return ok(snapshot({ intent: "on", status: "starting", revision: 5 })); },
+  }, async ({ text, press, has }) => {
+    assert.match(text(), /Needs you/u);
+    assert.equal(text().split("closed outside DataConnect").length, 2, "said once");
+    assert.match(text(), /Turn on a public address\?/u);
+    assert.ok(has("Cancel"));
+    await press("Turn on");
+  });
+  assert.equal(answers[0]?.body?.approve, true);
+});
+
+test("with a setup before it, the way's own question is asked: the press in the list does not answer it", async () => {
+  const confirm = { title: "Turn on a public address?", body: "DataConnect will get a public web address." };
+  const facts = changedDisclosures();
+  const listed = way("lasting:durable", "Lasting address", { steps: 3, disclosures: facts, words: { ...way("x", "Lasting address").words, confirm } });
+  let route: unknown = null;
+  await withScreen({
+    "/state": () => stateOf(route),
+    "/ways": waysOf(listed),
+    "/start": () => { route = needsYou({ kind: "approve", reason: "first-time", disclosures: facts, words: { ...confirm, help: null } }); return ok(route); },
+  }, async ({ container, count, has, settle }) => {
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label='Turn on Lasting address']")!.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    await settle();
+    assert.equal(count("/answer"), 0);
+    assert.ok(has("Cancel"));
+  });
+});
+
+test("a setup step that appears after the press ends it: the way's own question is asked later", async () => {
+  const confirm = { title: "Turn on a public address?", body: "DataConnect will get a public web address." };
+  const facts = changedDisclosures();
+  // Listed as ready, so the press alone would answer the question.
+  const listed = way("lasting:durable", "Lasting address", { steps: 1, disclosures: facts, words: { ...way("x", "Lasting address").words, confirm } });
+  let route: unknown = null;
+  await withScreen({
+    "/state": () => stateOf(route),
+    "/ways": waysOf(listed),
+    "/start": () => { route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link: "https://login.example.test/" }); return ok(route); },
+    "/answer": () => { route = needsYou({ kind: "approve", reason: "first-time", disclosures: facts, words: { ...confirm, help: null } }, 3); return ok(route); },
+  }, async ({ container, count, has, press, settle, text }) => {
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label='Turn on Lasting address']")!.click());
+    assert.match(text(), /Sign in/u);
+    await press("Done");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    await settle();
+    assert.equal(count("/answer"), 1, "only Done was sent");
+    assert.match(text(), /Turn on a public address\?/u);
+    assert.ok(has("Cancel"));
+  });
 });
 
 test("a wait step shows its words and takes no input", async () => {

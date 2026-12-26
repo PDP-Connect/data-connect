@@ -120,7 +120,7 @@ test("hosted CIMD package children persist the resolved display without changing
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
             purpose_description: "Use this data for personal ai assistant.",
-            source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
+            source: { id: driver.getRegisteredConnectorId() },
             streams: [{ fields: ["*"], instance_ids: ["cin_identity"], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -731,7 +731,22 @@ test("a multi-connection permission attributes reads to the right connection and
       occurred_at: "2026-11-24T01:00:00.000Z",
       data: { connector_instance_id: "cin_mail" },
     });
-    const apps = await spine.listAppAccess("owner_apps", NOW);
+    // Home asks for this list on every view: the events are read once, and give the times the reading projection gives.
+    const statements: string[] = [];
+    const counted: spine.SpineDatabase = {
+      prepare: (sql) => {
+        statements.push(sql);
+        return db.prepare(sql);
+      },
+    };
+    const apps = await spine.listAppAccessSqlite("owner_apps", NOW, counted);
+    assert.equal(statements.filter((sql) => /FROM spine_events e\b[^;]*disclosure\.served/u.test(sql)).length, 1);
+    const reading = await readAppReadingProjection("owner_apps", { first: "0001-01-01", last: "9999-12-30", offset: 0 }, "sqlite");
+    const latest = (times: (string | null | undefined)[]) => times.filter(Boolean).sort().at(-1);
+    assert.equal(
+      latest(apps.flatMap((entry) => entry.sources.map((source) => source.last_read_at))),
+      latest(reading.grants.map((grant) => grant.last_read_at)),
+    );
     const app = apps.find((entry) => entry.client_id === "app");
     assert.ok(app);
     const mail = app.sources.find((source) => source.source.connection_id === "cin_mail");
@@ -921,7 +936,7 @@ test("a source is marked only when all its active access is single use", () => {
     status,
     issued_at: ISSUED,
     expires_at: null,
-    grant_json: { access_mode: mode, source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    grant_json: { access_mode: mode, source: { id: "mail" }, streams: [{ name: "messages" }] },
     storage_binding_json: { connector_id: "mail" },
     trust_signal_json: null,
     metadata_json: null,
@@ -942,7 +957,7 @@ test("an app's return host says whether it came from a registered redirect, a cu
     status: "active",
     issued_at: ISSUED,
     expires_at: null,
-    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    grant_json: { access_mode: "continuous", source: { id: "mail" }, streams: [{ name: "messages" }] },
     storage_binding_json: { connector_id: "mail" },
     trust_signal_json: null,
     metadata_json: metadata,
@@ -977,7 +992,7 @@ test("a registration vouches only if every redirect it registered is a web redir
     status: "active",
     issued_at: ISSUED,
     expires_at: null,
-    grant_json: { access_mode: "continuous", source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    grant_json: { access_mode: "continuous", source: { id: "mail" }, streams: [{ name: "messages" }] },
     storage_binding_json: { connector_id: "mail" },
     trust_signal_json: null,
     metadata_json: { client_name: clientId, redirect_uris: redirectUris },

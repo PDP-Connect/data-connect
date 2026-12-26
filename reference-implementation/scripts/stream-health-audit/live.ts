@@ -535,7 +535,8 @@ async function fetchCatalogManifests({
 /**
  * Run the final acceptance authority against a live owner session. This is
  * deliberately read-only: it exhausts the owner summary pages, resolves the
- * authenticated `/sources` DOM pages, and reads public connector manifests.
+ * authenticated `/sources` DOM pages, and reads the connector
+ * manifests, which only the owner session may read as they are stored.
  */
 export async function runLiveStreamHealthAuthority({
   browserFactory = launchOwnerSourcesBrowser,

@@ -41,7 +41,7 @@ export interface AppLastRead {
 }
 /** Discovery describes available data rather than disclosing its contents. */
 export const DISCOVERY_SHAPES = ["schema", "stream_list", "connector_list", "stream_metadata"] as const;
-export const PERMISSION_REFUSALS = ["grant_invalid", "grant_revoked", "grant_expired", "field_not_granted", "grant_stream_not_allowed"] as const;
+export const PERMISSION_REFUSALS = ["grant_invalid", "grant_revoked", "grant_expired", "fresh_consent_required", "field_not_granted", "grant_stream_not_allowed"] as const;
 const accessTypes = "'consent.approved','consent.denied','grant.issued','grant.revoked','grant_package.issued','grant_package.revoked','client.deleted'";
 const historyTypes = `'disclosure.served','query.rejected',${accessTypes}`;
 function field(key: string, backend: HistoryBackend): string {

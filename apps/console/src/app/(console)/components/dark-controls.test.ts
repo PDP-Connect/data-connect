@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
 	launchBrowser,
@@ -20,7 +21,7 @@ const CONTROLS = `
 	<button class="rr-g-switch" role="switch" aria-checked="false"></button>
 	<button class="rr-g-switch" role="switch" aria-checked="true"></button>
 	<button class="pdpp-btn" disabled>Allow</button>
-	<button class="pdpp-btn pdpp-btn--destructive" disabled>Delete the records and remove</button>
+	<button class="pdpp-btn pdpp-btn--destructive" disabled>Remove and delete records</button>
 	<button class="pdpp-btn pdpp-btn--ghost" disabled>Remove from this list</button>
 	<button class="pdpp-btn pdpp-btn--ghost">Cancel</button>
 	<span class="pdpp-monogram pdpp-monogram--tinted" data-initials="PA" style="--pdpp-monogram-hue: 153"></span>
@@ -228,5 +229,45 @@ test("dark checkboxes keep their size when checked, including an explicitly size
 		}
 		await checkbox.check();
 		assert.deepEqual(await checkbox.boundingBox(), empty);
+	}
+});
+
+// The console approval page's counterpart to the hosted page's checkbox parity
+// test (reference-implementation/test/hosted-mcp-picker-viewport.test.ts): the
+// source, type and confirmation boxes are one shape in both themes, so the
+// confirmation box a person must tick before Allow never reads as a different
+// control. The consent screen's own sheet is layered over the shipped console
+// CSS exactly as the page layers it; class names are the module's unhashed
+// source names.
+test("the console confirmation checkbox uses the same style as the source and type checkboxes in light and dark", async (t) => {
+	const consentCss = readFileSync(
+		new URL(
+			"../../../components/consent-screen/consent-screen.module.css",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	const browser = await launchBrowser();
+	t.after(() => browser.close());
+	for (const theme of ["light", "dark"] as const) {
+		const page = await openShippedPage(
+			browser,
+			'<label class="sourceLabel"><input type="checkbox" data-box="source">Steam</label>' +
+				'<div class="streamRow"><input type="checkbox" data-box="stream"></div>' +
+				'<label class="confirmTick"><input type="checkbox" data-box="confirm">This is what I want to share.</label>',
+			{ extraCss: consentCss, theme },
+		);
+		const shapes = await page.evaluate(() =>
+			["source", "stream", "confirm"].map((name) => {
+				const element = document.querySelector(`[data-box="${name}"]`);
+				if (!element) throw new Error(`Missing checkbox: ${name}`);
+				const style = getComputedStyle(element);
+				return [style.width, style.height, style.appearance, style.accentColor];
+			}),
+		);
+		assert.equal(shapes[0]?.[0], "18px", theme);
+		assert.deepEqual(shapes[1], shapes[0], theme);
+		assert.deepEqual(shapes[2], shapes[0], theme);
+		await page.close();
 	}
 });

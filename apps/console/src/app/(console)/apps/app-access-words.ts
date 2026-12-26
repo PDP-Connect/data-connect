@@ -14,6 +14,8 @@ export const FULL_ACCESS = "Full access";
 export const FULL_ACCESS_UNKNOWN = "Couldn’t check all full-access apps.";
 export const CAN_READ_EVERYTHING = "Can read everything";
 export const SCRIPT_OR_TOOL = "Script or tool";
+export const OWN_PAGES = "DataConnect’s own pages";
+export const OWN_PAGES_EXPLAINED = "Part of DataConnect, so they can’t be removed here";
 /** What a request to sign in a script or tool as the owner asks for. It names no data source, because it covers them all. */
 export const OWNER_DEVICE_READS = "read and manage all your data";
 /** Requests that wait behind the one a page shows. */
@@ -68,6 +70,15 @@ export function connectionName(days: readonly string[], language = "en-US"): str
   if (!days.length) return "Approval";
   if (days.length === 1) return `Allowed ${days[0]}`;
   return `${countWords(days.length, APPROVALS, language)}, the latest on ${days.at(-1)}`;
+}
+
+/** The line of an app's only approval row. `days` are its approvals, oldest first. */
+export function approvedThisApp(days: readonly string[], language = "en-US"): string {
+  const last = days.at(-1);
+  if (!last) return "Approval";
+  const on = last.startsWith("on ") ? last : `on ${last}`;
+  if (days.length === 1) return `You approved this app ${on}`;
+  return `You approved this app ${countWords(days.length, { one: "time", other: "times" }, language)}, last ${on}`;
 }
 
 /** The question that asks before ending what one row holds, with the day it was given when that is known. */

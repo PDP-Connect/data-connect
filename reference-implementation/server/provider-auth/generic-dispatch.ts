@@ -55,6 +55,38 @@ function releaseManifest(release: ProviderSignInRelease): ProviderAuthManifestLi
   return release.manifest as ProviderAuthManifestLike;
 }
 
+function settingName(entry: unknown): string {
+  const { key, logical_key: logicalKey } =
+    typeof entry === "string" ? { key: entry, logical_key: null } : ((entry ?? {}) as { key?: unknown; logical_key?: unknown });
+  const name = typeof logicalKey === "string" && logicalKey.trim() ? logicalKey : key;
+  return typeof name === "string" ? name.trim() : "";
+}
+
+/**
+ * The manifest for the two stages that use the app's settings. An adapter reads the first entry as the client ID and
+ * the second as the client secret, so the settings of those names are put there, and each entry keeps only its name.
+ * A connector that does not name both is refused.
+ */
+function withNamedSettings(manifest: ProviderAuthManifestLike, connectorId: string): ProviderAuthManifestLike {
+  const auth = manifest.capabilities?.auth;
+  const names = new Set((Array.isArray(auth?.deployment_config) ? auth.deployment_config : []).map(settingName));
+  if (!(names.has("client_id") && names.has("client_secret"))) {
+    throw new GenericProviderAuthDispatchError(
+      "provider_auth_settings_unnamed",
+      `Connector '${connectorId}' does not say which of its app settings is the client ID and which is the client secret, so it cannot sign in. Install a newer version from the catalog.`,
+      409
+    );
+  }
+  const ordered = [...new Set(["client_id", "client_secret", ...names])].filter(Boolean);
+  return {
+    ...manifest,
+    capabilities: {
+      ...manifest.capabilities,
+      auth: { ...auth, deployment_config: ordered.map((name) => ({ logical_key: name })) },
+    },
+  } as ProviderAuthManifestLike;
+}
+
 async function requireAdapter(manifest: ProviderAuthManifestLike, connectorId: string): Promise<ProviderAuthAdapter> {
   const kind = manifest.capabilities?.auth?.exchanger_kind;
   if (typeof kind !== "string" || !kind.trim()) {
@@ -115,14 +147,25 @@ export function createGenericProviderAuthDispatch({
       const manifest = releaseManifest(release);
       const adapter = await requireAdapter(manifest, connectorId);
       const { deploymentConfigResolver } = release;
-      return adapter.exchangeCode({ code, deploymentConfigResolver, manifest, redirectUri, state });
+      return adapter.exchangeCode({
+        code,
+        deploymentConfigResolver,
+        manifest: withNamedSettings(manifest, connectorId),
+        redirectUri,
+        state,
+      });
     },
 
     async initiateAuthorization({ connectorId, redirectUri, release, state }) {
       const manifest = releaseManifest(release);
       const adapter = await requireAdapter(manifest, connectorId);
       const { deploymentConfigResolver } = release;
-      return adapter.initiateAuthorization({ deploymentConfigResolver, manifest, redirectUri, state });
+      return adapter.initiateAuthorization({
+        deploymentConfigResolver,
+        manifest: withNamedSettings(manifest, connectorId),
+        redirectUri,
+        state,
+      });
     },
 
     async runInventoryOrTest({ connectorId, release, tokens }): Promise<ProviderAccount[]> {

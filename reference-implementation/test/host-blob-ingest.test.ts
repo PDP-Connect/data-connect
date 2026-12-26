@@ -25,10 +25,11 @@ import test from "node:test";
 
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
+import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
-import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
+import { admitOwnerRunConnection, makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 
 const RECORD_AT = "2026-04-18T00:00:00Z";
@@ -316,8 +317,10 @@ async function storedRecords(
 }
 
 async function fetchBlob(server: TestServer, ownerToken: string, manifest: Record<string, unknown>, id: string) {
+  const connectorId = manifest.connector_id as string;
+  const instanceId = makeDefaultAccountConnectorInstanceId("test_user", canonicalConnectorKey(connectorId) ?? connectorId);
   return await fetch(
-    `http://localhost:${server.rsPort}/v1/blobs/${encodeURIComponent(id)}?connector_id=${encodeURIComponent(manifest.connector_id as string)}`,
+    `http://localhost:${server.rsPort}/v1/blobs/${encodeURIComponent(id)}?instance_id=${encodeURIComponent(instanceId)}&connector_id=${encodeURIComponent(connectorId)}`,
     { headers: { Authorization: `Bearer ${ownerToken}` } }
   );
 }

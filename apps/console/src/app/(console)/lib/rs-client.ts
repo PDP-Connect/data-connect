@@ -13,6 +13,7 @@ import type { RecordPlacement } from "@pdpp/display";
 import { RECORD_ADDRESS_UNAVAILABLE } from "@pdpp/operator-ui/explore/peek-read-url";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
+import { parseRecordInstantKeyBigInt } from "pdpp-reference-implementation/record-filters";
 import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
 import { type RecordRangeFilter, recordFilterParams } from "./record-filter-params.ts";
@@ -203,6 +204,13 @@ export interface ConnectorManifest {
     manual_or_upload?: {
       accepted_file_extensions?: readonly string[] | null;
       accepted_file_names?: readonly string[] | null;
+      acquisition_methods?: readonly {
+        detail?: string | null;
+        help_url?: string | null;
+        label?: string | null;
+        platform?: string | null;
+        posture?: string | null;
+      }[] | null;
       description?: string | null;
       help_text?: string | null;
       help_url?: string | null;
@@ -601,7 +609,8 @@ export interface SearchResultHit {
   connector_id: string;
   connector_instance_id?: string;
   display_name?: string;
-  emitted_at: string;
+  /** When the server saved the record. Only the owner reads it. */
+  emitted_at?: string;
   matched_fields: string[];
   object: "search_result";
   record_key: string;
@@ -612,6 +621,14 @@ export interface SearchResultHit {
   retrieval_sources?: ("lexical" | "semantic")[];
   snippet?: { field: string; text: string };
   stream: string;
+}
+
+/** The part of the data a search looks at; an empty list of data sources or kinds means all of them. */
+export interface SearchScope {
+  readonly connections: readonly string[];
+  readonly excludeConnections: readonly string[];
+  readonly excludeStreams: readonly string[];
+  readonly streams: readonly string[];
 }
 
 export interface SearchResultPage {
@@ -628,6 +645,11 @@ export interface SearchResultPage {
   warnings: CanonicalReadWarning[];
 }
 
+/** The console's own header for a search in a part of the data; the server narrows the search before it ranks. */
+function searchScopeValue(scope: SearchScope | undefined): string | null {
+  return scope && Object.values(scope).some((ids) => ids.length > 0) ? encodeURIComponent(JSON.stringify(scope)) : null;
+}
+
 /**
  * Call the public lexical retrieval extension at GET /v1/search with the
  * dashboard's owner-bound bearer token. Owner-mode search fans out across
@@ -639,7 +661,7 @@ export interface SearchResultPage {
  */
 export async function searchRecordsLexical(
   query: string,
-  opts: { streams?: string[]; limit?: number; cursor?: string; order?: "relevance" | "recent" } = {}
+  opts: { streams?: string[]; limit?: number; cursor?: string; scope?: SearchScope } = {}
 ): Promise<SearchResultPage> {
   await verifyDashboardSession();
   const token = await getOwnerToken();
@@ -651,22 +673,19 @@ export async function searchRecordsLexical(
   if (typeof opts.cursor === "string" && opts.cursor) {
     url.searchParams.set("cursor", opts.cursor);
   }
-  // order=recent produces genuine emitted_at DESC ordering within the lexical
-  // candidate window. Default (omit or "relevance") keeps BM25 score order.
-  if (opts.order === "recent") {
-    url.searchParams.set("order", "recent");
-  }
   // Repeated `streams=` entries — server normalizes to an array.
   for (const s of opts.streams ?? []) {
     if (typeof s === "string" && s.length > 0) {
       url.searchParams.append("streams", s);
     }
   }
+  // The header is written out in each call: a test reads from the source which headers a call sends.
+  const scope = searchScopeValue(opts.scope);
   let res: Response;
   try {
     res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...(scope ? { "x-dc-search-scope": scope } : {}) },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -801,7 +820,7 @@ export async function isHybridRetrievalAdvertised(): Promise<boolean> {
  */
 export async function searchRecordsHybrid(
   query: string,
-  opts: { streams?: string[]; limit?: number } = {}
+  opts: { streams?: string[]; limit?: number; scope?: SearchScope } = {}
 ): Promise<SearchResultPage> {
   await verifyDashboardSession();
   const token = await getOwnerToken();
@@ -815,11 +834,13 @@ export async function searchRecordsHybrid(
       url.searchParams.append("streams", s);
     }
   }
+  // The header is written out in each call: a test reads from the source which headers a call sends.
+  const scope = searchScopeValue(opts.scope);
   let res: Response;
   try {
     res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...(scope ? { "x-dc-search-scope": scope } : {}) },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -1161,6 +1182,8 @@ export interface StreamHealth {
   cursorRange: { min: string | null; max: string | null } | null;
   emittedAt: { min: string | null; max: string | null };
   fields: FieldHealth[];
+  /** Sampled records whose consent-time value is present but not valid: a grant limited by time leaves them out. */
+  invalidTimes: number;
   limited: boolean; // totalRecords > sampled
   sampled: number;
   sampleLimit: number;
@@ -1219,15 +1242,21 @@ function distinctKey(v: unknown): string {
   }
 }
 
+interface ConsentTimeField {
+  field: string;
+  type: "date" | "date-time";
+}
+
 interface StreamDef {
+  consent_time_field?: string;
   cursor_field?: string;
-  schema?: { properties?: Record<string, unknown> };
+  schema?: { properties?: Record<string, { format?: string } | undefined> };
 }
 
 async function resolveStreamDef(
   connectorId: string,
   streamName: string
-): Promise<{ cursorField: string | null; declaredProps: string[] }> {
+): Promise<{ consentTime: ConsentTimeField | null; cursorField: string | null; declaredProps: string[] }> {
   const { manifests, unreadableConnectorIds } = await readConnectorManifests();
   if (unreadableConnectorIds.includes(connectorId)) {
     throw new Error(`Could not read registered manifest for ${connectorId}`);
@@ -1236,7 +1265,10 @@ async function resolveStreamDef(
   const streamDef = (manifest?.streams ?? []).find((s) => s.name === streamName) as StreamDef | undefined;
   const declaredProps = streamDef?.schema?.properties ? Object.keys(streamDef.schema.properties) : [];
   const cursorField = streamDef?.cursor_field ?? null;
-  return { cursorField, declaredProps };
+  const field = streamDef?.consent_time_field;
+  const type = field ? streamDef?.schema?.properties?.[field]?.format : undefined;
+  const consentTime: ConsentTimeField | null = field && (type === "date" || type === "date-time") ? { field, type } : null;
+  return { consentTime, cursorField, declaredProps };
 }
 
 async function resolveTotalRecords(
@@ -1425,6 +1457,13 @@ function computeFieldSummary(fields: FieldHealth[]) {
   };
 }
 
+function countInvalidTimes(records: StreamRecord[], { field, type }: ConsentTimeField): number {
+  return records.filter(({ data }) => {
+    const value = (data as Record<string, unknown> | undefined)?.[field];
+    return value !== undefined && value !== null && parseRecordInstantKeyBigInt(value, type) === null;
+  }).length;
+}
+
 export async function streamHealth(
   connectorId: string,
   streamName: string,
@@ -1438,7 +1477,7 @@ export async function streamHealth(
   const sampleLimit = Math.max(1, Math.min(opts.sampleSize ?? 2000, 20_000));
   const pageSize = Math.max(1, Math.min(opts.pageSize ?? 500, 1000));
 
-  const { cursorField, declaredProps } = await resolveStreamDef(connectorId, streamName);
+  const { consentTime, cursorField, declaredProps } = await resolveStreamDef(connectorId, streamName);
   const totalRecords = await resolveTotalRecords(connectorId, streamName, {
     connectionId: opts.connectionId,
     connectorInstanceId: opts.connectorInstanceId,
@@ -1460,6 +1499,7 @@ export async function streamHealth(
     cursorRange: cursorField ? { max: cursorRange.max, min: cursorRange.min } : null,
     emittedAt: { max: emittedRange.max, min: emittedRange.min },
     fields,
+    invalidTimes: consentTime ? countInvalidTimes(records, consentTime) : 0,
     limited: totalRecords > records.length,
     sampled: records.length,
     sampleLimit,

@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import test from "node:test";
+import { getConnectorManifest } from "../server/auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -91,15 +92,13 @@ test("with an owner password, a connector definition sent through the published 
         const { body, connectorId } = definition(`published-${index}`);
         const answer = await send(server.asPort, "POST", "/connectors", { "Content-Type": "application/json", ...headers(server.asPort) }, body);
         assert.equal(answer.status, 401, answer.body.slice(0, 200));
-        const stored = await send(server.asPort, "GET", `/connectors/${encodeURIComponent(connectorId)}`, { Host: `localhost:${server.asPort}` });
-        assert.equal(stored.status, 404, `the definition is not stored: ${stored.body.slice(0, 200)}`);
+        assert.equal(await getConnectorManifest(connectorId), null, "the definition is not stored");
       });
     }
     const { body, connectorId } = definition("local");
     const local = await send(server.asPort, "POST", "/connectors", { "Content-Type": "application/json", Host: `localhost:${server.asPort}` }, body);
     assert.equal(local.status, 201, `a request from this device registers: ${local.body.slice(0, 200)}`);
-    const stored = await send(server.asPort, "GET", `/connectors/${encodeURIComponent(connectorId)}`, { Host: `localhost:${server.asPort}` });
-    assert.equal(stored.status, 200, stored.body.slice(0, 200));
+    assert.ok(await getConnectorManifest(connectorId), "the definition is stored");
   } finally {
     await closeTestServer(server);
     closeDb();

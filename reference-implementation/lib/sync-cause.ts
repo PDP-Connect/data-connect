@@ -55,7 +55,7 @@ export function isSignInPageUnexpected(code: unknown, message: unknown): boolean
   // First USAA sign-in input only; an arbitrary missing field (including a
   // later password, challenge or record field) does not prove no credentials were tried.
   return usaa && /page\.waitForSelector:\s*Timeout\s+\d+\s*ms exceeded/i.test(message) &&
-    /waiting for locator\(\s*input\[name=["']memberId["']\]/i.test(message);
+    /waiting for locator\(\s*["'`]?input\[name=["']memberId["']\]/i.test(message);
 }
 
 export interface SyncCause { /** The viewer, who owns the run, stopped it: pages say "You stopped it", never a neutral "was stopped". */ stoppedByYou?: true; /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Enter the key again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** It refused the credential and the source says a retry may do: `refusedDetails` decides whether the retry or the details come first. */ refusedButRetryable?: true; /** The service asked for a new sign-in and gave no more specific reason. */ newSignInAsked?: true; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
@@ -233,6 +233,8 @@ const STOPS = {
   blocked: { head: (name) => `${name} blocked this sync.`, list: () => "Blocked by the site.", kept: false, retry: true, retryWhenArmed: true, button: true, failure: true },
   /** The data source says the site changed and its selectors no longer read it (recovery_hint update_selector). */
   siteChanged: { head: (name) => `${name} changed its site, and this data source can’t read it yet.`, list: () => "Can’t read the site.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
+  /** The app details that a sign-in needs are not saved in Settings. The sign-in itself is good, so no page asks for a new one. */
+  appSettingsMissing: { head: (name) => `${name} needs its app details. Enter them in Settings, under Sign-in apps for data sources, then sync again. You do not have to connect it again.`, list: () => "Needs its app details.", kept: false, retry: false, button: true, failure: true },
   /** The data source says it needs a newer connector (recovery_hint retry_on_connector_upgrade). */
   needsConnectorUpdate: { head: () => "This data source needs an update before it can sync again.", list: () => "Needs an update.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
   /** The data source says trying again will not help (recovery_hint not_retriable). Nothing to retry and nothing for the person to do. */
@@ -292,6 +294,7 @@ const STOP_CODES: Record<string, WordedStop> = {
   // The default for a refusal with no typed side, as on a run recorded before the side was written.
   protocol_capability_unsupported: STOPS.needsNewerVersion,
   connector_declaration_faulty: STOPS.faultyConnector,
+  provider_app_settings_missing: STOPS.appSettingsMissing,
 };
 
 /** What the page knows about the source and its reader. Only the run's owner can stop a run, so a Stop is "yours" only when the viewer is known to be that owner. */

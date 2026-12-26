@@ -49,7 +49,12 @@ test("the schema of one kind of data says when it was last synced", async () => 
   assert.ok(answer.asked.includes("/v1/streams/orders?connection_id=ins_a"), answer.asked.join(" "));
   assert.ok(answer.text.includes('last_synced instance_id="ins_a" at=2026-12-25T09:00:00.000Z\n'), answer.text);
   assert.ok(answer.text.includes('last_synced instance_id="ins_b" at=unknown\n'), answer.text);
+  assert.match(answer.text, /first sync may still be running and records may be missing/u);
   assert.deepEqual(answer.lastSynced, freshness);
+
+  const finished = await askSchema({ stream: "orders" }, () => Response.json({ freshness: [freshness[0]] }));
+  assert.match(finished.text, /as new as its last sync/u);
+  assert.doesNotMatch(finished.text, /may be missing/u);
 });
 
 test("a last sync that cannot be read leaves the schema as it was", async () => {

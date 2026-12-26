@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -31,6 +31,18 @@ export function stageSlice(source, out, planFile, suite, product) {
   put(join(out, "run.json"), { format, executor, status, suite: measured, subject, digests, select, partial, started, finished, exit, counts, coverage, cleanup: { ok: true } });
   put(join(out, "records.json"), records);
   put(join(out, "executor", "assessment.json"), assessment);
+}
+
+// The suite reports these as rules that were not run, although the part itself could not be set up: no test client had
+// its public document address, or the port for the client's callback was taken. Other `control:` reasons are normal.
+const setupReasons = new Set(["control:clients.client", "control:client-callback"]);
+
+/** Why this part's own setup failed, one line per cause. Empty when it did not, or when the run left no assessment. */
+export function setupFailures(source) {
+  const file = join(source, "executor", "assessment.json");
+  if (!existsSync(file)) return [];
+  const reasons = read(file).records.flatMap((row) => row.reasons ?? []).filter(({ code }) => setupReasons.has(code));
+  return [...new Set(reasons.map(({ code, text }) => `${code}: ${text}`.replaceAll(/\s+/gu, " ")))];
 }
 
 export function checkedParts(plan, parts, suite, product) {
@@ -64,6 +76,8 @@ export function stageJoined(source, out, suite, product) {
   if (!markdown.trim()) throw new Error("The joined public Markdown assessment is empty");
   mkdirSync(out, { recursive: true });
   put(join(out, "assessment.json"), assessment);
+  // The assessment names no commit, so what adds signatures to it reads the build here.
+  put(join(out, "run.json"), { format: run.format, status: run.status, partial: run.partial, suite: run.suite, subject: run.subject });
   writeFileSync(join(out, "assessment.md"), markdown);
 }
 
@@ -71,6 +85,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     const [mode, ...args] = process.argv.slice(2);
     if (mode === "slice") stageSlice(...args);
+    else if (mode === "setup") process.stdout.write(setupFailures(...args).map((line) => line + "\n").join(""));
     else if (mode === "parts") process.stdout.write(checkedParts(...args).join("\n") + "\n");
     else if (mode === "joined") stageJoined(...args);
     else throw new Error("Unknown receipt operation");

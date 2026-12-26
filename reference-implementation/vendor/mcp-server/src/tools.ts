@@ -681,7 +681,11 @@ function formatLastSynced(lastSynced: readonly LastSynced[]): string {
   const lines = lastSynced.map(
     (entry) => `\nlast_synced instance_id=${formatScalar(entry.instance_id)} at=${entry.last_success_at ?? "unknown"}`
   );
-  return `${lines.join("")}\nThe data is as new as its last sync (UTC, to the hour). Say so when the person asks about recent things.`;
+  // The first sync of a source can still be going on: its records are there from the first seconds.
+  const unfinished = lastSynced.some((entry) => entry.last_success_at === null)
+    ? "\nWhere it is unknown, the first sync may still be running and records may be missing. Say so before you give a count, a total or a \"none\"."
+    : "";
+  return `${lines.join("")}\nThe data is as new as its last sync (UTC, to the hour). Say so when the person asks about recent things.${unfinished}`;
 }
 
 async function handleSchemaTool(rs: RsClient, providerUrl: string, args: JsonObject): Promise<McpToolResult> {

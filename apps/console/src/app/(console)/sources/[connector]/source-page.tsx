@@ -77,7 +77,6 @@ import {
   deriveAutoPausedBanner,
   derivePrimaryRowAction,
   type PrimaryRowAction,
-  syncActionIdleLabel,
 } from "../../lib/connection-evidence.ts";
 import { isBrowserSessionBoundConnection } from "../../lib/connection-modality.ts";
 import { CONNECTOR_INSTALL_INVALID_CODE, connectorInstallKey, isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
@@ -116,7 +115,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, scheduleArmed, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection } from "../connection-id.ts";
@@ -130,32 +129,34 @@ import { readSourceDefinition } from "./source-definition.ts";
 import { definitionOriginNote } from "../../lib/connector-definition.ts";
 import {
   pauseConnectionAction,
+  reactivateConnectionAction,
   resumeConnectionAction,
-  resumeConnectorScheduleAction,
   resumeSetupConnectionAction,
 } from "./actions.ts";
 import { acknowledgeConnectionLossAction, confirmCoverageHorizonAction } from "./confirmation-actions.ts";
 import type { ConfigRevisionWire, ConnectionConfigWire } from "./connection-config-view-model.ts";
 import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection-configuration.tsx";
+import { FolderExportHelp } from "../add/folder-export-help.tsx";
+import { folderExportHelpFromManifest } from "../../lib/connection-catalog.ts";
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
-import { dataHome } from "../add/data-home.ts";
 import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, historyImportSentence, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
 import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
-import { sourceHeaderLines } from "./source-header-lines.ts";
+import { sourceHeaderLines, sourceOwnName } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
+import { SyncAgain } from "./sync-again-button.tsx";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
 import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
-import { connectionDisplayName, sourceAccountLabels } from "../../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionPresentationNames, sourceAccountLabels } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 
@@ -502,8 +503,6 @@ export default async function ConnectorPage({
       }
       throw err;
     }
-    otherAccounts = <Suspense fallback={null}><OtherAccounts connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
-    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
   }
 
   // Capture the server render instant so the diagnostics recovery panel can arm
@@ -513,6 +512,8 @@ export default async function ConnectorPage({
   const [{ language, zone: personZone }, offset] = await Promise.all([readPersonDateSettings(), practiceModel ? 0 : readPersonOffset()]);
   const zone = practiceModel ? 0 : personZone;
   if (!practiceModel) {
+    otherAccounts = <Suspense fallback={null}><OtherAccounts formatDate={(date) => personDate(date, zone, language, Date.parse(now))} connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
+    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
     try {
       // Defer the shared assembler until the real route loads; renderer tests
       // and practice models keep their own data boundary.
@@ -882,8 +883,7 @@ export function ConnectorPageView({
   const archived = isArchivedSource(source);
   const serviceName = archived ? archivedSourceName(manifest) : dataSourceServiceName(manifest, connectorId);
   const deviceSource = source.source_kind === "local_device";
-  const savedName = deviceSource ? collectorDeviceName(source.display_name, serviceName) : source.display_name;
-  const displayName = connectionDisplayName(savedName, serviceName, source.connector_id);
+  const displayName = sourceOwnName(source, serviceName);
   const earlyNotice = archived ? undefined : earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier);
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
@@ -948,7 +948,6 @@ export function ConnectorPageView({
     language,
     zone,
   });
-  const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
   const renderedAt = new Date(now);
   const lastSynced = installedFilesInvalid ? sourceDateLabel(lastSuccessfulSync(source), zone, language, renderedAt.getTime()) : null;
@@ -958,8 +957,6 @@ export function ConnectorPageView({
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
   const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, viewerCanUpdateConnectors, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[] };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
-  // The status words decide whether any manual start is offered; this page adds none of its own against them.
-  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartWithheld(source);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
   // Each kind is worded once: Details leaves out a count the main line above already said.
@@ -993,17 +990,15 @@ export function ConnectorPageView({
   const noRecordsAnywhere = !hasBrowseableRecords && sourceHasNoRecords(source, model.streams.map((stream) => stream.name));
   // A ready update has its own control (SourceUpdateSlot). The status action beside it still uses the server's answer.
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
-  // The header draws the button only when nothing above it takes the place: a run going hides it, so the Manage list keeps its own.
-  const headerDrawsSetUpAgain = pageStatusAction?.kind === "set_up_again" && interruptedExportHref === null && !hasDeviceLocalRemediation && !running;
   const codeRunId = activePendingCodeRunId(answerSource);
   const ordinaryHeaderAction = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
             <ConnectionDeviceRecoverySteps language={language} connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
-          </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
+          </DeviceSteps> : null : running && pageStatusAction?.kind !== "sync_again" && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
             browserSessionRepairHref,
-            canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true),
+            canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true && sourceStatus.seeLastSync !== true),
             connectionId: connectorInstanceId,
             connectorId,
             credentialUpdateHref,
@@ -1017,6 +1012,9 @@ export function ConnectorPageView({
             sourceInstances,
             storedCredentialUpdateHref,
             statusAction: pageStatusAction,
+            sourceKind: source.source_kind,
+            totalRecords: source.total_records,
+            totalRecordsState: source.total_records_state,
           })
   );
   const fallbackHeaderAction = installedFilesInvalid && !running && !hasDeviceLocalRemediation ? null : ordinaryHeaderAction;
@@ -1024,26 +1022,42 @@ export function ConnectorPageView({
     <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={fallbackHeaderAction} runId={codeRunId} />
   </Suspense> : fallbackHeaderAction;
 
+  // A source that is fine says so first; what is early about it can wait a line.
+  const healthy = !installedFilesInvalid && !sourceAnswer(answerSource, statusOptions).problem;
+
+  // A page with a problem still says when the source last synced, unless its sentence already does.
+  const problemSyncedAt = healthy || installedFilesInvalid || archived || revoked || neverConnected || running || /last synced|not synced/i.test(stateSentence.text)
+    ? null
+    : sourceDateLabel(lastSuccessfulSync(source), zone, language, renderedAt.getTime());
+
+  // Words that name a problem and no step lead to the sync that explains it.
+  const lastSyncHref = sourceStatus.seeLastSync && !archived && lastRun?.run_id ? `/sync-history/${encodeURIComponent(lastRun.run_id)}` : null;
+
   // A device membership list does not prove how many accounts exist. Keep the saved account under the service title.
   const header = archived
     ? { account: sourceAccountLabels([source]).get(source.connection_id) || null, title: serviceName }
     : sourceHeaderLines({ displayName, serviceName, sameSourceConnections: model.completeAccountCount });
+  // Two accounts without a name of their own are told apart as the list does it: "added Dec 12".
+  header.account ??= deviceSource || archived || model.completeAccountCount === 1 ? null
+    : connectionPresentationNames([source], (date) => personDate(date, zone, language, renderedAt.getTime())).get(source.connection_id)?.under ?? null;
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         sourceHeading={{ under: header.account }}
-        intro={installedFilesInvalid ? undefined : earlyNotice}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
         state={
           <>
             {installedFilesInvalid ? (
               <>
-                <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} installedFilesInvalid routeId={connectionId} variant="notice" />
+                <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} routeId={connectionId} variant="notice" />
                 {lastSynced && lastSynced !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {lastSynced}.</p> : null}
                 {sourceStatus.row === 8 && running ? <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} /> : null}
               </>
             ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
-            {headerAction || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {problemSyncedAt && problemSyncedAt !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {problemSyncedAt}.</p> : null}
+            {headerAction || lastSyncHref || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{lastSyncHref ? <Link className={buttonClass({ tone: "outlined" })} href={lastSyncHref}>See the last sync</Link> : null}{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {/* What is early about a source comes after what it says and what the person can do. */}
+            {earlyNotice ? <p className="rr-g-page__intro">{earlyNotice}</p> : null}
           </>
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
@@ -1078,6 +1092,7 @@ export function ConnectorPageView({
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection historyHref={syncHistoryHref} language={language} name={serviceName} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
+          {archived || neverConnected ? null : <FolderExportHelp help={folderExportHelpFromManifest(manifest)} />}
           {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
@@ -1098,8 +1113,6 @@ export function ConnectorPageView({
               currentLabel={deviceSource ? collectorDeviceName(connectionLabelSeed, serviceName) ?? "" : connectionLabelSeed}
               typeName={serviceName}
             /> : null}
-            {revoked && !neverConnected && !headerDrawsSetUpAgain ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
-            {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} language={language} /> : null}
             <CredentialRepairLinks
               revoked={revoked}
@@ -1132,7 +1145,6 @@ export function ConnectorPageView({
           {<ConnectionDangerZone
             section="remove"
             appNames={removalAppNames}
-            dataHome={dataHome()}
             removeName={deviceSource ? serviceName : displayName}
             connectorNotInstalled={connectorNotInstalled}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
@@ -1149,8 +1161,7 @@ export function ConnectorPageView({
             uploaded={source.source_kind === "manual"}
           />}
 
-      {!archived && (originNote || (installedFilesInvalid && earlyNotice)) ? <RowGroup label="About">
-        {installedFilesInvalid && earlyNotice ? <p className="rr-g-second">{earlyNotice}</p> : null}
+      {!archived && originNote ? <RowGroup label="About">
         {originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       </RowGroup> : null}
 
@@ -1163,6 +1174,7 @@ export function ConnectorPageView({
     </RecordroomShellWithPalette>
   );
 }
+
 
 function SourceManage({ neverConnected, children }: { neverConnected: boolean; children: ReactNode }) {
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
@@ -1200,11 +1212,19 @@ async function SourceWaitRecommendation(props: { connectorId: string; connection
   return waits.has(props.connectionId) ? <WaitRecommendation {...props} /> : null;
 }
 
-async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
+async function OtherAccounts({ connectionId, connectorInstanceId, connectorId, formatDate }: { connectionId: string; connectorInstanceId: string | null; connectorId: string; formatDate: (date: string) => string }) {
   const accounts = await listConnectionsByConnector(connectorId);
   const others = accounts.filter((account) => account.connector_instance_id !== connectionId && account.connector_instance_id !== connectorInstanceId && account.status !== "revoked" && Boolean(account.display_name?.trim()) && account.display_name !== "this data source");
   if (others.length === 0) return null;
-  return <OtherAccountsLine accounts={others.map((account) => ({ connectionId: account.connector_instance_id, displayName: connectionDisplayName(account.display_name, null, connectorId) }))} />;
+  const nameOf = (account: (typeof accounts)[number]) => connectionDisplayName(account.display_name, null, connectorId);
+  // A name that is only the service's says nothing beside another account of it, so it gets the list's date.
+  const service = connectionDisplayName(null, null, connectorId);
+  return <OtherAccountsLine accounts={others.map((account) => ({
+    connectionId: account.connector_instance_id,
+    displayName: nameOf(account) === service
+      ? connectionPresentationNames([{ connection_added_at: account.created_at, connection_has_sibling: true, connection_id: account.connector_instance_id, connector_id: connectorId, display_name: account.display_name }], formatDate).get(account.connector_instance_id)?.line ?? service
+      : nameOf(account),
+  }))} />;
 }
 
 function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: string; displayName: string }[] }) {
@@ -1450,7 +1470,13 @@ function renderConnectorHeaderAction({
   sourceInstances,
   routeConnectionId,
   statusAction,
+  sourceKind,
+  totalRecords,
+  totalRecordsState,
 }: {
+  sourceKind: RefConnectorSummary["source_kind"];
+  totalRecords: number;
+  totalRecordsState?: RefConnectorSummary["total_records_state"] | undefined;
   browserSessionRepairHref: string | null;
   canStartSync: boolean;
   /** The route's connection id; `resumeSetupConnectionAction` matches on `connection_id`. */
@@ -1506,6 +1532,9 @@ function renderConnectorHeaderAction({
   }
   if (statusAction?.kind === "set_up_again") {
     return <Link className={buttonClass({ tone: "filled" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link>;
+  }
+  if (statusAction?.kind === "sync_again") {
+    return <SyncAgain action={reactivateConnectionAction} connectionId={connectionId ?? routeConnectionId} sourceKind={sourceKind} totalRecords={totalRecords} totalRecordsState={totalRecordsState} />;
   }
   if (statusAction?.kind === "resume") {
     return <ResumeConnectionButton connectionId={connectionId} filled={statusAction.filled} label={statusAction.label} />;
@@ -1722,20 +1751,6 @@ function RenderedVerdictHeaderAction({
       >
         {label ?? action.cta}
       </Link>
-    );
-  }
-  if (action.kind === "reattach_schedule") {
-    // Resume remains the primary action that satisfies
-    // `schedule_attached_and_enabled`. An owner-runnable connection can also
-    // sync once without re-enabling its automatic schedule.
-    return (
-      <form action={resumeConnectorScheduleAction}>
-        <input name="connector_id" type="hidden" value={connectorId} />
-        {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <PendingButton data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"} pendingLabel="Working…">
-          {label ?? action.cta}
-        </PendingButton>
-      </form>
     );
   }
   return (
@@ -2112,7 +2127,7 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, overdueS
   asLink?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean; person: PersonDateSettings;
 }) {
   const notInstalled = isConnectorNotInstalled({ connector_implementation: connectorImplementation });
-  let installText = `Not checked until ${displayName} is installed again.`;
+  let installText = `Not checked until ${displayName} is repaired.`;
   if (connectorImplementation?.state === "restoring") {
     installText = "Not checked while DataConnect restores this connection.";
   } else if (connectorImplementation?.state === "not_published") {

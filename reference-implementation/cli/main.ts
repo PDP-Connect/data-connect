@@ -30,7 +30,7 @@ Public commands delegated to ${PDPP_CLI_PACKAGE_NAME}:
 Agent access (project-local grant management for coding agents):
   pdpp agent bootstrap [--rs-url <url>] [--as-url <url>] [--initial-access-token <tok>]  (reference-only)
   pdpp agent status [--format json|table]  (reference-only)
-  pdpp agent request --source-kind <kind> --source-id <id> --streams <s1,s2> --purpose <text> [--access-mode <mode>]  (reference-only)
+  pdpp agent request --source-id <id> --streams <s1,s2> --purpose <text> [--access-mode <mode>]  (reference-only)
   pdpp agent store --grant-id <id> --token <token>  (reference-only)
   pdpp agent use [<grant-id>]  (reference-only)
   pdpp agent forget <grant-id>  (reference-only)

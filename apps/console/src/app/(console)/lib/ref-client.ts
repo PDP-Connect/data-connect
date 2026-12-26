@@ -138,6 +138,8 @@ export interface RunStatusEnvelope {
 interface TimelinePageOptions {
   cursor?: string | null;
   limit?: number;
+  /** The end of a long timeline instead of its start: where an open question and the outcome are. No cursor. */
+  newest?: boolean;
 }
 
 /**
@@ -289,6 +291,7 @@ function withTimelinePage(path: string, options: TimelinePageOptions = {}): stri
   const params = new URLSearchParams();
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.newest) params.set("newest", "true");
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }
@@ -900,6 +903,8 @@ export interface RefConnectorSummary {
   revoked_at?: string | null;
   schedule: RefSchedule | null;
   source_binding_kind?: string | null;
+  /** Whether signing in again returns to this same connection. Absent from an older reference: see `signInReturns`. */
+  sign_in_returns_to_this_connection?: boolean;
   /** What the connection saved to sign in with ("api_key", "username_password"). Null or absent: nothing saved, or an older server. */
   credential_kind?: string | null;
   /**
@@ -1700,6 +1705,8 @@ export interface ProviderAuthClaimResponse {
   connections?: { connection_id: string }[];
   connector_id: string;
   message?: string;
+  /** Set with `message` when the provider's return is kept, but the browser has not opened the desktop app with it. */
+  waiting?: string;
 }
 
 /**
@@ -1707,9 +1714,12 @@ export interface ProviderAuthClaimResponse {
  * browser a desktop app opens): the server kept the provider's code, and only the session that started the
  * sign-in can claim it. Safe to repeat: with nothing waiting it answers `claimed: false`.
  */
-export async function claimProviderAuthorization(connectorId: string): Promise<ProviderAuthClaimResponse> {
+export async function claimProviderAuthorization(
+  connectorId: string,
+  secret?: string
+): Promise<ProviderAuthClaimResponse> {
   return (await refFetch(`/_ref/connectors/${encodeURIComponent(connectorId)}/provider-auth-claim`, undefined, {
-    body: "{}",
+    body: JSON.stringify(secret ? { secret } : {}),
     headers: { "content-type": "application/json" },
     method: "POST",
   })) as ProviderAuthClaimResponse;
@@ -1735,14 +1745,24 @@ export interface ProviderAppConfigField {
   label: string;
   logical_key: string;
   secret: boolean;
+  /** A value was saved, but the present encryption key cannot open it. It has to be entered again. */
+  unreadable: boolean;
 }
 
 export interface ProviderAppConfigGroup {
+  /** The installed data sources that use these details, by name. */
+  connectors: string[];
+  /** The server has no encryption key: saved values cannot be read and new ones cannot be saved. */
+  encryption_key_missing: boolean;
   /** The group's fields, under the name GET /_ref/provider-app-config sends them. */
   logical_keys: ProviderAppConfigField[];
   identity_group: string;
   /** Human-facing label for the group, e.g. "Google account access". Render this, never `identity_group`. */
   provider_identity_label: string;
+  /** The host that gets the values, or null when there is no one address and nothing can be saved. */
+  sign_in_host: string | null;
+  /** Sent back with a save, so that values never go to an address the owner did not see. */
+  sign_in_version: string | null;
 }
 
 export interface ProviderAppConfigListResponse {
@@ -1762,11 +1782,13 @@ export async function getProviderAppConfig(): Promise<ProviderAppConfigListRespo
 // call shape; the only difference is how many keys `values` happens to carry.
 export async function setProviderAppConfig(args: {
   identityGroup: string;
+  signInVersion: string;
   values: Record<string, string>;
 }): Promise<void> {
   await refFetch("/_ref/provider-app-config", undefined, {
     body: JSON.stringify({
       identity_group: args.identityGroup,
+      sign_in_version: args.signInVersion,
       values: args.values,
     }),
     headers: { "content-type": "application/json" },
@@ -1973,6 +1995,12 @@ export async function listWebPushSubscriptions(): Promise<ListResponse<WebPushSu
  * Mirrors `ExploreTimelineOutput` from the rs-explore-timeline operation.
  */
 export interface ExploreTimelinePage {
+  /** Search by words: the cursor of the screen this page belongs to, also when nothing follows it. */
+  page_cursor?: string;
+  /** Search by words: the date the search got to when it stopped before the screen was full; null when it is done. */
+  searched_back_to?: string | null;
+  /** Search by words: part of the data is missing from the word index. */
+  words_incomplete?: boolean;
   data: ExploreTimelineRecord[];
   has_more: boolean;
   new_since_snapshot: number;
@@ -1992,6 +2020,8 @@ export interface ExploreTimelinePage {
  * human label via `connector_id` against the connector registry.
  */
 export interface ExploreTimelineRecord {
+  /** Search by words: the text around the match. */
+  snippet?: { text: string };
   /** Connector TYPE id (e.g. "amazon"). Use for display labels and manifest lookup. */
   connector_id: string;
   /** Connection INSTANCE id (e.g. "cin_..."). Use for per-connection API reads. */
@@ -2016,6 +2046,10 @@ export interface ExploreTimelineRecord {
  */
 export async function listExploreTimeline(
   opts: {
+    /** Only records that contain these words. With `cursor`: the next screen, or `rewindToFirstPage`: that screen again. */
+    words?: string;
+    /** With `words` and `cursor`: go on searching for the rest of that screen. */
+    fillScreen?: boolean;
     connectionIds?: readonly string[];
     cursor?: string | null;
     limit?: number;
@@ -2055,6 +2089,7 @@ export async function listExploreTimeline(
   if (opts.upcomingCursor) {
     return (await refFetch("/_ref/explore/records", {
       limit: opts.limit,
+      q: opts.words || undefined,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
     }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
@@ -2068,7 +2103,9 @@ export async function listExploreTimeline(
     cursor: opts.cursor ?? undefined,
     // Only the oldest-first re-page sends a direction; newest-first is the default.
     direction: opts.direction === "asc" ? "asc" : undefined,
+    fill: opts.fillScreen ? 1 : undefined,
     limit: opts.limit,
+    q: opts.words || undefined,
     rewind: opts.rewindToFirstPage ? 1 : undefined,
     stream: stream || undefined,
     upcoming_limit: opts.upcomingLimit,
@@ -2554,6 +2591,7 @@ export interface DeploymentDiagnostics {
         last_observed_at: string;
         last_progress_at: string | null;
         mode: "lexical_only" | "semantic";
+        reason?: "intel_mac_unsupported";
         ready_at: string | null;
         started_at: string | null;
         status: "not_started" | "downloading" | "ready" | "failed";
@@ -3308,6 +3346,8 @@ export interface PendingApprovalClient {
   return_host: string | null;
   /** Set only when this server verified the app's domain. */
   verified_domain: string | null;
+  /** The app has no way to renew its access, so it must ask again after a year at the latest. */
+  cannot_renew?: boolean;
   /** Set only for an app configured on this server. */
   set_up_on_server?: boolean;
 }
@@ -3403,6 +3443,8 @@ export interface SingleConsentApprovalArtifact {
   expires_at: string | null;
   purpose_code: string;
   purpose_description: string | null;
+  /** The server wrote the purpose; the app stated none. */
+  purpose_set_by?: "server";
   resolved_streams: ReviewedStreamArtifact[];
   retention: { max_duration?: string; on_expiry?: string } | null;
   selection_preset: string | null;

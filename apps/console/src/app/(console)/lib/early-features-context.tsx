@@ -14,7 +14,3 @@ export function EarlyFeaturesProvider({ flags, children }: { flags: EarlyFeature
 export function useDevelopmentSources(): boolean {
   return useContext(EarlyFeaturesContext).developmentSources;
 }
-
-export function useDeviceSources(): boolean {
-  return useContext(EarlyFeaturesContext).deviceSources;
-}

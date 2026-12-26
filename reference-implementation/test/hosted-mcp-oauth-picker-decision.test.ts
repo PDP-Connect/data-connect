@@ -110,6 +110,7 @@ test("hosted MCP grant.issued spine event carries a non-null review_digest bindi
       /^sha256:/,
       "review_digest must be a sha256 digest binding the resolved decision"
     );
+    assert.equal(issuedEventData.purpose_set_by, "server", "the assistant stated no purpose; the record says who wrote it");
     assert.equal(Object.hasOwn(issuedEventData, "display_values"), false, "unproven detail must not be added to a legacy approval");
   } finally {
     await closeServer(server);
@@ -275,9 +276,9 @@ test("POST /oauth/authorize/mcp-package ignores an injected ai_training purpose_
 
 // --- Stale-review-revision rejection (AS-conformance #15) -----------------
 //
-// These exercise `rejectIfHostedMcpReviewDigestStale` (as-authorize.ts): a
-// picker POST that carries a `review_digest` must reproduce it from a FRESH
-// re-resolve of the picker's eligibility snapshot before anything mints.
+// These exercise `verifyHostedMcpPickerReview` (as-authorize.ts): a picker
+// POST must carry a `review_digest`, and it must match a FRESH re-resolve of
+// the picker's eligibility snapshot, before anything mints.
 
 test("POST /oauth/authorize/mcp-package mints normally when the carried review_digest is unchanged", async () => {
   const server = await startOpenTestServer();
@@ -330,9 +331,7 @@ test("POST /oauth/authorize/mcp-package rejects a tampered review_digest and min
       sourceSelections: [{ connectorId: spotify.connector_id, streamNames: ["saved_tracks"] }],
       state,
     });
-    // A well-formed but wrong digest — not merely absent. Absence is a
-    // different, intentionally unchecked case (see
-    // `rejectIfHostedMcpReviewDigestStale`'s doc comment).
+    // A well-formed but wrong digest, not merely absent.
     params.append("review_digest", "sha256:0000000000000000000000000000000000000000000000000000000000000000");
 
     const approveResp = await exchangePackageCode({ asUrl, client, params });
@@ -357,6 +356,51 @@ test("POST /oauth/authorize/mcp-package rejects a tampered review_digest and min
       packageCountBefore,
       "a rejected tampered-digest submission must not create a package"
     );
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("POST /oauth/authorize/mcp-package rejects a submission carrying NO review_digest and mints nothing", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const params = buildHostedMcpPickerForm({
+      challenge: pkceChallenge(randomBytes(32).toString("base64url")),
+      client,
+      sourceSelections: [{ connectorId: spotify.connector_id, streamNames: ["saved_tracks"] }],
+      state: "digest-absent",
+    });
+    await bindHostedMcpConsentChallenge(asUrl, params);
+    params.set("confirm_reviewed_decision", "1");
+    const reviewDigest = mustExist(params.get("review_digest"), "the challenge offers a review");
+    const post = () =>
+      fetch(`${asUrl}/oauth/authorize/mcp-package`, {
+        body: params.toString(),
+        headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        redirect: "manual",
+      });
+
+    const packageCountBefore = await countGrantPackagesForOwner(scopeFor("owner_local"));
+    params.delete("review_digest");
+    const refused = await post();
+    assert.equal(refused.status, 400, "an approval that does not say what was reviewed must be refused");
+    const html = await refused.text();
+    assert.match(html, /review this request and approve again/i);
+    assert.equal(
+      html.match(/name="review_digest" value="([^"]+)"/)?.[1],
+      reviewDigest,
+      "the page shown again must carry the digest of the current review"
+    );
+    assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), packageCountBefore);
+
+    // The request stays open: the same decision with its review is approved.
+    params.set("review_digest", reviewDigest);
+    assert.equal((await post()).status, 302);
   } finally {
     await closeServer(server);
   }
@@ -728,6 +772,7 @@ test("POST /oauth/authorize/mcp-package rejects a submission carrying NO decisio
     });
     params.delete("decision_digest");
 
+    await bindHostedMcpConsentChallenge(asUrl, params);
     params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
@@ -779,6 +824,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest that does not 
       })
     );
 
+    await bindHostedMcpConsentChallenge(asUrl, params);
     params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
@@ -818,6 +864,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
     // Reviewed as single_use; submitted as continuous.
     params.set("access_mode", "continuous");
 
+    await bindHostedMcpConsentChallenge(asUrl, params);
     params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),

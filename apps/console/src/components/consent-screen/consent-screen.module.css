@@ -253,6 +253,12 @@
   flex: 0 0 auto;
   accent-color: var(--primary);
 }
+/* The reason beside Allow that goes to the list: underlined, because it is the only sentence there that can be pressed. */
+.reasonAction {
+  min-height: var(--scale-44);
+  text-align: start;
+  text-decoration: underline;
+}
 .sourceBoxSpace {
   width: var(--scale-18);
   height: var(--scale-18);

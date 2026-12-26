@@ -10,6 +10,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import {
   REFERENCE_IMPL_DIR,
   SPOTIFY_CONNECTOR_KEY,
@@ -84,6 +85,13 @@ interface AuthGateScenario {
 }
 
 // Retain the original parent label in Node's full names for these subtests.
+/** The approval ended a minute ago, and its token with it. */
+function endApproval(approved: { grant: { grant_id: string }; token: string }): void {
+  const end = new Date(Date.now() - 60_000).toISOString();
+  getDb().prepare("UPDATE grants SET expires_at = ? WHERE grant_id = ?").run(end, approved.grant.grant_id);
+  getDb().prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?").run(end, accessTokenIdOf(approved.token));
+}
+
 describe("PDPP CLI smoke", () => {
   test("trace show returns the enclosing trace for an issued grant", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
@@ -95,7 +103,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts based on listening history",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -386,7 +394,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -417,7 +425,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -443,7 +451,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -483,7 +491,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts using the basic top-artist subset",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [
           {
             fields: ["id", "name", "genres"],
@@ -555,7 +563,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Recommend concerts using only the latest permitted artist",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [
           {
             fields: ["*"],
@@ -621,7 +629,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
@@ -646,12 +654,12 @@ describe("PDPP CLI smoke", () => {
       );
       let server = await startServer({
         ownerAuthSubjectId: "cli_owner",
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;
@@ -665,7 +673,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
@@ -715,7 +723,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
@@ -750,17 +758,11 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
-        getDb()
-          .prepare(`
-        UPDATE tokens
-        SET expires_at = ?
-        WHERE token_id = ?
-      `)
-          .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+        endApproval(approved);
 
         const result = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
           PDPP_CLIENT_TOKEN: approved.token,
@@ -818,13 +820,7 @@ describe("PDPP CLI smoke", () => {
         expectedMessage: TOP_LEVEL_REGEX_107,
         name: "grant_expired",
         prepare: ({ approved, server }) => {
-          getDb()
-            .prepare(`
-            UPDATE tokens
-            SET expires_at = ?
-            WHERE token_id = ?
-          `)
-            .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+          endApproval(approved);
           return Promise.resolve(server);
         },
       },
@@ -836,12 +832,12 @@ describe("PDPP CLI smoke", () => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       ) as TestManifest;
       let server = await startServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;
@@ -946,13 +942,7 @@ describe("PDPP CLI smoke", () => {
           expectedMessage: TOP_LEVEL_REGEX_110,
           name: "grant_expired",
           prepare: ({ approved, server }) => {
-            getDb()
-              .prepare(`
-            UPDATE tokens
-            SET expires_at = ?
-            WHERE token_id = ?
-          `)
-              .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+            endApproval(approved);
             return Promise.resolve(server);
           },
         },
@@ -1073,12 +1063,12 @@ describe("PDPP CLI smoke", () => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       );
       let server = await startServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;

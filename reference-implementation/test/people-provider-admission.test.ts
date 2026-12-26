@@ -13,9 +13,7 @@
 
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
@@ -66,6 +64,7 @@ import {
 	sqlAll,
 } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
 
@@ -765,15 +764,6 @@ function playService() {
 			return callback.href;
 		},
 	};
-}
-
-async function loopbackPort(): Promise<number> {
-	const probe = createServer().listen(0, "127.0.0.1");
-	await once(probe, "listening");
-	const address = probe.address();
-	assert.ok(address && typeof address === "object");
-	await new Promise<void>((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
-	return address.port;
 }
 
 function cookieOf(response: Response, prefix: string): string | undefined {

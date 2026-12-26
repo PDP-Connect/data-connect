@@ -38,7 +38,7 @@ import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-sta
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
-import { noAppConnected } from "./no-app-connected.ts";
+import { appsThatRead } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
@@ -107,7 +107,7 @@ async function readFacts(
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
-    readResult(selectedRunId ? getRunTimeline(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
+    readResult(selectedRunId ? getRunTimeline(selectedRunId, { newest: true }) : Promise.resolve(null), (error) => error.status === 404),
     scheduleReadPromise,
     readResult(selectedRunId ? getRunStatus(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
   ]);
@@ -144,7 +144,7 @@ async function readFacts(
     gaps,
     gapsTruncated: summary?.truncated === true,
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
-    // The timeline is read oldest first and stops at 2,000 events, so a long first sync has no terminal event here.
+    // The end of the timeline can be missing when its read failed; the run itself then still says why it stopped.
     connectorError: terminalConnectorError(terminal) ?? (runStatus?.failure?.connector_error_recovery_hint
       ? { message: runStatus.failure.connector_error_message, recovery_hint: runStatus.failure.connector_error_recovery_hint }
       : runStatus?.failure?.connector_error_message),
@@ -170,6 +170,8 @@ async function readFacts(
       runReadsUnavailable: !runStatusRead.available,
     },
     timelineComplete,
+    // A timeline that could not be read says nothing.
+    onlyNewestEvents: Boolean(timeline) && !timelineComplete,
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
 }
@@ -231,11 +233,11 @@ export default async function ConnectionSetupStatusPage({
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
   // Only an outcome that may offer a retry needs to know whether the server would admit one.
   const mayOfferRetryNow = mayOfferRetry(status);
-  const [nameRead, retained, noApp, manualStart] = await Promise.all([
+  const [nameRead, retained, apps, manualStart] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
-    facts.kinds?.length ? noAppConnected(readRegistrations) : false,
+    facts.kinds?.length || facts.arrivedSoFar?.length ? appsThatRead(readRegistrations, status.connection_id) : null,
     mayOfferRetryNow ? readManualStart(status.connection_id) : undefined,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
@@ -247,7 +249,7 @@ export default async function ConnectionSetupStatusPage({
     language: await readPersonLanguage(),
     zone: await readPersonZone(),
     hasRetainedRecords: retained,
-    noAppConnected: noApp,
+    apps,
     streams: manifest?.streams as FirstSyncFacts["streams"],
   }, runId);
   const decision = resolveConnectionSetupPolling({ ...facts.pollEvidence, requestedRunId: runId }, outcome.kind, status);

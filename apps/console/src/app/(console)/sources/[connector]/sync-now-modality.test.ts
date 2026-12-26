@@ -34,8 +34,6 @@ const IMPORTS_SHARED_CLASSIFIER =
   /derivePrimaryRowAction[\s\S]*type PrimaryRowAction[\s\S]*from "\.\.\/\.\.\/lib\/connection-evidence\.ts"/;
 const DERIVES_PRIMARY_ACTION = /const primaryAction = derivePrimaryRowAction\(\{/;
 const PRIMARY_ACTION_KEYS_RAW_HEALTH = /derivePrimaryRowAction\(\{[\s\S]{0,220}health:/;
-const SYNC_ACTION_LABEL_FROM_LAST_RUN = /const syncIdleLabel = syncActionIdleLabel\(overview\.lastRun\?\.status\)/;
-const SYNC_BUTTON_RECEIVES_IDLE_LABEL = /idleLabel=\{syncIdleLabel\}/;
 const ACTIVE_RUN_ID_FROM_SCHEDULE = /activeRunId:\s*schedule\?\.active_run_id \?\? null/;
 const ACTIVE_SUMMARY_STATUS_HELPER_IMPORT =
   /isActiveConnectorRunSummaryStatus[\s\S]*from "\.\.\/\.\.\/lib\/connector-run-summary-status\.ts"/;
@@ -87,10 +85,6 @@ const SYNC_BUTTON_LONGER_TOAST_TTL = /const TOAST_TTL_MS = 15_000/;
 const SYNC_BUTTON_DERIVES_RUN_HREF = /const toastRunHref = syncRunHref\(toast\?\.runId\)/;
 const SYNC_BUTTON_NO_REMARK_EFFECT = /markSyncStartToast\(syncToastScopeId, toast, TOAST_TTL_MS\)/;
 const SYNC_BUTTON_NO_HYDRATION_STATE = /hasHydrated/;
-const REATTACH_SCHEDULE_ACTION_EXPORT = /export async function resumeConnectorScheduleAction\(formData: FormData\)/;
-const REATTACH_SCHEDULE_RESUME_CALL =
-  /connectionId \? resumeConnectionSchedule\(connectionId\) : resumeConnectorSchedule\(connectorId\)/;
-
 test("detail page imports the shared primary-action classifier", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(src, IMPORTS_SHARED_CLASSIFIER);
@@ -100,12 +94,6 @@ test("detail page derives its primary action from the shared classifier (no scat
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(src, DERIVES_PRIMARY_ACTION);
   assert.doesNotMatch(src, PRIMARY_ACTION_KEYS_RAW_HEALTH);
-});
-
-test("detail page labels failed owner syncs as retryable", async () => {
-  const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, SYNC_ACTION_LABEL_FROM_LAST_RUN);
-  assert.match(src, SYNC_BUTTON_RECEIVES_IDLE_LABEL);
 });
 
 test("detail page links the latest-sync section to the active sync and full sync history", async () => {
@@ -152,8 +140,8 @@ test("SyncNowButton renders only in status or named secondary-action branches", 
   const renders = src.match(/<SyncNowButton/g) ?? [];
   assert.equal(
     renders.length,
-    7,
-    "expected repair, status sync, first-sync fallback, manual reprocess, optional schedule sync, outlined fallback, and cooldown force render sites"
+    6,
+    "expected repair, status sync, first-sync fallback, manual reprocess, outlined fallback, and cooldown force render sites"
   );
   assert.match(src, MANUAL_UPLOAD_IMPORT_LINK);
   assert.match(src, MANUAL_UPLOAD_REPROCESS_BUTTON);
@@ -199,77 +187,7 @@ test("detail Sync now acknowledges accepted starts without stale optimistic runn
   assert.match(src, SYNC_BUTTON_LONGER_TOAST_TTL);
 });
 
-// Wave 10a: `reattach_schedule` (owner-paused connection with a disabled
-// schedule and prior success) must wire to the real schedule-resume server
-// action, not fall through to the ordinary Sync now button. Sync now would
-// run once but leave the schedule disabled — it does not satisfy the
-// action's real contract (`schedule_attached_and_enabled`). Without this
-// guard, `reattach_schedule` silently mis-wires to `runConnectorNowAction`
-// via the fallthrough branch, a dead end for the schedule itself.
-// Asserts the action is imported from `./actions.ts`, without pinning it as
-// the SOLE named import: the detail page also imports the connection
-// pause/resume actions from the same module. The binding that matters here is
-// `resumeConnectorScheduleAction` (schedule-resume), which is a different
-// action from `resumeConnectionAction` (connection-resume).
-const REATTACH_SCHEDULE_IMPORT = /import \{[^}]*\bresumeConnectorScheduleAction\b[^}]*\} from "\.\/actions\.ts";/;
-const REATTACH_SCHEDULE_BRANCH_GUARD = /if \(action\.kind === "reattach_schedule"\)/;
-const REATTACH_SCHEDULE_FORM_ACTION = /<form action=\{resumeConnectorScheduleAction\}>/;
-const REATTACH_SCHEDULE_CONNECTOR_ID_INPUT = /<input name="connector_id" type="hidden" value=\{connectorId\} \/>/;
-const REATTACH_SCHEDULE_CONNECTION_ID_INPUT = /<input name="connection_id" type="hidden" value=\{connectionId\} \/>/;
-const REATTACH_SCHEDULE_TESTID = /data-testid="detail-action-reattach-schedule"/;
-// The branch must appear before the generic SyncNowButton fallthrough so a
-// future refactor cannot silently reorder it behind the catch-all.
-const REATTACH_SCHEDULE_PRECEDES_SYNC_FALLTHROUGH =
-  /if \(action\.kind === "reattach_schedule"\)[\s\S]*return \(\s*<SyncNowButton/;
-
-test("reattach_schedule wires to the real schedule-resume server action, never the sync-now fallthrough", async () => {
-  const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, REATTACH_SCHEDULE_IMPORT);
-  assert.match(src, REATTACH_SCHEDULE_BRANCH_GUARD);
-  assert.match(src, REATTACH_SCHEDULE_FORM_ACTION);
-  assert.match(src, REATTACH_SCHEDULE_CONNECTOR_ID_INPUT);
-  assert.match(src, REATTACH_SCHEDULE_CONNECTION_ID_INPUT);
-  assert.match(src, REATTACH_SCHEDULE_TESTID);
-  assert.match(src, REATTACH_SCHEDULE_PRECEDES_SYNC_FALLTHROUGH);
-});
-
-test("resumeConnectorScheduleAction reaches the real instance-scoped schedule-resume call, not a stub", async () => {
-  const src = await readFile(`${HERE}actions.ts`, "utf8");
-  assert.match(src, REATTACH_SCHEDULE_ACTION_EXPORT);
-  // Instance-scoped resume when a connection_id is present — never silently
-  // falls back to the connector-wide resume for a connection-scoped action.
-  assert.match(src, REATTACH_SCHEDULE_RESUME_CALL);
-});
-
-test("paused schedules keep Resume alone at the top and offer one-off sync below", async () => {
-  const src = await readFile(PAGE_FILE, "utf8");
-  const branch = src.slice(
-    src.indexOf('  if (action.kind === "reattach_schedule")'),
-    src.indexOf("\nfunction AcquisitionCoverageSection")
-  );
-  const pausedBranch = branch.slice(0, branch.indexOf("\n  return ("));
-  assert.match(pausedBranch, REATTACH_SCHEDULE_FORM_ACTION);
-  assert.match(pausedBranch, REATTACH_SCHEDULE_CONNECTOR_ID_INPUT);
-  assert.match(pausedBranch, REATTACH_SCHEDULE_CONNECTION_ID_INPUT);
-  // DIRECTION.md §One data source: the server action follows its status-table filled/outlined choice.
-  assert.match(pausedBranch, /<PendingButton[^>]*tone=\{filled \? "filled" : "outlined"\}[^>]*>\s*\{label \?\? action\.cta\}/);
-  // DIRECTION.md §One data source: the status-table action is the only action at the top of the page.
-  assert.doesNotMatch(pausedBranch, /canSync|<SyncNowButton/);
-  const sync = src.match(/\{scheduleSyncAvailable \? \(\s*<SyncNowButton([\s\S]*?)\/>\s*\) : null\}/)?.[1];
-  assert.ok(sync, "paused schedule keeps Sync now in the secondary sync options");
-  // DIRECTION.md §One data source: the secondary control keeps its existing source-scoped target.
-  assert.ok(sync.includes("connectionId={connectorInstanceId ?? connectionId}"));
-  // DIRECTION.md §One data source: the secondary control forwards the same source and run state.
-  for (const prop of ["connectorId", "displayName", "installPromptShown"]) {
-    assert.ok(sync.includes(`${prop}={${prop}}`), `forwards ${prop} like ordinary sync`);
-  }
-  assert.match(sync, /idleLabel=\{syncIdleLabel\}/);
-  assert.match(sync, /initialRunning=\{running\}/);
-  assert.match(sync, /variant="outline"/);
-  assert.doesNotMatch(sync, /\bforce\b|runningLabel|action\.cta|resumeConnectorScheduleAction/);
-});
-
-test("a paused schedule keeps its one primary server action and secondary sync control", async () => {
+test("the source page keeps one primary server action, and its sync button cannot be pressed twice", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   const primary = src.slice(
     src.indexOf("function renderConnectorHeaderAction"),
@@ -281,8 +199,6 @@ test("a paused schedule keeps its one primary server action and secondary sync c
   );
   // DIRECTION.md: the server action is the one top action; optional sync stays in the main column.
   assert.match(primary, RENDERED_OWNER_ACTION_PRECEDES_SYNC);
-  assert.match(src, /const scheduleSyncAvailable = !restoring && connectionPrimaryAction\?\.kind === "reattach_schedule" && primaryAction\.kind === "sync"/);
-  assert.match(src, /scheduleSyncAvailable \? \([\s\S]*<SyncNowButton[\s\S]*variant="outline"/);
   assert.match(rendered, NON_OWNER_HEADER_ACTIONS_RETURN_NULL);
   const button = await readFile(SYNC_BUTTON_FILE, "utf8");
   assert.match(button, /const busy = running \|\| isPending/);

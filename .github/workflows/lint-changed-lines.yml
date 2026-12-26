@@ -3,7 +3,7 @@ name: lint changed lines
 # Runs eslint on the TypeScript files a pull request changes and fails only on findings that sit on lines the pull request
 # added or changed (scripts/lint-changed-lines.mjs). Findings on other lines are counted and ignored.
 #
-# Required on integration through its `lint changed lines passed` job (.github/required-checks.json).
+# Required through its `lint changed lines passed` job (.github/required-checks.json).
 
 on:
   pull_request: {}
@@ -12,7 +12,7 @@ on:
     inputs:
       base_ref:
         description: Git ref or commit to compare against
-        default: origin/integration
+        default: origin/main
         type: string
 
 concurrency:
@@ -41,9 +41,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Restore pnpm store downloads

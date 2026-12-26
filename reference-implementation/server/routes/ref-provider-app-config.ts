@@ -5,7 +5,7 @@
 //
 // Lets an operator configure deployment-level provider app-registration
 // values (e.g. an OAuth client id/secret) through the DB-backed
-// `ProviderAppConfigStore`, as an alternative to setting env vars directly.
+// `ProviderAppConfigStore`, the only place these values come from.
 // This module carries zero connector/provider-specific knowledge: every
 // field it reads and writes is a manifest-declared `logical_key`/`label`, and
 // values are grouped by the manifest-declared, opaque `provider_identity_group`
@@ -27,15 +27,22 @@
 //     it does not know which identity groups exist ahead of time.
 //
 //   POST /_ref/provider-app-config
-//     Owner-session only. Body `{ identity_group, values: {logicalKey:value} }`.
+//     Owner-session only. Body `{ identity_group, sign_in_version, values: {logicalKey:value} }`.
+//     `sign_in_version` is the one GET returned beside `sign_in_host`; a save for
+//     an address that the owner did not see is refused with nothing written.
 //     Validates every key against the group's manifest-declared logical keys
 //     BEFORE any write; requires every currently-unconfigured declared key be
 //     present on first setup (partial client-id/secret setup is impossible);
-//     allows blanks/omission for already-configured or already
-//     env-satisfied keys; commits every value in exactly one
+//     allows blanks/omission for already-configured keys; commits every
+//     value in exactly one
 //     `store.setMany` call so the write is atomic.
 
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
+
+export const ADDRESS_CONFLICT_MESSAGE =
+  "The connectors that share these settings do not sign in at the same address, so nothing was saved. Remove the connector you do not trust, then enter the values again.";
+export const ADDRESS_CHANGED_MESSAGE =
+  "The address that would get these values is not the one that was shown, so nothing was saved. Read the settings again, check the address, then enter the values again.";
 
 // ---------------------------------------------------------------------------
 // Injectable store interface
@@ -47,9 +54,16 @@ import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract
  * route only depends on the interface.
  */
 export interface ProviderAppConfigStore {
-  listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
+  /** The names a sign-in can use now, and those whose saved value can no longer be opened. */
+  readKeys: (identityGroup: string) => Promise<{
+    configured: readonly string[];
+    encryptionKeyMissing: boolean;
+    unreadable: readonly string[];
+  }>;
+  /** Refuses when `signInVersion` is not the one of the address that would get the values. */
   setMany: (args: {
     identityGroup: string;
+    signInVersion: string | null;
     values: Readonly<Record<string, string>>;
     updatedAt: string;
   }) => Promise<void>;
@@ -60,16 +74,19 @@ export interface ProviderAppConfigStore {
 // ---------------------------------------------------------------------------
 
 export interface ProviderAppConfigLogicalField {
-  readonly envAlias: string | null;
   readonly label: string;
   readonly logicalKey: string;
   readonly secret: boolean;
 }
 
 export interface ProviderIdentityGroupDescriptor {
+  /** The installed connectors that use these values, by name. */
+  readonly connectors: readonly string[];
   readonly fields: readonly ProviderAppConfigLogicalField[];
   readonly identityGroup: string;
   readonly providerIdentityLabel: string | null;
+  /** Where the values go, or null when the group has no one address: then nothing can be saved. */
+  readonly signIn: { readonly host: string; readonly version: string } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -97,11 +114,6 @@ interface AppLike {
 export interface MountRefProviderAppConfigContext {
   createRequestProviderAppConfigStore: () => ProviderAppConfigStore;
   handleError: (res: unknown, err: unknown) => void;
-  /** True when the given env_alias currently resolves to a non-blank value
-   * in the process environment — used only to decide whether a field counts
-   * as "configured" for the first-setup completeness check; the alias name
-   * itself is never returned to the caller. */
-  isEnvAliasSatisfied: (envAlias: string) => boolean;
   /** Every distinct `provider_identity_group` declared by a registered
    * connector manifest, each already resolved to its descriptor — same
    * shape `resolveProviderIdentityGroup` returns for one group. Used only
@@ -138,18 +150,6 @@ function requestedIdentityGroup(req: RouteRequest): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-// biome-ignore lint/suspicious/useAwait: interface contract is async; this implementation happens to resolve synchronously.
-async function fieldIsAlreadyConfigured(
-  ctx: MountRefProviderAppConfigContext,
-  field: ProviderAppConfigLogicalField,
-  configuredKeys: ReadonlySet<string>
-): Promise<boolean> {
-  if (configuredKeys.has(field.logicalKey)) {
-    return true;
-  }
-  return Boolean(field.envAlias && ctx.isEnvAliasSatisfied(field.envAlias));
-}
-
 // ---------------------------------------------------------------------------
 // GET /_ref/provider-app-config
 // ---------------------------------------------------------------------------
@@ -159,16 +159,19 @@ async function projectGroupResponse(
   descriptor: ProviderIdentityGroupDescriptor
 ): Promise<Record<string, unknown>> {
   const store = ctx.createRequestProviderAppConfigStore();
-  const configuredKeys = new Set(await store.listConfiguredKeys(descriptor.identityGroup));
-  const logicalKeys = await Promise.all(
-    descriptor.fields.map(async (field) => ({
-      configured: await fieldIsAlreadyConfigured(ctx, field, configuredKeys),
-      label: field.label,
-      logical_key: field.logicalKey,
-      secret: field.secret,
-    }))
-  );
+  const keys = await store.readKeys(descriptor.identityGroup);
+  const configuredKeys = new Set(keys.configured);
+  const logicalKeys = descriptor.fields.map((field) => ({
+    configured: configuredKeys.has(field.logicalKey),
+    label: field.label,
+    logical_key: field.logicalKey,
+    secret: field.secret,
+    unreadable: keys.unreadable.includes(field.logicalKey),
+  }));
   return {
+    connectors: descriptor.connectors,
+    // Without the server's key nothing can be read or saved, so entering the values again does not help.
+    encryption_key_missing: keys.encryptionKeyMissing,
     // The opaque identity_group token itself is returned as a hidden
     // addressing value (so the client can make the matching POST call) —
     // never rendered as UI copy. `provider_identity_label` is the only
@@ -177,6 +180,9 @@ async function projectGroupResponse(
     logical_keys: logicalKeys,
     object: "provider_app_config_group",
     provider_identity_label: descriptor.providerIdentityLabel,
+    // The connector chooses the label; the host says where the values really go.
+    sign_in_host: descriptor.signIn?.host ?? null,
+    sign_in_version: descriptor.signIn?.version ?? null,
   };
 }
 
@@ -206,7 +212,13 @@ export function mountRefProviderAppConfigGet(app: AppLike, ctx: MountRefProvider
 // POST /_ref/provider-app-config
 // ---------------------------------------------------------------------------
 
-function parseValuesBody(body: unknown): { identityGroup: string; values: Record<string, string> } | null {
+interface ParsedSave {
+  readonly identityGroup: string;
+  readonly signInVersion: string | null;
+  readonly values: Readonly<Record<string, string>>;
+}
+
+function parseValuesBody(body: unknown): ParsedSave | null {
   if (!isPlainObject(body)) {
     return null;
   }
@@ -220,7 +232,8 @@ function parseValuesBody(body: unknown): { identityGroup: string; values: Record
       values[key] = value.trim();
     }
   }
-  return { identityGroup, values };
+  const signInVersion = typeof body.sign_in_version === "string" ? body.sign_in_version : null;
+  return { identityGroup, signInVersion, values };
 }
 
 function unknownLogicalKeys(
@@ -230,28 +243,23 @@ function unknownLogicalKeys(
   return Object.keys(values).filter((key) => !fieldsByKey.has(key));
 }
 
-/** Every declared field with no submitted value and no existing
- * configuration (store or env) — required on first setup, but may be
- * omitted once configured. Checked concurrently: no field's check depends
- * on another's outcome. */
-async function missingRequiredLogicalKeys(
-  ctx: MountRefProviderAppConfigContext,
+/** Every declared field with no submitted value and no saved one — required
+ * on first setup, but may be omitted once configured. */
+function missingRequiredLogicalKeys(
   descriptor: ProviderIdentityGroupDescriptor,
   values: Readonly<Record<string, string>>,
   configuredKeys: ReadonlySet<string>
-): Promise<readonly string[]> {
-  const unresolved = descriptor.fields.filter((field) => !values[field.logicalKey]);
-  const alreadyConfigured = await Promise.all(
-    unresolved.map((field) => fieldIsAlreadyConfigured(ctx, field, configuredKeys))
-  );
-  return unresolved.filter((_field, index) => !alreadyConfigured[index]).map((field) => field.logicalKey);
+): readonly string[] {
+  return descriptor.fields
+    .filter((field) => !(values[field.logicalKey] || configuredKeys.has(field.logicalKey)))
+    .map((field) => field.logicalKey);
 }
 
 async function validatedPostRequest(
   ctx: MountRefProviderAppConfigContext,
   res: RouteResponse,
   req: RouteRequest
-): Promise<{ identityGroup: string; values: Readonly<Record<string, string>> } | "rejected"> {
+): Promise<ParsedSave | "rejected"> {
   const parsed = parseValuesBody(req.body);
   if (!parsed) {
     ctx.pdppError(
@@ -283,11 +291,23 @@ async function validatedPostRequest(
     return "rejected";
   }
 
+  // Before the completeness check, so the owner hears of a changed address and not of a missing value. `setMany`
+  // checks it again at the write.
+  if (Object.keys(values).length > 0 && descriptor.signIn?.version !== parsed.signInVersion) {
+    ctx.pdppError(
+      res,
+      409,
+      descriptor.signIn ? "provider_app_config_address_changed" : "provider_app_config_address_conflict",
+      descriptor.signIn ? ADDRESS_CHANGED_MESSAGE : ADDRESS_CONFLICT_MESSAGE
+    );
+    return "rejected";
+  }
+
   // Require every currently-missing declared key on first setup;
-  // already-configured (store or env-satisfied) fields may be omitted.
+  // already-configured fields may be omitted.
   const store = ctx.createRequestProviderAppConfigStore();
-  const configuredKeys = new Set(await store.listConfiguredKeys(identityGroup));
-  const missingRequired = await missingRequiredLogicalKeys(ctx, descriptor, values, configuredKeys);
+  const configuredKeys = new Set((await store.readKeys(identityGroup)).configured);
+  const missingRequired = missingRequiredLogicalKeys(descriptor, values, configuredKeys);
   if (missingRequired.length > 0) {
     ctx.pdppError(
       res,
@@ -298,7 +318,7 @@ async function validatedPostRequest(
     return "rejected";
   }
 
-  return { identityGroup, values };
+  return parsed;
 }
 
 export function mountRefProviderAppConfigPost(app: AppLike, ctx: MountRefProviderAppConfigContext): void {
@@ -308,7 +328,7 @@ export function mountRefProviderAppConfigPost(app: AppLike, ctx: MountRefProvide
       if (validated === "rejected") {
         return;
       }
-      const { identityGroup, values } = validated;
+      const { identityGroup, signInVersion, values } = validated;
 
       if (Object.keys(values).length === 0) {
         // Nothing to write (every declared field was already configured
@@ -322,7 +342,7 @@ export function mountRefProviderAppConfigPost(app: AppLike, ctx: MountRefProvide
       // individual sets, so a mid-write failure can't leave the group
       // half-configured.
       const store = ctx.createRequestProviderAppConfigStore();
-      await store.setMany({ identityGroup, updatedAt: now, values });
+      await store.setMany({ identityGroup, signInVersion, updatedAt: now, values });
 
       res.status(200).json({
         identity_group: identityGroup,

@@ -29,6 +29,7 @@
 //   operations/as-grant-revoke/index.ts  → owns envelope, trace_id surface
 //   operations/as-client-event-subscriptions/index.ts → owns side-effect
 
+import { bearerToken } from "../../lib/bearer-token.ts";
 import { executeApplyGrantRevoke } from "../../operations/as-client-event-subscriptions/index.ts";
 import type { AsGrantRevokeOutput } from "../../operations/as-grant-revoke/index.ts";
 import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts";
@@ -88,7 +89,7 @@ const ENDING_DISPOSITION_REQUIRED = "Say whether the app may keep the data or mu
 
 // Token-level inactive reasons: the bearer string itself is bad (not just the
 // grant state). These always yield 401 regardless of grant_id match.
-const TOKEN_LEVEL_INACTIVE = new Set(["token_revoked", "token_expired"]);
+const TOKEN_LEVEL_INACTIVE = new Set(["token_revoked", "token_expired", "fresh_consent_required"]);
 
 type RevokeAuthDecision = { allow: true } | { allow: false; status: number; code: string; message: string };
 
@@ -151,12 +152,11 @@ function buildRequireRevokeAuth(ctx: MountAsGrantRevokeContext): MiddlewareFn {
   //      token itself is revoked/expired).
   // Rejects everything else with 401/403.
   return async (req, res, next) => {
-    const auth = req.headers.authorization;
-    if (typeof auth !== "string" || !auth.startsWith("Bearer ")) {
+    const token = bearerToken(req.headers.authorization);
+    if (!token) {
       ctx.pdppError(res, 401, "authentication_error", "Missing Bearer token");
       return;
     }
-    const token = auth.slice(7);
     let info: IntrospectInfo;
     try {
       info = await ctx.introspect(token);

@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { frozenSortField, usesRecordKeyOrder } from "./record-query-helpers.ts";
+import { frozenSortField, orderedByGrant, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
@@ -83,6 +83,7 @@ import {
 } from "./connection-identity.ts";
 import {
   StorageLockTimeoutError,
+  connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
@@ -120,6 +121,7 @@ import {
   postgresRankFanInKeys,
   postgresReadFanInChangesWindow,
   postgresReadFanInRecordsPage,
+  postgresReadShowsChange,
 } from "./postgres-records.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -200,10 +202,26 @@ import {
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
-import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
+import {
+  EXPIRED_HISTORY_MESSAGE,
+  erasedKeptFields,
+  isStoredOrOwnerDeleted,
+  ownerDeleteHoldsKey,
+  passedFiltersAtHorizon,
+  replacementKeys,
+  storedCopyStays,
+} from "./record-erasure.ts";
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
+import {
+  cursorFieldIsInstant,
+  findNewestIndex,
+  isUnusableIndexError,
+  type NewestList,
+  newestListSql,
+  sortInstantSql,
+} from "./sqlite-newest-indexes.ts";
 import { createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
@@ -224,9 +242,10 @@ import {
 } from "./stores/connector-instance-store.ts";
 import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
-import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
+import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
-import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
+import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
+import { forgetSearchIndexWordsCheckedSqlite, markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
 
@@ -265,7 +284,13 @@ interface RecordEnvelope {
   data?: unknown;
   emitted_at?: string | null | undefined;
   key: unknown;
+  /** With `only_if_absent`: the fields this copy lacks. It also replaces a record that lacks all of them. */
+  missing_fields?: unknown;
+  /** The connector could not read all of this record: store it only where no live record has this key. */
+  only_if_absent?: unknown;
   op?: "delete" | "upsert";
+  /** On a delete: the keys that this record is stored under now. The delete waits until all of them are there. */
+  replaced_by?: unknown;
   stream: string;
 }
 interface AttemptStreamFacts {
@@ -280,7 +305,11 @@ interface AttemptStreamFacts {
 interface AttemptContext {
   streams?: Record<string, AttemptStreamFacts>;
 }
-type DeviceReservation = Record<string, unknown> & { inputIndex: number };
+type DeviceReservation = Record<string, unknown> & {
+  inputIndex: number;
+  /** Records of this batch that were saved before it restarted. When such a record is gone, its owner cleared it. */
+  savedInputIndexes?: ReadonlySet<number>;
+};
 interface RecordIngestOptions {
   attemptContext?: AttemptContext;
   coordinatorOwnership?: ConnectorInstanceWriteOwnership;
@@ -326,7 +355,7 @@ interface VersionAllocationRow {
 type DurableIngestOutcome =
   | { kind: "noop" }
   | { kind: "conflict" }
-  | { kind: "changed"; op: "delete" | "upsert"; previousJson: string | null; selfHeal: boolean; version: number };
+  | { kind: "changed"; op: "delete" | "upsert"; selfHeal: boolean; version: number };
 interface RecordIngestOutcome {
   accepted: boolean;
   changed: boolean;
@@ -580,12 +609,6 @@ interface PostgresClient {
 interface ConnectionStreamStore {
   listInstanceStreams: (connectorInstanceId: string) => Promise<readonly ConnectionStreamRow[]>;
 }
-interface ConnectionTeardown {
-  connectorId: string;
-  connectorInstanceId: string;
-  deletedRecordCount: number;
-  streams: readonly string[];
-}
 type WindowSelector =
   | { limit: number; limitClamped: boolean; mode: "offset"; offset: number }
   | {
@@ -617,6 +640,9 @@ interface FanInOptions {
   streamStore?: { listStreams: typeof listStreams };
   concurrency?: unknown;
   extraWarnings?: ReadWarning[];
+  // The connections whose stored sort values are of one field (stores/record-derived-repair-store.ts). An app's list
+  // of any other connection, also when this is absent, takes the order from the value in each record.
+  oneSortField?: ReadonlySet<string>;
   onInFlightChange?: unknown;
   resolveBindingsForStream?: (streamGrant: StreamGrant & { name: string }) => Promise<ReadBinding[]>;
 }
@@ -698,6 +724,8 @@ interface SyncStateOptions {
   grantId?: string | null;
   /** Whose connection it is; a write that moves its start date back needs it. */
   person?: PersonScope;
+  /** What must be won for the write to count; see `StateWriteClaim`. */
+  claim?: StateWriteClaim;
 }
 interface StreamVisibleRow {
   emitted_at: string;
@@ -760,11 +788,7 @@ export interface ClientEventChange {
   connectionId: string;
   connectorId: string;
   connectorInstanceId: string;
-  /** The record after the change; null for a delete. */
-  data: RecordData | null;
   emittedAt: string;
-  /** The live record before the change; null when there was none. */
-  previousData: RecordData | null;
   recordKey: string;
   stream: string;
   version: number | null;
@@ -842,15 +866,6 @@ function parseStoredRecordData(recordJson: string): RecordData {
     throw new Error("[records] stored record_json must contain an object");
   }
   return parsed;
-}
-
-/** For the change notice after a committed write: unreadable stored JSON must not turn that write into an error. */
-function previousRecordData(recordJson: string | null): RecordData | null {
-  try {
-    return recordJson === null ? null : parseStoredRecordData(recordJson);
-  } catch {
-    return null;
-  }
 }
 
 function asSqliteBindValue(value: unknown): BindValue {
@@ -958,6 +973,9 @@ export class RecordIndexAdmissionError extends Error {
  * record and never retried). Misclassifying a genuine permanent failure as
  * "systemic" only costs a harmless retry that fails again identically — safe
  * by construction, not a correctness bug.
+ *
+ * The two connection codes say that the connection ended, not that the record is bad: a retry cannot help, and the
+ * operation then fails the whole request (`RecordsIngestConnectionEndedError`), so no record is refused for them.
  */
 const PERMANENT_INGEST_FAILURE_CODES: ReadonlySet<string> = new Set([
   "connector_instance_not_found",
@@ -1955,15 +1973,7 @@ async function ingestPostgresDeviceRecordGroup(
   await __invokeClientEventEnqueueHook(
     outcomes.flatMap((outcome, index) =>
       isChangedRecordIngestOutcome(outcome)
-        ? [
-            postgresRecordChange(
-              connectorId,
-              connectorInstanceId,
-              records[index] as RecordEnvelope,
-              outcome.version,
-              stored[index]?.previousData
-            ),
-          ]
+        ? [postgresRecordChange(connectorId, connectorInstanceId, records[index] as RecordEnvelope, outcome.version)]
         : []
     )
   );
@@ -1974,16 +1984,13 @@ function postgresRecordChange(
   connectorId: string,
   connectorInstanceId: string,
   record: RecordEnvelope,
-  version: number | undefined,
-  previousData: Record<string, unknown> | null | undefined
+  version: number | undefined
 ): ClientEventChange {
   return {
     connectionId: connectorInstanceId,
     connectorId,
     connectorInstanceId,
-    data: record.op !== "delete" && isRecordData(record.data) ? record.data : null,
     emittedAt: record.emitted_at ?? nowIso(),
-    previousData: previousData ?? null,
     recordKey: encodeKey(record.key),
     stream: record.stream,
     version: version ?? null,
@@ -2354,7 +2361,10 @@ function toPostgresRecordInput(record: RecordEnvelope): {
   data?: RecordData;
   emitted_at?: string;
   key: unknown;
+  missing_fields?: unknown;
+  only_if_absent?: unknown;
   op?: "delete" | "upsert";
+  replaced_by?: unknown;
   stream: string;
 } {
   if (record.data !== undefined && record.data !== null && !isRecordData(record.data)) {
@@ -2368,7 +2378,10 @@ function toPostgresRecordInput(record: RecordEnvelope): {
     stream: record.stream,
     ...(isRecordData(record.data) ? { data: record.data } : {}),
     ...(typeof record.emitted_at === "string" ? { emitted_at: record.emitted_at } : {}),
+    ...(record.missing_fields === undefined ? {} : { missing_fields: record.missing_fields }),
+    ...(record.only_if_absent === undefined ? {} : { only_if_absent: record.only_if_absent }),
     ...(record.op ? { op: record.op } : {}),
+    ...(record.replaced_by === undefined ? {} : { replaced_by: record.replaced_by }),
   };
 }
 
@@ -2475,9 +2488,7 @@ async function ingestPostgresRecord(
     if (!options.deferIndexes && typeof outcome.version === "number") {
       scheduleRecordIndexMaintenance(connectorInstanceId, stream, storageTarget, record, outcome.version, options);
     }
-    __invokeClientEventEnqueueHook([
-      postgresRecordChange(connectorId, connectorInstanceId, record, outcome.version, stored.previousData),
-    ]);
+    __invokeClientEventEnqueueHook([postgresRecordChange(connectorId, connectorInstanceId, record, outcome.version)]);
   }
   return outcome;
 }
@@ -2691,6 +2702,36 @@ async function ingestSqliteRecord(
     if (op === "delete" && (!current || current.deleted)) {
       return finishDurableOutcome({ kind: "noop" });
     }
+    if (!current && options.deviceReservation?.savedInputIndexes?.has(options.deviceReservation.inputIndex)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+
+    if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
+      const stays =
+        record.missing_fields === undefined ||
+        storedCopyStays(
+          record,
+          current.record_json ? JSON.parse(current.record_json) : null,
+          getDeclaredStream(connectorId, stream)?.schema?.properties
+        );
+      if (stays) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+    }
+    if (op === "delete" && record.replaced_by !== undefined) {
+      const by = replacementKeys(record.replaced_by, recordKey);
+      const stored = (replacement: string) =>
+        isStoredOrOwnerDeleted(
+          getOne<CurrentRecordRow>(referenceQueries.recordsIngestGetCurrentRecordState, [
+            connectorInstanceId,
+            stream,
+            replacement,
+          ])
+        );
+      if (!by?.every(stored)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+    }
 
     // The stored record of an append-only stream stays as it is: no version and no change-history row, so neither the
     // changed-write path nor the re-anchoring below applies.
@@ -2809,7 +2850,6 @@ async function ingestSqliteRecord(
     return finishDurableOutcome({
       kind: "changed",
       op,
-      previousJson: current && !current.deleted ? current.record_json : null,
       selfHeal,
       version: nextVersion,
     });
@@ -2852,9 +2892,7 @@ async function ingestSqliteRecord(
       connectionId: connectorInstanceId,
       connectorId,
       connectorInstanceId,
-      data: op !== "delete" && isRecordData(data) ? data : null,
       emittedAt: effectiveEmittedAt,
-      previousData: previousRecordData(outcome.previousJson),
       recordKey,
       stream,
       version: outcome.version,
@@ -3893,16 +3931,6 @@ function isMissingCursorValue(value: unknown): boolean {
   return value === null || value === undefined || value === "";
 }
 
-/** Whether the stream's cursor_field holds dates or date-times, which sort as the day or instant they name. */
-function cursorFieldIsInstant(manifestStream: ManifestStream | null | undefined): boolean {
-  const schema = manifestStream?.cursor_field ? getFieldSchema(manifestStream, manifestStream.cursor_field) : null;
-  if (!schema || (schema.format !== "date" && schema.format !== "date-time")) {
-    return false;
-  }
-  const types = nonNullSchemaTypes(schema);
-  return types.size === 1 && types.has("string");
-}
-
 /** The value a record sorts by; null puts it after every record that has one, in both directions. */
 function cursorSortKey(manifestStream: ManifestStream | null | undefined, value: unknown): unknown {
   if (isMissingCursorValue(value)) {
@@ -4425,7 +4453,7 @@ function appendSqliteGrantTimeConstraint(
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
   // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
   const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
-  whereParts.push(`json_type(record_json, '${path}') IN ('text', 'integer', 'real')`);
+  whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   // Only a bound with digits below a millisecond needs them compared: `(key, digits)` against its own pair.
   const compare = (operator: ">=" | "<", bound: string) => {
@@ -4512,7 +4540,7 @@ function logSqlFallbackOnce(connectorId: string, stream: string, reason: string)
 // all consume these same terms: missing bucket, normalized cursor, then full
 // typed primary key.
 function sqliteRecordOrder(
-  manifestStream: ManifestStream | null | undefined, order: PageOrder, keyOrder = false
+  manifestStream: ManifestStream | null | undefined, order: PageOrder, keyOrder = false, sortAt = "sort_at"
 ) {
   if (keyOrder) {
     const compare = (left: LogicalPosition | null | undefined, right: LogicalPosition | null | undefined) =>
@@ -4552,7 +4580,7 @@ function sqliteRecordOrder(
     value: (position: LogicalPosition | null | undefined) => unknown;
   }> = [];
   if (manifestStream?.cursor_field) {
-    const cursor = cursorFieldIsInstant(manifestStream) ? "sort_at" : jsonExtractExpr(manifestStream.cursor_field);
+    const cursor = cursorFieldIsInstant(manifestStream) ? sortAt : jsonExtractExpr(manifestStream.cursor_field);
     const missing = `(${cursor} IS NULL OR ${cursor} = '')`;
     terms.push(
       {
@@ -4570,7 +4598,7 @@ function sqliteRecordOrder(
   // The date key costs a call into JavaScript and the terms name it five times, so the page reads it as a column.
   const sortAtSql =
     manifestStream?.cursor_field && cursorFieldIsInstant(manifestStream)
-      ? `pdpp_sort_instant(${jsonExtractExpr(manifestStream.cursor_field)})`
+      ? sortInstantSql(manifestStream.cursor_field)
       : undefined;
   const sortValueTerms = [...terms];
   primaryKeyColumns.forEach((column, index) => {
@@ -4738,9 +4766,9 @@ function buildPaginatedSqlParts(
   return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, sortAtSql: ordering.sortAtSql, whereBinds, whereParts };
 }
 
-function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope) {
-  const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
-  const whereBinds: BindValue[] = [connectorInstanceId, stream];
+function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope, newest?: NewestList) {
+  const whereParts = newest ? [newestListSql(newest)] : ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
+  const whereBinds: BindValue[] = newest ? [] : [connectorInstanceId, stream];
   appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
   return { whereBinds, whereParts };
 }
@@ -4788,11 +4816,78 @@ function placementPasses(cursorPosition: Required<LogicalPosition> | null, order
   return passes;
 }
 
+/**
+ * The passes over a long list that has an index on its date (sqlite-newest-indexes.ts): the dated records in the
+ * index's order, then the undated ones, which come last in both directions. Same records and same order as the one pass
+ * over the whole list; only the reading differs.
+ */
+function newestPasses(
+  sortAt: string, manifestStream: ManifestStream | null | undefined, cursorPosition: Required<LogicalPosition> | null, order: PageOrder
+): SqlitePagePass[] {
+  const ordering = sqliteRecordOrder(manifestStream, order, false, sortAt);
+  const at = cursorPosition ? cursorSortKey(manifestStream, cursorPosition.cursor_value) : null;
+  const seek = cursorPosition ? ordering.seek(cursorPosition) : { binds: [], sql: "" };
+  const primaryKey = ordering.primaryKeyColumns.map((column) => `${column} ${order}`);
+  const pass = (orderByParts: string[], seekSql: string, seekBinds: BindValue[]): SqlitePagePass => ({
+    orderByParts,
+    rowOf: (row, rawData) => ({
+      emitted_at: row.emitted_at,
+      rawData,
+      record_key: row.record_key,
+      sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
+    }),
+    seekBinds,
+    seekSql,
+    selectParts: ["record_key", "record_json", "emitted_at"],
+  });
+  const passes: SqlitePagePass[] = [];
+  if (!cursorPosition) {
+    // Not "IS NOT NULL": SQLite would walk past the undated records, which stand first in the index.
+    passes.push(pass([`${sortAt} ${order}`, ...primaryKey], `AND ${sortAt} > ''`, []));
+  } else if (at !== null) {
+    // The first bound is what the index seeks to; the seek terms then pass over the records already read.
+    passes.push(pass(
+      [`${sortAt} ${order}`, ...primaryKey],
+      `AND ${sortAt} ${order === "ASC" ? ">=" : "<="} ? ${seek.sql}`,
+      [asSqliteBindValue(at), ...seek.binds]
+    ));
+  }
+  passes.push(cursorPosition && at === null
+    ? pass(primaryKey, `AND ${sortAt} IS NULL ${seek.sql}`, seek.binds)
+    : pass(primaryKey, `AND ${sortAt} IS NULL`, []));
+  return passes;
+}
+
+let loggedUnusableNewestIndex = false;
+
+function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+  const { browsePlacement, connectorInstanceId, keyOrder, manifestStream, stream } = args;
+  const field = manifestStream?.cursor_field;
+  if (field && !(browsePlacement || keyOrder) && cursorFieldIsInstant(manifestStream)) {
+    const list = { connectorInstanceId, field, stream };
+    const index = findNewestIndex(getDb(), list);
+    if (index) {
+      try {
+        return fetchVisibleRecordRowsPaginated(args, { list, name: index });
+      } catch (error) {
+        if (!isUnusableIndexError(error)) throw error;
+        if (!loggedUnusableNewestIndex) {
+          loggedUnusableNewestIndex = true;
+          console.warn(`[records] a newest-entries index could not be used, the list is sorted instead: ${(error as Error).message}`);
+        }
+      }
+    }
+  }
+  return fetchVisibleRecordRowsPaginated(args, null);
+}
+
 // Person scope: the connection this read names is chosen by the route before the read runs.
 // `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
 // `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
 // placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
-function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+function fetchVisibleRecordRowsPaginated(
+  args: FetchVisibleRecordsArgs, newest: { list: NewestList; name: string } | null
+): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
     manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false,
@@ -4821,10 +4916,10 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
     });
   }
 
-  const paginated = browsePlacement
+  const paginated = browsePlacement || newest
     ? undefined
     : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order, keyOrder);
-  const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective);
+  const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective, newest?.list);
   const passes: SqlitePagePass[] = paginated
     ? [{
         orderByParts: paginated.orderByParts,
@@ -4839,7 +4934,9 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
         seekSql: paginated.seekSql,
         selectParts: paginated.selectParts,
       }]
-    : placementPasses(cursorPosition, order);
+    : newest
+      ? newestPasses(sortInstantSql(newest.list.field), manifestStream, cursorPosition ?? null, order)
+      : placementPasses(cursorPosition, order);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
@@ -4856,7 +4953,7 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   for (const pass of passes) {
     const columns = pass.selectParts.join(", ");
     const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
-    const visible = `SELECT ${columns}${sortAt} FROM records WHERE ${whereParts.join(" AND ")}`;
+    const visible = `SELECT ${columns}${sortAt} FROM records${newest ? ` INDEXED BY ${newest.name}` : ""} WHERE ${whereParts.join(" AND ")}`;
     // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
     const sql = `
       ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
@@ -5178,7 +5275,7 @@ function fetchExpansionChildrenGroupedByForeignKey({
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds = [connectorInstanceId, childStream];
 
-  // time_constraint pushdown has the same shape as fetchVisibleRecordRowsPaginated.
+  // time_constraint pushdown has the same shape as fetchVisibleRecordPage.
   appendSqliteGrantTimeConstraint(whereParts, whereBinds, childEffective);
 
   // resources pushdown.
@@ -5478,7 +5575,11 @@ function resolveChangedRecord(
   connectorInstanceId: string,
   stream: string,
   since: number,
-  { compiledFilters, effective, recordIdentity }: ValidatedQueryContext & { recordIdentity: RecordIdentity | null }
+  {
+    compiledFilters,
+    effective,
+    recordIdentity,
+  }: Pick<ValidatedQueryContext, "compiledFilters" | "effective"> & { recordIdentity: RecordIdentity | null }
 ): ResponseRecord | null {
   const previous = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, since);
   const current = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, candidate.version);
@@ -5545,6 +5646,33 @@ function resolveChangedRecord(
   return changeRecord;
 }
 
+/**
+ * Whether an app with this grant would find the committed change in a changes read that starts just before it. The
+ * answer is that read's own decision, so a notice never tells an app of a change that its sync would not show.
+ */
+export async function clientLearnsOfChange(
+  grant: ReadGrant,
+  { connectorInstanceId, recordKey, stream, version }: Pick<ClientEventChange, "connectorInstanceId" | "recordKey" | "stream" | "version">
+): Promise<boolean> {
+  const streamGrant = grant.streams.find((entry) => entry.name === stream);
+  if (!(streamGrant && version)) {
+    return false;
+  }
+  const effective = buildEffectiveReadScope(streamGrant, {});
+  const candidate = { key: recordKey, retell: false, version };
+  if (isPostgresStorageBackend()) {
+    return await postgresReadShowsChange(connectorInstanceId, stream, candidate, effective);
+  }
+  return transaction(
+    () =>
+      resolveChangedRecord(candidate, connectorInstanceId, stream, version - 1, {
+        compiledFilters: [],
+        effective,
+        recordIdentity: null,
+      }) !== null
+  );
+}
+
 interface PagedRecordsArgs {
   compiledFilters: CompiledFilter[];
   connectorId: string;
@@ -5607,7 +5735,7 @@ async function buildPagedRecordsPage({
     else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
   }
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
-  const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
+  const { rows: pagedRows, hasMore } = fetchVisibleRecordPage({
     browsePlacement,
     browseText: browseTextRequested(requestParams),
     compiledFilters,
@@ -5756,7 +5884,7 @@ async function validateQueryRecordsRequest(
     expansions,
     limit,
     keyOrder,
-    mStream,
+    mStream: orderedByGrant(mStream, streamGrant),
     order,
     paginationCursor,
     recordIdentity,
@@ -5836,7 +5964,8 @@ export async function queryRecords(
   stream: string,
   grant: ReadGrant,
   requestParams: RequestParams = {},
-  manifest: ReadManifest | null = null
+  manifest: ReadManifest | null = null,
+  oneSortField?: ReadonlySet<string>
 ): Promise<ListResponse> {
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   if (isChangesRequest(requestParams)) {
@@ -5850,6 +5979,7 @@ export async function queryRecords(
         grant,
         requestParams,
         manifest?.streams ? { streams: manifest.streams } : null,
+        oneSortField,
       ])
     );
   }
@@ -6709,8 +6839,31 @@ export function deleteRecord(
   );
 }
 
-/** Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. */
+/**
+ * Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. The rows of the
+ * connections that hold the files are locked first, then the files: the order of a save, which holds its connection's
+ * row when it stores a file. The caller took its turn with `takeEraseTurnPostgres` before its first row lock.
+ */
 export async function reclaimUnboundBlobsPostgres(client: PostgresClient, blobIds: string[]): Promise<void> {
+  if (blobIds.length === 0) {
+    return;
+  }
+  await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `SELECT DISTINCT bl.connector_instance_id FROM blobs bl
+       JOIN connector_instances ci ON ci.connector_instance_id = bl.connector_instance_id
+      WHERE bl.blob_id = ANY($1::text[]) AND ci.owner_subject_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM blob_bindings b WHERE b.blob_id = bl.blob_id)`,
+    [blobIds]
+  );
+  try {
+    for (const id of rows.map((row) => row.connector_instance_id).sort()) {
+      // biome-ignore lint/performance/noAwaitInLoops: one order for every delete.
+      await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], id);
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
   await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, blobIds));
 }
 
@@ -6737,7 +6890,8 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       storageTarget,
       stream,
       recordId,
-      postgresOwnerErasure(connectorInstance, stream, recordId)
+      postgresOwnerErasure(connectorInstance, stream, recordId),
+      (client) => takeEraseTurnPostgres(client, { connectorInstanceId: connectorInstance, recordKey: recordId, stream })
     );
     if (outcome.changed) {
       const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -7014,6 +7168,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+    forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
   });
   // The rows of records the owner deleted stay.
   const deletedRecordCount = rowsBefore - rowCount();
@@ -7085,6 +7240,7 @@ export async function deleteAllRecordsForConnector(connectorId: string) {
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
           deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
+          forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
         }
         crashPoint("connector-teardown:before-commit");
       });
@@ -7175,6 +7331,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
+            await takeEraseTurnPostgres(client, { connectorInstanceId, stream });
             const unbound = await client.query<{ blob_id: string }>(
               "DELETE FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2 RETURNING blob_id",
               [connectorInstanceId, stream]
@@ -7195,12 +7352,9 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
             // THIS delete unbound (above), not to rows this instance uploaded:
             // content addressing means the last connection to release a shared
             // row is often not the one that created it.
-            await applyStoredByDeltasPostgres(
+            await reclaimUnboundBlobsPostgres(
               client,
-              await deleteUnreferencedBlobsPostgres(
-                client,
-                unbound.rows.map((row) => row.blob_id)
-              )
+              unbound.rows.map((row) => row.blob_id)
             );
           },
           { lockConnectorInstanceId: connectorInstanceId }
@@ -7249,8 +7403,8 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
  *   1. enumerateConnectionStreams(target)            — pre-commit bounded read
  *   2. deleteConnectionRecordRows{Sqlite,Postgres}() — the record-family DELETEs,
  *      run INSIDE the store's transaction (no transaction of their own)
- *   3. teardownConnectionSearchProjection(...)       — post-commit projection
- *      teardown + dirty markers
+ *   3. teardownConnectionSearchProjection(...)       — post-commit delete of
+ *      the connection's search rows
  *
  * What phase 2 erases (all by connector_instance_id):
  *   - records, record_changes, version_counter   (the record + history spine)
@@ -7361,9 +7515,8 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
  * the unbound set reclaims exactly the bytes this delete stranded, whoever
  * uploaded them.
  *
- * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), so one ordered
- * pass locks every blob the delete touches before the hand-on chooses heirs (see `deleteConnectionRecordRowsPostgres`).
- * Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
+ * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), which
+ * it has locked already (see `lockSharersAndFilesPostgres`). Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
  *
  * A reclaimed blob leaves the stored-by figure (`blob_owned_bytes`) of the connection that holds it. The debit is
  * returned, and the caller applies it in this same transaction with `applyStoredByDeltasPostgres`: that connection may still be live (it stopped binding the blob earlier), and the server total and
@@ -7508,13 +7661,140 @@ const SHARED_BLOB_HAND_ON_POSTGRES_SQL = `WITH held AS (
     WHERE ci.owner_subject_id IS NOT NULL
     GROUP BY moved.connector_instance_id, moved.connector_id`;
 
+/** The other persons' connections that use or stored one of this connection's files, in the order their rows are locked. */
+async function listFileSharersPostgres(client: PostgresClient, connectorInstanceId: string): Promise<string[]> {
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `WITH own AS (
+       SELECT connector_instance_id FROM connector_instances
+        WHERE connector_instance_id = $1 AND owner_subject_id IS NOT NULL
+     ), own_files AS (
+       SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+       UNION
+       SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+     )
+     SELECT ci.connector_instance_id FROM connector_instances ci
+      WHERE ci.owner_subject_id IS NOT NULL AND ci.connector_instance_id <> $1
+        AND ci.connector_instance_id IN (
+          SELECT b.connector_instance_id FROM blob_bindings b JOIN own_files USING (blob_id)
+          UNION
+          SELECT bl.connector_instance_id FROM blobs bl JOIN own_files USING (blob_id)
+        )`,
+    [connectorInstanceId]
+  );
+  return rows.map((row) => row.connector_instance_id).sort();
+}
+
+/**
+ * Let one delete at a time work on connections that share files. Each delete holds its own connection's row from its
+ * start (its record deletes write that row through a trigger) and later needs the rows of the others, so two such
+ * deletes could each wait for the other. Only deletes take these locks: a sync of a sharing connection never waits here.
+ * The erase of a record or a stream joins with `takeEraseTurnPostgres`.
+ *
+ * The caller holds this connection's write lock, so this connection can start to share a file only before this read. A
+ * connection that joins later has not begun its own delete, and that delete then finds this connection in its list.
+ */
+export async function takeDeleteTurnPostgres(client: PostgresClient, connectorInstanceId: string): Promise<void> {
+  await takeTurnsPostgres(client, [connectorInstanceId, ...(await listFileSharersPostgres(client, connectorInstanceId))]);
+}
+
+/**
+ * The same turn for a delete that keeps its connection: the erase of one record (`recordKey`), or of a stream's files.
+ * It changes another connection's row only when that connection holds a file that nothing but the erased records uses:
+ * the file goes, and leaves that connection's figure. Any other erase takes no turn and does not wait for a long delete.
+ * Call it before the first row lock of the transaction.
+ */
+export async function takeEraseTurnPostgres(
+  client: PostgresClient,
+  { connectorInstanceId, recordKey = null, stream }: { connectorInstanceId: string; recordKey?: string | null; stream: string }
+): Promise<void> {
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `SELECT DISTINCT bl.connector_instance_id FROM blob_bindings b JOIN blobs bl ON bl.blob_id = b.blob_id
+      WHERE b.connector_instance_id = $1 AND b.stream = $2 AND ($3::text IS NULL OR b.record_key = $3)
+        AND bl.connector_instance_id <> $1
+        AND NOT EXISTS (
+          SELECT 1 FROM blob_bindings other WHERE other.blob_id = b.blob_id
+            AND NOT (other.connector_instance_id = $1 AND other.stream = $2 AND ($3::text IS NULL OR other.record_key = $3))
+        )`,
+    [connectorInstanceId, stream, recordKey]
+  );
+  if (rows.length > 0) {
+    await takeTurnsPostgres(client, [connectorInstanceId, ...rows.map((row) => row.connector_instance_id)]);
+  }
+}
+
+async function takeTurnsPostgres(client: PostgresClient, connectorInstanceIds: readonly string[]): Promise<void> {
+  try {
+    for (const id of [...connectorInstanceIds].sort()) {
+      // biome-ignore lint/performance/noAwaitInLoops: one order for every delete.
+      await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [connectorInstanceAdvisoryLockKey(`delete:${id}`)]);
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
+}
+
+/** How often a delete looks again when another connection starts to use one of its files while it takes its locks. */
+const FILE_LOCK_ATTEMPTS = 5;
+
+/**
+ * Lock the rows of the connections that share a file, then the files: the order of a save, which holds its connection's
+ * row when it stores a file. A connection that began to share while these locks were taken is not locked yet; then all
+ * of them are given back and taken again with it. Once the files are locked, no other connection can begin to use one.
+ */
+async function lockSharersAndFilesPostgres(client: PostgresClient, connectorInstanceId: string): Promise<void> {
+  try {
+    for (let attempt = 1; attempt <= FILE_LOCK_ATTEMPTS; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: an attempt follows the one before it.
+      await client.query("SAVEPOINT file_locks");
+      const locked = await listFileSharersPostgres(client, connectorInstanceId);
+      for (const id of locked) {
+        await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], id);
+      }
+      await client.query(
+        `WITH own AS (
+           SELECT connector_instance_id FROM connector_instances
+            WHERE connector_instance_id = $1 AND owner_subject_id IS NOT NULL
+         ), own_files AS (
+           SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+           UNION
+           SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+         ), locked AS (
+           SELECT bl.blob_id FROM blobs bl
+            WHERE bl.blob_id IN (SELECT blob_id FROM own_files)
+            ORDER BY bl.blob_id FOR UPDATE
+         )
+         SELECT COUNT(*) FROM locked`,
+        [connectorInstanceId]
+      );
+      const sharers = await listFileSharersPostgres(client, connectorInstanceId);
+      if (sharers.every((id) => locked.includes(id))) {
+        await client.query("RELEASE SAVEPOINT file_locks");
+        return;
+      }
+      await client.query("ROLLBACK TO SAVEPOINT file_locks");
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
+  throw new StorageLockTimeoutError();
+}
+
 /**
  * Phase 2 (Postgres): same as the SQLite arm, but binds against the explicit
  * transaction `client` the store opened, so the record-family deletes run in
  * the SAME BEGIN/COMMIT as the store's schedule / device / row deletes. Returns
  * the deleted record count.
+ *
+ * The long part comes first and touches this connection only. None of its
+ * statements locks or changes a file or another connection's row: no foreign
+ * key leads from these tables to a file, and the triggers of `records` and
+ * `version_counter` write only this connection's row. The file bindings are
+ * therefore deleted after the locks. A sync of a connection that shares a file
+ * waits only from the locks to the commit.
  */
 export async function deleteConnectionRecordRowsPostgres(client: PostgresClient, connectorInstanceId: string) {
+  // For every lock below, also when the caller's transaction set no limit. Ends with the transaction.
+  await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
   const countResult = await client.query<CountRow>(
     "SELECT COUNT(*)::int AS count FROM records WHERE connector_instance_id = $1",
     [connectorInstanceId]
@@ -7522,10 +7802,14 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   const count = Number(countResult.rows[0]?.count || 0);
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
+
+  await lockSharersAndFilesPostgres(client, connectorInstanceId);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed
   // on that set, not on `blobs.connector_instance_id` — see
   // `deleteUnreferencedBlobsPostgres`. The blobs this connection stored join it,
-  // so the reclaim locks every blob the hand-on below may move in one ordered pass.
+  // so the reclaim covers every blob the hand-on below may move.
   const touched = await client.query<{ blob_id: string }>(
     `WITH unbound AS (DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id)
      SELECT blob_id FROM unbound
@@ -7538,10 +7822,8 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     touched.rows.map((row) => row.blob_id)
   );
   // A shared blob this connection stored is handed on, as in the SQLite arm (SQLite's single writer cannot interleave
-  // its statements). The reclaim above locked it; this fresh statement chooses each heir once, so the heir is a
-  // connection that still binds the file once every delete it waited for has committed, and the source credited with
-  // a file's bytes is the one that becomes its holder. The reclaim's debits and these credits are applied together,
-  // in connector_instance_id order, after every blob lock is held.
+  // its statements). This fresh statement chooses each heir once, so the source credited with a file's bytes is the one
+  // that becomes its holder. The reclaim's debits and these credits are applied together, to rows locked already.
   const credits = await client.query<{ bytes: string; connector_id: string; connector_instance_id: string }>(
     SHARED_BLOB_HAND_ON_POSTGRES_SQL,
     [connectorInstanceId]
@@ -7550,27 +7832,20 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     addStoredByDelta(storedBy, credit.connector_instance_id, credit.connector_id, Number(credit.bytes));
   }
   await applyStoredByDeltasPostgres(client, storedBy);
-  await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
-  await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;
 }
 
 /**
- * Phase 3: tear down the per-stream search-index projection AFTER the durable
- * cascade has committed, and mark the derived dashboard projections dirty. This
- * is a rebuildable derived-cache cleanup — it runs post-commit and its failure
- * does NOT mean the committed source-of-truth delete failed (see the cascade
- * doc above). Idempotent if a stream had no index.
+ * Phase 3: delete the connection's search rows AFTER the durable cascade has
+ * committed. It runs post-commit and its failure does NOT mean the committed
+ * source-of-truth delete failed (see the cascade doc above). Idempotent.
  */
 export async function teardownConnectionSearchProjection({
-  connectorId,
   connectorInstanceId,
-  streams,
-}: ConnectionTeardown) {
-  await mapWithConcurrency([...streams], 1, async (stream) => {
-    await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-  });
+}: {
+  connectorInstanceId: string;
+}): Promise<void> {
+  await deleteConnectionSearchRows(DERIVED_DELETE_SCOPE, connectorInstanceId);
 }
 
 /**
@@ -7990,7 +8265,8 @@ const postgresFanInRecordsPage = postgresReadFanInRecordsPage as unknown as (
   grant: ReadGrant,
   params: RequestParams,
   manifest: ReadManifest | null,
-  after: unknown
+  after: unknown,
+  oneSortField?: ReadonlySet<string>
 ) => Promise<FanInLocalRecordsPage>;
 const postgresFanInChangesWindow = postgresReadFanInChangesWindow as unknown as (
   target: RecordStorageTarget,
@@ -8023,7 +8299,8 @@ const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
       read.grant,
       { ...read.params, limit: read.limit },
       read.manifest,
-      after
+      after,
+      read.opts.oneSortField
     ),
 };
 
@@ -8777,7 +9054,8 @@ export async function queryRecordsAcrossBindings(
       stream,
       grant,
       requestParams,
-      manifest
+      manifest,
+      opts.oneSortField
     );
     applyExtraWarningsToSingleResponse(single, extraWarnings);
     return single;
@@ -8785,15 +9063,9 @@ export async function queryRecordsAcrossBindings(
 
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);
-  const manifestStream = manifest?.streams?.find((entry) => entry.name === stream) ?? null;
-  const order = resolveListOrder(
-    requestParams.order,
-    validateCanonicalSort(
-      requestParams.sort,
-      manifestStream,
-      grant.streams.find((entry) => entry.name === stream) ?? null
-    )
-  );
+  const streamGrant = grant.streams.find((entry) => entry.name === stream) ?? null;
+  const manifestStream = orderedByGrant(manifest?.streams?.find((entry) => entry.name === stream) ?? null, streamGrant);
+  const order = resolveListOrder(requestParams.order, validateCanonicalSort(requestParams.sort, manifestStream, streamGrant));
   const scope = fanInTokenScope(ordered, grant, stream, opts);
   const pub: FanInPublicRead = {
     extraWarnings,
@@ -8809,7 +9081,7 @@ export async function queryRecordsAcrossBindings(
       grant,
       // One global limit: it bounds the combined page and each buffer.
       limit: clampRecordsPageLimit(requestParams.limit).limit,
-      keyOrder: usesRecordKeyOrder(manifestStream, grant.streams.find((entry) => entry.name === stream)),
+      keyOrder: usesRecordKeyOrder(manifestStream, streamGrant),
       manifest,
       manifestStream,
       opts,
@@ -9489,9 +9761,9 @@ export async function putSyncState(
 ) {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const { grantId = null, allowedStreams = null, person } = opts;
+  const { grantId = null, allowedStreams = null, person, claim } = opts;
   const store = getDefaultConnectorStateStore();
-  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}) }, stateMap);
+  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}), ...(claim ? { claim } : {}) }, stateMap);
   return store.getState({ connectorId, connectorInstanceId, grantId }, { allowedStreams });
 }
 
@@ -10033,7 +10305,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
 function getDeclaredStream(
   connectorId: string,
   streamName: string
-): { consent_time_field?: string; primary_key?: unknown; semantics?: unknown } | null {
+): { consent_time_field?: string; primary_key?: unknown; schema?: { properties?: object }; semantics?: unknown } | null {
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
     return null;

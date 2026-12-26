@@ -167,7 +167,7 @@ function removeSqlite(connectorId: string, expectedRevision: string, actorScope:
     if (!row) return { kind: "not_found" };
     const refusal = removalRefusal(row, expectedRevision);
     if (refusal) return refusal;
-    const group = manifestProviderIdentityGroup(row.manifest);
+    const group = manifestProviderIdentityGroup(row.manifest) ?? connectorId;
     if (group && exclusiveProviderDefinition(db.prepare("SELECT connector_id, manifest FROM connectors").all<DefinitionRow>(), group) === connectorId) {
       db.prepare(`DELETE FROM provider_app_config WHERE identity_group=? AND logical_key IN (
         SELECT logical_key FROM connector_definition_app_settings WHERE connector_id=? AND identity_group=?
@@ -194,7 +194,7 @@ async function removePostgres(client: PostgresTransactionClient, connectorId: st
   if (!row) return { kind: "not_found" };
   const refusal = removalRefusal(row, expectedRevision);
   if (refusal) return refusal;
-  const group = manifestProviderIdentityGroup(row.manifest);
+  const group = manifestProviderIdentityGroup(row.manifest) ?? connectorId;
   if (group && exclusiveProviderDefinition((await client.query<DefinitionRow>("SELECT connector_id, manifest FROM connectors")).rows, group) === connectorId) {
     await client.query(`DELETE FROM provider_app_config WHERE identity_group=$1 AND logical_key IN (
       SELECT logical_key FROM connector_definition_app_settings WHERE connector_id=$2 AND identity_group=$1

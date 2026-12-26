@@ -12,10 +12,10 @@ import { isCredentialEncryptionConfigured } from "../stores/credential-encryptio
 import { ReachabilityError } from "./approvals.ts";
 import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, consoleRunHeader, launcherPid } from "./console-proof.ts";
 import { createRemoteAccessRoute } from "./factory.ts";
-import { CHOSEN_WAY_FILE, type StartedReachability } from "./host.ts";
+import type { StartedReachability } from "./host.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
 import { parseDesktopLanPauseReason } from "./lan-pause.ts";
-import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome } from "./socket-home.ts";
+import { CHOSEN_WAY_FILE, HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
 

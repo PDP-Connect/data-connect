@@ -9,7 +9,6 @@ import { packagesCopy } from "../settings/packages/package-rows-model.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
-// Settings > Early features is where a person turns collectors on and is told they are early.
 test("the collectors page does not call itself experimental, in its intro or as a badge", async () => {
   const page = await readFile(`${HERE}page.tsx`, "utf8");
   assert.match(page, /intro="A collector runs/);

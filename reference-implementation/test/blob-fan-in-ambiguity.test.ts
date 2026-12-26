@@ -6,10 +6,10 @@
  * (multi-connection) deployments. Pins the owner-review revision
  * (`tmp/workstreams/fan-in-branch-owner-review-report.md`) for:
  *
- *   P1: blob ambiguity must be reachable and emit typed `ambiguous_connection`
- *       (HTTP 409) with `available_connections` when the same blob_id is
- *       visible through more than one connection and the request did not
- *       specify `connection_id`.
+ *   P1: a blob_id is unique only within one instance, so every blob request
+ *       names it with `instance_id`. A request without it is refused with 400
+ *       `invalid_request`, an owner's too, whether one connection or several
+ *       hold the blob (Core, "Get a blob").
  *
  *   P2: blob reads must respect grant-scope `streams[].instance_ids`. A
  *       grant pinned to connection A for stream S must not expose blob
@@ -24,6 +24,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { exec, referenceQueries } from "../lib/db.ts";
 import { registerConnector } from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { ingestRecord } from "../server/records.ts";
@@ -235,9 +236,18 @@ async function getOwnerToken(server: TestServer): Promise<string> {
   return tokenBody.access_token;
 }
 
-// ─── P1: blob ambiguity is reachable + emits 409 ───────────────────────────
+// ─── P1: every blob request names its instance ──────────────────────────────
 
-test("GET /v1/blobs/:blob_id emits 409 ambiguous_connection when blob visible via 2 connections (owner mode)", async () => {
+async function assertNamesNoInstance(resp: Response): Promise<void> {
+  const text = await resp.text();
+  assert.equal(resp.status, 400, text);
+  const { error } = JSON.parse(text) as { error: { code: string; message: string; param: string } };
+  assert.equal(error.code, "invalid_request");
+  assert.equal(error.param, "instance_id");
+  assert.match(error.message, /read the record again/i);
+}
+
+test("GET /v1/blobs/:blob_id refuses an owner request that names no instance when two connections hold the blob", async () => {
   await issueOwnerOnlyHarness(async (server) => {
     const blobId = "blob_sha256_ambig_001";
     const sharedBytes = Buffer.from("shared-bytes");
@@ -277,22 +287,11 @@ test("GET /v1/blobs/:blob_id emits 409 ambiguous_connection when blob visible vi
       `${rsUrl}/v1/blobs/${encodeURIComponent(blobId)}?connector_id=${encodeURIComponent(CONNECTOR_ID)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
-    assert.equal(resp.status, 409, `expected 409 ambiguous_connection, got ${resp.status}`);
-    const body = (await resp.json()) as {
-      error?: { code?: string; retry_with?: string; available_connections?: { connection_id: string }[] };
-    };
-    assert.equal(
-      body.error?.code,
-      "ambiguous_connection",
-      `expected ambiguous_connection, got ${JSON.stringify(body)}`
-    );
-    assert.equal(body.error?.retry_with, "connection_id");
-    const ids = (body.error?.available_connections || []).map((c) => c.connection_id).sort();
-    assert.deepEqual(ids, [INSTANCE_A, INSTANCE_B]);
+    await assertNamesNoInstance(resp);
   });
 });
 
-test("GET /v1/blobs/:blob_id?connection_id=X resolves ambiguity and returns bytes", async () => {
+test("GET /v1/blobs/:blob_id?instance_id=X serves the file of the named connection", async () => {
   await issueOwnerOnlyHarness(async (server) => {
     const blobId = "blob_sha256_ambig_002";
     const sharedBytes = Buffer.from("shared-bytes-2");
@@ -326,7 +325,7 @@ test("GET /v1/blobs/:blob_id?connection_id=X resolves ambiguity and returns byte
     const ownerToken = await getOwnerToken(server);
     const rsUrl = `http://localhost:${server.rsPort}`;
     const resp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(blobId)}?connector_id=${encodeURIComponent(CONNECTOR_ID)}&connection_id=${encodeURIComponent(INSTANCE_A)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(blobId)}?connector_id=${encodeURIComponent(CONNECTOR_ID)}&instance_id=${encodeURIComponent(INSTANCE_A)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(resp.status, 200, `narrowed read must succeed (got ${resp.status})`);
@@ -388,7 +387,7 @@ test("blob route per-stream binding resolution narrows by grant instance_ids", a
   });
 });
 
-test("GET /v1/blobs/:blob_id returns 200 when only one connection holds the blob (fan-in auto-select)", async () => {
+test("GET /v1/blobs/:blob_id names its instance also when only one connection holds the blob", async () => {
   await issueOwnerOnlyHarness(async (server) => {
     const blobId = "blob_sha256_unique_003";
     const bytes = Buffer.from("unique-bytes");
@@ -409,10 +408,18 @@ test("GET /v1/blobs/:blob_id returns 200 when only one connection holds the blob
 
     const ownerToken = await getOwnerToken(server);
     const rsUrl = `http://localhost:${server.rsPort}`;
-    const resp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(blobId)}?connector_id=${encodeURIComponent(CONNECTOR_ID)}`,
-      { headers: { Authorization: `Bearer ${ownerToken}` } }
-    );
+    const read = (selector: string) =>
+      fetch(`${rsUrl}/v1/blobs/${encodeURIComponent(blobId)}?connector_id=${encodeURIComponent(CONNECTOR_ID)}${selector}`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+    // Another selector does not stand in for `instance_id`.
+    for (const selector of ["", `&connection_id=${INSTANCE_A}`, `&connector_instance_id=${INSTANCE_A}`, "&instance_id="]) {
+      const refused = await read(selector);
+      assert.equal(refused.status, 400, selector);
+      const { error } = (await refused.json()) as { error: { code: string; param: string } };
+      assert.deepEqual([error.code, error.param], ["invalid_request", "instance_id"], selector);
+    }
+    const resp = await read(`&instance_id=${INSTANCE_A}`);
     assert.equal(resp.status, 200);
     const buf = Buffer.from(await resp.arrayBuffer());
     assert.deepEqual(buf, bytes);
@@ -449,7 +456,7 @@ async function approveGrant(asUrl: string, subjectId: string, params: ApproveGra
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: { id: SOURCE_ID, kind: "connector" },
+          source: { id: SOURCE_ID },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },
@@ -629,17 +636,18 @@ test("GET /v1/blobs/:blob_id sets PDPP-Warning header when caller used deprecate
 
     const ownerToken = await getOwnerToken(server);
     const rsUrl = `http://localhost:${server.rsPort}`;
-    // Deliberately pass the deprecated alias `connector_instance_id` (rather
-    // than `connection_id`) so the resolver emits a `deprecated_alias_used`
+    // Deliberately add the deprecated alias `connector_instance_id` beside
+    // `instance_id` so the resolver emits a `deprecated_alias_used`
     // warning that the route must surface as a structured response header on
     // the 200 success envelope.
     const resp = await fetch(
       `${rsUrl}/v1/blobs/${encodeURIComponent(blobId)}` +
         `?connector_id=${encodeURIComponent(CONNECTOR_ID)}` +
+        `&instance_id=${encodeURIComponent(INSTANCE_A)}` +
         `&connector_instance_id=${encodeURIComponent(INSTANCE_A)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
-    assert.equal(resp.status, 200, `alias-only narrowing must still serve bytes, got ${resp.status}`);
+    assert.equal(resp.status, 200, `the alias beside instance_id must still serve bytes, got ${resp.status}`);
     const warning = resp.headers.get("pdpp-warning");
     assert.equal(
       warning,
@@ -648,5 +656,36 @@ test("GET /v1/blobs/:blob_id sets PDPP-Warning header when caller used deprecate
     );
     const buf = Buffer.from(await resp.arrayBuffer());
     assert.deepEqual(buf, bytes);
+  });
+});
+
+test("a file that thousands of other records share is still found for the one record that may show it", async () => {
+  await issueOwnerOnlyHarness(async (server) => {
+    const blobId = "blob_sha256_shared_by_many";
+    const record = (key: string, instanceId: string) =>
+      ingestRecord(target(instanceId), {
+        data: { blob_ref: { blob_id: blobId }, id: key, received_at: "2026-05-19T00:00:00.000Z" },
+        emitted_at: "2026-05-19T00:00:00.000Z",
+        key,
+        stream: STREAM_A,
+      });
+    seedBlob({ blobId, connectorInstanceId: INSTANCE_A, data: Buffer.from("x"), mimeType: "text/plain", recordKey: "gone-0", stream: STREAM_A });
+    // The first 1,500 references of each account lead to records that are gone.
+    const insert = getDb().prepare(
+      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES(?, ?, ?, ?, ?)"
+    );
+    for (let i = 0; i < 1500; i += 1) {
+      const key = `gone-${String(i).padStart(4, "0")}`;
+      for (const instanceId of [INSTANCE_A, INSTANCE_B]) insert.run(blobId, CONNECTOR_ID, instanceId, STREAM_A, key);
+    }
+    seedBlobBinding({ blobId, connectorInstanceId: INSTANCE_B, recordKey: "zz-kept", stream: STREAM_A });
+    await record("zz-kept", INSTANCE_B);
+    const ownerToken = await getOwnerToken(server);
+    const resp = await fetch(
+      `http://localhost:${server.rsPort}/v1/blobs/${blobId}?instance_id=${INSTANCE_B}&connector_id=${encodeURIComponent(CONNECTOR_ID)}`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    assert.equal(resp.status, 200);
+    assert.equal(await resp.text(), "x");
   });
 });

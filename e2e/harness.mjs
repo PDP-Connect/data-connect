@@ -118,6 +118,38 @@ async function settleOrTimeout(work, timeoutMs) {
   }
 }
 
+// Only an explicit listener collision is eligible for another fresh start.
+// This marker survives the owned harness only if its existing cleanup succeeds.
+class StartupPortCollision extends Error {
+  constructor(cause) {
+    super(cause.message, { cause })
+  }
+}
+
+export function startupBindError(error, diagnostic = "") {
+  const bindFailure = diagnostic.split("\n").some(line => {
+    if (/^\s*(?:Error:\s*)?listen EADDRINUSE: address already in use\b/.test(line)) return true
+    try {
+      const row = JSON.parse(line), detail = row?.err ?? row
+      return detail?.code === "EADDRINUSE" && detail?.syscall === "listen"
+    } catch { return false }
+  })
+  if (error?.code === "EADDRINUSE" || bindFailure)
+    return new StartupPortCollision(error)
+  return error
+}
+
+export async function retryPortStartup(start) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await start()
+    } catch (error) {
+      if (!(error instanceof StartupPortCollision)) throw error
+      if (attempt === 3) throw error.cause
+    }
+  }
+}
+
 /** Own all mutable state and process groups, including partial startup failures. */
 export async function runOwnedHarness(
   start,
@@ -276,6 +308,9 @@ export async function runOwnedHarness(
     for (const error of cleanupErrors)
       console.error(`E2E cleanup failed: ${error.message}`)
     if (cleanupErrors.length && exitCode === 0) exitCode = 1
+    // Never retry while any earlier owned startup or cleanup is unconfirmed.
+    if (failure instanceof StartupPortCollision && (cleanupErrors.length || !workSettled))
+      failure = failure.cause
     process.off("SIGINT", sigint)
     process.off("SIGTERM", sigterm)
   }
@@ -287,8 +322,12 @@ async function waitReady(url, child, signal) {
   const started = performance.now()
   for (;;) {
     signal.throwIfAborted()
-    if (child.exitCode !== null || child.signalCode !== null)
-      throw new Error(`Server exited during startup\n${child.diagnostic()}`)
+    if (child.exitCode !== null || child.signalCode !== null) {
+      // completion includes the existing bounded tail drain.
+      await child.completion.catch(() => {})
+      const diagnostic = child.diagnostic()
+      throw startupBindError(new Error(`Server exited during startup\n${diagnostic}`), diagnostic)
+    }
     try {
       const response = await fetch(url, {
         redirect: "manual",
@@ -560,7 +599,7 @@ export async function main({
       // `--harness-minutes=N` lifts the 10-minute ceiling for long photo runs.
       const minutes = Number(args.find(arg => arg.startsWith("--harness-minutes="))?.split("=")[1])
       args = args.filter(arg => !arg.startsWith("--harness-minutes=") && !arg.startsWith(reusePrefix))
-      return await runOwnedHarness(state => startStack(state, args, reuseBuildId), Number.isFinite(minutes) && minutes > 0 ? { timeoutMs: minutes * 60_000 } : {})
+      return await retryPortStartup(() => runOwnedHarness(state => startStack(state, args, reuseBuildId), Number.isFinite(minutes) && minutes > 0 ? { timeoutMs: minutes * 60_000 } : {}))
     } finally {
       stopReceiving()
     }

@@ -3212,6 +3212,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
       ensure(connectorInstanceId).hold = hold;
     }
     deriveLatestScheduleFacts(history, ensure);
+    // The bounded read above holds the newest runs of the whole server. A source that ran before those keeps its own.
+    deriveLatestScheduleFacts(endedRuns, ensure);
     await attachPendingPressureGaps(history, lastRunTimes, ensure);
     return facts;
   }
@@ -5176,8 +5178,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
           cancelSignal: cancellation.signal,
           collectionMode,
           // Use the owner's declared scope, but neither send nor replace the
-          // connector checkpoint when reading a separately submitted export.
-          ...(options.manualImport ? { persistState: false } : {}),
+          // connector checkpoint when reading a separately submitted export, or
+          // only chosen records: the position says nothing about those, and
+          // moving it would make the next sync skip the others.
+          ...(options.manualImport || scopedResources ? { persistState: false } : {}),
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
           ...(opts.onAssistanceRequestRecordedForTest

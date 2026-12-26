@@ -19,6 +19,7 @@
  */
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Client, type PoolClient } from "pg";
 
@@ -40,6 +41,7 @@ import {
   withoutExistingPostgresIndexes,
 } from "../server/postgres-storage.ts";
 import { seedPostgresRecordLiveCounts } from "../server/record-live-counts.ts";
+import { TEST_DATABASE_SENTINEL_SCHEMA } from "../server/postgres-test-database-guard.ts";
 import { createPostgresConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -1076,6 +1078,159 @@ if (POSTGRES_URL) {
     );
   });
 
+  // A database administrator often owns the backup. The server may then not rename its indexes.
+  test("a backup that another database user owns does not stop the start, except where a unique index is needed", async () => {
+    await withTemporaryPostgresDatabase(
+      { connectionString: POSTGRES_URL, databaseName: "boot_steady_foreign_backup", closeConnections: closePostgresStorage },
+      async (databaseUrl) => {
+        const admin = new Client({ connectionString: databaseUrl });
+        await admin.connect();
+        const role = `dc_boot_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+        const database = new URL(databaseUrl).pathname.slice(1);
+        const lines: string[] = [];
+        const start = async () => {
+          lines.length = 0;
+          await closePostgresStorage();
+          await initPostgresStorage({ backend: "postgres", databaseUrl }, { log: (line) => lines.push(line) });
+        };
+        const tableOf = async (index: string) =>
+          (
+            await admin.query<{ name: string }>(
+              "SELECT indrelid::regclass::text AS name FROM pg_index WHERE indexrelid = to_regclass($1)",
+              [index]
+            )
+          ).rows[0]?.name;
+        const steps = (text: string) => [...text.matchAll(/run: (ALTER INDEX [^;]+);/g)].map((match) => match[1] as string);
+        const backUp = async (table: string) => {
+          await admin.query(`ALTER TABLE ${table} RENAME TO ${table}_backup`);
+          await admin.query(`ALTER TABLE ${table}_backup OWNER TO CURRENT_USER`);
+        };
+        try {
+          // The test address allows only the user postgres, so the server's connections to this database take on a role
+          // without its rights. `admin` was open before and keeps them.
+          await admin.query(`CREATE ROLE ${role}`);
+          await admin.query(`GRANT USAGE ON SCHEMA ${TEST_DATABASE_SENTINEL_SCHEMA} TO ${role}`);
+          await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${TEST_DATABASE_SENTINEL_SCHEMA} TO ${role}`);
+          await admin.query(`ALTER ROLE CURRENT_USER IN DATABASE "${database}" SET role = '${role}'`);
+          await admin.query(`GRANT ALL ON DATABASE "${database}" TO ${role}`);
+          await admin.query(`GRANT ALL ON SCHEMA public TO ${role}`);
+          await start();
+
+          // Indexes that only make reads faster: the server starts, and says what is missing and what to do.
+          await backUp("records");
+          await start();
+          const warnings = lines.filter((line) => line.includes("may not rename it"));
+          assert.ok(
+            warnings.some((line) => /Warning: index idx_pg_records_lookup belongs to table records_backup of database user /.test(line)),
+            warnings.join("\n")
+          );
+          assert.equal(await tableOf("idx_pg_records_lookup"), "records_backup", "the backup keeps its index");
+          assert.equal((await postgresQuery("SELECT 1 FROM records")).rows.length, 0, "the server has its own table");
+
+          for (const step of new Set(steps(warnings.join("\n")))) {
+            // biome-ignore lint/performance/noAwaitInLoops: sequential DDL.
+            await admin.query(step);
+          }
+          await start();
+          assert.deepEqual(lines.filter((line) => line.includes("may not rename it")), []);
+          assert.equal(await tableOf("idx_pg_records_lookup"), "records", "after the step the server has its own index");
+          assert.equal(await tableOf("old_idx_pg_records_lookup"), "records_backup");
+
+          // An index that keeps rows from being saved twice: no start without it, and the message has the step.
+          await backUp("blobs");
+          const refused = await start().then(() => null, (error: unknown) => String(error));
+          assert.match(refused ?? "started", /cannot start: index uniq_blobs_sha256 belongs to table blobs_backup of database user /);
+          for (const step of new Set(steps([refused, ...lines].join("\n")))) {
+            // biome-ignore lint/performance/noAwaitInLoops: sequential DDL.
+            await admin.query(step);
+          }
+          await start();
+          assert.equal(await tableOf("uniq_blobs_sha256"), "blobs");
+        } finally {
+          await closePostgresStorage();
+          await admin.query(`ALTER ROLE CURRENT_USER IN DATABASE "${database}" RESET role`).catch(() => undefined);
+          await admin.query(`DROP OWNED BY ${role} CASCADE`).catch(() => undefined);
+          await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => undefined);
+          await admin.end();
+        }
+      }
+    );
+  });
+
+  test("a start that finds the same row twice names the table, the unique index and the step", async () => {
+    await withTemporaryPostgresDatabase(
+      { connectionString: POSTGRES_URL, databaseName: "boot_steady_duplicate_rows", closeConnections: closePostgresStorage },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery("DROP INDEX uniq_blobs_sha256");
+        await postgresQuery("CREATE TABLE plain (LIKE blobs)");
+        await postgresQuery("ALTER TABLE blobs RENAME TO blobs_kept");
+        await postgresQuery("ALTER TABLE plain RENAME TO blobs");
+        const columns = await postgresQuery<{ name: string }>(
+          `SELECT attname AS name FROM pg_attribute WHERE attrelid = 'blobs'::regclass AND attnum > 0
+              AND attname NOT IN ('blob_id', 'sha256')`
+        );
+        for (const { name } of columns.rows) {
+          // biome-ignore lint/performance/noAwaitInLoops: sequential DDL.
+          await postgresQuery(`ALTER TABLE blobs ALTER COLUMN ${name} DROP NOT NULL`);
+        }
+        await postgresQuery("INSERT INTO blobs (blob_id, sha256) VALUES ('one', 'private-value'), ('two', 'private-value')");
+        await closePostgresStorage();
+
+        await assert.rejects(initPostgresStorage({ backend: "postgres", databaseUrl }), (error: Error) => {
+          assert.match(error.message, /cannot start: table blobs holds rows .* unique index uniq_blobs_sha256 /);
+          assert.match(error.message, /Make a backup, delete the extra rows, then start this server again/);
+          assert.match(error.message, /ON blobs\(sha256\)$/);
+          assert.doesNotMatch(error.message, /private-value/);
+          return true;
+        });
+        await closePostgresStorage();
+
+        const admin = new Client({ connectionString: databaseUrl });
+        await admin.connect();
+        await admin.query("DELETE FROM blobs WHERE blob_id = 'two'").finally(() => admin.end());
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+      }
+    );
+  });
+
+  test("a start finishes the connection of old gaps that a crash left without one", async () => {
+    await withTemporaryPostgresDatabase(
+      { connectionString: POSTGRES_URL, databaseName: "boot_steady_gap_connection", closeConnections: closePostgresStorage },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery("INSERT INTO connectors (connector_id, manifest) VALUES ('gap-connector', '{}'::jsonb)");
+        await postgresQuery(
+          `INSERT INTO connector_instances
+             (connector_instance_id, owner_subject_id, connector_id, display_name,
+              source_kind, source_binding_key, created_at, updated_at)
+           VALUES ('cin-gap', 'owner-gap', 'gap-connector', 'Gap',
+                   'account', 'gap-binding', '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z')`
+        );
+        // What the crash left: the column is there, some rows are filled. One gap was saved again since then.
+        await postgresQuery("ALTER TABLE connector_detail_gaps ALTER COLUMN connector_instance_id DROP NOT NULL");
+        await postgresQuery(
+          `INSERT INTO connector_detail_gaps
+             (gap_id, connector_id, connector_instance_id, source_json, stream, record_key, status, created_at, updated_at)
+           VALUES ('filled', 'gap-connector', 'cin-gap', '{}', 's', 'a', 'pending', '2026-12-18', '2026-12-18'),
+                  ('empty', 'gap-connector', NULL, '{}', 's', 'b', 'pending', '2026-12-18', '2026-12-18'),
+                  ('empty-old', 'gap-connector', NULL, '{}', 's', 'c', 'pending', '2026-12-18', '2026-12-18'),
+                  ('saved-again', 'gap-connector', 'cin-gap', '{}', 's', 'c', 'recovered', '2026-12-19', '2026-12-19')`
+        );
+        await closePostgresStorage();
+
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const gaps = await postgresQuery("SELECT gap_id, connector_instance_id FROM connector_detail_gaps ORDER BY gap_id");
+        assert.deepEqual(
+          gaps.rows,
+          ["empty", "filled", "saved-again"].map((gap) => ({ connector_instance_id: "cin-gap", gap_id: gap }))
+        );
+        await assert.rejects(postgresQuery("UPDATE connector_detail_gaps SET connector_instance_id = NULL"), { code: "23502" });
+        assert.deepEqual(await captureBootstrapDdl(databaseUrl), [], "the next start changes nothing");
+      }
+    );
+  });
+
   test("an older database whose upgrade keeps getting stopped still ends at the current schema, with its data filled in", async () => {
     await withTemporaryPostgresDatabase(
       {
@@ -1088,6 +1243,7 @@ if (POSTGRES_URL) {
         // transaction, some in the steps after it that commit on their own.
         const addedLater = [
           ["connectors", "definition_incarnation"],
+          ["connector_detail_gaps", "connector_instance_id"],
           ["connector_instances", "records_renamed_at"],
           ["grants", "grant_digest"],
           ["people", "known_browser_revision"],

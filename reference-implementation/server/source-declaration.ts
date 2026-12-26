@@ -41,7 +41,7 @@ function cloneJson<T>(value: T): T {
   return structuredClone(value);
 }
 
-function deepFreezeJson<T>(value: T): T {
+export function deepFreezeJson<T>(value: T): T {
   if (value !== null && typeof value === "object") {
     for (const child of Object.values(value)) {
       deepFreezeJson(child);
@@ -181,6 +181,18 @@ function requireEmbeddedStreamSchemas(declaration: SourceDeclaration): void {
  */
 const TOLERATED_WHEN_RETAINED = "source.declaration.ineligible_consent_time_field";
 
+/**
+ * `fields: ["*"]` asks for every permitted field of the stream, in a preset as in a request (Core "Selection request",
+ * Defaults). The contract's check reads the marker as a field name, so its finding for a preset that carries the marker
+ * alone is set aside. Beside other fields the marker stays an unknown field.
+ */
+function isLoneFieldMarker(declaration: SourceDeclaration, failure: { code: string; path: string }): boolean {
+  const at = /^\/selection_presets\/(\d+)\/streams\/(\d+)\/fields$/u.exec(failure.path);
+  if (!at || failure.code !== "source.declaration.unknown_schema_field") return false;
+  const fields = declaration.selection_presets?.[Number(at[1])]?.streams[Number(at[2])]?.fields;
+  return fields?.length === 1 && fields[0] === "*";
+}
+
 function parseSourceDeclaration(value: unknown, offeredNow: boolean): SourceDeclaration {
   const candidate = cloneJson(value);
   if (!validateSourceDeclarationSchema(candidate)) {
@@ -189,7 +201,9 @@ function parseSourceDeclaration(value: unknown, offeredNow: boolean): SourceDecl
   const declaration = candidate as SourceDeclaration;
   requireEmbeddedStreamSchemas(declaration);
   const semantic = validateSourceDeclarationSemantics(declaration);
-  const failures = semantic.ok ? [] : semantic.failures.filter(({ code }) => offeredNow || code !== TOLERATED_WHEN_RETAINED);
+  const failures = semantic.ok ? [] : semantic.failures.filter(
+    (failure) => (offeredNow || failure.code !== TOLERATED_WHEN_RETAINED) && !isLoneFieldMarker(declaration, failure)
+  );
   if (failures.length > 0) {
     const details = failures.map((failure) => `${failure.path}: ${failure.code}`).join("; ");
     throw new InvalidSourceDeclarationError(`Invalid SourceDeclaration semantics: ${details}`);

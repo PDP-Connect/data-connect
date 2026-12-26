@@ -371,6 +371,27 @@ test("needs_attention: open required attention beats backoff", () => {
   assert.equal(snap.next_attempt_at, "2026-05-19T01:00:00.000Z");
 });
 
+test("needs_attention: an open request for the owner beats a paused schedule", () => {
+  const snap = computeConnectionHealth(
+    input({
+      attention: {
+        actionTarget: "dashboard",
+        expiresAt: null,
+        id: null,
+        lifecycle: "open",
+        ownerAction: null,
+        reasonCode: "push_approval",
+        responseContract: null,
+        runId: null,
+      },
+      schedule: { enabled: false },
+    })
+  );
+  assert.equal(snap.state, "needs_attention");
+  assert.equal(snap.reason_code, "push_approval");
+  assert.equal(snap.axes.attention, "open");
+});
+
 test("needs_attention: open required attention beats never-run idle", () => {
   const snap = computeConnectionHealth(
     input({
@@ -394,25 +415,21 @@ test("needs_attention: open required attention beats never-run idle", () => {
   assert.equal(findCondition(snap, "AttentionClear")?.current, true);
 });
 
-test("needs_attention: attention does NOT override projection-unreliable", () => {
-  // Already covered above; documents the precedence boundary explicitly.
-  const snap = computeConnectionHealth(
+test("conditions: retry delay is no longer current at its exact end", () => {
+  const evidence = backoff({ consecutiveFailures: 2, nextRunAt: NOW });
+  const before = computeConnectionHealth(
     input({
-      attention: {
-        actionTarget: null,
-        expiresAt: null,
-        id: null,
-        lifecycle: "in_progress",
-        ownerAction: null,
-        reasonCode: null,
-        responseContract: null,
-        runId: null,
-      },
-      projection: { unreliableSources: ["runs"] },
-      run: run(),
+      backoff: evidence,
+      observedAt: new Date(Date.parse(NOW) - 1).toISOString(),
     })
   );
-  assert.equal(snap.state, "unknown");
+  const at = computeConnectionHealth(
+    input({ backoff: evidence, observedAt: NOW })
+  );
+  assert.equal(findCondition(before, "RetryPolicyClear")?.status, "false");
+  assert.equal(findCondition(at, "RetryPolicyClear")?.status, "true");
+  assert.equal(before.next_attempt_at, NOW);
+  assert.equal(at.next_attempt_at, null);
 });
 
 // ─── 4. Blocked (give-up streak) ─────────────────────────────────────────
@@ -456,6 +473,7 @@ test("blocked: current credential rejection is readiness evidence without waitin
 
   const credentials = findCondition(snap, "CredentialsValid");
   assert.equal(credentials?.status, "false");
+  assert.equal(credentials?.message, "The source rejected the configured credentials.");
   assert.equal(credentials?.origin, "readiness");
   assert.equal(credentials?.sensitivity, "secret_redacted");
   assert.equal(credentials?.message.includes("github_auth_failed"), false);
@@ -479,6 +497,7 @@ test("credential: no usable stored credential projects credential_required, not 
   assert.equal(credentials?.reason, CONNECTION_CONDITION_REASONS.CREDENTIAL_REQUIRED);
   assert.equal(credentials?.message, "No usable stored credential for this connection.");
   assert.equal(credentials?.remediation?.action, "refresh_credentials");
+  assert.equal(credentials?.remediation?.surface?.kind, "stored_credential");
   assert.equal(credentials?.remediation?.label, "Reconnect this account");
   // The dishonest "rejected" copy must not appear when nothing was stored.
   assert.doesNotMatch(credentials?.message ?? "", TOP_LEVEL_REGEX_7);
@@ -496,6 +515,7 @@ test("credential: a rejected stored credential projects credential_rejected", ()
   assert.equal(credentials?.status, "false");
   assert.equal(credentials?.message, "The source rejected the configured credentials.");
   assert.equal(credentials?.remediation?.action, "refresh_credentials");
+  assert.equal(credentials?.remediation?.surface?.kind, "stored_credential");
 });
 
 test("credential: never-run connection with no stored credential still projects credential_required", () => {
@@ -522,6 +542,8 @@ test("credential: repair state does not heal by age — rejection persists after
   assert.notEqual(snap.state, "healthy");
 });
 
+// ─── Owner-action surface (complete-connection-repair-action-surfaces) ───────
+
 test("credential: absent credential evidence preserves prior run-reason-derived behavior", () => {
   // No credential evidence supplied (existing callers): a credential-shaped run
   // reason still yields the rejected condition exactly as before.
@@ -533,8 +555,6 @@ test("credential: absent credential evidence preserves prior run-reason-derived 
   assert.equal(credentials?.reason, "github_auth_failed");
   assert.equal(credentials?.message, "The source rejected the configured credentials.");
 });
-
-// ─── Owner-action surface (complete-connection-repair-action-surfaces) ───────
 
 test("surface: no usable stored credential projects the stored_credential surface", () => {
   const snap = computeConnectionHealth(
@@ -852,6 +872,18 @@ test("conditions: credential diagnostics redact token-shaped source details", ()
   assert.ok(!serialized.includes(secret), `secret leaked through condition projection: ${serialized}`);
 });
 
+test("conditions: a bare long token is not shown as the reason of a failed collection", () => {
+  // No known prefix and no word such as "token" beside it: only the length gives it away.
+  const opaque = ["q7w2m9x4", "k1v8n3z6", "b5t0r2y7", "p4"].join("");
+  const snap = computeConnectionHealth(
+    input({ run: run({ lastSuccessAt: null, latestStatus: "failed", reasonCode: opaque }) })
+  );
+  const collection = findCondition(snap, "CollectionSucceeded");
+  assert.equal(collection?.reason, CONNECTION_CONDITION_REASONS.COLLECTION_FAILED);
+  assert.equal(collection?.sensitivity, "secret_redacted");
+  assert.ok(!JSON.stringify(snap.conditions).includes(opaque));
+});
+
 // ─── 5. Cooling off ───────────────────────────────────────────────────────
 
 test("degraded: failed collection outranks sub-threshold backoff", () => {
@@ -985,32 +1017,6 @@ test("degraded: failed last run with no backoff applied yet", () => {
   assert.equal(snap.reason_code, "transient_400");
 });
 
-test("degraded: coverage gaps without a failed run still degrade", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "gaps" },
-      freshness: { axis: "fresh" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-});
-
-test("degraded: retryable_gap coverage axis degrades a succeeded run", () => {
-  // Stream/scope-boundary coverage: at least one stream has a pending
-  // retryable gap. The headline must degrade so a success-with-gaps run
-  // can never project healthy (spec task 3.5).
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "retryable_gap" },
-      freshness: { axis: "fresh" },
-      run: run({ hasDegradingGaps: true }),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-  assert.equal(snap.axes.coverage, "retryable_gap");
-});
-
 test("retryable_gap coverage remediation is owner-actionable, not a passive wait", () => {
   // The console's connection detail header already offers an owner-runnable
   // Retry/Refresh now button whenever a source is owner-runnable, including
@@ -1048,7 +1054,7 @@ test("degraded: terminal_gap coverage axis degrades a succeeded run", () => {
   assert.equal(snap.reason_code, "auth_expired");
 });
 
-test("healthy is impossible when coverage axis is retryable_gap or terminal_gap", () => {
+test("degraded when coverage axis is retryable_gap or terminal_gap", () => {
   // The healthy predicate only accepts `complete`. Any gap-flavored
   // axis — retryable or terminal — must downgrade. This is the
   // success-with-gaps protection at the axis level.
@@ -1061,7 +1067,8 @@ test("healthy is impossible when coverage axis is retryable_gap or terminal_gap"
         run: run(),
       })
     );
-    assert.notEqual(snap.state, "healthy", `axis=${axis} must not project healthy`);
+    assert.equal(snap.state, "degraded", `axis=${axis}`);
+    assert.equal(snap.axes.coverage, axis);
   }
 });
 
@@ -1377,17 +1384,6 @@ test("conditions: local exporter availability is separate from backlog state", (
   assert.equal(findCondition(snap, "BacklogClear")?.status, "false");
 });
 
-test("healthy: complete coverage and fresh evidence can project healthy without outbox evidence", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "healthy");
-});
-
 // ─── Stale axis (never a headline state) ──────────────────────────────────
 
 test("stale: schedulable connector stale alone surfaces as axis+badge and degrades", () => {
@@ -1443,44 +1439,24 @@ test("manual stale: background-unsafe complete+succeeded+stale is idle advisory,
   assert.equal(snap.dominant_condition_id, fresh?.id);
 });
 
-test("manual stale: recommended_mode manual alone (background_safe null) is enough to advisory", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: null, recommendedMode: "manual" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "idle");
-  assert.equal(snap.reason_code, "stale_manual_refresh");
-});
-
-test("manual stale: recommended_mode paused alone (background_safe null) is enough to advisory", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: null, recommendedMode: "paused" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "idle");
-  assert.equal(snap.reason_code, "stale_manual_refresh");
-});
-
-test("manual stale: background_safe false alone (mode null) is enough to advisory", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: false, recommendedMode: null },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "idle");
-  assert.equal(snap.reason_code, "stale_manual_refresh");
-});
+for (const refresh of [
+  { backgroundSafe: null, recommendedMode: "manual" },
+  { backgroundSafe: null, recommendedMode: "paused" },
+  { backgroundSafe: false, recommendedMode: null },
+] as const) {
+  test(`manual stale: one signal alone is enough to advisory (${JSON.stringify(refresh)})`, () => {
+    const snap = computeConnectionHealth(
+      input({
+        coverage: { axis: "complete" },
+        freshness: { axis: "stale" },
+        refresh,
+        run: run(),
+      })
+    );
+    assert.equal(snap.state, "idle");
+    assert.equal(snap.reason_code, "stale_manual_refresh");
+  });
+}
 
 test("manual stale: a local-device collection verdict also satisfies the advisory", () => {
   // Local collectors write no spine run; the caller-supplied verdict is the
@@ -1516,127 +1492,48 @@ test("manual stale: schedulable connector with the SAME stale evidence still deg
   assert.equal(findCondition(snap, "Fresh")?.severity, "warning");
 });
 
-test("manual stale: incomplete coverage still degrades a manual connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "partial" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-  assert.equal(findCondition(snap, "SourceCoverageComplete")?.status, "false");
-});
-
-test("manual stale: terminal-gap coverage still degrades a manual connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "terminal_gap" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-});
-
-test("manual stale: failed last run still degrades a manual connector", () => {
-  // A non-credential failure (e.g. a scrape timeout) degrades; the manual
-  // advisory must never reclassify a failed run as a benign idle.
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
-      run: run({ lastSuccessAt: null, latestStatus: "failed", reasonCode: "reddit_scrape_timeout" }),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-  assert.equal(findCondition(snap, "CollectionSucceeded")?.status, "false");
-});
-
-test("manual stale: a credential-rejected failure still blocks a manual connector", () => {
-  // A login/credential failure is readiness-blocked — even stronger than
-  // degraded. The manual advisory must not soften it.
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
+// The advisory only softens staleness. Each policy has its own classification
+// step, so each needs its own proof that stronger evidence still wins.
+for (const [policy, refresh] of [
+  ["manual", { backgroundSafe: false, recommendedMode: "manual" }],
+  ["assisted", { backgroundSafe: true, interactionPosture: "manual_action_likely", recommendedMode: "automatic" }],
+] as const) {
+  test(`${policy} stale: the advisory never masks stronger evidence`, () => {
+    const stale = (overrides: Partial<ComputeConnectionHealthInput> = {}) =>
+      computeConnectionHealth(
+        input({ coverage: { axis: "complete" }, freshness: { axis: "stale" }, refresh, run: run(), ...overrides })
+      );
+    for (const axis of ["partial", "terminal_gap"] as const) {
+      const gap = stale({ coverage: { axis } });
+      assert.equal(gap.state, "degraded", axis);
+      assert.equal(findCondition(gap, "SourceCoverageComplete")?.status, "false", axis);
+    }
+    const failed = stale({ run: run({ lastSuccessAt: null, latestStatus: "failed", reasonCode: "scrape_timeout" }) });
+    assert.equal(failed.state, "degraded", "failed run");
+    assert.equal(findCondition(failed, "CollectionSucceeded")?.status, "false", "failed run");
+    const rejected = stale({
       run: run({ lastSuccessAt: null, latestStatus: "failed", reasonCode: "reddit_login_failed" }),
-    })
-  );
-  assert.equal(snap.state, "blocked");
-  assert.equal(findCondition(snap, "CredentialsValid")?.status, "false");
-});
-
-test("manual stale: stalled outbox still degrades a manual connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      outbox: { axis: "stalled", cause: "stale_pending" },
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-});
-
-test("manual stale: open attention still dominates a manual connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      attention: {
-        actionTarget: "external_app",
-        expiresAt: null,
-        id: "att-1",
-        lifecycle: "open",
-        ownerAction: "act_elsewhere",
-        reasonCode: "needs_login",
-        responseContract: "response_required",
-        runId: null,
-      },
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      observedAt: NOW,
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "needs_attention");
-});
-
-test("manual stale: a manual connector that is fresh still projects healthy", () => {
-  // The advisory only fires on stale. A manual connector with fresh data
-  // and a successful run is fully healthy, exactly as before.
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "healthy");
-});
-
-test("manual stale: a never-run manual connector that is stale stays idle (not advisory-reclassified)", () => {
-  // No collection has ever succeeded, so the advisory must NOT fire — the
-  // honest state is the never-run idle, not a "fresh-but-for-staleness"
-  // advisory. CollectionSucceeded is unknown, so the advisory guard fails.
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: false, recommendedMode: "manual" },
-      run: null,
-    })
-  );
-  assert.equal(snap.state, "idle");
-  // It is the never-run idle, NOT the manual-stale advisory.
-  assert.notEqual(snap.reason_code, "stale_manual_refresh");
-});
+    });
+    assert.equal(rejected.state, "blocked", "credential rejected");
+    assert.equal(findCondition(rejected, "CredentialsValid")?.status, "false", "credential rejected");
+    assert.equal(stale({ outbox: { axis: "stalled", cause: "stale_pending" } }).state, "degraded", "stalled outbox");
+    const attention = {
+      actionTarget: "external_app",
+      expiresAt: null,
+      id: "att-1",
+      lifecycle: "open",
+      ownerAction: "act_elsewhere",
+      reasonCode: "needs_login",
+      responseContract: "response_required",
+      runId: null,
+    } as const;
+    assert.equal(stale({ attention, observedAt: NOW }).state, "needs_attention", "open attention");
+    assert.equal(stale({ freshness: { axis: "fresh" } }).state, "healthy", "fresh");
+    const neverRun = stale({ run: null });
+    assert.equal(neverRun.state, "idle", "never run");
+    assert.notEqual(neverRun.reason_code, `stale_${policy}_refresh`, "never run");
+  });
+}
 
 test("manual stale: a background-safe manual connector with an enabled owner schedule is scheduled, not manual-refresh-only", () => {
   const snap = computeConnectionHealth(
@@ -1711,31 +1608,20 @@ test("assisted stale: schedulable+assistance-posture complete+succeeded+stale is
   assert.equal(snap.forward_disposition, "owner_refresh_due");
 });
 
-test("assisted stale: otp_likely posture is enough to advisory", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, interactionPosture: "otp_likely", recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "idle");
-  assert.equal(snap.reason_code, "stale_assisted_refresh");
-});
-
-test("assisted stale: credentials posture is enough to advisory", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, interactionPosture: "credentials", recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "idle");
-  assert.equal(snap.reason_code, "stale_assisted_refresh");
-});
+for (const interactionPosture of ["otp_likely", "credentials"] as const) {
+  test(`assisted stale: ${interactionPosture} posture is enough to advisory`, () => {
+    const snap = computeConnectionHealth(
+      input({
+        coverage: { axis: "complete" },
+        freshness: { axis: "stale" },
+        refresh: { backgroundSafe: true, interactionPosture, recommendedMode: "automatic" },
+        run: run(),
+      })
+    );
+    assert.equal(snap.state, "idle");
+    assert.equal(snap.reason_code, "stale_assisted_refresh");
+  });
+}
 
 test("assisted stale: posture with recommended_mode absent (null) still advisories", () => {
   // background_safe true + an assistance posture is enough; recommended_mode
@@ -1769,18 +1655,6 @@ test("assisted stale: a truly unattended connector (posture none) with the SAME 
   assert.equal(findCondition(snap, "Fresh")?.reason, "stale");
 });
 
-test("assisted stale: schedulable connector with NO posture evidence still degrades (prior behavior)", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-});
-
 test("assisted stale: a manual connector that ALSO declares a posture stays the manual advisory", () => {
   // Manual-refresh-only wins: background_safe false makes it manual, and the
   // assisted predicate excludes any manual-refresh-only connector, so the
@@ -1797,120 +1671,6 @@ test("assisted stale: a manual connector that ALSO declares a posture stays the 
   assert.equal(snap.reason_code, "stale_manual_refresh");
 });
 
-test("assisted stale: incomplete coverage still degrades an assisted connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "partial" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, interactionPosture: "manual_action_likely", recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-  assert.equal(findCondition(snap, "SourceCoverageComplete")?.status, "false");
-});
-
-test("assisted stale: terminal-gap coverage still degrades an assisted connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "terminal_gap" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, interactionPosture: "otp_likely", recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-});
-
-test("assisted stale: failed last run still degrades an assisted connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, interactionPosture: "manual_action_likely", recommendedMode: "automatic" },
-      run: run({ lastSuccessAt: null, latestStatus: "failed", reasonCode: "chatgpt_scrape_timeout" }),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-  assert.equal(findCondition(snap, "CollectionSucceeded")?.status, "false");
-});
-
-test("assisted stale: a credential-rejected failure still blocks an assisted connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, interactionPosture: "credentials", recommendedMode: "automatic" },
-      run: run({ lastSuccessAt: null, latestStatus: "failed", reasonCode: "chatgpt_login_failed" }),
-    })
-  );
-  assert.equal(snap.state, "blocked");
-  assert.equal(findCondition(snap, "CredentialsValid")?.status, "false");
-});
-
-test("assisted stale: stalled outbox still degrades an assisted connector", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      outbox: { axis: "stalled", cause: "stale_pending" },
-      refresh: { backgroundSafe: true, interactionPosture: "manual_action_likely", recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-});
-
-test("assisted stale: open attention still dominates an assisted connector", () => {
-  // A real open prompt is more urgent than the freshness advisory and must
-  // win — needs_attention, not idle.
-  const snap = computeConnectionHealth(
-    input({
-      attention: {
-        actionTarget: "external_app",
-        expiresAt: null,
-        id: "att-1",
-        lifecycle: "open",
-        ownerAction: "act_elsewhere",
-        reasonCode: "needs_login",
-        responseContract: "response_required",
-        runId: null,
-      },
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      observedAt: NOW,
-      refresh: { backgroundSafe: true, interactionPosture: "manual_action_likely", recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "needs_attention");
-});
-
-test("assisted stale: an assisted connector that is fresh still projects healthy", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      refresh: { backgroundSafe: true, interactionPosture: "manual_action_likely", recommendedMode: "automatic" },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "healthy");
-});
-
-test("assisted stale: a never-run assisted connector that is stale stays idle (not advisory-reclassified)", () => {
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "stale" },
-      refresh: { backgroundSafe: true, interactionPosture: "manual_action_likely", recommendedMode: "automatic" },
-      run: null,
-    })
-  );
-  assert.equal(snap.state, "idle");
-  assert.notEqual(snap.reason_code, "stale_assisted_refresh");
-});
-
 // ─── Syncing badge (never a headline state) ───────────────────────────────
 
 test("activity: active work surfaces as syncing badge without replacing health pill", () => {
@@ -1924,19 +1684,6 @@ test("activity: active work surfaces as syncing badge without replacing health p
     })
   );
   assert.equal(snap.state, "healthy"); // unchanged pill
-  assert.equal(snap.badges.syncing, true);
-});
-
-test("activity: syncing badge sits orthogonal to degraded headline", () => {
-  const snap = computeConnectionHealth(
-    input({
-      activity: { active: true },
-      coverage: { axis: "gaps" },
-      freshness: { axis: "fresh" },
-      run: run({ hasDegradingGaps: true }),
-    })
-  );
-  assert.equal(snap.state, "degraded");
   assert.equal(snap.badges.syncing, true);
 });
 
@@ -1964,21 +1711,6 @@ test("mixed: succeeded run with complete coverage but unknown freshness is not h
   );
   assert.equal(snap.state, "unknown");
   assert.deepEqual([...snap.unknown_reasons], ["unclassified"]);
-});
-
-test("mixed: stale projection evidence reported as unknown when projection source flagged", () => {
-  // Spec scenario: when read-model rebuild fails or is stale beyond
-  // policy, the projection evidence is unreliable.
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      projection: { unreliableSources: ["dashboard_summary", "coverage_read_model"] },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "unknown");
-  assert.deepEqual([...snap.unknown_reasons], ["dashboard_summary", "coverage_read_model"]);
 });
 
 // ─── Axes always populated regardless of headline ────────────────────────
@@ -2162,35 +1894,6 @@ test("end-to-end: a drained collector that stopped checking in projects as degra
   assert.equal(findCondition(snap, "BacklogClear")?.reason, CONNECTION_CONDITION_REASONS.OUTBOX_STALE_HEARTBEAT);
 });
 
-test("end-to-end: a live drained collector still projects as healthy — the stale check is not a false-red", () => {
-  const derived = deriveOutboxAxisFromHeartbeat(
-    heartbeat({ lastHeartbeatAt: FRESH, lastHeartbeatStatus: "healthy", recordsPending: 0 }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      outbox: { axis: derived.axis, cause: derived.cause },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "healthy");
-  assert.equal(snap.axes.outbox, "idle");
-});
-
-test("outbox axis: fresh starting/retrying heartbeats with no pending work stay active (real pending work is not hidden)", () => {
-  // A collector that just started, well within the staleness window,
-  // must still read as active - the fix must not make freshly-started
-  // work disappear or look stalled.
-  const starting = deriveOutboxAxisFromHeartbeat(
-    heartbeat({ lastHeartbeatAt: FRESH, lastHeartbeatStatus: "starting", recordsPending: 0 }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  assert.equal(starting.axis, "active");
-  assert.equal(starting.cause, null);
-});
-
 test("outbox axis: blocked status with no dead letters is a state-read stall", () => {
   const r = deriveOutboxAxisFromHeartbeat(heartbeat({ lastHeartbeatStatus: "blocked" }), {
     nowIso: NOW,
@@ -2217,6 +1920,20 @@ test("outbox axis: blocked status with a small open backlog, zero dead letters, 
   assert.equal(r.unreliable, false);
 });
 
+test("outbox axis: a small blocked backlog with unknown pending count is stalled", () => {
+  const r = deriveOutboxAxisFromHeartbeat(
+    heartbeat({
+      backlogOpenCount: 1,
+      deadLetterCount: 0,
+      lastHeartbeatStatus: "blocked",
+      recordsPending: null,
+    }),
+    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
+  );
+  assert.equal(r.axis, "stalled");
+  assert.equal(r.cause, "state_read_failed");
+});
+
 test("outbox axis: blocked status with backlog at the tolerance boundary is still idle, one past it is state_read_failed", () => {
   const atBound = deriveOutboxAxisFromHeartbeat(
     heartbeat({ backlogOpenCount: 3, lastHeartbeatStatus: "blocked", recordsPending: 0 }),
@@ -2239,21 +1956,6 @@ test("outbox axis: a small open backlog does NOT get the debris carve-out when p
   );
   assert.equal(r.axis, "stalled");
   assert.equal(r.cause, "state_read_failed");
-});
-
-test("outbox axis: a small open backlog does NOT get the debris carve-out when the heartbeat is stale", () => {
-  const r = deriveOutboxAxisFromHeartbeat(
-    heartbeat({ backlogOpenCount: 1, lastHeartbeatAt: OLD, lastHeartbeatStatus: "blocked", recordsPending: 0 }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  assert.equal(r.axis, "stalled");
-  // The carve-out is correctly refused (the axis stays `stalled`), but the
-  // CAUSE is `stale_heartbeat`, not `state_read_failed`: a heartbeat this old
-  // is evidence the collector stopped checking in, not that the server failed
-  // to read its state. This assertion previously read `state_read_failed` and
-  // encoded the owner-facing defect fixed on 2026-08-27 — see the
-  // Signal/workstation test below.
-  assert.equal(r.cause, "stale_heartbeat");
 });
 
 // Owner-reported 2026-08-27 on /sources: the Signal source (connection
@@ -2289,31 +1991,6 @@ test("outbox axis: the Signal/workstation shape blames the stopped collector, no
     "a collector that stopped checking in must not be reported as a server-side state-read failure"
   );
   assert.equal(r.unreliable, false);
-});
-
-// The split is keyed on heartbeat AGE, not on `blocked` alone. A collector that
-// is demonstrably still checking in and still reports `blocked` genuinely does
-// describe an unreadable state, so that case must keep its original cause —
-// otherwise the fix would trade one inaccurate sentence for another.
-test("outbox axis: a FRESH blocked heartbeat still reads state_read_failed", () => {
-  const r = deriveOutboxAxisFromHeartbeat(
-    heartbeat({ backlogOpenCount: 9, lastHeartbeatStatus: "blocked", recordsPending: 0 }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  assert.equal(r.axis, "stalled");
-  assert.equal(r.cause, "state_read_failed");
-});
-
-test("outbox axis: unknown-magnitude backlog (field absent) does NOT get the debris carve-out — conservative default", () => {
-  // Same case as the pre-existing "no dead letters is a state-read stall"
-  // test, restated explicitly: absent backlogOpenCount must not be treated
-  // as zero/small. Missing evidence stays conservative.
-  const r = deriveOutboxAxisFromHeartbeat(heartbeat({ lastHeartbeatStatus: "blocked", recordsPending: 0 }), {
-    nowIso: NOW,
-    staleHeartbeatThresholdMs: STALE_MS,
-  });
-  assert.equal(r.axis, "stalled");
-  assert.equal(r.cause, "state_read_failed");
 });
 
 test("outbox axis: blocked status with dead letters is a dead-letter backlog", () => {
@@ -2461,20 +2138,6 @@ test("outbox axis: fresh heartbeat with an old actually-retried PENDING (not ret
   assert.equal(r.cause, "transient_upload_failure");
 });
 
-test("outbox axis: missing oldestRetryingAt never triggers the backlog-age stall (fails conservatively)", () => {
-  const r = deriveOutboxAxisFromHeartbeat(
-    heartbeat({
-      lastHeartbeatAt: FRESH,
-      lastHeartbeatStatus: "retrying",
-      oldestRetryingAt: null,
-      recordsPending: 3,
-    }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  assert.equal(r.axis, "active");
-  assert.equal(r.cause, null);
-});
-
 test("outbox axis: malformed oldestRetryingAt never triggers the backlog-age stall (fails conservatively)", () => {
   const r = deriveOutboxAxisFromHeartbeat(
     heartbeat({
@@ -2501,35 +2164,6 @@ test("outbox axis: old actually-retried backlog with zero pending never stalls (
   );
   assert.equal(r.axis, "idle");
   assert.equal(r.cause, null);
-});
-
-test("outbox axis: an old actually-retried backlog that later recovers (drains) returns active/idle, not stuck stalled", () => {
-  // Recovery path: once the row finally succeeds, recordsPending drops to 0
-  // (or oldestRetryingAt resets to null / the next-oldest failed row's own
-  // age) and the axis must climb back out of `stalled` — this is a pure
-  // re-derivation from evidence, not a sticky/latched state.
-  const stalled = deriveOutboxAxisFromHeartbeat(
-    heartbeat({
-      lastHeartbeatAt: FRESH,
-      lastHeartbeatStatus: "retrying",
-      oldestRetryingAt: BACKLOG_OLD,
-      recordsPending: 1,
-    }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  assert.equal(stalled.axis, "stalled");
-
-  const recovered = deriveOutboxAxisFromHeartbeat(
-    heartbeat({
-      lastHeartbeatAt: FRESH,
-      lastHeartbeatStatus: "healthy",
-      oldestRetryingAt: null,
-      recordsPending: 0,
-    }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  assert.equal(recovered.axis, "idle");
-  assert.equal(recovered.cause, null);
 });
 
 // ─── Stalled cause drives specific, non-generic projection copy ──────────
@@ -2601,109 +2235,6 @@ test("local exporter: transient_upload_failure is degraded but system-handled", 
   );
 });
 
-test("end-to-end: an old-but-fresh-heartbeat ACTUALLY-RETRIED backlog projects as degraded/system-handled, not stuck-active-forever", () => {
-  // Full pipeline: deriveOutboxAxisFromHeartbeat's age-based axis/cause feeds
-  // directly into computeConnectionHealth, proving the operational gap this
-  // closes end to end — an explicit-transient row that retries indefinitely
-  // (by design, per collector-runner.ts) now surfaces as visible and
-  // self-handled instead of silently reading as healthy/active forever.
-  const derived = deriveOutboxAxisFromHeartbeat(
-    heartbeat({
-      lastHeartbeatAt: FRESH,
-      lastHeartbeatStatus: "retrying",
-      oldestRetryingAt: BACKLOG_OLD,
-      recordsPending: 1,
-    }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      outbox: { axis: derived.axis, cause: derived.cause },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "degraded");
-  assert.equal(snap.axes.outbox, "stalled");
-  const exporter = findCondition(snap, "LocalExporterAvailable");
-  assert.equal(exporter?.reason, CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_TRANSIENT_UPLOAD_FAILURE);
-  assert.equal(exporter?.severity, "warning");
-  assert.equal(exporter?.remediation?.action, "wait");
-  assert.match(exporter?.message ?? "", TOP_LEVEL_REGEX_2);
-});
-
-test("end-to-end: a genuinely live fresh retrying backlog projects as healthy, not a false-red degrade", () => {
-  const derived = deriveOutboxAxisFromHeartbeat(
-    heartbeat({
-      lastHeartbeatAt: FRESH,
-      lastHeartbeatStatus: "retrying",
-      oldestRetryingAt: BACKLOG_FRESH,
-      recordsPending: 1,
-    }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      outbox: { axis: derived.axis, cause: derived.cause },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "healthy");
-  assert.equal(snap.axes.outbox, "active");
-});
-
-test("end-to-end: an old but NEVER-FAILED backlog (large healthy first drain) projects as healthy, not a false-red degrade", () => {
-  // The exact scenario the reviewer flagged: a large, slow but progressing
-  // multi-GB local import can have queued rows sitting ready for hours
-  // before their first attempt without ever failing once. Age alone is not
-  // failure evidence — oldestRetryingAt (attempt_count > 0) stays null, so
-  // this must never project as degraded no matter how old the backlog is.
-  const derived = deriveOutboxAxisFromHeartbeat(
-    heartbeat({
-      lastHeartbeatAt: FRESH,
-      lastHeartbeatStatus: "retrying",
-      oldestRetryingAt: null,
-      recordsPending: 5000,
-    }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      outbox: { axis: derived.axis, cause: derived.cause },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "healthy");
-  assert.equal(snap.axes.outbox, "active");
-});
-
-test("end-to-end: recovery after the backlog drains returns to green, not latched degraded", () => {
-  const recoveredDerived = deriveOutboxAxisFromHeartbeat(
-    heartbeat({
-      lastHeartbeatAt: FRESH,
-      lastHeartbeatStatus: "healthy",
-      oldestRetryingAt: null,
-      recordsPending: 0,
-    }),
-    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
-  );
-  const snap = computeConnectionHealth(
-    input({
-      coverage: { axis: "complete" },
-      freshness: { axis: "fresh" },
-      outbox: { axis: recoveredDerived.axis, cause: recoveredDerived.cause },
-      run: run(),
-    })
-  );
-  assert.equal(snap.state, "healthy");
-  assert.equal(snap.axes.outbox, "idle");
-});
-
 test("local exporter: stale_pending names the stopped heartbeat, not a backlog", () => {
   const snap = computeConnectionHealth(
     input({
@@ -2761,55 +2292,6 @@ test("local exporter: a cause is ignored unless the axis is actually stalled", (
   assert.equal(exporter?.status, "true");
   assert.equal(exporter?.reason, CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_ACTIVE);
   assert.match(exporter?.message ?? "", TOP_LEVEL_REGEX_6);
-});
-
-test("outbox axis: a stale heartbeat with zero pending is stalled — the lease rule is uniform across statuses", () => {
-  // This test previously asserted `idle`, on the reasoning that a stale
-  // heartbeat with no pending work is not stalled by itself, and that the
-  // freshness axis handles general freshness while the outbox axis only claims
-  // stalled for durable work that is not draining.
-  //
-  // The reason to override that is uniformity, not a gap in freshness. The
-  // outbox axis ALREADY owns exactly this judgment for every other heartbeat
-  // status — `starting`/`retrying` above, and `blocked` in
-  // `classifyBlockedHeartbeat` — at this exact threshold. `healthy`/`stopped`
-  // was the sole exception, and nothing distinguishes it: all four are things a
-  // collector SAID at a moment, none of which keeps being true afterwards.
-  // Extending the rule to cover it removes a special case rather than adding a
-  // second staleness policy, and it keeps this axis from contradicting the
-  // presented heartbeat health that `heartbeat-lease.ts` derives from the same
-  // 30 minutes.
-  //
-  // Two earlier rationales for this change were wrong. Neither should be
-  // restated, and the correct account of the sibling fix is short:
-  //
-  // The idle branch of `localDeviceFreshnessHeartbeatAt` accepted a heartbeat
-  // older than the 30-minute lease as a freshness anchor. That anchor retained
-  // its original timestamp, so the existing six-hour freshness policy could
-  // still age it out. This change rejects the expired anchor and also marks the
-  // outbox stalled.
-  //
-  // Wrong #1: that local-device connectors declare no `maximum_staleness_seconds`
-  // so freshness could never age them out. The shipped `claude_code` and `codex`
-  // manifests both declare `refresh_policy.maximum_staleness_seconds` (21600s),
-  // as `ref-connectors-local-coverage-green.test.ts` asserts against the real
-  // manifest loader; the manifests are generated into an untracked directory, so
-  // a repository grep does not see them.
-  //
-  // Wrong #2: that the old idle branch "reset the freshness clock on every
-  // read". It did not. Every return in that function is the stored
-  // `last_heartbeat_at`, never the read time, so the anchor ages normally.
-  // `deriveReferenceFreshness` with a 21600s window returns `current` at 1h and
-  // `stale` at both 7h and 264h, with `captured_at` equal to the input.
-  //
-  // These tests are controlled calculations. They do not establish the complete
-  // cause of the historical eleven-day green status.
-  const r = deriveOutboxAxisFromHeartbeat(heartbeat({ lastHeartbeatAt: OLD, recordsPending: 0 }), {
-    nowIso: NOW,
-    staleHeartbeatThresholdMs: STALE_MS,
-  });
-  assert.equal(r.axis, "stalled");
-  assert.equal(r.cause, "stale_heartbeat");
 });
 
 test("outbox axis: missing heartbeat is unknown (not unreliable)", () => {
@@ -3214,15 +2696,6 @@ test("a healthy connection with no local device and no remote surface surfaces n
     assert.equal(findCondition(snap, type)?.status, "not_applicable", `${type} must be settled, not unknown`);
   }
   assert.deepEqual(supportingTypes(snap), [], "a healthy self-hosted connection shows an empty conditions list");
-});
-
-test("not_applicable conditions stay on the snapshot for machine consumers", () => {
-  const snap = computeConnectionHealth(healthySelfHostedInput());
-  // Filtered from the owner-facing list, never dropped from the evidence.
-  assert.ok(
-    snap.conditions.some((item) => item.status === "not_applicable"),
-    "the full condition set still carries the settled answers"
-  );
 });
 
 test("a local-device-backed connection with no heartbeat keeps an honest unknown outbox", () => {

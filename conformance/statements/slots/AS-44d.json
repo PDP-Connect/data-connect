@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-44d",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2560,
+    "coreText": "This holds except after a restore or rollback path that it discloses as undetected.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-44d"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "DataConnect discloses that it does not notice any restore of an older backup or older copy of the computer (reference-implementation/server/access-history-durability.ts:6-25). The exception applies to each of these restores. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

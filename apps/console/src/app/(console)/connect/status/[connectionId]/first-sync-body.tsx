@@ -14,6 +14,7 @@ import { recordCountLabel } from "../../../lib/record-count-label.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { durationWords } from "../../../syncs/[runId]/one-sync-model.ts";
 import { ConnectTask, ConnectWorkingMark } from "../../../sources/add/connect-parts.tsx";
+import { QuestionRow } from "../../question-row.tsx";
 import { resultHref, sourceDetailHref } from "./connect-status-links.ts";
 import { headingWords, type FirstSyncOutcome, type OutcomeLink } from "./first-sync-outcome.ts";
 import { StopCopying } from "./stop-copying.tsx";
@@ -73,7 +74,7 @@ export function FirstSyncBody({
   retryAction?: FormAction;
   retryFailed?: boolean;
 }) {
-  const { collected, missing, notCopied, progress } = outcome;
+  const { askNow, collected, missing, notCopied, progress } = outcome;
   // The page re-renders on its own refresh, so this stays current without a timer.
   const elapsed = progress?.startedAt ? durationWords(progress.startedAt, new Date().toISOString()) : null;
   const crumb = connectorId
@@ -112,6 +113,8 @@ export function FirstSyncBody({
               </RowGroup>
             </div>
           ) : null}
+          {askNow ? <p>{askNow.sentence}</p> : null}
+          {askNow?.question ? <RowGroup label={words.tryAsking}><QuestionRow question={askNow.question} /></RowGroup> : null}
           {missing?.length ? (
             <RowGroup label={words.missing}>
               {missing.map((gap) => <Row key={gap.stream ?? ""} label="missing" name={gap.label} second={gap.message} />)}

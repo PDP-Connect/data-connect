@@ -36,7 +36,7 @@ test("the delete action asks the guard before it erases, with the name the serve
   assert.ok(guard > 0 && erase > guard, "the guard runs before the delete");
   assert.match(action, /formData\.get\("remove_choice"\)/);
   assert.match(action, /formData\.get\("typed_name"\)/);
-  assert.match(action, /connectionDisplayName\(summary\.display_name, summary\.connector_display_name, summary\.connector_id\)/);
+  assert.match(action, /sourceOwnName\(summary, connectionDisplayName\(null, summary\.connector_display_name, summary\.connector_id\)\)/);
 });
 
 test("a connection whose instance id differs from its connection id is found by its connection id only", () => {
