@@ -6,26 +6,30 @@ can read it.
 
 Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnectapp.com).
 
-## PDPP conformance
-
-The public PDPP suite measures DataConnect's authorization server and resource server on a throwaway copy. The [result](conformance/reports/assessment.md) shows what passes, what a named person answers for, and what is still open. You can [run it yourself](conformance/v3/README.md).
-
 ## Download the desktop app
+
+You need:
+
+- A Mac with macOS 13.5 or later, a Windows computer (x64), or a Linux computer (x86-64).
+  On a Mac, search by meaning may need macOS 14. On a Mac with an Intel chip it does
+  not work; search by words does.
+- Room for the download: about 290 MB for Windows, 430 to 460 MB for Linux and
+  580 MB for a Mac.
+- An assistant that can connect to it. [Which plans work](#connect-an-assistant)
+  is worth a look first if you use ChatGPT or Claude.
 
 Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).
 
-- On macOS, open the `aarch64.dmg` for Apple silicon or the `x86_64.dmg` for Intel.
-  Move DataConnect to Applications. It needs macOS 13.5 or later.
-- On Windows (x64), run the `x64-setup.exe` installer.
-- On Linux (x86-64), install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
+- On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
+  (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Both are signed, and
+  notarized by Apple. Move DataConnect to Applications.
+- On Windows, run the `x64-setup.exe` installer. It is not signed yet, so Windows
+  may warn you when you open it.
+- On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
-If a signed macOS installer is available, choose the DMG ending in `_signed.dmg`.
-If macOS blocks an unsigned app after you move it to Applications, run this in
-Terminal and open the app again.
-
-```bash
-xattr -cr /Applications/DataConnect.app
-```
+If macOS blocks the app, you have a file without `_signed` in its name. Delete
+that app and use the `_signed.dmg` file.
+The signed files are added a little after a new version comes out.
 
 Download a new installer when you want to update the app.
 
@@ -43,6 +47,13 @@ docker run -d --name pdpp --restart unless-stopped \
   -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1 \
   -v pdpp_data:/var/lib/pdpp \
   ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
+```
+
+If that machine has no screen, run this on your own computer and open the
+address below in a browser on that computer:
+
+```sh
+ssh -L 7662:localhost:7662 you@your-server
 ```
 
 On the Docker host, open <http://localhost:7662/setup>, enter the
@@ -209,12 +220,24 @@ setup, see the
 
 ## Connect an assistant
 
-End-to-end setup with ChatGPT is still unverified.
+Check first that your assistant can add a server of your own:
+
+- **Claude:** Free, Pro, Max, Ultra, Team and Enterprise plans. Free allows one.
+  On Team and Enterprise an owner may have to add it
+  ([Claude's help page](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)).
+- **ChatGPT:** Business, Enterprise and Edu plans, on the web. An admin or owner
+  may have to add it. OpenAI's help page does not name Free, Go, Plus or Pro
+  ([OpenAI's help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)).
+- **Claude Code and Codex:** on the same computer as DataConnect. No public
+  address is needed.
+
+We have not yet tested the full setup with ChatGPT.
 
 1. On Home, choose **Add a data source** and follow its steps to bring in your data.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps
    to get an address it can reach. ChatGPT and Claude on the web need a public
-   HTTPS address.
+   HTTPS address. On your own server, you set up that address yourself and start the
+   container again with new settings: [the steps](deploy/docker/README.md#use-a-tunnel-for-remote-mcp-access).
 3. Copy **Server address** into the assistant's custom connection settings.
    When it asks for access, choose what it may read and approve the request.
 4. In a chat, select DataConnect and ask a question about the records you shared.
@@ -398,6 +421,10 @@ signing run adds signed and notarized DMGs after publication.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.
+
+## PDPP conformance
+
+DataConnect's server follows the Personal Data Portability Protocol (PDPP). The public PDPP suite measures its authorization server and resource server on a throwaway copy. The [result](conformance/reports/assessment.md) shows what passes, what a named person answers for, and what is still open. You can [run it yourself](conformance/v3/README.md).
 
 ## Not supported yet
 

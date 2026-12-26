@@ -15,7 +15,7 @@ import ts from "typescript";
 import { productNouns, productPageNames } from "@pdpp/display/product-words";
 
 const APP = dirname(new URL(import.meta.url).pathname);
-const COPY_FILES = ["(site)/page.tsx", "life.ts", "(site)/layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "sentences.ts", "kinds-sentence.tsx", "downloads.ts", "download-link.tsx"];
+const COPY_FILES = ["(site)/page.tsx", "life.ts", "(site)/layout.tsx", "live-catalog.tsx", "built-catalog.tsx", "assistant-plans.ts", "count-lines.tsx", "development-line.tsx", "stage.tsx", "sentences.ts", "kinds-sentence.tsx", "downloads.ts", "download-link.tsx"];
 
 /** JSX attributes whose values are addresses, keys or classes, not words a visitor reads. */
 const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|target|loading|tier|htmlFor|d|viewBox|rx|width|height|aria-labelledby|aria-hidden|data-[\w-]+)$/;
@@ -26,7 +26,7 @@ const NOT_COPY_ATTRIBUTE = /^(?:className|href|src|key|id|name|type|value|rel|ta
  */
 const KEPT: Readonly<Record<string, string>> = {
   // The developer card: a data source is a connector, and the card links to the connectors repository.
-  "Every data source is a small open source connector. If a service shows you your data, one can be written for it.": "developer card",
+  "Every data source is a small open source connector. If a service shows you your data, one can often be written for it.": "developer card",
   "Build a connector": "developer card",
   // The footer's link to the connectors repository is named for the repository.
   Connectors: "footer link to the data-connectors repository",
@@ -108,7 +108,7 @@ export function viewNameViolations(views: readonly { alt: string; title: string 
     const named = /DataConnect’s (.+?) page/.exec(view.alt)?.[1];
     if (!named) found.push(`alt names no page as "DataConnect’s … page": ${view.alt}`);
     else if (!pages.includes(named)) found.push(`alt: ${named}`);
-    // A one-word caption reads as a page name; longer captions ("Always current") say what the page does.
+    // A one-word caption reads as a page name; longer captions ("Every service in one list") say what the page does.
     if (!/\s/.test(view.title) && !pages.includes(view.title)) found.push(`title: ${view.title}`);
   }
   return found;

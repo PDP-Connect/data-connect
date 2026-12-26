@@ -12,7 +12,7 @@ import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookup
 import { browserBoundWithStoredCredentials, sourceSetupCardModel, sourceSetupGuidance, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { DEVELOPMENT_SOURCES_SWITCH, DEVICE_SOURCES_SWITCH } from "../../lib/early-feature-flags.ts";
-import { filterCatalogForDevelopmentVisibility, isConnectorTierShownInAdd } from "../../lib/source-setup-development.ts";
+import { filterCatalogForDevelopmentVisibility, isSourceOfferedInAdd } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
@@ -445,11 +445,15 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
     : row.method?.toLowerCase().includes(needle);
   // Device sources (set up on a person's own computer) are only offered while
   // their Early features switch is on; existing accounts stay reachable below.
+  const offeredWith = (row: AddSourceRow, earlyFeatures: boolean, devices: boolean) => isSourceOfferedInAdd(
+    { onThisComputer: row.group === "computer", tier: row.publicTier },
+    { deviceSources: devices, earlyFeatures },
+  );
   const switchesNeeded = (row: AddSourceRow): SourceSwitch[] => [
-    ...(isConnectorTierShownInAdd(row.publicTier, developerMode) ? [] : [DEVELOPMENT_SOURCES_SWITCH]),
-    ...(deviceSources || row.group !== "computer" ? [] : [DEVICE_SOURCES_SWITCH]),
+    ...(offeredWith(row, developerMode, true) ? [] : [DEVELOPMENT_SOURCES_SWITCH]),
+    ...(offeredWith(row, true, deviceSources) ? [] : [DEVICE_SOURCES_SWITCH]),
   ];
-  const offer = (row: AddSourceRow) => switchesNeeded(row).length === 0;
+  const offer = (row: AddSourceRow) => offeredWith(row, developerMode, deviceSources);
   const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a))
@@ -461,7 +465,7 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) {
     // Left out: blocked rows and unknown tiers, because no switch lets anyone add them.
-    const [hidden] = model.rows.filter((row) => rank(row) > 0 && isConnectorTierShownInAdd(row.publicTier, true))
+    const [hidden] = model.rows.filter((row) => rank(row) > 0 && offeredWith(row, true, true))
       .sort((a, b) => rank(b) - rank(a));
     if (hidden) return { kind: "hidden", query: query.trim(), switches: switchesNeeded(hidden) };
     return { kind: "no-match", query: query.trim() };

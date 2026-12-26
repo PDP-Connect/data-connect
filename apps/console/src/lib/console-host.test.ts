@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { NextRequest } from "next/server";
 import { FOR_REMOTE_REQUEST_HEADER } from "pdpp-reference-implementation/request-locality";
+import { DOCKER_LINES, oneLine } from "../../../site/src/app/docker-command.ts";
 import proxy from "../proxy.ts";
 import { isAllowedConsoleHostFor, isListedConsoleHostFor } from "./console-host.ts";
 import { forwardingHeadersFor } from "./forward-incoming-request.ts";
@@ -152,9 +153,8 @@ function settingsOf(command: string): Map<string, string> {
 
 test("the setup page opens with the commands the website and the README show", async () => {
   const root = new URL("../../../../", import.meta.url);
-  const page = readFileSync(new URL("apps/site/src/app/(site)/page.tsx", root), "utf8");
   const commands = {
-    website: /const DOCKER_LINES = \[([\s\S]*?)\];/.exec(page)?.[1] ?? "",
+    website: oneLine(DOCKER_LINES),
     README: /```sh\n(docker run[\s\S]*?)```/.exec(readFileSync(new URL("README.md", root), "utf8"))?.[1] ?? "",
   };
   for (const [where, command] of Object.entries(commands)) {

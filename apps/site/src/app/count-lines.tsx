@@ -1,24 +1,27 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The places the page says how many services there are: the opening paragraph (every service the wall shows) and the legend above the wall
-// (how many are offered and how many are in development). The legend is written for "some services offered" and, beside it, for none, and only
-// one shows (hiddenAt). The build chooses by the catalog it is built with; live-catalog.tsx chooses again when the browser learns of a newer one.
+// The places the page says how many services there are: the opening paragraph (how many are offered) and the legend above the wall (how many are
+// offered and how many are in development). The words that count what is offered go when none is (hiddenAt). The build chooses by the catalog it is
+// built with; live-catalog.tsx chooses again when the browser learns of a newer one.
 
 import type { WallTier } from "./catalog.ts";
 import { hiddenAt, IN_DEVELOPMENT } from "./catalog.ts";
-import { BUILT_WALL, Count } from "./built-catalog.tsx";
-import { OPENING } from "./sentences.ts";
+import { BUILT_WALL, builtKinds, Count } from "./built-catalog.tsx";
+import { KindsSentence } from "./kinds-sentence.tsx";
+import { MORE, WORK_TODAY } from "./sentences.ts";
 
 type Counts = Readonly<Record<WallTier, number>>;
 
-/** The opening paragraph: the kinds of data in fixed words, and how many services the wall shows (offered and in development together). */
+/** The opening paragraph: what the app does, naming services a person can add today, how many there are, and that more are in development. */
 export function OpeningParagraph({ counts = BUILT_WALL.counts }: { counts?: Counts }) {
   return (
     <>
-      {OPENING.before}
-      <Count counts={counts} tier="total" />
-      {OPENING.after}
+      <KindsSentence kinds={builtKinds("opening")} which="opening" />{" "}
+      <span data-counts="some" hidden={hiddenAt("some", counts.offered)}>
+        <Count counts={counts} tier="offered" /> {WORK_TODAY}{" "}
+      </span>
+      {MORE}
     </>
   );
 }
