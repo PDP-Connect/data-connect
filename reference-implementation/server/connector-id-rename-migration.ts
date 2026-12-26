@@ -503,7 +503,7 @@ function sqliteIdColumns(raw: SqliteLike): IdColumn[] {
  * history under distinct keys or drop superseded markers. Any unhandled constraint
  * aborts with the migration id and table rather than deleting owner data.
  */
-export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRenameResult {
+export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike, onOldIds?: () => void): ConnectorIdRenameResult {
   const columns = sqliteIdColumns(raw);
   const olds = renameEntries().map(([oldId]) => oldId);
   const marks = renamedInList(() => "?", renameEntries());
@@ -534,6 +534,8 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
     }
     return NO_RENAME;
   }
+  // Each search vector is renamed by itself, which takes minutes in a large library.
+  onOldIds?.();
   const run = raw.transaction((): ConnectorIdRenameResult => {
     let changed = 0;
     const superseded: Record<string, number> = {};

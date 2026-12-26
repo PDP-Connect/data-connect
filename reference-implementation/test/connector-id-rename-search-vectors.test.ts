@@ -33,7 +33,13 @@ test("a database with search entries under an old connector id opens and keeps t
     // vec0 stores a text of more than 12 characters in another place than a short one.
     insert.run(3n, "google_messages", scope, "long name", vector);
     closeDb();
-    initDb(file);
+    const notes: string[] = [];
+    const preparing = { clear: () => {}, start: () => notes.push("start"), stop: () => notes.push("stop") };
+    initDb(file, { preparing });
+    assert.deepEqual(notes, ["start", "stop"], "the screen says that records are being prepared");
+    closeDb();
+    initDb(file, { preparing });
+    assert.equal(notes.length, 2, "and only while old names are being replaced");
     assert.deepEqual(
       getDb()
         .prepare(
