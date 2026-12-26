@@ -125,6 +125,14 @@ test("a changed approval asks the owner to review it, with one button", () => {
   assert.equal(html.match(/<a /gu)?.length, 1);
 });
 
+test("an address closed outside DataConnect says so, and does not say that the way changed", () => {
+  const html = view({ state: "needs-you", reason: "approval-ended", routeId: null });
+  assert.match(html, /Needs you/u);
+  assert.match(html, /closed outside DataConnect/u);
+  assert.doesNotMatch(html, /changed/u);
+  assert.match(html, /Review and turn on/u);
+});
+
 test("off with no cause shows nothing beyond the page’s own Off", () => {
   assert.equal(view({ state: "off", routeId: null }), "");
   assert.equal(remoteAccessWords(answer({ state: "off", routeId: null })), "Off");

@@ -75,6 +75,9 @@ const REMOTE_ACCESS_PLATFORMS: ReadonlySet<string> = new Set(["linux", "darwin"]
 /** Looking for the ways can take this long when a program on this computer does not answer; only then is the page stuck. */
 const WAYS_LOADING_DELAY_MS = 45_000;
 
+const isSameStep = (step: RouteStep, other: Pick<RouteStep, "id" | "revision" | "generation"> | null) =>
+  other !== null && step.id === other.id && step.revision === other.revision && step.generation === other.generation;
+
 const gotNoAnswer = (code: string) => code === "service_unreachable";
 
 type Capabilities = Record<string, { known: boolean; value?: boolean | string; reason?: string }>;
@@ -226,6 +229,8 @@ export function RemoteAccessSetting({
   // The way whose Turn on was just pressed, with the facts the list stated beside it. That press also answers the way's own
   // first approval when it states the same facts (`pressAnswers`); a reload forgets it, and the page then asks.
   const [pressedWay, setPressedWay] = useState<ListedWay | null>(null);
+  // The step the person said they did themselves. The library takes a step away with its answer, so the same one again means "not done yet".
+  const [saidDone, setSaidDone] = useState<Pick<RouteStep, "id" | "revision" | "generation"> | null>(null);
   const [port, setPort] = useState("");
   const [confirmPortSave, setConfirmPortSave] = useState(false);
   const mounted = useRef(true);
@@ -305,7 +310,7 @@ export function RemoteAccessSetting({
     } else if (!waysCurrent.current && next.passwordSet !== false) {
       waysCurrent.current = true;
       const requestId = ++waysRequest.current;
-      const waysRead = await settle("/ways");
+      const waysRead = await settle(assistantReach === "internet" ? "/ways?for=assistant" : "/ways");
       if (!mounted.current || requestId !== waysRequest.current) return;
       if (waysRead?.ok) {
         setWays(waysRead.data as WaysAnswer);
@@ -315,7 +320,7 @@ export function RemoteAccessSetting({
         setWaysFailed(true);
       }
     }
-  }, [request, technical]);
+  }, [assistantReach, request, technical]);
 
   // The poll: fast while the route moves or waits for the owner, slow otherwise.
   useEffect(() => {
@@ -423,7 +428,8 @@ export function RemoteAccessSetting({
     void refresh();
   };
   const turnOn = (way: WayRow) => {
-    setPressedWay(ways?.ways.find(({ id, need }) => id === way.id && need === way.need) ?? null);
+    // With a setup in between, the way's own question comes much later than this press: then it is asked.
+    setPressedWay(ways?.ways.find(({ id, need, steps }) => id === way.id && need === way.need && steps <= 1) ?? null);
     return change(async () => {
       try {
         adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
@@ -448,6 +454,7 @@ export function RemoteAccessSetting({
         if (result.code === "step_changed") return refresh();
         throw new ReachabilityFailure(result);
       }
+      setSaidDone(step);
       adopt(result.data as RouteSnapshot);
       await refresh();
     });
@@ -526,6 +533,8 @@ export function RemoteAccessSetting({
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
   const alreadyAnswered = pressedWay !== null && pressAnswers(pressedWay, answer?.route);
+  // Any other step ends what the press said yes to: a question that comes after it is asked.
+  if (pressedWay && step && !alreadyAnswered) setPressedWay(null);
   // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
   const answerFromPress = useEffectEvent(() => {
     // Compared again at the moment of sending: the step may have been replaced since the page was drawn.
@@ -573,9 +582,9 @@ export function RemoteAccessSetting({
           <section aria-label={view.headline ?? view.step?.title ?? NEEDS_YOU} className="grid gap-3">
             {view.headline ? <StatusRow headline={view.headline} /> : null}
             {view.step && step ? (
-              <StepCard busy={waiting} key={step.id} onAnswer={(given) => answerStep(step, given)} step={view.step} />
+              <StepCard busy={waiting} key={step.id} notDoneYet={view.step.byPerson && isSameStep(step, saidDone)} onAnswer={(given) => answerStep(step, given)} step={view.step} />
             ) : null}
-            {view.step?.kind === "approve" ? null : turnOffButton}
+            {view.step?.kind === "approve" && !view.step.byPerson ? null : turnOffButton}
           </section>
         );
       case "on":
