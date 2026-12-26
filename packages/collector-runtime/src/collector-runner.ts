@@ -56,6 +56,7 @@ import type {
   EnrollmentExchangeResponse,
   HeartbeatLastError,
   HeartbeatOutboxDiagnostics,
+  HeartbeatReadingDiagnostics,
   IngestBatchReceipt,
   SourceInstanceStateResponse,
   TerminalCollectionFact,
@@ -814,6 +815,8 @@ export interface CollectorRunConfig {
 }
 
 export interface CollectorRunResult {
+  /** Source read result, independent of the upload drain. */
+  reading?: HeartbeatReadingDiagnostics;
   /**
    * Transient local-device request dead letters requeued before the pre-scan
    * drain. Terminal dead letters stay dead-lettered and are not counted here.
@@ -987,6 +990,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       connector_id: config.connector.connector_id,
       outbox: buildHeartbeatOutboxDiagnostics(initialSummary, {
         backlogOpen: countOpenBacklogGaps(outbox, config.sourceInstanceId),
+        reading: outbox.readingDiagnostics(config.sourceInstanceId),
       }),
       records_pending: pendingOutboxWorkCount(initialSummary),
       source_instance_id: config.sourceInstanceId,
@@ -1069,6 +1073,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       connector_id: config.connector.connector_id,
       outbox: buildHeartbeatOutboxDiagnostics(postDrainSummary, {
         backlogOpen: countOpenBacklogGaps(outbox, config.sourceInstanceId),
+        reading: outbox.readingDiagnostics(config.sourceInstanceId),
       }),
       records_pending: pendingOutboxWorkCount(postDrainSummary),
       source_instance_id: config.sourceInstanceId,
@@ -1102,6 +1107,13 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       trustDeliveredRecords: destination !== "unverified",
     });
     const { done, bufferedState } = streamResult;
+    // Items that a connector says it skipped are a matter of coverage. The read still reached its end.
+    const readToTheEnd = done?.status === "succeeded" ? "complete" : "incomplete";
+    const reading = outbox.noteReading(
+      config.sourceInstanceId,
+      streamResult.scanBudgetExceeded ? "limited" : readToTheEnd,
+      streamResult.recordsQueued > 0
+    );
     const enqueueResult = {
       enqueuedBatches: streamResult.enqueuedBatches,
       recordsQueued: streamResult.recordsQueued,
@@ -1228,6 +1240,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         ...(finalDeadLetterError ? { last_error: finalDeadLetterError } : {}),
         outbox: buildHeartbeatOutboxDiagnostics(finalSummary, {
           backlogOpen: countOpenBacklogGaps(outbox, config.sourceInstanceId),
+          reading: outbox.readingDiagnostics(config.sourceInstanceId),
         }),
         records_pending: recordsPending,
         source_instance_id: config.sourceInstanceId,
@@ -1239,6 +1252,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
 
     return {
       autoRecoveredTransientDeadLetters,
+      reading,
       done,
       enqueuedBatches: enqueueResult.enqueuedBatches,
       flushedState: checkpointResult.flushedState,
@@ -1273,6 +1287,8 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       ...(config.runId ? { runId: config.runId } : {}),
       sourceInstanceId: config.sourceInstanceId,
     });
+    // A run that fails has not read the source. Without this, the last complete read would speak for every failed run.
+    outbox.noteReading(config.sourceInstanceId, "incomplete", false);
     // A throw after the "starting" heartbeat (connector child failure, unclean
     // exit, abort, protocol-parse error, drain transition error, …) would
     // otherwise leave "starting" as the last status the server ever saw — even
@@ -1329,6 +1345,7 @@ async function emitCorrectiveHeartbeatFromOutbox(input: {
     ...(lastError ? { last_error: lastError } : {}),
     outbox: buildHeartbeatOutboxDiagnostics(summary, {
       backlogOpen: countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId),
+      reading: input.outbox.readingDiagnostics(input.config.sourceInstanceId),
     }),
     records_pending: pendingOutboxWorkCount(summary),
     source_instance_id: input.config.sourceInstanceId,
@@ -1384,6 +1401,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     policy: input.autoPrunePolicy,
     sourceInstanceId: input.config.sourceInstanceId,
   });
+  const reading = input.outbox.noteReading(input.config.sourceInstanceId, "skipped", false);
   const summaryAfterGap = input.outbox.summary({
     sourceInstanceId: input.config.sourceInstanceId,
   });
@@ -1393,6 +1411,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     connector_id: input.config.connector.connector_id,
     outbox: buildHeartbeatOutboxDiagnostics(summaryAfterGap, {
       backlogOpen: countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId),
+      reading: input.outbox.readingDiagnostics(input.config.sourceInstanceId),
     }),
     records_pending: recordsPendingAfterGap,
     source_instance_id: input.config.sourceInstanceId,
@@ -1400,6 +1419,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
   });
   return {
     autoRecoveredTransientDeadLetters: input.autoRecoveredTransientDeadLetters,
+    reading,
     done: null,
     enqueuedBatches: 0,
     flushedState: null,
@@ -2594,6 +2614,7 @@ async function reportUncommittedCheckpoint(
       : {}),
     outbox: buildHeartbeatOutboxDiagnostics(summary, {
       backlogOpen: countOpenBacklogGaps(input.outbox, sourceInstanceId),
+      reading: input.outbox.readingDiagnostics(sourceInstanceId),
     }),
     records_pending: pendingOutboxWorkCount(summary),
     source_instance_id: sourceInstanceId,
@@ -4064,9 +4085,10 @@ function heartbeatStatusForOutbox(
 
 export function buildHeartbeatOutboxDiagnostics(
   summary: LocalDeviceOutboxSummary,
-  options: { backlogOpen?: number } = {}
+  options: { backlogOpen?: number; reading?: HeartbeatReadingDiagnostics | null } = {}
 ): HeartbeatOutboxDiagnostics {
   return {
+    ...(options.reading ? { reading: options.reading } : {}),
     backlog_open: Math.max(0, options.backlogOpen ?? 0),
     dead_letter: summary.deadLetter,
     leased: summary.leased,

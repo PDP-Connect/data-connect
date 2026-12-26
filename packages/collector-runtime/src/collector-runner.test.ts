@@ -804,6 +804,9 @@ test("a connector that does not request coverage cannot submit a positive DONE v
       /emitted unrequested DONE coverage/u
     );
     assert.equal(harness.terminalCommits.length, 0);
+    const reading = (harness.heartbeats.at(-1)?.outbox as { reading?: Record<string, unknown> } | undefined)?.reading;
+    assert.equal(reading?.state, "incomplete", "a failed run must not pass for a read");
+    assert.equal(reading?.last_complete_read_at, null);
   } finally {
     await harness.close();
   }
@@ -3599,6 +3602,8 @@ test("runCollectorConnector skips source scan when pre-existing durable work can
     });
 
     assert.equal(result.skippedScanForBacklog, true);
+    assert.equal(result.reading?.state, "skipped");
+    assert.deepEqual((harness.heartbeats.at(-1)?.outbox as { reading?: unknown } | undefined)?.reading, result.reading);
     assert.equal(result.recordsQueued, 0);
     assert.equal(result.sentBatches, 0);
     assert.equal(result.outboxSummary.ready, 1);
@@ -4632,6 +4637,8 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
     });
 
     assert.equal(result.scanBudgetExceeded, true);
+    assert.equal(result.reading?.state, "limited");
+    assert.deepEqual((harness.heartbeats.at(-1)?.outbox as { reading?: unknown } | undefined)?.reading, result.reading);
     assert.equal(result.done, null);
     assert.equal(result.enqueuedBatches, maxEnqueuedBatchesPerRun);
     assert.equal(result.recordsQueued, batchSize * maxEnqueuedBatchesPerRun);

@@ -42,6 +42,16 @@ test("a device with zero waiting records has no send-failure state", () => {
   assert.equal(sourceStatusWords(value, { now: NOW }).action, null);
 });
 
+test("reading stopped despite a recent check-in is a problem on the shared source row and page", () => {
+  const value = source({ source_kind: "local_device", local_device_progress: { records_pending: 0,
+    reading_stopped: { since: "2026-11-21T12:00:00Z", reason: "blocked", device_name: "Den PC" } } as RefConnectorSummary["local_device_progress"] });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.problem, true);
+  assert.equal(answer.row, 25);
+  assert.equal(answer.action?.kind, "view_device");
+  assert.match(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, /Den PC/);
+});
+
 function health(overrides: Partial<RefConnectionHealthSnapshot> = {}): RefConnectionHealthSnapshot {
   return {
     axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "idle" },

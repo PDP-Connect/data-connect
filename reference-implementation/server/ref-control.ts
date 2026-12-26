@@ -947,6 +947,7 @@ export interface ControllerLike {
  * heartbeat from painting another device's pill.
  */
 export interface LocalDeviceProgress {
+  readonly reading_stopped?: { since: string; reason: "limited" | "skipped" | "incomplete" | "blocked"; device_name: string | null };
   readonly device_name?: string | null;
   readonly source_instance_id?: string | null;
   readonly last_heartbeat_at: string | null;
@@ -7254,7 +7255,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     runtime: authoritativeEphemeralBrowserRuntime,
   });
   const browserSessionRepairCapable = connectionHasBrowserSessionRepairCapability(instance, manifest);
-  const localDeviceProgress = localDeviceBacked ? projectLocalDeviceProgress(outbox.heartbeats) : null;
+  const localDeviceProgress = localDeviceBacked ? projectLocalDeviceProgress(outbox.heartbeats, nowIso) : null;
   // Push-mode freshness is device-progress based. An idle, healthy heartbeat
   // proves current collection; an active outbox proves the collector is checking
   // in and draining. Stalled/unknown outboxes remain load-bearing and do not get

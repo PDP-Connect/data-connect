@@ -148,6 +148,32 @@ function withDb(fn: () => Promise<void>) {
   };
 }
 
+test("a collector that checks in but has stopped reading opens one notice, resolved on recovery", withDb(async () => {
+  const instance = "dsi_reading";
+  await seed([{ sourceInstanceId: instance, connectorInstanceId: makeDefaultAccountConnectorInstanceId("owner_local", "claude-code") }]);
+  const store = getDefaultDeviceExporterStore();
+  const stage = createDeviceSilenceStage();
+  const attention = getDefaultConnectorAttentionStore();
+  const fresh = isoAgo(5 * 60 * 1000);
+  const stopped = { state: "skipped", state_since: SILENT_AT, last_complete_read_at: SILENT_AT, last_progress_at: null };
+  await store.markSourceInstanceHeartbeat("dev_1", instance, { receivedAt: fresh, recordsPending: 0, status: "blocked",
+    outboxDiagnostics: { pending: 0, dead_letter: 0, backlog_open: 1, reading: stopped } });
+  const first = await stage.run({ nowIso: NOW });
+  const notice = first.opened.find(row => row.attentionId.startsWith(`att_device_reading_${instance}_`));
+  assert.ok(notice);
+  assert.equal((await attention.getAttentionById(notice.attentionId))?.reason_code, "device_collector_reading_stopped");
+  await markDelivered(first);
+  const next = new Date(NOW_MS + 60_000).toISOString();
+  await store.markSourceInstanceHeartbeat("dev_1", instance, { receivedAt: next, recordsPending: 0, status: "blocked",
+    outboxDiagnostics: { reading: stopped } });
+  assert.equal((await stage.run({ nowIso: next })).opened.some(row => row.attentionId === notice.attentionId), false);
+  const recovered = new Date(NOW_MS + 120_000).toISOString();
+  await store.markSourceInstanceHeartbeat("dev_1", instance, { receivedAt: recovered, recordsPending: 0, status: "healthy",
+    outboxDiagnostics: { reading: { state: "complete", state_since: recovered, last_complete_read_at: recovered, last_progress_at: recovered } } });
+  await stage.run({ nowIso: recovered });
+  assert.equal((await attention.getAttentionById(notice.attentionId))?.lifecycle, "resolved");
+}));
+
 test(
   "a collector quiet past the escalation threshold opens one attention record",
   withDb(async () => {
