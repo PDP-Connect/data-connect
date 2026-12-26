@@ -39,14 +39,18 @@ for (const line of readFileSync(log, "utf8").trim().split("\n")) {
 	if (!answer) continue;
 	const prompt = answer.requests.map((request, i) => {
 		const model = planCompletion(request).generate;
+		// The engine continues a last assistant message instead of opening a new turn.
+		const continues = model.continueFinalMessage ?? (model.chat.at(-1)?.role === "assistant" || undefined);
 		const template = {
 			...model.templateVariables,
+			...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
 			...(model.thinking === undefined ? {} : { enableThinking: model.thinking }),
-			addGenerationPrompt: true,
+			addGenerationPrompt: !continues && model.addGenerationPrompt !== false,
+			...(continues ? { continueFinalMessage: continues } : {}),
 		};
-		// The engine writes earlier tool-only turns this way when thinking is off.
+		// The engine writes earlier tool-only turns this way when the reply cannot think.
 		const format = knownModelMeta((request as { model: string }).model)?.toolFormat ?? "lfm3";
-		const chat = withSpaceBeforeCalls(model.chat, format, model.thinking === false);
+		const chat = withSpaceBeforeCalls(model.chat, format, model.thinking === false || model.thinkingBudgetTokens === 0);
 		const total = tokenizer.encodeChat(chat, { ...template, tools: model.tools }).length;
 		if (total !== answer.turns[i]?.usage.promptTokens) {
 			throw new Error(`Token replay disagrees with the engine on step ${i + 1}`);
