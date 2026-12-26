@@ -226,6 +226,8 @@ test("an exact fit reaches DONE and commits STATE without opening a budget gap",
   assert.equal(result.enqueuedBatches, 2);
   assert.equal(result.recordsQueued, 4);
   assert.equal(result.scanBudgetExceeded, false);
+  assert.equal(result.reading?.state, "complete");
+  assert.ok(result.reading?.last_complete_read_at);
   assert.equal(result.done?.status, "succeeded");
   assert.deepEqual(f.gaps, []);
   assert.deepEqual(f.received, ["r-0", "r-1", "r-2", "r-3"]);
@@ -239,6 +241,9 @@ test("one new record over the cap opens one gap and the next scan sends only the
   assert.equal(first.enqueuedBatches, 2);
   assert.equal(first.recordsQueued, 4);
   assert.equal(first.scanBudgetExceeded, true);
+  assert.equal(first.reading?.state, "limited");
+  assert.equal(first.reading?.last_complete_read_at, null);
+  assert.ok(first.reading?.last_progress_at);
   assert.equal(first.flushedState, null);
   assert.deepEqual(f.gaps, ["policy_budget"]);
   assert.deepEqual(f.received, ["r-0", "r-1", "r-2", "r-3"]);
@@ -246,6 +251,8 @@ test("one new record over the cap opens one gap and the next scan sends only the
   const next = await f.run();
   assert.equal(next.recordsQueued, 1);
   assert.equal(next.scanBudgetExceeded, false);
+  assert.equal(next.reading?.state, "complete");
+  assert.ok(next.reading?.last_complete_read_at);
   assert.equal(next.done?.status, "succeeded");
   assert.deepEqual(f.gaps, ["policy_budget"]);
   assert.deepEqual(f.received, ["r-0", "r-1", "r-2", "r-3", "r-4"]);

@@ -21,8 +21,8 @@ function sourceFiles(dir: string): string[] {
 const TELLS_TO_RELOAD = /\b(?:reload|refresh)(?:ing)?\b(?: (?:this|the) (?:page|catalog))?(?:(?: to| and| before)\b|\.(?!current))|>\s*(?:Reload|Refresh)\s*<|^\s*(?:Reload|Refresh)\s*$/i;
 const COMMENT = /^\s*(?:\/\/|\*|\/\*|import )/;
 // Not pages a person reads as instructions: a lost GPU context in the in-browser model needs a new page and has no in-page
-// retry (lib/ask/engine/engine-model.ts), and "Reload" on a developer-only local source reloads that source, not the page.
-const NOT_PAGE_INSTRUCTIONS = ["lib/ask/engine/engine-model.ts", "app/(console)/sources/add/local-connector-sources-panel.tsx"];
+// retry (lib/ask/engine/engine-model.ts).
+const NOT_PAGE_INSTRUCTIONS = ["lib/ask/engine/engine-model.ts"];
 
 test("no page text tells a person to reload or refresh; a retry by hand is a Try again button", () => {
   const found: string[] = [];

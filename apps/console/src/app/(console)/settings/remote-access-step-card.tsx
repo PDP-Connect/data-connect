@@ -65,6 +65,8 @@ export function StepCard({ step, busy, notDoneYet = false, onAnswer }: { step: S
   }
   const problem = step.kind === "value" ? valueProblem(step.format, input) : null;
   const typed = input.trim() !== "";
+  // An "open" step without its page leaves the person nothing to do, so there is nothing to call done.
+  const canBeDone = step.byPerson && (step.kind !== "open" || step.link !== null || step.command !== null);
   return (
     <section aria-label="Remote access step" className="rr-g-stack">
       {step.title ? step.confirm ? <h2 className="rr-g-text-body font-medium">{step.title}</h2> : <h3 className="pdpp-label">{step.title}</h3> : null}
@@ -185,7 +187,10 @@ export function StepCard({ step, busy, notDoneYet = false, onAnswer }: { step: S
           <CopyButton label={COPY_DETAILS} text={step.support} />
         </div>
       ) : null}
-      {step.byPerson ? (
+      {step.byPerson && !canBeDone ? (
+        <p className="rr-g-text-body" role="alert">The page for this step is unavailable. Turn off remote access and try again.</p>
+      ) : null}
+      {canBeDone ? (
         <div className="rr-g-buttons">
           {step.link ? (
             <OpenExternalLink className={buttonClass({ tone: "filled" })} href={step.link} rel="noreferrer" target="_blank">

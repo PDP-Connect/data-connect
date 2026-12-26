@@ -281,7 +281,7 @@ test("journal cleanup finishes when the emptied connector directory is already g
 });
 
 // A journal directory that is a symlink would send journal writes, reads, lists and deletes outside the data directory.
-const RE_JOURNAL_SYMLINK = /symbolic link/;
+const RE_JOURNAL_SYMLINK = /symbolic-link/;
 
 function symlinkedJournalDir(t: TestContext): { dataDir: string; outside: string } {
   const dataDir = tempDataDir(t);

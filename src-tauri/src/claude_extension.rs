@@ -6,6 +6,7 @@
 //! its install window. The webview cannot do this: it has no downloads, and it
 //! may not open a file.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -18,6 +19,34 @@ const FILE_NAME: &str = "DataConnect.mcpb";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 const NOT_SAVED: &str = "DataConnect could not save the file for Claude. Try again.";
+const DOWNLOADS_PERMISSION: &str =
+    "DataConnect could not save the file for Claude. Check System Settings > Privacy & Security > Files and Folders > DataConnect > Downloads Folder, then press “Add to Claude” again.";
+// Darwin EPERM. EACCES (13), a full disk, and download errors have other causes.
+const MAC_EPERM: i32 = 1;
+
+#[derive(Debug)]
+enum SaveError {
+    Other(String),
+    Write(io::Error),
+}
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Other(error) => f.write_str(error),
+            Self::Write(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+fn save_error_message(error: &SaveError, macos: bool) -> &'static str {
+    match error {
+        SaveError::Write(error) if macos && error.raw_os_error() == Some(MAC_EPERM) => {
+            DOWNLOADS_PERMISSION
+        }
+        _ => NOT_SAVED,
+    }
+}
+
 /// Shown when no app here opens the file: the Claude app is missing, or too old to know it.
 const NOT_OPENED: &str =
     "Claude did not open. Get or update the Claude app, then press “Add to Claude” again.";
@@ -28,7 +57,7 @@ pub(crate) fn save_and_open(app: AppHandle, console_origin: tauri::Url) {
         let problem = match save(&app, &console_origin).await {
             Err(error) => {
                 log::error!("claude extension: not saved: {error}");
-                Some(NOT_SAVED)
+                Some(save_error_message(&error, cfg!(target_os = "macos")))
             }
             Ok(file) => {
                 // `open::that` waits for the opener, so its refusal ("no app for this file") is known.
@@ -55,13 +84,13 @@ pub(crate) fn save_and_open(app: AppHandle, console_origin: tauri::Url) {
     });
 }
 
-async fn save(app: &AppHandle, console_origin: &tauri::Url) -> Result<PathBuf, String> {
+async fn save(app: &AppHandle, console_origin: &tauri::Url) -> Result<PathBuf, SaveError> {
     let folder = app
         .path()
         .download_dir()
-        .map_err(|error| error.to_string())?;
-    let content = fetch(console_origin).await?;
-    write(&folder, &content)
+        .map_err(|error| SaveError::Other(error.to_string()))?;
+    let content = fetch(console_origin).await.map_err(SaveError::Other)?;
+    write(&folder, &content).map_err(SaveError::Write)
 }
 
 async fn fetch(console_origin: &tauri::Url) -> Result<Vec<u8>, String> {
@@ -87,10 +116,10 @@ async fn fetch(console_origin: &tauri::Url) -> Result<Vec<u8>, String> {
     Ok(content.to_vec())
 }
 
-fn write(folder: &Path, content: &[u8]) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+fn write(folder: &Path, content: &[u8]) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
     let file = folder.join(FILE_NAME);
-    std::fs::write(&file, content).map_err(|error| error.to_string())?;
+    std::fs::write(&file, content)?;
     Ok(file)
 }
 
@@ -98,6 +127,21 @@ fn write(folder: &Path, content: &[u8]) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn only_a_macos_write_eperm_suggests_downloads_permission() {
+        let refused = SaveError::Write(io::Error::from_raw_os_error(MAC_EPERM));
+        assert_eq!(save_error_message(&refused, true), DOWNLOADS_PERMISSION);
+        assert_eq!(save_error_message(&refused, false), NOT_SAVED);
+        for errno in [13, 28, 30] {
+            let error = SaveError::Write(io::Error::from_raw_os_error(errno));
+            assert_eq!(save_error_message(&error, true), NOT_SAVED);
+        }
+        assert_eq!(
+            save_error_message(&SaveError::Other("Operation not permitted".into()), true),
+            NOT_SAVED
+        );
+    }
 
     /// Answers one request with `status` and `body`, and returns the request's first line.
     fn console(

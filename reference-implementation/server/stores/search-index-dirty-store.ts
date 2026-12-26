@@ -254,6 +254,30 @@ export async function recordSearchIndexDirtyFailure(
   return result.changes > 0;
 }
 
+/** Exact persisted reason for a configured model that cannot yet load. */
+export const SEMANTIC_MODEL_UNAVAILABLE_ERROR =
+  "semantic_fields is declared for this stream but the configured model cannot load; semantic sync is unproven, dirty flag retained";
+
+/** On a readiness edge, release only automatic pauses caused by that model.
+ * Advance the revision to fence stale failures, while carrying forward the
+ * proof of words for this same revision. No new content mark was made.
+ */
+export async function rearmUnavailableSemanticModelScopes(_scope: SystemScope, generation: number): Promise<number> {
+  assertCurrentStorageGeneration(generation);
+  if (isPostgresStorageBackend()) {
+    const result = await postgresQuery(
+      `UPDATE search_index_dirty
+       SET attempts = 0, next_attempt_at = NULL, last_error = NULL,
+           words_checked_revision = CASE WHEN words_checked_revision = revision THEN revision + 1 ELSE words_checked_revision END,
+           revision = revision + 1
+       WHERE dirty <> 0 AND operator_parked = 0 AND next_attempt_at IS NOT NULL AND last_error = $1`,
+      [SEMANTIC_MODEL_UNAVAILABLE_ERROR]
+    );
+    return result.rowCount ?? 0;
+  }
+  return exec(referenceQueries.searchIndexDirtyRearmSemanticModel, [SEMANTIC_MODEL_UNAVAILABLE_ERROR]).changes;
+}
+
 /**
  * Diagnostic-only failure message for write-path (non-reconcile) index
  * maintenance failures. Touches `last_error` only: attempts/backoff belong to
@@ -322,7 +346,8 @@ export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise
 /**
  * SQLite: may this scope's index lack something? An ingest mark alone does not
  * say so (the write also wrote its index rows); a queued exact check, a failed
- * index write or a failed repair does. PostgreSQL asks the same in
+ * index write or a failed repair does, unless words were proved at this same
+ * revision and only meanings are still pending. PostgreSQL asks the same in
  * `postgresLexicalStreamGaps`.
  */
 export function isSearchIndexScopeUnproven(key: SearchIndexScopeKey): boolean {
@@ -363,7 +388,9 @@ export async function listDirtySearchIndexScopes(
          AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
          AND ($3::text IS NULL OR connector_id = $3)
          AND ($4::text IS NULL OR connector_instance_id = $4)
-       ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
+       ORDER BY CASE WHEN words_checked_revision = revision AND ROW_NUMBER() OVER (
+           PARTITION BY words_checked_revision = revision ORDER BY marked_at, connector_instance_id, stream
+         ) > 1 THEN 1 ELSE 0 END, marked_at ASC, connector_instance_id ASC, stream ASC
        LIMIT $1`,
       [limit, new Date().toISOString(), filter.connectorId ?? null, filter.connectorInstanceId ?? null]
     );

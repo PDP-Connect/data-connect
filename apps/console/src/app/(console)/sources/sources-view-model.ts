@@ -665,7 +665,7 @@ export function isSourceBehind(instance: SourceInstanceView): boolean {
   if (instance.lastRunFailed || instance.lastRunStopped) return true;
   const row = instance.statusWords.row;
   // Row 4: its connector cannot run here, so it is not syncing on any schedule, whatever its schedule says.
-  return row === 4 || (Boolean(instance.listSync?.at) && row >= 14 && row <= 16);
+  return row === 4 || row === 25 || (Boolean(instance.listSync?.at) && row >= 14 && row <= 16);
 }
 
 function sourceScopeForSummary(summary: RefConnectorSummary, revoked: boolean): SourceInstanceView["sourceScope"] {

@@ -16,7 +16,7 @@ Object.assign(globalThis, { React });
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 
 test("seeded detail scenarios render the shared sentence and row for each status", () => {
-  for (let row = 1; row <= 24; row += 1) {
+  for (let row = 1; row <= 25; row += 1) {
     const model = buildRecoveryDemoModel(row as SourceStatusRow);
     const status = sourceStatusWords(model.source, { now: NOW });
     const sentence = sourceStateSentence(model.source, { now: NOW, name: model.displayName });

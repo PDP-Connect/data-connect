@@ -87,6 +87,13 @@ export interface EnrollmentExchangeResponse {
  * heartbeat. Reference-only and additive: counts/timestamps only, no
  * local paths, payloads, cookies, or auth material.
  */
+export interface HeartbeatReadingDiagnostics {
+  last_complete_read_at: string | null;
+  last_progress_at: string | null;
+  state: "complete" | "limited" | "skipped" | "incomplete";
+  state_since: string;
+}
+
 export interface HeartbeatOutboxDiagnostics {
   backlog_open?: number;
   dead_letter: number;
@@ -101,6 +108,8 @@ export interface HeartbeatOutboxDiagnostics {
    */
   oldest_retrying_at?: string | null;
   pending: number;
+  /** Source reading, separate from delivery; optional for older peers. */
+  reading?: HeartbeatReadingDiagnostics;
   retrying: number;
   stale_leases: number;
   succeeded: number;

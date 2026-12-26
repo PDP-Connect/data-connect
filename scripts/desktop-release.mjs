@@ -205,13 +205,32 @@ function prepare() {
   console.log(`Release ${tag} from ${sha}; desktop baseline ${base}`)
 }
 
+// Re-read published desktop releases at publication time, not when the
+// draft was reserved: an older build may be rerun after a newer publication.
+function publish(tag) {
+  if (!tag?.startsWith("v") || !VERSION.test(tag.slice(1)))
+    throw new Error("Expected vX.Y.Z")
+  const repo = process.env.GITHUB_REPOSITORY
+  if (!repo) throw new Error("GITHUB_REPOSITORY is required")
+  const releases = JSON.parse(
+    gh(["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`])
+  ).flat()
+  const latest = !releases.some(
+    r => isCompleteDesktopRelease(r) &&
+      compareVersions(r.tag_name.slice(1), tag.slice(1)) > 0
+  )
+  gh(["release", "edit", tag, "--repo", repo, "--draft=false",
+    "--prerelease=false", `--latest=${latest}`])
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   if (process.argv[2] === "set-version") setBuildVersion(process.argv[3])
   else if (process.argv[2] === "prepare") prepare()
+  else if (process.argv[2] === "publish") publish(process.argv[3])
   else if (process.argv[2] === "plan") plan(process.argv[3])
   else
-    throw new Error("Usage: desktop-release.mjs plan [ref] | prepare | set-version vX.Y.Z")
+    throw new Error("Usage: desktop-release.mjs plan [ref] | prepare | publish vX.Y.Z | set-version vX.Y.Z")
 }

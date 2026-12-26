@@ -488,3 +488,31 @@ test("a same-commit prerelease, empty or incomplete release is not treated as re
   sameCommit(release("v0.7.64", { assets: [] }), "v0.7.65")
   sameCommit(release("v0.7.64", { assets: assets.slice(1) }), "v0.7.65")
 })
+
+test("publisher does not make a rerun of an older desktop release latest", t => {
+  const r = prepareFixture(t, {
+    releasePages: [[release("v0.7.63")], [release("v0.10.0")]],
+  }, ["publish", "v0.9.9"])
+  assert.equal(r.status, 0, r.stderr)
+  const edit = r.calls.find(c => c[0] === "gh" && c[1] === "release")
+  assert.deepEqual(edit, ["gh", "release", "edit", "v0.9.9", "--repo",
+    "PDP-Connect/data-connect", "--draft=false", "--prerelease=false", "--latest=false"])
+  assert.ok(r.calls[0].includes("--paginate"))
+})
+
+test("publisher marks newest completed desktop version latest, including draft resumption", t => {
+  const r = prepareFixture(t, { releases: [
+    release("v0.9.9"),
+    release("v0.10.0", { draft: true }),
+    release("v9.0.0", { assets: [] }),
+    release("v9.1.0", { prerelease: true }),
+  ] }, ["publish", "v0.10.0"])
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.calls.some(c => c[1] === "release" && c.includes("--latest=true")))
+})
+
+test("publisher rejects malformed tags before reading releases or editing", t => {
+  const r = prepareFixture(t, {}, ["publish", "latest"])
+  assert.notEqual(r.status, 0)
+  assert.deepEqual(r.calls, [])
+})

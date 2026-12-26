@@ -736,6 +736,7 @@ import { runHybridSearch } from "./search-hybrid.ts";
 import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
 import { holdOldWordsPasses, upgradeLexicalWords } from "./search-words-upgrade.ts";
 import {
+  canDeferUnavailableDeviceSemanticWork,
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
   configureSemanticBackend,
@@ -2080,14 +2081,10 @@ async function ensureReferenceConnectorCatalogEntry(
     throw Object.assign(new Error(localCollectorResult.reason), { code: "local_collector_profile_repair_required" });
   }
   if (localCollectorResult.kind === "verified") {
-    // Persist the catalog row + advance generations, but SKIP retrieval-index
-    // backfill. Enroll is a control-plane op; the backfill enters the
-    // connector-instance writer-admission fence (withConnectorInstanceWrite →
-    // pg_try_advisory_lock) shared with bulk ingest, which starves enrollment.
-    // It is also a no-op for a fresh enroll (the new instance has no records to
-    // index); real retrieval-index maintenance happens on the ingest write path
-    // and on any manifest (re)registration. See
-    // decouple-device-enrollment-from-ingest-writer-admission design D1.
+    // Enroll is a control-plane operation. Publish a changed manifest and
+    // durable derived repair work in the same transaction; the repair sweep
+    // handles existing instances afterwards. An equal manifest is not a new
+    // publication and must not scan the stored history.
     const pinned = localCollectorResult.manifest;
     // The write depends on what is stored, so it takes the lock that installs
     // hold. Otherwise an install that finishes between the read and the write
@@ -2096,7 +2093,9 @@ async function ensureReferenceConnectorCatalogEntry(
       const stored = await getReadableConnectorManifest(pinned.connector_id);
       if (storedProfileIsLater(pinned, stored)) return;
       await registerConnector(await deviceProfileToStore(pinned), {
-        backfillRetrievalIndexes: false,
+        queueDerivedRepair: true,
+        skipDerivedRepair: true,
+        skipIfAlreadyRegistered: true,
         keepServerMadeSourceId: true,
         // The server's own shipped manifest: a trusted publication, so it may
         // supersede the accepted content recorded for its version.
@@ -7852,7 +7851,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hashDeviceSecret,
     ingestDeviceRecords,
     insertOrReplayRecordRejection: insertOrReplayHostedRecordRejection,
-    isDeviceSemanticAttemptSupported: supportsDeviceSemanticAttemptDeadline,
+    isDeviceSemanticAttemptSupported: () =>
+      supportsDeviceSemanticAttemptDeadline() || canDeferUnavailableDeviceSemanticWork(),
     maintainDeviceRecordIndexes,
     makeConnectorInstanceSourceBindingKey,
     pdppError,
@@ -9890,7 +9890,12 @@ async function startServerOwned(
   // and design-notes/postgres-runtime-boundary-sqlite-classification-2026-05-28.md.
   const sqliteInitPath = storageBackend.backend === "postgres" ? ":memory:" : opts.dbPath || DB_PATH;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.configAndLogger);
+  const preparingMarker = createPreparingRecordsMarker(
+    sqliteInitPath === ":memory:" ? null : preparingRecordsMarkerPath(process.env, sqliteInitPath)
+  );
+  preparingMarker.clear();
   await initDb(sqliteInitPath, {
+    preparing: preparingMarker,
     ...(opts.sqliteBusyTimeoutMs === null ? {} : { busyTimeoutMs: opts.sqliteBusyTimeoutMs }),
     onSchemaRetry: ({ attempt, delay, err }: { attempt: number; delay: number; err: unknown }) => {
       const errObj = err as Record<string, unknown> | null | undefined;
@@ -9937,10 +9942,6 @@ async function startServerOwned(
     // are built here, before anything listens or writes: this is the only moment a long build cannot block a write
     // (sqlite-relation-key-indexes.ts). A store whose rows times indexes passes the start-up bound stays deferred.
     // While the app runs, only a small store builds them.
-    const preparingMarker = createPreparingRecordsMarker(
-      preparingRecordsMarkerPath(process.env, sqliteInitPath)
-    );
-    preparingMarker.clear();
     try {
       settleSqliteRelationKeyIndexes(getDb() as unknown as SqliteIndexDatabase, {
         log: (message) => logger.info(message),

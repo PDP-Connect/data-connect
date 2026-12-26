@@ -18,7 +18,7 @@ import { deleteAllRecords, ingestRecord } from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
-import { listDirtySearchIndexScopes, markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, rearmSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
+import { isSearchIndexScopeUnproven, isSearchIndexScopeDirty, listDirtySearchIndexScopes, markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, rearmSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -244,5 +244,73 @@ test("without its row indexes the word index stays right, and the next start bri
     configureSemanticBackend(null);
     closeDb();
     rmSync(folder, { force: true, recursive: true });
+  }
+});
+
+test("SQLite does not mark proved words unproven just because meanings await repair", async () => {
+  await withList(async () => {
+    const key = { connectorInstanceId: INSTANCE, stream: "items" };
+    await markEverythingAnew();
+    assert.equal(isSearchIndexScopeUnproven(key), true);
+    assert.equal((await roundAfterTheWait()).outcome, "failed");
+    assert.equal(await isSearchIndexScopeDirty(key), true);
+    assert.equal(isSearchIndexScopeUnproven(key), false);
+    await save("new");
+    assert.equal(isSearchIndexScopeUnproven(key), true);
+    await roundAfterTheWait();
+    assert.equal(isSearchIndexScopeUnproven(key), false);
+  });
+});
+
+test("a stream that waits only for search by meaning gets its turn while others always have new words", async () => {
+  initDb(":memory:");
+  try {
+    const waiting = { connectorId: CONNECTOR, connectorInstanceId: INSTANCE, stream: "items" };
+    markSearchIndexDirtySqlite(waiting, "2026-07-16T00:00:00.000Z", true);
+    getDb().prepare("UPDATE search_index_dirty SET words_checked_revision = revision").run();
+    // More than one round's worth of older and newer streams whose words are never checked for long.
+    for (let i = 0; i < 40; i += 1) {
+      const busy = { connectorId: CONNECTOR, connectorInstanceId: `cin_busy_${i}`, stream: "items" };
+      markSearchIndexDirtySqlite(busy, `2026-07-${i < 3 ? 15 : 17}T00:00:00.000Z`, true);
+    }
+    const page = await listDirtySearchIndexScopes(5);
+    assert.ok(page.some((scope) => scope.connectorInstanceId === INSTANCE));
+  } finally {
+    closeDb();
+  }
+});
+
+test("a full round reaches a newer stream with unchecked words before older ones that only wait for the model", async () => {
+  initDb(":memory:");
+  try {
+    const checkWords = (key: { connectorInstanceId: string; stream: string }) =>
+      getDb()
+        .prepare(
+          "UPDATE search_index_dirty SET words_checked_revision = revision WHERE connector_instance_id = ? AND stream = ?"
+        )
+        .run(key.connectorInstanceId, key.stream);
+    for (let i = 0; i < 30; i += 1) {
+      const old = { connectorId: CONNECTOR, connectorInstanceId: `cin_old_${i}`, stream: "items" };
+      markSearchIndexDirtySqlite(old, "2026-07-15T00:00:00.000Z", true);
+      checkWords(old);
+    }
+    const newer = { connectorId: CONNECTOR, connectorInstanceId: INSTANCE, stream: "items" };
+    markSearchIndexDirtySqlite(newer, "2026-07-16T00:00:00.000Z", true);
+    for (const pageSize of [5, 25]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Two small reads of one list, in order.
+      const page = await listDirtySearchIndexScopes(pageSize);
+      assert.equal(page.length, pageSize);
+      assert.deepEqual(
+        page.slice(0, 2).map((scope) => scope.connectorInstanceId),
+        ["cin_old_0", INSTANCE],
+        "the oldest that waits for the model keeps its turn, the new words come next"
+      );
+    }
+    checkWords(newer);
+    assert.equal((await listDirtySearchIndexScopes(5))[0]?.connectorInstanceId, "cin_old_0", "oldest first again");
+    markSearchIndexDirtySqlite({ ...newer, connectorInstanceId: "cin_old_29" }, "2026-07-17T00:00:00.000Z");
+    assert.equal((await listDirtySearchIndexScopes(5))[1]?.connectorInstanceId, "cin_old_29", "new entries, new check");
+  } finally {
+    closeDb();
   }
 });

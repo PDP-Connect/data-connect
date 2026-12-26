@@ -12,6 +12,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMainModule } from "./is-main-module.js"
 import { resolveNodeBinary } from "./resolve-node-binary.mjs"
+import { StartupPortCollision, observeStartupOutput, retryPortStartup } from "./retry-port-startup.mjs"
 
 const PROJECT_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)))
 
@@ -224,6 +225,8 @@ export async function waitForConsole(port, observed, request) {
       lastError = error instanceof Error ? error : new Error(String(error))
     }
 
+    const ended = observed.result()
+    if (ended) throw ended.error ?? new Error(`Console exited before readiness (${ended.code ?? ended.signal})`)
     if (response) {
       const root = assertConsoleRootResponse(response)
       const location = response.headers.get("location") || ""
@@ -305,7 +308,11 @@ async function assertAgentRoutes(request, port) {
   }
 }
 
-export async function smokeConsoleStack({
+export async function smokeConsoleStack(options = {}) {
+  return retryPortStartup(() => startConsoleSmoke(options))
+}
+
+async function startConsoleSmoke({
   nodeBinary,
   profile = "release",
   projectRoot = PROJECT_ROOT,
@@ -347,6 +354,8 @@ export async function smokeConsoleStack({
   })
   let child
   let observed
+  let classifyStartup
+  let ready = false
   let smokeResult
   let smokeError
   let shutdownError
@@ -374,12 +383,14 @@ export async function smokeConsoleStack({
         PDPP_RS_URL: referenceUrl,
         PORT: String(consolePort),
       },
-      stdio: ["pipe", "inherit", "inherit"],
+      stdio: ["pipe", "pipe", "pipe"],
     })
     observed = observeConsoleChild(child)
+    classifyStartup = observeStartupOutput(child)
     const request = createConsoleRequester(requestOptions)
 
     const response = await waitForConsole(consolePort, observed, request)
+    ready = true
     await assertConsoleFavicon(request, consolePort)
     for (const pathname of [
       "/.well-known/oauth-authorization-server",
@@ -393,9 +404,10 @@ export async function smokeConsoleStack({
     await assertAgentRoutes(request, consolePort)
     smokeResult = { response, stageDirectory }
   } catch (error) {
-    smokeError = error
+    smokeError = !ready && classifyStartup ? await classifyStartup(error, observed) : error
   } finally {
-    if (child && observed) {
+    // The collision marker requires an observed nonzero exit and drained pipes.
+    if (child && observed && !(smokeError instanceof StartupPortCollision)) {
       try {
         await stopConsoleChild(child, observed, shutdownOptions)
       } catch (error) {
@@ -411,6 +423,7 @@ export async function smokeConsoleStack({
       rmSync(runDirectory, { force: true, maxRetries: 5, recursive: true, retryDelay: 200 })
     } catch (error) {
       console.warn(`[console-stack-smoke] could not remove ${runDirectory}: ${error.message}`)
+      if (smokeError instanceof StartupPortCollision) shutdownError ??= error
     }
   }
 

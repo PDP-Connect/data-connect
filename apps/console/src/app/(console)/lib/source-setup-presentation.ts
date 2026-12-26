@@ -5,12 +5,8 @@
  * Owner-safe presentation of a connector catalog entry's setup disposition.
  *
  * This is the single source of truth for how a setup-plan disposition becomes
- * owner-facing copy: one status label + tone, one short guidance line, one
- * primary next action, and the picker sort rank. Both the Sources "Add source"
- * catalog (first-account setup) and the Sources page's per-source add-account
- * projection (adding ANOTHER account to a source that already has data) consume
- * it, so the two surfaces can never drift into two different vocabularies for
- * the same disposition.
+ * owner-facing copy: a short guidance line and primary next action. The Add
+ * source catalog and detail routes share the same setup decisions.
  *
  * It introduces NO new classification truth — `disposition` already comes from
  * the shared reference setup planner via `buildConnectorCatalog`. This module
@@ -31,25 +27,9 @@ import {
   connectorInstallRowModel,
 } from "./connector-install-presentation.ts";
 
-export interface SourceSetupStatus {
-  /** One short owner-facing exception label; supported is the implied default. */
-  label: string | null;
-  /** Plain-language explanation for an exception label, exposed as a tooltip. */
-  description: string;
-  /** Tailwind classes for the badge tone. */
-  tone: string;
-}
-
 export interface SourceSetupAction {
   href: string;
   label: string;
-}
-
-export function publicTierLabel(tier: ConnectorCatalogEntry["publicTier"]): string {
-  if (tier === "unknown") {
-    return "Tier not declared";
-  }
-  return tier === "development" ? "In development" : tier.charAt(0).toUpperCase() + tier.slice(1);
 }
 
 /**
@@ -93,75 +73,11 @@ function isUnavailableSetupEntry(entry: ConnectorCatalogEntry): boolean {
   );
 }
 
-/**
- * Whether adding a new account for this disposition is self-service today.
- *
- * `self_service` — the owner can add an account now from a shipped surface
- *   (static-secret capture form, local-collector enrollment, browser-session
- *   connect-account flow).
- * `packaged_path_pending` — supported-direction source whose in-dashboard add
- *   path is still being productized (browser-bound or manual-upload pending).
- *   Existing data keeps working; this is honest about add-new, never demotion
- *   copy.
- * `deployment_prerequisite` — add-new is blocked on instance-level provider
- *   app config, not a per-account step.
- * `experimental_opt_in` — a real setup path exists, but no owner has completed
- *   a live proof run yet. Requires an explicit owner opt-in; never shown in
- *   the normal self-service list.
- * `not_self_service` — no shipped owner add path yet (proof-gated / unsupported
- *   / unknown). Visible so it never reads as omission.
- */
-export type AddAccountSupport =
-  | "self_service"
-  | "packaged_path_pending"
-  | "deployment_prerequisite"
-  | "experimental_opt_in"
-  | "not_self_service";
-
 export type SourceSetupAvailability =
   | "available_now"
   | "requires_server_setup"
   | "experimental_opt_in"
   | "not_available_here";
-
-/** Owner-facing picker order: actionable dispositions first, unsupported last. */
-export function sourceSetupRank(entry: ConnectorCatalogEntry): number {
-  // Entries with no account-setup path sort last, whatever their package state:
-  // installing a package never creates a setup path.
-  if (sourceSetupRowIsUnavailable(entry)) {
-    return 10;
-  }
-  if (isUnavailableSetupEntry(entry)) {
-    return 8;
-  }
-  switch (entry.disposition) {
-    case "local_collector_enroll":
-      return 0;
-    case "static_secret_connect":
-      return 1;
-    case "browser_collector_manual":
-      return 2;
-    case "manual_upload_connect":
-      return 3;
-    case "manual_upload_pending":
-      return 4;
-    case "provider_auth_connect":
-      return 5;
-    case "provider_auth_deployment_blocked":
-      return 6;
-    case "browser_bound_runbook":
-    case "local_collector_unproven":
-    case "provider_auth_proof_gated":
-      return 7;
-    case "static_secret_experimental":
-      return 9;
-    case "api_network_unsupported":
-    case "unknown_unsupported":
-      return 8;
-    default:
-      return 9;
-  }
-}
 
 /**
  * A browser connector's account setup comes from its package. A manifest-only
@@ -181,151 +97,6 @@ function browserSetupAwaitsPackage(entry: ConnectorCatalogEntry): boolean {
     return entry.readiness.action === "install" || entry.readiness.action === "repair";
   }
   return entry.registrationStatus === undefined;
-}
-
-/**
- * Whether account setup has no action for this disposition and tier, and no
- * package step can create one. For most dispositions installing a package makes
- * an existing setup path reachable but never creates one, so an entry for which
- * this is true is not installable either. A browser connector is the exception:
- * see {@link browserSetupAwaitsPackage}. Entries without a `registrationStatus`
- * (manifest-only entries, the ones that precede their package) are judged on
- * disposition and tier alone, except for that case.
- */
-export function sourceSetupRowIsUnavailable(entry: ConnectorCatalogEntry): boolean {
-  return sourceSetupAction(entry) === null && !browserSetupAwaitsPackage(entry);
-}
-
-/** The owner-facing status label + tone for first-account setup. */
-export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStatus {
-  if (entry.deploymentReadiness.state === "unchecked") {
-    return {
-      description: "Couldn’t check this source’s setup. Try again.",
-      label: "Couldn’t check setup",
-      tone: "border-border bg-muted/30 text-muted-foreground",
-    };
-  }
-  if (entry.publicTier === "development") {
-    // The tier says how much live-account proof exists. Whether the owner can
-    // act now is the server's readiness verdict, shown separately.
-    return {
-      description: "This connector has a setup path, but it has not completed live-account validation.",
-      label: publicTierLabel(entry.publicTier),
-      tone: "border-border bg-muted/30 text-muted-foreground",
-    };
-  }
-  if (entry.publicTier === "preview") {
-    return {
-      description: "This setup path is implemented but has not completed live validation. Use non-critical data.",
-      label: publicTierLabel(entry.publicTier),
-      tone: "border-[color:var(--warning)]/30 bg-status-warning-bg text-status-warning-fg",
-    };
-  }
-  if (isUnavailableSetupEntry(entry)) {
-    return {
-      description: "This dashboard cannot offer a working setup path for this connector yet.",
-      label: "Not available here",
-      tone: "border-border bg-muted/30 text-muted-foreground",
-    };
-  }
-  // hasDashboardSetupPath entries that are NOT yet owner-actionable have a
-  // real browser-session page but have not cleared the separate live-proof
-  // roster -- the same honest "implemented, not yet live-validated" fact
-  // `static_secret_experimental` names elsewhere, so this reuses that exact
-  // label/tone rather than either "Ready to set up" (overclaiming proof this
-  // connector does not have yet) or "Not available here" (denying the setup
-  // path this row is about to render).
-  if (hasDashboardSetupPath(entry) && !isOwnerActionableEntry(entry)) {
-    return {
-      description: "This connector has a browser-session setup path, but it has not completed live-account validation.",
-      label: "Preview",
-      tone: "border-[color:var(--warning)]/30 bg-status-warning-bg text-status-warning-fg",
-    };
-  }
-  if (browserBoundWithStoredCredentials(entry)) {
-    return {
-      description: "Ready to set up from this page.",
-      label: null,
-      tone: "border-[color:var(--success)]/30 bg-status-success-bg text-status-success-fg",
-    };
-  }
-  switch (entry.disposition) {
-    case "local_collector_enroll":
-      return {
-        description: "Ready to set up from this page.",
-        label: null,
-        tone: "border-[color:var(--success)]/30 bg-status-success-bg text-status-success-fg",
-      };
-    case "browser_collector_manual":
-      return {
-        description: "Ready to set up from this page.",
-        label: null,
-        tone: "border-[color:var(--success)]/30 bg-status-success-bg text-status-success-fg",
-      };
-    case "static_secret_connect":
-      return {
-        description: "Ready to set up from this page.",
-        label: null,
-        tone: "border-[color:var(--success)]/30 bg-status-success-bg text-status-success-fg",
-      };
-    case "manual_upload_connect":
-      return {
-        description: "Ready to set up from this page.",
-        label: null,
-        tone: "border-[color:var(--success)]/30 bg-status-success-bg text-status-success-fg",
-      };
-    case "provider_auth_connect":
-      return {
-        description: "Ready to set up from this page.",
-        label: null,
-        tone: "border-[color:var(--success)]/30 bg-status-success-bg text-status-success-fg",
-      };
-    case "static_secret_experimental":
-      return {
-        description: "This credential setup path is available for testing, but it has not completed live validation.",
-        label: "Preview",
-        tone: "border-[color:var(--warning)]/30 bg-status-warning-bg text-status-warning-fg",
-      };
-    case "manual_upload_pending":
-      return {
-        description: "The connector is known, but file import is not available from this dashboard yet.",
-        label: "Import not available yet",
-        tone: "border-[color:var(--warning)]/30 bg-status-warning-bg text-status-warning-fg",
-      };
-    case "provider_auth_deployment_blocked":
-      return {
-        description: "Configure the instance-level provider settings before adding this connector.",
-        label: "Server setup required",
-        tone: "border-[color:var(--warning)]/30 bg-status-warning-bg text-status-warning-fg",
-      };
-    case "browser_bound_runbook":
-      return {
-        description: "This connector needs a browser setup path that this dashboard does not offer yet.",
-        label: "Browser setup not available yet",
-        tone: "border-[color:var(--warning)]/30 bg-status-warning-bg text-status-warning-fg",
-      };
-    case "local_collector_unproven":
-    case "provider_auth_proof_gated":
-      // Existing data keeps working; there is just no shipped owner add path.
-      return {
-        description: "This connector has no proven setup path in this dashboard yet.",
-        label: "Not available here",
-        tone: "border-border bg-muted/30 text-muted-foreground",
-      };
-    case "api_network_unsupported":
-      return {
-        description: "This connector has no setup path in this dashboard yet.",
-        label: "Not available here",
-        tone: "border-border bg-muted/30 text-muted-foreground",
-      };
-    default:
-      // unknown_unsupported and any future unclassified disposition.
-      return {
-        description: "This connector has no setup path in this dashboard yet.",
-        label: "Not available here",
-        tone: "border-border bg-muted/30 text-muted-foreground",
-      };
-  }
 }
 
 /**
@@ -696,33 +467,4 @@ export function isRunnableAddOffer(entry: ConnectorCatalogEntry): boolean {
   return (
     entry.publicTier === "preview" && (availability === "experimental_opt_in" || availability === "available_now")
   );
-}
-
-/**
- * Classify whether adding a NEW account is self-service for this disposition.
- * This is the fact the Sources page must keep distinct from "this source has
- * existing working data": a source can collect data today yet not yet support
- * self-service add-another-account (the browser-bound dispositions).
- */
-export function addAccountSupport(entry: ConnectorCatalogEntry): AddAccountSupport {
-  if (isUnavailableSetupEntry(entry)) {
-    return "not_self_service";
-  }
-  switch (entry.disposition) {
-    case "local_collector_enroll":
-    case "static_secret_connect":
-    case "manual_upload_connect":
-    case "browser_collector_manual":
-    case "provider_auth_connect":
-      return "self_service";
-    case "browser_bound_runbook":
-    case "manual_upload_pending":
-      return "packaged_path_pending";
-    case "provider_auth_deployment_blocked":
-      return "deployment_prerequisite";
-    case "static_secret_experimental":
-      return "experimental_opt_in";
-    default:
-      return "not_self_service";
-  }
 }

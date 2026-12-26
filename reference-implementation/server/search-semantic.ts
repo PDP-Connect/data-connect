@@ -79,12 +79,13 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
-import { listSearchIndexBacklog, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
+import { listSearchIndexBacklog, rearmUnavailableSemanticModelScopes, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { createLastKnownList } from "./last-known-list.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import type { SystemScope } from "./person-scope.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresAnySemanticProgressRow,
@@ -262,6 +263,8 @@ interface SemanticEmbeddingBackend {
   prepare?: () => Promise<void>;
   profileId: () => string;
   supportsDeviceAttemptDeadline?: () => boolean;
+  /** True when the model is not there or failed to load; false while it only is busy or still being fetched. */
+  deviceIngestMayDeferSemantic?: () => boolean;
   warmStatus?: () => SemanticEmbeddingWarmStatus | null;
   [key: string]: unknown;
 }
@@ -1189,16 +1192,15 @@ export function makeLocalTransformerBackend(
     return preparationPromise;
   }
 
+  const canLoad = () =>
+    !intelMacUnsupported && !lastLoadError && (config.downloadAllowed || modelCachePresent(config));
+
   return {
-    available: () => {
-      if (intelMacUnsupported || lastLoadError) {
-        return false;
-      }
-      return config.downloadAllowed || modelCachePresent(config);
-    },
+    available: canLoad,
     close: () => executor.close(),
     dimensions: () => config.dimensions,
     distanceMetric: () => config.distanceMetric,
+    deviceIngestMayDeferSemantic: () => !canLoad(),
     downloadAllowed: () => !intelMacUnsupported && config.downloadAllowed,
     dtype: () => config.dtype,
     embedDocument: embed,
@@ -1243,6 +1245,12 @@ export function resolveSemanticBackendFromEnv(env: NodeJS.ProcessEnv = process.e
 let backend: SemanticEmbeddingBackend | null = null;
 // A backend that can never run on this computer. It is kept only to say so.
 let unsupportedBackend: SemanticEmbeddingBackend | null = null;
+let readinessObservation: {
+  backend: SemanticEmbeddingBackend;
+  generation: number;
+  ready: boolean;
+  pending?: Promise<void>;
+} | null = null;
 let activeBackfillCount = 0;
 let nextBackfillJobId = 1;
 const backfillJobs = new Map<string, SemanticBackfillJob>();
@@ -1324,6 +1332,7 @@ export function configureSemanticBackend(b: SemanticEmbeddingBackend | null): vo
   const unsupported = Boolean(b?.warmStatus?.()?.reason);
   backend = unsupported ? null : b;
   unsupportedBackend = unsupported ? b : null;
+  if (readinessObservation?.backend !== backend) readinessObservation = null;
   semanticQueryVectorCache.clear();
 }
 
@@ -1334,6 +1343,43 @@ export function getSemanticBackend(): SemanticEmbeddingBackend | null {
 /** For the deployment report only: the backend in use, or the one that was asked for and cannot run on this computer. */
 export function getReportedSemanticBackend(): SemanticEmbeddingBackend | null {
   return backend ?? unsupportedBackend;
+}
+
+/** Observe usable edges in the ordinary reconcile loop.
+ * A fresh storage generation starts unknown so a ready restart releases old
+ * pauses. Repeated ready observations never write; unsupported is not ready.
+ */
+export async function observeSemanticModelReadiness(scope: SystemScope): Promise<void> {
+  const activeBackend = backend;
+  if (!activeBackend) {
+    readinessObservation = null;
+    return;
+  }
+  const generation = currentStorageGeneration();
+  const observation = readinessObservation?.backend === activeBackend && readinessObservation.generation === generation
+    ? readinessObservation
+    : (readinessObservation = { backend: activeBackend, generation, ready: false });
+  if (!isSemanticCapabilityAvailable() || canDeferUnavailableDeviceSemanticWork()) {
+    if (observation.ready || observation.pending) {
+      readinessObservation = { backend: activeBackend, generation, ready: false };
+    }
+    return;
+  }
+  if (observation.ready) return;
+  if (observation.pending) return observation.pending;
+  observation.pending = Promise.resolve().then(async () => {
+    if (readinessObservation !== observation || backend !== activeBackend ||
+        !isSemanticCapabilityAvailable() || canDeferUnavailableDeviceSemanticWork()) return;
+    try {
+      await rearmUnavailableSemanticModelScopes(scope, generation);
+      observation.ready = true;
+    } catch {
+      // Storage may not yet be initialized, may have been replaced, or may
+      // be temporarily unavailable. Preserve normal reconcile and retry the
+      // observation once storage is usable; never declare an unproved edge.
+    }
+  }).finally(() => { delete observation.pending; });
+  return observation.pending;
 }
 
 export function startSemanticEmbeddingWarmup({ log }: { log?: (message: string) => void } = {}): Promise<void> {
@@ -1374,6 +1420,19 @@ export function isSemanticCapabilityAvailable() {
   }
   try {
     return backend.available?.() !== false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The configured local model cannot load here, or can never run on this computer. No backend, an unknown one or a busy
+ * one does not count.
+ */
+export function canDeferUnavailableDeviceSemanticWork(): boolean {
+  const configured = backend ?? unsupportedBackend;
+  try {
+    return configured?.supportsDeviceAttemptDeadline?.() === true && configured.deviceIngestMayDeferSemantic?.() === true;
   } catch {
     return false;
   }
@@ -1727,7 +1786,8 @@ function makeSqliteVecIndex({
       const sql = String(existing.sql || "");
       const expectedDims = `FLOAT[${dimensions}]`;
       const expectedMetric = `distance_metric=${distanceMetric}`;
-      if (sql.includes(expectedDims) && sql.includes(expectedMetric)) {
+      // A table from before connections had their own entries cannot be read by connection: build it again.
+      if (sql.includes(expectedDims) && sql.includes(expectedMetric) && sql.includes("connector_instance_id")) {
         return;
       }
       // REVIEWED-DYNAMIC: DROP/CREATE of semantic_search_vec is DDL the
@@ -2292,7 +2352,8 @@ export async function computeSemanticEntries({
   /** Storage generation the caller captured; re-checked before the lazy vector-index init. */
   generation?: number;
 }): Promise<ComputedSemanticEntries | null> {
-  if (!backend) {
+  // Saving the records marked this list for later, so the words go in now and the search index worker adds the rest.
+  if (!backend || canDeferUnavailableDeviceSemanticWork()) {
     return null;
   }
   const manifest = storedManifest === undefined ? await getConnectorManifest(connectorId) : storedManifest;

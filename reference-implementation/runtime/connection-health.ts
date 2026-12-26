@@ -46,6 +46,7 @@
  * responsible for collecting durable evidence and passing it in.
  */
 
+import type { SourceReadingDiagnostics } from "./source-reading-health.ts";
 import type { EphemeralBrowserRuntimeProjection } from "./browser-surface/ephemeral-health-projection.ts";
 import { type BrowserSurfaceRepairEvidence, decideBrowserSurfaceRepair } from "./browser-surface/repair-decision.ts";
 import {
@@ -426,6 +427,7 @@ export interface DeadLetterErrorClassEvidence {
 export type OutboxState = "backlog" | "dead_letter" | "drained" | "pending" | "retrying" | "stale" | "unknown";
 
 export interface OutboxDiagnosticCounts {
+  readonly reading?: SourceReadingDiagnostics;
   readonly backlog_open?: number;
   readonly dead_letter?: number;
   readonly leased?: number;

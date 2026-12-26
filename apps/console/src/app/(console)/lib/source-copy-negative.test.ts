@@ -33,16 +33,13 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ConnectorCatalogEntry } from "./connection-catalog.ts";
-import { buildSourceAddSupport, type SourceAddSupport } from "./source-add-support.ts";
 import {
   sourceSetupAction,
   sourceSetupAvailability,
   sourceSetupGuidance,
-  sourceSetupStatus,
 } from "./source-setup-presentation.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const ADD_SUPPORT_FILE = `${HERE}source-add-support.ts`;
 const SETUP_PRESENTATION_FILE = `${HERE}source-setup-presentation.ts`;
 
 // The three exact overruled phrases, hoisted to module scope (project lint:
@@ -182,13 +179,6 @@ function assertCleanCopy(label: string, where: string): void {
 
 // ── Layer 1: behavioral — rendered labels carry no forbidden copy ────────────
 
-test("every first-account setup status label is free of forbidden copy", () => {
-  for (const disposition of ALL_DISPOSITIONS) {
-    const status = sourceSetupStatus(entryForDisposition(disposition));
-    assertCleanCopy(status.label ?? "", `sourceSetupStatus(${disposition})`);
-  }
-});
-
 test("only self-service and server-setup dispositions expose primary actions", () => {
   const expectedActionDispositions = new Set<ConnectorCatalogEntry["disposition"]>([
     "local_collector_enroll",
@@ -219,26 +209,22 @@ test("only self-service and server-setup dispositions expose primary actions", (
 
 test("browser_collector_manual is an explicit Connect account route", () => {
   const entry = entryForDisposition("browser_collector_manual");
-  const status = sourceSetupStatus(entry);
   const action = sourceSetupAction(entry);
 
-  assert.equal(status.label, null);
   assert.equal(sourceSetupAvailability(entry), "available_now");
   assert.ok(action);
   assert.equal(action.label, "Connect account");
   assert.match(action.href, BROWSER_COLLECTOR_ACTION_HREF_RE);
 });
 
-test("public setup tiers are Supported or Preview, while actions retain their verbs", () => {
+test("supported and preview setup actions retain their verbs", () => {
   const supported = entryForDisposition("static_secret_connect");
   const preview = entryForDisposition("static_secret_experimental");
 
-  assert.equal(sourceSetupStatus(supported).label, null);
   assert.deepEqual(sourceSetupAction(supported), {
     href: "/connect/static-secret/stub-static_secret_connect",
     label: "Add account",
   });
-  assert.equal(sourceSetupStatus(preview).label, "Preview");
   assert.equal(sourceSetupGuidance(preview), sourceSetupGuidance(supported));
   assert.deepEqual(sourceSetupAction(preview), {
     href: "/connect/static-secret/stub-static_secret_experimental",
@@ -254,51 +240,7 @@ test("every first-account setup guidance line is free of forbidden copy", () => 
   }
 });
 
-test("the agreed add-account labels are exactly the realignment-plan vocabulary", () => {
-  // Drive the real projection with representative manifests, then assert every
-  // produced label is in the agreed set and free of forbidden copy.
-  const map = buildSourceAddSupport([
-    {
-      capabilities: { proven: { static_secret_live: { proven: true } } },
-      connector_id: "ynab",
-      display_name: "ynab",
-      runtime_requirements: { bindings: { network: {} } },
-      setup: {
-        credential_capture: {
-          credential_kind: "api_token",
-          fields: [{ env: ["YNAB_PERSONAL_ACCESS_TOKEN"], label: "T", name: "t", secret: true }],
-        },
-        modality: "static_secret",
-      },
-    } as never,
-    {
-      connector_id: "browser_src",
-      display_name: "browser_src",
-      runtime_requirements: { bindings: { browser: {} } },
-    } as never,
-  ], "registered_catalog");
-  const labels = [...map.values()].map((s: SourceAddSupport) => s.supportLabel);
-  assert.ok(labels.length > 0, "projection must produce at least one label");
-  const AGREED = new Set([
-    "Add another account",
-    "Adding another account is not available yet",
-    "Server setup required to add another account",
-    "Adding another account is not available here",
-  ]);
-  for (const label of labels) {
-    assertCleanCopy(label, "addAccountSupport label");
-    assert.ok(AGREED.has(label), `label ${JSON.stringify(label)} is not in the agreed add-account vocabulary`);
-  }
-});
-
 // ── Layer 2: source-literal — dead strings cannot survive in a quoted label ──
-
-test("source-add-support.ts contains no forbidden owner-facing literal", async () => {
-  const src = stripComments(await readFile(ADD_SUPPORT_FILE, "utf8"));
-  for (const { class: klass, re } of FORBIDDEN_COPY) {
-    assert.doesNotMatch(src, re, `source-add-support.ts contains forbidden ${klass} copy`);
-  }
-});
 
 test("source-setup-presentation.ts contains no forbidden owner-facing literal", async () => {
   const src = stripComments(await readFile(SETUP_PRESENTATION_FILE, "utf8"));
@@ -310,12 +252,11 @@ test("source-setup-presentation.ts contains no forbidden owner-facing literal", 
 });
 
 test("the specific overruled strings never reappear anywhere in the copy modules", async () => {
-  const addSupport = await readFile(ADD_SUPPORT_FILE, "utf8");
   const presentation = await readFile(SETUP_PRESENTATION_FILE, "utf8");
   // These exact phrases were the overruled copy. They must not exist even in a
   // label literal. (Comments are allowed to reference history; these assertions
   // scan the comment-stripped quoted-string surface.)
-  const stripped = `${stripComments(addSupport)}\n${stripComments(presentation)}`;
+  const stripped = stripComments(presentation);
   assert.doesNotMatch(
     stripped,
     OVERRULED_DEMOTION_SENTENCE_RE,

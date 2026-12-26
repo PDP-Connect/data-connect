@@ -50,12 +50,10 @@ import { earlyConnectorNotice, filterCatalogForDevelopmentVisibility } from "./s
 import {
   browserBoundWithStoredCredentials,
   isRunnableAddOffer,
-  publicTierLabel,
   sourceSetupAction,
   sourceSetupAvailability,
   sourceSetupGuidance,
   sourceSetupSecondaryAction,
-  sourceSetupStatus,
 } from "./source-setup-presentation.ts";
 
 /**
@@ -72,13 +70,6 @@ function buildConnectorCatalog(
 }
 
 const FIRST_PARTY_REGISTRY_PREFIX = "https://registry.pdpp.dev/connectors/";
-test("public connector tiers use the manifest declaration and exact public labels", () => {
-  assert.deepEqual(["supported", "preview", "development"].map((tier) => publicTierLabel(tier as "supported" | "preview" | "development")), [
-    "Supported",
-    "Preview",
-    "In development",
-  ]);
-});
 
 test("generic catalog tier code contains no connector names", async () => {
   const source = await readFile(new URL("./connection-catalog.ts", import.meta.url), "utf8");
@@ -374,7 +365,6 @@ test("unproven browser-bound static-secret entries get an honest Preview action,
   assert.equal(heb.enrollmentKey, undefined);
   assert.equal(heb.supportState, "proof_gated");
   assert.equal(heb.proofGate, "static_secret_live_proof_missing");
-  assert.equal(sourceSetupStatus(heb).label, "Preview");
   assert.deepEqual(sourceSetupAction(heb), {
     href: "/connect/browser-session/heb",
     label: "Connect account",
@@ -420,7 +410,6 @@ test("browser-bound static-secret capability always resolves to the browser-sess
     label: "Connect account",
   });
   assert.equal(sourceSetupSecondaryAction(entry), null);
-  assert.equal(sourceSetupStatus(entry).label, "Preview");
 });
 
 test("non-browser static-secret connectors keep the existing single capture path", () => {
@@ -458,7 +447,6 @@ test("non-browser static-secret connectors keep the existing single capture path
   assert.equal(entry.readiness, null, "an entry built from manifests alone carries no server verdict");
   assert.equal(sourceSetupAction(entry) !== null, true, "a real development entry gets a self-test action");
   assert.equal(sourceSetupSecondaryAction(entry), null);
-  assert.equal(sourceSetupStatus(entry).label, "In development");
 });
 
 test("YNAB static-secret entry shows as actionable with draft-create path", async () => {
@@ -472,7 +460,6 @@ test("YNAB static-secret entry shows as actionable with draft-create path", asyn
   assert.equal(ynab.enrollmentKey, undefined);
   assert.equal(ynab.supportState, "supported");
   assert.equal(ynab.proofGate, null);
-  assert.equal(sourceSetupStatus(ynab).label, null);
   assert.equal(sourceSetupAction(ynab)?.href, "/connect/static-secret/ynab");
   assert.equal(sourceSetupSecondaryAction(ynab), null);
   assert.equal(sourceSetupAvailability(ynab), "available_now");
@@ -899,7 +886,6 @@ test("configured Google provider readiness exposes the existing owner authorizat
   assert.equal(entry.nextStepKind, "open_provider_auth");
   assert.equal(entry.supportState, "supported");
   assert.equal(entry.disposition, "provider_auth_connect");
-  assert.equal(sourceSetupStatus(entry).label, "In development");
   // google-maps-data-portability is real, not a known scaffold (its own
   // manifest documents exactly what is and is not implemented via
   // public_listing.proof_gate), and provider_auth_connect IS in the
@@ -956,7 +942,6 @@ test("owner catalog keeps server-authorized gates for listed-unproven and proof-
   const [proofGatedEntry] = proofGatedStaticSecret;
   assert.ok(proofGatedEntry, "proof-gated static-secret template should remain visible");
   assert.equal(proofGatedEntry.supportState, "proof_gated");
-  assert.equal(sourceSetupStatus(proofGatedEntry).label, "Not available here");
   assert.equal(sourceSetupAction(proofGatedEntry), null);
   assert.equal(sourceSetupAvailability(proofGatedEntry), "not_available_here");
 });
@@ -1708,7 +1693,6 @@ test("console catalog uses the manifest tier as its sole listing authority", () 
     detail: null,
     reason: "not_installed",
   });
-  assert.equal(sourceSetupStatus(entry).label, "In development", "no verdict ever relabels a tier as 'Not built yet'");
   catalog = buildOwnerConnectorCatalog(
     [],
     [{ ...ownerTemplate({ connectorKey: "test-garbled", tier: "development" }), connector_readiness: { action: "launch" } }]
@@ -1724,8 +1708,6 @@ test("an install-catalog entry published without a tier carries an unknown tier,
   const entry = catalog.find((candidate) => candidate.connectorKey === published.connector_key);
   assert.ok(entry);
   assert.equal(entry.publicTier, "unknown");
-  assert.notEqual(sourceSetupStatus(entry).label, "In development");
-  assert.notEqual(publicTierLabel(entry.publicTier), "In development");
   assert.equal(earlyConnectorNotice("Example", entry.publicTier), null, "an unknown tier is not evidence of development");
   assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], false), [], "unknown is not offered as Supported");
   assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], true), [], "the switch only adds a known development tier");

@@ -265,7 +265,10 @@ test("grant-scoped MCP device authorization issues a client token usable at /mcp
     assert.ok(token.body.access_token);
     assert.ok(token.body.grant_id);
     assert.equal(token.body.grant_package_id, undefined);
-    assert.equal(token.body.expires_in, 365 * 86_400, "an app without renewal keeps a token a year at the latest");
+    // The year starts at the approval, so a second may have passed when the app fetches the token.
+    const year = 365 * 86_400;
+    const expiresIn = Number(token.body.expires_in);
+    assert.ok(expiresIn <= year && expiresIn > year - 60, `an app without renewal keeps a token a year at the latest: ${expiresIn}`);
     const tokenAccessToken = stringField(token.body, "access_token");
 
     const introspected = await fetchJson(`${asUrl}/introspect`, {

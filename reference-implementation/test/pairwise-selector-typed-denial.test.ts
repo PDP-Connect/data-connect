@@ -139,7 +139,7 @@ test("the trace id on a refused selector resolves to query.received and query.re
 		// Read the spine rows for this trace directly: the owner-scoped page
 		// helper needs a people row this fixture does not seed.
 		const rows =
-			process.env.CORE1_DETAIL_PG === "1"
+			fx.backend === "postgres"
 				? (await postgresQuery("SELECT * FROM spine_events WHERE trace_id = $1", [traceId])).rows
 				: (getDb()
 						.prepare("SELECT * FROM spine_events WHERE trace_id = ?")

@@ -42,6 +42,16 @@ test("a device with zero waiting records has no send-failure state", () => {
   assert.equal(sourceStatusWords(value, { now: NOW }).action, null);
 });
 
+test("reading stopped despite a recent check-in is a problem on the shared source row and page", () => {
+  const value = source({ source_kind: "local_device", local_device_progress: { records_pending: 0,
+    reading_stopped: { since: "2026-11-21T12:00:00Z", reason: "blocked", device_name: "Den PC" } } as RefConnectorSummary["local_device_progress"] });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.problem, true);
+  assert.equal(answer.row, 25);
+  assert.equal(answer.action?.kind, "view_device");
+  assert.match(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, /Den PC/);
+});
+
 function health(overrides: Partial<RefConnectionHealthSnapshot> = {}): RefConnectionHealthSnapshot {
   return {
     axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "idle" },
@@ -154,6 +164,7 @@ function fixture(row: SourceStatusRow): RefConnectorSummary {
     case 22: return source({ ...base, owner_state: { ...healthyState, resolver: "not_measured" }, last_successful_run: null, source_kind: "manual", connection_health: health({ last_success_at: null }) });
     case 23: return source({ ...base, owner_state: undefined, rendered_verdict: verdict("Healthy") });
     case 24: return source({ ...base, owner_state: undefined, rendered_verdict: null, connection_health: health({ last_success_at: null }), status: undefined, source_visibility: undefined });
+    case 25: return source({ ...base, source_kind: "local_device", local_device_progress: { records_pending: 0, reading_stopped: { since: SUCCESS, reason: "incomplete", device_name: "Den PC" } } as RefConnectorSummary["local_device_progress"] });
   }
 }
 
@@ -399,10 +410,10 @@ test("row 19 requires all four facts, and each missing or false fact gives anoth
 });
 
 test("needsYou is true exactly on the rows where the person must act", () => {
-  for (let row = 1; row <= 24; row += 1) {
+  for (let row = 1; row <= 25; row += 1) {
     const result = sourceStatusWords(fixture(row as SourceStatusRow), { now: NOW });
-    // DIRECTION.md, "One status table": row 2 does not count as needs-you.
-    assert.equal(result.needsYou, row !== 2 && result.action?.filled === true, `row ${row}`);
+    // DIRECTION.md, "One status table": row 2 does not count as needs-you. Row 25 does: its step is on the computer, so its link here is plain.
+    assert.equal(result.needsYou, row === 25 || (row !== 2 && result.action?.filled === true), `row ${row}`);
   }
 });
 
@@ -547,7 +558,7 @@ test("coming times are relative, and a late schedule is said plainly", () => {
 
 test("all returned screen strings omit raw dates, ids, and internal vocabulary", () => {
   const forbidden = /\b(verdict|coverage|fleet|projection|grant|bearer|manifest|connector|run)\b|\b(?:cin|source|conn|run)_[A-Za-z0-9_-]+\b|\b\d{4}-\d{2}-\d{2}(?:T\S+)?/i;
-  for (let row = 1; row <= 24; row += 1) {
+  for (let row = 1; row <= 25; row += 1) {
     const candidate = fixture(row as SourceStatusRow);
     const strings = [
       sourceStatusWords(candidate, { now: NOW }).words,
@@ -687,6 +698,16 @@ test("a rejected saved key asks for the key, never for another sync", () => {
   const result = sourceStatusWords(source({ connector_display_name: "Steam", source_binding_kind: "static_secret", credential_kind: "api_key", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.words, "Steam didn’t accept the key.");
   assert.deepEqual(result.action, { kind: "repair_sign_in", label: "Enter the key again", filled: true });
+});
+
+test("a source that stopped reading because its saved key was refused asks for the key", () => {
+  const rejected = { code: "invalid_credentials", message: "Steam rejected the key", origin: null, retryable: false };
+  const stopped = source({ ...fixture(25), connector_display_name: "Steam", source_binding_kind: "static_secret", credential_kind: "api_key", last_run: failedRun(rejected) });
+  const result = sourceStatusWords(stopped, { now: NOW });
+  assert.equal(result.words, "Steam didn’t accept the key.");
+  // The key is saved on the computer that holds the data, so the step is there.
+  assert.equal(result.action?.kind, "view_device");
+  assert.equal(sourceStatusWords({ ...stopped, last_run: null }, { now: NOW }).row, 25);
 });
 
 test("a rejected saved username and password agrees with first sync: sign in again, not the key", () => {

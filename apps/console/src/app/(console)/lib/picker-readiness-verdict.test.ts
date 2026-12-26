@@ -17,7 +17,7 @@ import {
   type OwnerConnectorTemplateLike,
 } from "./connection-catalog.ts";
 import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
-import { sourceSetupAction, sourceSetupStatus } from "./source-setup-presentation.ts";
+import { sourceSetupAction } from "./source-setup-presentation.ts";
 
 type Tier = "supported" | "preview" | "development";
 
@@ -63,20 +63,17 @@ function pickerEntry(item: OwnerConnectorTemplateLike): ConnectorCatalogEntry {
   return entry;
 }
 
-test("a connect verdict gives a Connect action at any tier, with the tier badge unchanged", () => {
-  for (const [tier, badge] of [
-    ["development", "In development"],
-    ["preview", "Preview"],
-  ] as const) {
+test("a connect verdict gives a Connect action at either tier without changing the declared tier", () => {
+  for (const tier of ["development", "preview"] as const) {
     const entry = pickerEntry(template("acme-shop", tier, verdict("acme-shop", { action: "connect", reason: "runnable" })));
     assert.equal(entry.disposition, "browser_collector_manual");
     assert.equal(entry.readiness?.action, "connect");
     assert.ok(sourceSetupAction(entry), `acme-shop (${tier}) has a Connect action`);
-    assert.equal(sourceSetupStatus(entry).label, badge);
+    assert.equal(entry.publicTier, tier);
   }
 });
 
-test("an install verdict gives no Connect action and never reads 'Not built yet'", () => {
+test("an install verdict gives no Connect action and preserves the declared tier", () => {
   // LinkedIn and Goodreads: published and installable, not yet installed.
   for (const connectorKey of ["linkedin", "goodreads"]) {
     const entry = pickerEntry(
@@ -84,7 +81,7 @@ test("an install verdict gives no Connect action and never reads 'Not built yet'
     );
     assert.equal(entry.readiness?.action, "install");
     assert.equal(sourceSetupAction(entry), null, "installing comes first; there is nothing to connect yet");
-    assert.equal(sourceSetupStatus(entry).label, "In development");
+    assert.equal(entry.publicTier, "development");
   }
 });
 

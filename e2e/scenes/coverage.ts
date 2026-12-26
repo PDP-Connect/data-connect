@@ -176,6 +176,7 @@ export const coverage = {
     22: ["desktop-collector-before-sync"],
     23: { none: "DataConnect can’t tell how this data source is doing (no owner state): the server always sends owner_state" },
     24: { none: "DataConnect can’t tell how this data source is doing (final fallback): no server answer reaches it" },
+    25: { none: "Not reading new history: needs a collector that checks in for a day without reading; no dial moves the clock" },
   } satisfies Record<SourceStatusRow, Entry>,
   // Types console pages switch on to choose what to show (found from lib/*-words.ts, *-outcome.ts and
   // view models; see ~/.tmp/dc-design/world/B/REPORT.md). Entries are assigned from each scene's steps

@@ -63,43 +63,61 @@
 -- needs different copy and a different remedy. Revoked devices and non-active
 -- instances are excluded because their silence is the owner's own teardown, and
 -- reporting a teardown as a fault is how a notification stops being read.
-SELECT dsi.source_instance_id,
-       dsi.device_id,
-       dsi.connector_id,
-       dsi.connector_instance_id,
-       de.owner_subject_id,
-       dsi.last_heartbeat_at,
-       dsi.last_heartbeat_status,
-       dsi.records_pending
-FROM device_source_instances dsi
-JOIN device_exporters de ON de.device_id = dsi.device_id
-WHERE dsi.last_heartbeat_at IS NOT NULL
-  AND dsi.last_heartbeat_at <= ?
-  AND dsi.status = 'active'
-  AND dsi.revoked_at IS NULL
-  AND de.status = 'active'
-  AND de.revoked_at IS NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM connector_attention_records car
-    WHERE car.attention_id =
-      'att_device_silence_' || dsi.source_instance_id || '_' ||
-      REPLACE(REPLACE(REPLACE(dsi.last_heartbeat_at, '-', ''), ':', ''), '.', '')
-      AND (
-        json_extract(car.record_json, '$.notification_updated_at') IS NOT NULL
-        OR car.lifecycle <> 'open'
-      )
+-- Reading stops use a durable source-specific progress anchor rather than
+-- the advancing heartbeat. A separate episode key avoids repeat notices.
+WITH params AS (SELECT ? AS cutoff, ? AS cap), observed AS (
+  SELECT dsi.source_instance_id, dsi.device_id, dsi.connector_id, dsi.connector_instance_id,
+         de.owner_subject_id, dsi.last_heartbeat_at, dsi.last_heartbeat_status, dsi.records_pending,
+         json_extract(dsi.outbox_diagnostics_json, '$.reading.state') AS reading_state, json_extract(dsi.outbox_diagnostics_json, '$.reading.state_since') AS reading_since,
+         json_extract(dsi.outbox_diagnostics_json, '$.reading.last_complete_read_at') AS complete_read_at, json_extract(dsi.outbox_diagnostics_json, '$.reading.last_progress_at') AS read_progress_at,
+         (SELECT o.accepted_at FROM device_ingest_batch_outcomes o
+           WHERE o.device_id = dsi.device_id AND o.source_instance_id = dsi.source_instance_id AND o.status = 'accepted'
+           ORDER BY o.created_at DESC LIMIT 1) AS last_ingest_at
+  FROM device_source_instances dsi JOIN device_exporters de ON de.device_id = dsi.device_id
+  WHERE dsi.last_heartbeat_at IS NOT NULL AND dsi.status = 'active' AND dsi.revoked_at IS NULL
+    AND de.status = 'active' AND de.revoked_at IS NULL
+), assessed AS (
+  SELECT observed.*, CASE
+    WHEN reading_state IN ('limited', 'skipped', 'incomplete') THEN
+      MAX(COALESCE(complete_read_at, ''), COALESCE(read_progress_at, ''), COALESCE(reading_since, ''),
+        CASE WHEN reading_state = 'skipped' OR complete_read_at IS NULL THEN COALESCE(last_ingest_at, '') ELSE '' END)
+    WHEN reading_state IS NULL AND last_heartbeat_status = 'blocked' THEN last_ingest_at
+    ELSE NULL END AS reading_anchor
+  FROM observed
+), episodes AS (
+  SELECT assessed.*, CASE WHEN last_heartbeat_at <= cutoff THEN 'silent'
+    WHEN reading_anchor < cutoff THEN 'reading' ELSE NULL END AS episode_kind,
+    CASE WHEN last_heartbeat_at <= cutoff THEN last_heartbeat_at ELSE reading_anchor END AS episode_at
+  FROM assessed CROSS JOIN params
+), keyed AS (
+  SELECT episodes.*, CASE WHEN episode_kind = 'reading' THEN 'att_device_reading_' ELSE 'att_device_silence_' END
+    || source_instance_id || '_' || REPLACE(REPLACE(REPLACE(episode_at, '-', ''), ':', ''), '.', '') AS episode_id
+  FROM episodes WHERE episode_kind IS NOT NULL
+), pending AS (
+  SELECT source_instance_id, device_id, connector_id, connector_instance_id, owner_subject_id,
+         last_heartbeat_at, last_heartbeat_status, records_pending, episode_kind, episode_at,
+         reading_state, reading_since, complete_read_at, read_progress_at, last_ingest_at,
+         NULL AS resolve_attention_id,
+         (SELECT COUNT(*) FROM connector_attention_records car WHERE car.attention_id = keyed.episode_id) AS attempts,
+         (SELECT car.updated_at FROM connector_attention_records car WHERE car.attention_id = keyed.episode_id) AS attempted_at
+  FROM keyed WHERE NOT EXISTS (
+    SELECT 1 FROM connector_attention_records car WHERE car.attention_id = keyed.episode_id
+      AND (json_extract(car.record_json, '$.notification_updated_at') IS NOT NULL OR car.lifecycle <> 'open')
   )
-ORDER BY (
-    SELECT COUNT(*) FROM connector_attention_records car
-    WHERE car.attention_id =
-      'att_device_silence_' || dsi.source_instance_id || '_' ||
-      REPLACE(REPLACE(REPLACE(dsi.last_heartbeat_at, '-', ''), ':', ''), '.', '')
-  ) ASC,
-  (
-    SELECT car.updated_at FROM connector_attention_records car
-    WHERE car.attention_id =
-      'att_device_silence_' || dsi.source_instance_id || '_' ||
-      REPLACE(REPLACE(REPLACE(dsi.last_heartbeat_at, '-', ''), ':', ''), '.', '')
-  ) ASC,
-  dsi.last_heartbeat_at ASC, dsi.device_id ASC, dsi.source_instance_id ASC
-LIMIT ?
+), recovered AS (
+  SELECT o.source_instance_id, o.device_id, o.connector_id, o.connector_instance_id, o.owner_subject_id,
+         o.last_heartbeat_at, o.last_heartbeat_status, o.records_pending, 'reading_recovered' AS episode_kind,
+         NULL AS episode_at, o.reading_state, o.reading_since, o.complete_read_at, o.read_progress_at, o.last_ingest_at,
+         car.attention_id AS resolve_attention_id, -1 AS attempts, car.updated_at AS attempted_at
+  FROM observed o JOIN connector_attention_records car ON car.reason_code = 'device_collector_reading_stopped'
+    AND car.lifecycle = 'open' AND json_extract(car.record_json, '$.metadata.source_instance_id') = o.source_instance_id
+    AND car.connector_id = o.connector_id
+    AND (o.connector_instance_id IS NULL OR car.connector_instance_id = o.connector_instance_id)
+  WHERE (o.reading_state = 'complete' AND o.complete_read_at > json_extract(car.record_json, '$.metadata.reading_since'))
+     OR (o.read_progress_at > json_extract(car.record_json, '$.metadata.reading_since'))
+     OR ((o.reading_state = 'skipped' OR (o.complete_read_at IS NULL AND (o.reading_state IS NOT NULL OR o.last_heartbeat_status = 'healthy')))
+         AND o.last_ingest_at > json_extract(car.record_json, '$.metadata.reading_since'))
+)
+SELECT * FROM pending UNION ALL SELECT * FROM recovered
+ORDER BY attempts ASC, attempted_at ASC, last_heartbeat_at ASC, device_id ASC, source_instance_id ASC
+LIMIT (SELECT cap FROM params)
