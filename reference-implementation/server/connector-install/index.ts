@@ -467,8 +467,23 @@ function assertNoSymlinkComponents(path: string): void {
   }
 }
 
+/**
+ * The folder that holds one installed release. Every place that builds or compares this path asks here.
+ *
+ * It is named after the digest, `sha256:<hex>`. Windows refuses a colon in a name, so there it is `sha256-<hex>`.
+ * Other systems keep the colon: a stored install is accepted only at this exact path.
+ */
+export function installedReleaseRoot(
+  dataDir: string,
+  connectorId: string,
+  digest: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  return resolve(dataDir, "connectors", connectorId, platform === "win32" ? digest.replace(":", "-") : digest);
+}
+
 function removePublishedRootSafely(root: string, dataDir: string, connectorId: string, digest: string): void {
-  const expectedRoot = resolve(dataDir, "connectors", connectorId, digest);
+  const expectedRoot = installedReleaseRoot(dataDir, connectorId, digest);
   if (resolve(root) !== expectedRoot) {
     return;
   }
@@ -770,7 +785,7 @@ function parseProfileText(text: string): unknown {
 function verifyStoredRecord(root: string, active: ConnectorInstallRecord, dataDir?: string): ConnectorInstallRecord {
   assertStoredRecordMetadata(active);
   const normalizedRoot = resolve(root);
-  const expectedRoot = resolve(connectorDataDir(dataDir), "connectors", active.connectorId, active.digest);
+  const expectedRoot = installedReleaseRoot(connectorDataDir(dataDir), active.connectorId, active.digest);
   if (normalizedRoot !== expectedRoot || resolve(active.root) !== normalizedRoot) {
     throw new Error("Active connector root is outside the connector data directory.");
   }
@@ -1698,7 +1713,7 @@ export function createConnectorInstallService(options: {
     replaceOrphan: boolean,
     admission?: Admission
   ): Promise<ConnectorInstallRecord> => {
-      const root = join(dataDir, "connectors", connectorId, entry.digest);
+      const root = installedReleaseRoot(dataDir, connectorId, entry.digest);
       if (existsSync(root)) {
         if (existing && existing.digest === entry.digest && resolve(existing.root) === resolve(root)) {
           const inspected = await inspectActiveConnector(store, connectorId);
@@ -2113,7 +2128,7 @@ export function createConnectorInstallService(options: {
             if (
               !plan &&
               existing?.digest === entry.digest &&
-              resolve(existing.root) === resolve(dataDir, "connectors", connectorId, entry.digest) &&
+              resolve(existing.root) === installedReleaseRoot(dataDir, connectorId, entry.digest) &&
               (entry.config_digest === undefined || existing.configDigest === entry.config_digest)
             ) {
               const inspected = await inspectActiveConnector(store, connectorId);
