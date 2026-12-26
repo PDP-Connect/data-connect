@@ -7,6 +7,17 @@ description: >-
 runs:
   using: composite
   steps:
+    # The servers of the app run from its reference-stack folder. The console's
+    # server renames itself to "next-server". Both must be found while the app
+    # runs, or the look for leftovers below proves nothing.
+    - name: Find the servers of the app
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        for server in /reference-stack/ next-server; do
+          pgrep -f "$server" >/dev/null || { echo "::error::No process of the running app matches $server."; exit 1; }
+        done
+
     - name: End the app (Linux)
       if: runner.os == 'Linux'
       shell: bash
@@ -52,14 +63,14 @@ runs:
         port="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).port' "$APP_DATA_DIR/unified/console-port.json")"
         for _ in {1..60}; do
           if ! app_runs && port_refuses; then
-            # The servers of the app run from its reference-stack folder. They
-            # get 10 seconds to end after the app. Windows ended them above.
+            # The servers get 10 seconds to end after the app. Windows ended
+            # them above.
             [ "$RUNNER_OS" = Windows ] && exit 0
             for _ in {1..10}; do
-              pgrep -f '/reference-stack/' >/dev/null || exit 0
+              pgrep -f '/reference-stack/|next-server' >/dev/null || exit 0
               sleep 1
             done
-            pgrep -fl '/reference-stack/'
+            pgrep -fl '/reference-stack/|next-server'
             echo "::error::These processes of the app still run 10 seconds after it ended."
             exit 1
           fi

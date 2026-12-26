@@ -554,8 +554,9 @@ impl Supervisor {
 
     /// Allocate the loopback port, then reuse it for every restart after the
     /// process was ready. Readiness and a `{port}` environment value both
-    /// resolve from this same allocation. Until then nobody was told the port,
-    /// so a retry moves to a free one if another program took it.
+    /// resolve from this same allocation. Before the first readiness, a retry
+    /// moves to a free port if another program took this one: the caller
+    /// learns the port only from the returned handle.
     pub fn start(self) -> Result<SupervisorHandle, SupervisorError> {
         self.start_on_port(None)
     }
@@ -587,6 +588,10 @@ impl Supervisor {
         // allocate_loopback_port's doc comment). preferred_port only applies
         // when nothing is pinned.
         let port = pick_loopback_port(adjacent, self.spec.requested_port, preferred_port)?;
+        // A port the caller named may already be known elsewhere: the server
+        // is told the console's port before the console starts. Its retries
+        // stay on that port and wait for the other program to let go.
+        let may_move = self.spec.requested_port.is_none() && preferred_port != Some(port);
         let state = Arc::new(SupervisorState::new());
         let (ready_sender, ready_receiver) = mpsc::channel();
         let thread_state = Arc::clone(&state);
@@ -601,6 +606,7 @@ impl Supervisor {
                 run_supervisor(
                     spec.clone(),
                     port,
+                    may_move,
                     Arc::clone(&thread_state),
                     Arc::clone(&thread_sink),
                     thread_observer,
@@ -723,6 +729,7 @@ impl Drop for SupervisorHandle {
 fn run_supervisor(
     spec: ProcessSpec,
     mut port: u16,
+    may_move: bool,
     state: Arc<SupervisorState>,
     sink: Arc<dyn EventSink>,
     observer: Arc<dyn ProcessObserver>,
@@ -901,7 +908,7 @@ fn run_supervisor(
         }
         // The port was free when it was chosen, but the child binds it seconds
         // later, and another program can take it in between.
-        if !readiness_reported && spec.requested_port.is_none() {
+        if !readiness_reported && may_move {
             match pick_loopback_port(spec_requires_adjacent_port(&spec), None, Some(port)) {
                 Ok(next) if next != port => {
                     log::warn!("[{}] port {port} was taken before the first start; trying {next}", spec.label);
@@ -3249,6 +3256,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
 
     fn start_while_the_second_port_is_taken(
         pinned: Option<u16>,
+        preferred: Option<u16>,
     ) -> (Result<SupervisorHandle, SupervisorError>, u16) {
         let script = node_script(
             r#"const http = require('node:http');
@@ -3278,14 +3286,14 @@ setTimeout(() => {
         let other = Arc::new(TakesSecondPort(Mutex::new(None)));
         let started = Supervisor::new(spec, ArcSink(Arc::new(RecordingSink::default())))
             .with_observer(Arc::clone(&other))
-            .start();
+            .start_on_port(preferred);
         let taken = other.0.lock().unwrap().as_ref().unwrap().local_addr().unwrap().port();
         (started, taken)
     }
 
     #[test]
     fn a_port_taken_after_the_choice_moves_the_first_start_to_other_ports() {
-        let (started, taken) = start_while_the_second_port_is_taken(None);
+        let (started, taken) = start_while_the_second_port_is_taken(None, None);
         let handle = started.expect("the retry uses free ports");
         assert_ne!(handle.port() + 1, taken);
         assert!(TcpStream::connect(("127.0.0.1", handle.port())).is_ok(), "the handle names the port in use");
@@ -3293,11 +3301,13 @@ setTimeout(() => {
     }
 
     #[test]
-    fn a_pinned_port_taken_after_the_choice_still_fails() {
-        let pinned = allocate_loopback_port(true, None).unwrap();
-        let (started, taken) = start_while_the_second_port_is_taken(Some(pinned));
-        assert_eq!(taken, pinned + 1);
-        assert!(started.is_err());
+    fn a_port_the_caller_named_is_kept_by_the_retries() {
+        let named = allocate_loopback_port(true, None).unwrap();
+        for (pinned, preferred) in [(Some(named), None), (None, Some(named))] {
+            let (started, taken) = start_while_the_second_port_is_taken(pinned, preferred);
+            assert_eq!(taken, named + 1);
+            assert!(started.is_err());
+        }
     }
 
     #[test]
