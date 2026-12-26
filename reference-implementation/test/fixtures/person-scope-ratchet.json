@@ -998,6 +998,7 @@
     "server/records.ts#recordCurrentGenerationUndeclaredWrite.withPostgresTransaction(callback)": 2,
     "server/records.ts#semanticTimePageSql": 1,
     "server/records.ts#sqliteRelinkedKeys": 2,
+    "server/records.ts#takeEraseTurnPostgres": 1,
     "server/records.ts#writeSemanticTimes": 1,
     "server/ref-control.ts#enumerateCandidatePairs": 1,
     "server/retained-size-read-model.ts#(module)": 1,

@@ -45,7 +45,10 @@ import {
 import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 import { isRefusedCopyOf } from "../../server/record-erasure.ts";
 import { normalizePrimaryKey } from "../../server/record-expand-helpers.ts";
-import { reclaimUnboundBlobsPostgres } from "../../server/records.ts";
+import {
+	reclaimUnboundBlobsPostgres,
+	takeEraseTurnPostgres,
+} from "../../server/records.ts";
 import {
 	applyRetainedSizeDeltaWithin,
 	applyRetainedSizeRecordDelta,
@@ -402,6 +405,7 @@ async function erase(target: EarlierDelete): Promise<boolean> {
 	if (isPostgresStorageBackend()) {
 		return await withPostgresTransaction(
 			async (client) => {
+				await takeEraseTurnPostgres(client, target);
 				let index = 0;
 				const current = await client.query(
 					`${UNCHANGED.replace(/\?/gu, () => `$${++index}`)} AND deleted FOR UPDATE`,

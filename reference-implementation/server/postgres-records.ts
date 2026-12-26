@@ -360,6 +360,8 @@ type DeviceReservation = Record<string, unknown> & { inputIndex: number; savedIn
 
 interface IngestOptions {
   attemptContext?: DeviceAttemptContext | null;
+  /** Set only by the owner's delete: runs in the transaction before it locks any row. */
+  beforeRowLocks?: (client: PoolClient) => Promise<void>;
   /** See DeviceReservation in server/records.ts. */
   deviceReservation?: DeviceReservation;
   /** Set only by the owner's delete: erase the record's content in the same transaction. */
@@ -2440,6 +2442,7 @@ export async function postgresIngestRecord(
   crashPoint("ingest:before-write-transaction");
   const outcome = await withPostgresTransaction<DurableIngestOutcome>(
     async (client) => {
+      await options.beforeRowLocks?.(client);
       if (options.requireConnectionAdmission) {
         await assertPostgresConnectorInstanceWritable(client, connectorInstanceId);
       }
@@ -2946,12 +2949,13 @@ export function postgresDeleteRecord(
   storageTarget: StorageTarget,
   stream: string,
   recordId: string,
-  eraseContent: PostgresContentErasure
+  eraseContent: PostgresContentErasure,
+  beforeRowLocks: (client: PoolClient) => Promise<void>
 ): Promise<IngestOutcome> {
   return postgresIngestRecord(
     storageTarget,
     { data: {}, key: decodeKey(recordId), op: "delete", stream },
-    { eraseContent, keyIsStored: true }
+    { beforeRowLocks, eraseContent, keyIsStored: true }
   );
 }
 
