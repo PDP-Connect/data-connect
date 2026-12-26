@@ -304,7 +304,7 @@ export async function makeFixture(
 				};
 		  })
 		| undefined;
-	let database: Awaited<ReturnType<typeof acquireFixtureDatabase>> | undefined;
+	let database: Awaited<ReturnType<typeof acquireFixtureDatabase>> | undefined = undefined;
 	t.after(async () => {
 		try {
 			if (server) {
