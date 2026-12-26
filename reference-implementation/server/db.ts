@@ -7984,21 +7984,28 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
   // migrations above, one of which rebuilds that table; the setting is stored in the database.
   raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
-  ensureLexicalRowIndex(raw);
+  ensureLexicalRowIndexes(raw);
 }
 
 /**
- * Lets the server find a record's words without reading the whole word index. SQLite's full-text index cannot look its
- * rows up by connection or record, but it keeps them in an ordinary table whose columns are documented
- * (https://sqlite.org/fts5.html, "The Table Contents"): c1 connection, c2 stream, c3 record. Every write still goes
- * through the full-text index; SQLite keeps this index right with it. SQLite counts that table as its own, so a
- * version that refuses the index must not stop the server: the same statements then read every row, as before.
+ * Lets the server find a record's words, and what a found word belongs to, without reading the whole word index.
+ * SQLite's full-text index cannot look its rows up by connection or record, but it keeps them in an ordinary table whose
+ * columns are documented (https://sqlite.org/fts5.html, "The Table Contents"): c1 connection, c2 stream, c3 record, c4
+ * field, c5 text. Every write still goes through the full-text index; SQLite keeps these indexes right with it, also
+ * when an older version of the server writes. SQLite counts that table as its own, so a version that refuses an index
+ * must not stop the server: the same statements then read every row, as before.
+ *
+ * - `idx_lexical_search_rows`: from a record to its rows.
+ * - `idx_lexical_search_places`: from a row to its connection, stream, field and record, without the text beside them. A
+ *   search asks this for every match. No trigger or table of our own could do it: SQLite does not open a database that
+ *   has a trigger on this table.
  */
-function ensureLexicalRowIndex(raw: SqliteDatabase): void {
+function ensureLexicalRowIndexes(raw: SqliteDatabase): void {
   try {
     raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_rows ON lexical_search_index_content(c1, c2, c3)");
+    raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_places ON lexical_search_index_content(id, c1, c2, c4, c3)");
   } catch (error) {
-    console.warn(`[db] Search checks and syncs stay slow: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`[db] Searches and syncs stay slow: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
