@@ -39,6 +39,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/grant-time-range-values.test.ts",
   // Seeds connections and records as a fixture for the person filter on explore reads, not schema bootstrap.
   "test/person-scope.test.ts",
+  // When a new access token ends, on seeded grants; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/access-token-end.test.ts",
   // Reads the finished schema to check the person-scope table classification; the template is that same schema.
   "test/person-scope-ratchet.test.ts",
   // Uses PostgreSQL as a fixture for commit-before-spawn of the authority record, not for schema bootstrap.
