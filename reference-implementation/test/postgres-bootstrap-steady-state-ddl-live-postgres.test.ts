@@ -19,6 +19,7 @@
  */
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Client, type PoolClient } from "pg";
 
@@ -1072,6 +1073,119 @@ if (POSTGRES_URL) {
         const repaired = await captureBootstrapDdl(databaseUrl);
         assert.deepEqual(repaired, [], `bootstrap after repairs issued DDL: ${repaired.join(" | ")}`);
         await postgresQuery("DROP TABLE ddl_capture");
+      }
+    );
+  });
+
+  // A database administrator often owns the backup. The server may then not rename its indexes.
+  test("a backup that another database user owns does not stop the start, except where a unique index is needed", async () => {
+    await withTemporaryPostgresDatabase(
+      { connectionString: POSTGRES_URL, databaseName: "boot_steady_foreign_backup", closeConnections: closePostgresStorage },
+      async (databaseUrl) => {
+        const admin = new Client({ connectionString: databaseUrl });
+        await admin.connect();
+        const role = `dc_boot_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+        const url = new URL(databaseUrl);
+        const database = url.pathname.slice(1);
+        url.username = role;
+        url.password = role;
+        const lines: string[] = [];
+        const start = async () => {
+          lines.length = 0;
+          await closePostgresStorage();
+          await initPostgresStorage({ backend: "postgres", databaseUrl: url.toString() }, { log: (line) => lines.push(line) });
+        };
+        const tableOf = async (index: string) =>
+          (
+            await admin.query<{ name: string }>(
+              "SELECT indrelid::regclass::text AS name FROM pg_index WHERE indexrelid = to_regclass($1)",
+              [index]
+            )
+          ).rows[0]?.name;
+        const steps = (text: string) => [...text.matchAll(/run: (ALTER INDEX [^;]+);/g)].map((match) => match[1] as string);
+        const backUp = async (table: string) => {
+          await admin.query(`ALTER TABLE ${table} RENAME TO ${table}_backup`);
+          await admin.query(`ALTER TABLE ${table}_backup OWNER TO CURRENT_USER`);
+        };
+        try {
+          await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${role}'`);
+          await admin.query(`GRANT ALL ON DATABASE "${database}" TO ${role}`);
+          await admin.query(`GRANT ALL ON SCHEMA public TO ${role}`);
+          await start();
+
+          // Indexes that only make reads faster: the server starts, and says what is missing and what to do.
+          await backUp("records");
+          await start();
+          const warnings = lines.filter((line) => line.includes("may not rename it"));
+          assert.ok(
+            warnings.some((line) => /Warning: index idx_pg_records_lookup belongs to table records_backup of database user /.test(line)),
+            warnings.join("\n")
+          );
+          assert.equal(await tableOf("idx_pg_records_lookup"), "records_backup", "the backup keeps its index");
+          assert.equal((await postgresQuery("SELECT 1 FROM records")).rows.length, 0, "the server has its own table");
+
+          for (const step of new Set(steps(warnings.join("\n")))) {
+            // biome-ignore lint/performance/noAwaitInLoops: sequential DDL.
+            await admin.query(step);
+          }
+          await start();
+          assert.deepEqual(lines.filter((line) => line.includes("may not rename it")), []);
+          assert.equal(await tableOf("idx_pg_records_lookup"), "records", "after the step the server has its own index");
+          assert.equal(await tableOf("old_idx_pg_records_lookup"), "records_backup");
+
+          // An index that keeps rows from being saved twice: no start without it, and the message has the step.
+          await backUp("blobs");
+          const refused = await start().then(() => null, (error: unknown) => String(error));
+          assert.match(refused ?? "started", /cannot start: index uniq_blobs_sha256 belongs to table blobs_backup of database user /);
+          for (const step of steps([refused, ...lines].join("\n"))) {
+            // biome-ignore lint/performance/noAwaitInLoops: sequential DDL.
+            await admin.query(step);
+          }
+          await start();
+          assert.equal(await tableOf("uniq_blobs_sha256"), "blobs");
+        } finally {
+          await closePostgresStorage();
+          await admin.query(`DROP OWNED BY ${role} CASCADE`).catch(() => undefined);
+          await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => undefined);
+          await admin.end();
+        }
+      }
+    );
+  });
+
+  test("a start that finds the same row twice names the table, the unique index and the step", async () => {
+    await withTemporaryPostgresDatabase(
+      { connectionString: POSTGRES_URL, databaseName: "boot_steady_duplicate_rows", closeConnections: closePostgresStorage },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery("DROP INDEX uniq_blobs_sha256");
+        await postgresQuery("CREATE TABLE plain (LIKE blobs)");
+        await postgresQuery("ALTER TABLE blobs RENAME TO blobs_kept");
+        await postgresQuery("ALTER TABLE plain RENAME TO blobs");
+        const columns = await postgresQuery<{ name: string }>(
+          `SELECT attname AS name FROM pg_attribute WHERE attrelid = 'blobs'::regclass AND attnum > 0
+              AND attname NOT IN ('blob_id', 'sha256')`
+        );
+        for (const { name } of columns.rows) {
+          // biome-ignore lint/performance/noAwaitInLoops: sequential DDL.
+          await postgresQuery(`ALTER TABLE blobs ALTER COLUMN ${name} DROP NOT NULL`);
+        }
+        await postgresQuery("INSERT INTO blobs (blob_id, sha256) VALUES ('one', 'private-value'), ('two', 'private-value')");
+        await closePostgresStorage();
+
+        await assert.rejects(initPostgresStorage({ backend: "postgres", databaseUrl }), (error: Error) => {
+          assert.match(error.message, /cannot start: table blobs holds rows .* unique index uniq_blobs_sha256 /);
+          assert.match(error.message, /Make a backup, delete the extra rows, then start this server again/);
+          assert.match(error.message, /ON blobs\(sha256\)$/);
+          assert.doesNotMatch(error.message, /private-value/);
+          return true;
+        });
+        await closePostgresStorage();
+
+        const admin = new Client({ connectionString: databaseUrl });
+        await admin.connect();
+        await admin.query("DELETE FROM blobs WHERE blob_id = 'two'").finally(() => admin.end());
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
       }
     );
   });
