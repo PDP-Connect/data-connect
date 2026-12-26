@@ -4559,9 +4559,18 @@ function sourceDeclarationRevisionOf(manifest: unknown): { digest: string; sourc
     return null;
   }
   const content = cloneJson(declaration) as Record<string, unknown>;
-  const collection = isRecord(content.extensions) ? content.extensions[COLLECTION_PROFILE_URI] : undefined;
-  if (isRecord(collection)) {
-    delete collection.declared_source_id;
+  if (isRecord(content.extensions)) {
+    // The note brings its own containers when the offered content had none, so empty ones say nothing about content.
+    const collection = content.extensions[COLLECTION_PROFILE_URI];
+    if (isRecord(collection)) {
+      delete collection.declared_source_id;
+      if (Object.keys(collection).length === 0) {
+        delete content.extensions[COLLECTION_PROFILE_URI];
+      }
+    }
+    if (Object.keys(content.extensions).length === 0) {
+      delete content.extensions;
+    }
   }
   return { digest: connectorDeclarationDigest(content), sourceId, version: declaration.declaration_version };
 }

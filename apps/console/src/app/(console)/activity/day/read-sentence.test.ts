@@ -16,5 +16,6 @@ test("all nine observed query shapes have a sentence and unknown facts are omitt
   assert.equal(readSentence({...row,shape:"schema"},"Gmail"),"Asked what it may read");
   assert.equal(readSentence({...row,shape:"stream_list"},"Gmail"),"Listed the types of data it may read");
   assert.equal(refusalReason("grant_revoked"),"Its permission has ended or is no longer valid.");
+  assert.equal(refusalReason("fresh_consent_required"),"Its access has ended. Connect the app again to give it new access.");
   assert.equal(refusalReason("unknown_code"),null);
 });

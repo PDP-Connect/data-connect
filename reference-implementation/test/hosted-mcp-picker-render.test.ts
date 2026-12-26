@@ -1820,6 +1820,7 @@ test("the date controls say what a date limit leaves out and lets through, befor
     ["Without an end date, new records are included as they arrive.", true],
     ["The app can see when a record leaves these dates because its own date changed.", true],
   ]);
+  assert.match(html, /If you set a date:<\/p><p [^>]*data-approval-date-fact/);
   assert.ok(html.lastIndexOf("data-approval-date-fact") < html.indexOf('name="decision" value="allow"'));
   assert.match(html, /body:has\(input\[data-access-mode="single_use"\]:checked\) \[data-approval-date-fact="ongoing"\]/);
 });

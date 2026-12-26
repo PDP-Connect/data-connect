@@ -243,6 +243,16 @@ test("a source description is accepted once per declaration_version, whatever th
   });
 });
 
+test("the server's own note about a source is no part of the description that is compared", async () => {
+  await withServer(async (asUrl) => {
+    const unnamed = describedManifest("1.0.0", "D", ["alpha"]);
+    const { source } = unnamed.source_declaration as { source: { id: string } };
+    assert.equal((await register(asUrl, { ...unnamed, source: { id: source.id } })).status, 201);
+    assert.equal((await register(asUrl, { ...unnamed, version: "1.0.1" })).status, 201);
+    assert.equal((await register(asUrl, describedManifest("1.0.2", "D", ["alpha", "beta"]))).status, 409);
+  });
+});
+
 test("the install path refuses other content under an accepted declaration_version and still takes updates", async () => {
   await withServer(async (asUrl) => {
     const { registerConnector } = await import("../server/auth.ts");

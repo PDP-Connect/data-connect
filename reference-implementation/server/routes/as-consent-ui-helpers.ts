@@ -3993,7 +3993,7 @@ function renderStreamScopeControls(
         <label class="hosted-ui-scope-date">and on or before <input type="date" name="${ui.escapeHtml(
           scopeUntilInputName(sourceKey, streamName)
         )}" /></label>
-        ${dateFacts}
+        ${dateFacts ? `<p class="hosted-ui-scope-hint">If you set a date:</p>${dateFacts}` : ""}
       </fieldset>`
     : "";
 
