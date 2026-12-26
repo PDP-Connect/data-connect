@@ -335,9 +335,17 @@ test("picker runtime: all sources render collapsed by default (no auto-expand)",
     assert.equal(p.form.querySelector('button[value="cancel"]')?.disabled, false);
     assert.equal(p.errorEl()?.hidden, true);
     assert.equal(p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent, approvalPickerNeedsSource);
-    // With nothing ticked the reason is plain words, not a link, directly above the two buttons.
+    // With nothing ticked the reason stands directly above the two buttons, and pressing it goes to the first box.
     const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the reason");
-    assert.equal(reason.querySelector("a"), null, "the reason is not a link");
+    assert.equal(reason.querySelector("a"), null, "the reason leaves no page: it is a button");
+    const goToSources = mustExist(reason.querySelector("button"), "the way to the list");
+    assert.equal(goToSources.getAttribute("type"), "button", "it never submits the form");
+    const firstBox = mustExist(p.form.querySelector("[data-hosted-mcp-source-checkbox]"), "the first box");
+    let cameIntoView = 0;
+    Object.assign(firstBox, { scrollIntoView: () => { cameIntoView += 1; } });
+    goToSources.click();
+    assert.equal(cameIntoView, 1);
+    assert.equal(firstBox.checked, false, "it ticks nothing for the person");
     assert.equal(reason.nextElementSibling, p.form.querySelector('button[value="allow"]'), "the reason sits directly above Allow");
     assert.ok(p.sources().length >= 2, "fixture should render at least two sources");
     assert.ok(

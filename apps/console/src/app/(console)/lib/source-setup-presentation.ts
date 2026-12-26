@@ -391,27 +391,27 @@ function isDevelopmentSelfTestDisposition(disposition: ConnectorCatalogEntry["di
   return DEVELOPMENT_SELF_TEST_DISPOSITIONS.has(disposition);
 }
 
+const CANNOT_ADD_HERE = "This version of DataConnect can’t add this source.";
+
 /**
  * Fallback guidance for a Development entry with no self-test action and no
  * useful disposition-specific copy of its own (an unrecognized/proof-gated/
  * unproven disposition, the same set that would otherwise reach
  * `unclassifiedSetupGuidance`'s generic "this dashboard does not recognize
  * this source" text). A Development connector IS recognized -- it is just
- * unproven or unimplemented -- so this names that honestly instead.
+ * unproven or unimplemented -- so this says that it cannot be added here.
  */
 function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {
   // A deployment-blocked entry needs the exact missing settings named, not a
-  // generic "unproven" note -- that fact is more actionable than anything
+  // generic refusal -- that fact is more actionable than anything
   // else this branch could say, and it holds regardless of tier.
   if (entry.disposition === "provider_auth_deployment_blocked") {
-    return `In development: also waiting on server settings: ${entry.deploymentReadiness.blockers
+    return `Finish the server setup first: ${entry.deploymentReadiness.blockers
       .map((blocker) => blocker.label || blocker.key)
       .join(", ")}.`;
   }
   const note = entry.listingNote ?? entry.setupDescription;
-  const base =
-    "In development: this connector’s setup path is implemented, but no live run against a real account has proven it yet.";
-  return note ? `${base} ${note}` : `${base} Test it with non-critical data.`;
+  return note ? `${CANNOT_ADD_HERE} ${note}` : CANNOT_ADD_HERE;
 }
 
 /** One short owner-facing guidance line for first-account setup. */
@@ -438,7 +438,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     return unclassifiedSetupGuidance(entry);
   }
   if (browserBoundWithStoredCredentials(entry)) {
-    return "Enter this source’s sign-in details when requested. Complete one-time codes, passkeys, and other human steps in the secure browser. Automatic reconnection is not guaranteed.";
+    return "Enter this source’s sign-in details when requested. Complete one-time codes, passkeys, and other human steps in the secure browser.";
   }
   switch (entry.disposition) {
     case "local_collector_enroll":
@@ -446,6 +446,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     case "browser_collector_manual":
       return "Connect a new account in a secure browser. Add an optional source label to distinguish it later; to reconnect an existing source, go back to Sources and open its reconnect flow.";
     case "static_secret_connect":
+    case "static_secret_experimental":
       return "Enter the required provider credential in the protected setup form. Submit again to add another account.";
     case "manual_upload_connect":
       return "Upload an owner-exported file. Reuse an existing source for another export from the same identity; create a new source only for a different account, profile, device, or source identity.";
@@ -457,14 +458,12 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
       return `Finish the server setup first: ${entry.deploymentReadiness.blockers
         .map((blocker) => blocker.label || blocker.key)
         .join(", ")}.`;
-    case "static_secret_experimental":
-      return "Preview: this setup path has not completed live validation. Test it with non-critical data.";
     case "browser_bound_runbook":
       return "This source can collect through a logged-in browser, but this dashboard cannot start a new account from here yet.";
     case "local_collector_unproven":
       return "This source needs to be set up for syncing on your computer before it can start from this dashboard.";
     case "provider_auth_proof_gated":
-      return "Server setup is complete, but this provider’s owner authorization flow has not yet completed live validation with a real provider account. Provider authorization is not available here yet.";
+      return CANNOT_ADD_HERE;
     case "api_network_unsupported":
       // A KNOWN reason, not an unclassified one: this provider exposes no
       // owner-reachable collection path, so name that rather than implying a

@@ -32,6 +32,7 @@ export function readSentence(read: AppReadEntry, source: string | null, kindLabe
 }
 export function refusalReason(code: string | null): string | null {
   if (["grant_revoked","grant_invalid","grant_expired"].includes(code ?? "")) { return "Its permission has ended or is no longer valid."; }
+  if (code === "fresh_consent_required") { return "Its access has ended. Connect the app again to give it new access."; }
   if (["field_not_granted","grant_stream_not_allowed"].includes(code ?? "")) { return "Its permission does not cover this data."; }
   if (code === "invalid_request") { return "The app’s request could not be understood."; }
   if (["stream_not_declared","connection_not_found","unknown_field","not_found"].includes(code ?? "")) { return "The app asked for something that could not be found."; }

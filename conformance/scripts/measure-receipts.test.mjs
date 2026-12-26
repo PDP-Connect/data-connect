@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkedParts, stageJoined, stageSlice } from "./measure-receipts.mjs";
+import { checkedParts, setupFailures, stageJoined, stageSlice } from "./measure-receipts.mjs";
 
 const suite = "s".repeat(40);
 const product = "a".repeat(40);
@@ -14,6 +14,23 @@ const receipt = (select) => ({
   format: "pdpp-run/1", executor: "suite", status: "complete", cleanup: { ok: true },
   suite: { revision: suite }, subject: { pins: { product } }, built: { reported: { product } },
   select, partial: true, exit: 2, steps: ["private-log-marker"],
+});
+
+test("a part whose own setup failed says why; a rule the suite cannot run is no setup failure", (t) => {
+  const part = mkdtempSync(join(tmpdir(), "dc-conformance-setup-"));
+  t.after(() => rmSync(part, { recursive: true, force: true }));
+  assert.deepEqual(setupFailures(part), [], "a run that stopped early has its own message");
+  mkdirSync(join(part, "executor"));
+  const row = (code, text) => ({ state: "selected", verdict: "not-run", reasons: [{ code, text }] });
+  const normal = [{ state: "selected", verdict: "pass" }, row("control:holdNextPositive", "Not offered.")];
+  const assess = (records) => write(join(part, "executor", "assessment.json"), { records });
+  assess(normal);
+  assert.deepEqual(setupFailures(part), []);
+  const taken = row("control:client-callback", "The callback listener could not bind port 31878.");
+  assess([...normal, taken, taken]);
+  assert.deepEqual(setupFailures(part), ["control:client-callback: The callback listener could not bind port 31878."]);
+  assess([row("control:clients.client", "No client.")]);
+  assert.deepEqual(setupFailures(part), ["control:clients.client: No client."]);
 });
 
 test("stages only complete public receipts for the exact plan and checkout", (t) => {

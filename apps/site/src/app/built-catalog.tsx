@@ -8,10 +8,11 @@
 import pinnedCatalog from "../../pinned/catalog.json";
 import publishedCatalog from "../../public/catalog.json";
 import { isPinnedBuild, pickBuiltCatalog } from "./catalog-source.ts";
-import { byOffered, type CountName, countOf, readCatalog, type WallTier, wallState } from "./catalog.ts";
-import { LIFE_AREAS, type LifeArea, openingMarks, SAME_SERVICE, type Source } from "./life.ts";
+import { byOffered, readCatalog, type WallTier, wallState } from "./catalog.ts";
+import { type Kind, LIFE_AREAS, type LifeArea, openingMarks, SAME_SERVICE, type Source } from "./life.ts";
+import { kindsFor, type SentenceName } from "./sentences.ts";
 import { bundledIconIdentities, hasConnectorIcon } from "../../../console/src/app/(console)/lib/resolve-connector-icon.ts";
-import { onWallIds, offeredIds } from "./stage-live.ts";
+import { servicesIn } from "./stage-live.ts";
 
 /** A build from the pinned catalog (SITE_PINNED_CATALOG=1), for a release whose services are not yet in the published catalog, and asking no newer one. The page reads like any other; the Worker tells it apart by the marker file. */
 export const PINNED_BUILD = isPinnedBuild(process.env.SITE_PINNED_CATALOG);
@@ -31,19 +32,19 @@ export const wallAreas = (areas: readonly LifeArea[], tiers: Readonly<Record<str
     (area) => area.sources.filter((source) => tiers[source.id] === "offered").length,
   );
 
-/** The ids of the services the built catalog offers: what the wall's own sentence is held to. */
-export const BUILT_OFFERED: ReadonlySet<string> = new Set(offeredIds(BUILT_WALL.tiers));
+/** The built catalog's services: what the opening's marks and cards, and every sentence that names a service or a kind of data, are held to. */
+export const BUILT_SERVICES = servicesIn(BUILT_WALL);
 
-/** The ids of every service the wall shows, offered or in development: what the opening's marks and cards are held to. */
-export const BUILT_ON_WALL: ReadonlySet<string> = new Set(onWallIds(BUILT_WALL.tiers));
+/** The kinds a sentence of the page names, as built. */
+export const builtKinds = (which: SentenceName): Kind[] => kindsFor(which, BUILT_SERVICES);
 
 export const BUILT_AREAS = wallAreas(LIFE_AREAS, BUILT_WALL.tiers);
 
 /** A count of services from the catalog, marked so the live catalog can change it. */
-export function Count({ counts = BUILT_WALL.counts, tier }: { counts?: Readonly<Record<WallTier, number>>; tier: CountName }) {
+export function Count({ counts = BUILT_WALL.counts, tier }: { counts?: Readonly<Record<WallTier, number>>; tier: WallTier }) {
   return (
     <span className="site-count" data-count={tier}>
-      {countOf(counts, tier)}
+      {counts[tier]}
     </span>
   );
 }

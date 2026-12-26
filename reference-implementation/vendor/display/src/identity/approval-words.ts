@@ -250,6 +250,11 @@ export function approvalPurpose(app: string, description?: string | null, code?:
   return phrase ? `${app} says it wants your data ${phrase}.${limit}` : "";
 }
 
+/** A purpose the app did not state: this server wrote it into the grant, so it is never quoted as the app's words. */
+export function approvalServerPurpose(app: string, description: string): string {
+  return `${app} did not say what it wants your data for. DataConnect recorded this purpose: “${description.trim()}”`;
+}
+
 export const recordIdentifierDisclosure =
   "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
 
@@ -543,6 +548,22 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
     return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
   }
   return approvalDurationWords.unknown;
+}
+
+/**
+ * What the owner should know about an app that cannot renew its access: allowed for longer than a year, it still has to
+ * ask again after a year. Nothing when the access ends by itself before that, or the app can renew.
+ */
+export function approvalRenewalNote({ cannotRenew, mode, expiresAt, now = Date.now() }: {
+  cannotRenew?: boolean | undefined;
+  mode: unknown;
+  /** When the approval ends; null for no end. */
+  expiresAt: string | number | null;
+  now?: number | undefined;
+}): string {
+  if (!cannotRenew || mode === "single_use") return "";
+  const end = expiresAt === null ? Number.POSITIVE_INFINITY : new Date(expiresAt).getTime();
+  return end > now + 365 * 86_400_000 ? "This app cannot renew its access by itself. After a year at the latest, it must ask you again." : "";
 }
 
 /** The words the Allow bar's summary line is built from, so a page that updates it as the owner ticks can say the same. */
@@ -957,6 +978,20 @@ export function approvalBound(value: string): string {
 }
 
 /**
+ * What a date limit does not say by itself (Core Section 5, Rendering), one sentence per line. Every approval page
+ * takes the words from here: the pages that state the limits, and the pickers where the person sets them. A picker
+ * passes `endOpen` when the person can leave the end empty; a page that states the limits has said it in its first line.
+ */
+export function approvalDateFacts({ contentMayExceed, continuous, endOpen, undatedPossible }: ApprovalTimeTerms & { endOpen?: boolean }): string[] {
+  return [
+    ...(undatedPossible ? ["Records without a date are not included."] : []),
+    ...(contentMayExceed ? ["Some of these records can contain data from outside these dates."] : []),
+    ...(continuous && endOpen ? ["Without an end date, new records are included as they arrive."] : []),
+    ...(continuous ? ["The app can see when a record leaves these dates because its own date changed."] : []),
+  ];
+}
+
+/**
  * The dates a type is limited to, one sentence per line (Core Section 5, Rendering): the exact bounds, where the start
  * counts and the end does not; what the date means; and what the app can still see from outside those dates.
  */
@@ -975,8 +1010,6 @@ export function approvalTimeLimits(
   return [
     `${from}${to}${onward}.`,
     `Counted by ${field}: ${meaning?.trim() || `the ${byDay ? "date" : "time"} the source records`}`.replace(/(?<![.!?])$/u, "."),
-    ...(undatedPossible ? ["Records without a date are not included."] : []),
-    ...(contentMayExceed ? ["Some of these records can contain data from outside these dates."] : []),
-    ...(continuous ? ["The app can see when a record leaves these dates because its own date changed."] : []),
+    ...approvalDateFacts({ ...(contentMayExceed ? { contentMayExceed } : {}), ...(continuous ? { continuous } : {}), ...(undatedPossible ? { undatedPossible } : {}) }),
   ];
 }

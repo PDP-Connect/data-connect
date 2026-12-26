@@ -1853,7 +1853,7 @@ test("GET /_ref/approvals surfaces pending provider-connect consents with grant 
             access_mode: "single_use",
             purpose_code: "https://pdpp.dev/purpose/personalization",
             purpose_description: "Suggest concerts based on listening history",
-            source: { id: spotifyManifest.connector_id, kind: "connector" },
+            source: { id: spotifyManifest.connector_id },
             streams: [{ fields: ["id", "name"], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },

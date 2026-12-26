@@ -1,80 +1,85 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The wall's sentence that lists kinds of data follows the catalog: a kind with no service offered is left out, in the build and, one way only,
-// in the browser. The opening paragraph does not: its five kinds are fixed words and it counts every service the wall shows. These hold for any
-// catalog; the reading under the committed catalog is derived from its data, so a refresh never breaks them.
+// The page's sentences that name services or kinds of data follow the catalog: one with no service offered is left out, in the build and, one way only,
+// in the browser. These hold for any catalog; the reading under the committed catalog is derived from its data, so a refresh never breaks them.
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BUILT_CATALOG, BUILT_OFFERED, BUILT_WALL } from "./built-catalog.tsx";
-import { type Catalog, countOf, wallState } from "./catalog.ts";
-import { LIFE_AREAS, OPENING_KINDS, SAME_SERVICE, WALL_KINDS } from "./life.ts";
+import { BUILT_CATALOG, BUILT_SERVICES, BUILT_WALL } from "./built-catalog.tsx";
+import { type Catalog, type Setup, wallState } from "./catalog.ts";
+import { LIFE_AREAS, SAME_SERVICE, WALL_KINDS } from "./life.ts";
 import { catalogOffering, catalogShowing, NINE } from "./made-up-catalogs.ts";
-import { kindsOffered, OPENING, openingParagraph, wallSentence } from "./sentences.ts";
-import { liveServices, offeredIds, setLiveServices } from "./stage-live.ts";
+import { kindsAmong, kindsFor, listOf, openingParagraph, type SentenceName, SENTENCES } from "./sentences.ts";
+import { liveServices, servicesIn, setLiveServices } from "./stage-live.ts";
 
-const tiersOf = (catalog: Catalog) => wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers;
-const offeredBy = (catalog: Catalog): ReadonlySet<string> => new Set(offeredIds(tiersOf(catalog)));
+const stateOf = (catalog: Catalog) => wallState(catalog, LIFE_AREAS, SAME_SERVICE);
+const servicesOf = (catalog: Catalog) => servicesIn(stateOf(catalog));
 
-/** What the wall's sentence reads when the page is built with this catalog. */
-const wallFor = (catalog: Catalog): string => wallSentence(kindsOffered(WALL_KINDS, offeredBy(catalog)));
+/** What a sentence reads when the page is built with this catalog. */
+const built = (which: SentenceName, catalog: Catalog): string => SENTENCES[which].write(kindsFor(which, servicesOf(catalog)));
+const wallFor = (catalog: Catalog): string => built("wall", catalog);
 
-/** What the browser shows after a newer catalog: the kinds the build kept, filtered by what the newer one offers (the store, then the same filter). */
+/** What the browser shows after a newer catalog: the kinds the build kept, filtered by what the newer one holds (the store, then the same filter). */
 const wallAfterNewer = (builtWith: Catalog, newer: Catalog): string => {
-  setLiveServices(tiersOf(newer));
+  setLiveServices(stateOf(newer));
   const live = liveServices();
-  return wallSentence(kindsOffered(kindsOffered(WALL_KINDS, offeredBy(builtWith)), live?.offered ?? null));
+  assert.ok(live);
+  return SENTENCES.wall.write(kindsAmong(kindsFor("wall", servicesOf(builtWith)), live.signIn));
 };
 
-const NEWER = "2027-01-01T00:00:00.000Z";
+/** The same catalog with these keys set up this way. */
+const setUp = (catalog: Catalog, setup: Setup, keys: readonly string[]): Catalog => ({ ...catalog, connectors: catalog.connectors.map((entry) => (keys.includes(entry.key) ? { ...entry, setup } : entry)) });
 
-test("the opening paragraph reads exactly as ruled, with the number of services the wall shows", () => {
-  assert.equal(
-    openingParagraph(55),
-    "DataConnect gathers your messages, health, money, music and code from 55 services onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.",
-  );
-  assert.equal(OPENING.before + "7" + OPENING.after, openingParagraph(7));
-  // The number is the catalog's: every service the wall shows, offered or in development.
-  const counts = BUILT_WALL.counts;
-  assert.equal(openingParagraph(countOf(counts, "total")).includes(` from ${counts.offered + counts.development} services `), true);
+const NEWER = "2027-01-01T00:00:00.000Z";
+const FIVE = ["chatgpt", "amazon", "whatsapp", "reddit", "uber"];
+const paragraphFor = (catalog: Catalog): string => openingParagraph(servicesOf(catalog), stateOf(catalog).counts.offered);
+
+test("the opening paragraph names the kinds of data a person can add, and how many services there are", () => {
+  assert.equal(paragraphFor(catalogOffering(["gmail", "oura", "ynab", "spotify", "github"])), "DataConnect gathers your messages, health, money, music and code from 5 services onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.");
+  // A kind with no service to add is not named, and a service still being built is not counted.
+  assert.equal(paragraphFor(catalogShowing(["gmail", "steam"], ["ynab"])), "DataConnect gathers your messages from 2 services onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.");
+  assert.equal(paragraphFor(catalogOffering([])), "DataConnect gathers your records onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.");
+  // The page's own: the built catalog's number.
+  const { offered } = BUILT_WALL.counts;
+  assert.ok(openingParagraph(BUILT_SERVICES, offered).includes(` from ${offered} services `));
 });
 
-test("the opening's five kinds are fixed words: no catalog takes one out", () => {
-  assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["messages", "health", "money", "music", "code"]);
-  for (const catalog of [catalogOffering([]), catalogOffering(["gmail"]), catalogShowing([], ["steam"])]) {
-    const total = countOf(wallState(catalog, LIFE_AREAS, SAME_SERVICE).counts, "total");
-    assert.match(openingParagraph(total), /^DataConnect gathers your messages, health, money, music and code from \d+ services onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it\.$/u);
-  }
+test("a service that works from a file is not promised a sign-in or a schedule", () => {
+  const catalog = catalogOffering(["whatsapp", "amazon"]);
+  assert.match(wallFor(catalog), /: every message and order\.$/);
+  assert.match(wallFor(setUp(catalog, "file", ["whatsapp"])), /: every order\.$/);
+});
+
+test("listOf writes none, one, two and three", () => {
+  assert.deepEqual([[], ["a"], ["a", "b"], ["a", "b", "c"]].map(listOf), ["", "a", "a and b", "a, b and c"]);
 });
 
 test("built with the nine, the wall's sentence reads exactly as promised", () => {
-  assert.equal(wallFor(catalogOffering(NINE)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every email, message, order, game and chat, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering(NINE)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every email, message, order, game and chat.");
 });
 
-test("built with the catalog the page is built with (the committed one), the wall's sentence names exactly the kinds that have a service offered in it, in the list's order", () => {
-  const holds = (kind: { services: readonly string[] }) => kind.services.some((id) => BUILT_WALL.tiers[id] === "offered");
-  assert.deepEqual(kindsOffered(WALL_KINDS, BUILT_OFFERED).map((kind) => kind.words), WALL_KINDS.filter(holds).map((kind) => kind.words));
-  for (const kind of WALL_KINDS) assert.equal(kindsOffered(WALL_KINDS, BUILT_OFFERED).includes(kind), holds(kind), kind.words);
-  // The page's own wall sentence is the one built from the built catalog.
-  assert.equal(wallFor(BUILT_CATALOG), wallSentence(kindsOffered(WALL_KINDS, BUILT_OFFERED)));
+test("built with the committed catalog, the wall's sentence names exactly the kinds that have a service a person signs in to, in the list's order", () => {
+  const holds = (kind: { services: readonly string[] }) => kind.services.some((id) => BUILT_WALL.tiers[id] === "offered" && !BUILT_WALL.files.includes(id));
+  assert.deepEqual(kindsFor("wall", BUILT_SERVICES).map((kind) => kind.words), WALL_KINDS.filter(holds).map((kind) => kind.words));
+  assert.equal(wallFor(BUILT_CATALOG), SENTENCES.wall.write(kindsFor("wall", BUILT_SERVICES)));
 });
 
 test("with nothing offered, the wall's sentence drops its list", () => {
-  assert.equal(wallFor(catalogOffering([])), "Sign in to a service once and DataConnect keeps your own copy of what is yours, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering([])), "Sign in to a service once and DataConnect keeps your own copy of what is yours.");
   // A service in development is not offered: it does not hold a kind for the wall's sentence.
-  assert.equal(wallFor(catalogShowing([], ["gmail", "steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogShowing([], ["gmail", "steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours.");
 });
 
 test("one kind, and every kind: lists of one, and the list's order is kept", () => {
-  assert.equal(wallFor(catalogOffering(["steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every game, kept current on a schedule you set.");
-  assert.equal(wallFor(catalogOffering(["whatsapp", "uber"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message and order, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering(["steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every game.");
+  assert.equal(wallFor(catalogOffering(["whatsapp", "uber"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message and order.");
 });
 
 test("a newer catalog that drops Gmail takes email out of the wall's sentence, and nothing else", () => {
   assert.equal(
     wallAfterNewer(catalogOffering(NINE), catalogOffering(NINE.filter((key) => key !== "gmail"), NEWER)),
-    "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order, game and chat, kept current on a schedule you set.",
+    "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order, game and chat.",
   );
 });
 
@@ -85,16 +90,12 @@ test("a newer catalog that adds a service changes nothing, and never brings back
   // Built without Steam and Gmail, the page has no "game" or "email"; a newer catalog that offers both leaves them out.
   const without = NINE.filter((key) => key !== "steam" && key !== "gmail");
   assert.equal(wallAfterNewer(catalogOffering(without), catalogOffering(NINE, NEWER)), wallFor(catalogOffering(without)));
-  assert.equal(wallFor(catalogOffering(without)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order and chat, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering(without)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order and chat.");
 });
 
-test("with no newer catalog the filter keeps every kind, so the built sentence stands", () => {
-  assert.deepEqual(kindsOffered(WALL_KINDS, null), [...WALL_KINDS]);
-});
-
-test("the description a search result or a pasted link shows is the opening paragraph with its number from the build, not a second sentence typed beside it", async () => {
+test("the description a search result or a pasted link shows is the opening paragraph from the build, not a second one typed beside it", async () => {
   const { readFileSync } = await import("node:fs");
   const layout = readFileSync(new URL("./(site)/layout.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(layout, /gathers your/u, "layout.tsx types its own list of kinds");
-  assert.match(layout, /description: `\$\{openingParagraph\(countOf\(BUILT_WALL\.counts, "total"\)\)\} Free and open source\.`/u);
+  assert.doesNotMatch(layout, /DataConnect gathers your/u, "layout.tsx types its own list of services");
+  assert.match(layout, /description: `\$\{openingParagraph\(BUILT_SERVICES, BUILT_WALL\.counts\.offered\)\} Free and open source\.`/u);
 });

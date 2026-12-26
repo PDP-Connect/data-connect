@@ -1,18 +1,26 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Which cards and marks the opening's stage shows, and how the browser's newer catalog reaches it. One rule decides the cards, at
-// build time (life.ts, momentsOnWall) and in the browser (stage.tsx): a card shows only when every service it draws on is on the wall,
-// offered or in development, and a mark shows when its service is. A newer catalog can only take cards and marks away from the page as it was
-// built (a service it no longer lists at all); it never adds one, and a service moving between "offered" and "in development" changes nothing here.
+// What a catalog's services mean to the rest of the page, and how the browser's newer catalog reaches it. One rule decides the opening's cards,
+// at build time (life.ts, momentsOnWall) and in the browser (stage.tsx): a card shows only when every service it draws on is on the wall,
+// offered or in development, and a mark shows when its service is. A newer catalog can take cards and marks away from the page as it was built (a service it no longer lists at all) and
+// move a service between "offered" and "in development"; it never adds a card or a mark.
 
-import type { WallTier } from "./catalog.ts";
+import type { WallState } from "./catalog.ts";
 
-/** The services a catalog offers: the ids of the wall's services whose tier is "offered". What the wall's own sentence is held to (sentences.ts). */
-export const offeredIds = (tiers: Readonly<Record<string, WallTier>>): string[] => Object.keys(tiers).filter((id) => tiers[id] === "offered");
+/** A catalog's services on the wall, by what the page may say of them. `onWall` is every one it lists; `offered` is those a person can add today, each either by a `files` export or by `signIn`. */
+export interface Services {
+  readonly offered: ReadonlySet<string>;
+  readonly onWall: ReadonlySet<string>;
+  readonly files: ReadonlySet<string>;
+  readonly signIn: ReadonlySet<string>;
+}
 
-/** The services on the wall: the ids of every service the catalog lists, whatever its tier. The one reading of "on the wall" for cards and marks alike. */
-export const onWallIds = (tiers: Readonly<Record<string, WallTier>>): string[] => Object.keys(tiers);
+/** The one reading of a wall state for the cards, the marks and the sentences alike. */
+export function servicesIn({ files, tiers }: Pick<WallState, "files" | "tiers">): Services {
+  const offered = Object.keys(tiers).filter((id) => tiers[id] === "offered");
+  return { files: new Set(files), offered: new Set(offered), onWall: new Set(Object.keys(tiers)), signIn: new Set(offered.filter((id) => !files.includes(id))) };
+}
 
 /** The cards to show: the positions of those whose every service is on the wall, in the order given. `drawnFrom` is each card's services. */
 export const cardsOnWall = (drawnFrom: readonly (readonly string[])[], onWall: ReadonlySet<string>): number[] =>
@@ -30,22 +38,16 @@ export function stageNow(drawnFrom: readonly (readonly string[])[], marks: reado
 /** The card showing: the one chosen, or, when that card has gone, the first of those left. */
 export const cardShowing = (cards: readonly number[], chosen: number): number => (cards.includes(chosen) ? chosen : (cards[0] ?? 0));
 
-/** What a newer catalog says: which services are offered (for the wall's own sentence) and which are on the wall at all (for the opening's cards and marks). */
-export interface LiveServices {
-  readonly offered: ReadonlySet<string>;
-  readonly onWall: ReadonlySet<string>;
-}
-
-// The newer catalog's services, kept for the page. live-catalog.tsx fetches the catalog once and sets this; the stage and the wall's sentence
+// The newer catalog's services, kept for the page. live-catalog.tsx fetches the catalog once and sets this; the stage and the sentences
 // read it, whichever of them is ready first.
-let live: LiveServices | null = null;
+let live: Services | null = null;
 const listeners = new Set<() => void>();
 
-export const liveServices = (): LiveServices | null => live;
+export const liveServices = (): Services | null => live;
 export const noLiveServices = (): null => null;
 
-export function setLiveServices(tiers: Readonly<Record<string, WallTier>>): void {
-  live = { offered: new Set(offeredIds(tiers)), onWall: new Set(onWallIds(tiers)) };
+export function setLiveServices(state: Pick<WallState, "files" | "tiers">): void {
+  live = servicesIn(state);
   for (const listener of listeners) listener();
 }
 

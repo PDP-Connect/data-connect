@@ -58,7 +58,7 @@ function baseRequest(purposeCode: string): Record<string, unknown> {
         access_mode: "single_use",
         purpose_code: purposeCode,
         purpose_description: "purpose-code syntax coverage",
-        source: { id: SOURCE_ID, kind: "connector" },
+        source: { id: SOURCE_ID },
         streams: [{ fields: ["id"], name: "items" }],
         type: "https://pdpp.dev/data-access",
       },

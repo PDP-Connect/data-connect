@@ -90,7 +90,7 @@ test("Connect questions use two or more live records visible to this exact regis
       authorization_details: [{
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: { id: gmailManifest().source.id, kind: "connector" },
+        source: { id: gmailManifest().source.id },
         streams: [{
           fields: ["id", "received_at", "subject"],
           instance_ids: [person.connectionId],

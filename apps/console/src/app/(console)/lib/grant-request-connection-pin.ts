@@ -14,9 +14,6 @@
 import { isFallbackConnectionLabel } from "@pdpp/display";
 import { connectionDisplayName } from "./connection-display-name.ts";
 
-/** Source kinds a grant request can address. Only `connector` has connections. */
-export type GrantRequestSourceKind = "connector" | "provider_native";
-
 /** Minimal connector-summary shape this projection reads. */
 export interface ConnectionSummaryLike {
   connection_id?: string | null;
@@ -31,7 +28,6 @@ export interface ConnectionPinDraft {
   connectionId: string;
   fields: string;
   sourceId: string;
-  sourceKind: GrantRequestSourceKind;
   streamName: string;
   view: string;
 }
@@ -81,8 +77,8 @@ export function streamSelectionFromDraft(draft: ConnectionPinDraft, streamName: 
  * Project the active connections under a chosen connector source into labelled
  * pin options. Pure so it can be unit-tested without the AS.
  *
- * - Only connector sources have a connection dimension; provider-native and
- *   empty sources return `[]` so the page hides the pin control.
+ * - An empty source, and one without connections, returns `[]` so the page
+ *   hides the pin control.
  * - Each option's label is derived through the shared
  *   `formatConnectorNameForDisplay` so owner-set names show verbatim and
  *   never-renamed connections fall back to the connector type. When two
@@ -92,12 +88,12 @@ export function streamSelectionFromDraft(draft: ConnectionPinDraft, streamName: 
  * - `connection_id` is the pinned value, never rendered as the label.
  */
 export function buildConnectionPinOptions(
-  source: { id: string; kind: GrantRequestSourceKind; streamName?: string },
+  source: { id: string; streamName?: string },
   summaries: readonly ConnectionSummaryLike[]
 ): ConnectionPinOption[] {
   const sourceId = trim(source.id);
   const streamName = trim(source.streamName);
-  if (source.kind !== "connector" || !sourceId) {
+  if (!sourceId) {
     return [];
   }
   const matching = summaries

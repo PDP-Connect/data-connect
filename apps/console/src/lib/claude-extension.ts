@@ -31,11 +31,18 @@ export interface ThisComputer {
 }
 
 /**
- * Asks the server, which sees on what port these pages answer. Null when the switch in Settings is off, or when the
+ * Whether Claude's desktop app can be added with a file: only from DataConnect's desktop app, and only on a Mac.
+ * PDPP_DESKTOP_PLATFORM is for the picture checks, which run on Linux and show what a Mac shows.
+ */
+export const canAddToClaudeApp = (): boolean =>
+  process.env.PDPP_MANAGED_DESKTOP_HOST === "1" && (process.env.PDPP_DESKTOP_PLATFORM ?? process.platform) === "darwin";
+
+/**
+ * Asks the server, which sees on what port these pages answer. Null where the file cannot be used, or when the
  * server cannot prove the port to that program: only the desktop app's server can.
  */
 export async function claudeDesktopOffer(): Promise<ThisComputer | null> {
-  if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") return null;
+  if (!canAddToClaudeApp()) return null;
   const response = await askFromThisComputer((ask) => referenceFetch(`${getAsInternalUrl()}/owner/this-computer`, {
     body: JSON.stringify({ ask }),
     cache: "no-store",
@@ -44,8 +51,7 @@ export async function claudeDesktopOffer(): Promise<ThisComputer | null> {
   }));
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`the address on this computer could not be read (${response.status})`);
-  const { offered, port, public_key: key } = (await response.json()) as Record<string, unknown>;
-  if (offered !== true) return null;
+  const { port, public_key: key } = (await response.json()) as Record<string, unknown>;
   if (!Number.isInteger(port) || typeof key !== "string") throw new Error("the address on this computer could not be read");
   return { key, port: port as number };
 }
@@ -73,7 +79,7 @@ export async function claudeExtension({ key, port }: ThisComputer, version: stri
     },
     // DataConnect names its tools itself, and only after the person allowed access.
     tools_generated: true,
-    compatibility: { runtimes: { node: ">=18.0.0" } },
+    compatibility: { platforms: ["darwin"], runtimes: { node: ">=18.0.0" } },
   };
   return zipOf({ "manifest.json": Buffer.from(JSON.stringify(manifest, null, 2)), [PROGRAM]: program, "icon.png": icon });
 }

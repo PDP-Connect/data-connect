@@ -442,6 +442,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         <Section title="Stable local client identity">
           <p className="pdpp-caption mb-3 text-muted-foreground">
             Create one only when a local app needs a fixed identity. The return address must match the app’s callback.
+            The app gets access for 10 minutes at a time and must renew it with its refresh token.
           </p>
           <div className="grid gap-4">
             <ClientIdentityForm />

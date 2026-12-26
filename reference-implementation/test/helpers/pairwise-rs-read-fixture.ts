@@ -601,6 +601,7 @@ export async function makeFixture(
 		redeclare: async (change, { repairLater = false } = {}) => {
 			change(declaration.streams as Record<string, unknown>[]);
 			manifest.version = `1.0.${(declarations += 1)}`;
+			declaration.declaration_version = manifest.version;
 			manifest.streams = declaration.streams;
 			if (repairLater) {
 				await registerConnector(manifest, { queueDerivedRepair: true, skipDerivedRepair: true });

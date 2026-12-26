@@ -3,306 +3,367 @@
     {
       "key": "amazon",
       "name": "Amazon",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "anthropic",
       "name": "Claude",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "anthropic_live",
       "name": "Claude",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "apple_contacts",
       "name": "Apple Contacts",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "apple_health",
       "name": "Apple Health",
+      "setup": "file",
       "tier": "development"
     },
     {
       "key": "apple_photos",
       "name": "Apple Photos",
+      "setup": "computer",
       "tier": "development"
     },
     {
       "key": "character_ai",
       "name": "Character.AI",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "chase",
       "name": "Chase",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "chatgpt",
       "name": "ChatGPT",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "claude_code",
       "name": "Claude Code",
+      "setup": "computer",
       "tier": "preview"
     },
     {
       "key": "codex",
       "name": "OpenAI Codex CLI",
+      "setup": "computer",
       "tier": "preview"
     },
     {
       "key": "coros_browser",
       "name": "COROS (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "discord_browser",
       "name": "Discord (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "doordash",
       "name": "DoorDash",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "facebook",
       "name": "Facebook",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "fitbit",
       "name": "Fitbit",
+      "setup": "file",
       "tier": "development"
     },
     {
       "key": "garmin_browser",
       "name": "Garmin (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "github_browser",
       "name": "GitHub (browser session)",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "gmail",
       "name": "Gmail",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "google_calendar",
       "name": "Google Calendar",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "google_contacts",
       "name": "Google Contacts",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "google_maps",
       "name": "Google Maps Timeline Import",
+      "setup": "file",
       "tier": "supported"
     },
     {
       "key": "google_takeout",
       "name": "Google Takeout",
+      "setup": "computer",
       "tier": "development"
     },
     {
       "key": "groupme",
       "name": "GroupMe",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "heb",
       "name": "H-E-B",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "ical",
       "name": "Calendar (iCal)",
+      "setup": "computer",
       "tier": "development"
     },
     {
       "key": "icloud_notes",
       "name": "iCloud Notes",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "imessage",
       "name": "iMessage (macOS)",
+      "setup": "computer",
       "tier": "development"
     },
     {
       "key": "instinct",
       "name": "Instinct",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "jellyfin",
       "name": "Jellyfin",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "linkedin",
       "name": "LinkedIn",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "meta",
       "name": "Instagram (Meta)",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "mountain_project",
       "name": "Mountain Project",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "muse",
       "name": "Muse (Meta)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "netflix_export",
       "name": "Netflix Export",
+      "setup": "file",
       "tier": "development"
     },
     {
       "key": "notion",
       "name": "Notion",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "oura",
       "name": "Oura",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "oura_browser",
       "name": "Oura",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "perplexity",
       "name": "Perplexity (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "polar_flow",
       "name": "Polar Flow",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "readwise",
       "name": "Readwise",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "reddit",
       "name": "Reddit",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "shopify",
       "name": "Shopify Shop",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "slack_browser",
       "name": "Slack (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "spotify",
       "name": "Spotify",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "steam",
       "name": "Steam",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "strava",
       "name": "Strava",
+      "setup": "file",
       "tier": "supported"
     },
     {
       "key": "strava_browser",
       "name": "Strava",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "tiktok",
       "name": "TikTok (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "twitter_archive",
       "name": "Twitter/X Archive",
+      "setup": "computer",
       "tier": "development"
     },
     {
       "key": "uber",
       "name": "Uber",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "usaa",
       "name": "USAA",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "venmo",
       "name": "Venmo",
+      "setup": "account",
       "tier": "preview"
     },
     {
       "key": "whatsapp",
       "name": "WhatsApp (chat export)",
+      "setup": "file",
       "tier": "supported"
     },
     {
       "key": "whatsapp_web",
       "name": "WhatsApp (web)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "wholefoods",
       "name": "Whole Foods",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "whoop",
       "name": "WHOOP",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "whoop_browser",
       "name": "WHOOP (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "x_browser",
       "name": "X (Browser Sign-In)",
+      "setup": "account",
       "tier": "development"
     },
     {
       "key": "ynab",
       "name": "YNAB",
+      "setup": "account",
       "tier": "supported"
     },
     {
       "key": "youtube",
       "name": "YouTube",
+      "setup": "account",
       "tier": "preview"
     }
   ],

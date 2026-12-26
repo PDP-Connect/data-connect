@@ -67,7 +67,6 @@ export interface GrantRequestDraft {
   retention: string;
   retentionOnExpiry: string;
   sourceId: string;
-  sourceKind: "connector" | "provider_native";
   streamName: string;
   view: string;
 }
@@ -102,23 +101,12 @@ function trim(value: string | undefined): string {
   return (value ?? "").trim();
 }
 
-function normalizeSourceKind(value: string | undefined): GrantRequestDraft["sourceKind"] {
-  return trim(value) === "provider_native" ? "provider_native" : "connector";
-}
-
 function retentionForDraft(draft: GrantRequestDraft) {
   const onExpiry = draft.retentionOnExpiry ?? "delete";
   if (onExpiry !== "delete" && onExpiry !== "anonymize") {
     throw new Error("Invalid retention on-expiry action");
   }
   return { max_duration: draft.retention, on_expiry: onExpiry };
-}
-
-function sourceFromDraft(draft: GrantRequestDraft) {
-  return {
-    id: draft.sourceId,
-    kind: draft.sourceKind,
-  };
 }
 
 export interface ConnectionPinOptionsResult {
@@ -137,10 +125,10 @@ export interface ConnectionPinOptionsResult {
  *      `draft.streamName` — a field `/_ref/connections` does not carry).
  * Bounded by this connector's own connection count, never by fleet size.
  * There is no `complete` signal anymore: the result is exact by
- * construction. Returns an empty result for non-connector/empty sources.
+ * construction. A source without connections gives an empty result.
  */
 export async function loadConnectionPinOptions(draft: GrantRequestDraft): Promise<ConnectionPinOptionsResult> {
-  if (draft.sourceKind !== "connector" || !trim(draft.sourceId)) {
+  if (!trim(draft.sourceId)) {
     return { options: [] };
   }
   const connections = await listConnectionsByConnector(draft.sourceId);
@@ -151,7 +139,7 @@ export async function loadConnectionPinOptions(draft: GrantRequestDraft): Promis
   const scopedSummaries = summaries.flatMap((response) => response.data);
   const connectorId = connections[0]?.connector_id ?? draft.sourceId;
   const options = buildConnectionPinOptions(
-    { id: connectorId, kind: draft.sourceKind, streamName: draft.streamName },
+    { id: connectorId, streamName: draft.streamName },
     scopedSummaries
   );
   return { options };
@@ -171,7 +159,6 @@ export function createDefaultGrantRequestDraft(): GrantRequestDraft {
     retention: "P30D",
     retentionOnExpiry: "delete",
     sourceId: "",
-    sourceKind: "connector",
     streamName: "",
     view: "",
   };
@@ -196,7 +183,6 @@ function sanitizeDraft(input: Partial<GrantRequestDraft> = {}): GrantRequestDraf
     retention: trim(input.retention) || base.retention,
     retentionOnExpiry,
     sourceId: trim(input.sourceId),
-    sourceKind: normalizeSourceKind(input.sourceKind),
     streamName: trim(input.streamName),
     view: trim(input.view),
   };
@@ -462,7 +448,7 @@ export async function stageGrantRequest(
         purpose_code: workspace.draft.purposeCode,
         purpose_description: workspace.draft.purposeDescription,
         retention: retentionForDraft(workspace.draft),
-        source: sourceFromDraft(workspace.draft),
+        source: { id: workspace.draft.sourceId },
         streams: [streamSelectionFromDraft(workspace.draft, workspace.draft.streamName)],
         type: "https://pdpp.dev/data-access",
       },
@@ -570,7 +556,7 @@ export async function buildGrantRequestExamples(workspace: GrantRequestWorkspace
         purpose_code: workspace.draft.purposeCode,
         purpose_description: workspace.draft.purposeDescription,
         retention: retentionForDraft(workspace.draft),
-        source: sourceFromDraft(workspace.draft),
+        source: { id: workspace.draft.sourceId },
         streams: [streamSelection],
         type: "https://pdpp.dev/data-access",
       },

@@ -523,12 +523,14 @@ function appendSqlitePartitionPageNowCeiling(
   whereParts: string[],
   binds: (string | number)[],
   semanticExpression: string,
-  nowCeiling: PartitionPageInput["nowCeiling"]
+  nowCeiling: PartitionPageInput["nowCeiling"],
+  entersIndex: boolean
 ): void {
   if (typeof nowCeiling !== "string" || nowCeiling.length === 0) {
     return;
   }
-  whereParts.push(`${semanticExpression} <= ?`);
+  // SQLite enters an index by one upper bound only. The `+` leaves that to the cursor, which is further back.
+  whereParts.push(`${entersIndex ? "" : "+"}${semanticExpression} <= ?`);
   binds.push(nowCeiling);
 }
 
@@ -545,8 +547,21 @@ function appendSqlitePartitionPageCursor(
   }
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const seek = PARTITION_PAGE_DIRECTION_SQL[direction].seek;
-  whereParts.push(`(${semanticExpression} ${seek} ? OR (${semanticExpression} = ? AND record_key ${seek} ?))`);
-  binds.push(...cursorValues);
+  // The first comparison repeats what the second implies, but only it can enter the index at the cursor. Without it
+  // every page reads the partition from its newest record again.
+  whereParts.push(
+    `${semanticExpression} ${seek}= ?`,
+    `(${semanticExpression} ${seek} ? OR (${semanticExpression} = ? AND record_key ${seek} ?))`
+  );
+  binds.push(cursorValues[0], ...cursorValues);
+}
+
+/**
+ * With named records the order is written so that no index has it: the database then finds the records by their key and
+ * sorts them, and never walks the whole partition by date looking for a few of them.
+ */
+function partitionPageOrderSql(semanticExpression: string, input: PartitionPageInput): string {
+  return input.recordKeys ? `(${semanticExpression} || '')` : semanticExpression;
 }
 
 function sqlitePartitionPageQuery(
@@ -564,9 +579,18 @@ function sqlitePartitionPageQuery(
   const whereParts: string[] = ["connector_instance_id = ?", "stream = ?", "deleted = 0", "id <= ?", SQLITE_OWNER_TIMELINE_KIND, `${semanticExpression} IS NOT NULL`];
   const binds: (string | number)[] = [connectorId, stream, snapshotSeq];
   appendSqlitePerson(whereParts, binds, person);
-  appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling);
+  const cursorEntersIndex = direction === "desc" && partitionPageCursorValues(input.afterPosition) !== null;
+  appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling, !cursorEntersIndex);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
   appendSqliteBrowsePredicate(whereParts, binds, browseStream?.stream, browseStream?.streams ?? []);
+  // Named records come first in a CROSS JOIN, which SQLite never reorders: it looks each of them up by its key. As an
+  // IN list it may walk the whole partition by date and test every record against the list.
+  let source = "records";
+  if (input.recordKeys) {
+    source = "(SELECT value AS named_key FROM json_each(?)) AS named CROSS JOIN records";
+    whereParts.push("record_key = named_key");
+    binds.unshift(JSON.stringify(input.recordKeys));
+  }
   binds.push(limit + 1);
   return {
     binds,
@@ -576,9 +600,9 @@ function sqlitePartitionPageQuery(
              record_json AS recordJson, emitted_at AS emittedAt,
              ${semanticExpression} AS semanticTime,
              semantic_time <> '' AS hasEventTime
-      FROM records
+      FROM ${source}
       WHERE ${whereParts.join(" AND ")}
-      ORDER BY ${semanticExpression} ${directionSql.order}, record_key ${directionSql.order}
+      ORDER BY ${partitionPageOrderSql(semanticExpression, input)} ${directionSql.order}, record_key ${directionSql.order}
       LIMIT ?
     `,
   };
@@ -1181,10 +1205,12 @@ function postgresPartitionPageCursorClause(
   if (!cursorValues) {
     return "";
   }
-  params.push(...cursorValues);
+  params.push(cursorValues[0], cursorValues[2]);
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const seek = PARTITION_PAGE_DIRECTION_SQL[direction].seek;
-  return `AND (${semanticExpression} ${seek} $${params.length - 2} OR (${semanticExpression} = $${params.length - 1} AND record_key ${seek} $${params.length}))`;
+  // One comparison of the pair, which the date index holds in this order, so a page starts at the cursor. Written with an
+  // OR, the database reads on from the newest record, or collects a small partition whole and sorts it.
+  return `AND (${semanticExpression}, record_key) ${seek} ($${params.length - 1}, $${params.length})`;
 }
 
 async function postgresFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: BrowseDeclaration | undefined): Promise<PartitionPageResult> {
@@ -1212,6 +1238,20 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 
   const browseClauses: string[] = [];
   appendPostgresBrowsePredicate(browseClauses, params, browseStream?.stream, browseStream?.streams ?? []);
+  if (input.recordKeys) {
+    params.push(input.recordKeys);
+    browseClauses.push(`record_key = ANY($${params.length}::text[])`);
+  }
+  let wordColumn = "";
+  if (input.wordIndex) {
+    params.push(input.wordIndex.fields, input.wordIndex.query);
+    // Looked up by key for each row of the page. As an EXISTS, the database collects every match of the words first.
+    wordColumn = `, COALESCE((
+              SELECT bool_or(lsi.document @@ $${params.length}::tsquery) FROM lexical_search_index lsi
+               WHERE lsi.connector_instance_id = $1 AND lsi.stream = $2 AND lsi.record_key = records.record_key
+                 AND lsi.field = ANY($${params.length - 1}::text[])
+            ), FALSE) AS "inWordIndex"`;
+  }
   params.push(limit + 1);
 
   const orderDir = PARTITION_PAGE_DIRECTION_SQL[direction].order;
@@ -1219,7 +1259,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     `SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType",
             stream, record_key AS "recordKey", record_json AS "recordJson",
             emitted_at AS "emittedAt", ${semExpr} AS "semanticTime",
-            semantic_time <> '' AS "hasEventTime"
+            semantic_time <> '' AS "hasEventTime"${wordColumn}
      FROM records
      WHERE connector_instance_id = $1
        AND stream = $2
@@ -1231,7 +1271,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
        ${nowClause}
        ${cursorClause}
        ${browseClauses.length ? `AND ${browseClauses.join(" AND ")}` : ""}
-     ORDER BY ${semExpr} ${orderDir}, record_key ${orderDir}
+     ORDER BY ${partitionPageOrderSql(semExpr, input)} ${orderDir}, record_key ${orderDir}
      LIMIT $${params.length}`,
     params
   );
@@ -1244,6 +1284,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     recordJson: unknown;
     emittedAt: string;
     hasEventTime: boolean | number;
+    inWordIndex?: boolean;
     semanticTime: string;
   }>;
   const hasMore = rawRows.length > limit;
@@ -1254,6 +1295,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     connectorType: r.connectorType,
     data: parsePostgresRecordJson(r.recordJson),
     emittedAt: r.emittedAt,
+    ...(r.inWordIndex !== undefined && { inWordIndex: r.inWordIndex }),
     placement: recordPlacement(r.semanticTime, Boolean(r.hasEventTime), mode === "emitted" ? "saved" : "added"),
     recordKey: r.recordKey,
     semanticTime: r.semanticTime,

@@ -118,7 +118,7 @@ test("a grant's reads still succeed after a declaration-only update installs on 
       authorization_details: [{
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: native.source_declaration.source,
+        source: { id: native.source_declaration.source.id },
         streams: [{ fields: ["id", "status", "time"], instance_ids: [instance], name: stream.name, time_range: { since: "2026-01-01T00:00:00Z" } }],
         type: "https://pdpp.dev/data-access",
       }],

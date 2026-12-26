@@ -54,7 +54,7 @@ async function scenario(postgresUrl?: string) {
     const [known] = hostedMcpAuthorizationDetails(manifest) as [Detail];
     const details: Record<string, Detail> = {
       known,
-      "unknown source": { ...known, source: { id: "https://sources.example/not-here", kind: "connector" } },
+      "unknown source": { ...known, source: { id: "https://sources.example/not-here" } },
       "unknown stream": { ...known, streams: [{ fields: ["*"], name: "not_here" }] },
     };
     const deny = async (request_uri: string) => {

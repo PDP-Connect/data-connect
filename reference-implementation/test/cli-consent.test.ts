@@ -45,7 +45,7 @@ const TOP_LEVEL_REGEX_43 = /Nothing was shared/;
 const TOP_LEVEL_REGEX_44 = /Unsupported request fields: redirect_uri, response_type/;
 const TOP_LEVEL_REGEX_45 = /Each stream request must contain exactly one of fields or view|Stream 'saved_tracks' requires exactly one of fields or view/u;
 const TOP_LEVEL_REGEX_49 = /Invalid initial access token/;
-const TOP_LEVEL_REGEX_50 = /Source kind does not match the retained declaration/;
+const TOP_LEVEL_REGEX_50 = /source\.kind is not part of a request/;
 const TOP_LEVEL_REGEX_51 = /Unknown source/;
 const TOP_LEVEL_REGEX_52 = /Selection request is invalid: .*additional properties.*source\/id must match format "uri"/s;
 const TOP_LEVEL_REGEX_53 = /Registered client:/;
@@ -165,7 +165,7 @@ describe("PDPP CLI smoke", () => {
                 access_mode: "single_use",
                 purpose_code: "https://pdpp.dev/purpose/compensation_planning",
                 purpose_description: "Compare pay, equity, and benefits data",
-                source: { id: spotifyManifest.connector_id, kind: "connector" },
+                source: { id: spotifyManifest.connector_id },
                 streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
                 type: "https://pdpp.dev/data-access",
               },
@@ -237,7 +237,7 @@ describe("PDPP CLI smoke", () => {
                   access_mode: "single_use",
                   purpose_code: "https://pdpp.dev/purpose/compensation_planning",
                   purpose_description: "Compare pay, equity, and benefits data",
-                  source: { id: spotifyManifest.connector_id, kind: "connector" },
+                  source: { id: spotifyManifest.connector_id },
                   streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
                   type: "https://pdpp.dev/data-access",
                 },
@@ -308,7 +308,7 @@ describe("PDPP CLI smoke", () => {
               access_mode: "single_use",
               purpose_code: "https://pdpp.dev/purpose/compensation_planning",
               purpose_description: "Compare pay, equity, and benefits data",
-              source: { id: spotifyManifest.connector_id, kind: "connector" },
+              source: { id: spotifyManifest.connector_id },
               streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
               type: "https://pdpp.dev/data-access",
             },
@@ -378,7 +378,7 @@ describe("PDPP CLI smoke", () => {
         client_id: registration.json.client_id,
         purpose_code: "https://pdpp.dev/purpose/compensation_planning",
         purpose_description: "Compare pay, equity, and benefits data",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
       });
       assert.equal(initiate.status, 201);
@@ -428,7 +428,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/compensation_planning",
           purpose_description: "Compare pay, equity, and benefits data",
-          source: { id: spotifyManifest.connector_id, kind: "connector" },
+          source: { id: spotifyManifest.connector_id },
           streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
         });
         assert.equal(initiate.status, 201);
@@ -491,7 +491,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
-        source: { id: nativeManifest.provider_id, kind: "provider_native" },
+        source: { id: nativeManifest.provider_id },
         streams: [{ fields: ["*"], name: "pay_statements" }],
       });
       assert.equal(initiate.status, 201);
@@ -552,7 +552,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Compare pay, equity, and benefits data",
-          source: { id: spotifyManifest.connector_id, kind: "connector" },
+          source: { id: spotifyManifest.connector_id },
           streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
         });
         assert.equal(initiate.status, 201);
@@ -610,7 +610,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Compare pay, equity, and benefits data",
-          source: { id: spotifyManifest.connector_id, kind: "connector" },
+          source: { id: spotifyManifest.connector_id },
           streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
         });
         assert.equal(initiate.status, 201);
@@ -654,7 +654,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
-        source: { id: nativeManifest.provider_id, kind: "provider_native" },
+        source: { id: nativeManifest.provider_id },
         streams: [{ fields: ["*"], name: "pay_statements" }],
       });
       assert.equal(initiate.status, 201);
@@ -703,7 +703,7 @@ describe("PDPP CLI smoke", () => {
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/compensation_planning",
         purpose_description: "Compare pay, equity, and benefits data",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
       });
       assert.equal(initiate.status, 201);
@@ -749,7 +749,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
-          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          source: { id: nativeManifest.provider_id },
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         assert.equal(initiate.status, 201);
@@ -802,7 +802,7 @@ describe("PDPP CLI smoke", () => {
                 access_mode: "single_use",
                 purpose_code: "https://pdpp.dev/purpose/compensation_planning",
                 purpose_description: "Compare pay, equity, and benefits data",
-                source: { id: spotifyManifest.connector_id, kind: "connector" },
+                source: { id: spotifyManifest.connector_id },
                 streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
                 type: "https://pdpp.dev/data-access",
               },
@@ -862,7 +862,7 @@ describe("PDPP CLI smoke", () => {
                 access_mode: "single_use",
                 purpose_code: "https://pdpp.dev/purpose/compensation_planning",
                 purpose_description: "Compare pay, equity, and benefits data",
-                source: { id: spotifyManifest.connector_id, kind: "connector" },
+                source: { id: spotifyManifest.connector_id },
                 streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
                 type: "https://pdpp.dev/data-access",
               },
@@ -909,7 +909,7 @@ describe("PDPP CLI smoke", () => {
                 access_mode: "single_use",
                 purpose_code: "https://pdpp.dev/purpose/financial_planning",
                 purpose_description: "Compare pay, equity, and benefits data",
-                source: { id: nativeManifest.provider_id, kind: "provider_native" },
+                source: { id: nativeManifest.provider_id },
                 streams: [{ name: "pay_statements", view: "summary" }],
                 type: "https://pdpp.dev/data-access",
               },
@@ -950,7 +950,7 @@ describe("PDPP CLI smoke", () => {
                 access_mode: "single_use",
                 purpose_code: "https://pdpp.dev/purpose/compensation_planning",
                 purpose_description: "Compare pay, equity, and benefits data",
-                source: { id: spotifyManifest.connector_id, kind: "connector" },
+                source: { id: spotifyManifest.connector_id },
                 streams: [{ fields: ["id", "name"], name: "saved_tracks" }],
                 type: "https://pdpp.dev/data-access",
               },
@@ -984,7 +984,7 @@ describe("PDPP CLI smoke", () => {
                 access_mode: "single_use",
                 purpose_code: "https://pdpp.dev/purpose/compensation_planning",
                 purpose_description: "Compare pay, equity, and benefits data",
-                source: { id: spotifyManifest.connector_id, kind: "connector" },
+                source: { id: spotifyManifest.connector_id },
                 streams: [{ fields: ["id", "name"], name: "saved_tracks", view: "basic" }],
                 type: "https://pdpp.dev/data-access",
               },
@@ -1048,7 +1048,7 @@ describe("PDPP CLI smoke", () => {
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
-          source: { id: spotifyManifest.connector_id, kind: "connector" },
+          source: { id: spotifyManifest.connector_id },
           streams: [{ name: "top_artists", view: "basic" }],
         });
 
@@ -1170,7 +1170,7 @@ describe("PDPP CLI smoke", () => {
     });
   });
 
-  test("a request with the wrong Source kind reaches review and cannot be approved from connector storage", async () => {
+  test("a request that names a source kind is refused before it reaches review", async () => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-cli-bad-grant-"));
       const requestPath = join(tmpDir, "request.json");
@@ -1196,16 +1196,9 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCli(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
-      // The app gets the usual receipt. The owner's review names the problem and can't approve it.
-      const review = await fetchJson(`${asUrl}/consent/review`, {
-        body: JSON.stringify({ request_uri: JSON.parse(result.stdout).request_uri }),
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        method: "POST",
-      });
-      assert.equal(review.status, 400);
-      assert.match(JSON.stringify(review.body), TOP_LEVEL_REGEX_50);
+      assert.match(result.stderr, TOP_LEVEL_REGEX_50);
     });
   });
 
@@ -1222,7 +1215,7 @@ describe("PDPP CLI smoke", () => {
                 access_mode: "single_use",
                 purpose_code: "https://pdpp.dev/purpose/financial_planning",
                 purpose_description: "Compare pay, equity, and benefits data",
-                source: { id: "https://unknown.example/pdpp", kind: "provider_native" },
+                source: { id: "https://unknown.example/pdpp" },
                 streams: [{ fields: ["gross_pay", "net_pay"], name: "pay_statements" }],
                 type: "https://pdpp.dev/data-access",
               },
@@ -1266,7 +1259,6 @@ describe("PDPP CLI smoke", () => {
                   purpose_description: "Compare pay, equity, and benefits data",
                   source: {
                     id: "northstar_hr",
-                    kind: "provider_native",
                   },
                   streams: [{ fields: ["gross_pay", "net_pay"], name: "pay_statements" }],
                   type: "https://pdpp.dev/data-access",

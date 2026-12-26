@@ -31,6 +31,7 @@ than today (keep the real service, replace only its network call)?
 | 15 | **Collectors on other devices** (device exporters posting records) | device ingest routes | HTTP: a world could post as a device | none | not a dial yet | none |
 | 16 | **Provider webhooks into the server** | `PDPP_SOURCE_WEBHOOK_SECRETS` | HTTP | none | not a dial yet | none |
 | 17 | **The console's own** reads of the server | `PDPP_AS_URL`, `PDPP_RS_URL` | delay proxies in `stack.ts` (existing, for `--loading`) | the real server | none | none |
+| 18 | **The computer the desktop app runs on** | `process.platform` in the console (`canAddToClaudeApp`) | env `PDPP_DESKTOP_PLATFORM` | the name a Mac gives | `computer` = `this`, `mac` | none |
 
 Not dependencies (checked): pairwise identity keys, provider app config, owner sessions and
 tokens are the server's own stores. The "See the latest version" link in Settings is a

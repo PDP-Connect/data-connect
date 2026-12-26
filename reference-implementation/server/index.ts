@@ -237,6 +237,7 @@ import {
   revokeOwnerClientTokenByPublicId,
   claimPushedAuthorizationRequest,
   seedPreRegisteredClients,
+  endOutsideAccessUnderReservedNames,
   stageOAuthAuthorizationCodeRequest,
   updateRegisteredClientName,
 } from "./auth.ts";
@@ -491,6 +492,7 @@ import {
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
   DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS,
+  isReservedClientId,
 } from "./reference-local-defaults.ts";
 import { resolveReferenceRevision, setReferenceRevisionHeader } from "./reference-revision.ts";
 import { servedRootLandingIfBrowser } from "./reference-root-landing.ts";
@@ -547,7 +549,6 @@ import { mountOwnerConnectorTemplates, parseUatConnectorAllowlist } from "./rout
 import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts";
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
-import { createEarlyFeatureStore } from "./early-feature-store.ts";
 import { observeConsole } from "./reachability/desktop-host.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
 import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
@@ -710,6 +711,7 @@ import {
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
 import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
+import { FRESH_CONSENT_MESSAGE } from "./auth-middleware.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
@@ -2778,7 +2780,10 @@ async function requireTokenWithIntrospection(
             : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
               info.inactive_reason === "authorization_state.unsupported_legacy_shape"
               ? "Fresh consent is required"
-              : "Invalid or expired token";
+              : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
+                info.inactive_reason === "fresh_consent_required"
+                ? FRESH_CONSENT_MESSAGE
+                : "Invalid or expired token";
     await emitAuthGateQueryRejection(req, res, info, {
       code: info.inactive_reason || "authentication_error",
       message: gateErrMsg,
@@ -2797,7 +2802,7 @@ async function requireTokenWithIntrospection(
     if (info.inactive_reason === "authorization_state.unsupported_legacy_shape") {
       return pdppError(res, 401, info.inactive_reason, "Fresh consent is required");
     }
-    return pdppError(res, 401, "authentication_error", "Invalid or expired token");
+    return pdppError(res, 401, "authentication_error", gateErrMsg);
   }
   req.tokenInfo = info;
   next();
@@ -4082,7 +4087,7 @@ function publicClientMetadataForAuthorizationServer(clients: Record<string, unkn
   return clients
     .map((client) => {
       const clientId = typeof client.client_id === "string" ? client.client_id.trim() : "";
-      if (!clientId) {
+      if (!clientId || isReservedClientId(clientId)) {
         return null;
       }
       const metadata = (client.metadata || {}) as Record<string, unknown>;
@@ -5272,7 +5277,6 @@ function requestIsFromThisDevice(req: unknown): boolean {
 }
 
 export function buildAsApp(opts: ServerOpts = {}) {
-  const earlyFeatures = createEarlyFeatureStore();
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
@@ -5400,7 +5404,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     instanceIdentity,
     observeConsole: opts.observeConsole,
-    offersClaudeDesktop: async () => (await earlyFeatures.read()).claudeDesktop,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -5745,8 +5748,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
             {
               access_mode: "single_use",
               purpose_code: "https://pdpp.dev/purpose/personal_assistant",
-              purpose_description: "Delegate scoped personal data access to a local PDPP CLI client.",
-              source: configuredSource,
+              purpose_description: "Let the command line tool on your computer read the data you choose.",
+              source: { id: configuredSource.id },
               streams: [{ fields: ["*"], name: "*" }],
               type: "https://pdpp.dev/data-access",
             },
@@ -5754,7 +5757,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           client_display: { name: clientName },
           client_id: clientId,
         },
-        { baseUrl, nativeManifest }
+        { baseUrl, nativeManifest, purposeSetByServer: true }
       );
     },
     now: () => Date.now(),
@@ -7758,7 +7761,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
         readKeys: async (identityGroup: string) => {
           const saved = await store.readSaved(identityGroup);
           const usable = usableSavedSettings(identityGroup, await groupSignInAddresses(identityGroup), saved.values);
-          return { configured: [...usable.keys()], unreadable: saved.unreadable };
+          return {
+            configured: [...usable.keys()],
+            encryptionKeyMissing: saved.encryptionKeyMissing,
+            unreadable: saved.unreadable,
+          };
         },
         setMany: async (args: {
           identityGroup: string;
@@ -8775,7 +8782,6 @@ function buildRsApp(opts: ServerOpts = {}) {
   // blob-read route (`GET /v1/blobs/:blob_id`) mounts after `POST /v1/blobs`
   // below, preserving the original registration order.
   const rsReadContext = {
-    AmbiguousConnectionError,
     aggregateRecordsAcrossBindings,
     buildClientSourceDescriptor,
     buildConnectorAwareFreshness,
@@ -8809,7 +8815,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     listStreamsAcrossBindings,
     negotiateCoreVersion,
     opts,
-    projectBindingForWire,
     queryRecordsAcrossBindings,
     rejectQuery,
     rejectUnsupportedCoreVersion,
@@ -10086,6 +10091,21 @@ async function startServerOwned(
     },
     "controller booted"
   );
+
+  const endedUnderReservedNames = await endOutsideAccessUnderReservedNames(
+    systemScope("end what is held under the server's own client names and is not its own key"),
+    (clientId, err) =>
+      logger.error(
+        { client_id: clientId, err },
+        "could not end every grant and webhook under a reserved client name; retried at the next start"
+      )
+  );
+  if (Object.values(endedUnderReservedNames).some((count) => count > 0)) {
+    logger.info(
+      endedUnderReservedNames,
+      "ended keys, grants, requests and webhooks under reserved client names, except the server's own keys"
+    );
+  }
 
   // Boot-epoch reconciliation — STAGE 6.
   // Walk the spine for orphaned run.started events from prior incarnations

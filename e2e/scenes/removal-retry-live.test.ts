@@ -107,7 +107,11 @@ for (const mode of ["keep", "erase"] as const) {
         } finally {
           await owner.close()
           for (const proxy of stack.proxies) {
-            await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+            // An open connection would keep `close` waiting for ever.
+            await new Promise<void>(resolve => {
+              proxy.server.close(() => resolve())
+              proxy.server.closeAllConnections()
+            })
           }
           releasePorts(stack.ports)
         }

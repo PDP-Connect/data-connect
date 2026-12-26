@@ -59,6 +59,8 @@ export interface ConsentStreamModel {
    */
   readonly timePhrase?: string;
   readonly timeMeaning?: string;
+  /** What the source says about the dates of this type: a record can hold data from outside its date, or have no date. */
+  readonly timeTerms?: { readonly contentMayExceed?: boolean; readonly undatedPossible?: boolean };
 }
 
 export interface ConsentSourceModel {
@@ -105,6 +107,8 @@ export interface ConsentScreenModel {
     readonly nameNotice?: string | null;
     readonly name: string;
     readonly policyLinks: ReadonlyArray<{ readonly href: string; readonly label: string }>;
+    /** The app has no way to renew its access, so it must ask again after a year at the latest. */
+    readonly cannotRenew?: boolean;
     /** Host the owner will be sent back to. A different fact from `domain`. */
     readonly returnTo: string | null;
     readonly trust: ConsentTrustTier;

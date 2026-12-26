@@ -480,12 +480,12 @@ test("an approval given while the old access is found to be over stays", async (
 });
 
 /** Starts the program as Claude does, in a home of its own, with the state of an approval. */
-function launch(t, server, folder, file) {
+function launch(t, server, folder, ...started) {
   const home = scratch(t);
   mkdirSync(path.join(home, ".dataconnect"));
   folders.add(folder);
   symlinkSync(folder, path.join(home, ".dataconnect", "claude"));
-  const child = spawn(process.execPath, [file, server.address, "1.2.3", KEY], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [...started, server.address, "1.2.3", KEY], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "inherit"] });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   return {
     ask: (method, params) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`),
@@ -514,16 +514,16 @@ test("Claude closes during a renewal: the program keeps the new key before it en
   assert.equal(server.seen.refreshes, 1);
 });
 
-test("the program also runs when it is started through a link to its folder, or loaded by another program", { skip: process.platform === "win32" }, async (t) => {
+test("the program also runs when it is started through a link to its folder, or loaded by another program that puts its own words first", { skip: process.platform === "win32" }, async (t) => {
   const { folder, server } = await approved(t);
   const elsewhere = scratch(t);
   symlinkSync(path.dirname(PROGRAM), path.join(elsewhere, "link"));
   const loader = path.join(elsewhere, "loader.mjs");
   writeFileSync(loader, `await import(${JSON.stringify(new URL("../../claude-extension/dataconnect.mjs", import.meta.url).href)});`);
-  for (const file of [path.join(elsewhere, "link", "dataconnect.mjs"), loader]) {
-    const program = launch(t, server, folder, file);
+  for (const started of [[path.join(elsewhere, "link", "dataconnect.mjs")], [loader], [loader, PROGRAM, "--"]]) {
+    const program = launch(t, server, folder, ...started);
     program.ask("tools/list", {});
-    assert.equal((await program.answer()).result.tools[0].name, "query_records", file);
+    assert.equal((await program.answer()).result.tools[0].name, "query_records", started.join(" "));
     assert.equal(await program.end(), 0);
   }
 });

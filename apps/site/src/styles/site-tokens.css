@@ -197,7 +197,6 @@
   :root {
     --site-gutter: var(--scale-32);
     --section-gap: var(--scale-128);
-    --site-code: 0.875rem;
     --site-shot-width: var(--site-full);
     --site-paint-image: url("../../../../assets/onboarding-paint/light.webp");
     --site-paint-image-2: url("/paint/light-sage.webp");

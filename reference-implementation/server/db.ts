@@ -589,7 +589,8 @@ CREATE TABLE IF NOT EXISTS connector_definition_origins (
 
 -- Content digest of the manifest first accepted under each (connector, version),
 -- kept independent of which revision is current so a superseded version's
--- accepted content is still protected from equivocation.
+-- accepted content is still protected from equivocation. The same table holds the
+-- digest of each accepted source declaration, with its source.id as connector_id.
 CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
   connector_id        TEXT NOT NULL,
   declaration_version TEXT NOT NULL,

@@ -78,26 +78,6 @@ try {
   assert.ok(login.status() < 400, `owner sign-in returned ${login.status()}`);
   await page.waitForURL(`${origin}/`, { timeout: 45_000 });
   const smokeServices = ["claude-code", "codex"];
-  // A direct setup link on a fresh server explains which switch opens it.
-  const switchName = "Data sources that copy from your own devices";
-  await page.goto(`${origin}/data-sources/add/claude-code`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: /^Connect / }).waitFor({ state: "visible" });
-  await page.getByText(switchName, { exact: false }).waitFor({ state: "visible" });
-  await page.getByRole("link", { name: "Early features", exact: true }).click();
-  await page.waitForURL(`${origin}/settings#early-feature-device-sources`);
-  const deviceSources = page.getByRole("switch", { name: switchName, exact: true });
-  await deviceSources.waitFor({ state: "visible" });
-  // React's own properties are visible only in the page's world.
-  await page.waitForFunction((label) => {
-    const button = [...document.querySelectorAll('button[role="switch"]')]
-      .find((element) => element.getAttribute("aria-label") === label);
-    return button !== undefined && Object.keys(button).some((key) => key.startsWith("__reactProps$"));
-  }, switchName, { isolatedContext: false });
-  assert.equal(await deviceSources.getAttribute("aria-checked"), "false");
-  const enableDeviceSources = await waitForResponse(page, "/settings", "POST", () => deviceSources.click());
-  assert.ok(enableDeviceSources.ok(), `Device sources setting returned ${enableDeviceSources.status()}`);
-  await page.getByRole("switch", { name: switchName, exact: true, checked: true }).waitFor({ state: "visible" });
-  await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
 
   addSourceTrace = startAddSourceTrace(page, {
     origin,
@@ -142,8 +122,8 @@ try {
       1,
       `runtime source catalog is missing ${connector}; rows=${JSON.stringify(sourceRowIds)}; page=${(await page.locator("main").innerText()).slice(0, 900)}`
     );
-    // Opening the service never installs it; the person's Add press does,
-    // then the page shows its command. Verify both, and the durable install.
+    // Opening the service by its address never installs it. Choosing it in the
+    // list does, then the page shows its command. Verify both, and the durable install.
     const beforeOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(
       beforeOpening.status,
@@ -151,14 +131,17 @@ try {
       `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
     );
     addSourceTrace.mark("open-service");
-    await sourceRow.getByRole("link").click();
-    await page.waitForURL(`**/data-sources/add/${connector}`);
-    const addButton = page.getByRole("button", { name: /^Add / });
+    // In its own tab: the page the person works in must never be loaded again.
+    const byAddress = await context.newPage();
+    await byAddress.goto(`${origin}/data-sources/add/${connector}`, { waitUntil: "domcontentloaded" });
+    const addButton = byAddress.getByRole("button", { name: /^Add / });
     await addButton.waitFor({ state: "visible", timeout: 60_000 });
     const afterOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(afterOpening.status, "none", `${connector} must not install from opening its page; status=${afterOpening.status}`);
+    await byAddress.close();
     addSourceTrace.mark("press-add");
-    await addButton.click();
+    await sourceRow.getByRole("link").click();
+    await page.waitForURL(`**/data-sources/add/${connector}`);
     await page.getByTestId("program-command").waitFor({ state: "visible", timeout: 60_000 });
     addSourceTrace.mark("program-visible");
     const installed = await inspectActiveConnector(createConnectorInstallStore(), connector);

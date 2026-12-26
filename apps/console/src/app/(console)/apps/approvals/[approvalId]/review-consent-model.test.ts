@@ -172,3 +172,17 @@ test("legacy labels without account ids are not guessed by position across two a
   const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Steam" });
   assert.deepEqual(review?.model.sources.map(source => source.presentationName), ["Steam", "Steam"]);
 });
+
+test("a purpose that the server wrote is stated as the server's", () => {
+  const detail: ConsentApprovalReview = {
+    ...DETAIL,
+    approval_review: { ...ARTIFACT, purpose_description: "Give this assistant the data you choose.", purpose_set_by: "server" },
+  };
+  const { model } = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Spotify" })!;
+  assert.equal(model.purpose.authorship, "server");
+  assert.equal(model.purpose.declared, false);
+  assert.equal(
+    model.purpose.statement,
+    "This app did not say what it wants your data for. DataConnect recorded this purpose: “Give this assistant the data you choose.”"
+  );
+});

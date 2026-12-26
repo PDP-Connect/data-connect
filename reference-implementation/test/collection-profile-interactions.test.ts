@@ -172,7 +172,8 @@ rl.on('line', (line) => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
     const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
-    const typed = { method: "text_message", password: 'open "sesame"', pin: "4821" };
+    // Short, and with a sign that no id, digest or time can hold.
+    const typed = { method: "text_message", password: 'open "sesame"', pin: "48#1" };
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-repeat-"));
     const traceDir = join(tmpDir, "trace");
     const connectorPath = join(tmpDir, "connector.mjs");
@@ -266,7 +267,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 
     // A record is the person's data. It is stored as the connector sent it.
     const [record] = await fetchRecords(rsPort, connectorId, ownerToken);
-    assert.equal(record?.data?.value, "my pin is 4821");
+    assert.equal(record?.data?.value, "my pin is 48#1");
   });
 
   test("resolved OTP assistance completes a pending interaction after page advancement", async () => {

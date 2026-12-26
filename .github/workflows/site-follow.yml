@@ -6,6 +6,10 @@ name: site-follow
 # the password gate that is live now. Nothing is committed back. See
 # apps/site/notes/shots.md. A failure before deploy leaves the live site as it was.
 #
+# Each desktop release also starts it (desktop-release.yml, job update-site), so the built page names the version and the
+# services of that release. Between releases the open page follows by itself: it reads the published connector catalog and
+# the files of the newest release each time a visitor opens it (apps/site/edge).
+#
 # Which branch: repository variable SITE_FOLLOWS (integration while the site previews the
 # next release, main after); integration when the variable is unset.
 # Credential: repository secret CLOUDFLARE_API_TOKEN (see apps/site/notes/shots.md for its permissions).
@@ -286,22 +290,27 @@ jobs:
           echo "gate=$gate" >> "$GITHUB_OUTPUT"
           echo "Building for gate: $gate"
 
+      # Before the build: the tests hold for the catalogs committed here, and the build takes the one published now.
+      - name: Test the site and check its types
+        run: |
+          pnpm --dir apps/site test
+          pnpm --dir apps/site run types:check
+
+      # A site anyone can open offers only what the released app offers: the catalog published now. Only a site behind the
+      # password shows the catalog of a change that is not published yet. The build itself fails when the page offers other
+      # services than the published catalog (apps/site/scripts/check-offered.ts).
       - name: Build the site
         env:
           GATE: ${{ steps.gate.outputs.gate }}
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           set -euo pipefail
-          if [[ "$GATE" == "open" ]]; then
-            pnpm --dir apps/site run build
-          else
+          if [[ "$GATE" == "password" ]]; then
             SITE_PINNED_CATALOG=1 pnpm --dir apps/site run build
+          else
+            pnpm --dir apps/site run catalog:refresh
+            pnpm --dir apps/site run build
           fi
-
-      - name: Test the site and check its types
-        run: |
-          pnpm --dir apps/site test
-          pnpm --dir apps/site run types:check
 
       # Wrangler is called at a pinned version rather than added to apps/site: the site's
       # manifest and the lockfile stay untouched by this workflow.

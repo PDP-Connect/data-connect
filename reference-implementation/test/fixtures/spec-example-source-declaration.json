@@ -1,0 +1,152 @@
+{
+  "protocol_version": "0.1.0",
+  "source": {
+    "kind": "connector",
+    "id": "https://registry.pdpp.dev/connectors/spotify"
+  },
+  "declaration_version": "2026-08-11",
+  "publisher": {
+    "id": "https://registry.pdpp.dev/"
+  },
+  "display": {
+    "name": "Spotify"
+  },
+  "selection_presets": [
+    {
+      "id": "listening_history",
+      "label": "Listening history",
+      "streams": [
+        {
+          "name": "top_artists",
+          "view": "basic"
+        },
+        {
+          "name": "play_events",
+          "fields": [
+            "*"
+          ]
+        }
+      ]
+    }
+  ],
+  "streams": [
+    {
+      "name": "top_artists",
+      "description": "Most-listened artists over time",
+      "display": {
+        "label": "Your top artists",
+        "detail": "Artist names, genres, and popularity scores. No listening timestamps or play counts."
+      },
+      "semantics": "mutable_state",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "popularity": {
+            "type": "integer"
+          },
+          "source_updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "primary_key": [
+        "id"
+      ],
+      "cursor_field": "source_updated_at",
+      "consent_time_field": "source_updated_at",
+      "selection": {
+        "fields": true,
+        "resources": false
+      },
+      "query": {
+        "range_filters": {
+          "source_updated_at": [
+            "gte",
+            "gt",
+            "lte",
+            "lt"
+          ]
+        }
+      },
+      "views": [
+        {
+          "id": "basic",
+          "label": "Artist names and genres",
+          "fields": [
+            "id",
+            "name",
+            "genres"
+          ]
+        },
+        {
+          "id": "full",
+          "label": "Full artist data",
+          "fields": [
+            "id",
+            "name",
+            "genres",
+            "popularity",
+            "source_updated_at"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "play_events",
+      "description": "Individual track play events",
+      "semantics": "append_only",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "track_id": {
+            "type": "string"
+          },
+          "played_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "duration_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "track_id",
+          "played_at"
+        ]
+      },
+      "primary_key": [
+        "id"
+      ],
+      "cursor_field": "played_at",
+      "consent_time_field": "played_at",
+      "selection": {
+        "fields": true,
+        "resources": false
+      }
+    }
+  ],
+  "extensions": {}
+}

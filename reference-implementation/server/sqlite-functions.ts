@@ -18,29 +18,16 @@ export interface SqliteFunctionHost {
  */
 export const SORT_INSTANT_FUNCTION = "pdpp_sort_instant";
 
-const INT64_MAX = BigInt("9223372036854775807");
-const INT64_MIN = BigInt("-9223372036854775808");
-
 /**
  * Registers the server's own SQL functions. Every connection that opens the server's file needs them, right after it
  * opens: an index can call one, and without it SQLite refuses every write to `records`, `VACUUM` and `integrity_check`.
  */
 export function registerSqliteFunctions(raw: SqliteFunctionHost): void {
-  // A grant's time value is decided by the one reader every backend shares, not by SQLite's own
-  // ISO text or a numeric epoch (seconds or milliseconds). A type that is not NULL, `date` or `date-time` reads
-  // nothing. The key is clamped to SQLite's int64 range: a nanosecond-scale epoch's key exceeds it and
-  // better-sqlite3 throws on an out-of-range BigInt, failing the whole query; clamping preserves every
-  // comparison against a four-digit-year bound.
-  raw.function("pdpp_instant_key", { deterministic: true }, (at: unknown, type: unknown) => {
-    if (!((typeof at === "string" || typeof at === "number") && (type === null || type === "date" || type === "date-time"))) {
-      return null;
-    }
-    const key = parseRecordInstantKeyBigInt(at, type ?? undefined);
-    if (key === null) {
-      return null;
-    }
-    return key > INT64_MAX ? INT64_MAX : key < INT64_MIN ? INT64_MIN : key;
-  });
+  // A grant's time value is decided by the one reader every backend shares, not by SQLite's own. A type that is
+  // not NULL, `date` or `date-time` reads nothing.
+  raw.function("pdpp_instant_key", { deterministic: true }, (at: unknown, type: unknown) =>
+    type === null || type === "date" || type === "date-time" ? parseRecordInstantKeyBigInt(at, type ?? undefined) : null
+  );
   // What decides between two values with one key: the digits of a second below the millisecond.
   raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
   // The order of a stream sorted by a date or date-time: the instant the value names, not its text.

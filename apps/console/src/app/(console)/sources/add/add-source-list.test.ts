@@ -18,9 +18,9 @@ before(async () => {
   ({ AddSourceList } = await import("./add-source-list.tsx"));
 });
 
-function withEarly(element: React.ReactElement, developmentSources: boolean, deviceSources = true): React.ReactElement {
+function withEarly(element: React.ReactElement, developmentSources: boolean): React.ReactElement {
   return React.createElement(EarlyFeaturesProvider, {
-    flags: { chat: false, developmentSources, deviceSources, claudeDesktop: false }, children: element,
+    flags: { chat: false, developmentSources }, children: element,
   });
 }
 function renderWithEarly(element: React.ReactElement): string {
@@ -240,7 +240,7 @@ test("a search with no matches hides connected services and shows the empty mess
 });
 
 test("a search for a hidden source says where to turn it on instead of saying nothing matches", () => {
-  const hidden = { ...model, rows: model.rows.map((row) => ({ ...row, accountCount: 0, hasKnownAccounts: false, publicTier: "preview" as const })) };
+  const hidden = { ...model, rows: model.rows.map((row) => ({ ...row, accountCount: 0, hasKnownAccounts: false, publicTier: "development" as const })) };
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: hidden, query: "amazon" }));
   assert.match(html, /Matches for ‘amazon’ are hidden\. To see them, turn on “Data sources still in development” in/);
   assert.match(html, /href="\/settings#early-feature-development-sources"[^>]*>Early features<\/a>\./);
@@ -341,33 +341,33 @@ test("browsing hides a blocked-only service until it is searched for", () => {
   assert.match(search, SIGN_IN_SETTINGS_LINK);
 });
 
-test("Add hides device setup and keeps other ways to add a source while device sources are off", () => {
+test("Add offers setup on the person's own computer with every switch off, and hides one in development", () => {
   const model = buildAddSourceList({
-    catalog: [chase, claudeCode],
+    catalog: [chase, claudeCode, { ...claudeCode, connectorKey: "early-computer", displayName: "Early Computer", publicTier: "development" }],
     catalogTransientlyUnavailable: false,
     existingAccountsUnavailable: false,
     existingConnectionIds: {},
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
   const list = React.createElement(AddSourceList, { model, query: "" });
-  const off = renderToStaticMarkup(withEarly(list, false, false));
+  const off = renderToStaticMarkup(withEarly(list, false));
   assert.match(off, /data-testid="add-source-row-chase"/);
-  assert.doesNotMatch(off, /data-testid="add-source-row-claude-code"/);
-  const on = renderToStaticMarkup(withEarly(list, false, true));
-  assert.match(on, /data-testid="add-source-row-claude-code"/);
+  assert.match(off, /data-testid="add-source-row-claude-code"/);
+  assert.doesNotMatch(off, /data-testid="add-source-row-early-computer"/);
+  assert.match(renderToStaticMarkup(withEarly(list, true)), /data-testid="add-source-row-early-computer"/);
 });
 
 test("Add keeps a known device account reachable while the accounts read is incomplete", () => {
   const model = buildAddSourceList({
-    catalog: [claudeCode],
+    catalog: [{ ...claudeCode, publicTier: "development" }],
     catalogTransientlyUnavailable: false,
     existingAccountsUnavailable: true,
     existingConnectionIds: { "claude-code": ["saved"] },
     lifecycleFor: () => installed("claude-code"),
   });
   const list = React.createElement(AddSourceList, { model, query: "" });
-  const off = renderToStaticMarkup(withEarly(list, false, false));
-  const on = renderToStaticMarkup(withEarly(list, false, true));
+  const off = renderToStaticMarkup(withEarly(list, false));
+  const on = renderToStaticMarkup(withEarly(list, true));
   const accountHref = /href="\/data-sources\/claude-code\?connection_id=saved"/g;
   assert.equal([...off.matchAll(accountHref)].length, 1);
   assert.doesNotMatch(off, /Add another account|\d+ accounts? connected/);
@@ -409,7 +409,7 @@ test("Add shows the default development note when the manifest supplies only a r
     lifecycleFor: () => installed(practiceSource),
   });
   const html = renderWithEarly(React.createElement(AddSourceList, { model, query: practiceName }));
-  assert.ok(html.includes("In development: this connector’s setup path is implemented, but no live run against a real account has proven it yet. Test it with non-critical data."));
+  assert.ok(html.includes("This version of DataConnect can’t add this source."));
   assert.ok(!html.includes(rationale));
 });
 

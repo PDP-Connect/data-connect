@@ -18,8 +18,9 @@ const FILE_NAME: &str = "DataConnect.mcpb";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 const NOT_SAVED: &str = "DataConnect could not save the file for Claude. Try again.";
-const NOT_OPENED: &str = "DataConnect.mcpb is in your Downloads folder, but Claude did not open. \
-    Get the Claude app first, or open “Claude did not open?” on this page.";
+/// Shown when no app here opens the file: the Claude app is missing, or too old to know it.
+const NOT_OPENED: &str =
+    "Claude did not open. Get or update the Claude app, then press “Add to Claude” again.";
 
 /// Runs apart from the navigation handler, which is on the UI thread.
 pub(crate) fn save_and_open(app: AppHandle, console_origin: tauri::Url) {

@@ -1084,7 +1084,7 @@ async function mintAuthorizationCode(
 				access_mode: "continuous",
 				purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
 				purpose_description: `code of ${P.id}`,
-				source: { id: gmailManifest().source.id, kind: "connector" },
+				source: { id: gmailManifest().source.id },
 				streams: [{ fields: ["id"], instance_ids: [P.connectionId], name: "messages" }],
 				type: "https://pdpp.dev/data-access",
 			},
@@ -1238,7 +1238,7 @@ async function seedPerson(
 				access_mode: "continuous",
 				purpose_code: "https://pdpp.dev/purpose/personalization",
 				purpose_description: purpose,
-				source: { id: gmailManifest().source.id, kind: "connector" },
+				source: { id: gmailManifest().source.id },
 				streams: [
 					{
 						fields: ["id", "subject"],
@@ -1476,6 +1476,8 @@ function build(
 		// `connector_instance_id`; the list and delete routes keep `connector_instance_id`.
 		if (method === "GET" && /records\/:id/.test(template))
 			query = `connector_id=gmail&instance_id=${A.connectionId}`;
+		if (method === "GET" && template === "/v1/blobs/:blob_id")
+			query = `connector_id=gmail&instance_id=${A.connectionId}`;
 		if (/records\/:id\/field-window/.test(template)) query += "&field=subject";
 		if (/\/aggregate$/.test(template)) query += "&metric=count";
 	}
@@ -1678,7 +1680,7 @@ function build(
 					access_mode: "continuous",
 					purpose_code: "https://pdpp.dev/purpose/personalization",
 					purpose_description: "request by b",
-					source: { id: gmailManifest().source.id, kind: "connector" },
+					source: { id: gmailManifest().source.id },
 					streams: [{ fields: ["id"], instance_ids: [A.connectionId], name: "messages" }],
 					type: "https://pdpp.dev/data-access",
 				},

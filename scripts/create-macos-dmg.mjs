@@ -3,12 +3,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process"
-import { rmSync } from "node:fs"
-import { resolve } from "node:path"
+import { copyFileSync, mkdirSync, rmSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { isMainModule } from "./is-main-module.js"
 
 const RESOURCE_BUSY = /resource busy/i
 const ROOT_DISK = /^\/dev\/disk\d+$/
+const LAYOUT = fileURLToPath(new URL("./macos-dmg-layout/", import.meta.url))
+
+/** The window Finder opens for the image: the app, an arrow and the Applications folder. Drawn by macos-dmg-layout/make.py. */
+export function addWindowLayout(sourceFolder) {
+  mkdirSync(join(sourceFolder, ".background"), { recursive: true })
+  copyFileSync(
+    join(LAYOUT, "background.png"),
+    join(sourceFolder, ".background", "background.png")
+  )
+  copyFileSync(join(LAYOUT, "DS_Store"), join(sourceFolder, ".DS_Store"))
+}
 
 function outputOf(result) {
   return [result.stderr, result.stdout].filter(Boolean).join("\n").trim()
@@ -108,6 +120,7 @@ async function main(argv) {
       "Usage: --volume-name <name> --source-folder <path> --output <path>"
     )
   }
+  addWindowLayout(sourceFolder)
   await createMacosDmg({ volumeName, sourceFolder, outputPath })
 }
 

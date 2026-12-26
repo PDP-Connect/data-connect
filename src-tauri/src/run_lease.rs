@@ -28,14 +28,18 @@
 //! to a LIVE session. Everything here is built around making that impossible
 //! rather than unlikely:
 //!
-//! - A lease records `owner_pid` and `owner_boot_id` (the app that created
-//!   it). The reaper skips any lease whose owner is still alive -- that is a
+//! - A lease records `owner_pid` and `owner_started_at_ticks` (the app that
+//!   created it). The reaper skips any lease whose owner is still alive -- that is a
 //!   live session's child, not an orphan, even though the lease looks
 //!   identical otherwise.
 //! - A lease records `started_at_ticks`, the child's own `starttime` from
 //!   `/proc/<pid>/stat`. A PID that has been recycled by an unrelated program
 //!   will not match, so the reaper cannot kill a stranger that happens to
 //!   inherit a dead child's PID.
+//! - A lease records `boot_id`. Linux counts start times from the last boot, so
+//!   after a restart of the computer the same PID and start time can belong to
+//!   a stranger. No process outlives its boot, so a lease of another boot is
+//!   only a stale file.
 //! - Anything that does not match exactly is left alone. The reaper's failure
 //!   mode is deliberately "miss an orphan", never "kill a live process".
 //!
@@ -79,6 +83,10 @@ pub(crate) struct RunLease {
     /// `starttime` of the owning app process, so a recycled owner PID cannot
     /// make a dead session's lease look live.
     pub owner_started_at_ticks: u64,
+    /// The boot in which this lease was written (`current_boot_id`). `None` where
+    /// the system names none, and in a lease of an older version.
+    #[serde(default)]
+    pub boot_id: Option<String>,
     /// The loopback port the child was given, when it has one. Recorded for
     /// diagnosis: the reaper never kills by port.
     pub port: Option<u16>,
@@ -157,6 +165,29 @@ pub(crate) fn process_start_ticks(pid: i32) -> Option<u64> {
 #[cfg(not(unix))]
 pub(crate) fn process_start_ticks(_pid: i32) -> Option<u64> {
     None
+}
+
+/// The identity of the running boot. macOS start times are absolute and Windows
+/// writes no lease, so only Linux needs it.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn current_boot_id() -> Option<String> {
+    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let boot_id = boot_id.trim();
+    (!boot_id.is_empty()).then(|| boot_id.to_string())
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+pub(crate) fn current_boot_id() -> Option<String> {
+    None
+}
+
+/// Whether the lease was written in an earlier boot, so that none of its
+/// processes can still run. Unknown on either side is not proof.
+pub(crate) fn is_from_another_boot(lease: &RunLease) -> bool {
+    match (&lease.boot_id, current_boot_id()) {
+        (Some(recorded), Some(current)) => *recorded != current,
+        _ => false,
+    }
 }
 
 /// Is `pid` alive AND the same incarnation the lease recorded?
@@ -253,6 +284,10 @@ fn sanitize_label(label: &str) -> String {
 /// rule. `self_pid` is the current app's PID, which is never treated as a
 /// dead owner.
 pub(crate) fn decide(lease: &RunLease, self_pid: i32) -> ReapDecision {
+    // First of all: after a restart even our own PID can stand in an old lease.
+    if is_from_another_boot(lease) {
+        return ReapDecision::RemovedStaleFile;
+    }
     // 1. Is the owning session still alive? A live owner means this is its
     //    child, running exactly as intended. This check comes first because
     //    it is the one that prevents the only harmful outcome.
@@ -477,6 +512,7 @@ mod tests {
             started_at_ticks: process_start_ticks(pid).expect("child starttime"),
             owner_pid,
             owner_started_at_ticks: process_start_ticks(owner_pid).unwrap_or(0),
+            boot_id: current_boot_id(),
             port: Some(45999),
         }
     }
@@ -816,6 +852,39 @@ mod tests {
         let _ = child.wait();
     }
 
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_lease_of_another_boot_is_only_a_stale_file() {
+        let directory = tempdir().expect("temp app data");
+        let mut sleeper = spawn_sleeper();
+        let own_pid = std::process::id() as i32;
+        for owner_pid in [own_pid, 1] {
+            let mut lease = lease_for(&sleeper.0, "console", owner_pid);
+            lease.boot_id = Some("another-boot".to_string());
+            lease.publish(directory.path()).expect("publish");
+
+            assert_eq!(
+                reap_orphan_with_label(directory.path(), "console", own_pid),
+                Some(ReapDecision::RemovedStaleFile),
+                "owner {owner_pid}"
+            );
+            assert!(RunLease::load_all(directory.path()).is_empty());
+            assert!(sleeper.0.try_wait().expect("check the sleeper").is_none(), "not signalled");
+        }
+    }
+
+    #[test]
+    fn a_lease_without_a_boot_id_still_loads() {
+        let sleeper = spawn_sleeper();
+        let lease = lease_for(&sleeper.0, "console", std::process::id() as i32);
+        let mut stored = serde_json::to_value(&lease).expect("encode");
+        stored.as_object_mut().expect("object").remove("boot_id");
+
+        let loaded: RunLease = serde_json::from_value(stored).expect("load an older lease");
+        assert_eq!(loaded.boot_id, None);
+        assert!(!is_from_another_boot(&loaded));
+    }
+
     #[test]
     fn revoking_a_missing_lease_succeeds() {
         let directory = tempdir().expect("temp app data");
@@ -832,6 +901,7 @@ mod tests {
             started_at_ticks: 1,
             owner_pid: 1,
             owner_started_at_ticks: 1,
+            boot_id: None,
             port: None,
         };
         lease.publish(directory.path()).expect("publish");

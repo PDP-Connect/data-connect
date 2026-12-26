@@ -156,7 +156,7 @@ async function approveGrant(asUrl: string, sourceId: string): Promise<JsonObject
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/client-expand-closure-test",
           purpose_description: "Use this data for client expand closure test.",
-          source: { id: sourceId, kind: "provider_native" },
+          source: { id: sourceId },
           streams: [
             { fields: ["id", "title"], name: "parents" },
             // Omit both child foreign keys from the request. Issuance must add

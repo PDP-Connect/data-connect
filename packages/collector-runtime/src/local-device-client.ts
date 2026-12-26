@@ -263,6 +263,8 @@ export interface SourceInstanceStateResponse {
   connector_instance_id: string;
   device_id: string;
   object: "device_source_instance_state";
+  /** What the server applies for this device beyond the base protocol. An older server sends no list. */
+  protocol_capabilities?: readonly string[];
   source_instance_id: string;
   state: Record<string, unknown>;
   updated_at: string | null;

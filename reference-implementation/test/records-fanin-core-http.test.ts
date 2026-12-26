@@ -189,7 +189,7 @@ async function reviewRequest(
           access_mode: "continuous",
           ...(grantVersion ? { grant_version: grantVersion } : {}),
           purpose_code: "https://pdpp.dev/purpose/export",
-          source: { id: SOURCE_ID, kind: "connector" },
+          source: { id: SOURCE_ID },
           streams: [{ fields, ...(instanceIds && { instance_ids: instanceIds }), name: STREAM }],
           type: "https://pdpp.dev/data-access",
         },

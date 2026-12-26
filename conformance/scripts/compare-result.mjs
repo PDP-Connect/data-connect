@@ -129,10 +129,14 @@ export function compareResults(base, current) {
       if (priorRank >= 0 && currentRank > priorRank) status = "WORSE";
       else if (failed(a) && !failed(b)) status = "FAILURE NO LONGER MEASURED";
     }
-    if (status) findings.push({ id, role, prior: description(a), now: description(b), status });
+    // A lost pass may come from the measurement itself, so the suite's own reason stands beside it.
+    const reason = status === "LOST" && b?.reasons?.map(({ code, text }) => `${code}: ${text}`).join("; ");
+    if (status) findings.push({ id, role, prior: description(a), now: description(b), status, ...(reason ? { reason } : {}) });
   }
   return { findings, moved, exit: moved || findings.some(({ status }) => regressions.has(status)) ? 1 : 0 };
 }
+
+const cell = (text) => text.replaceAll(/\s+/gu, " ").replaceAll("|", "\\|");
 
 function render({ findings, moved }) {
   return [
@@ -140,7 +144,8 @@ function render({ findings, moved }) {
     ...(moved ? ["The suite or the Core text changed since the baseline. A rule below can be new or stricter, so a failure can be a true gap. Read the table, then record a new baseline in this pull request.\n"] : []),
     "| Record | Role | Baseline | New | Status |",
     "| --- | --- | --- | --- | --- |",
-    ...findings.map(({ id, role, prior, now, status }) => `| ${id} | ${role || "-"} | ${prior} | ${now} | ${status} |`),
+    ...findings.map(({ id, role, prior, now, status, reason }) =>
+      `| ${id} | ${role || "-"} | ${prior} | ${now} | ${status}${reason ? ` (${cell(reason)})` : ""} |`),
     ...(findings.length ? [] : ["| — | — | — | — | No reportable changes |"]),
     "",
   ].join("\n");

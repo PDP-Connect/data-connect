@@ -566,7 +566,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       : undefined
     const pushed = must<{ request_uri?: unknown }>(
       await call(request, "POST", `${origin}/oauth/par`, {
-        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, fields: ["*"], instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId }, streams: step.streams.map(name => ({ name, fields: ["*"], instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
       }, options),
       `The app's request for ${step.source}`,
@@ -603,7 +603,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       details.push({
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: { id: sourceId, kind: "connector" },
+        source: { id: sourceId },
         streams: entry.streams.map(name => {
           const instances = entry.accounts?.map(as => connections[as])
           const time_range = entry.since ? { since: entry.since } : undefined

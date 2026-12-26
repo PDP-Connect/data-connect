@@ -26,6 +26,7 @@
 // directly.
 
 import { createHash } from "node:crypto";
+import { CONDITIONAL_RECORDS_CAPABILITY } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import type { CollectionScope } from "@pdpp/reference-contract/evidence";
 import { storableRecord } from "../../lib/storable-text.ts";
 import {
@@ -1320,7 +1321,11 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
     ...(complete ? {} : { incomplete: record as Record<string, unknown> }),
     emitted_at: typeof r.emitted_at === "string" ? r.emitted_at : undefined,
     key,
+    // The store checks these three in the transaction that writes, as for a sync on this server (record-erasure.ts).
+    ...(r.missing_fields === undefined ? {} : { missing_fields: r.missing_fields }),
+    ...(r.only_if_absent === undefined ? {} : { only_if_absent: r.only_if_absent }),
     op,
+    ...(r.replaced_by === undefined ? {} : { replaced_by: r.replaced_by }),
     stream: requireNonEmptyString(r.stream, `records[${index}].stream`),
   };
 }
@@ -3045,6 +3050,8 @@ export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: 
           connector_instance_id: connectorInstance.connectorInstanceId,
           device_id: deviceId,
           object: "device_source_instance_state",
+          // Read before each scan: a collector sends conditions only to a server that lists this.
+          protocol_capabilities: [CONDITIONAL_RECORDS_CAPABILITY],
           source_instance_id: sourceInstanceId,
           state: projection.state ?? {},
           updated_at: projection.updated_at ?? null,

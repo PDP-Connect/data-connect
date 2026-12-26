@@ -6,14 +6,14 @@ import { dirname, join } from "node:path";
 import { appConfigPath } from "./app-config-store.ts";
 import { refuseRealHomeInTests } from "./real-home-guard.ts";
 
-export const EARLY_FEATURES = ["chat", "developmentSources", "deviceSources", "claudeDesktop"] as const;
+export const EARLY_FEATURES = ["chat", "developmentSources"] as const;
 export type EarlyFeature = typeof EARLY_FEATURES[number];
 export type EarlyFlags = Record<EarlyFeature, boolean>;
 type SavedFlags = Partial<EarlyFlags>;
 
-// Chat keeps a server that set PDPP_ENABLE_CHAT=1 on; every other early feature starts off.
+// Chat keeps a server that set PDPP_ENABLE_CHAT=1 on; the other early feature starts off.
 export function earlyFlags(saved: SavedFlags, chatDefault = process.env.PDPP_ENABLE_CHAT === "1"): EarlyFlags {
-  return {chat: saved.chat ?? chatDefault, developmentSources: saved.developmentSources ?? false, deviceSources: saved.deviceSources ?? false, claudeDesktop: saved.claudeDesktop ?? false};
+  return {chat: saved.chat ?? chatDefault, developmentSources: saved.developmentSources ?? false};
 }
 
 export function parseEarlyFeatureChange(input: unknown): { feature: EarlyFeature; enabled: boolean } | null {
@@ -62,12 +62,8 @@ export function createEarlyFeatureStore(chosen?: string) {
     if (value === undefined && !chosen) value = await readChoices(earlierPath());
     if (value === undefined) return {};
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid early-feature settings");
-    const stored = value as Record<string, unknown>;
-    const saved: SavedFlags = {};
-    for (const k of EARLY_FEATURES) {
-      if (typeof stored[k] === "boolean") saved[k] = stored[k];
-    }
-    return saved;
+    // A choice this version does not know stays in the file, so going back to the version that knows it keeps it.
+    return Object.fromEntries(Object.entries(value).filter(([, choice]) => typeof choice === "boolean")) as SavedFlags;
   }
 
   function save(change: { feature: EarlyFeature; enabled: boolean }): Promise<EarlyFlags> {

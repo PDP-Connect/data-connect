@@ -3360,7 +3360,7 @@ interface LexicalConnectorSearch {
 }
 
 /** The searched streams whose word index may not hold everything; see `postgresLexicalStreamGaps`. */
-async function lexicalStreamGaps({
+export async function lexicalStreamGaps({
   connectorInstanceId,
   manifest,
   planEntries,

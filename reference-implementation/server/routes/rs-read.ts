@@ -594,10 +594,6 @@ interface BlobStoreLike {
   loadContentAddressedBlob: (blobId: string) => Promise<BlobRow | null>;
 }
 
-interface AmbiguousConnectionErrorCtor {
-  new (message: string, candidates: unknown[]): Error;
-}
-
 // The query-context object threaded through `emitQueryReceived` / `rejectQuery`.
 // It is built and mutated by the handlers exactly as the inline code did;
 // modeled as a permissive record so the adapter does not re-document the
@@ -615,7 +611,6 @@ type QueryContext = Record<string, unknown> & {
 export interface MountRsReadContext {
   /** The key that opens the change token of an event (client-event-tokens.ts). */
   clientEventTokenKey: () => Buffer;
-  AmbiguousConnectionError: AmbiguousConnectionErrorCtor;
   aggregateRecordsAcrossBindings: (
     bindings: ReadRequestBinding[],
     stream: string,
@@ -726,11 +721,6 @@ export interface MountRsReadContext {
     options: { resolveBindingsForStream: (streamGrant: GrantStreamLike) => Promise<ReadRequestBinding[]> }
   ) => Promise<Record<string, unknown>[]>;
   readonly opts: Readonly<Record<string, unknown>>;
-  projectBindingForWire: (args: {
-    connectorInstanceId: string | null;
-    connectorId: string | null;
-    displayName: string | null;
-  }) => unknown;
   queryRecordsAcrossBindings: (
     bindings: ReadRequestBinding[],
     stream: string,
@@ -3997,33 +3987,6 @@ async function scanBlobBindingMatches(
   return matchedByInstance;
 }
 
-// Build the `ambiguous_connection` error carrying every connection that exposed
-// the blob, so the caller can retry with `connection_id`. Behaviour-identical
-// to the previous inline candidate assembly.
-function buildAmbiguousConnectionError(
-  ctx: MountRsReadContext,
-  blobId: string,
-  matchedByInstance: Map<string, { binding: BlobBindingRow; record: unknown }>,
-  defaultBindings: ReadRequestBinding[]
-): Error {
-  const candidates: unknown[] = [];
-  for (const [instanceId, m] of matchedByInstance) {
-    const found = defaultBindings.find((b) => b.connectorInstanceId === instanceId);
-    const wire = ctx.projectBindingForWire({
-      connectorId: m.binding.connector_id,
-      connectorInstanceId: instanceId,
-      displayName: found?.displayName ?? null,
-    });
-    if (wire) {
-      candidates.push(wire);
-    }
-  }
-  return new ctx.AmbiguousConnectionError(
-    `Blob '${blobId}' is exposed by records under more than one connection. Retry with \`connection_id\`.`,
-    candidates
-  );
-}
-
 // Pipe the resolved (single) binding through the canonical `executeBlobsRead`
 // operation and write the response: content headers, the deprecated-alias
 // warning header (P3 — the raw-bytes response has no JSON envelope to carry
@@ -4099,21 +4062,13 @@ function blobNotFound(): Error & { code: string } {
  * The blob request with its `instance_id` turned into the selector storage reads (`connection_id`, a stored id).
  * An app's handle goes through the same translation as on the list routes. An instance the caller may not read,
  * and one that does not exist, are answered exactly as a blob nobody may read (Core, "Get a blob"). An owner's
- * instance id is the stored id. An app that names no instance is refused with 400 `invalid_request`; an owner is not.
+ * instance id is the stored id or the owner's own handle.
  */
 function resolveBlobInstanceSelector(incoming: RouteRequest, res: RouteResponse): RouteRequest {
   const sent = incoming.query as Record<string, unknown>;
-  if (incoming.tokenInfo.pdpp_token_kind === "owner") {
-    if (!Object.hasOwn(sent, "instance_id")) return incoming;
-    const { instance_id: instanceId, ...rest } = sent;
-    if (typeof instanceId !== "string" || !instanceId) {
-      throw Object.assign(new Error("instance_id must be a non-empty string"), { code: "invalid_request", param: "instance_id" });
-    }
-    return Object.create(incoming, { query: { value: { ...rest, connection_id: instanceId }, enumerable: true } }) as RouteRequest;
-  }
-  // Core: every blob request carries `instance_id`; an app's request without it is refused, before the blob is looked
-  // up. Another selector key does not stand in for it (no first-party app sends a file request under another key: the
-  // assistant tools never call this route). A saved link without one is fixed by reading the record again.
+  // Core: every blob request carries `instance_id`, an owner's too; one without it is refused before the blob is looked
+  // up. Another selector key does not stand in for it (the assistant tools never call this route, and the console and
+  // the owner's own tools follow `blob_ref.fetch_url`). A saved link without one is fixed by reading the record again.
   // Read from the request as sent: the selector prelude has already turned a handle under `connection_id` into `instance_id`.
   const asSent = (res.locals?.[ORIGINAL_QUERY_LOCAL] as Readonly<Record<string, unknown>> | undefined) ?? sent;
   if (!Object.hasOwn(asSent, "instance_id")) {
@@ -4123,6 +4078,15 @@ function resolveBlobInstanceSelector(incoming: RouteRequest, res: RouteResponse)
       ),
       { code: "invalid_request", param: "instance_id" }
     );
+  }
+  if (incoming.tokenInfo.pdpp_token_kind === "owner") {
+    if (typeof asSent.instance_id !== "string" || !asSent.instance_id) {
+      throw Object.assign(new Error("instance_id must be a non-empty string"), { code: "invalid_request", param: "instance_id" });
+    }
+    // The owner's own handle has already been turned into `connection_id`.
+    if (!Object.hasOwn(sent, "instance_id")) return incoming;
+    const { instance_id: instanceId, ...rest } = sent;
+    return Object.create(incoming, { query: { value: { ...rest, connection_id: instanceId }, enumerable: true } }) as RouteRequest;
   }
   const scope = clientReadScope(incoming.tokenInfo as never);
   try {
@@ -4154,25 +4118,21 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
     settleListSelector(ctx),
     async (incoming: RouteRequest, res: RouteResponse) => {
       let storedIds: readonly string[] = [];
-      let instanceSelected = false;
       try {
         validateReadQueryKeys("blob", incoming.query);
         const blobId = decodeURIComponent(incoming.params.blob_id as string);
         const { tokenInfo } = incoming;
         if (tokenInfo.pdpp_token_kind === "client") storedIds = storedIdsOf(tokenInfo as never);
         const req = resolveBlobInstanceSelector(incoming, res);
-        instanceSelected = Object.hasOwn(incoming.query as object, "instance_id");
         const { storageBinding, manifest } = await resolveBlobActorScope(ctx, req, tokenInfo);
 
-        // Resolve the default set of bindings this caller can address. When
-        // the request supplies `connection_id` (or the deprecated alias) the
-        // resolver narrows; otherwise the resolver fans in. The blob route
-        // does not know the stream yet — that comes from per-binding records
-        // — so we resolve without a stream constraint here and re-check the
-        // per-stream closed `instance_ids` constraint per binding below.
+        // The request names one instance (`resolveBlobInstanceSelector`), so
+        // the resolver narrows to it. The blob route does not know the stream
+        // yet — that comes from per-binding records — so we resolve without a
+        // stream constraint here and re-check the per-stream closed
+        // `instance_ids` constraint per binding below.
         const {
           bindings: defaultBindings,
-          requestConnectionId,
           warnings: resolverWarnings,
         } = await ctx.resolveReadRequestBindings({
           grant: tokenInfo.grant || { streams: [] },
@@ -4186,11 +4146,9 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
           defaultBindings.map((b) => b.connectorInstanceId).filter(Boolean) as string[]
         );
 
-        // Pre-load the blob and its bindings ourselves so we can perform a
-        // route-level scan for ambiguity (P1 fix: the canonical operation
-        // short-circuits on the first visible match and cannot observe
-        // multiplicity) and so we can apply the per-stream grant-scope
-        // `connection_id` constraint per blob binding (P2 fix: blobs cannot
+        // Pre-load the blob and its bindings ourselves so we can apply the
+        // per-stream grant-scope `connection_id` constraint per blob binding
+        // (P2 fix: blobs cannot
         // borrow the connector-wide addressable set when the grant pins a
         // specific connection on the binding's stream).
         const blobRow = await blobStore.loadContentAddressedBlob(blobId);
@@ -4229,14 +4187,6 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
           throw notFound;
         }
 
-        // Ambiguity: more than one connection exposed the blob and the caller
-        // did not narrow with `connection_id`. Emit the typed
-        // `ambiguous_connection` envelope with `available_connections` so the
-        // caller can recover.
-        if (matchedByInstance.size > 1 && !requestConnectionId) {
-          throw buildAmbiguousConnectionError(ctx, blobId, matchedByInstance, defaultBindings);
-        }
-
         // Single visible binding: serve the blob bytes. The selected match is
         // piped through the canonical `executeBlobsRead` operation and written
         // out by `serveResolvedBlob` (headers, deprecated-alias warning header,
@@ -4257,7 +4207,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
       } catch (err) {
         // An instance the caller has no connection to is a blob nobody may read, not a different error.
         const code = (err as { code?: string }).code;
-        const unreadable = instanceSelected && (code === "connection_not_found" || code === "connector_instance_not_found");
+        const unreadable = code === "connection_not_found" || code === "connector_instance_not_found";
         const answered = unreadable ? blobNotFound() : err;
         ctx.handleError(res, storedIds.length > 0 ? safeClientListError(answered, storedIds, clientHandleMap(incoming.tokenInfo)) : answered);
       }

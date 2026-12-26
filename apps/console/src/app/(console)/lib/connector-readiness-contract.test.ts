@@ -147,6 +147,7 @@ test("blocking reasons have fixed owner copy that never carries the server’s d
   assert.match(blockNote(readiness("retry", "inspection_unavailable")), /Retry/);
   assert.match(blockNote(readiness("retry", "catalog_unavailable")), /catalog could not be reached/);
   assert.match(blockNote(readiness("unavailable", "not_published")), /not published/);
+  assert.match(blockNote(readiness("unavailable", "not_supported")), /can’t run this connector/);
   assert.match(blockNote(readiness("unavailable", "not_implemented")), /placeholder and does not collect data yet/);
   for (const quiet of [
     readiness("connect", "runnable"),

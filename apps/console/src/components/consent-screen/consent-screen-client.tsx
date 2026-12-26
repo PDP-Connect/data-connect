@@ -41,6 +41,7 @@ import {
   approvalHeldDataLabel,
   connectionAccountLabels,
   approvalPurpose,
+  approvalRenewalNote,
   approvalAccessMode,
   approvalDuration,
   approvalEndSentence,
@@ -58,6 +59,7 @@ import {
   approvalDurationChoiceLength,
   approvalChooseEndDate,
   approvalCustomEndLine,
+  approvalDateFacts,
   approvalDurationChoiceLabels,
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
@@ -252,6 +254,7 @@ function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenMode
 }
 
 function StreamRow({
+  continuous,
   formId,
   source,
   stream,
@@ -266,6 +269,8 @@ function StreamRow({
   ranges,
   setRange,
 }: {
+  /** The app keeps reading for as long as it is allowed, not only once. */
+  continuous: boolean;
   /** The plain form this kind's tick belongs to, so a browser without scripts can still send it. */
   formId?: string;
   onRemoveLimits: () => void;
@@ -412,6 +417,11 @@ function StreamRow({
                 <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this type of data.</p>
               )}
               {range.since && range.until && range.until < range.since ? <p role="alert">To must be on or after From.</p> : null}
+              {stream.timePhrase && (range.since || range.until) ? (
+                <div data-approval-date-facts>
+                  {approvalDateFacts({ ...stream.timeTerms, continuous, endOpen: !range.until }).map((fact) => <p key={fact}>{fact}</p>)}
+                </div>
+              ) : null}
               {stream.fields.length > 0 ? (
                 <fieldset className={styles.fieldList}>
                   <legend className={`pdpp-caption ${styles.fieldPanelLegend}`}>
@@ -477,6 +487,7 @@ function ApprovalSourceMark({ source }: { source: ConsentSourceModel }) {
 }
 
 function SourceRow({
+  continuous,
   formId,
   source,
   grouped = false,
@@ -497,6 +508,8 @@ function SourceRow({
   onSelectNone,
   setRange,
 }: {
+  /** The app keeps reading for as long as it is allowed, not only once. */
+  continuous: boolean;
   /** The plain form this source's tick belongs to, so a browser without scripts can still send it. */
   formId?: string;
   grouped?: boolean;
@@ -600,6 +613,7 @@ function SourceRow({
       <div className={styles.streamList} data-approval-streams id={`types-${source.id}`} hidden={!expanded && !showAllTypes}>
         {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
+            continuous={continuous}
             formId={formId}
             key={stream.name}
             onRemoveLimits={() => onRemoveLimits(stream.id)}
@@ -782,11 +796,14 @@ type ConsentScreenProps = {
 );
 
 /**
- * What the app said the request is for, worded as its claim (`approvalPurpose`). Only a purpose the
- * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
+ * What the request is for: the app's own claim (`approvalPurpose`), or the server's words when the app stated
+ * no purpose and the server recorded one.
  */
 function purposeLine(model: ConsentScreenModel, vouchedName: string | null): string | undefined {
   const { purpose } = model;
+  if (purpose.authorship === "server") {
+    return purpose.statement;
+  }
   if (!purpose.declared) {
     return undefined;
   }
@@ -934,6 +951,15 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const hiddenTickedSummary = approvalHiddenTickedSummary(hiddenTickedCount, chosenSources.length - hiddenTickedCount);
   const activeSource = visibleSources[activeIndex];
   const technical = technicalLists(visibleSources);
+  /** The reason stands beside Allow while the list can be out of sight, so pressing it brings the person to the first box. */
+  function goToFirstSource() {
+    const list = pageRef.current?.querySelector("[data-approval-sources]");
+    const box = Array.from(list?.querySelectorAll<HTMLInputElement>("[data-approval-source-label] input:enabled") ?? []).find((input) => !input.closest("[hidden]"));
+    const target = box ?? searchRef.current;
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+  }
+
   function clearSearch() {
     setSearch("");
     setActiveIndex(-1);
@@ -1173,6 +1199,12 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     : durationChoice === "custom" ? customEnd ? approvalEndOfDay(expiry, !endZone) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, { ...clock, language })
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
+  const renewalNote = approvalRenewalNote({
+    cannotRenew: model.client.cannotRenew,
+    expiresAt: review ? review.facts.expiresAt : (durationChoice === "custom" ? customEnd : fixedEnd) ?? null,
+    mode: review ? review.facts.accessMode : accessMode,
+    now: clock?.now,
+  });
   const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
   const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
@@ -1272,8 +1304,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         {approvalConfirmation}
       </label>
     ) : null,
-    // While Allow is greyed this line is its reason, as plain words directly above the two buttons.
-    reason: reason ? <p key="reason" data-approval-foot="reason" data-approval-reason>{reason}</p> : null,
+    // While Allow is greyed this line is its reason, directly above the two buttons. With nothing ticked, pressing it goes to the list.
+    reason: reason ? <p key="reason" data-approval-foot="reason" data-approval-reason>{nothingChosen ? <Button tone="link" className={styles.reasonAction} onClick={goToFirstSource}>{reason}</Button> : reason}</p> : null,
     summary: summary ? <p key="summary" data-approval-foot="summary" data-approval-summary>{summary}</p> : null,
     technical: null,
   }).bar;
@@ -1288,6 +1320,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       {review && approvalAccessMode(review.facts.accessMode) ? <p data-approval-access-mode>{approvalAccessMode(review.facts.accessMode)}</p> : null}
       <p>{!review && durationChoice === "custom" && customEnd ? approvalCustomEndLine : durationSentence}</p>
+      {renewalNote ? <p data-approval-renewal>{renewalNote}</p> : null}
     </section>
   );
   const afterYouAllow = model.sources.length ? (
@@ -1357,7 +1390,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       label={model.sources.length ? approvalLabels.read : undefined}
       note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
     >
-      <section aria-label="Data sources" className={styles.recordsSection}>
+      <section aria-label="Data sources" className={styles.recordsSection} data-approval-sources>
         {model.sources.length === 0 ? (
           <div className={styles.searchEmpty}>
             <p>{approvalSourceWords.empty}</p>
@@ -1410,6 +1443,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
               const visibleIndex = visibleSources.indexOf(source);
               return (
                 <SourceRow
+                  continuous={accessMode === "continuous"}
                   formId={plainForm ? PICK_FORM_ID : undefined}
                   grouped={accounts.length > 1}
                   shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
@@ -1442,6 +1476,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
                 <p className="rr-g-second"><bdi>{source.name}</bdi>{accountLabels.get(source.connectionId || source.id) ? <> · <bdi>{accountLabels.get(source.connectionId || source.id)}</bdi></> : null}</p>
                 {review ? <ReviewStreamRow stream={stream} limit={review.facts.limits[stream.id]} /> : (
                   <StreamRow
+                    continuous={accessMode === "continuous"}
                     formId={plainForm ? PICK_FORM_ID : undefined}
                     onRemoveLimits={() => removeLimits([stream])}
                     onSelectAll={() => selectFields(stream.id, true)}

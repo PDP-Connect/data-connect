@@ -187,7 +187,7 @@ async function stage(world: World, instanceIds?: string[]): Promise<{ deviceCode
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
-          source: { id: SOURCE_ID, kind: "connector" },
+          source: { id: SOURCE_ID },
           streams: [{ name: "top_artists", view: "basic", ...(instanceIds ? { instance_ids: instanceIds } : {}) }],
           type: "https://pdpp.dev/data-access",
         },
@@ -399,7 +399,7 @@ async function stageSeveral(world: World): Promise<{ deviceCode: string; request
   const detail = (sourceId: string, stream: string) => ({
     access_mode: "continuous",
     purpose_code: "https://pdpp.dev/purpose/personalization",
-    source: { id: sourceId, kind: "connector" },
+    source: { id: sourceId },
     streams: [{ name: stream, fields: ["*"] }],
     type: "https://pdpp.dev/data-access",
   });

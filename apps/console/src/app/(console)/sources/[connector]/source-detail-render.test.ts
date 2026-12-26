@@ -567,7 +567,7 @@ test("unverified files lead the source page, with the last good sync below the f
   const manual_start = { admitted: false, reason: "connector_install_invalid", until: null } as const;
   const model = {
     ...base,
-    manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } },
+    manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "development" as const } } },
     source: { ...base.source, manual_start, connection_health: { ...base.source.connection_health, last_success_at: lastSuccess } },
   };
   const { document } = await renderModelPage(model);
@@ -720,7 +720,7 @@ async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>)
   return { document, manualStarts, resumes, text: document.body.textContent ?? "" };
 }
 
-test("the source page shows one Early sentence under the name only for a known early tier", async () => {
+test("the source page shows one Early sentence under the name only for a source in development", async () => {
   const base = buildRecoveryDemoModel(16, false);
   for (const tier of ["supported", "preview", "development", undefined] as const) {
     const model = {
@@ -734,7 +734,7 @@ test("the source page shows one Early sentence under the name only for a known e
     const { document } = await renderModelPage(model);
     const notices = [...document.querySelectorAll("header .rr-g-page__intro")]
       .filter((node) => node.textContent?.includes("is an early data source."));
-    assert.equal(notices.length, tier === "preview" || tier === "development" ? 1 : 0);
+    assert.equal(notices.length, tier === "development" ? 1 : 0);
     if (notices[0]) assert.equal(notices[0].textContent, "Example Source is an early data source. It may stop working.");
   }
 });
@@ -2068,7 +2068,7 @@ test("a problem with no step of its own leads to the last sync, or starts one wh
 
 test("every page says its state before it says it is an early data source", async () => {
   const base = buildRecoveryDemoModel(16, false);
-  const early = { ...base, manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } } } as typeof base;
+  const early = { ...base, manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "development" as const } } } } as typeof base;
   const healthy = { ...early, connectionPrimaryAction: null, source: { ...early.source, owner_state: { evidence_as_of: null, owner_of_state: "owner", posture: "observed", resolver: "healthy" }, last_run: null, manual_start: { admitted: true }, rendered_verdict: { ...early.source.rendered_verdict!, required_actions: [], pill: { label: "Healthy", tone: "green", code: "healthy" } } } } as typeof base;
   // A source that reads "Synced" and says its last sync stopped is not fine.
   const stopped = { ...healthy, source: { ...healthy.source, owner_state: { ...healthy.source.owner_state!, resolver: "blocked_maintainer" }, last_run: { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: null } } } as typeof base;

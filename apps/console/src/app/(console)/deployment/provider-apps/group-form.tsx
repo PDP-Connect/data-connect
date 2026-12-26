@@ -8,6 +8,7 @@ import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
 import { Field } from "../../components/field.tsx";
 import { RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
+import { ENCRYPTION_KEY_SETTING } from "../../lib/web-push-availability.ts";
 
 
 // One field within a group's single form. Only `label` is ever rendered — the
@@ -18,7 +19,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 // "keep the existing value" — the placeholder says so explicitly, and the
 // input has no `defaultValue`, so a stored value is never round-tripped into
 // the DOM for the owner (or anyone reading a page source dump) to see.
-function FieldInput({ field }: { field: ProviderAppConfigGroup["logical_keys"][number] }) {
+function FieldInput({ field, keyMissing }: { field: ProviderAppConfigGroup["logical_keys"][number]; keyMissing: boolean }) {
   return (
     <Field
       help={
@@ -26,7 +27,11 @@ function FieldInput({ field }: { field: ProviderAppConfigGroup["logical_keys"][n
           "Configured"
         ) : (
           <StateMark tone="attention">
-            {field.unreadable ? "The saved value can’t be read any more. Enter it again." : "Missing"}
+            {field.unreadable
+              ? keyMissing
+                ? "The saved value can’t be read without the encryption key."
+                : "The saved value can’t be read any more. Enter it again."
+              : "Missing"}
           </StateMark>
         )
       }
@@ -88,8 +93,15 @@ export function GroupForm({
             </StateMark>
           )}
         </p>
+        {group.encryption_key_missing ? (
+          <p>
+            <StateMark tone="attention">
+              These details can’t be saved now, because the server has no encryption key. Set {ENCRYPTION_KEY_SETTING}, to the key used before if there was one, then restart the server.
+            </StateMark>
+          </p>
+        ) : null}
         {group.logical_keys.map((field) => (
-          <FieldInput field={field} key={field.logical_key} />
+          <FieldInput field={field} key={field.logical_key} keyMissing={group.encryption_key_missing} />
         ))}
         <div className="rr-g-form__submit">
           <PendingButton tone="outlined" type="submit" pendingLabel="Saving…">

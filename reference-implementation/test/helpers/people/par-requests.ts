@@ -15,7 +15,7 @@ export function detail(
     access_mode: "continuous",
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: purpose,
-    source: { id: sourceId, kind: "connector" },
+    source: { id: sourceId },
     streams: [{ fields: ["id"], ...(instanceId ? { instance_ids: [instanceId] } : {}), name: "messages" }],
     type: "https://pdpp.dev/data-access",
   };

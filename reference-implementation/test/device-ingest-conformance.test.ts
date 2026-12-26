@@ -4469,6 +4469,53 @@ async function runRefusedRecordOracle(driver: Driver): Promise<void> {
   );
 }
 
+/**
+ * A connector update gives a photo a new key and sends a delete of the old one that names the new one. The old one goes
+ * only when the new one is stored, and an incomplete copy never replaces a whole one: as for a sync on the server.
+ */
+async function runReplacedRecordOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "replaced-record");
+  const id = device.connector_instance_id;
+  const contentOf = async (key: string) => {
+    const row = await driver.record(id, key);
+    return row && !row.deleted ? row.record_json.content : null;
+  };
+  const send = async (name: string, records: unknown[], seq: number) => {
+    const response = await driver.ingest(device, batch(device, nextId(name), records, seq));
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    await waitForDeferredIndexWorkToDrain();
+  };
+  const state = await fetch(
+    `${driver.asUrl}/_ref/device-exporters/${device.device_id}/source-instances/${device.source_instance_id}/state`,
+    { headers: authHeaders(device.device_token) }
+  );
+  assert.deepEqual(((await state.json()) as Record<string, unknown>).protocol_capabilities, ["CONDITIONAL_RECORDS"]);
+
+  await send("before", [deviceRecord("old", "old form"), deviceRecord("whole", "whole copy")], 1);
+  const oldIsReplaced = { ...deviceRecord("old", null, { op: "delete" }), replaced_by: ["new"] };
+  const others = Array.from({ length: 9 }, (_, index) => deviceRecord(`other-${index}`, `other ${index}`));
+
+  // The new form is refused: its data names another record.
+  await send("refused", [
+    ...others,
+    deviceRecord("new", "new form", { fields: { id: "another-id" } }),
+    oldIsReplaced,
+    { ...deviceRecord("whole", "part"), only_if_absent: true },
+    { ...deviceRecord("first-copy", "part"), only_if_absent: true },
+  ], 2);
+  assert.equal(await contentOf("new"), null);
+  assert.equal(await contentOf("old"), "old form", "the only copy stays");
+  assert.ok((await driver.lexical(id, "old")).length > 0, "and is still found");
+  assert.equal(await contentOf("whole"), "whole copy", "an incomplete copy does not replace it");
+  assert.equal(await contentOf("first-copy"), "part", "it is stored where there is none");
+  assert.equal(await contentOf("other-8"), "other 8");
+
+  await send("stored", [deviceRecord("new", "new form"), oldIsReplaced], 3);
+  assert.equal(await contentOf("new"), "new form");
+  assert.equal(await contentOf("old"), null, "the double is gone");
+  assert.equal((await driver.lexical(id, "old")).length, 0);
+}
+
 /** A record without a key, or without data, is refused alone and kept as it came. */
 async function runIncompleteRecordOracle(driver: Driver): Promise<void> {
   const device = await enrollConfiguredDevice(driver, "incomplete-record");
@@ -4708,7 +4755,7 @@ async function approveAppForRecords(driver: Driver, resources: string[]): Promis
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/analytics",
         purpose_description: "grouped notices",
-        source: { id: manifest.source_declaration?.source?.id, kind: "connector" },
+        source: { id: manifest.source_declaration?.source?.id },
         streams: [{ fields: ["id"], name: "messages", resources }],
         type: "https://pdpp.dev/data-access",
       },
@@ -4942,6 +4989,7 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["an update makes more records of a half saved long batch usable", runMoreRecordsUsableInGroupsOracle],
   ["a cleared stream stays cleared when a half saved batch starts again", runClearedStreamStaysClearedOracle],
   ["a record without a key or data does not stop its neighbours", runIncompleteRecordOracle],
+  ["a replaced record goes only when the new one is stored", runReplacedRecordOracle],
   ["an update leaves the same records of a half saved batch usable", runSameRecordsUsableAfterUpdateOracle],
   ["a long batch is announced with one read of the subscriptions", runGroupAnnouncementOracle],
   ["an app hears of a long batch only what its grant shows", runGroupAppNoticeOracle],

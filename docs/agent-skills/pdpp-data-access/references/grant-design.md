@@ -15,7 +15,7 @@ single-entry requests still use the default path. One entry has:
 | Field | Meaning | Common values |
 | --- | --- | --- |
 | `type` | Grant family | `"https://pdpp.dev/data-access"` for read access |
-| `source` | Which source | `{ "kind": "connector", "id": "https://registry.pdpp.dev/sources/github" }` or `{ "kind": "provider_native", "id": "https://northstar.example/sources/hr" }` |
+| `source` | Which source | `{ "id": "https://registry.pdpp.dev/sources/github" }`, the id only |
 | `purpose_code` | Coarse intent | `https://pdpp.dev/purpose/assist_summarize`, `https://pdpp.dev/purpose/assist_search`, `https://pdpp.dev/purpose/assist_export`, `https://pdpp.dev/purpose/agent_context` |
 | `purpose_description` | Owner-readable why | One sentence, plain English, scoped to the task |
 | `access_mode` | Access pattern | `single_use`, `continuous` |
@@ -75,7 +75,7 @@ PAR=$(curl -sX POST $AS_URL/oauth/par \
     "client_id": "my_client",
     "authorization_details": [{
       "type": "https://pdpp.dev/data-access",
-      "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/spotify" },
+      "source": { "id": "https://registry.pdpp.dev/sources/spotify" },
       "purpose_code": "https://pdpp.dev/purpose/assist_summarize",
       "purpose_description": "One-time playlist digest.",
       "access_mode": "single_use",
@@ -150,7 +150,6 @@ GitHub issues + PRs:
   "authorization_details": [{
     "type": "https://pdpp.dev/data-access",
     "source": {
-      "kind": "connector",
       "id": "https://registry.pdpp.dev/sources/github"
     },
     "purpose_code": "https://pdpp.dev/purpose/assist_summarize",
@@ -195,8 +194,8 @@ request and never widens an entry beyond what you staged.
 {
   "client_id": "your_client",
   "authorization_details": [
-    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/github" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "issues" }] },
-    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/gmail" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "messages" }] }
+    { "type": "https://pdpp.dev/data-access", "source": { "id": "https://registry.pdpp.dev/sources/github" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "issues" }] },
+    { "type": "https://pdpp.dev/data-access", "source": { "id": "https://registry.pdpp.dev/sources/gmail" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "messages" }] }
   ]
 }
 ```
@@ -220,7 +219,7 @@ and set a top-level `parent_package_id` to the prior package:
   "client_id": "your_client",
   "parent_package_id": "gpkg_...",
   "authorization_details": [
-    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/ical" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "events" }] }
+    { "type": "https://pdpp.dev/data-access", "source": { "id": "https://registry.pdpp.dev/sources/ical" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "events" }] }
   ]
 }
 ```
@@ -298,7 +297,11 @@ grant looks like:
 ```
 
 Possible `inactive_reason` values: `grant_revoked`, `grant_expired`, `token_revoked`,
-`token_expired`, `grant_invalid`.
+`token_expired`, `fresh_consent_required`, `grant_invalid`.
+
+A new access token always has an end (`expires_in` when it is issued, `exp` here). A client that gets a refresh token
+renews its access for as long as the approval lasts. A client without one keeps its token until the approval ends, and
+for 365 days at the latest; after that `inactive_reason` is `fresh_consent_required` and the owner must approve again.
 
 ## Record-scoped access with `resources[]`
 

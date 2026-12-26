@@ -166,7 +166,7 @@ interface ApproveGrantParams {
   connector_id?: string;
   purpose_code: string;
   purpose_description: string;
-  source?: { id: string; kind: string };
+  source?: { id: string };
   streams: unknown;
 }
 
@@ -206,7 +206,7 @@ async function approveGrant(asUrl: string, subjectId: string, params: ApproveGra
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: params.source || { id: params.connector_id, kind: "connector" },
+          source: { id: params.source?.id ?? params.connector_id },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },
@@ -417,7 +417,7 @@ test("declared type does not alter grant usability under a client token", async 
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "declared-type grant-usability test",
-      source: { id: CONNECTOR_ID, kind: "connector" },
+      source: { id: CONNECTOR_ID },
       streams: [{ fields: ["id", "amount_cents", "posted_at"], name: STREAM }],
     });
     assert.ok(approved.token, "expected client token");

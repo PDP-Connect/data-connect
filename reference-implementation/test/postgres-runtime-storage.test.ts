@@ -1359,7 +1359,7 @@ if (POSTGRES_URL) {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/personalization",
             purpose_description: "Postgres runtime storage coverage",
-            source: { id: sourceId, kind: "connector" },
+            source: { id: sourceId },
             streams: [{ fields: ["id", "title", "body", "created_at"], name: stream }],
             type: "https://pdpp.dev/data-access",
           },

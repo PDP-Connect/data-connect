@@ -200,7 +200,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
 
   const summary = [...bar.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
   const section = [...document.querySelectorAll("h2")].find(element => read(element) === durationLabel)?.parentElement
-  const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert") : []
+  const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert" && !element.hasAttribute("data-approval-renewal")) : []
   const bodyDuration = bodyParagraphs.length ? read(bodyParagraphs[bodyParagraphs.length - 1]!) : ""
   const pickedDay = section?.querySelector<HTMLInputElement>('input[type="date"]')?.value ?? ""
 

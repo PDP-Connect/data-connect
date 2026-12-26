@@ -175,7 +175,7 @@ test("GET /v1/blobs/:blob_id returns 404 blob_not_found for unknown blob_id", as
     const ownerToken = await issueOwnerToken(asUrl);
 
     const resp = await fetch(
-      `${rsUrl}/v1/blobs/blob_sha256_${"0".repeat(64)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/blob_sha256_${"0".repeat(64)}?instance_id=cin_blob_route_gmail&connector_id=${encodeURIComponent(manifest.connector_id)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(resp.status, 404);
@@ -288,7 +288,7 @@ test("GET /v1/blobs/:blob_id returns 404 when blob exists but no visible record 
     // Read the blob: visibility must fail because no record exposes
     // blob_ref.blob_id pointing at this upload.
     const readResp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?instance_id=cin_blob_route_gmail&connector_id=${encodeURIComponent(manifest.connector_id)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(readResp.status, 404);
@@ -359,7 +359,7 @@ test("GET /v1/blobs/:blob_id returns 200 with bytes when a visible record refere
 
     // Read the blob: success, with correct headers and bytes.
     const readResp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?instance_id=cin_blob_route_gmail&connector_id=${encodeURIComponent(manifest.connector_id)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(readResp.status, 200);
@@ -370,7 +370,7 @@ test("GET /v1/blobs/:blob_id returns 200 with bytes when a visible record refere
     assert.deepEqual(buf, bytes);
 
     const headResp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?instance_id=cin_blob_route_gmail&connector_id=${encodeURIComponent(manifest.connector_id)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` }, method: "HEAD" }
     );
     assert.equal(headResp.status, 200);

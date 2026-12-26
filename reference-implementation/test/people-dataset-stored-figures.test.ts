@@ -1243,16 +1243,17 @@ eachBackend("an ordinary update delta on a correct clean stream does not trigger
 /** One list of `count` records, more than one page of a refresh on SQLite, with a deleted one at each end. */
 async function seedLongList(count: number): Promise<void> {
   await addConnection();
-  const json = isPostgresStorageBackend() ? "?::jsonb" : "?";
+  const postgres = isPostgresStorageBackend();
+  const json = postgres ? "?::jsonb" : "?";
   const add = async (n: number) => {
     const day = new Date(Date.UTC(2020, 0, 1 + n)).toISOString();
     const gone = n === 0 || n === count - 1;
     const body = JSON.stringify({ body: `text é ${n}`, id: `k${n}`, when: day });
     const key = `k${String(n).padStart(5, "0")}`;
     await exec(
-      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
-       VALUES(?, ?, 'messages', ?, ${json}, ?, ?, ${isPostgresStorageBackend() ? gone : Number(gone)})`,
-      [CONNECTOR, CONNECTION, key, body, day, n + 1]
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted${postgres ? ", primary_key_text" : ""})
+       VALUES(?, ?, 'messages', ?, ${json}, ?, ?, ${postgres ? `${gone}, ?` : Number(gone)})`,
+      [CONNECTOR, CONNECTION, key, body, day, n + 1, ...(postgres ? [`k${n}`] : [])]
     );
     await exec(
       `INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at)

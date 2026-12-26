@@ -87,7 +87,7 @@ export function projectGrantConsentEvidence(input: {
     evidence.recipient_terms = {
       id: REQUEST_TERMS_ID,
       version: declaration.version,
-      ...pick(selected, ["purpose_code", "purpose_description", "retention"]),
+      ...pick(selected, ["purpose_code", "purpose_description", "purpose_set_by", "retention"]),
     };
   }
   // The declaration text the owner saw, exactly as the review bound it. A review saved before the server recorded it

@@ -46,6 +46,8 @@ test("dials: boot dials become the server's own environment", () => {
   assert.equal(missing.PDPP_SEMANTIC_EMBEDDING_BACKEND, "local")
   assert.equal(missing.PDPP_EMBEDDING_DOWNLOAD_ALLOWED, "0")
   assert.equal(bootEnvironment(withDials(DEFAULT_DIALS, ["password=desktop"]), "/w").PDPP_OWNER_PASSWORD_SOURCE, "desktop_generated")
+  assert.equal(bootEnvironment(DEFAULT_DIALS, "/w").PDPP_DESKTOP_PLATFORM, undefined)
+  assert.equal(bootEnvironment(withDials(DEFAULT_DIALS, ["computer=mac"]), "/w").PDPP_DESKTOP_PLATFORM, "darwin")
 })
 
 test("desktop service reports launch at login and answers commands until stopped", t => {

@@ -92,7 +92,7 @@ async function issueClientGrant(asUrl: string, fields: string[]): Promise<{ gran
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/assist_export",
           purpose_description: "record key path test",
-          source: { id: CONNECTOR_ID, kind: "connector" },
+          source: { id: CONNECTOR_ID },
           streams: [{ fields, name: STREAM }],
           type: "https://pdpp.dev/data-access",
         },

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { semanticIndexBackfillForManifest } from "../server/search-semantic.ts";
+import { withContentDeclarationVersion } from "./helpers/fixture-source-declaration.ts";
 import { CONNECTOR_ID, INTERNAL_A, makeFixture, type Reply } from "./helpers/pairwise-rs-read-fixture.ts";
 
 interface StreamAnswer {
@@ -25,13 +26,14 @@ function searchable(stream: StreamAnswer | undefined): string[] {
 test("schema, stream metadata and both searches agree on an older field", async (t) => {
   const fx = await makeFixture(t, { semanticCrossStreamDisabled: true });
   async function declare(semanticFields: string[]) {
-    const manifest = structuredClone(await getConnectorManifest(CONNECTOR_ID)) as unknown as {
+    const changed = structuredClone(await getConnectorManifest(CONNECTOR_ID)) as unknown as {
       source_declaration: { streams: Record<string, unknown>[] };
       streams: Record<string, unknown>[];
     };
-    for (const stream of [...manifest.streams, ...manifest.source_declaration.streams]) {
+    for (const stream of [...changed.streams, ...changed.source_declaration.streams]) {
       if (stream.name === "top_artists") stream.query = { search: { semantic_fields: semanticFields } };
     }
+    const manifest = withContentDeclarationVersion(changed);
     await registerConnector(manifest as never, { backfillRetrievalIndexes: false });
     await semanticIndexBackfillForManifest({
       manifest: { ...manifest, connector_instance_id: INTERNAL_A } as never,

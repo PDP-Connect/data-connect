@@ -15,14 +15,15 @@ import { CLIENT_MARKS, CLIENT_PICTURES } from "../client-marks.ts";
 import { CopyButton } from "../copy-button.tsx";
 import { DownloadLine, DownloadLink } from "../download-link.tsx";
 import { FreshSources } from "../fresh-chips.tsx";
-import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_ON_WALL, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_SERVICES, BUILT_WALL, builtKinds, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
 import { Legend, OpeningParagraph } from "../count-lines.tsx";
-import { IN_DEVELOPMENT, NEW_CARD_LINE } from "../catalog.ts";
-import { CLIENT_GROUPS, LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf, type Source, type StageMoment, WALL_KINDS } from "../life.ts";
+import { COMING_NEXT, NEW_CARD_LINE } from "../catalog.ts";
+import { DOCKER_LINES, oneLine } from "../docker-command.ts";
+import { CLIENT_GROUPS, LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf, sourcesOf, type Source, type StageMoment } from "../life.ts";
 import { KindsSentence } from "../kinds-sentence.tsx";
 import { LiveCatalog } from "../live-catalog.tsx";
 import { stageMoments } from "../moments.ts";
-import { kindsOffered, listOf } from "../sentences.ts";
+import { listOf } from "../sentences.ts";
 import { PaintCanvas } from "../paint-canvas.tsx";
 import { ServiceMark } from "../service-mark.tsx";
 import { Stage } from "../stage.tsx";
@@ -31,7 +32,7 @@ import { ThemeToggle } from "../theme-toggle.tsx";
 const REPO = "https://github.com/PDP-Connect/data-connect";
 const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
 const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
-const CONFORMANCE = `${REPO}/tree/integration/docs/pdpp-core-evidence`;
+const CONFORMANCE = `${REPO}/blob/main/conformance/reports/assessment.md`;
 
 /** The pages of the app the site shows, from the practice scene for Sam (apps/site/notes/shots.md). */
 const APP_VIEWS = [
@@ -42,14 +43,14 @@ const APP_VIEWS = [
     title: "What is new",
   },
   {
-    alt: "DataConnect’s Explore page: Sam’s day on one timeline: a group message, a game, two emails, a ChatGPT chat and two purchases from today, then a film, a message and an email from yesterday, with a search box and the list of nine services beside it.",
+    alt: "DataConnect’s Explore page: Sam’s day on one timeline: a group message, a game, two emails, a ChatGPT chat and two purchases from today, then a film, a message and an email from yesterday, with a search box and the list of services beside it.",
     body: "Emails, messages, orders and chats from every service on one timeline you can search.",
     key: "explore",
     title: "Everything, searchable",
   },
   {
     alt: "DataConnect’s Data sources page: Sam’s services in one list, each one synced just now.",
-    body: "Sign in to a service once. Each one refreshes on its own schedule, so your copy keeps growing while you sleep.",
+    body: "Sign in to a service once. DataConnect goes back for what is new on a schedule, so your copy keeps growing while you sleep.",
     key: "sources",
     title: "Always current",
   },
@@ -62,15 +63,6 @@ const SHOT_SIZE = { laptop: { height: 1500, width: 2400 }, phone: { height: 1688
 // Without the Claude desktop app: the site names it once its install was seen to work on a real computer.
 const ASSISTANTS = offeredAssistants(false);
 const EXAMPLE_ADDRESS = "https://your-address/mcp";
-
-/** The command from the README's "Run on your own server". */
-const DOCKER_LINES = [
-  "docker run -d --name pdpp --restart unless-stopped \\",
-  "  -p 127.0.0.1:7662:3000 \\",
-  "  -e PDPP_REFERENCE_ORIGIN=http://localhost:7662 \\",
-  "  -v pdpp_data:/var/lib/pdpp \\",
-  "  ghcr.io/pdp-connect/data-connect/core:latest",
-];
 
 function Mark() {
   return (
@@ -178,11 +170,11 @@ function Fact({ children, title }: { children: ReactNode; title: string }) {
 
 export default async function Page() {
   // Four cards are the hand-written ones of 9 December and two are drawn from the practice person's records (moments.ts). A card shows only when
-  // every service it draws on is on the wall of the catalog the page is built with, in either tier.
-  const moments = momentsOnWall(await stageMoments(), BUILT_ON_WALL);
+  // every service it draws on is on the wall of the catalog the page is built with.
+  const moments = momentsOnWall(await stageMoments(), BUILT_SERVICES.onWall);
   // The opening's marks: the thirty (STAGE_SERVICES), then any service a card draws on that has none of them (it has no place on a laptop; a phone shows it).
   const marked = new Set(STAGE_SERVICES.map((source) => source.id));
-  const drawnOn = moments.flatMap((moment) => [...moment.sources, ...(moment.rows ?? []).map((row) => ({ id: row.id, name: row.source })), ...(moment.stats ?? []).map((stat) => stat.source)]);
+  const drawnOn = moments.flatMap(sourcesOf);
   const marks: Source[] = [...STAGE_SERVICES, ...drawnOn.filter((source, index) => !marked.has(source.id) && drawnOn.findIndex((other) => other.id === source.id) === index)];
   const approvalModel = await approvalExampleModel();
 
@@ -234,7 +226,6 @@ export default async function Page() {
               </a>
             </p>
             <DownloadLine className="site-open__note" linkClassName="site-inline" />
-            <p className="site-open__note">Free and open source. Runs on your computer, or on your own server with one Docker command.</p>
           </div>
 
           {/* With no card to show there is no stage: no marks and no painted panel, and "Star on GitHub" stays among the buttons. */}
@@ -264,14 +255,13 @@ export default async function Page() {
 
         <section aria-labelledby="sources-title" className="site-section" id="sources">
           <div className="site-head">
-            {/* The two looks of a chip, explained once. */}
-            <Legend />
             <h2 className="site-h2" id="sources-title">
               Your life is scattered across dozens of apps. Bring it home.
             </h2>
             <p className="site-lede">
-              <KindsSentence kinds={kindsOffered(WALL_KINDS, BUILT_OFFERED)} which="wall" />
+              <KindsSentence kinds={builtKinds("wall")} which="wall" />
             </p>
+            <Legend />
           </div>
           <ul className="site-areas">
             {BUILT_AREAS.map((area) => (
@@ -283,7 +273,7 @@ export default async function Page() {
                     <li className="site-chip" data-key={source.id} data-tier={BUILT_WALL.tiers[source.id]} key={source.id}>
                       <Tile source={source} />
                       {source.name}
-                      <span className="sr-only site-chip__status">, {IN_DEVELOPMENT}</span>
+                      <span className="sr-only site-chip__status">, {COMING_NEXT.toLowerCase()}</span>
                     </li>
                   ))}
                 </ul>
@@ -478,7 +468,7 @@ export default async function Page() {
                 Your computer. Or your own server.
               </h2>
               <p className="site-lede">
-                Run the desktop app, or put DataConnect on a home server, a NAS or a cloud machine with Docker. Same app, same data, nobody in the middle.
+                Run the desktop app, or put DataConnect on a home server, a NAS or a cloud machine with Docker. Same app, same data, on a machine you choose.
               </p>
               <p className="site-band__links">
                 <a className="site-more" href={SELF_HOST_GUIDE}>
@@ -490,7 +480,7 @@ export default async function Page() {
             <div className="site-terminal">
               <div className="site-terminal__bar">
                 <span className="site-terminal__name">your server</span>
-                <CopyButton className="site-terminal__copy" text={DOCKER_LINES.map((line) => line.replace(/\s*\\$/, "").trim()).join(" ")} />
+                <CopyButton className="site-terminal__copy" text={oneLine(DOCKER_LINES)} />
               </div>
               <pre className="site-terminal__code">
                 <code>
@@ -501,6 +491,9 @@ export default async function Page() {
                   ))}
                 </code>
               </pre>
+              <p className="site-terminal__next">
+                Then open <code>localhost:7662/setup</code> and enter the <code>setupToken</code> it printed.
+              </p>
             </div>
           </div>
         </section>
@@ -520,11 +513,11 @@ export default async function Page() {
                   Choose the data source, the kind of data and the dates. What you leave unticked stays private. What you share, the app handles under its own
                   privacy terms.
                 </Fact>
-                <Fact title="Nothing is hidden">Every read is listed. Removing an app stops later reads; it cannot take back what the app already read.</Fact>
+                <Fact title="Nothing is hidden">Activity shows when an app read your records. Removing an app stops later reads; it cannot take back what the app already read.</Fact>
                 <Fact title="Open, all the way down">
                   Apache-2.0 code on GitHub, built on PDPP, an open standard for personal data.{" "}
                   <a className="site-inline" href={CONFORMANCE}>
-                    Test results so far
+                    See the test results
                   </a>
                 </Fact>
               </ul>

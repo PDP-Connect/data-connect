@@ -66,7 +66,7 @@ export const coverage = {
   } satisfies Record<string, Entry>,
   AssistantHandoff: {
     "address unavailable to assistant": ["assistant-address-unreachable"],
-    "assistant on this computer": ["assistant-claude-desktop", "assistant-claude-desktop-elsewhere", "assistant-claude-desktop-off"],
+    "assistant on this computer": ["assistant-claude-desktop", "assistant-claude-desktop-elsewhere", "assistant-claude-desktop-not-a-mac"],
     "server address could not be checked": ["assistant-address-unchecked"],
     "waiting at forwarded public address": ["assistant-waiting", "assistant-forwarded-address"],
     "request pending": ["assistant-request-pending"],
@@ -197,7 +197,8 @@ export const coverage = {
     artifact_invalid: { none: "Needs an installed package whose bytes fail verification; world installs are written by the world and verify (a release that fails verification is not reachable, DEPENDENCIES.md)" },
     inspection_unavailable: { none: "Needs the install store to fail when read; no dial breaks the server's own disk" },
     not_implemented: { none: "No shipped manifest is a placeholder" },
-    host_requirement_unmet: notYet("a browser connector whose binding this host lacks (anthropic, character_ai) on its add page"),
+    not_supported: notYet("a browser connector that needs more than this server supplies (anthropic, character_ai) on its add page"),
+    host_requirement_unmet: notYet("a browser connector on a server without a browser, on its add page"),
   } satisfies Record<ConnectorReadinessReason, Entry>,
   SourceSetupAvailability: {
     available_now: ["add-key-form"],
