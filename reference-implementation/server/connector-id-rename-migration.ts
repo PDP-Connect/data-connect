@@ -464,7 +464,18 @@ function sqliteIdColumns(raw: SqliteLike): IdColumn[] {
   const found: IdColumn[] = [];
   for (const { name } of tables) {
     const table = String(name);
-    const columns = raw.prepare(`PRAGMA table_info(${quote(table)})`).all();
+    let columns: Record<string, unknown>[];
+    try {
+      columns = raw.prepare(`PRAGMA table_info(${quote(table)})`).all();
+    } catch (error) {
+      // vec0 is optional. An existing virtual table cannot be introspected
+      // without that module; its derived rows wait for the next vec-enabled
+      // boot. Keep inspecting all other tables (including readable FTS/vec).
+      if (table === "semantic_search_vec" && error instanceof Error && error.message === "no such module: vec0") {
+        continue;
+      }
+      throw error;
+    }
     const keyColumns = columns.filter((c) => Number(c.pk) > 0).map((c) => String(c.name));
     for (const c of columns) {
       const column = String(c.name);

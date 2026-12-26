@@ -7179,6 +7179,41 @@ function loadVectorExtension(raw: SqliteDatabase): VectorIndexKind {
   }
 }
 
+// A fallback open may erase record sidecars without being able to erase their
+// vec0 rows. Use the existing SQLite migration ledger as a one-shot debt note.
+const SEMANTIC_VEC_FALLBACK_NOTE = "semantic_vec_fallback_cleanup_v1";
+
+function reconcileSemanticVecFallback(raw: SqliteDatabase, kind: VectorIndexKind): void {
+  const hasVecTable = () => raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_search_vec'").get();
+  if (kind === "blob-flat") {
+    if (hasVecTable()) {
+      raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,updated_at)
+        VALUES (?, 'pending', ?) ON CONFLICT(migration_id) DO NOTHING`)
+        .run(SEMANTIC_VEC_FALLBACK_NOTE, new Date().toISOString());
+    }
+    return;
+  }
+  const owed = raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id = ?");
+  if (!owed.get(SEMANTIC_VEC_FALLBACK_NOTE)) return;
+  raw.transaction(() => {
+    // A healthy boot never runs this full comparison. On returning from fallback, compare
+    // exact metadata, not counts, and clear the note only with the deletions.
+    if (!owed.get(SEMANTIC_VEC_FALLBACK_NOTE)) return;
+    // A table from before connections had their own rows cannot be compared, and must not stop the start.
+    if (hasTableColumn(raw, "semantic_search_vec", "connector_instance_id")) {
+      const orphans = raw.prepare(`SELECT CAST(v.rowid AS TEXT) AS rowid FROM semantic_search_vec v
+        WHERE NOT EXISTS (SELECT 1 FROM semantic_search_rowid s
+          WHERE s.rowid = v.rowid AND s.connector_instance_id = v.connector_instance_id
+            AND s.scope_key = v.scope_key AND s.record_key = v.record_key
+            AND s.connector_id = v.connector_id)`).all<{ rowid: string }>();
+      const remove = raw.prepare("DELETE FROM semantic_search_vec WHERE rowid = ?");
+      // SQLite rowids can exceed JavaScript's exact integer range.
+      for (const { rowid } of orphans) remove.run(BigInt(rowid));
+    }
+    raw.prepare("DELETE FROM storage_migration_ledger WHERE migration_id = ?").run(SEMANTIC_VEC_FALLBACK_NOTE);
+  }).immediate();
+}
+
 /**
  * Publish `bytes` as a new database file at `path`, or throw if `path` cannot be
  * published: EEXIST when anything already exists there, or another error from
@@ -8139,6 +8174,7 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
     }
 
     buildSqliteSchema(raw, opts);
+    reconcileSemanticVecFallback(raw, vectorIndexKind);
     if (
       path === ":memory:" && canUseSchemaSnapshot && !restoredMemorySchema
     ) {
