@@ -155,6 +155,16 @@ function LastingAddress() {
           {LASTING_ADDRESS.button}
         </OpenExternalLink>
       </div>
+      <p className="rr-g-text-body text-muted-foreground">
+        {LASTING_ADDRESS.stuck}{" "}
+        {LASTING_ADDRESS.allow.map(({ label, link }, index) => (
+          <span key={link}>
+            {index > 0 ? " and " : null}
+            <OpenExternalLink className="underline underline-offset-4" href={link} rel="noreferrer" target="_blank">{label}</OpenExternalLink>
+          </span>
+        ))}
+        .
+      </p>
     </div>
   );
 }
@@ -402,7 +412,7 @@ export function RemoteAccessSetting({
   useEffect(() => {
     if (!lasting) return;
     const timer = setInterval(() => {
-      waysCurrent.current = false;
+      if (!document.hidden) waysCurrent.current = false;
     }, INSTALL_POLL_MS);
     return () => clearInterval(timer);
   }, [lasting]);

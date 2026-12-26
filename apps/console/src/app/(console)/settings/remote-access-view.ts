@@ -58,6 +58,12 @@ export const LASTING_ADDRESS = {
   how: "Install Tailscale, open it and sign in. This page notices it by itself and shows the next step.",
   button: "Get Tailscale",
   link: "https://tailscale.com/download",
+  // The library also leaves Tailscale out while its network allows no certificates or no public address, and does not say which.
+  stuck: "Already signed in, and nothing changes here? Then your Tailscale network has to allow two things first:",
+  allow: [
+    { label: "HTTPS certificates", link: "https://login.tailscale.com/admin/dns" },
+    { label: "public addresses, which Tailscale calls Funnel", link: "https://login.tailscale.com/admin/acls" },
+  ],
 } as const;
 /** While the page waits for the person to install a way, it looks at this computer this often. */
 export const INSTALL_POLL_MS = 15_000;
