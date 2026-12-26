@@ -5,7 +5,7 @@
 // The catalog lists connectors; the wall shows services. Pure: no DOM and no fetch, so the build, the browser, the
 // Worker and the refresh script all read the catalog the same way.
 
-import { isSourceOfferedInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
+import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
 
 export type Tier = "supported" | "preview" | "development";
 
@@ -127,10 +127,10 @@ export function readCatalog(raw: unknown): Catalog {
 }
 
 const RANK: Readonly<Record<Tier, number>> = { development: 2, preview: 1, supported: 0 };
-/** What decides whether a connector is offered: its tier and how it is set up. */
-type Listing = Pick<CatalogEntry, "tier" | "setup">;
+/** What decides whether a connector is offered. */
+type Listing = Pick<CatalogEntry, "tier">;
 /** Counted when a person can add it in the app and it is past development: released and preview services alike (Tim, 25 December). */
-const isOffered = (listing: Listing): boolean => listing.tier !== "development" && isSourceOfferedInAdd({ onThisComputer: listing.setup === "computer", tier: listing.tier }, { deviceSources: true, earlyFeatures: true });
+const isOffered = (listing: Listing): boolean => isConnectorTierShownInAdd(listing.tier, false);
 const wallTier = (listing: Listing): WallTier => (isOffered(listing) ? "offered" : "development");
 /** The better of two connectors for one service: one the app offers, then the better tier; the first when they tie. */
 const best = <T extends Listing>(a: T, b: T): T => {
