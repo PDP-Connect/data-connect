@@ -350,6 +350,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-reconcile-g2-postgres.test.ts",
   // Dirty-scope bookkeeping over seeded rows; does not observe schema bootstrap.
   "test/search-reconcile-not-the-scopes-fault.test.ts",
+  // The word check over seeded records; the new column is part of the finished schema, not the subject.
+  "test/search-word-check-repeat.test.ts",
   "test/setup-binding-promotion.test.ts",
   "test/source-declaration-trust.test.ts",
   "test/source-field-name-records-parity.test.ts",

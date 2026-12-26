@@ -21,9 +21,19 @@ import { isMainModule } from "./is-main-module.js";
 export const MANIFESTS = [
 	{ path: "package.json", name: "patchright" },
 	{ path: "reference-implementation/package.json", name: "patchright" },
+	{ path: "packages/polyfill-connectors/package.json", name: "patchright" },
 	{ path: "pdpp-runtime/package.json", name: "patchright" },
 	{ path: "playwright-runner/package.json", name: "playwright" },
 ];
+
+/** The override that keeps the vendored connector package on the same version. */
+export function bumpWorkspaceText(text, version) {
+	const pattern = /("@pdpp\/polyfill-connectors>patchright": )\S+/g;
+	if (text.match(pattern)?.length !== 1) {
+		throw new Error("expected exactly one patchright override");
+	}
+	return text.replace(pattern, `$1${version}`);
+}
 
 /** Folders whose lock file `pnpm install --lockfile-only` must regenerate. */
 export const LOCK_FOLDERS = [".", "pdpp-runtime", "playwright-runner"];
@@ -61,4 +71,6 @@ if (isMainModule(import.meta.url, process.argv[1])) {
 		);
 		console.log(`${path}: ${name} -> ${version}`);
 	}
+	const workspace = join(root, "pnpm-workspace.yaml");
+	writeFileSync(workspace, bumpWorkspaceText(readFileSync(workspace, "utf8"), version));
 }

@@ -172,7 +172,7 @@ test("the unverified result heading shows the whole sentence without clipping", 
   assert.equal(style.display, "block");
   assert.equal(style.overflowWrap, "anywhere");
   assert.notEqual(style.overflow, "hidden");
-  assert.equal(style.getPropertyValue("-webkit-line-clamp"), "");
+  assert.equal(style.getPropertyValue("-webkit-line-clamp"), "none");
 });
 
 test("zero counts, legacy zero yield and missing counts stay unverified without evidence of gaps", () => {

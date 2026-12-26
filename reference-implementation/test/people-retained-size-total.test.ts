@@ -1,13 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { writeTransaction } from "../lib/db.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
-import { deleteConnectionRecordRowsPostgres, deleteConnectionRecordRowsSqlite, ingestRecord } from "../server/records.ts";
+import { __setPostgresAdmissionLockedPhaseHookForTest, postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
+import { deleteConnectionRecordRowsPostgres, deleteConnectionRecordRowsSqlite, ingestRecord, takeDeleteTurnPostgres } from "../server/records.ts";
 import { mountRefDatasetSummary } from "../server/routes/ref-dataset.ts";
 import {
   applyRetainedSizeBlobDelta,
@@ -900,75 +902,250 @@ async function oppositeRemovalsBothFinish() {
   assert.equal(Number((await ownedRow("cin_q")).blob_owned_bytes), 20, "Q lost its reclaimed file and gained X's");
 }
 
-/**
- * Two sources share a file and a person deletes both at the same moment, through the whole delete. A stored the file, so
- * its delete hands the file to B and writes B's row. Each delete stops before it erases records until the other one has
- * got as far as it can: it is there too, or it waits for a lock.
- */
-async function sharersDeletedTogetherBothFinish() {
+const SHARED = Buffer.from("a file that two sources share");
+const SHARED_ID = `blob_sha256_${createHash("sha256").update(SHARED).digest("hex")}`;
+
+/** Sources of one person. `holder` stored the shared file; `users` have a record that uses it. */
+async function seedSharedFile(ids: readonly string[], holder: string, users: readonly string[]): Promise<void> {
   await insertConnector("postgres");
-  for (const [id, bytes] of [["cin_a", 50], ["cin_b", 0]] as const) {
+  for (const id of ids) {
     await seedConnection("postgres", id, "person_a");
-    await seedMeasuredRow(id, bytes);
+    await seedMeasuredRow(id, id === holder ? SHARED.byteLength : 0);
   }
   await postgresQuery(
-    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_s', $1, 'cin_a', 'items', 'k', 'text/plain', 50, 'abc')",
-    [CONNECTOR_ID]
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data) VALUES($1, $2, $3, 'items', 'k', 'text/plain', $4, $5, $6)",
+    [SHARED_ID, CONNECTOR_ID, holder, SHARED.byteLength, SHARED_ID.slice("blob_sha256_".length), SHARED]
   );
-  for (const id of ["cin_a", "cin_b"]) {
+  for (const id of users) {
     await postgresQuery(
-      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_s', $1, $2, 'items', 'k')",
-      [CONNECTOR_ID, id]
+      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES($1, $2, $3, 'items', 'k')",
+      [SHARED_ID, CONNECTOR_ID, id]
     );
   }
-  const reached = new Set<string>();
-  const someoneWaits = async () => {
-    const { rows } = await postgresQuery<{ n: string }>(
-      "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-    );
-    return Number(rows[0]?.n) > 0;
-  };
-  const until = async (done: () => boolean | Promise<boolean>) => {
-    for (let attempt = 0; attempt < 500; attempt += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
-      if (await done()) {
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.fail("the other delete neither arrived nor waited");
-  };
-  const remove = (id: string, mayErase: () => boolean | Promise<boolean>) =>
-    createPostgresConnectorInstanceStore().deleteConnection(id, {
-      ownerSubjectId: "person_a",
-      purge: {
-        deleteRecordRejectionsPostgres: () => Promise.resolve(0),
-        deleteRecordRejectionsSqlite: () => 0,
-        deleteRecordRowsPostgres: async (client, target) => {
-          reached.add(target);
-          await until(mayErase);
-          return await deleteConnectionRecordRowsPostgres(client as never, target);
-        },
-        deleteRecordRowsSqlite: () => 0,
-        enumerateStreams: () => Promise.resolve({ connectorId: CONNECTOR_ID, connectorInstanceId: id, streams: [] }),
-        teardownProjection: () => Promise.resolve(),
+}
+
+/** The whole delete of a source. `beforeErase` runs when the delete has begun and erased nothing yet. */
+function removeSource(id: string, beforeErase: () => Promise<unknown> = () => Promise.resolve()) {
+  const done = createPostgresConnectorInstanceStore().deleteConnection(id, {
+    ownerSubjectId: "person_a",
+    purge: {
+      deleteRecordRejectionsPostgres: () => Promise.resolve(0),
+      deleteRecordRejectionsSqlite: () => 0,
+      deleteRecordRowsPostgres: async (client, target) => {
+        await beforeErase();
+        return await deleteConnectionRecordRowsPostgres(client as never, target);
       },
-    });
+      deleteRecordRowsSqlite: () => 0,
+      enumerateStreams: () => Promise.resolve({ connectorId: CONNECTOR_ID, connectorInstanceId: id, streams: [] }),
+      takeDeleteTurnPostgres: (client, target) => takeDeleteTurnPostgres(client as never, target),
+      teardownProjection: () => Promise.resolve(),
+    },
+  });
+  done.catch(() => undefined);
+  return done;
+}
+
+/** A sync of `id` stores the shared file for another record. */
+function uploadShared(id: string) {
+  const done = postgresPersistContentAddressedBlob({
+    applyRetainedSize: true,
+    connectorId: CONNECTOR_ID,
+    connectorInstanceId: id,
+    data: SHARED,
+    mimeType: "text/plain",
+    recordKey: "uploaded",
+    requireConnectionAdmission: true,
+    stream: "items",
+  });
+  done.catch(() => undefined);
+  return done;
+}
+
+async function lockWaiters(): Promise<number> {
+  const { rows } = await postgresQuery<{ n: string }>(
+    "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+  );
+  return Number(rows[0]?.n);
+}
+
+/** Check every 10 ms, up to 5 s. */
+async function until(done: () => boolean | Promise<boolean>, message: string): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
+    if (await done()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(message);
+}
+
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+
+async function assertBothFinish(...work: Promise<unknown>[]): Promise<void> {
+  const results = await Promise.allSettled(work);
+  assert.deepEqual(results.map((result) => (result.status === "rejected" ? String(result.reason) : "ok")), work.map(() => "ok"));
+}
+
+async function assertHeldBy(id: string): Promise<void> {
+  const { rows } = await postgresQuery<{ connector_instance_id: string }>("SELECT connector_instance_id FROM blobs");
+  assert.deepEqual(rows, [{ connector_instance_id: id }], "the file belongs to the source that still uses it");
+  assert.equal(Number((await ownedRow(id)).blob_owned_bytes), SHARED.byteLength, "and is counted there");
+}
+
+/** Two sources share a file and a person deletes both at the same moment. */
+async function sharersDeletedTogetherBothFinish() {
+  await seedSharedFile(["cin_a", "cin_b"], "cin_a", ["cin_a", "cin_b"]);
+  let bBegan = false;
   let aEnded = false;
-  const a = remove("cin_a", async () => reached.has("cin_b") || (await someoneWaits())).finally(() => {
+  const aBegan = gate();
+  const a = removeSource("cin_a", async () => {
+    aBegan.open();
+    await until(async () => bBegan || (await lockWaiters()) > 0, "the other delete neither began nor waited");
+  }).finally(() => {
     aEnded = true;
   });
-  a.catch(() => undefined);
-  await until(() => reached.has("cin_a"));
-  const b = remove("cin_b", async () => aEnded || (await someoneWaits()));
-  const results = await Promise.allSettled([a, b]);
-  assert.deepEqual(
-    results.map((result) => (result.status === "rejected" ? String(result.reason) : "ok")),
-    ["ok", "ok"],
-    "both deletes finish"
+  await aBegan.opened;
+  const b = removeSource("cin_b", async () => {
+    bBegan = true;
+    await until(async () => aEnded || (await lockWaiters()) > 0, "the first delete neither ended nor waited");
+  });
+  await assertBothFinish(a, b);
+  assert.deepEqual((await postgresQuery("SELECT blob_id FROM blobs")).rows, [], "nothing uses the file any more");
+}
+
+/** A's delete has begun when B's sync uploads the file both use. B must not wait for the long part of the delete. */
+async function uploadDuringDelete() {
+  await seedSharedFile(["cin_a", "cin_b"], "cin_a", ["cin_a", "cin_b"]);
+  let upload: Promise<unknown> = Promise.resolve();
+  let uploadedBeforeErase = false;
+  await assertBothFinish(
+    removeSource("cin_a", async () => {
+      upload = uploadShared("cin_b").then(() => {
+        uploadedBeforeErase = true;
+      });
+      upload.catch(() => undefined);
+      await until(async () => uploadedBeforeErase || (await lockWaiters()) > 0, "the upload neither ended nor waited");
+    })
   );
-  const { rows } = await postgresQuery("SELECT blob_id FROM blobs");
-  assert.deepEqual(rows, [], "nothing uses the file any more");
+  await assertBothFinish(upload);
+  assert.equal(uploadedBeforeErase, true, "the upload did not wait for the delete");
+  await assertHeldBy("cin_b");
+}
+
+/** B's upload holds B's row when A's delete comes to its locks. */
+async function deleteDuringUpload() {
+  await seedSharedFile(["cin_a", "cin_b"], "cin_a", ["cin_a", "cin_b"]);
+  const admitted = gate();
+  const goOn = gate();
+  __setPostgresAdmissionLockedPhaseHookForTest(async () => {
+    admitted.open();
+    await goOn.opened;
+  });
+  try {
+    const upload = uploadShared("cin_b");
+    await admitted.opened;
+    const removal = removeSource("cin_a");
+    await until(async () => (await lockWaiters()) > 0, "the delete waits for the source that uploads");
+    goOn.open();
+    await assertBothFinish(upload, removal);
+  } finally {
+    goOn.open();
+    __setPostgresAdmissionLockedPhaseHookForTest(null);
+  }
+  await assertHeldBy("cin_b");
+}
+
+/** C begins to use the file after A's delete has listed who shares it, and before the delete has the file's lock. */
+async function sharerJoinsWhileDeleteLocks() {
+  await seedSharedFile(["cin_a", "cin_c"], "cin_a", ["cin_a"]);
+  const bound = gate();
+  const mayCommit = gate();
+  const join = withPostgresTransaction(async (client) => {
+    const { query } = client as unknown as { query: (sql: string, params?: unknown[]) => Promise<unknown> };
+    const run = query.bind(client);
+    await run("SELECT 1 FROM connector_instances WHERE connector_instance_id = 'cin_c' FOR UPDATE");
+    await run(
+      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES($1, $2, 'cin_c', 'items', 'k')",
+      [SHARED_ID, CONNECTOR_ID]
+    );
+    bound.open();
+    await mayCommit.opened;
+  });
+  join.catch(() => undefined);
+  try {
+    await bound.opened;
+    const removal = removeSource("cin_a");
+    await until(async () => (await lockWaiters()) > 0, "the delete waits for the file C is binding");
+    mayCommit.open();
+    await assertBothFinish(join, removal);
+  } finally {
+    mayCommit.open();
+  }
+  await assertHeldBy("cin_c");
+}
+
+/** The delete cannot get its locks: it is undone whole, and the person reads what to do. */
+async function deleteThatCannotLockIsUndone() {
+  await seedSharedFile(["cin_a", "cin_b"], "cin_a", ["cin_a", "cin_b"]);
+  await postgresQuery("INSERT INTO version_counter(connector_id, connector_instance_id, stream, max_version) VALUES($1, 'cin_a', 'items', 7)", [CONNECTOR_ID]);
+  const held = gate();
+  const release = gate();
+  const holder = withPostgresTransaction(async (client) => {
+    await (client as unknown as { query: (sql: string) => Promise<unknown> }).query(
+      "SELECT 1 FROM connector_instances WHERE connector_instance_id = 'cin_b' FOR UPDATE"
+    );
+    held.open();
+    await release.opened;
+  });
+  const wait = process.env.PDPP_INGEST_LOCK_WAIT_MS;
+  process.env.PDPP_INGEST_LOCK_WAIT_MS = "50";
+  try {
+    await held.opened;
+    await assert.rejects(removeSource("cin_a"), (error: Error & { code?: string }) => {
+      assert.equal(error.code, "storage_lock_timeout");
+      assert.match(error.message, /^Nothing was deleted, .* Try again in a moment\.$/);
+      return true;
+    });
+  } finally {
+    if (wait === undefined) {
+      delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
+    } else {
+      process.env.PDPP_INGEST_LOCK_WAIT_MS = wait;
+    }
+    release.open();
+    await holder;
+  }
+  assert.ok(await createPostgresConnectorInstanceStore().get("cin_a"), "the source is still there");
+  const { rows } = await postgresQuery("SELECT max_version::int AS version FROM version_counter WHERE connector_instance_id = 'cin_a'");
+  assert.deepEqual(rows, [{ version: 7 }], "and so is what the delete had erased first");
+  await removeSource("cin_a");
+  await assertHeldBy("cin_b");
+}
+
+/** An import into the source that starts while the delete erases waits, and is then refused with the source gone. */
+async function importDuringDeleteIsRefused() {
+  await seedSharedFile(["cin_a"], "cin_a", ["cin_a"]);
+  let started: Promise<unknown> = Promise.resolve();
+  await assertBothFinish(
+    removeSource("cin_a", async () => {
+      started = postgresQuery(
+        `INSERT INTO manual_import_sets(set_id, owner_subject_id, connector_id, set_hash, requested_connection_id, expires_at)
+         VALUES('set_late', 'person_a', $1, 'hash', 'cin_a', '2099-01-01T00:00:00.000Z')`,
+        [CONNECTOR_ID]
+      );
+      started.catch(() => undefined);
+      await until(async () => (await lockWaiters()) > 0, "the import waits for the delete");
+    })
+  );
+  await assert.rejects(started, { code: "23503" });
+  assert.deepEqual((await postgresQuery("SELECT set_id FROM manual_import_sets")).rows, []);
 }
 
 /**
@@ -1096,6 +1273,11 @@ for (const [name, body] of [
   ["a shared file's hand-on skips a source whose delete committed while it waited", handOnSkipsHeirDeletedWhileWaiting],
   ["two removals that change the same sources' figures in opposite roles both finish", oppositeRemovalsBothFinish],
   ["two sources that share a file, deleted at the same moment, are both deleted", sharersDeletedTogetherBothFinish],
+  ["an upload of a shared file does not wait for the other source's delete, and both finish", uploadDuringDelete],
+  ["a delete that meets an upload of a shared file waits for it, and both finish", deleteDuringUpload],
+  ["a source that begins to use a file while the other source's delete locks it becomes its holder", sharerJoinsWhileDeleteLocks],
+  ["a delete that cannot get its locks is undone whole and says to try again", deleteThatCannotLockIsUndone],
+  ["an import that starts during a source's delete is refused", importDuringDeleteIsRefused],
   ["a removal whose hand-on credit fails leaves the server's total unknown until the recount", failedCreditTotalWaits],
 ] as const) {
   // PostgreSQL only. SQLite runs every write under one database lock, so nothing can land between two statements of
