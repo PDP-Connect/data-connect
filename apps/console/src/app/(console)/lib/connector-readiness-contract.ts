@@ -24,6 +24,7 @@ export const READINESS_REASONS = [
   "inspection_unavailable",
   "not_browser_bound",
   "not_implemented",
+  "not_supported",
   "host_requirement_unmet",
 ] as const;
 export type ConnectorReadinessReason = (typeof READINESS_REASONS)[number];

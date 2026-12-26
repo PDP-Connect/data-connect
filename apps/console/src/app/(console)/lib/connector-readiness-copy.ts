@@ -26,6 +26,8 @@ export function readinessBlockNote(readiness: ConnectorReadiness | null | undefi
       return "DataConnect is still checking the list of services.";
     case "not_implemented":
       return "This connector is a placeholder and does not collect data yet.";
+    case "not_supported":
+      return "This version of DataConnect can’t run this connector.";
     case "not_published":
       return "This connector is not published, and no local source or installed package provides it.";
     case "not_browser_bound":

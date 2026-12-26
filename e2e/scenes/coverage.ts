@@ -197,7 +197,8 @@ export const coverage = {
     artifact_invalid: { none: "Needs an installed package whose bytes fail verification; world installs are written by the world and verify (a release that fails verification is not reachable, DEPENDENCIES.md)" },
     inspection_unavailable: { none: "Needs the install store to fail when read; no dial breaks the server's own disk" },
     not_implemented: { none: "No shipped manifest is a placeholder" },
-    host_requirement_unmet: notYet("a browser connector whose binding this host lacks (anthropic, character_ai) on its add page"),
+    not_supported: notYet("a browser connector that needs more than this server supplies (anthropic, character_ai) on its add page"),
+    host_requirement_unmet: notYet("a browser connector on a server without a browser, on its add page"),
   } satisfies Record<ConnectorReadinessReason, Entry>,
   SourceSetupAvailability: {
     available_now: ["add-key-form"],
