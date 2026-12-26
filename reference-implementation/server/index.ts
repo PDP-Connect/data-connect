@@ -237,6 +237,7 @@ import {
   revokeOwnerClientTokenByPublicId,
   claimPushedAuthorizationRequest,
   seedPreRegisteredClients,
+  endOutsideAccessUnderReservedNames,
   stageOAuthAuthorizationCodeRequest,
   updateRegisteredClientName,
 } from "./auth.ts";
@@ -490,6 +491,7 @@ import {
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
   DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS,
+  isReservedClientId,
 } from "./reference-local-defaults.ts";
 import { resolveReferenceRevision, setReferenceRevisionHeader } from "./reference-revision.ts";
 import { servedRootLandingIfBrowser } from "./reference-root-landing.ts";
@@ -4084,7 +4086,7 @@ function publicClientMetadataForAuthorizationServer(clients: Record<string, unkn
   return clients
     .map((client) => {
       const clientId = typeof client.client_id === "string" ? client.client_id.trim() : "";
-      if (!clientId) {
+      if (!clientId || isReservedClientId(clientId)) {
         return null;
       }
       const metadata = (client.metadata || {}) as Record<string, unknown>;
@@ -10076,6 +10078,21 @@ async function startServerOwned(
     },
     "controller booted"
   );
+
+  const endedUnderReservedNames = await endOutsideAccessUnderReservedNames(
+    systemScope("end what is held under the server's own client names and is not its own key"),
+    (clientId, err) =>
+      logger.error(
+        { client_id: clientId, err },
+        "could not end every grant and webhook under a reserved client name; retried at the next start"
+      )
+  );
+  if (Object.values(endedUnderReservedNames).some((count) => count > 0)) {
+    logger.info(
+      endedUnderReservedNames,
+      "ended keys, grants, requests and webhooks under reserved client names, except the server's own keys"
+    );
+  }
 
   // Boot-epoch reconciliation — STAGE 6.
   // Walk the spine for orphaned run.started events from prior incarnations

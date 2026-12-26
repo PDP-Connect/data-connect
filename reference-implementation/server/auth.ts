@@ -127,7 +127,13 @@ import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent
 import { compareRecordBounds, parseInstantParts, readBoundOfType } from "./record-filters.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
-import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import {
+  CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
+  CONSOLE_OWNER_CLIENT_ID,
+  isReservedClientId,
+  RESERVED_CLIENT_IDS,
+  REUSED_OWNER_BEARER_CLIENT_IDS,
+} from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import { lexicalIndexFingerprint, onlyWordsAreOld } from "./search-words.ts";
@@ -1074,6 +1080,8 @@ interface TokenStore {
   }) => MaybePromise<StoreWriteResult>;
   listActiveByClientId: (clientId: string, subjectId: string) => MaybePromise<readonly DbRow[]>;
   revokeByClientId: (clientId: string) => MaybePromise<StoreWriteResult>;
+  /** As revokeByClientId, but the owner keys the server made for itself and never gave out stay. */
+  revokeByClientIdExceptInternal: (scope: SystemScope, clientId: string) => MaybePromise<StoreWriteResult>;
   revokeByTokenId: (tokenId: string, clientId: string) => MaybePromise<StoreWriteResult>;
 }
 
@@ -7281,11 +7289,14 @@ async function revokeClientAccessArtifacts(
   {
     endedBy,
     endedReason,
+    revokeTokens = () => getTokenStore().revokeByClientId(clientId),
     requestId,
     traceId,
     subscriptionDisableReason = "client_deleted",
   }: {
     endedBy: GrantEndedBy;
+    /** Which of the client's tokens end; all of them when not given. */
+    revokeTokens?: () => MaybePromise<StoreWriteResult>;
     endedReason?: GrantEndedReason;
     requestId?: string | null;
     traceId?: string | null;
@@ -7381,7 +7392,7 @@ async function revokeClientAccessArtifacts(
   // Cascade-revoke any owner self-export tokens issued against this client.
   // This is what makes per-token DCR's "Revoke" button cascade to the bearer
   // for owner tokens (which never have a grant row).
-  const tokenRevoke = await getTokenStore().revokeByClientId(clientId);
+  const tokenRevoke = await revokeTokens();
   const revokedOwnerTokenCount = tokenRevoke.changes;
   const disabledSubscriptionCount = await disableClientEventSubscriptionsForDeletedClient(
     clientId,
@@ -7389,6 +7400,70 @@ async function revokeClientAccessArtifacts(
   );
 
   return { disabledSubscriptionCount, revokedGrantIds, revokedOwnerTokenCount, revokedPackageIds };
+}
+
+/** End the requests under a client name that still wait for the owner's answer. */
+async function expireWaitingRequestsOfClient(scope: SystemScope, clientId: string): Promise<number> {
+  requireSystemScope(scope);
+  if (isPostgresStorageBackend()) {
+    const devices = await pgExec(
+      "UPDATE owner_device_auth SET status = 'expired' WHERE client_id = $1 AND status = 'pending'",
+      [clientId]
+    );
+    const consents = await pgExec(
+      "UPDATE pending_consents SET status = 'expired' WHERE status = 'pending' AND params_json->'client'->>'client_id' = $1",
+      [clientId]
+    );
+    return devices.changes + consents.changes;
+  }
+  const db = getDb();
+  const devices = db
+    .prepare("UPDATE owner_device_auth SET status = 'expired' WHERE client_id = ? AND status = 'pending'")
+    .run(clientId);
+  const consents = db
+    .prepare(
+      `UPDATE pending_consents SET status = 'expired'
+        WHERE status = 'pending'
+          AND CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.client.client_id') END = ?`
+    )
+    .run(clientId);
+  return devices.changes + consents.changes;
+}
+
+/**
+ * At each start, before any route is open: end the keys, waiting requests, grants and event subscriptions under a
+ * reserved name, except the server's own keys. The
+ * keys come first, in one statement, so a damaged grant cannot keep a key alive; such a grant is reported and tried
+ * again at the next start. A second run finds nothing.
+ */
+export async function endOutsideAccessUnderReservedNames(
+  scope: SystemScope,
+  onError: (clientId: string, error: unknown) => void
+): Promise<{ closedRequests: number; endedGrants: number; endedKeys: number; endedWebhooks: number }> {
+  const ended = { closedRequests: 0, endedGrants: 0, endedKeys: 0, endedWebhooks: 0 };
+  await forEachSequential(RESERVED_CLIENT_IDS, async (clientId) => {
+    const revokeTokens = () => getTokenStore().revokeByClientIdExceptInternal(scope, clientId);
+    // As for the client seeding: a server that is just stopping can hold the SQLite lock past the busy timeout.
+    await runWithSqliteBusyRetry(async () => {
+      ended.endedKeys += (await revokeTokens()).changes;
+    });
+    await runWithSqliteBusyRetry(async () => {
+      ended.closedRequests += await expireWaitingRequestsOfClient(scope, clientId);
+    });
+    try {
+      const { disabledSubscriptionCount, revokedGrantIds } = await revokeClientAccessArtifacts(clientId, {
+        endedBy: "server",
+        endedReason: "client_security_changed",
+        revokeTokens,
+        subscriptionDisableReason: "client_metadata_changed",
+      });
+      ended.endedGrants += revokedGrantIds.length;
+      ended.endedWebhooks += disabledSubscriptionCount;
+    } catch (error: unknown) {
+      onError(clientId, error);
+    }
+  });
+  return ended;
 }
 
 // Owner-facing client labels are short display strings, not credential
@@ -8772,6 +8847,7 @@ async function resolveCimdClientForGrant(
   );
 }
 
+/** The client that a sign-in or grant request names, or null when it is unknown. A reserved name is answered as unknown. */
 export async function resolveOAuthClient(
   clientId: unknown,
   opts: {
@@ -8785,6 +8861,9 @@ export async function resolveOAuthClient(
     trace_id?: string | null;
   } = {}
 ): Promise<RegisteredClient | null> {
+  if (isReservedClientId(clientId)) {
+    return null;
+  }
   let registeredClient = await getRegisteredClient(clientId);
   if (registeredClient) {
     return registeredClient;
@@ -12387,6 +12466,16 @@ const postgresTokenStore: TokenStore = {
         WHERE token_id IN (SELECT token_id FROM tokens WHERE client_id = $1 AND revoked = FALSE ORDER BY token_id FOR UPDATE)`,
       [clientId]
     ),
+  revokeByClientIdExceptInternal: (scope: SystemScope, clientId) => {
+    requireSystemScope(scope);
+    return pgExec(
+      `UPDATE tokens SET revoked = TRUE
+        WHERE token_id IN (SELECT token_id FROM tokens
+                            WHERE client_id = $1 AND revoked = FALSE AND NOT (token_kind = 'owner' AND internal_owner_bearer)
+                            ORDER BY token_id FOR UPDATE)`,
+      [clientId]
+    );
+  },
   revokeByTokenId: (tokenId, clientId) =>
     pgExec("UPDATE tokens SET revoked = TRUE WHERE token_id = $1 AND client_id = $2 AND revoked = FALSE", [
       tokenId,
@@ -12401,6 +12490,16 @@ const sqliteTokenStore: TokenStore = {
   listActiveByClientId: (clientId, subjectId) =>
     allowUnboundedReadAcknowledged(referenceQueries.authTokensListActiveByClientId, [clientId, subjectId]),
   revokeByClientId: (clientId) => exec(referenceQueries.authTokensRevokeByClientId, [clientId]),
+  revokeByClientIdExceptInternal: (scope: SystemScope, clientId) => {
+    requireSystemScope(scope);
+    const { changes } = getDb()
+      .prepare(
+        `UPDATE tokens SET revoked = 1
+          WHERE client_id = ? AND revoked = 0 AND NOT (token_kind = 'owner' AND internal_owner_bearer = 1)`
+      )
+      .run(clientId);
+    return { changes };
+  },
   revokeByTokenId: (tokenId, clientId) => exec(referenceQueries.authTokensRevokeByTokenId, [tokenId, clientId]),
 };
 

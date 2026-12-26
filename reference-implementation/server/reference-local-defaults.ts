@@ -48,6 +48,20 @@ export function isInternalOwnerClient(clientId: string | null | undefined): bool
 export const CONNECTOR_RUNTIME_OWNER_CLIENT_ID = "dataconnect-connector-runtime";
 
 /**
+ * The names of this server's own pages and connector runtime. A device sign-in or a grant request under one of them is
+ * refused with `invalid_client`.
+ */
+export const RESERVED_CLIENT_IDS: readonly string[] = Object.freeze([
+  CONSOLE_OWNER_CLIENT_ID,
+  CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
+]);
+
+/** Whether a client id is reserved (see RESERVED_CLIENT_IDS). An exact match, as the client lookup is. */
+export function isReservedClientId(clientId: unknown): boolean {
+  return typeof clientId === "string" && RESERVED_CLIENT_IDS.includes(clientId);
+}
+
+/**
  * Clients product code signs in as: the published `pdpp` CLI, the console's
  * operator bootstrap and owner bearer, and the connector runtime.
  */

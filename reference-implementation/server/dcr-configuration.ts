@@ -23,6 +23,7 @@ import { isLocalOrPrivateRequestOrigin, type ResolvePublicUrlRequest } from "./m
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
   DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS,
+  isReservedClientId,
 } from "./reference-local-defaults.ts";
 
 interface DcrOptions {
@@ -150,7 +151,7 @@ export function publicClientMetadataForAuthorizationServer(clients: readonly Pre
   return clients
     .map((client) => {
       const clientId = typeof client.client_id === "string" ? client.client_id.trim() : "";
-      if (!clientId) {
+      if (!clientId || isReservedClientId(clientId)) {
         return null;
       }
       const metadata = client.metadata || {};

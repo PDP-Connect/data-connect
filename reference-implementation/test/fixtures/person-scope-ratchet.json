@@ -463,7 +463,7 @@
     "server/index.ts#buildRsApp.removeDefinition": 1,
     "server/index.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
     "server/index.ts#getVisibleStreamFreshness": 1,
-    "server/index.ts#startServerOwned": 3,
+    "server/index.ts#startServerOwned": 4,
     "server/index.ts#startServerOwned.(anonymous).setImmediate(callback)": 1,
     "server/index.ts#startServerOwned.alignAuthorityVersions": 1,
     "server/index.ts#startServerOwned.runEvidenceSweep": 1,

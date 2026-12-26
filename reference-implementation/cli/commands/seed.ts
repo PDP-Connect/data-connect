@@ -8,7 +8,6 @@ import { SUPPORTED_SEED_CONNECTOR_KEYS } from "../../connectors/seed/index.ts";
 import { canonicalConnectorKey } from "../../server/connector-key.ts";
 import { initDb } from "../../server/db.ts";
 import { initPostgresStorage, isPostgresStorageBackend, resolveStorageBackend } from "../../server/postgres-storage.ts";
-import { CONSOLE_OWNER_CLIENT_ID } from "../../server/reference-local-defaults.ts";
 import {
   admitOwnerRunConnection,
   createPostgresConnectorInstanceStore,
@@ -395,7 +394,7 @@ interface TokenResponseBody {
 }
 
 async function issueOwnerToken(asUrl: string | true, subjectId: CliFlags["subject"] | string): Promise<string> {
-  const clientId = CONSOLE_OWNER_CLIENT_ID;
+  const clientId = "pdpp_cli";
 
   const deviceRes = await fetch(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
