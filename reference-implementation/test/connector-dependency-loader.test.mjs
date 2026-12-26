@@ -133,17 +133,3 @@ process.stdout.write(JSON.stringify({ calls, marker }))
     marker: "bundled patchright",
   })
 })
-
-test("both connector loaders adapt patchright the same way", () => {
-  const adapter = (path) => {
-    const source = readFileSync(join(sourceRoot, path), "utf8")
-    const start = source.indexOf("// Patchright 1.66 changed")
-    return source.slice(start, source.indexOf("\n}\n", source.indexOf("function patchrightForConnectors(")))
-  }
-  const [reference, desktop] = [
-    "connector-dependency-loader.mjs",
-    "../pdpp-runtime/connector-loader.mjs",
-  ].map(adapter)
-  assert.ok(reference.length > 0)
-  assert.equal(reference, desktop)
-})

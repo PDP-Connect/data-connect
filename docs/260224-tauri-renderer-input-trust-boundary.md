@@ -1,5 +1,9 @@
 # Tauri renderer input trust boundary
 
+> The command that this document describes, `delete_exported_run`, was removed
+> with the app's earlier connector engine. The trust model and the checklist
+> still apply to every other command that takes a path.
+
 ## Why this document exists
 
 We hit a deletion-path safety bug while implementing **Remove imported data** from Import History.
@@ -30,7 +34,7 @@ Risk:
 
 ## Fix implemented
 
-In `src-tauri/src/commands/file_ops.rs`:
+The command did this in `src-tauri/src/commands/file_ops.rs`:
 
 - canonicalize `exported_data` root
 - canonicalize target directory path

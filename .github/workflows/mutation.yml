@@ -214,7 +214,7 @@ jobs:
             echo "::notice::The base commit has no dependency-download-cache action; skipping the cache restore."
           fi
 
-      - name: Restore pnpm store downloads and connector release archives
+      - name: Restore pnpm store downloads
         if: steps.cache-action.outputs.present == 'true'
         # hashFiles in this action still resolves from the candidate workspace.
         uses: ./.mutation-base/.github/actions/dependency-download-cache

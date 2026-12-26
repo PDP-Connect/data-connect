@@ -79,7 +79,7 @@ export default {
   //
   // The reference implementation is excluded except for files the scripts tests
   // read directly: its root package manifest, this cohort's Stryker configuration,
-  // and its `test/` tree. `resolve-connectors.test.mjs` reads the package manifest
+  // and its `test/` tree. `vendored-connector-tools.test.mjs` reads the package manifest
   // to compare the pinned connector dependency across workspaces; the Stryker dry
   // run executes that test when the scripts cohort selects no narrower test set.
   // `reference-runner-config.test.ts` imports the Stryker configuration and scans

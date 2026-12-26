@@ -17,7 +17,6 @@
         "reference-implementation/**",
         "packages/connector-protocol/**",
         "packages/collector-runtime/**",
-        "connectors/**",
         "scripts/test-sandbox/**",
         "package.json",
         "pnpm-lock.yaml",

@@ -9,7 +9,6 @@ on:
     branches: [main]
     paths:
       - "src-tauri/**"
-      - "pdpp-runtime/**"
       - ".github/workflows/rust-unit-tests.yml"
       - ".github/actions/dependency-download-cache/action.yml"
   merge_group: {}
@@ -55,13 +54,10 @@ jobs:
         with:
           paths: |
             src-tauri/**
-            connectors/**
-            pdpp-runtime/**
             public/startup.html
             reference-implementation/vendor/**
             reference-implementation/server/**
             reference-implementation/test/fixtures/desktop-recovery-ri-driver.ts
-            reference-implementation/test/fixtures/assistance-message-cases.json
             reference-implementation/test/fixtures/desktop-reachability-env.json
             reference-implementation/package.json
             packages/connector-protocol/**
@@ -69,9 +65,6 @@ jobs:
             scripts/rust-test-path-filter.test.mjs
             scripts/ci/webkitgtk-cookie-probe.sh
             scripts/ci/webkitgtk-cookie-probe-test.sh
-            scripts/ensure-pdpp-runtime.js
-            scripts/is-main-module.js
-            scripts/resolve-connectors.js
             package.json
             pnpm-lock.yaml
             pnpm-workspace.yaml
@@ -99,7 +92,7 @@ jobs:
       - name: Check Rust test path filter
         run: node --test scripts/rust-test-path-filter.test.mjs
 
-      - name: Restore pnpm store downloads and connector release archives
+      - name: Restore pnpm store downloads
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install connector tooling
@@ -117,17 +110,11 @@ jobs:
           pnpm --dir packages/collector-runtime run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
 
-      - name: Resolve locked connector fixtures
-        run: node scripts/fetch-connectors.js
-
-      - name: Save missing pnpm store downloads and connector release archives
+      - name: Save missing pnpm store downloads
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
           save: 'true'
-
-      - name: Install PDPP runtime fixtures
-        run: node scripts/ensure-pdpp-runtime.js
 
       - name: Test WebKitGTK probe with synthetic fixtures
         run: bash scripts/ci/webkitgtk-cookie-probe-test.sh

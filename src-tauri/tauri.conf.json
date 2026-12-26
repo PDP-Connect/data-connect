@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "node scripts/ensure-connectors.js && node scripts/ensure-reference-stack.js --profile debug && node scripts/ensure-console-stack.js --profile debug && pnpm run dev",
-    "beforeBuildCommand": "node scripts/ensure-connectors.js && node scripts/ensure-pdpp-runtime.js && node scripts/ensure-reference-stack.js --profile release && node scripts/ensure-console-stack.js --profile release && pnpm run build"
+    "beforeDevCommand": "node scripts/ensure-reference-stack.js --profile debug && node scripts/ensure-console-stack.js --profile debug && pnpm run dev",
+    "beforeBuildCommand": "node scripts/ensure-reference-stack.js --profile release && node scripts/ensure-console-stack.js --profile release && pnpm run build"
   },
   "plugins": {
     "deep-link": {
@@ -36,10 +36,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../connectors/collection-profiles/": "connectors/collection-profiles/",
-      "../connectors/lock.json": "connectors/lock.json",
       "../playwright-runner/dist/": "playwright-runner/dist/",
-      "../pdpp-runtime/": "pdpp-runtime/",
       "target/release/reference-stack/ri/": "reference-stack/ri/",
       "target/release/reference-stack/console/": "reference-stack/console/",
       "binaries/pdpp-node-LICENSE": "licenses/pdpp-node-LICENSE"

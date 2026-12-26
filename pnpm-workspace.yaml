@@ -15,10 +15,10 @@ overrides:
   # The vendored connector package (tests only) names an exact Patchright.
   "@pdpp/polyfill-connectors>patchright": 1.66.1
   "@pdpp/reference-contract": file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz
-  # The vendored installer cores declare tar 7; the patch below ports them.
+  # The vendored installer core declares tar 7; the patch below ports it.
   "@opendatalabs/data-connectors-tools>tar": ^8.2.0
 
-# Matches both vendored installer cores (vendor/data-connectors-tools.md).
+# Matches the vendored installer core (vendor/data-connectors-tools.md).
 patchedDependencies:
   "@opendatalabs/data-connectors-tools": vendor/data-connectors-tools-tar-8.patch
 

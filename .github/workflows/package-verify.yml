@@ -140,7 +140,7 @@ jobs:
           node-version: "24.24.0"
           package-manager-cache: false
 
-      - name: Restore pnpm store downloads and connector release archives
+      - name: Restore pnpm store downloads
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
@@ -180,7 +180,7 @@ jobs:
           node-version: "24.24.0"
           package-manager-cache: false
 
-      - name: Restore pnpm store downloads and connector release archives
+      - name: Restore pnpm store downloads
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies

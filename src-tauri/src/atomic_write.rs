@@ -23,13 +23,7 @@
 //! can only ever observe the complete OLD file or the complete NEW file at
 //! `path`, never a partial one.
 //!
-//! This mirrors an existing pattern already used in this codebase for
-//! other on-disk state (`commands::connector_store::write_active_connector_manifest_to`,
-//! `commands::pdpp_collection_state::write_state_file_atomically`,
-//! `commands::developer_connector_sources`'s temp-file writer,
-//! `commands::oci_catalog`'s temp-file writer) -- this is a single shared
-//! extraction of that same write-and-replace pattern, so the
-//! small JSON files under `UNIFIED_DB_DIRECTORY` stop being the exception.
+//! The small JSON files under `UNIFIED_DB_DIRECTORY` share this one helper.
 
 use std::io::Write;
 use std::path::Path;

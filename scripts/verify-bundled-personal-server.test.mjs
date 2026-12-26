@@ -45,21 +45,8 @@ import {
 
 const runtimeEntries = [
   "usr/bin/pdpp-node",
-  "usr/lib/DataConnect/connectors/lock.json",
-  "usr/lib/DataConnect/connectors/collection-profiles/github-pdpp/profile/collection-profile.json",
-  "usr/lib/DataConnect/connectors/collection-profiles/github-pdpp/dist/collection-profile.mjs",
-  "usr/lib/DataConnect/connectors/collection-profiles/github-pdpp/provenance.json",
-  "usr/lib/DataConnect/connectors/collection-profiles/chatgpt-pdpp/profile/collection-profile.json",
-  "usr/lib/DataConnect/connectors/collection-profiles/chatgpt-pdpp/dist/collection-profile.mjs",
-  "usr/lib/DataConnect/connectors/collection-profiles/chatgpt-pdpp/provenance.json",
   "usr/lib/DataConnect/licenses/pdpp-node-LICENSE",
   "usr/lib/DataConnect/playwright-runner/dist/playwright-runner",
-  "usr/lib/DataConnect/pdpp-runtime/connector-loader.mjs",
-  "usr/lib/DataConnect/pdpp-runtime/connector-loader-bootstrap.mjs",
-  "usr/lib/DataConnect/pdpp-runtime/node_modules/p-queue/package.json",
-  "usr/lib/DataConnect/pdpp-runtime/node_modules/p-queue/dist/index.js",
-  "usr/lib/DataConnect/pdpp-runtime/node_modules/patchright/package.json",
-  "usr/lib/DataConnect/pdpp-runtime/node_modules/patchright/index.mjs",
 ]
 
 const windowsRuntimeEntries = runtimeEntries
@@ -254,35 +241,48 @@ describe("bundled runtime verifier", () => {
     ).not.toThrow()
   })
 
-  it("rejects an artifact missing a PDPP runtime dependency", () => {
+  it("rejects an artifact missing the browser helper", () => {
     expect(() =>
       assertPackagedRuntime(
-        runtimeEntries.filter(entry => !entry.includes("p-queue/package.json")),
+        runtimeEntries.filter(entry => !entry.includes("playwright-runner")),
         "DataConnect.deb"
       )
-    ).toThrow("p-queue")
+    ).toThrow("playwright-runner")
   })
 
-  it("rejects an artifact missing a bundled PDPP connector", () => {
-    expect(() =>
-      assertPackagedRuntime(
-        runtimeEntries.filter(entry => !entry.includes("chatgpt-pdpp")),
-        "DataConnect.deb"
-      )
-    ).toThrow("chatgpt-pdpp")
+  it("rejects an artifact that still carries the old connector engine's folders", () => {
+    for (const [artifact, entries, root] of [
+      ["DataConnect.deb", runtimeEntries, "./usr/lib/DataConnect/"],
+      ["DataConnect.app", macRuntimeEntries, "Contents/Resources/"],
+      ["DataConnect.exe", windowsRuntimeEntries, ""],
+    ]) {
+      for (const [folder, path] of [
+        ["pdpp-runtime", "pdpp-runtime/connector-loader.mjs"],
+        ["connectors", "connectors/lock.json"],
+      ]) {
+        expect(() =>
+          assertPackagedRuntime([...entries, `${root}${path}`], artifact)
+        ).toThrow(`${artifact} still carries retired folders: ${folder}`)
+      }
+      // The reference stack's own folders of that name are not the old engine's.
+      expect(() =>
+        assertPackagedRuntime(
+          [...entries, `${root}reference-stack/ri/connectors/lock.json`],
+          artifact
+        )
+      ).not.toThrow()
+    }
   })
 
   it("requires packaged runtime paths on exact segment boundaries", () => {
     expect(() =>
       assertPackagedRuntime(
         runtimeEntries.map(entry =>
-          entry.endsWith("connectors/lock.json")
-            ? entry.replace("connectors/lock.json", "not-connectors/lock.json")
-            : entry
+          entry.replace("/licenses/", "/not-licenses/")
         ),
         "DataConnect.deb"
       )
-    ).toThrow("connectors/lock.json")
+    ).toThrow("licenses/pdpp-node-license")
   })
 
   it("rejects a complete runtime tree under an unrecognized root", () => {
@@ -292,7 +292,7 @@ describe("bundled runtime verifier", () => {
           windowsRuntimeEntries.map(entry => `${wrongRoot}/${entry}`),
           "DataConnect.exe"
         )
-      ).toThrow("connectors/lock.json")
+      ).toThrow("licenses/pdpp-node-license")
     }
   })
 
@@ -305,7 +305,7 @@ describe("bundled runtime verifier", () => {
         macRuntimeEntries.map(entry => `attacker/${entry}`),
         "DataConnect.dmg"
       )
-    ).toThrow("connectors/lock.json")
+    ).toThrow("licenses/pdpp-node-license")
   })
 
   it("requires the platform-native Node sidecar path", () => {
@@ -550,9 +550,7 @@ describe("bundled runtime verifier", () => {
       write("deps/noise.rlib")
       write("build/crate/out/connectors/lock.json")
       const roots = [
-        "connectors",
         "playwright-runner",
-        "pdpp-runtime",
         "licenses",
       ]
       const entries = listUnpackedWindowsEntries(releaseDir, roots)
@@ -601,6 +599,8 @@ describe("bundled runtime verifier", () => {
             ...windowsRuntimeEntries,
             "resources/pdpp-node.exe",
             "pdpp-node.exe",
+            "pdpp-runtime/connector-loader.mjs",
+            "connectors/lock.json",
             "playwright-runner/dist/browsers/chromium-1228/chrome-win64/chrome.exe",
           ])}) {
             console.log(\`2026-07-31 ..... \${entry.replaceAll("/", "\\\\")}\`)
@@ -609,10 +609,11 @@ describe("bundled runtime verifier", () => {
       ]
     )
 
-    expect(entries).toHaveLength(17)
-    expect(() =>
-      assertPackagedRuntime(entries, "DataConnect.exe")
-    ).not.toThrow()
+    expect(entries).toHaveLength(6)
+    // Retired folders are kept too, so that the check below can see them.
+    expect(() => assertPackagedRuntime(entries, "DataConnect.exe")).toThrow(
+      "retired folders: connectors, pdpp-runtime"
+    )
     expect(() =>
       assertPackagedNode(entries, "DataConnect.exe", "windows")
     ).not.toThrow()
@@ -650,7 +651,7 @@ describe("bundled runtime verifier", () => {
     })
 
     const entries = await entriesPromise
-    expect(entries).toHaveLength(17)
+    expect(entries).toHaveLength(4)
     expect(() =>
       assertPackagedNode(entries, "DataConnect.exe", "windows")
     ).not.toThrow()
@@ -1057,51 +1058,5 @@ describe("DMG mount root cleanup", () => {
     // A detach that failed leaves the mount root alone: it might still be
     // the mounted image, so cleanup must not attempt to remove it.
     expect(removals).toEqual([])
-  })
-})
-
-describe("packaged connector loader startup diagnostics", () => {
-  const loader = new URL("../pdpp-runtime/connector-loader.mjs", import.meta.url).href
-  const bootstrap = new URL("../pdpp-runtime/connector-loader-bootstrap.mjs", import.meta.url).href
-  const checkLoader = (env) =>
-    spawnSync(process.execPath, ["--input-type=module", "-e", "await import(process.argv[1])", loader], {
-      env,
-      encoding: "utf8",
-      timeout: 5_000,
-    })
-
-  it("identifies the missing configured runtime root", () => {
-    const result = checkLoader({})
-    expect(result.error).toBeUndefined()
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain("DATACONNECT_PDPP_RUNTIME_ROOT is required")
-  })
-
-  it("identifies a staged Patchright package with no ESM entry", () => {
-    const root = mkdtempSync(join(tmpdir(), "pdpp-loader-invalid-package-"))
-    try {
-      const packageDir = join(root, "node_modules", "patchright")
-      mkdirSync(packageDir, { recursive: true })
-      writeFileSync(join(packageDir, "package.json"), JSON.stringify({
-        name: "patchright",
-        exports: { "./package.json": "./package.json", ".": { require: "./index.cjs" } },
-      }))
-      // The package is validated when a connector first imports it, not at
-      // startup, so non-browser connectors still start without it.
-      const result = spawnSync(
-        process.execPath,
-        ["--import", bootstrap, "--input-type=module", "-e", 'await import("patchright")'],
-        {
-          env: { DATACONNECT_PDPP_RUNTIME_ROOT: root },
-          encoding: "utf8",
-          timeout: 5_000,
-        }
-      )
-      expect(result.error).toBeUndefined()
-      expect(result.status).toBe(1)
-      expect(result.stderr).toContain("Packaged patchright must declare an ESM import entry")
-    } finally {
-      rmSync(root, { force: true, recursive: true })
-    }
   })
 })

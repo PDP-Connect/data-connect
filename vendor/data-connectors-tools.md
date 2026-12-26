@@ -6,10 +6,8 @@ so the packed files are the same files a git install of that commit produced.
 It is vendored so installs need no git or network fetch and run no package
 scripts. Keep the source commit in the tarball filename when updating it, and
 update `DATA_CONNECTORS_MAIN_ANCESTOR` and the integrity in
-`scripts/resolve-connectors.test.mjs`.
+`scripts/vendored-connector-tools.test.mjs`.
 
 `data-connectors-tools-tar-8.patch` ports the archive reader
-(`tar-stream.mjs`) to tar 8. pnpm applies it to this package and to the legacy
-installer, whose reader is the same file. Drop the patch and the matching
-override in `pnpm-workspace.yaml` when both tarballs are packed from commits
-that use tar 8.
+(`tar-stream.mjs`) to tar 8. Drop the patch and the matching override in
+`pnpm-workspace.yaml` when the tarball is packed from a commit that uses tar 8.

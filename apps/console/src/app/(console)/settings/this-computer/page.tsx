@@ -8,6 +8,8 @@ import { hasValidDesktopWindowProofCookie } from "../../lib/owner-credential-cli
 import { requireAdminConsolePage } from "../admin-page-guard.ts"
 import { DesktopSettingsPractice } from "../desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "../desktop-settings-setting.tsx"
+import { loadEarlierVersionData } from "../earlier-version-data.ts"
+import { EarlierVersionNotice } from "../earlier-version-notice.tsx"
 import { QuitDesktop } from "../quit-desktop.tsx"
 import { readRunningSyncs } from "../quit-desktop-actions.ts"
 import { isManagedDesktopHost, settingsPracticeFor } from "../settings-host.ts"
@@ -22,9 +24,11 @@ export default async function ThisComputerPage({ searchParams }: { searchParams?
     await requireAdminConsolePage("/settings/this-computer")
     if (!isManagedDesktopHost(null) || !(await hasValidDesktopWindowProofCookie())) notFound()
   }
+  const earlierVersionFolders = practice ? [] : await loadEarlierVersionData()
   return (
     <RecordroomShellWithPalette>
       <ThingPage title="This computer" trail={settingsTrail("This computer")}>
+        <EarlierVersionNotice folders={earlierVersionFolders} />
         <QuitDesktop readRunning={readRunningSyncs} />
         {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
       </ThingPage>

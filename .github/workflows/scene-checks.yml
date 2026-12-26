@@ -85,8 +85,8 @@ jobs:
           scene_impacting=false
           while IFS= read -r path; do
             # The console and the scenes, and what a scene renders from: the reference server and
-            # its vendored packages, the workspace packages the server imports, the shipped
-            # connector manifests, and the installed dependencies.
+            # its vendored packages, the workspace packages the server imports, and the installed
+            # dependencies.
             case "$path" in
               .github/workflows/scene-checks.yml|\
               apps/console/*|\
@@ -94,9 +94,7 @@ jobs:
               reference-implementation/*|\
               packages/connector-protocol/*|\
               packages/collector-runtime/*|\
-              connectors/*|\
               public/desktop-ui-tokens.generated.css|\
-              scripts/fetch-connectors.js|\
               src/lib/open-resource.ts|\
               package.json|\
               pnpm-lock.yaml|\
@@ -156,7 +154,6 @@ jobs:
         with:
           path: |
             node_modules
-            .connector-release-cache
             apps/console/node_modules
             e2e/node_modules
             packages/collector-runtime/node_modules
@@ -173,9 +170,9 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v3-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
-      - name: Restore pnpm store downloads and connector release archives
+      - name: Restore pnpm store downloads
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/dependency-download-cache
 
@@ -225,7 +222,6 @@ jobs:
         with:
           path: |
             node_modules
-            .connector-release-cache
             apps/console/node_modules
             e2e/node_modules
             packages/collector-runtime/node_modules
@@ -242,7 +238,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v3-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache

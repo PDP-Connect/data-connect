@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Move the browser stack to one version in every manifest that declares it, so
-// one pull request carries all three folders. Dependabot cannot do this: its
+// one pull request carries both folders. Dependabot cannot do this: its
 // only cross-directory grouping is `group-by: dependency-name`, which opens one
 // pull request per package name, and patchright and playwright are different
 // names. The weekly workflow .github/workflows/browser-stack-bump.yml runs this
-// script, regenerates the three lock files, and runs
+// script, regenerates the two lock files, and runs
 // scripts/check-patchright-version.mjs before it opens the pull request.
 //
 // Usage: node scripts/bump-browser-stack.mjs <version>
@@ -22,7 +22,6 @@ export const MANIFESTS = [
 	{ path: "package.json", name: "patchright" },
 	{ path: "reference-implementation/package.json", name: "patchright" },
 	{ path: "packages/polyfill-connectors/package.json", name: "patchright" },
-	{ path: "pdpp-runtime/package.json", name: "patchright" },
 	{ path: "playwright-runner/package.json", name: "playwright" },
 ];
 
@@ -36,7 +35,7 @@ export function bumpWorkspaceText(text, version) {
 }
 
 /** Folders whose lock file `pnpm install --lockfile-only` must regenerate. */
-export const LOCK_FOLDERS = [".", "pdpp-runtime", "playwright-runner"];
+export const LOCK_FOLDERS = [".", "playwright-runner"];
 
 /** Rewrites one dependency's version in manifest text, keeping a leading `^` or `~`. */
 export function bumpManifestText(text, name, version) {

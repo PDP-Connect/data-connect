@@ -244,8 +244,7 @@ Use this path if a binary is not available for your platform.
 
 - Node.js 24.15.0 or later. Desktop release CI uses 24.24.0.
 - Rust stable and the Tauri build prerequisites for your operating system.
-- Internet access during setup to install dependencies and resolve bundled
-  connectors when they are absent.
+- Internet access during setup to install dependencies.
 
 ### Run the development application
 
@@ -257,9 +256,7 @@ pnpm install
 pnpm run tauri:dev
 ```
 
-`pnpm run tauri:dev` builds required local helper programs when needed. It also
-resolves the bundled connectors from the signed connector index when they are
-not already present.
+`pnpm run tauri:dev` builds required local helper programs when needed.
 
 ### Create a package
 
@@ -291,21 +288,6 @@ follow the steps for the one you pick. The connectors come from the
 
 For a service that needs a browser, DataConnect uses Chrome or Edge if you have one of
 them, and otherwise the Chromium that comes with the installer.
-
-## Connector management
-
-Connector versions use two pinned files: `connectors/connector-dependencies.json`
-and `connectors/lock.json`.
-
-```bash
-pnpm run connectors:resolve
-pnpm run connectors:check
-```
-
-`connectors:resolve` resolves the pinned versions from the signed connector
-index and updates the bundled connector tree. `connectors:check` verifies the
-lockfile and the integrity of each recorded profile, entrypoint, and provenance
-file without changing them.
 
 ## Releasing
 

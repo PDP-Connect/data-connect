@@ -17,7 +17,7 @@ const classify = workflow.jobs.classify.steps.find(step => step.id === "changes"
 assert.ok(classify)
 
 for (const [path, expected] of [
-  ["scripts/fetch-connectors.js", true],
+  ["packages/collector-runtime/package.json", true],
   ["src/lib/open-resource.ts", true],
   ["docs/architecture.md", false],
 ] as const) {

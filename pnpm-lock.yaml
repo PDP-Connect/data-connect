@@ -260,9 +260,6 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@~7.1.2
         version: typescript@7.1.2
-      data-connectors-legacy-installer:
-        specifier: file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz
-        version: '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)'
       eslint:
         specifier: ^10.17.0
         version: 10.17.0(jiti@2.7.0)
@@ -2399,11 +2396,6 @@ packages:
   '@npmcli/redact@5.0.0':
     resolution: {integrity: sha512-3zcN5Q3yEmeyxXBzqB6fXPQFzYa2ROsGFSr69W0ArXIAGJqxl/aFECOVPD2kbkYPm0U/EHxFKgclK3UA9WQg5A==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
-
-  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz':
-    resolution: {integrity: sha512-FOFkJkRFU173i9t1QFW4F5zcU2MwwM+4A9a6bnGnsuftCqF7p4xfmKxNI2Y0vRMB00V4hTItVjpWd/k8p5QtSQ==, tarball: file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz}
-    version: 0.1.0
-    hasBin: true
 
   '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz':
     resolution: {integrity: sha512-0J0LBwzLI3FcT/7bP1zwgzRnz5c41aVTEQEE9dhf5/EjP+DMx+gPb3GGDT9faO4MvjWQe0xc8rLSWEzeOi2gCQ==, tarball: file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz}
@@ -8280,16 +8272,6 @@ snapshots:
       semver: 7.8.6
 
   '@npmcli/redact@5.0.0': {}
-
-  '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-legacy-installer-e1e497f3bca842c0489c472c1ca286630eef5078.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)':
-    dependencies:
-      '@sigstore/bundle': 5.0.1
-      ajv: 8.20.0
-      sigstore: 5.0.3
-      tar: 8.2.1
-    transitivePeerDependencies:
-      - kerberos
-      - supports-color
 
   '@opendatalabs/data-connectors-tools@file:vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz(patch_hash=7a14008d5dbc65db97dfe5c3bd6d287feeb46a392edc346590d33786b8076af2)':
     dependencies:

@@ -30,19 +30,10 @@ export const EXCLUDED_PATH_SEGMENTS = ["node_modules", "dist", "build", "vendor"
 // Exact repo-relative file paths excluded from the header requirement, with
 // the reason documented inline. Grouped by exclusion class from PR #4:
 //   1. vendor / bundled-connector / third-party-icon / UI-primitive files
-//   2. generated files
-//   3. fixture files
 //   6. binary test fixture data (not a source extension, listed for completeness)
 export const EXCLUDED_FILES = new Set([
   // -- vendored agent-skill package (external, ships its own LICENSE.txt) --
   ".agents/skills/chrome-cdp/scripts/cdp.mjs",
-
-  // -- fixture files --
-  "src-tauri/tests/fixtures/chatgpt-pdpp-browser.fixture.mjs",
-  "src-tauri/tests/fixtures/pdpp-connector-fixture.mjs",
-
-  // -- generated file --
-  "src/lib/platform/registry.generated.ts",
 
   // -- generated test-discovery stubs (each re-exports a headered .source.ts
   //    or .ts sibling; the header lives on that real source file) --
