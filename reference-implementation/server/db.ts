@@ -7214,7 +7214,8 @@ const SEMANTIC_VEC_FALLBACK_NOTE = "semantic_vec_fallback_cleanup_v1";
  * Drop the sidecar row of each entry that the fallback made from another text, and of each record that changed during
  * the fallback but was not indexed yet. A vector without its sidecar row is then removed with the other orphans.
  */
-function dropSidecarsOfChangedRecords(raw: SqliteDatabase, versionsAtFallback: string | null): void {
+function dropSidecarsOfChangedRecords(scope: SystemScope, raw: SqliteDatabase, versionsAtFallback: string | null): void {
+  requireSystemScope(scope);
   raw.exec(`DELETE FROM semantic_search_rowid WHERE EXISTS (SELECT 1 FROM semantic_search_blob b
     WHERE b.connector_instance_id = semantic_search_rowid.connector_instance_id
       AND b.scope_key = semantic_search_rowid.scope_key AND b.record_key = semantic_search_rowid.record_key
@@ -7256,7 +7257,7 @@ function reconcileSemanticVecFallback(scope: SystemScope, raw: SqliteDatabase, k
     if (!note) return;
     // A table from before connections had their own rows cannot be compared, and must not stop the start.
     if (hasTableColumn(raw, "semantic_search_vec", "connector_instance_id")) {
-      dropSidecarsOfChangedRecords(raw, note.cursor);
+      dropSidecarsOfChangedRecords(scope, raw, note.cursor);
       const orphans = raw.prepare(`SELECT CAST(v.rowid AS TEXT) AS rowid FROM semantic_search_vec v
         WHERE NOT EXISTS (SELECT 1 FROM semantic_search_rowid s
           WHERE s.rowid = v.rowid AND s.connector_instance_id = v.connector_instance_id
