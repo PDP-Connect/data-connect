@@ -319,8 +319,8 @@ function postgresBrowseDeclarations(store: BrowseStore, person: PersonScope): As
  * chronologically for UTC timestamps. Membership stays on id <= snapshotSeq.
  *
  * Partition enumeration: NO LIMIT applied. Personal servers have at most thousands
- * of (connector_instance_id, stream) pairs; the DISTINCT scan over the indexed
- * columns is cheap. A cap would silently hide records in overflow partitions.
+ * of (connector_instance_id, stream) pairs, and the list steps from pair to pair
+ * in an index. A cap would silently hide records in overflow partitions.
  */
 interface ExploreTimelineScope {
   readonly connectionIds?: readonly string[];
@@ -427,27 +427,43 @@ function parsePostgresRecordJson(recordJson: unknown): unknown {
 }
 
 function sqliteListPartitions(person: PersonScope, scope: ExploreTimelineScope | undefined, store: BrowseStore): readonly ExploreTimelinePartition[] {
-  // REVIEWED-DYNAMIC: SELECT DISTINCT query with no caller-controlled values.
+  // REVIEWED-DYNAMIC: no caller-controlled text; every value is bound.
   // No LIMIT: all partitions must be enumerable so every record is reachable.
-  const whereParts = ["deleted = 0"];
+  // The same loose index scan as `postgresListPartitions`, for the same reason: DISTINCT reads every live record. It
+  // steps from connection to connection and, in each, from kind to kind that has a live record, all in
+  // idx_records_canonical_count. The person and the scope are checked on the pairs it found, not record by record.
+  // The connector id is that of one live record: a kind has one connector per connection.
+  const whereParts: string[] = [];
   const binds: (string | number)[] = [];
   appendSqliteScope(whereParts, binds, person, scope);
+  const walk = `WITH RECURSIVE connections(id) AS (
+      SELECT min(connector_instance_id) FROM records
+      UNION ALL
+      SELECT (SELECT min(r.connector_instance_id) FROM records AS r WHERE r.connector_instance_id > prior.id)
+      FROM connections AS prior WHERE prior.id IS NOT NULL
+    ), kinds(id, stream) AS (
+      SELECT c.id, (SELECT min(r.stream) FROM records AS r WHERE r.connector_instance_id = c.id AND r.deleted = 0)
+      FROM connections AS c WHERE c.id IS NOT NULL
+      UNION ALL
+      SELECT prior.id, (SELECT min(r.stream) FROM records AS r WHERE r.connector_instance_id = prior.id AND r.deleted = 0 AND r.stream > prior.stream)
+      FROM kinds AS prior WHERE prior.stream IS NOT NULL
+    ), found AS (
+      SELECT id AS connector_instance_id, stream,
+             (SELECT r.connector_id FROM records AS r WHERE r.connector_instance_id = kinds.id AND r.deleted = 0 AND r.stream = kinds.stream LIMIT 1) AS connector_id
+      FROM kinds WHERE stream IS NOT NULL
+    )`;
   const partitions = `SELECT connector_instance_id AS connectorId, connector_id AS connectorType, stream
-    FROM (
-      SELECT DISTINCT connector_instance_id, connector_id, stream
-      FROM records
-      WHERE ${whereParts.join(" AND ")}
-    ) AS records
-    WHERE ${SQLITE_OWNER_TIMELINE_KIND}`;
+    FROM found AS records
+    WHERE ${whereParts.join(" AND ")} AND ${SQLITE_OWNER_TIMELINE_KIND}`;
   // With browse on, the same statement also returns the manifest of each listed connection, once.
   const sql = store.enabled
-    ? `WITH parts AS (${partitions})
+    ? `${walk}, parts AS (${partitions})
        SELECT 'p' AS kind, connectorId, connectorType, stream, NULL AS manifest FROM parts
        UNION ALL
        SELECT 'm', instance.connector_instance_id, NULL, NULL, registered.manifest
        FROM connector_instances AS instance JOIN connectors AS registered ON registered.connector_id = instance.connector_id
        WHERE instance.connector_instance_id IN (SELECT connectorId FROM parts)`
-    : partitions;
+    : `${walk} ${partitions}`;
   const results: ExploreTimelinePartition[] = [];
   const manifests: RecentBrowseManifest[] = [];
   for (const row of iterateDynamicSqlAcknowledged<{ kind?: string; connectorId: string; connectorType: string; stream: string; manifest?: unknown }>(
