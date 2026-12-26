@@ -909,15 +909,12 @@ test("semantic-capability-identity-only drift (no manifest change) is captured a
   });
 });
 
-test("device ingest preserves op and rejects unsupported op or malformed data before reservation", async () => {
+test("device ingest preserves op and rejects an unsupported op before reservation", async () => {
   await withServer(async ({ asUrl }) => {
     const device = await enrollDevice(asUrl, "shape-validation");
     const cases: [string, Record<string, unknown>][] = [
       ["unsupported-op", { data: { id: "same-key" }, op: "remove" }],
-      ["array-upsert-data", { data: ["not", "an", "object"] }],
-      ["null-upsert-data", { data: null }],
-      ["missing-upsert-data", {}],
-      ["null-delete-data", { data: null, op: "delete" }],
+      ["empty-op", { data: { id: "same-key" }, op: "" }],
     ];
     assert.notEqual(
       bodyHash([{ data: { id: "same-key" }, op: "upsert", record_key: "same-key", stream: "messages" }]),
@@ -933,9 +930,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
         stream: "messages",
         ...override,
       };
-      if (suffix === "missing-upsert-data") {
-        Reflect.deleteProperty(record, "data");
-      }
       const records = [record];
       const batch = {
         ...makeBatch(device, `batch-shape-${suffix}`, "unused"),
@@ -966,13 +960,18 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
   });
 });
 
-test("device ingest refuses a record whose data does not hold its key, and shows no private value", async () => {
+test("device ingest refuses only the record that has no key or no data that holds it, and shows no private value", async () => {
   await withServer(async ({ asUrl }) => {
     const device = await enrollDevice(asUrl, "identity-validation");
     const cases: [string, Record<string, unknown>][] = [
       ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
       ["empty-delete-data", { data: {}, op: "delete" }],
       ["identity-mismatch", { data: { id: "private-data-sentinel" }, record_key: "different-key" }],
+      ["array-upsert-data", { data: ["private-data-sentinel"] }],
+      ["null-upsert-data", { data: null }],
+      ["missing-upsert-data", { data: undefined }],
+      ["null-delete-data", { data: null, op: "delete" }],
+      ["missing-key", { record_key: undefined }],
     ];
     await runSerial(cases, async ([suffix, override]) => {
       const records = [

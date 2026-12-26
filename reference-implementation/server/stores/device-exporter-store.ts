@@ -111,6 +111,54 @@ function parseJson(value: unknown, fallback: unknown = null): unknown {
   return value;
 }
 
+/**
+ * Positions in the list of records that a device sent as one batch. `refused`: not usable under the manifest of the
+ * present attempt, so the prefix does not count them. `saved`: an attempt before the last restart had saved them.
+ */
+export interface DeviceBatchPositions {
+  readonly refused: readonly number[];
+  readonly saved: readonly number[];
+}
+
+type RefreshedAttempt = Parameters<typeof restartedReservation>[1];
+
+/** Null when both lists are empty: nearly every batch. */
+function serializePositions({ refused, saved }: DeviceBatchPositions): string | null {
+  return refused.length === 0 && saved.length === 0 ? null : JSON.stringify({ refused, saved });
+}
+
+/**
+ * Where a batch goes on when its attempt facts changed. While the usable records are the same ones, the prefix stays.
+ * Otherwise it counts from 0, and the records it counted are remembered as saved, so the restart does not write back
+ * one that its owner has cleared since. A row of an earlier version does not say which records it refused: its prefix
+ * then stays only under the same manifest, and what it saved is not known.
+ */
+export function restartedReservation(
+  existing: { durablePrefixCount: number; manifestFingerprint: string; recordCount: number; recordPositions: DeviceBatchPositions | null },
+  next: { manifestFingerprint: string; recordCount: number; refusedPositions: readonly number[]; submittedCount: number }
+): { positions: DeviceBatchPositions; prefix: number } {
+  const refused = [...next.refusedPositions];
+  const saved = existing.recordPositions?.saved ?? [];
+  const refusedBefore =
+    existing.recordPositions?.refused ?? (existing.recordCount === next.submittedCount ? [] : null);
+  const sameRecords = refusedBefore
+    ? refusedBefore.length === refused.length && refusedBefore.every((position, index) => position === refused[index])
+    : existing.recordCount === next.recordCount && existing.manifestFingerprint === next.manifestFingerprint;
+  if (sameRecords) {
+    return { positions: { refused, saved }, prefix: existing.durablePrefixCount };
+  }
+  const refusedSet = new Set(refusedBefore);
+  const counted = refusedBefore
+    ? Array.from({ length: next.submittedCount }, (_, position) => position)
+        .filter((position) => !refusedSet.has(position))
+        .slice(0, existing.durablePrefixCount)
+    : [];
+  return {
+    positions: { refused, saved: [...new Set([...saved, ...counted])].sort((left, right) => left - right) },
+    prefix: 0,
+  };
+}
+
 function mapOutcome(row: Row | null | undefined) {
   if (!row) {
     return null;
@@ -128,6 +176,7 @@ function mapOutcome(row: Row | null | undefined) {
     httpStatus: row.http_status,
     manifestFingerprint: row.manifest_fingerprint ?? "",
     recordCount: Number(row.record_count ?? 0),
+    recordPositions: parseJson(row.record_positions_json, null) as DeviceBatchPositions | null,
     response: parseJson(row.response_json, null),
     semanticCapabilityIdentity: row.semantic_capability_identity ?? "",
     sourceInstanceId: row.source_instance_id,
@@ -717,6 +766,7 @@ export function createSqliteDeviceExporterStore() {
           record.recordCount,
           record.manifestFingerprint,
           record.semanticCapabilityIdentity,
+          serializePositions({ refused: record.refusedPositions, saved: [] }),
           record.createdAt,
         ]);
       } catch (err) {
@@ -898,19 +948,24 @@ export function createSqliteDeviceExporterStore() {
     },
 
     refreshProcessingAttemptContext(record: Row) {
-      const result = exec(referenceQueries.deviceExportersRefreshProcessingAttemptContext, [
-        record.recordCount,
-        record.manifestFingerprint,
-        record.submittedCount,
-        record.recordCount,
-        record.manifestFingerprint,
-        record.semanticCapabilityIdentity,
-        ...reservationIdentityBinds(record),
-      ]);
-      if (result.changes !== 1) {
-        throw retryableReservationError("device ingest reservation context is no longer current");
-      }
-      return mapOutcome(sqliteOutcomeRow(record.deviceId, record.batchId));
+      return writeTransaction(() => {
+        const existing = mapOutcome(sqliteOutcomeRow(record.deviceId, record.batchId));
+        const next = existing && restartedReservation(existing, record as RefreshedAttempt);
+        const result =
+          next &&
+          exec(referenceQueries.deviceExportersRefreshProcessingAttemptContext, [
+            next.prefix,
+            serializePositions(next.positions),
+            record.recordCount,
+            record.manifestFingerprint,
+            record.semanticCapabilityIdentity,
+            ...reservationIdentityBinds(record),
+          ]);
+        if (result?.changes !== 1) {
+          throw retryableReservationError("device ingest reservation context is no longer current");
+        }
+        return mapOutcome(sqliteOutcomeRow(record.deviceId, record.batchId));
+      });
     },
 
     // Design D6 (fix-enroll-stable-binding-identity-key), qualified by
@@ -1202,13 +1257,14 @@ export function createPostgresDeviceExporterStore() {
           `INSERT INTO device_ingest_batch_outcomes(
             device_id, batch_id, body_hash, source_instance_id, connector_instance_id,
             connector_id, batch_seq, status, record_count, durable_prefix_count,
-            manifest_fingerprint, semantic_capability_identity, created_at
-          ) VALUES($1, $2, $3, $4, $5, $6, $7, 'processing', $8, 0, $9, $10, $11)`,
+            manifest_fingerprint, semantic_capability_identity, record_positions_json, created_at
+          ) VALUES($1, $2, $3, $4, $5, $6, $7, 'processing', $8, 0, $9, $10, $11, $12)`,
           [
             ...reservationIdentityBinds(record),
             record.recordCount,
             record.manifestFingerprint,
             record.semanticCapabilityIdentity,
+            serializePositions({ refused: record.refusedPositions, saved: [] }),
             record.createdAt,
           ]
         );
@@ -1246,7 +1302,7 @@ export function createPostgresDeviceExporterStore() {
         `SELECT device_id, batch_id, body_hash, source_instance_id, connector_instance_id,
                 connector_id, batch_seq, status, http_status, response_json,
                 record_count, durable_prefix_count, manifest_fingerprint,
-                semantic_capability_identity, created_at, accepted_at
+                semantic_capability_identity, record_positions_json, created_at, accepted_at
          FROM device_ingest_batch_outcomes WHERE device_id = $1 AND batch_id = $2`,
         [deviceId, batchId]
       );
@@ -1574,27 +1630,32 @@ export function createPostgresDeviceExporterStore() {
     },
 
     async refreshProcessingAttemptContext(record: Row) {
-      // The saved prefix counts from 0 when the list of usable records can be another one. It is the same list when its
-      // length is and either the manifest is too, or every submitted record was and is usable.
-      const result = await postgresQuery(
-        `UPDATE device_ingest_batch_outcomes
-            SET durable_prefix_count = CASE
-                  WHEN record_count = $10 AND (manifest_fingerprint = $1 OR record_count = $11) THEN durable_prefix_count
-                  ELSE 0
-                END,
-                record_count = $10, manifest_fingerprint = $1, semantic_capability_identity = $2
-          WHERE device_id = $3 AND batch_id = $4 AND body_hash = $5
-            AND source_instance_id = $6 AND connector_instance_id = $7
-            AND connector_id = $8 AND batch_seq = $9 AND status = 'processing'`,
-        [
-          record.manifestFingerprint,
-          record.semanticCapabilityIdentity,
-          ...reservationIdentityBinds(record),
-          record.recordCount,
-          record.submittedCount,
-        ]
-      );
-      if (result.rowCount !== 1) {
+      const existing = await this.getBatchOutcome(record.deviceId, record.batchId);
+      const next = existing && restartedReservation(existing, record as RefreshedAttempt);
+      // Only while the row is still as read: a save of an older attempt can move the prefix in between.
+      const result =
+        next &&
+        (await postgresQuery(
+          `UPDATE device_ingest_batch_outcomes
+              SET durable_prefix_count = $8, record_positions_json = $9, record_count = $10,
+                  manifest_fingerprint = $11, semantic_capability_identity = $12
+            WHERE device_id = $1 AND batch_id = $2 AND body_hash = $3
+              AND source_instance_id = $4 AND connector_instance_id = $5
+              AND connector_id = $6 AND batch_seq = $7 AND status = 'processing'
+              AND durable_prefix_count = $13 AND record_count = $14 AND manifest_fingerprint = $15`,
+          [
+            ...reservationIdentityBinds(record),
+            next.prefix,
+            serializePositions(next.positions),
+            record.recordCount,
+            record.manifestFingerprint,
+            record.semanticCapabilityIdentity,
+            existing.durablePrefixCount,
+            existing.recordCount,
+            existing.manifestFingerprint,
+          ]
+        ));
+      if (result?.rowCount !== 1) {
         throw retryableReservationError("device ingest reservation context is no longer current");
       }
       return this.getBatchOutcome(record.deviceId, record.batchId);

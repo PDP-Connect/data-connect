@@ -4575,6 +4575,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         durable_prefix_count INTEGER NOT NULL DEFAULT 0,
         manifest_fingerprint TEXT NOT NULL DEFAULT '',
         semantic_capability_identity TEXT NOT NULL DEFAULT '',
+        record_positions_json TEXT,
         created_at TEXT NOT NULL,
         accepted_at TEXT,
         CHECK (status IN ('processing', 'accepted')),
@@ -12219,6 +12220,7 @@ async function migratePostgresDeviceExporterColumns(
     { name: "durable_prefix_count", definition: "INTEGER NOT NULL DEFAULT 0" },
     { name: "manifest_fingerprint", definition: "TEXT NOT NULL DEFAULT ''" },
     { name: "semantic_capability_identity", definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: "record_positions_json", definition: "TEXT" },
     { name: "accepted_at", definition: "TEXT" },
   ]);
   await ensurePostgresColumnNullability(client, "device_ingest_batch_outcomes", "http_status", false);
