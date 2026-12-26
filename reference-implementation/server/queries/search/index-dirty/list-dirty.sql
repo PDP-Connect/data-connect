@@ -8,7 +8,7 @@
 -- The caller breaks after collecting one bounded batch and re-queries this
 -- same "front of the queue" view every round -- a cleared scope simply
 -- stops appearing.
-SELECT connector_instance_id, connector_id, stream, marked_at, revision, needs_full_check
+SELECT connector_instance_id, connector_id, stream, marked_at, revision, needs_full_check, words_checked_revision
 FROM search_index_dirty
 WHERE dirty <> 0
   AND operator_parked = 0

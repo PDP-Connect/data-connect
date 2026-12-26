@@ -7550,6 +7550,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
   // Marks after the newest one that asked for a full check (see the PostgreSQL schema).
   addColumnIfMissing(raw, "search_index_dirty", "marks_since_full_check", "INTEGER NOT NULL DEFAULT 0");
+  // The revision at which the words were last proven right (see DirtySearchIndexScope).
+  addColumnIfMissing(raw, "search_index_dirty", "words_checked_revision", "INTEGER");
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
       raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
@@ -7980,6 +7982,22 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
   // migrations above, one of which rebuilds that table; the setting is stored in the database.
   raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
+  ensureLexicalRowIndex(raw);
+}
+
+/**
+ * Lets the server find a record's words without reading the whole word index. SQLite's full-text index cannot look its
+ * rows up by connection or record, but it keeps them in an ordinary table whose columns are documented
+ * (https://sqlite.org/fts5.html, "The Table Contents"): c1 connection, c2 stream, c3 record. Every write still goes
+ * through the full-text index; SQLite keeps this index right with it. SQLite counts that table as its own, so a
+ * version that refuses the index must not stop the server: the same statements then read every row, as before.
+ */
+function ensureLexicalRowIndex(raw: SqliteDatabase): void {
+  try {
+    raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_rows ON lexical_search_index_content(c1, c2, c3)");
+  } catch (error) {
+    console.warn(`[db] Search checks and syncs stay slow: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /**
