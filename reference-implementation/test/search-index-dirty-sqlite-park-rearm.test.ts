@@ -15,6 +15,9 @@ import {
   rearmSearchIndexDirtyScope,
   recordSearchIndexDirtyFailure,
 } from "../server/stores/search-index-dirty-store.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const ROUND_SCOPE = systemScope("test search index round");
 
 test("SQLite: a failure from a stale revision neither increments attempts nor delays a newer dirty generation", async () => {
   initDb(":memory:");
@@ -79,7 +82,7 @@ test("SQLite: an explicit park rejects an in-flight failure, backoff grows past 
 });
 
 test("SQLite: model readiness rearms only deferred meanings, once, without undoing checked words", async t => {
-  const { configureSemanticBackend, makeStubBackend, startSemanticEmbeddingWarmup } = await import("../server/search-semantic.ts");
+  const { configureSemanticBackend, makeStubBackend, observeSemanticModelReadiness, startSemanticEmbeddingWarmup } = await import("../server/search-semantic.ts");
   const { listDirtySearchIndexScopes } = await import("../server/stores/search-index-dirty-store.ts");
   initDb(":memory:");
   t.mock.timers.enable({apis:["Date"], now:Date.parse("2026-12-20T00:00:00Z")});
@@ -100,7 +103,10 @@ test("SQLite: model readiness rearms only deferred meanings, once, without undoi
     await parkSearchIndexDirtyScope(parked);
     const parkBefore=read(parked),otherBefore=read(other);
     assert.equal((await listDirtySearchIndexScopes(10)).length,0);
+    await observeSemanticModelReadiness(ROUND_SCOPE);
+    assert.equal((await listDirtySearchIndexScopes(10)).length,0,"a model that is not ready releases nothing");
     await startSemanticEmbeddingWarmup();
+    await observeSemanticModelReadiness(ROUND_SCOPE);
     assert.deepEqual((await listDirtySearchIndexScopes(10)).map(k=>k.connectorInstanceId),[model.connectorInstanceId]);
     const after=read(model);
     assert.equal(after.words_checked_revision,after.revision,"verified words survive automatic rearm");
@@ -109,10 +115,12 @@ test("SQLite: model readiness rearms only deferred meanings, once, without undoi
     assert.deepEqual(read(other),otherBefore);
     await recordSearchIndexDirtyFailure(model,after.revision,missing);
     const failedAgain=read(model);
-    await startSemanticEmbeddingWarmup();
+    await observeSemanticModelReadiness(ROUND_SCOPE);
     assert.deepEqual(read(model),failedAgain,"still-ready model does not release another pause");
     ready=false;
+    await observeSemanticModelReadiness(ROUND_SCOPE);
     await startSemanticEmbeddingWarmup();
+    await observeSemanticModelReadiness(ROUND_SCOPE);
     assert.equal(read(model).next_attempt_at,null,"a genuine later readiness edge rearms again");
   } finally {
     configureSemanticBackend(null);
@@ -122,7 +130,7 @@ test("SQLite: model readiness rearms only deferred meanings, once, without undoi
 });
 
 test("SQLite: a ready restart releases previously recorded missing-model pauses but not a disabled backend", async () => {
-  const { configureSemanticBackend, makeStubBackend, startSemanticEmbeddingWarmup } = await import("../server/search-semantic.ts");
+  const { configureSemanticBackend, makeStubBackend, observeSemanticModelReadiness } = await import("../server/search-semantic.ts");
   const { SEMANTIC_MODEL_UNAVAILABLE_ERROR, listDirtySearchIndexScopes } = await import("../server/stores/search-index-dirty-store.ts");
   initDb(":memory:");
   try {
@@ -130,10 +138,10 @@ test("SQLite: a ready restart releases previously recorded missing-model pauses 
     markSearchIndexDirtySqlite({...key,connectorId:"fixture"},new Date().toISOString());
     await recordSearchIndexDirtyFailure(key,1,SEMANTIC_MODEL_UNAVAILABLE_ERROR);
     configureSemanticBackend(null);
-    await startSemanticEmbeddingWarmup();
+    await observeSemanticModelReadiness(ROUND_SCOPE);
     assert.equal((await listDirtySearchIndexScopes(10)).length,0);
     configureSemanticBackend(makeStubBackend({dimensions:8}));
-    await startSemanticEmbeddingWarmup();
+    await observeSemanticModelReadiness(ROUND_SCOPE);
     assert.deepEqual((await listDirtySearchIndexScopes(10)).map(k=>k.connectorInstanceId),[key.connectorInstanceId]);
   } finally { configureSemanticBackend(null); closeDb(); }
 });

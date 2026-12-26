@@ -525,7 +525,7 @@ export async function runSearchIndexDirtyReconcileRound(options?: {
   // partway through a round consistently drops the REST of that round
   // rather than silently resuming against a new, unrelated handle.
   const generation = currentStorageGeneration();
-  await observeSemanticModelReadiness();
+  await observeSemanticModelReadiness(INDEX_CHECK_SCOPE);
   const scopes = await listDirtySearchIndexScopes(pageSize);
 
   const outcomeCounts: Record<ReconcileScopeOutcome, number> = {

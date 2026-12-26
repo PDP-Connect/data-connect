@@ -85,7 +85,7 @@ import { createLastKnownList } from "./last-known-list.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { systemScope } from "./person-scope.ts";
+import type { SystemScope } from "./person-scope.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresAnySemanticProgressRow,
@@ -1245,7 +1245,6 @@ export function resolveSemanticBackendFromEnv(env: NodeJS.ProcessEnv = process.e
 let backend: SemanticEmbeddingBackend | null = null;
 // A backend that can never run on this computer. It is kept only to say so.
 let unsupportedBackend: SemanticEmbeddingBackend | null = null;
-const MODEL_READY_SCOPE = systemScope("the search model became ready for every connection");
 let readinessObservation: {
   backend: SemanticEmbeddingBackend;
   generation: number;
@@ -1346,11 +1345,11 @@ export function getReportedSemanticBackend(): SemanticEmbeddingBackend | null {
   return backend ?? unsupportedBackend;
 }
 
-/** Observe usable edges in both warm-up and the ordinary reconcile loop.
+/** Observe usable edges in the ordinary reconcile loop.
  * A fresh storage generation starts unknown so a ready restart releases old
  * pauses. Repeated ready observations never write; unsupported is not ready.
  */
-export async function observeSemanticModelReadiness(): Promise<void> {
+export async function observeSemanticModelReadiness(scope: SystemScope): Promise<void> {
   const activeBackend = backend;
   if (!activeBackend) {
     readinessObservation = null;
@@ -1372,7 +1371,7 @@ export async function observeSemanticModelReadiness(): Promise<void> {
     if (readinessObservation !== observation || backend !== activeBackend ||
         !isSemanticCapabilityAvailable() || canDeferUnavailableDeviceSemanticWork()) return;
     try {
-      await rearmUnavailableSemanticModelScopes(MODEL_READY_SCOPE, generation);
+      await rearmUnavailableSemanticModelScopes(scope, generation);
       observation.ready = true;
     } catch {
       // Storage may not yet be initialized, may have been replaced, or may
@@ -1385,9 +1384,12 @@ export async function observeSemanticModelReadiness(): Promise<void> {
 
 export function startSemanticEmbeddingWarmup({ log }: { log?: (message: string) => void } = {}): Promise<void> {
   const activeBackend = backend;
-  return observeSemanticModelReadiness()
-    .then(() => backend === activeBackend ? activeBackend?.prepare?.() : undefined)
-    .then(() => backend === activeBackend ? observeSemanticModelReadiness() : undefined)
+  if (!activeBackend?.prepare) {
+    return Promise.resolve();
+  }
+  return Promise.resolve()
+    .then(() => activeBackend.prepare?.())
+    .then(() => undefined)
     .catch((error: unknown) => {
       const code = error && typeof error === "object" && "code" in error ? error.code : null;
       let message = String(error);
