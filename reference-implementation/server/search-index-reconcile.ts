@@ -39,6 +39,7 @@ import { referenceQueries } from "./queries/index.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
 import {
   backendStorageIdentity,
+  canDeferUnavailableDeviceSemanticWork,
   getSemanticBackend,
   hasSemanticIndexState,
   SemanticBackfillIncompleteError,
@@ -243,11 +244,13 @@ async function runScopeBackfills(
     );
     return { connectorId, connectorInstanceId, outcome: "failed", stream };
   }
-  if (semanticFieldsDeclared && !semanticBackend) {
+  if (semanticFieldsDeclared && (!semanticBackend || canDeferUnavailableDeviceSemanticWork())) {
     await recordScopeRetainedEvidence(
       scope,
       generation,
-      "semantic_fields is declared for this stream but no semantic backend is currently configured; semantic sync is unproven, dirty flag retained"
+      semanticBackend
+        ? "semantic_fields is declared for this stream but the configured model cannot load; semantic sync is unproven, dirty flag retained"
+        : "semantic_fields is declared for this stream but no semantic backend is currently configured; semantic sync is unproven, dirty flag retained"
     );
     return { connectorId, connectorInstanceId, outcome: "failed", stream };
   }

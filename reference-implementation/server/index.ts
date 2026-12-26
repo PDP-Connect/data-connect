@@ -736,6 +736,7 @@ import { runHybridSearch } from "./search-hybrid.ts";
 import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
 import { holdOldWordsPasses, upgradeLexicalWords } from "./search-words-upgrade.ts";
 import {
+  canDeferUnavailableDeviceSemanticWork,
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
   configureSemanticBackend,
@@ -7852,7 +7853,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hashDeviceSecret,
     ingestDeviceRecords,
     insertOrReplayRecordRejection: insertOrReplayHostedRecordRejection,
-    isDeviceSemanticAttemptSupported: supportsDeviceSemanticAttemptDeadline,
+    isDeviceSemanticAttemptSupported: () =>
+      supportsDeviceSemanticAttemptDeadline() || canDeferUnavailableDeviceSemanticWork(),
     maintainDeviceRecordIndexes,
     makeConnectorInstanceSourceBindingKey,
     pdppError,

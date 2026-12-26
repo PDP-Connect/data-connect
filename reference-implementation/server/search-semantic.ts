@@ -262,6 +262,8 @@ interface SemanticEmbeddingBackend {
   prepare?: () => Promise<void>;
   profileId: () => string;
   supportsDeviceAttemptDeadline?: () => boolean;
+  /** True when the model is not there or failed to load; false while it only is busy or still being fetched. */
+  deviceIngestMayDeferSemantic?: () => boolean;
   warmStatus?: () => SemanticEmbeddingWarmStatus | null;
   [key: string]: unknown;
 }
@@ -1189,16 +1191,15 @@ export function makeLocalTransformerBackend(
     return preparationPromise;
   }
 
+  const canLoad = () =>
+    !intelMacUnsupported && !lastLoadError && (config.downloadAllowed || modelCachePresent(config));
+
   return {
-    available: () => {
-      if (intelMacUnsupported || lastLoadError) {
-        return false;
-      }
-      return config.downloadAllowed || modelCachePresent(config);
-    },
+    available: canLoad,
     close: () => executor.close(),
     dimensions: () => config.dimensions,
     distanceMetric: () => config.distanceMetric,
+    deviceIngestMayDeferSemantic: () => !canLoad(),
     downloadAllowed: () => !intelMacUnsupported && config.downloadAllowed,
     dtype: () => config.dtype,
     embedDocument: embed,
@@ -1374,6 +1375,15 @@ export function isSemanticCapabilityAvailable() {
   }
   try {
     return backend.available?.() !== false;
+  } catch {
+    return false;
+  }
+}
+
+/** The configured local model cannot load here. An unknown backend or a busy one does not count. */
+export function canDeferUnavailableDeviceSemanticWork(): boolean {
+  try {
+    return backend?.supportsDeviceAttemptDeadline?.() === true && backend.deviceIngestMayDeferSemantic?.() === true;
   } catch {
     return false;
   }
@@ -2293,7 +2303,8 @@ export async function computeSemanticEntries({
   /** Storage generation the caller captured; re-checked before the lazy vector-index init. */
   generation?: number;
 }): Promise<ComputedSemanticEntries | null> {
-  if (!backend) {
+  // Saving the records marked this list for later, so the words go in now and the search index worker adds the rest.
+  if (!backend || canDeferUnavailableDeviceSemanticWork()) {
     return null;
   }
   const manifest = storedManifest === undefined ? await getConnectorManifest(connectorId) : storedManifest;
