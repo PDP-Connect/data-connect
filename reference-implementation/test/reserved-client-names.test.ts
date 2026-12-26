@@ -26,6 +26,7 @@ import {
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -39,30 +40,18 @@ const RUNTIME = "dataconnect-connector-runtime";
 const RESERVED = [CONSOLE, RUNTIME] as const;
 const GRANT_ID = "grant_reserved_name";
 
-interface CloseableServer {
-  close: (callback?: (err?: Error) => void) => unknown;
-  closeAllConnections: () => void;
-}
-
-type StartedServer = Awaited<ReturnType<typeof startServer>> & {
-  abortStartupBackfill?: (reason: string) => void;
-  asServer: CloseableServer;
-  rsServer: CloseableServer;
-  schedulerManager?: { stop?: () => void };
-};
-
 interface Backend {
   readonly databaseUrl?: string;
   readonly dbPath: string;
 }
 
-/** Runs `use` against a started server, and stops it whatever happens. */
+/** Runs `check` against a started server, and stops it whatever happens. */
 async function withServer<T>(
   backend: Backend,
-  use: (server: StartedServer, asUrl: string, log: readonly Record<string, unknown>[]) => Promise<T>
+  check: (server: TestServer, asUrl: string, log: readonly Record<string, unknown>[]) => Promise<T>
 ): Promise<T> {
   const log: Record<string, unknown>[] = [];
-  const server = (await startServer({
+  const server = await startServer({
     asPort: 0,
     dbPath: backend.dbPath,
     logger: pino({ level: "info" }, { write: (line: string) => void log.push(JSON.parse(line)) }),
@@ -70,16 +59,11 @@ async function withServer<T>(
     rsPort: 0,
     ...TEST_INTROSPECTION_SERVER_OPTS,
     ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" } : {}),
-  })) as StartedServer;
+  });
   try {
-    return await use(server, `http://localhost:${server.asPort}`, log);
+    return await check(server, `http://localhost:${server.asPort}`, log);
   } finally {
-    server.schedulerManager?.stop?.();
-    server.abortStartupBackfill?.("test shutdown");
-    for (const each of [server.asServer, server.rsServer]) each.closeAllConnections();
-    await Promise.all(
-      [server.asServer, server.rsServer].map((each) => new Promise<void>((resolve) => each.close(() => resolve())))
-    );
+    await closeTestServer(server);
     closeDb();
     if (backend.databaseUrl) await closePostgresStorage();
   }
@@ -328,10 +312,10 @@ const CASES = [
   ["what is not the server's own under a reserved name ends at the start", whatIsNotTheServersOwnEndsAtTheStart],
 ] as const;
 
-async function withDataDir(use: (dbPath: string) => Promise<unknown>): Promise<void> {
+async function withDataDir(check: (dbPath: string) => Promise<unknown>): Promise<void> {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-reserved-names-"));
   try {
-    await use(join(dataDir, "pdpp.sqlite"));
+    await check(join(dataDir, "pdpp.sqlite"));
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
   }

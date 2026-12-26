@@ -43,6 +43,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/person-scope.test.ts",
   // When a new access token ends, on seeded grants; Postgres is a fixture, not the schema-bootstrap subject.
   "test/access-token-end.test.ts",
+  // Refusals and the clean-up under reserved client names, on seeded rows; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/reserved-client-names.test.ts",
   // Reads the finished schema to check the person-scope table classification; the template is that same schema.
   "test/person-scope-ratchet.test.ts",
   // Uses PostgreSQL as a fixture for commit-before-spawn of the authority record, not for schema bootstrap.
