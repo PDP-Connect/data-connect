@@ -1666,12 +1666,14 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
  * The subject of "<app> says: …" is the vouched name, or "This app" when DataConnect does not vouch for the name.
  */
 export function renderPurposeLines(client: ConsentTrustFacts, requests: ReadonlyArray<{ declared: boolean; purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
+  // The server's sentence stands among the app's words, so it says whose it is; the stylesheet draws it as a note.
   const lines = new Set(requests
     .map(request => request.declared
-      ? approvalPurpose(consentSentenceName(client), request.purpose_description, request.purpose_code)
-      : approvalServerPurpose(consentSentenceName(client), request.purpose_description || request.purpose_code || ""))
-    .filter(Boolean));
-  return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
+      ? { author: "", line: approvalPurpose(consentSentenceName(client), request.purpose_description, request.purpose_code) }
+      : { author: ' data-authorship="protocol"', line: approvalServerPurpose(consentSentenceName(client), request.purpose_description || request.purpose_code || "") })
+    .filter(({ line }) => line)
+    .map(({ author, line }) => `<p class="pdpp-caption"${author}><bdi>${ui.escapeHtml(line)}</bdi></p>`));
+  return [...lines].join("");
 }
 
 type ConsentTrustFacts = Pick<ConsentClientDisplay, "clientId" | "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">;
@@ -5050,6 +5052,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   }
   const confirmFirst = ${JSON.stringify(approvalConfirmFirst)};
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
+  const renewalNote = form.querySelector("[data-approval-renewal]");
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
   ${approvalEndOfDay.toString()}
@@ -5142,6 +5145,8 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
       lengthSentence.textContent = line;
       lengthSentence.hidden = !line;
     }
+    // As approvalRenewalNote: only access that lasts longer than a year has to be asked for again.
+    if (renewalNote) renewalNote.hidden = customChosen() && !(Date.parse(pickedEndDate() + "T23:59:59Z") > Date.now() + 365 * 86400000);
     if (endDateDisplay && endDate) {
       const picked = /^\\d{4}-\\d{2}-\\d{2}$/.test(endDate.value) ? endDate.value : "";
       endDateDisplay.textContent = picked ? formatDate.format(new Date(picked + "T00:00:00.000Z")).replace(/ /g, "\u00a0") : "Choose a date";

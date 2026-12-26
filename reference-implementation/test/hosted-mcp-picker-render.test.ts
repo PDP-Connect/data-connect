@@ -878,7 +878,7 @@ test("a purpose the app declared is shown as the app's claim, even when it match
   assert.equal(lines.split("ChatGPT says: “").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
     renderPurposeLines(VOUCHED_CHATGPT, [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
-    `<p class="pdpp-caption"><bdi>ChatGPT did not say what it wants your data for. DataConnect recorded this purpose: “${HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION}”</bdi></p>`,
+    `<p class="pdpp-caption" data-authorship="protocol"><bdi>ChatGPT did not say what it wants your data for. DataConnect recorded this purpose: “${HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION}”</bdi></p>`,
     "a purpose that the app did not state is shown as the server's"
   );
 });

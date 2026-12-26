@@ -59,6 +59,8 @@ const DECIDED = [
   // A client document whose security fields changed: the server ends its access by itself, on any lookup of the app.
   "revokeCimdClientAccessForSecurityMetadataChange",
   "onSecurityRelevantMetadataChange",
+  // The start of the server, before any route is open: what is not its own under a reserved client name ends.
+  "endOutsideAccessUnderReservedNames",
   // Uses `inOneTransaction` only to record the tokens of a person who was removed long ago.
   "purgeExpiredPeople",
   // Store methods behind `revokeGrantPackage` and the lifecycle operation, both followed above.

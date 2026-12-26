@@ -1483,7 +1483,7 @@ p[data-approval-foot="technical"] > a,
   line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-identity [data-authorship="client"] p {
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-identity [data-authorship="client"] p:not([data-authorship="protocol"]) {
   font-size: var(--approval-intro-size);
   font-weight: var(--approval-intro-weight);
   line-height: var(--approval-intro-leading);

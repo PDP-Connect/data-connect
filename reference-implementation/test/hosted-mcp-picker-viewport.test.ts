@@ -126,7 +126,7 @@ let browser: Browser;
 let html = "";
 before(async () => {
   const page = await renderHostedMcpSourceSelection("owner_local", QUERY, "csrf-token", "DataConnect", caps, ui, {
-    client: { client_display: { name: "Scene Assistant" }, client_id: "client_demo", registration_mode: "pre_registered_public" },
+    client: { cannot_renew: true, client_display: { name: "Scene Assistant" }, client_id: "client_demo", registration_mode: "pre_registered_public" },
     registeredRedirectUris: [QUERY.redirect_uri],
   });
   // The server serves the stylesheet from a path; the test puts the same sheet in the page.
@@ -266,6 +266,24 @@ test("the desktop confirmation checkbox uses the same style as the source and ty
       assert.deepEqual(shapes[1], shapes[0], theme);
       assert.deepEqual(shapes[2], shapes[0], theme);
     }
+  } finally {
+    await close(page);
+  }
+});
+
+test("an app that cannot renew: the yearly note stands only beside access longer than a year", async () => {
+  const page = await open(SIZES[0]);
+  try {
+    const note = page.locator("[data-approval-renewal]");
+    const day = page.locator("input.hosted-ui-end-date");
+    assert.equal(await note.isVisible(), false, "90 days");
+    await page.locator(".hosted-ui-custom-length input[type=radio]").check({ force: true });
+    await day.fill("2027-03-26");
+    assert.equal(await note.isVisible(), false, "a day within the year");
+    await day.fill("2028-03-26");
+    assert.equal(await note.isVisible(), true, "a day after the year");
+    await page.locator('input[data-grant-expiry="never"][data-access-mode="continuous"]').check({ force: true });
+    assert.equal(await note.isVisible(), true, "no end");
   } finally {
     await close(page);
   }
