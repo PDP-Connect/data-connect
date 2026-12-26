@@ -20,7 +20,7 @@ before(async () => {
 
 function withEarly(element: React.ReactElement, developmentSources: boolean): React.ReactElement {
   return React.createElement(EarlyFeaturesProvider, {
-    flags: { chat: false, developmentSources, claudeDesktop: false }, children: element,
+    flags: { chat: false, developmentSources }, children: element,
   });
 }
 function renderWithEarly(element: React.ReactElement): string {

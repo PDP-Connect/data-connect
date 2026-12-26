@@ -66,7 +66,7 @@ export const coverage = {
   } satisfies Record<string, Entry>,
   AssistantHandoff: {
     "address unavailable to assistant": ["assistant-address-unreachable"],
-    "assistant on this computer": ["assistant-claude-desktop", "assistant-claude-desktop-elsewhere", "assistant-claude-desktop-off"],
+    "assistant on this computer": ["assistant-claude-desktop", "assistant-claude-desktop-elsewhere", "assistant-claude-desktop-not-a-mac"],
     "server address could not be checked": ["assistant-address-unchecked"],
     "waiting at forwarded public address": ["assistant-waiting", "assistant-forwarded-address"],
     "request pending": ["assistant-request-pending"],

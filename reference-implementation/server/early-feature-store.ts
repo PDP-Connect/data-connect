@@ -6,14 +6,14 @@ import { dirname, join } from "node:path";
 import { appConfigPath } from "./app-config-store.ts";
 import { refuseRealHomeInTests } from "./real-home-guard.ts";
 
-export const EARLY_FEATURES = ["chat", "developmentSources", "claudeDesktop"] as const;
+export const EARLY_FEATURES = ["chat", "developmentSources"] as const;
 export type EarlyFeature = typeof EARLY_FEATURES[number];
 export type EarlyFlags = Record<EarlyFeature, boolean>;
 type SavedFlags = Partial<EarlyFlags>;
 
-// Chat keeps a server that set PDPP_ENABLE_CHAT=1 on; every other early feature starts off.
+// Chat keeps a server that set PDPP_ENABLE_CHAT=1 on; the other early feature starts off.
 export function earlyFlags(saved: SavedFlags, chatDefault = process.env.PDPP_ENABLE_CHAT === "1"): EarlyFlags {
-  return {chat: saved.chat ?? chatDefault, developmentSources: saved.developmentSources ?? false, claudeDesktop: saved.claudeDesktop ?? false};
+  return {chat: saved.chat ?? chatDefault, developmentSources: saved.developmentSources ?? false};
 }
 
 export function parseEarlyFeatureChange(input: unknown): { feature: EarlyFeature; enabled: boolean } | null {
