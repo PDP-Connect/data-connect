@@ -211,7 +211,7 @@ const tailscaleNotReady = { way: "tailscale-funnel:durable", provider: "tailscal
 test("where Tailscale is not ready, the page first says how to get an address that stays; the changing one comes after it", async () => {
   const ways = { "/state": stateOf(null), "/ways": ok({ ways: [way("localhost-run:session", "Temporary address")], absent: [tailscaleNotReady] }) };
   await withScreen({ ...desktopHost, ...ways }, async ({ container, text }) => {
-    assert.match(text(), /Recommended.*An address that stays the same.*Get Tailscale.*Other ways.*Temporary address/su);
+    assert.match(text(), /Recommended[\s\S]*An address that stays the same[\s\S]*Get Tailscale[\s\S]*Other ways[\s\S]*Temporary address/u);
     assert.equal(container.querySelector('a[href="https://tailscale.com/download"]')?.textContent, "Get Tailscale");
   }, { assistantName: "Claude", assistantReach: "internet" });
   // On a server, this computer is not the one that would need Tailscale.
