@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 import test, { after } from "node:test";
 import {
   copyTreeSynced,
+  CHOSEN_WAY_FILE,
   identityOf,
   type MoveFiles,
   REACHABILITY_HOME_ENV,
@@ -1385,6 +1386,33 @@ test("an earlier folder this install did not move is not used and not removed on
   assert.equal(again.home, first.home);
   assert.equal(again.leftover?.path, legacy);
   assert.equal(await readFile(join(legacy, "embedding-state.json"), "utf8"), '{"instanceId":"from-another-install"}', "not removed: it is not a copy this install made");
+});
+
+test("the owner's chosen way at the earlier path is in use: no start advises to delete it", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const { home } = await settleWithConflict(dataDir, where);
+  const way = join(where.legacy, CHOSEN_WAY_FILE);
+  await mkdir(where.legacy, { recursive: true });
+  await writeFile(way, '{"way":"a","need":"anywhere"}');
+  await writeFile(`${way}.1.pending`, ""); // a save that a stop cut short
+  assert.deepEqual(await settleWithConflict(dataDir, where), { home }, "nothing is left over");
+
+  await writeFile(join(where.legacy, "embedding-state.json"), '{"instanceId":"from-another-install"}');
+  const mixed = await settleWithConflict(dataDir, where);
+  assert.equal(mixed.leftover?.path, where.legacy);
+  assert.match(mixed.leftover?.why ?? "", /keep that file, it holds your choice of remote access/);
+  assert.equal(await exists(way), true);
+});
+
+test("a start with nothing recorded does not take the owner's chosen way for an earlier version's files", async (t) => {
+  const { dataDir, where } = await bare(t);
+  const way = join(dataDir, "reachability", CHOSEN_WAY_FILE);
+  await mkdir(join(dataDir, "reachability"));
+  await writeFile(way, '{"way":"a","need":"anywhere"}');
+  const settled = await settleWithConflict(dataDir, where);
+  assert.notEqual(settled.home, join(dataDir, "reachability"));
+  assert.equal(settled.leftover, undefined);
+  assert.equal(await exists(way), true, "the choice stays where the app reads it");
 });
 
 test("a marker that cannot be removed after a verified move is reported, and the home is still returned (injected)", async (t) => {

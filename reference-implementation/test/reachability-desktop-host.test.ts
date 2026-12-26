@@ -14,7 +14,7 @@ import { startDesktopReachability } from "../server/reachability/desktop-host.ts
 import { projectHostSettings } from "../server/reachability/host-settings.ts";
 import { settleDesktopGozarHome } from "../server/reachability/socket-home.ts";
 import { parseDesktopLanPauseReason, readPausedSameWifiAddress } from "../server/reachability/lan-pause.ts";
-import { CHOSEN_WAY_FILE } from "../server/reachability/host.ts";
+import { CHOSEN_WAY_FILE } from "../server/reachability/socket-home.ts";
 import { ownerPasswordOwnerSetMarkerPath } from "../server/owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../server/remote-access-config.ts";
 import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
