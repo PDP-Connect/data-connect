@@ -3,7 +3,7 @@
 
 // Read which installers the latest release has. GitHub's API allows 60 anonymous requests an hour from one address, which a Worker shares with
 // others and an office shares among its visitors, so this asks the public release addresses instead: /releases/latest redirects to the
-// release's tag, and a file's address redirects when the file exists and answers 404 when it does not. Where it redirects to says the file's size.
+// release's tag, and a file's address redirects when the file exists and answers 404 when it does not.
 
 import { DOWNLOAD_PATH, type Downloads, type Installer, type ReleaseFile, RELEASES as LATEST } from "../src/app/downloads.ts";
 import type { FetchFn } from "./registry.ts";
@@ -34,24 +34,13 @@ async function find(fetchFn: FetchFn, url: string): Promise<string | null> {
   throw new Error(`releases: ${url} answered ${status}`);
 }
 
-/** The size GitHub gives for the file at `location`. Absent when it gives none: the page then says no size, and the file is still offered. */
-async function sizeAt(fetchFn: FetchFn, location: string): Promise<Pick<ReleaseFile, "size">> {
-  try {
-    const { headers, ok } = await ask(fetchFn, location);
-    const size = Number(headers.get("Content-Length"));
-    return ok && size > 0 ? { size } : {};
-  } catch {
-    return {};
-  }
-}
-
 export async function fetchDownloads(fetchFn: FetchFn): Promise<Downloads> {
   const latest = (await ask(fetchFn, LATEST)).headers.get("Location") ?? "";
   const version = /\/releases\/tag\/v(\d+\.\d+\.\d+)$/.exec(latest)?.[1];
   if (!version) throw new Error("releases: no latest release");
   const read = async (name: string): Promise<ReleaseFile | null> => {
     const location = await find(fetchFn, address(version, name));
-    return location === null ? null : { url: `${DOWNLOAD_PATH}DataConnect_${version}_${name}`, ...(await sizeAt(fetchFn, location)) };
+    return location === null ? null : { url: `${DOWNLOAD_PATH}DataConnect_${version}_${name}` };
   };
 
   const found = await Promise.all(

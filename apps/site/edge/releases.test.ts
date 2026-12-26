@@ -16,18 +16,14 @@ const PUBLISHED = ["aarch64.dmg", "x86_64.dmg", "x64-setup.exe", "amd64.deb", "a
 /** Where a file's address leads. */
 const STORED = "https://release-assets.githubusercontent.com/";
 
-/** GitHub's public release addresses: the latest release redirects to its tag; a file redirects when it exists, to an address that gives its size when `size` has one. `odd` replaces the answer for one. */
-function github(names: readonly string[], odd: Readonly<Record<string, number>> = {}, sizes: Readonly<Record<string, number>> = {}): { calls: string[]; fetch: FetchFn } {
+/** GitHub's public release addresses: the latest release redirects to its tag; a file redirects when it exists. `odd` replaces the answer for one. */
+function github(names: readonly string[], odd: Readonly<Record<string, number>> = {}): { calls: string[]; fetch: FetchFn } {
   const calls: string[] = [];
   const fetch: FetchFn = async (url, init) => {
     calls.push(url);
     assert.deepEqual(init, { method: "HEAD", redirect: "manual" }, "a file is never downloaded to see whether it exists");
     const to = (location: string) => new Response(null, { headers: { Location: location }, status: 302 });
     if (url === `${RELEASES}/latest`) return odd.latest ? new Response(null, { status: odd.latest }) : to(`${RELEASES}/tag/v0.10.0`);
-    if (url.startsWith(STORED)) {
-      const stored = url.slice(STORED.length);
-      return new Response(null, { headers: sizes[stored] === undefined ? {} : { "Content-Length": String(sizes[stored]) }, status: odd[url] ?? 200 });
-    }
     const name = url.replace(onGitHub(""), "");
     if (odd[name]) return new Response(null, { status: odd[name] });
     return names.includes(name) ? to(`${STORED}${name}`) : new Response(null, { status: 404 });
@@ -52,17 +48,6 @@ test("a signed Mac file is given as soon as the release has it, chip by chip", a
   // The unsigned files may go once the signed ones are there.
   const only = await fetchDownloads(github(["aarch64_signed.dmg", "x86_64_signed.dmg"]).fetch);
   assert.deepEqual(only, { macApple: { signed: true, url: file("aarch64_signed.dmg") }, macIntel: { signed: true, url: file("x86_64_signed.dmg") } });
-});
-
-test("a file's size is what GitHub stores it with; with none given, or an error, the file is offered without one", async () => {
-  const sizes = { "aarch64_signed.dmg": 711_701_820, "amd64.deb": 466_573_916, "x64-setup.exe": 0 };
-  const found = await fetchDownloads(github([...PUBLISHED, "aarch64_signed.dmg"], { [`${STORED}amd64.deb`]: 503 }, sizes).fetch);
-  assert.deepEqual(found.macApple, { signed: true, size: 711_701_820, url: file("aarch64_signed.dmg") });
-  assert.deepEqual(found.linuxDeb, { url: file("amd64.deb") });
-  assert.deepEqual(found.windows, { url: file("x64-setup.exe") });
-  const { fetch } = github(PUBLISHED);
-  const cut = await fetchDownloads((url, init) => (url.startsWith(STORED) ? Promise.reject(new Error("no network")) : fetch(url, init)));
-  assert.deepEqual(cut.windows, { url: file("x64-setup.exe") });
 });
 
 test("a file the release lacks is left out", async () => {

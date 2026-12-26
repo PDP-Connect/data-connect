@@ -12,7 +12,7 @@ import { byOffered, readCatalog, type WallTier, wallState } from "./catalog.ts";
 import { type Kind, LIFE_AREAS, type LifeArea, openingMarks, SAME_SERVICE, type Source } from "./life.ts";
 import { kindsFor, type SentenceName } from "./sentences.ts";
 import { bundledIconIdentities, hasConnectorIcon } from "../../../console/src/app/(console)/lib/resolve-connector-icon.ts";
-import { type BuiltService, servicesIn } from "./stage-live.ts";
+import { servicesIn } from "./stage-live.ts";
 
 /** A build from the pinned catalog (SITE_PINNED_CATALOG=1), for a release whose services are not yet in the published catalog, and asking no newer one. The page reads like any other; the Worker tells it apart by the marker file. */
 export const PINNED_BUILD = isPinnedBuild(process.env.SITE_PINNED_CATALOG);
@@ -37,9 +37,6 @@ export const BUILT_SERVICES = servicesIn(BUILT_WALL);
 
 /** The kinds a sentence of the page names, as built. */
 export const builtKinds = (which: SentenceName): Kind[] => kindsFor(which, BUILT_SERVICES);
-
-/** Services with what the build knows of each, for the client parts that say which are in development. */
-export const asBuilt = <T extends { readonly id: string }>(services: readonly T[]): (T & BuiltService)[] => services.map((service) => ({ ...service, offered: BUILT_SERVICES.offered.has(service.id) }));
 
 export const BUILT_AREAS = wallAreas(LIFE_AREAS, BUILT_WALL.tiers);
 

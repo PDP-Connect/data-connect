@@ -3,8 +3,7 @@
 
 // What a catalog's services mean to the rest of the page, and how the browser's newer catalog reaches it. One rule decides the opening's cards,
 // at build time (life.ts, momentsOnWall) and in the browser (stage.tsx): a card shows only when every service it draws on is on the wall,
-// offered or in development, and a mark shows when its service is. A service in development is named as such, on its mark and under the card
-// (development-line.tsx). A newer catalog can take cards and marks away from the page as it was built (a service it no longer lists at all) and
+// offered or in development, and a mark shows when its service is. A newer catalog can take cards and marks away from the page as it was built (a service it no longer lists at all) and
 // move a service between "offered" and "in development"; it never adds a card or a mark.
 
 import type { WallState } from "./catalog.ts";
@@ -22,15 +21,6 @@ export function servicesIn({ files, tiers }: Pick<WallState, "files" | "tiers">)
   const offered = Object.keys(tiers).filter((id) => tiers[id] === "offered");
   return { files: new Set(files), offered: new Set(offered), onWall: new Set(Object.keys(tiers)), signIn: new Set(offered.filter((id) => !files.includes(id))) };
 }
-
-/** A service as built, for the parts of the page that say which are in development. */
-export interface BuiltService {
-  readonly id: string;
-  readonly offered: boolean;
-}
-
-/** Whether a service is in development now: by the newer catalog when the browser has one, else as built. */
-export const inDevelopment = (service: BuiltService, live: Services | null): boolean => !(live ? live.offered.has(service.id) : service.offered);
 
 /** The cards to show: the positions of those whose every service is on the wall, in the order given. `drawnFrom` is each card's services. */
 export const cardsOnWall = (drawnFrom: readonly (readonly string[])[], onWall: ReadonlySet<string>): number[] =>
