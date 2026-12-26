@@ -490,6 +490,42 @@ test("a read-only ancestor this user cannot open still starts: no entry in it ca
 	});
 });
 
+test("a second start works on Windows, which refuses to flush a file open only for reading", () => {
+	const dir = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-windows-"));
+	const readOnly = new Set<number>();
+	const openSync = fs.openSync;
+	const fsyncSync = fs.fsyncSync;
+	const open = mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
+		const fd = openSync(...args);
+		if (args[1] === "r") readOnly.add(fd);
+		else readOnly.delete(fd);
+		return fd;
+	});
+	const fsync = mock.method(fs, "fsyncSync", (fd: number) => {
+		if (readOnly.has(fd)) throw Object.assign(new Error("EPERM: operation not permitted, fsync"), { code: "EPERM" });
+		fsyncSync(fd);
+	});
+	try {
+		const first = loadOrCreateInstanceIdentity(dir, { platform: "win32" }).fingerprint;
+		assert.equal(loadOrCreateInstanceIdentity(dir, { platform: "win32" }).fingerprint, first);
+	} finally {
+		open.mock.restore();
+		fsync.mock.restore();
+		fs.rmSync(dir, { force: true, recursive: true });
+	}
+});
+
+test("an identity file this user may only read still starts on other systems", { skip: cannotBeLocked }, () => {
+	const dir = fs.mkdtempSync(join(tmpdir(), "pdpp-identity-read-only-"));
+	try {
+		const first = loadOrCreateInstanceIdentity(dir, { platform: "linux" }).fingerprint;
+		fs.chmodSync(join(dir, INSTANCE_IDENTITY_FILE), 0o400);
+		assert.equal(loadOrCreateInstanceIdentity(dir, { platform: "linux" }).fingerprint, first);
+	} finally {
+		fs.rmSync(dir, { force: true, recursive: true });
+	}
+});
+
 test("Windows has no directory flush: there, and only there, folders are not flushed", { skip: cannotBeLocked }, () => {
 	withUnreadableParent((parent) => {
 		fs.chmodSync(parent, 0o300);

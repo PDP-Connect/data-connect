@@ -108,3 +108,32 @@ test("the Connect password step names the sign-out only when another browser or 
     }
   }
 });
+
+test("on Windows, only an assistant that needs remote access is told that there is none yet", async () => {
+  const { ConnectView } = await import("./connect-page.tsx");
+  const { NOT_ON_WINDOWS } = await import("../settings/reachability-errors.ts");
+  for (const [appId, told] of [["claude-code", false], ["claude", true]] as const) {
+    const dom = new JSDOM('<div id="root"></div>', { url: `http://localhost/connect-an-app?app=${appId}` });
+    const previousFetch = globalThis.fetch;
+    Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+    globalThis.fetch = async (input) => String(input).startsWith("/owner/provider")
+      ? Response.json({ provider: null })
+      : Response.json({ ok: false, code: "host_system_unsupported", message: NOT_ON_WINDOWS }, { status: 409 });
+    function Screen() {
+      const gate = usePasswordGate(true, async () => ({ ok: true as const }));
+      return <ConnectView apps={[]} appId={appId} serverAddress={{ kind: "this-computer", address: "http://localhost:7664", mcpUrl: "http://localhost:7664/mcp" }} passwordGate={gate} />;
+    }
+    const container = dom.window.document.querySelector("#root")!;
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<Screen />); });
+      const text = container.textContent ?? "";
+      assert.equal(text.includes(NOT_ON_WINDOWS), told, `${appId}: ${text}`);
+      assert.doesNotMatch(text, /could not check whether a password is set|Quit DataConnect/, appId);
+    } finally {
+      await act(async () => root.unmount());
+      globalThis.fetch = previousFetch;
+      dom.window.close();
+    }
+  }
+});

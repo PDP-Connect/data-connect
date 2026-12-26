@@ -38,7 +38,7 @@ import { ProviderSignInHint } from "./provider-sign-in-hint.tsx";
 import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
 import { type OtherSignIns, showPasswordEffect } from "../settings/other-sign-ins.ts";
 import { StayOnNotice } from "../settings/stay-on-notice.tsx";
-import { DATACONNECT_NOT_RUNNING } from "../settings/reachability-errors.ts";
+import { DATACONNECT_NOT_RUNNING, NOT_ON_WINDOWS } from "../settings/reachability-errors.ts";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
@@ -94,7 +94,7 @@ export function ConnectView({
   /** The person's zone as the server read it, for the first paint of the dated rows. */
   zone?: ViewerTimeZone;
   onStartAgain?: () => void;
-  passwordGate?: { status: PasswordStatus; serviceDown?: boolean; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null; otherSignIns?: OtherSignIns | "loading" };
+  passwordGate?: { status: PasswordStatus; serviceDown?: boolean; systemUnsupported?: boolean; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null; otherSignIns?: OtherSignIns | "loading" };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
@@ -303,14 +303,16 @@ export function ConnectView({
   const elsewhere = Boolean(withFile) && !openedHere;
   const blocked = !withFile && (!mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind));
   // An assistant on this computer that has its address needs nothing from remote access, so its trouble does not stop the steps.
-  const serviceDown = passwordGate?.serviceDown === true && (blocked || assistant.runsOn !== "this-computer");
+  const needsRemoteAccess = blocked || assistant.runsOn !== "this-computer";
+  const serviceDown = passwordGate?.serviceDown === true && needsRemoteAccess;
+  const systemUnsupported = passwordGate?.systemUnsupported === true;
   const steps: SetupStep[] = [];
   const passwordMissing = passwordGate?.status === "missing";
   const setupBlocked = blocked || passwordMissing || elsewhere;
   // `remoteAccess` is given only where DataConnect runs in the desktop app, on a computer that sleeps.
   const awakeNote = remoteAccess && assistant.runsOn === "internet" ? <p className="rr-g-second">{worksWhileAwake(assistant.name)}</p> : null;
   const addLink = mcpUrl && serverAddress.kind === "public" && mcpUrl.startsWith("https://") ? assistant.addLinkForAddress?.(mcpUrl) : undefined;
-  if (passwordGate && !elsewhere && (passwordGate.status !== "set" || passwordGate.returned)) {
+  if (passwordGate && !elsewhere && !systemUnsupported && (passwordGate.status !== "set" || passwordGate.returned)) {
     steps.push({
       title: CHOOSE_PASSWORD,
       state: passwordGate.status === "set" ? "done" : "current",
@@ -468,7 +470,7 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${withFile ? "the " : ""}${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
       {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
-      {member || unread || passwordGate?.serviceDown ? null : <StayOnNotice />}
+      {member || unread || passwordGate?.serviceDown || systemUnsupported ? null : <StayOnNotice />}
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>
@@ -478,6 +480,8 @@ export function ConnectView({
             </Row>
           </RowGroup>
         </>
+      ) : systemUnsupported && needsRemoteAccess ? (
+        <FailureNotice>{NOT_ON_WINDOWS}</FailureNotice>
       ) : serviceDown ? (
         // One cause, said once in place of the steps: no step shows a failure of its own.
         <FailureNotice retry={<Button tone="outlined" onClick={passwordGate?.checkAgain} type="button">{TRY_AGAIN_LABEL}</Button>}>
