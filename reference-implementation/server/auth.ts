@@ -8653,7 +8653,8 @@ async function resolveCimdClientForGrant(
     onCimdTransportFailure?: (event: CimdTransportFailureEvent) => void;
   } = {}
 ): Promise<RegisteredClient | null> {
-  const { isCimdClientId, validateCimdUrl, fetchCimdDocument, buildCimdRegisteredClient } = await import("./cimd.ts");
+  const { isCimdClientId, validateCimdUrl, fetchCimdDocument, buildCimdRegisteredClient, HOSTED_CLIENT_GRANT_TYPES } =
+    await import("./cimd.ts");
 
   if (!isCimdClientId(clientId)) {
     return null;
@@ -8680,6 +8681,7 @@ async function resolveCimdClientForGrant(
         const doc = {
           client_id: clientId,
           client_name: localDoc.client_name,
+          grant_types: [...HOSTED_CLIENT_GRANT_TYPES],
           logo_uri: localDoc.logo_uri,
           redirect_uris: localDoc.redirect_uris,
           token_endpoint_auth_method: "none",

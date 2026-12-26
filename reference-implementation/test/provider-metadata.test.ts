@@ -834,7 +834,7 @@ test("person-owned CIMD documents are served as stable client metadata documents
     assert.deepEqual(body, {
       client_id: `${publicOrigin}/oauth/client-metadata/${documentId}`,
       client_name: "Claude Code",
-      grant_types: ["authorization_code"],
+      grant_types: ["authorization_code", "refresh_token"],
       redirect_uris: ["http://localhost:1455/callback"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
@@ -1305,7 +1305,7 @@ test("explicit browser-facing public urls drive metadata, device verification, a
             purpose_code: "https://pdpp.dev/purpose/recommendation",
             purpose_description: "Review top artists",
             retention: { max_duration: "P30D", on_expiry: "delete" },
-            source: { id: "https://registry.pdpp.dev/connectors/spotify", kind: "connector" },
+            source: { id: "https://registry.pdpp.dev/connectors/spotify" },
             streams: [{ fields: ["*"], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },
