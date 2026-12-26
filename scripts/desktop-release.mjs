@@ -160,7 +160,7 @@ function prepare() {
     .object.sha
   let target = main
   if (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch") {
-    git(["fetch", "--quiet", "origin", main])
+    git(["fetch", "--quiet", "--tags", "origin", main])
     target = newestAppCommit(main)
   }
   if (sha !== target) {
@@ -170,6 +170,15 @@ function prepare() {
   const { base, version, releases, tags, reason } = releasePlan(repo, "HEAD", sha)
   if (reason) {
     console.log(reason)
+    return
+  }
+  // A person can release a later commit that changes only the website. When the checks of this commit are run again
+  // after that, it must not become a second release, or the newest one made from older code.
+  const later = git(["tag", "--contains", sha])
+    .split("\n")
+    .find(tag => releases.some(r => r.tag_name === tag) && git(["rev-parse", `${tag}^{commit}`]) !== sha)
+  if (later) {
+    console.log(`This commit is already part of ${later}`)
     return
   }
   const tag = `v${version}`

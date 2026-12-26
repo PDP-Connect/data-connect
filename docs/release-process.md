@@ -47,7 +47,7 @@ On the first npm run with no reachable `npm-v*` tag, `npm-release-tags.mjs` read
 
 ## Manual runs and recovery
 
-Re-run the failed automatic workflow in Actions, or dispatch `desktop-release.yml` on `main`. Dispatch requires successful `client-tests` and `reference-implementation` push runs for the exact commit too. A draft at that SHA can be rebuilt and published without moving its tag. A newer commit that changes the app supersedes old automatic work; dispatch releases the current head only, whatever it changes.
+Re-run the failed automatic workflow in Actions, or dispatch `desktop-release.yml` on `main`. Dispatch requires successful `client-tests` and `reference-implementation` push runs for the exact commit too. A draft at that SHA can be rebuilt and published without moving its tag. If a merge that changes only the website follows an app commit whose checks failed, run the checks of the app commit again: the website's merge does not release it. A commit that a later release already contains is not released again. A newer commit that changes the app supersedes old automatic work; dispatch releases the current head only, whatever it changes.
 
 Existing manual commands remain available:
 
