@@ -13,6 +13,9 @@
  * and which records the screen shows. Reading a screen again reads exactly those records, so records that arrive later
  * neither move nor hide anything, and no walk is repeated.
  *
+ * Records with the same date have the order in which the database returns a page. The next page starts there in the same
+ * order, so a page is never sorted again here. Between partitions only the first row of each is compared.
+ *
  * Boundary rules: as `rs-explore-timeline`. Reads go through the dependencies; no server module is imported.
  */
 
@@ -30,8 +33,6 @@ import {
   normalizeScope,
   type PartitionBucket,
   type PartitionCursorPosition,
-  type PartitionPageInput,
-  type PartitionPageResult,
   type PartitionRow,
   partitionRowToRecord,
   pinPlacementMode,
@@ -199,27 +200,6 @@ async function walkBack(
   return { found, stoppedAt: null };
 }
 
-/**
- * A page of a partition's named matches. Each of them is read to know its date, so a long list is read in pieces, and
- * other requests go in between.
- */
-async function namedPage(
-  page: PartitionPageInput,
-  keys: readonly string[],
-  deps: ExploreTimelineDependencies
-): Promise<PartitionPageResult> {
-  let rows: PartitionRow[] = [];
-  let hasMore = false;
-  for (let start = 0; start < keys.length; start += WALK_PIECE) {
-    // biome-ignore lint/performance/noAwaitInLoops: one piece at a time is the point.
-    const piece = await deps.fetchPartitionPage({ ...page, recordKeys: keys.slice(start, start + WALK_PIECE) });
-    rows = [...rows, ...piece.rows].sort(compareRowsDesc);
-    hasMore ||= piece.hasMore || rows.length > page.limit;
-    rows = rows.slice(0, page.limit);
-  }
-  return { hasMore, rows };
-}
-
 /** The records of a screen as they are now, in the order they were shown; a deleted one is left out. */
 async function readShown(
   shown: readonly ShownRecord[],
@@ -301,7 +281,7 @@ export async function executeExploreWordSearch(
       {
         ...walk,
         deps: keys
-          ? { ...deps, fetchPartitionPage: (page) => namedPage(page, keys.get(partitionKey(page)) ?? [], deps) }
+          ? { ...deps, fetchPartitionPage: (page) => deps.fetchPartitionPage({ ...page, recordKeys: keys.get(partitionKey(page)) ?? [] }) }
           : deps,
       },
       {

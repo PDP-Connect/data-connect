@@ -5,7 +5,8 @@
  * "Newest first" for a search in Explore: what a person sees, on SQLite and PostgreSQL.
  *
  * Risks: a match is missing, shown twice or out of order when the search needs several requests; records that arrive
- * later move a page that is read again; one person finds another person's record; the walk and the word index disagree
+ * later move a page that is read again; records with the same date are lost or repeated where the database sorts their
+ * keys in another order than JavaScript; one person finds another person's record; the walk and the word index disagree
  * about what matches. The expected lists are written down from the fixture, never read back from the code under test.
  */
 
@@ -73,6 +74,7 @@ const day = (n: number): string => new Date(Date.UTC(2024, 0, n)).toISOString();
 const personOf = (id: string): PersonScope => personScopeFromOwnerToken({ tokenInfo: { subject_id: id } });
 const ANNA = personOf("owner_local");
 const BEN = personOf("person_ben");
+const CLEO = personOf("person_cleo");
 
 async function connect(id: string, ownerSubjectId: string): Promise<void> {
   await createRequestConnectorInstanceStore().upsert({
@@ -156,6 +158,13 @@ const MIXED_QUERIES = [
   "mail-server", "https://example.org/a-b?c=d_e", "example.org", "two words", "words two", '"good morning"', "morning good",
   "istanbul", "ilik", "o'clock", "x".repeat(3000), "x".repeat(2999), "!!!", "nothing",
 ];
+
+/** Keys that a language-aware database order and a comparison of characters sort differently, all on one date. */
+const SAME_DATE_KEYS = Array.from({ length: 60 }, (_, n) => {
+  const start = ["a", "B", "b", "-", "_", "\u{1f389}", "\uff21"][n % 7];
+  const letter = String.fromCharCode((n % 2 ? 65 : 97) + ((n * 7) % 26));
+  return `${start}${letter}${n % 3 ? "-" : "_"}${n}`;
+});
 
 function defineTests(name: string, isPostgres: boolean, withDatabase: (run: () => Promise<void>) => Promise<void>): void {
   test(`${name}: a search by date finds everything, once, in order, for one person`, { timeout: 180_000 }, async (t) => {
@@ -266,6 +275,46 @@ function defineTests(name: string, isPostgres: boolean, withDatabase: (run: () =
         assert.deepEqual([await count("cafe"), await count("東京"), await count("two words"), await count("!!!")], [2, 1, 2, 0]);
       });
 
+      await t.test("records with the same date are all found, once, in one order", async () => {
+        const all: string[] = [];
+        for (const connection of ["cleo_mail", "cleo_blog"]) {
+          await connect(connection, "person_cleo");
+          for (const key of SAME_DATE_KEYS) {
+            await save(connection, "letters", key, { created_at: day(3), title: "harbour" });
+            all.push(`${connection} ${key}`);
+          }
+        }
+        await drainConnectorInstanceIndexWork();
+        if (isPostgres) {
+          const { rows } = await postgresQuery("SELECT DISTINCT record_key FROM records ORDER BY record_key", []);
+          const keys = rows.map((row) => row.record_key as string);
+          assert.notDeepEqual(keys, [...keys].sort(), "this database sorts as JavaScript does, so the test shows nothing");
+        }
+        for (const [method, limits] of Object.entries({
+          named: { namedPiece: 7 },
+          walk: { namedMatches: 0, walkRecords: 50 },
+        } satisfies Record<string, Limits>)) {
+          const read = async (limit: number): Promise<string[]> => {
+            const found: string[] = [];
+            let page = await search(CLEO, "harbour", limits, { limit });
+            for (let requests = 1; ; requests += 1) {
+              found.push(...page.data.map((record) => `${record.connector_instance_id} ${record.record_key}`));
+              assert.ok(requests < 100, "the search ends");
+              if (!page.has_more) {
+                return found;
+              }
+              const unfinished = page.searched_back_to !== null;
+              page = await search(CLEO, "harbour", limits, { cursor: page.page_cursor, limit, read: unfinished ? "fill" : "next" });
+            }
+          };
+          const small = await read(7);
+          const missing = all.filter((record) => !small.includes(record)).length;
+          const repeated = small.length - new Set(small).size;
+          assert.deepEqual({ method, missing, repeated }, { method, missing: 0, repeated: 0 });
+          assert.deepEqual(small, await read(100), `${method}: the size of a screen does not change the order`);
+        }
+      });
+
       // Last: these change the data.
       for (const [method, limits] of Object.entries(METHODS)) {
         await t.test(`${method}: screens read again stay as they were when matching records arrive`, async () => {
@@ -311,6 +360,8 @@ if (configuredPostgresTestUrl) {
         closeConnections: closePostgresStorage,
         connectionString,
         databaseName: `pdpp_explore_words_${process.pid.toString(16)}`,
+        // Sorts as a usual installation (en_US). A test server often has the plain "C" order, which hides mistakes.
+        databaseOptions: "TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C' LOCALE_PROVIDER icu ICU_LOCALE 'en-US'",
       },
       async (databaseUrl) => {
         initDb(":memory:");
