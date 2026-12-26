@@ -63,6 +63,8 @@ export function mountOwnerPasswordDialog(document, { invoke, clipboard, generate
     reveal(true);
   });
 
+  passwordInput.focus();
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     void submitPassword();

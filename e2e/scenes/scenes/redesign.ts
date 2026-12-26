@@ -20,7 +20,7 @@ const healthyAssistantPage = (expect: string) => ({
 const claudeDesktopPage = (button: string, trouble: string) => ({
   path: "/connect-an-app?app=claude-desktop",
   expect: button,
-  also: ["You need the Claude app on this computer.", "Claude may say that it has not verified this extension.", "Removing the extension in Claude does not end it.", "Use Claude on the web or your phone instead", trouble],
+  also: ["You need the Claude app on this computer. Sign in there first.", "Claude may say that it has not verified this extension.", "Removing the extension in Claude does not end it.", "Use Claude on the web or your phone instead", trouble],
   absent: ["Get an address", "can’t check remote access"],
   healthyReachability: true,
 } as const)
