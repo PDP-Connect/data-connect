@@ -3,6 +3,7 @@
 
 import {
   chmodSync,
+  copyFileSync,
   cpSync,
   existsSync,
   mkdtempSync,
@@ -10,10 +11,12 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, sep } from "node:path"
@@ -22,6 +25,8 @@ import { load } from "js-yaml"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   assertBundledNgrok,
+  assertConnectorArchiveReader,
+  assertStageUsesWorkspacePatches,
   assertStageUsesWorkspaceLock,
   buildManifest,
   ensureHostDependencies,
@@ -995,21 +1000,29 @@ describe("reference stack staging contract", () => {
         "minimumReleaseAge: 2880",
         "minimumReleaseAgeExclude:",
         "  - fresh-package@1.0.0",
+        "patchedDependencies:",
+        "  tsx: vendor/tsx.patch",
         "",
       ].join("\n")
     )
+    mkdirSync(join(project, "vendor"))
+    writeFileSync(join(project, "vendor", "tsx.patch"), "fixture patch\n")
     const resolvedLock = [
       "lockfileVersion: '9.0'",
+      "patchedDependencies:",
+      "  tsx: abc123",
       "importers:",
       "  .:",
       "    devDependencies:",
       "      tsx:",
       "        specifier: ^4.23.13",
-      "        version: 4.23.13",
+      "        version: 4.23.13(patch_hash=abc123)",
       "  reference-implementation: {}",
       "packages:",
       "  tsx@4.23.13:",
       "    resolution: {integrity: sha512-fixture}",
+      "snapshots:",
+      "  tsx@4.23.13(patch_hash=abc123): {}",
       "",
     ].join("\n")
     writeFileSync(join(project, "pnpm-lock.yaml"), resolvedLock)
@@ -1085,6 +1098,9 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     expect(stageWorkspace.minimumReleaseAgeExclude).toEqual([
       "fresh-package@1.0.0",
     ])
+    // An override and the patch that goes with it reach the stage together.
+    expect(stageWorkspace.patchedDependencies).toEqual({ tsx: "vendor/tsx.patch" })
+    expect(readFileSync(join(stage, "vendor", "tsx.patch"), "utf8")).toBe("fixture patch\n")
     // The rebuild runs the install scripts of the native packages on purpose.
     const rebuild = invocations.find(
       invocation => invocation.args[0] === "rebuild"
@@ -1095,6 +1111,60 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
       "patchright",
       "patchright-core",
     ])
+  })
+
+  const patchLock = (hash, key) =>
+    ["lockfileVersion: '9.0'", ...(hash ? ["patchedDependencies:", `  some-lib: ${hash}`] : []), "snapshots:", `  ${key}: {}`, ""].join("\n")
+
+  it.each([
+    ["patched as in the workspace", "aaa", "some-lib@1.0.0(patch_hash=aaa)", null],
+    ["not patched", null, "some-lib@1.0.0", /missing patches.*some-lib/],
+    ["patched with another patch", "bbb", "some-lib@1.0.0(patch_hash=bbb)", /missing patches.*some-lib/],
+    ["installed without the patch it names", "aaa", "some-lib@1.0.0", /missing patches.*some-lib/],
+    ["not installed", "aaa", "other-lib@1.0.0", /missing patches.*some-lib/],
+  ])("checks each workspace patch in the stage: %s", (_name, hash, key, refusal) => {
+    const [project, stage] = ["project", "stage"].map(name => {
+      const root = mkdtempSync(join(tmpdir(), `reference-stack-patch-${name}-`))
+      temporaryRoots.push(root)
+      return root
+    })
+    writeFileSync(join(project, "pnpm-workspace.yaml"), "patchedDependencies:\n  some-lib: vendor/some-lib.patch\n")
+    writeFileSync(join(project, "pnpm-lock.yaml"), patchLock("aaa", "some-lib@1.0.0(patch_hash=aaa)"))
+    writeFileSync(join(stage, "pnpm-lock.yaml"), patchLock(hash, key))
+    const check = () => assertStageUsesWorkspacePatches(project, stage)
+    if (refusal) expect(check).toThrow(refusal)
+    else expect(check).not.toThrow()
+  })
+
+  it("stops the staging when the staged connector reader cannot read a real package archive", () => {
+    const name = "@opendatalabs/data-connectors-tools"
+    const root = projectRoot
+    const rootPackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+    const archive = { ...rootPackage.dependencies, ...rootPackage.devDependencies }[name].slice("file:".length)
+    const workspaceCopy = realpathSync(join(root, "node_modules", name))
+    const stageWith = install => {
+      const stage = mkdtempSync(join(tmpdir(), "reference-stack-reader-"))
+      temporaryRoots.push(stage)
+      mkdirSync(join(stage, "vendor"))
+      mkdirSync(join(stage, "node_modules", "@opendatalabs"), { recursive: true })
+      copyFileSync(join(root, archive), join(stage, archive))
+      writeFileSync(join(stage, "package.json"), JSON.stringify({ dependencies: { [name]: `file:${archive}` } }))
+      install(stage, join(stage, "node_modules", name))
+      return stage
+    }
+    const patched = stageWith((_stage, target) => symlinkSync(workspaceCopy, target, "junction"))
+    expect(() => assertConnectorArchiveReader(patched, process.execPath)).not.toThrow()
+
+    // The same package as it is packed, without the patch, beside the same tar library.
+    const unpatched = stageWith((stage, target) => {
+      execFileSync("tar", ["-xzf", join(stage, archive), "-C", join(stage, "vendor")])
+      renameSync(join(stage, "vendor", "package"), target)
+      const scope = join(workspaceCopy, "..", "..")
+      for (const library of readdirSync(scope).filter(entry => entry !== "@opendatalabs" && !entry.startsWith("."))) {
+        symlinkSync(realpathSync(join(scope, library)), join(stage, "node_modules", library), "junction")
+      }
+    })
+    expect(() => assertConnectorArchiveReader(unpatched, process.execPath)).toThrow(/cannot unpack a connector/)
   })
 
   // A pnpm lock as the project writes it, after pnpm's own first document.

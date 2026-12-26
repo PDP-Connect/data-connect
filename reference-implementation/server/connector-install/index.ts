@@ -21,7 +21,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { declaredRecordIdentityGeneration } from "../record-identity-generation.ts";
 import { crashPoint } from "../crash-point.ts";
@@ -447,9 +447,11 @@ function canonicalManifestKey(manifest: Record<string, unknown>): string | null 
   return raw ? (canonicalConnectorKey(raw) ?? raw) : null;
 }
 
-function assertNoSymlinkComponents(path: string): void {
-  let current: string = sep;
-  for (const part of resolve(path).slice(sep.length).split(sep)) {
+// On Windows the folders above the data folder, and the data folder itself, may be links: people move their
+// profile to another drive that way. What is inside the data folder is never reached through a link.
+function assertNoSymlinkComponents(path: string, dataDir: string): void {
+  let current = process.platform === "win32" ? resolve(dataDir) : "/";
+  for (const part of relative(current, resolve(path)).split(sep)) {
     if (!part) {
       continue;
     }
@@ -467,13 +469,28 @@ function assertNoSymlinkComponents(path: string): void {
   }
 }
 
+/**
+ * The folder that holds one installed release. Every place that builds or compares this path asks here.
+ *
+ * It is named after the digest, `sha256:<hex>`. Windows refuses a colon in a name, so there it is `sha256-<hex>`.
+ * Other systems keep the colon: a stored install is accepted only at this exact path.
+ */
+export function installedReleaseRoot(
+  dataDir: string,
+  connectorId: string,
+  digest: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  return resolve(dataDir, "connectors", connectorId, platform === "win32" ? digest.replace(":", "-") : digest);
+}
+
 function removePublishedRootSafely(root: string, dataDir: string, connectorId: string, digest: string): void {
-  const expectedRoot = resolve(dataDir, "connectors", connectorId, digest);
+  const expectedRoot = installedReleaseRoot(dataDir, connectorId, digest);
   if (resolve(root) !== expectedRoot) {
     return;
   }
   try {
-    assertNoSymlinkComponents(root);
+    assertNoSymlinkComponents(root, dataDir);
     rmSync(root, { force: true, recursive: true });
   } catch {
     // Never follow a path that became symlinked while compensating a failed install.
@@ -507,12 +524,12 @@ function readVerifiedStoredFile(root: string, path: string, expected: string, ma
 }
 
 function acquireInstallLock(dataDir: string): DirectoryLock {
-  assertNoSymlinkComponents(dataDir);
+  assertNoSymlinkComponents(dataDir, dataDir);
   return acquireDirectoryLock(dataDir, ".connector-install.lock", "Another connector installation is in progress.");
 }
 
 function acquireCatalogStateLock(dataDir: string): () => void {
-  assertNoSymlinkComponents(dataDir);
+  assertNoSymlinkComponents(dataDir, dataDir);
   return acquireDirectoryLock(dataDir, ".connector-catalog.lock", "Another connector catalog refresh is in progress.")
     .release;
 }
@@ -770,11 +787,11 @@ function parseProfileText(text: string): unknown {
 function verifyStoredRecord(root: string, active: ConnectorInstallRecord, dataDir?: string): ConnectorInstallRecord {
   assertStoredRecordMetadata(active);
   const normalizedRoot = resolve(root);
-  const expectedRoot = resolve(connectorDataDir(dataDir), "connectors", active.connectorId, active.digest);
+  const expectedRoot = installedReleaseRoot(connectorDataDir(dataDir), active.connectorId, active.digest);
   if (normalizedRoot !== expectedRoot || resolve(active.root) !== normalizedRoot) {
     throw new Error("Active connector root is outside the connector data directory.");
   }
-  assertNoSymlinkComponents(normalizedRoot);
+  assertNoSymlinkComponents(normalizedRoot, connectorDataDir(dataDir));
   const manifestBytes = readVerifiedStoredFile(
     normalizedRoot, active.manifestPath, active.manifestSha256, MAX_CONFIG_BYTES
   );
@@ -1073,7 +1090,7 @@ async function installStagedEntry(options: {
       // The install locks are held and no active record points here. A
       // stopped install can leave this root behind. Replace it only after
       // freshly verifying the catalog-pinned download.
-      assertNoSymlinkComponents(options.root);
+      assertNoSymlinkComponents(options.root, connectorDataDir(options.dataDir));
       renameSync(options.root, join(transaction, "orphan"));
     }
     renameSync(staged, options.root);
@@ -1698,7 +1715,7 @@ export function createConnectorInstallService(options: {
     replaceOrphan: boolean,
     admission?: Admission
   ): Promise<ConnectorInstallRecord> => {
-      const root = join(dataDir, "connectors", connectorId, entry.digest);
+      const root = installedReleaseRoot(dataDir, connectorId, entry.digest);
       if (existsSync(root)) {
         if (existing && existing.digest === entry.digest && resolve(existing.root) === resolve(root)) {
           const inspected = await inspectActiveConnector(store, connectorId);
@@ -1733,14 +1750,14 @@ export function createConnectorInstallService(options: {
           );
         }
       }
-      assertNoSymlinkComponents(dataDir);
+      assertNoSymlinkComponents(dataDir, dataDir);
       const connectorsDir = join(dataDir, "connectors");
-      assertNoSymlinkComponents(connectorsDir);
+      assertNoSymlinkComponents(connectorsDir, dataDir);
       mkdirSync(connectorsDir, { recursive: true });
       const connectorDir = join(connectorsDir, connectorId);
-      assertNoSymlinkComponents(connectorDir);
+      assertNoSymlinkComponents(connectorDir, dataDir);
       mkdirSync(connectorDir, { recursive: true });
-      assertNoSymlinkComponents(connectorDir);
+      assertNoSymlinkComponents(connectorDir, dataDir);
       return await installStagedEntry({
         connectorId,
         dataDir,
@@ -2113,7 +2130,7 @@ export function createConnectorInstallService(options: {
             if (
               !plan &&
               existing?.digest === entry.digest &&
-              resolve(existing.root) === resolve(dataDir, "connectors", connectorId, entry.digest) &&
+              resolve(existing.root) === installedReleaseRoot(dataDir, connectorId, entry.digest) &&
               (entry.config_digest === undefined || existing.configDigest === entry.config_digest)
             ) {
               const inspected = await inspectActiveConnector(store, connectorId);
@@ -2309,8 +2326,8 @@ export function createConnectorInstallService(options: {
       await withConnectorLifecycleLock(dataDir, connectorId, async () => {
         await assertUninstallAllowed(connectorId);
         const connectorDir = join(dataDir, "connectors", connectorId);
-        assertNoSymlinkComponents(dataDir);
-        assertNoSymlinkComponents(connectorDir);
+        assertNoSymlinkComponents(dataDir, dataDir);
+        assertNoSymlinkComponents(connectorDir, dataDir);
         const retainedEntries = existsSync(connectorDir) ? readdirSync(connectorDir, { withFileTypes: true }) : [];
         if (retainedEntries.some((entry) => !entry.isDirectory())) {
           throw new Error("Connector install directory contains an unexpected or symbolic-link entry.");
@@ -2331,7 +2348,7 @@ export function createConnectorInstallService(options: {
         let restoreActiveRecord = false;
         try {
           for (const move of rootMoves) {
-            assertNoSymlinkComponents(move.original);
+            assertNoSymlinkComponents(move.original, dataDir);
             renameSync(move.original, move.moved);
             staged.push(move);
             crashPoint("connector-uninstall:after-root-move");

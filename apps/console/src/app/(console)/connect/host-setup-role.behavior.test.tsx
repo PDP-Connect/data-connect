@@ -84,7 +84,7 @@ test("when DataConnect is not running the page says so once, in place of the ste
 test("an assistant on this computer can be added while remote access cannot be checked", async () => {
   const down = { ok: false, code: "host_supervisor_unavailable", message: "x" };
   const here = { kind: "this-computer", address: "http://localhost:7664", mcpUrl: "http://localhost:7664/mcp" } as const;
-  for (const [appId, step] of [["claude-desktop", /You need the Claude app on this computer/], ["claude-code", /claude mcp add/], ["codex", /codex mcp add/]] as const) {
+  for (const [appId, step] of [["claude-desktop", /You need the Claude app on this computer\. Sign in there first\./], ["claude-code", /claude mcp add/], ["codex", /codex mcp add/]] as const) {
     const seen = await connectOnDesktop(here, down, appId);
     assert.doesNotMatch(seen.text, /can’t check remote access right now/, appId);
     assert.match(seen.text, step, appId);

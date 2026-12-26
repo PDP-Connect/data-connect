@@ -277,7 +277,10 @@ export function buildLogger({
   prettyTransportAvailable?: () => boolean;
 } = {}) {
   const options = makeLoggerOptions({ prettyTransportAvailable, quiet });
-  const logger = pino(options);
+  // Each line is written at once. Pino's own default keeps lines back and writes them at exit, and that last write never
+  // ends when nobody reads the pipe any more (sonic-boom 4.2.1 retries EPIPE forever): a server whose desktop app is
+  // gone then never exits.
+  const logger = options.transport ? pino(options) : pino(options, pino.destination({ dest: 1, sync: true }));
   if (options.transport !== undefined) {
     LOGGERS_WITH_TRANSPORT_THREAD.add(logger);
   }

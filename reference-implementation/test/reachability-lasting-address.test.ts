@@ -57,14 +57,16 @@ const step = async (service: RemoteAccessRoute, title: RegExp): Promise<RouteSte
 const answer = (service: RemoteAccessRoute, shown: RouteStep, given: Record<string, unknown> = { approve: true }) =>
   service.answer({ generation: shown.generation, stepId: shown.id, stepRevision: shown.revision, ...given });
 
-test("an assistant is offered the lasting address first, the temporary ones below, and each service once", realLibrary, async (t) => {
-  await Promise.all(([
-    ["Tailscale is not installed", "missing", false],
-    ["Tailscale is not started", "not started", false],
-    ["nobody is signed in to Tailscale", "NeedsLogin", false],
-    ["Tailscale does not allow a public address yet", "Running", false],
-    ["Tailscale is ready", "Running", true],
-  ] as const).map(([label, state, allowed]) => t.test(label, async (t) => {
+// One test for each computer: each list of the ways waits some seconds for the library's own file lock, and all five
+// together outlast one time limit on a slow machine.
+for (const [label, state, allowed] of [
+  ["Tailscale is not installed", "missing", false],
+  ["Tailscale is not started", "not started", false],
+  ["nobody is signed in to Tailscale", "NeedsLogin", false],
+  ["Tailscale does not allow a public address yet", "Running", false],
+  ["Tailscale is ready", "Running", true],
+] as const) {
+  test(`an assistant is offered the lasting address first, the temporary ones below, and each service once: ${label}`, realLibrary, async (t) => {
     const { service } = await computer(t, state, allowed);
     const [{ ways }, { ways: plain }] = await Promise.all([service.ways({ forAssistant: true }), service.ways()]);
     assert.deepEqual([ways[0]?.lifetime, ways[0]?.reach, ways[0]?.addressMayChange], ["lasting", "internet", false]);
@@ -78,8 +80,8 @@ test("an assistant is offered the lasting address first, the temporary ones belo
     // Every other use of the list keeps the library's own order: what is ready now, then what needs a setup.
     assert.equal(plain[0]!.lifetime, allowed ? "lasting" : "session");
     assert.ok(plain.some((way) => way.need === "tailnet"));
-  })));
-});
+  });
+}
 
 test("while Tailscale is starting there is no lasting way to recommend, and the owner's own address does not take its place", realLibrary, async (t) => {
   const { service } = await computer(t, "Starting");

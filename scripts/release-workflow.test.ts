@@ -371,6 +371,25 @@ function readCleanInstallBashScripts(workflow: string) {
   })
 }
 
+// The steps that install and start the packaged app, shared by clean-install
+// and add-a-source.
+function readInstallAndLaunchSteps() {
+  const action = load(
+    readFileSync(
+      resolve(
+        process.cwd(),
+        ".github/actions/install-and-launch-app/action.yml"
+      ),
+      "utf8"
+    )
+  ) as { runs: { steps: { name: string; shell: string; run: string }[] } }
+  return action.runs.steps.map(({ name, shell, run }) => ({
+    name,
+    shell,
+    script: run,
+  }))
+}
+
 // Values GitHub Actions would substitute into a run script before the runner's
 // shell ever sees it. Tests that execute a step's script have to do the same
 // substitution, because `${{ ... }}` is not shell syntax -- bash rejects it as a
@@ -400,13 +419,17 @@ function substituteActionsExpressions(script: string) {
 
 describe("release workflow", () => {
   it("keeps every clean-install Bash script portable across runner shells", () => {
-    const scripts = readCleanInstallBashScripts(readReleaseWorkflow())
+    const scripts = [
+      ...readCleanInstallBashScripts(readReleaseWorkflow()),
+      ...readInstallAndLaunchSteps().filter(({ shell }) => shell === "bash"),
+    ]
 
     expect(scripts.map(({ name }) => name)).toEqual([
       "Download release installer",
-      "Install and launch (macOS)",
       "Assert owner password not yet set and sidecars serving",
       "Collect evidence",
+      "Install and launch (Linux)",
+      "Install and launch (macOS)",
     ])
 
     for (const { name, script } of scripts) {
@@ -426,9 +449,9 @@ describe("release workflow", () => {
     // installer tools; windows-latest provides pwsh; macOS provides ps.
     const requiredCommands = [
       [0, ["gh", "mkdir", "node"]],
-      [1, ["mktemp", "hdiutil", "tee", "ditto", "codesign", "open"]],
-      [2, ["node"]],
-      [3, ["mkdir", "cp", "ls", "pwsh", "ps"]],
+      [1, ["node"]],
+      [2, ["mkdir", "cp", "ls", "pwsh", "ps"]],
+      [4, ["mktemp", "hdiutil", "tee", "ditto", "codesign", "open"]],
     ] as const
     for (const [index, commands] of requiredCommands) {
       for (const command of commands) {
@@ -439,7 +462,7 @@ describe("release workflow", () => {
       }
     }
     expect(scripts[0].script).toContain("gh release download")
-    expect(scripts[3].script).toContain("pwsh -NoProfile")
+    expect(scripts[2].script).toContain("pwsh -NoProfile")
   })
 
   // Walking the TypeScript build graph can exceed five seconds inside the mutation sandbox.
@@ -1242,12 +1265,10 @@ describe("release workflow", () => {
     expect(workflow.split("attestations: write").length - 1).toBe(1)
   })
 
-  it("finds exactly one branch installer in the preserved nsis artifact layout", () => {
-    const workflow = readReleaseWorkflow()
-    const installStep = readWorkflowStep(
-      workflow,
-      "Install and launch on a clean Windows runner"
-    )
+  it("finds exactly one installer in the preserved nsis artifact layout", () => {
+    const installStep = readInstallAndLaunchSteps().find(
+      ({ name }) => name === "Install and launch (Windows)"
+    )?.script
     const root = mkdtempSync(join(tmpdir(), "data-connect-branch-installer-"))
     const installerDirectory = join(root, "installer")
     const nsisDirectory = join(installerDirectory, "nsis")
@@ -1260,10 +1281,10 @@ describe("release workflow", () => {
       expect(readdirSync(installerDirectory)).toEqual(["nsis"])
       expect(readdirSync(nsisDirectory)).toContain(installerName)
       expect(installStep).toContain(
-        "$installers = @(Get-ChildItem 'installer' -Recurse -File -Filter '*-setup.exe')"
+        "$installers = @(Get-ChildItem $env:INSTALLER_DIR -Recurse -File -Filter '*-setup.exe')"
       )
       expect(installStep).toContain("if ($installers.Count -ne 1)")
-      expect(installStep).toContain("$installer = $installers[0]")
+      expect(installStep).toContain("-FilePath $installers[0].FullName")
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -1317,7 +1338,7 @@ describe("release workflow", () => {
 
     expect(workflow).toContain("permissions:\n  contents: read")
     expect(workflow).toContain(
-      "publish:\n    if: inputs.publish_tag != '' || github.event_name == 'release'\n    needs: build"
+      "publish:\n    if: inputs.publish_tag != '' || github.event_name == 'release'\n    needs: [build, add-a-source]"
     )
     expect(workflow).toContain("permissions:\n      contents: write")
     expect(stagedArtifacts).toContain("if: inputs.publish_tag != '' || github.event_name == 'release'")
@@ -1338,6 +1359,37 @@ describe("release workflow", () => {
     expect(publishArtifacts).toContain(
       'gh release upload "$RELEASE_TAG" "${artifacts[@]}" --clobber'
     )
+  })
+
+  it("adds a source with every built installer before anything is published", () => {
+    const { jobs } = load(readReleaseWorkflow()) as {
+      jobs: Record<
+        string,
+        {
+          needs: string | string[]
+          strategy: { matrix: { include: { artifact_key?: string }[] } }
+        }
+      >
+    }
+    const workflow = readReleaseWorkflow()
+    const built = [...workflow.slice(0, workflow.indexOf("\n  add-a-source:"))
+      .matchAll(/"?artifact_key"?: ?"?([a-z0-9-]+)/g)].map(match => match[1])
+    const tried = jobs["add-a-source"].strategy.matrix.include.map(
+      ({ artifact_key }) => artifact_key
+    )
+    expect(new Set(tried)).toEqual(new Set(built))
+    expect(tried).toHaveLength(4)
+    expect(jobs.publish.needs).toContain("add-a-source")
+    expect(jobs.passed.needs).toContain("add-a-source")
+    const step = readWorkflowStep(workflow, "Add a source and read its record")
+    expect(step).toContain("scripts/add-source-acceptance.mjs")
+    expect(step).not.toContain("continue-on-error")
+    // A second start reads the data of the first one, and can fail by itself.
+    const restart = workflow.indexOf("uses: ./.github/actions/restart-app")
+    expect(restart).toBeGreaterThan(workflow.indexOf(step))
+    expect(
+      readWorkflowStep(workflow, "Find the source and its record after the restart")
+    ).toContain("--after-restart")
   })
 
   it("publishes the Core image only from the release workflow", () => {
@@ -1396,21 +1448,37 @@ describe("release workflow", () => {
     }
     const scenarios: Array<[Trigger, string[]]> = [
       [{ event: "workflow_dispatch", releaseTag: "v2.4.0" }, ["clean-install"]],
-      [{ event: "workflow_dispatch", releaseTag: "" }, ["build"]],
+      [
+        { event: "workflow_dispatch", releaseTag: "" },
+        ["build", "add-a-source"],
+      ],
       [{ event: "pull_request" }, ["build"]],
       [{ event: "merge_group" }, ["build"]],
       [{ event: "push" }, ["build"]],
       [
         { event: "workflow_run", publishTag: "v1.2.3" },
-        ["build", "publish", "publish-core-image", "promote-core-latest"],
+        [
+          "build",
+          "add-a-source",
+          "publish",
+          "publish-core-image",
+          "promote-core-latest",
+        ],
       ],
       [
         { event: "release" },
-        ["build", "publish", "publish-core-image", "promote-core-latest"],
+        [
+          "build",
+          "add-a-source",
+          "publish",
+          "publish-core-image",
+          "promote-core-latest",
+        ],
       ],
     ]
     const jobs = [
       "build",
+      "add-a-source",
       "publish",
       "publish-core-image",
       "promote-core-latest",

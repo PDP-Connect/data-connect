@@ -41,6 +41,11 @@ describe("the owner password window", () => {
     expect(native).toContain('.title("DataConnect - Choose a password")');
   });
 
+  it("is ready to type in when it opens", () => {
+    const { input } = open();
+    expect(document.activeElement).toBe(input);
+  });
+
   it("says one thing, wherever the window is opened from", () => {
     const said = "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.";
     document.body.innerHTML = body;
