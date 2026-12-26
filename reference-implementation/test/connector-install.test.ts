@@ -65,6 +65,8 @@ const RE_INSTALL_IN_PROGRESS = /Another connector installation is in progress/;
 const RE_INSTALL_PAST_DEADLINE = /exceeded its deadline at .* and has not stopped/;
 const RE_DERIVED_REPAIR_FAILED = /derived repair failed/;
 const RE_SYMBOLIC_LINK = /symbolic-link/;
+// Windows makes a junction without special rights. Other systems ignore the kind.
+const FOLDER_LINK = "junction";
 const RE_UPDATE_FAILED = /crashed while staging update/;
 const RE_UPDATE_TARGET_MISSING = /no verified update target/;
 const RE_REGISTRATION_FAILED = /manifest registration failed/;
@@ -875,7 +877,7 @@ test("reinstall refuses to replace a symlinked active digest root", async () => 
     });
     const active = await service.install("github", digest);
     rmSync(active.root, { force: true, recursive: true });
-    symlinkSync(outsideDir, active.root, "dir");
+    symlinkSync(outsideDir, active.root, FOLDER_LINK);
 
     assert.deepEqual(await service.status(), []);
     await assert.rejects(() => service.install("github", digest), /already exists without a matching active record/);
@@ -932,7 +934,7 @@ test("a symlinked active path component fails closed", async () => {
     mkdirSync(join(outsideDir, "dist"), { recursive: true });
     writeFileSync(join(outsideDir, "dist", "collection-profile.mjs"), "export {};\n");
     rmSync(join(active.root, "dist"), { force: true, recursive: true });
-    symlinkSync(join(outsideDir, "dist"), join(active.root, "dist"), "dir");
+    symlinkSync(join(outsideDir, "dist"), join(active.root, "dist"), FOLDER_LINK);
     assert.equal((await inspectActiveConnector(createFileConnectorInstallStore(dataDir), "github")).status, "invalid");
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
@@ -944,7 +946,7 @@ test("a symlinked connectors parent is refused before publication", async () => 
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   const outsideDir = mkdtempSync(join(tmpdir(), "pdpp-connector-outside-"));
   try {
-    symlinkSync(outsideDir, join(dataDir, "connectors"), "dir");
+    symlinkSync(outsideDir, join(dataDir, "connectors"), FOLDER_LINK);
     const service = createConnectorInstallService({
       catalogLoader: async () => [entry],
       dataDir,
@@ -957,6 +959,34 @@ test("a symlinked connectors parent is refused before publication", async () => 
     await assert.rejects(() => service.install("github", digest), RE_SYMBOLIC_LINK);
     assert.deepEqual(await service.status(), []);
     assert.deepEqual(readdirSync(outsideDir), []);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+    rmSync(outsideDir, { force: true, recursive: true });
+  }
+});
+
+test("uninstall refuses a connector folder that is reached through a link and keeps what is behind it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-uninstall-"));
+  const outsideDir = mkdtempSync(join(tmpdir(), "pdpp-connector-outside-"));
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [entry],
+      dataDir,
+      installArtifact: (root) => {
+        writeFixture(root);
+      },
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    await service.install("github", digest);
+    const connectorsDir = join(dataDir, "connectors");
+    renameSync(connectorsDir, join(outsideDir, "connectors"));
+    symlinkSync(join(outsideDir, "connectors"), connectorsDir, FOLDER_LINK);
+    const kept = readdirSync(join(outsideDir, "connectors", "github"));
+    assert.equal(kept.length, 1);
+
+    await assert.rejects(() => service.uninstall("github"));
+    assert.deepEqual(readdirSync(join(outsideDir, "connectors", "github")), kept);
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
     rmSync(outsideDir, { force: true, recursive: true });

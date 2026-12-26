@@ -21,7 +21,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, parse, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { declaredRecordIdentityGeneration } from "../record-identity-generation.ts";
 import { crashPoint } from "../crash-point.ts";
@@ -448,8 +448,10 @@ function canonicalManifestKey(manifest: Record<string, unknown>): string | null 
 }
 
 function assertNoSymlinkComponents(path: string): void {
-  let current: string = sep;
-  for (const part of resolve(path).slice(sep.length).split(sep)) {
+  const absolute = resolve(path);
+  // The root is "/", or a drive or a share on Windows.
+  let current = parse(absolute).root;
+  for (const part of absolute.slice(current.length).split(sep)) {
     if (!part) {
       continue;
     }
