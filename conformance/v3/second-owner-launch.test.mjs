@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { retryPortStartup, startupBindError } from "../../scripts/retry-port-startup.mjs";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -40,13 +42,15 @@ async function waitForReceipt(child, path) {
 test("second fixture owner writes and reads its own record; restarting keeps both fixture ids", {
   skip: process.platform !== "linux",
   timeout: 330_000,
-}, async () => {
+}, async () => retryPortStartup(runSecondOwner));
+
+async function runSecondOwner() {
   const state = await mkdtemp(join(tmpdir(), "pdpp-second-owner-"));
   const receipt = join(state, "fixture-env.json");
   const secondReceipt = join(state, "instance", "second-owner-connection.json");
   let child;
   async function stop() {
-    if (!child || child.exitCode !== null) return;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
     const ended = once(child, "exit");
     child.kill("SIGTERM");
     await ended;
@@ -59,8 +63,19 @@ test("second fixture owner writes and reads its own record; restarting keeps bot
     const env = { ...process.env, PDPP_STATE_DIR: state, PDPP_ENV_FILE: receipt,
       PDPP_LISTEN_AS: String(as), PDPP_LISTEN_RS: String(rs), PDPP_LISTEN_CALLBACK: String(callback) };
     async function start() {
+      const log = join(state, "instance", "server.log");
+      const oldLog = existsSync(log) ? (await readFile(log)).length : 0;
       child = spawn(launcher, ["up", "--config", '{"secondOwner":true}'], { env, stdio: "ignore" });
-      return waitForReceipt(child, receipt);
+      try {
+        return await waitForReceipt(child, receipt);
+      } catch (error) {
+        // The launcher keeps its ownership receipt if teardown cannot be confirmed.
+        if (child.exitCode !== null && child.exitCode !== 0 && !existsSync(join(state, "active-server")) && existsSync(log)) {
+          // Inspect only this start's output; never print the private log.
+          throw startupBindError(error, (await readFile(log)).subarray(oldLog).toString("utf8"));
+        }
+        throw error;
+      }
     }
     const before = await start();
     const second = JSON.parse(await readFile(secondReceipt, "utf8")).SECOND_OWNER_FIXTURE_CONNECTION;
@@ -105,4 +120,4 @@ test("second fixture owner writes and reads its own record; restarting keeps bot
     await stop();
     await rm(state, { recursive: true, force: true });
   }
-});
+}

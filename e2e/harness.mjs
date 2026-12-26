@@ -21,6 +21,9 @@ import {
   refuseExternalTargets,
 } from "./harness-safety.mjs"
 
+import { StartupPortCollision, startupBindError, retryPortStartup } from "../scripts/retry-port-startup.mjs"
+export { startupBindError, retryPortStartup }
+
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, "..")
 const require = createRequire(import.meta.url)
@@ -115,38 +118,6 @@ async function settleOrTimeout(work, timeoutMs) {
     ])
   } finally {
     clearTimeout(timeout)
-  }
-}
-
-// Only an explicit listener collision is eligible for another fresh start.
-// This marker survives the owned harness only if its existing cleanup succeeds.
-class StartupPortCollision extends Error {
-  constructor(cause) {
-    super(cause.message, { cause })
-  }
-}
-
-export function startupBindError(error, diagnostic = "") {
-  const bindFailure = diagnostic.split("\n").some(line => {
-    if (/^\s*(?:Error:\s*)?listen EADDRINUSE: address already in use\b/.test(line)) return true
-    try {
-      const row = JSON.parse(line), detail = row?.err ?? row
-      return detail?.code === "EADDRINUSE" && detail?.syscall === "listen"
-    } catch { return false }
-  })
-  if (error?.code === "EADDRINUSE" || bindFailure)
-    return new StartupPortCollision(error)
-  return error
-}
-
-export async function retryPortStartup(start) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await start()
-    } catch (error) {
-      if (!(error instanceof StartupPortCollision)) throw error
-      if (attempt === 3) throw error.cause
-    }
   }
 }
 

@@ -11,6 +11,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { parseArgs as parseVerifyArgs } from "./verify-reference-stack.mjs"
 import { SERVER_LOADER_ARGS, verifyReferenceStackRoot } from "./ensure-reference-stack.js"
 import { resolveNodeBinary } from "./resolve-node-binary.mjs"
+import { StartupPortCollision, observeStartupOutput, retryPortStartup } from "./retry-port-startup.mjs"
 
 function freePort() {
   return new Promise((resolvePort, reject) => {
@@ -311,8 +312,17 @@ async function runSmoke(root) {
     : "Search by meaning: not available here, onnxruntime has no file for a Mac with an Intel processor")
   checkSignInBrowser(root, nodeBinary, await bundledBrowser())
   console.log("Signing in to a data source: the bundled browser opened a sign-in page")
+  await smokeReferenceHealth(root, nodeBinary)
+}
+
+export async function smokeReferenceHealth(root, nodeBinary) {
+  return retryPortStartup(() => startReferenceHealth(root, nodeBinary))
+}
+
+async function startReferenceHealth(root, nodeBinary) {
   const asPort = await freePort()
-  const rsPort = await freePort()
+  let rsPort = await freePort()
+  while (asPort === rsPort) rsPort = await freePort()
   // If shutdown fails, keep this directory outside the verified desktop artifact.
   const dataDir = createSmokeDataDirectory()
   let child
@@ -320,18 +330,29 @@ async function runSmoke(root) {
     child = spawn(nodeBinary, ["launch.mjs"], {
       cwd: root,
       env: smokeEnv(process.env, dataDir, asPort, rsPort),
-      stdio: ["pipe", "inherit", "inherit"],
+      stdio: ["pipe", "pipe", "pipe"],
     })
   } catch (error) {
     rmSync(dataDir, { force: true, recursive: true })
     throw error
   }
   const observed = observeChild(child)
+  const classifyStartup = observeStartupOutput(child)
   let checked
+  let startupError
   try {
     await waitForHealth(asPort, rsPort, observed)
+  } catch (error) {
+    startupError = await classifyStartup(error, observed)
+    throw startupError
   } finally {
-    checked = await stopSmokeChild(child, observed, dataDir)
+    if (startupError instanceof StartupPortCollision) {
+      // The launcher exited and both inherited output pipes closed.
+      // A removal failure must prevent a retry.
+      rmSync(dataDir, { force: true, recursive: true })
+    } else {
+      checked = await stopSmokeChild(child, observed, dataDir)
+    }
   }
   if (!checked) throw new Error("Reference stack was healthy, but shutdown was not confirmed")
   console.log(`Reference stack health routes returned 200 on ${asPort}/${rsPort}`)

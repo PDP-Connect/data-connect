@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import test from "node:test"
@@ -187,3 +187,49 @@ test("smoke runs the Console from a copy and leaves the staged tree untouched", 
     rmSync(projectRoot, { force: true, recursive: true })
   }
 })
+
+for (const collision of [true, false]) {
+  test(`Console only retries a startup listener collision (collision=${collision})`, async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), "pdpp-console-smoke-test-"))
+    const stage = join(projectRoot, "src-tauri/target/release/reference-stack/console")
+    const attempts = join(projectRoot, "attempts")
+    mkdirSync(stage, { recursive: true })
+    writeFileSync(join(stage, "launch.mjs"), `
+import { appendFileSync, existsSync } from "node:fs"
+import { createServer } from "node:http"
+import { createHash } from "node:crypto"
+const file = ${JSON.stringify(attempts)}
+const hadAttempt = existsSync(file)
+appendFileSync(file, process.env.PORT + "\\n")
+if (!hadAttempt) {
+  console.error(${JSON.stringify(collision ? "Error: listen EADDRINUSE: address already in use 127.0.0.1:PORT" : "Error: broken configuration")})
+  process.exit(1)
+}
+const server = createServer((req, res) => {
+  const body = "fixture"
+  if (req.url === "/") { res.setHeader("content-type", "text/html"); return res.end("<html>test</html>") }
+  if (req.url === "/favicon.ico") { res.writeHead(307, {location: "/icon"}); return res.end() }
+  if (req.url === "/icon") {res.setHeader("content-type", "image/svg+xml"); return res.end("<svg></svg>")}
+  if (req.url === "/.well-known/skills/index.json") {
+    return res.end(JSON.stringify({skills:[{files:[{url:"http://127.0.0.1/file",repo_path:"file",bytes:body.length,sha256:createHash("sha256").update(body).digest("hex")}]}]}))
+  }
+  if (req.url === "/file") return res.end(body)
+  if (req.url === "/llms-full.txt") return res.end("## file")
+  res.end("{}")
+})
+server.listen(Number(process.env.PORT), "127.0.0.1")
+process.stdin.resume()
+process.stdin.on("end", () => server.close(() => process.exit(0)))
+`)
+    try {
+      const start = () => smokeConsoleStack({ nodeBinary: process.execPath, projectRoot, requestOptions: { totalMs: 3000 } })
+      if (collision) await start()
+      else await assert.rejects(start(), /Console exited/)
+      const ports = readFileSync(attempts, "utf8").trim().split("\n")
+      assert.equal(ports.length, collision ? 2 : 1)
+      assert.equal(new Set(ports).size, ports.length)
+    } finally {
+      rmSync(projectRoot, { force: true, recursive: true })
+    }
+  })
+}
