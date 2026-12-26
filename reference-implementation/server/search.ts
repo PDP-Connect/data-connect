@@ -3747,7 +3747,8 @@ function rankSqliteFtsMatches({
   person: PersonScope;
   wanted: readonly SqliteFtsWindow[];
 }): Map<string, SqliteFtsWindowRow[]> {
-  const own = sqlitePersonConnectionFilter(person, "place.c1");
+  // The lists of other people are dropped before the walk, so that this is asked once for each list and not for each match.
+  const own = sqlitePersonConnectionFilter(person, "value->>'instance'");
   const byPlace = sqliteByPlace();
   const windows = new Map<string, SqliteFtsWindowRow[]>();
   // REVIEWED-DYNAMIC: the window size is a numeric literal. MATERIALIZED, because bm25() works only where the MATCH is,
@@ -3763,13 +3764,14 @@ function rankSqliteFtsMatches({
         WITH wanted AS MATERIALIZED (
           SELECT key AS number, value->>'instance' AS instance_id, value->>'stream' AS stream, value->>'field' AS field
           FROM json_each(?)
+          WHERE ${own.sql}
         ), matches AS MATERIALIZED (
           SELECT lsi.rowid AS id, wanted.number AS number, bm25(lexical_search_index) AS score
           FROM lexical_search_index lsi
           CROSS JOIN lexical_search_index_content place ${byPlace} ON place.id = lsi.rowid
           CROSS JOIN wanted
             ON wanted.instance_id = place.c1 AND wanted.stream = place.c2 AND wanted.field = place.c4
-          WHERE lsi.text MATCH ? AND ${own.sql}
+          WHERE lsi.text MATCH ?
         )
         SELECT place.c1 AS instance_id, place.c2 AS stream, place.c4 AS field, place.c3 AS record_key, best.score AS score
         FROM (SELECT *, row_number() OVER (PARTITION BY number ORDER BY score, id) AS nth FROM matches) best
@@ -3777,7 +3779,7 @@ function rankSqliteFtsMatches({
         WHERE best.nth <= ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
         ORDER BY best.score, best.id
       `,
-    [JSON.stringify(wanted), ftsQuery, ...own.binds]
+    [JSON.stringify(wanted), ...own.binds, ftsQuery]
   )) {
     const key = sqliteFtsWindowKey(row.instance_id, row.stream, row.field);
     const rows = windows.get(key) ?? [];
