@@ -548,6 +548,7 @@
     "server/routes/rs-read.ts#serveReferences.readRecord": 1,
     "server/scheduler-manager-factory.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
     "server/search-index-reconcile.ts#(module)": 1,
+    "server/search-semantic.ts#(module)": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1,
     "server/source-holds.ts#(module)": 1,
     "server/stores/history-token-upgrade-store.ts#(module)": 1,
