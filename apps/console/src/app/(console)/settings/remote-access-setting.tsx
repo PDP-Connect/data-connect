@@ -546,6 +546,13 @@ export function RemoteAccessSetting({
     </div>
   );
 
+  const turningOn = (headline: string, words: string | null) => (
+    <section aria-label="Turning on" className="grid">
+      <StatusRow headline={headline} rest={words} />
+      <div className="grid gap-3 py-3">{turnOffButton}</div>
+    </section>
+  );
+
   function screen(): ReactNode {
     switch (view.screen) {
       case "unknown":
@@ -557,20 +564,10 @@ export function RemoteAccessSetting({
           </BoundedLoading>
         );
       case "starting":
-        return (
-          <section aria-label="Turning on" className="grid">
-            <StatusRow headline={view.headline} rest={view.words} />
-            <div className="grid gap-3 py-3">{turnOffButton}</div>
-          </section>
-        );
+        return turningOn(view.headline, view.words);
       case "needs-you":
         if (alreadyAnswered) {
-          return (
-            <section aria-label={HEADLINE_TURNING_ON} className="grid">
-              <StatusRow headline={HEADLINE_TURNING_ON} />
-              <div className="grid gap-3 py-3">{turnOffButton}</div>
-            </section>
-          );
+          return turningOn(HEADLINE_TURNING_ON, null);
         }
         return (
           <section aria-label={view.headline ?? view.step?.title ?? NEEDS_YOU} className="grid gap-3">
