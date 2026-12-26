@@ -85,9 +85,12 @@ function repack(appDir, appImage) {
       homedir(),
       ".cache",
       "tauri",
+      "linuxdeploy-plugin-appimage-x86_64",
       "linuxdeploy-plugin-appimage.AppImage"
     )
-    if (!existsSync(plugin)) throw new Error("No AppImage repacker available")
+    if (!existsSync(plugin)) {
+      throw new Error(`No AppImage repacker available at ${plugin}`)
+    }
 
     const repackDir = mkdtempSync(join(appImageDir, ".finalize-appimage-"))
     try {
