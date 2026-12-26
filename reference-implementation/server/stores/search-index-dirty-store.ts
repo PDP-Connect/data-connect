@@ -364,7 +364,7 @@ export async function listDirtySearchIndexScopes(
          AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
          AND ($3::text IS NULL OR connector_id = $3)
          AND ($4::text IS NULL OR connector_instance_id = $4)
-       ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
+       ORDER BY CASE WHEN words_checked_revision = revision THEN 1 ELSE 0 END, marked_at ASC, connector_instance_id ASC, stream ASC
        LIMIT $1`,
       [limit, new Date().toISOString(), filter.connectorId ?? null, filter.connectorInstanceId ?? null]
     );

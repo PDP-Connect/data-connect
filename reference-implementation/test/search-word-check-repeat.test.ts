@@ -256,3 +256,34 @@ test("SQLite does not mark proved words unproven just because meanings await rep
     assert.equal(isSearchIndexScopeUnproven(key), false);
   });
 });
+
+test("a full round reaches a newer stream with unchecked words before older ones that only wait for the model", async () => {
+  initDb(":memory:");
+  try {
+    const checkWords = (key: { connectorInstanceId: string; stream: string }) =>
+      getDb()
+        .prepare(
+          "UPDATE search_index_dirty SET words_checked_revision = revision WHERE connector_instance_id = ? AND stream = ?"
+        )
+        .run(key.connectorInstanceId, key.stream);
+    for (let i = 0; i < 30; i += 1) {
+      const old = { connectorId: CONNECTOR, connectorInstanceId: `cin_old_${i}`, stream: "items" };
+      markSearchIndexDirtySqlite(old, "2026-07-15T00:00:00.000Z", true);
+      checkWords(old);
+    }
+    const newer = { connectorId: CONNECTOR, connectorInstanceId: INSTANCE, stream: "items" };
+    markSearchIndexDirtySqlite(newer, "2026-07-16T00:00:00.000Z", true);
+    for (const pageSize of [5, 25]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Two small reads of one list, in order.
+      const page = await listDirtySearchIndexScopes(pageSize);
+      assert.equal(page.length, pageSize);
+      assert.equal(page[0]?.connectorInstanceId, INSTANCE);
+    }
+    checkWords(newer);
+    assert.equal((await listDirtySearchIndexScopes(5))[0]?.connectorInstanceId, "cin_old_0", "oldest first again");
+    markSearchIndexDirtySqlite({ ...newer, connectorInstanceId: "cin_old_29" }, "2026-07-17T00:00:00.000Z");
+    assert.equal((await listDirtySearchIndexScopes(5))[0]?.connectorInstanceId, "cin_old_29", "new entries, new check");
+  } finally {
+    closeDb();
+  }
+});

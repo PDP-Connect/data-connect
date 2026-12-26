@@ -6,11 +6,11 @@
 -- failing scope cannot occupy the front of this ordering forever and
 -- starve healthy scopes behind it (failure never advances marked_at).
 -- The caller breaks after collecting one bounded batch and re-queries this
--- same "front of the queue" view every round -- a cleared scope simply
--- stops appearing.
+-- same view every round -- a cleared scope simply stops appearing.
+-- Streams whose words are not checked yet come first: older ones that only wait for the search model must not fill every round.
 SELECT connector_instance_id, connector_id, stream, marked_at, revision, needs_full_check, words_checked_revision
 FROM search_index_dirty
 WHERE dirty <> 0
   AND operator_parked = 0
   AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
+ORDER BY CASE WHEN words_checked_revision = revision THEN 1 ELSE 0 END, marked_at ASC, connector_instance_id ASC, stream ASC
