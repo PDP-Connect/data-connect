@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // .github/required-checks.json is the list of checks the branch rules require
-// before a pull request merges into integration through the merge queue. Each
+// before a pull request merges into main. Each
 // workflow that starts on such a pull request is either blocking, with one
 // summary job whose name is on the list, or named as advisory with a reason.
 //
@@ -312,5 +312,24 @@ describe("blocking workflow shape", () => {
 		expect(startsOnPullRequestInto({ on: { push: {} } }, "integration")).toBe(
 			false,
 		);
+	});
+});
+
+describe("scheduled runs", () => {
+	// Nobody sees a scheduled run, so a red one must open an issue.
+	const REPORT = "reference-nightly-report.yml";
+	// Red here is a result, not a fault: it stays red while any rule is unmet.
+	const RESULT_ONLY = ["data-connect-conformance.yml"];
+
+	it("are all watched by the report", () => {
+		const watched = workflows.find(({ file }) => file === REPORT).workflow.on
+			.workflow_run.workflows;
+		const scheduled = workflows
+			.filter(
+				({ file, workflow }) =>
+					workflow.on?.schedule && !RESULT_ONLY.includes(file),
+			)
+			.map(({ workflow }) => workflow.name);
+		expect([...watched].sort()).toEqual(scheduled.sort());
 	});
 });

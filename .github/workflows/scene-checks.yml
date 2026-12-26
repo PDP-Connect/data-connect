@@ -24,7 +24,7 @@ on:
     branches-ignore: [testeng/integration]
   merge_group: {}
   push:
-    branches: [integration]
+    branches: [main]
   # Every run uploads its pictures. A manual run can also photograph every scene instead of the
   # CI scope, in both themes, on any branch (`ref`) without adding this workflow to that branch.
   workflow_dispatch:
@@ -149,7 +149,7 @@ jobs:
       # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
       # fixes the Playwright revision, and so which headless shell the scenes launch.
       # Pull requests only restore. Each PR ref is its own cache scope, so saving there
-      # stored a 724 MB copy per PR and evicted integration's shared caches.
+      # stored a 724 MB copy per PR and evicted main's shared caches.
       - name: Restore installed node_modules
         id: node-modules-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
