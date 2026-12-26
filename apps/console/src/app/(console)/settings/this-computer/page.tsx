@@ -24,11 +24,11 @@ export default async function ThisComputerPage({ searchParams }: { searchParams?
     await requireAdminConsolePage("/settings/this-computer")
     if (!isManagedDesktopHost(null) || !(await hasValidDesktopWindowProofCookie())) notFound()
   }
-  const earlierVersionFolders = practice ? [] : await loadEarlierVersionData()
+  const earlierVersionData = practice ? [] : await loadEarlierVersionData()
   return (
     <RecordroomShellWithPalette>
       <ThingPage title="This computer" trail={settingsTrail("This computer")}>
-        <EarlierVersionNotice folders={earlierVersionFolders} />
+        <EarlierVersionNotice places={earlierVersionData} />
         <QuitDesktop readRunning={readRunningSyncs} />
         {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
       </ThingPage>

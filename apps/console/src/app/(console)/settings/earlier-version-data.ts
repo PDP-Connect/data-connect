@@ -1,26 +1,36 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { opendir } from "node:fs/promises";
+import { lstat, opendir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 /**
- * The folders that DataConnect's earlier way of collecting data wrote to. `~/.dataconnect` itself is
+ * The folders and files that DataConnect's earlier way of collecting data wrote to. `~/.dataconnect` itself is
  * never one of them: config.json, browsers/ and remote-* in it are in use today.
  */
-export function earlierVersionFolders(appData: string, home: string): string[] {
+export function earlierVersionPlaces(appData: string, home: string): { files: string[]; folders: string[] } {
   const dataconnect = join(home, ".dataconnect");
-  return [
-    join(appData, "exported_data"),
-    join(dataconnect, "pdpp-browser-leases"),
-    join(dataconnect, "browser-profiles"),
-    join(dataconnect, "pdpp-imports"),
-    join(dataconnect, "raw-exports"),
-    join(home, "data-connect", "personal-server"),
-    join(home, "dev.dataconnect"),
-    join(dataconnect, "personal-server"),
-  ];
+  return {
+    folders: [
+      join(appData, "exported_data"),
+      join(dataconnect, "pdpp-browser-leases"),
+      join(dataconnect, "browser-profiles"),
+      join(dataconnect, "pdpp-imports"),
+      join(dataconnect, "raw-exports"),
+      join(dataconnect, "data"),
+      join(home, "data-connect", "data"),
+      join(home, "data-connect", "personal-server"),
+      join(home, "dev.dataconnect"),
+      join(dataconnect, "personal-server"),
+    ],
+    files: [
+      // Every record that the last runs collected, beside how far they had come.
+      join(dataconnect, "pdpp-collection-state.json"),
+      // The accounts that were connected, with their names.
+      join(dataconnect, "pdpp-connections.json"),
+    ],
+  };
 }
 
 /** Reads one entry's name at most, and no file. A folder that is missing or cannot be read counts as empty. */
@@ -37,15 +47,25 @@ async function hasAnEntry(folder: string): Promise<boolean> {
   }
 }
 
-/** The earlier version's folders that exist and hold something, in a fixed order. */
+/** Looks at a file's size and does not open it. Anything but a file with content counts as empty. */
+async function isAFileWithContent(file: string): Promise<boolean> {
+  try {
+    const found = await lstat(file);
+    return found.isFile() && found.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The earlier version's folders and files that exist and hold something, in a fixed order. */
 export async function findEarlierVersionData(appData: string, home: string): Promise<string[]> {
-  const folders = earlierVersionFolders(appData, home);
-  const found = await Promise.all(folders.map(hasAnEntry));
-  return folders.filter((_folder, index) => found[index]);
+  const { files, folders } = earlierVersionPlaces(appData, home);
+  const found = await Promise.all([...folders.map(hasAnEntry), ...files.map(isAFileWithContent)]);
+  return [...folders, ...files].filter((_place, index) => found[index]);
 }
 
 /**
- * The same for the computer this console runs on. Only the desktop app has such folders. It gives the
+ * The same for the computer this console runs on. Only the desktop app has such places. It gives the
  * console `PDPP_DATA_DIR`, one folder inside its own data folder (src-tauri/src/unified.rs).
  */
 export async function loadEarlierVersionData(

@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import test, { type TestContext } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlierVersionFolders, findEarlierVersionData, loadEarlierVersionData } from "./earlier-version-data.ts";
+import { earlierVersionPlaces, findEarlierVersionData, loadEarlierVersionData } from "./earlier-version-data.ts";
 import { EarlierVersionNotice } from "./earlier-version-notice.tsx";
 
 Object.assign(globalThis, { React });
@@ -39,26 +39,48 @@ function contents(root: string): string[] {
     .sort();
 }
 
-test("no folder, or only empty ones, gives no notice", async (t) => {
+test("no folder or file, or only empty ones, gives no notice", async (t) => {
   const { appData, home } = computer(t);
   assert.deepEqual(await findEarlierVersionData(appData, home), []);
-  for (const folder of earlierVersionFolders(appData, home)) mkdirSync(folder, { recursive: true });
-  // ~/.dataconnect holds folders now, and they are all empty.
+  const { files, folders } = earlierVersionPlaces(appData, home);
+  for (const folder of folders) mkdirSync(folder, { recursive: true });
+  for (const file of files) writeFileSync(file, "");
+  // ~/.dataconnect holds folders and files now, and they are all empty.
   assert.deepEqual(await findEarlierVersionData(appData, home), []);
-  assert.equal(renderToStaticMarkup(<EarlierVersionNotice folders={[]} />), "");
+  assert.equal(renderToStaticMarkup(<EarlierVersionNotice places={[]} />), "");
 });
 
 test("each folder is found alone, and nothing in it changes", async (t) => {
-  const count = earlierVersionFolders("a", "h").length;
-  assert.equal(count, 8);
+  const count = earlierVersionPlaces("a", "h").folders.length;
+  assert.equal(count, 10);
   for (let index = 0; index < count; index += 1) {
     const { appData, home, root } = computer(t);
-    const folder = earlierVersionFolders(appData, home)[index] as string;
+    const folder = earlierVersionPlaces(appData, home).folders[index] as string;
     fill(folder);
     const before = contents(root);
     assert.deepEqual(await findEarlierVersionData(appData, home), [folder]);
     assert.deepEqual(contents(root), before, folder);
   }
+});
+
+test("each file is found alone, and it does not change", async (t) => {
+  const count = earlierVersionPlaces("a", "h").files.length;
+  assert.equal(count, 2);
+  for (let index = 0; index < count; index += 1) {
+    const { appData, home, root } = computer(t);
+    const file = earlierVersionPlaces(appData, home).files[index] as string;
+    mkdirSync(join(home, ".dataconnect"));
+    writeFileSync(file, '{"kept":true}');
+    const before = contents(root);
+    assert.deepEqual(await findEarlierVersionData(appData, home), [file]);
+    assert.deepEqual(contents(root), before, file);
+  }
+});
+
+test("a folder in a file's place counts as not found", async (t) => {
+  const { appData, home } = computer(t);
+  fill(join(home, ".dataconnect", "pdpp-collection-state.json"));
+  assert.deepEqual(await findEarlierVersionData(appData, home), []);
 });
 
 test("what ~/.dataconnect holds today gives no notice", async (t) => {
@@ -103,11 +125,11 @@ test("only the desktop app looks, beside the folder it gives the server", async 
   assert.deepEqual(await loadEarlierVersionData({ PDPP_MANAGED_DESKTOP_HOST: "1" }, home), []);
 });
 
-test("the notice names each folder found and has no button", () => {
-  const html = renderToStaticMarkup(<EarlierVersionNotice folders={["/home/a/.dataconnect/raw-exports", "/home/a/dev.dataconnect"]} />);
+test("the notice names each folder and file found and has no button", () => {
+  const html = renderToStaticMarkup(<EarlierVersionNotice places={["/home/a/.dataconnect/raw-exports", "/home/a/.dataconnect/pdpp-collection-state.json"]} />);
   assert.equal(
     html.replaceAll(/<[^>]+>/gu, ""),
-    "An earlier version of DataConnect left data on this computer. This version does not use it. It includes data you collected and may include saved sign-ins. It is still here: /home/a/.dataconnect/raw-exports, /home/a/dev.dataconnect. Keep it, or delete those folders yourself.",
+    "An earlier version of DataConnect left data on this computer. This version does not use it. It may include data you collected and saved sign-ins. It is still here: /home/a/.dataconnect/raw-exports, /home/a/.dataconnect/pdpp-collection-state.json. Keep it, or delete those folders and files yourself.",
   );
   assert.doesNotMatch(html, /<button|<a /u);
 });
