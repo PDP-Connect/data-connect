@@ -322,7 +322,8 @@ export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise
 /**
  * SQLite: may this scope's index lack something? An ingest mark alone does not
  * say so (the write also wrote its index rows); a queued exact check, a failed
- * index write or a failed repair does. PostgreSQL asks the same in
+ * index write or a failed repair does, unless words were proved at this same
+ * revision and only meanings are still pending. PostgreSQL asks the same in
  * `postgresLexicalStreamGaps`.
  */
 export function isSearchIndexScopeUnproven(key: SearchIndexScopeKey): boolean {

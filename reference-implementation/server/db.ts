@@ -64,6 +64,7 @@ import {
   type SqliteEncryptionOptions,
 } from "./sqlite-encryption.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
+import type { PreparingRecordsMarker } from "./preparing-records-marker.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 30_000;
@@ -304,6 +305,7 @@ export interface InitDbOptions extends BusyRetryOptions, SqliteEncryptionOptions
   busyTimeoutMs?: number;
   onSchemaMigration?: (event: SchemaMigrationEvent) => void;
   onSchemaRetry?: (event: BusyRetryEvent) => void;
+  preparing?: PreparingRecordsMarker;
 }
 
 type MigrationOptions = Pick<InitDbOptions, "onSchemaMigration">;
@@ -7295,6 +7297,16 @@ function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
   }
 }
 
+/** Detect an outstanding index build on an existing, nonempty table with constant-work probes.
+ * The index/table names come only from static schema text, never stored or user data. */
+function notePendingIndexBuild(raw: SqliteDatabase, opts: InitDbOptions, index: string, table: string, replace = false): void {
+  if (!opts.preparing) return;
+  const present = raw.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name=?").get(index);
+  if (present && !replace) return;
+  if (!raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) return;
+  if (raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get()) opts.preparing.start();
+}
+
 function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase, opts: InitDbOptions): void {
   requireSystemScope(scope);
   // The caller holds BEGIN IMMEDIATE across schema probes and DDL. The busy
@@ -7302,6 +7314,11 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // acquisition: a transient failure anywhere inside it (body, onSchemaMigration
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
+  if (opts.preparing) {
+    for (const match of SCHEMA.matchAll(/CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)\s+ON (\w+)/g)) {
+      notePendingIndexBuild(raw, opts, match[1]!, match[2]!);
+    }
+  }
   raw.exec(SCHEMA);
   addColumnIfMissing(raw, "connectors", "definition_incarnation", "TEXT");
   // A fresh definition must not reuse the marker of an identical deleted row.
@@ -7773,11 +7790,17 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
     if (current?.sql === wanted) {
       continue;
     }
+    notePendingIndexBuild(raw, opts, name, tableAndColumns.split("(")[0]!, true);
     if (current) {
       raw.exec(`DROP INDEX ${name}`);
     }
     raw.exec(wanted);
   }
+  for (const [index, table] of [
+    ["idx_records_semantic_time", "records"], ["idx_records_placement_time", "records"],
+    ["idx_records_placement_missing", "records"], ["idx_records_canonical_count", "records"],
+    ["idx_record_changes_emitted", "record_changes"],
+  ] as const) notePendingIndexBuild(raw, opts, index, table);
   raw.exec(`
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
 CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
@@ -8048,6 +8071,7 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
   // migrations above, one of which rebuilds that table; the setting is stored in the database.
   raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
+  notePendingIndexBuild(raw, opts, "idx_lexical_search_rows", "lexical_search_index_content");
   ensureLexicalRowIndex(raw);
 }
 
@@ -8200,10 +8224,26 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       return db;
     }
 
-    buildSqliteSchema(raw, opts);
-    const upkeep = systemScope("SQLite vector table upkeep at start");
-    renameLocalDeviceVectors(upkeep, raw, vectorIndexKind);
-    reconcileSemanticVecFallback(upkeep, raw, vectorIndexKind);
+    const marker = path === ":memory:" ? undefined : opts.preparing;
+    let noted = false;
+    // One note from the first long step on, through retries of the schema build, until the start may go on.
+    const preparing: PreparingRecordsMarker | undefined = marker && {
+      ...marker,
+      start() {
+        if (!noted) {
+          noted = true;
+          marker.start();
+        }
+      },
+    };
+    try {
+      buildSqliteSchema(raw, { ...opts, preparing });
+      const upkeep = systemScope("SQLite vector table upkeep at start");
+      renameLocalDeviceVectors(upkeep, raw, vectorIndexKind);
+      reconcileSemanticVecFallback(upkeep, raw, vectorIndexKind);
+    } finally {
+      if (noted) marker?.stop();
+    }
     if (
       path === ":memory:" && canUseSchemaSnapshot && !restoredMemorySchema
     ) {

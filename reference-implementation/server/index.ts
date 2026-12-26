@@ -9889,7 +9889,12 @@ async function startServerOwned(
   // and design-notes/postgres-runtime-boundary-sqlite-classification-2026-05-28.md.
   const sqliteInitPath = storageBackend.backend === "postgres" ? ":memory:" : opts.dbPath || DB_PATH;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.configAndLogger);
+  const preparingMarker = createPreparingRecordsMarker(
+    sqliteInitPath === ":memory:" ? null : preparingRecordsMarkerPath(process.env, sqliteInitPath)
+  );
+  preparingMarker.clear();
   await initDb(sqliteInitPath, {
+    preparing: preparingMarker,
     ...(opts.sqliteBusyTimeoutMs === null ? {} : { busyTimeoutMs: opts.sqliteBusyTimeoutMs }),
     onSchemaRetry: ({ attempt, delay, err }: { attempt: number; delay: number; err: unknown }) => {
       const errObj = err as Record<string, unknown> | null | undefined;
@@ -9936,10 +9941,6 @@ async function startServerOwned(
     // are built here, before anything listens or writes: this is the only moment a long build cannot block a write
     // (sqlite-relation-key-indexes.ts). A store whose rows times indexes passes the start-up bound stays deferred.
     // While the app runs, only a small store builds them.
-    const preparingMarker = createPreparingRecordsMarker(
-      preparingRecordsMarkerPath(process.env, sqliteInitPath)
-    );
-    preparingMarker.clear();
     try {
       settleSqliteRelationKeyIndexes(getDb() as unknown as SqliteIndexDatabase, {
         log: (message) => logger.info(message),

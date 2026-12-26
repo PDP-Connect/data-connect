@@ -18,7 +18,7 @@ import { deleteAllRecords, ingestRecord } from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
-import { listDirtySearchIndexScopes, markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, rearmSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
+import { isSearchIndexScopeUnproven, isSearchIndexScopeDirty, listDirtySearchIndexScopes, markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, rearmSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -240,4 +240,19 @@ test("without its row index the word index stays right, and the next start bring
     closeDb();
     rmSync(folder, { force: true, recursive: true });
   }
+});
+
+test("SQLite does not mark proved words unproven just because meanings await repair", async () => {
+  await withList(async () => {
+    const key = { connectorInstanceId: INSTANCE, stream: "items" };
+    await markEverythingAnew();
+    assert.equal(isSearchIndexScopeUnproven(key), true);
+    assert.equal((await roundAfterTheWait()).outcome, "failed");
+    assert.equal(await isSearchIndexScopeDirty(key), true);
+    assert.equal(isSearchIndexScopeUnproven(key), false);
+    await save("new");
+    assert.equal(isSearchIndexScopeUnproven(key), true);
+    await roundAfterTheWait();
+    assert.equal(isSearchIndexScopeUnproven(key), false);
+  });
 });
