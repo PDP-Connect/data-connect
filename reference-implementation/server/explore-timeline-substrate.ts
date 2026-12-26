@@ -678,7 +678,10 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: 
   }
   // Stops after one past the cap: the scan reads the id range and ends at the first 1,001 matches, so a large first
   // sync never makes the count slow. 1,001 means "more than 1,000".
-  const sql = `SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM records ${join} WHERE ${whereParts.join(" AND ")} LIMIT ${NEW_SINCE_SNAPSHOT_CAP + 1})`;
+  // SQLite would otherwise walk every record of the person's connections in an index to find the few newer ones, so it
+  // is held to the id range. With a filter the newer records can be mostly another connection's; there it may choose.
+  const range = input.connectionIds?.length || input.streams?.length ? "records" : "records NOT INDEXED";
+  const sql = `SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM ${range} ${join} WHERE ${whereParts.join(" AND ")} LIMIT ${NEW_SINCE_SNAPSHOT_CAP + 1})`;
   for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(sql, binds)) return row.cnt ?? 0;
   return 0;
 }
