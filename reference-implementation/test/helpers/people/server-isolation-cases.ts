@@ -761,7 +761,7 @@ async function proveOwnControl(
       "connector discovery must return only connector catalog items");
     return "public-connector-discovery";
   }
-  if (key === "AS POST /_ref/runs/:runId/cancel" &&
+  if ((key === "AS POST /_ref/runs/:runId/cancel" || key === "RS POST /v1/owner/runs/:runId/cancel") &&
       mine.status === 409 &&
       (mine.body as { error?: { code?: string } } | null)?.error?.code === "run_already_terminal") {
     return "recognized-own-terminal-run";

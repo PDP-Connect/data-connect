@@ -6,7 +6,7 @@ export type SyncOutcome = "finished" | "failed" | "stopped" | "interrupted" | "c
 /** What a client asks for. */
 export interface SyncHistoryQuery extends HistoryInput { only_problems?: boolean; run_id?: string }
 /** `scope` is the person reading: history lists only runs of connections that person owns. */
-export interface SyncHistoryInput extends SyncHistoryQuery { scope: PersonScope }
+export interface SyncHistoryInput extends SyncHistoryQuery { scope: PersonScope; /** List single syncs, newest first, over the whole range. Like a single day, it needs a connection. */ each_sync?: boolean }
 export interface SyncEvidence { reason: string | null; error: string | null; connector_error: unknown }
 export interface SyncMissing { stream: string | null; retryable: boolean }
 export interface SyncDay {
@@ -63,9 +63,9 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
   const gapsAggregate = backend === "postgres" ? "json_agg(known_gaps_json)" : "json_group_array(known_gaps_json)";
   let where = `${time} >= ? AND ${time} < ?`;
   if (input.connection_id) { where += " AND connector_instance_id = ?"; values.push(input.connection_id); }
-  if (input.day || input.run_id) {
+  if (input.day || input.run_id || input.each_sync) {
     if (input.run_id) { where += " AND run_id = ?"; values.push(input.run_id); }
-    if (!input.connection_id && !input.run_id) throw new HistoryInputError("A single day requires a connection");
+    if (!input.connection_id && !input.run_id) throw new HistoryInputError(input.day ? "A single day requires a connection" : "A list of syncs requires a connection");
     const limit = historyLimit(input);
     if (cursor) {
       where += ` AND (${time} < ? OR (${time} = ? AND id < ?))`;
@@ -119,4 +119,13 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     return { ...fields, evidence: { reason: typed_reason, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) } as unknown as SyncDay;
   }).filter((row) => !input.only_problems || row.failed + row.stopped + row.interrupted > 0 || Boolean(row.missing?.length));
   return { mode: "days", data, has_more: Boolean(page?.dates.before_day), next_cursor: null, ...page?.dates };
+}
+/** One connection's syncs, newest first, over its whole history: what a day of the page lists, without naming a day. */
+export async function readConnectionSyncs(input: { scope: PersonScope; connection_id: string; run_id?: string; limit?: number; cursor?: string },
+  backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<HistoryList<SyncEntry, "syncs">> {
+  // The range ends tomorrow (UTC), so a sync that started a moment ago is inside it.
+  const last = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const page = await readSyncHistory({ ...input, first: "1970-01-01", last, offset: 0, each_sync: true }, backend, query);
+  if (page.mode !== "syncs") throw new Error("a list of syncs answered with days");
+  return page;
 }

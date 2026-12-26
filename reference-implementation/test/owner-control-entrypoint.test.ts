@@ -349,6 +349,14 @@ test("control document marks supported families with method + absolute URL", asy
     assert.equal(runConnection.url, `${rsUrl}/v1/owner/connections/{connection_id}/run`);
     assert.match(String(runConnection.reason), TOP_LEVEL_REGEX_3);
 
+    // What became of a sync: one by its run_id, or all of one connection.
+    for (const [family, path] of [["inspect_run", "/v1/owner/runs/{run_id}"], ["list_runs", "/v1/owner/connections/{connection_id}/runs"]] as const) {
+      const action = actionByFamily(body, family);
+      assert.equal(action.status, "supported", family);
+      assert.equal(action.method, "GET", family);
+      assert.equal(action.url, `${rsUrl}${path}`);
+    }
+
     // Connection-scoped diagnostics is served over the owner-agent bearer surface
     // as of the diagnostics slice (task 6.1d / design "Deferred: connection-scoped
     // diagnostics"). It is templated by connection_id; the representative URL is
@@ -405,22 +413,17 @@ test("control document marks supported families with method + absolute URL", asy
   });
 });
 
-test("control document advertises cancel_run honestly: typed, run-scoped, no owner-agent bearer URL", async () => {
+test("control document advertises cancel_run as run-scoped and non-destructive, with its bearer URL", async () => {
   await withServer(async ({ asUrl, rsUrl }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const { body } = await fetchJson(`${rsUrl}/v1/owner/control`, {
       headers: { Authorization: `Bearer ${ownerToken}` },
     });
 
-    // cancel_run is served only over the owner-session reference route
-    // (`POST /_ref/runs/{run_id}/cancel`) in this tranche; the owner-agent
-    // bearer route is deferred (R.2). So the catalog NAMES the action with a
-    // typed status but advertises no bearer method/URL — the honesty rule.
     const cancelRun = actionByFamily(body, "cancel_run");
-    assert.ok(cancelRun.family, "cancel_run must be named in the catalog");
-    assert.equal(cancelRun.status, "owner_mediated");
-    assert.equal(cancelRun.method, null, "no owner-agent bearer method while only the owner-session route serves it");
-    assert.equal(cancelRun.url, null, "no owner-agent bearer url while only the owner-session route serves it");
+    assert.equal(cancelRun.status, "supported");
+    assert.equal(cancelRun.method, "POST");
+    assert.equal(cancelRun.url, `${rsUrl}/v1/owner/runs/{run_id}/cancel`);
     // It is described as run-scoped, non-destructive, and distinct from the
     // connection lifecycle actions.
     assert.match(String(cancelRun.reason), TOP_LEVEL_REGEX_10);

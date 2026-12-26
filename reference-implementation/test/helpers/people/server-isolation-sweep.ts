@@ -131,7 +131,7 @@ export function assertReviewedFindings(): void {
   assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
   const findings = [...expectedRows, ...expectedGreenRows];
   assert.ok(findings.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
-  assert.equal(findings.length, 80, "keep every reviewed finding for this backend");
+  assert.equal(findings.length, 83, "keep every reviewed finding for this backend");
   assert.equal(new Set(findings.map(({ key }) => key)).size, findings.length, "no duplicate findings");
   // Each part compares only its own routes, so a name that is no route would be compared by none.
   const reviewed = [...expected, ...expectedGreenRows.map(({ key }) => key), ...sweepUnproven];
