@@ -266,7 +266,7 @@ export default async function GrantPackageDetailPage({
       {!lineageRead.available ? <p role="alert">Could not load linked package access. <TryAgain /></p> : null}
       {hasLineage && cumulative ? (
         <Section
-          description={`Reference-experimental. This client holds ${cumulative.active_child_count} active child grant(s) across ${cumulative.package_count} linked package(s). Each child grant remains independently revocable; the link carries no source authority.`}
+          description={`Active approvals: ${cumulative.active_child_count}. Linked packages: ${cumulative.package_count}. You can remove each approval by itself.`}
           title="Cumulative client access"
         >
           <DataList>

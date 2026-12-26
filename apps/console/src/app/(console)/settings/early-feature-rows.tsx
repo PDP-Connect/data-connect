@@ -9,9 +9,9 @@ import { DEVELOPMENT_SOURCES_SWITCH, EARLY_FEATURE_KEYS, type EarlyFeature, type
 import { saveEarlyFeatureAction } from "./early-feature-actions.ts";
 
 const COPY = {
-  chat: { title: "Chat", uses: "Ask questions about the records you have copied.", limits: "Chat can miss context or give the wrong answer." },
-  developmentSources: { title: DEVELOPMENT_SOURCES_SWITCH.label, uses: "Try additional sources from Add a data source.", limits: "Their setup or sync may stop working." },
-} satisfies Record<EarlyFeature, { title: string; uses: string; limits: string }>;
+  chat: { title: "Chat", about: "Ask questions about the records you have copied." },
+  developmentSources: { title: DEVELOPMENT_SOURCES_SWITCH.label, about: "See more sources in Add a data source." },
+} satisfies Record<EarlyFeature, { title: string; about: string }>;
 
 export function EarlyFeatureRows({ canManage, saved }: { canManage: boolean; saved: EarlyFeatureFlags | null }) {
   // The switches show what this page last saved, otherwise what the server sent.
@@ -32,7 +32,7 @@ export function EarlyFeatureRows({ canManage, saved }: { canManage: boolean; sav
     note={canManage ? "Turning a feature off hides it. It does not delete anything." : "Only a server admin can change these settings. Turning a feature off does not delete anything."}>
     {EARLY_FEATURE_KEYS.map(feature => {
       const item = COPY[feature];
-      return <Row id={feature === "developmentSources" ? DEVELOPMENT_SOURCES_SWITCH.id : undefined} key={feature} name={item.title} second={`${item.uses} ${item.limits}`} control={
+      return <Row id={feature === "developmentSources" ? DEVELOPMENT_SOURCES_SWITCH.id : undefined} key={feature} name={item.title} second={item.about} control={
         !flags ? "Could not check" : canManage
           ? <Switch checked={flags[feature]} disabled={pending} label={item.title} onChange={enabled => change(feature, enabled)} />
           : flags[feature] ? "On" : "Off"

@@ -280,8 +280,8 @@ test("development + a disposition with no safe action gets honest fallback guida
   assert.equal(sourceSetupAction(localCollectorUnproven), null);
   assert.match(
     sourceSetupGuidance(localCollectorUnproven),
-    /In development/,
-    "a real development entry without a safe action still gets development-framed guidance, not the unclassified dead-end"
+    /^This version of DataConnect can’t add this source\./,
+    "a real development entry without a safe action says that it cannot be added, not the unclassified dead-end"
   );
 });
 
