@@ -299,7 +299,7 @@ grant looks like:
 Possible `inactive_reason` values: `grant_revoked`, `grant_expired`, `token_revoked`,
 `token_expired`, `fresh_consent_required`, `grant_invalid`.
 
-An access token always has an end (`expires_in` when it is issued, `exp` here). A client that gets a refresh token
+A new access token always has an end (`expires_in` when it is issued, `exp` here). A client that gets a refresh token
 renews its access for as long as the approval lasts. A client without one keeps its token until the approval ends, and
 for 365 days at the latest; after that `inactive_reason` is `fresh_consent_required` and the owner must approve again.
 

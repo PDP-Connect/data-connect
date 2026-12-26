@@ -324,7 +324,7 @@ async function whatIsNotTheServersOwnEndsAtTheStart(backend: Backend): Promise<v
 }
 
 const CASES = [
-  ["a program cannot ask for access under a reserved name", reservedNamesAreRefused],
+  ["a request for access under a reserved name is refused", reservedNamesAreRefused],
   ["what is not the server's own under a reserved name ends at the start", whatIsNotTheServersOwnEndsAtTheStart],
 ] as const;
 

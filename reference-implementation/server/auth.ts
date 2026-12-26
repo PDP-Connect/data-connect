@@ -1080,7 +1080,7 @@ interface TokenStore {
   }) => MaybePromise<StoreWriteResult>;
   listActiveByClientId: (clientId: string, subjectId: string) => MaybePromise<readonly DbRow[]>;
   revokeByClientId: (clientId: string) => MaybePromise<StoreWriteResult>;
-  /** As revokeByClientId, but the owner keys the server made for itself and never gave out stay. */
+  /** As revokeByClientId, but the server's own owner keys stay. */
   revokeByClientIdExceptInternal: (scope: SystemScope, clientId: string) => MaybePromise<StoreWriteResult>;
   revokeByTokenId: (tokenId: string, clientId: string) => MaybePromise<StoreWriteResult>;
 }
@@ -7432,9 +7432,8 @@ async function expireWaitingRequestsOfClient(scope: SystemScope, clientId: strin
 
 /**
  * At each start, before any route is open: end the keys, waiting requests, grants and event subscriptions under a
- * reserved name, except the server's own keys. The
- * keys come first, in one statement, so a damaged grant cannot keep a key alive; such a grant is reported and tried
- * again at the next start. A second run finds nothing.
+ * reserved name, except the server's own keys. The keys come first, in one statement. An error is logged, and the next
+ * start tries again. A second run finds nothing.
  */
 export async function endOutsideAccessUnderReservedNames(
   scope: SystemScope,
@@ -16320,7 +16319,7 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
-      // Marks a key that this server gave to itself; only the lists of keys read it. The store takes the mark away again
+      // Marks a key that this server gave to itself; the lists of keys and the clean-up at the start read it. The store takes the mark away again
       // when an approved device request returns the same key.
       internalOwnerBearer: insertPending ||
         (opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID),
