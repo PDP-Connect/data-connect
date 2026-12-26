@@ -54,7 +54,7 @@ test("find a source, add it, connect it and see its records; it stays usable wit
   await page.goto(`${BASE_URL}/sources/add`, { waitUntil: "networkidle" })
   // GitHub is offered in two ways; this one asks for a token.
   await page.locator('main a[href="/data-sources/add/github"]').click()
-  await page.getByRole("button", { name: "Add GitHub" }).click()
+  // Choosing it in the list is the yes: it is added without a second press.
   await page.getByLabel("GitHub personal access token").fill("e2e-not-a-real-token")
   await page.getByRole("button", { name: "Connect GitHub" }).click()
   await expect(page.getByRole("heading", { level: 1 })).toContainText("records were copied", { timeout: 60_000 })

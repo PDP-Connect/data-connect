@@ -122,8 +122,8 @@ try {
       1,
       `runtime source catalog is missing ${connector}; rows=${JSON.stringify(sourceRowIds)}; page=${(await page.locator("main").innerText()).slice(0, 900)}`
     );
-    // Opening the service never installs it; the person's Add press does,
-    // then the page shows its command. Verify both, and the durable install.
+    // Opening the service by its address never installs it. Choosing it in the
+    // list does, then the page shows its command. Verify both, and the durable install.
     const beforeOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(
       beforeOpening.status,
@@ -131,14 +131,16 @@ try {
       `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
     );
     addSourceTrace.mark("open-service");
-    await sourceRow.getByRole("link").click();
-    await page.waitForURL(`**/data-sources/add/${connector}`);
+    await page.goto(`${origin}/data-sources/add/${connector}`, { waitUntil: "domcontentloaded" });
     const addButton = page.getByRole("button", { name: /^Add / });
     await addButton.waitFor({ state: "visible", timeout: 60_000 });
     const afterOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(afterOpening.status, "none", `${connector} must not install from opening its page; status=${afterOpening.status}`);
+    await page.goto(`${origin}/data-sources/add`, { waitUntil: "domcontentloaded" });
+    await sourceRow.waitFor({ state: "visible" });
     addSourceTrace.mark("press-add");
-    await addButton.click();
+    await sourceRow.getByRole("link").click();
+    await page.waitForURL(`**/data-sources/add/${connector}`);
     await page.getByTestId("program-command").waitFor({ state: "visible", timeout: 60_000 });
     addSourceTrace.mark("program-visible");
     const installed = await inspectActiveConnector(createConnectorInstallStore(), connector);

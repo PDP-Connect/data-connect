@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).resolve().parent
 FONT = HERE / "../../reference-implementation/vendor/brand/fonts/InterVariable.ttf"
 VOLUME = "DataConnect"
-WIDTH, HEIGHT = 660, 400
+WIDTH, HEIGHT = 660, 340
 ICON = 128
 ICON_Y = 180
 APP_X, FOLDER_X = 180, 480

@@ -12,7 +12,7 @@ describe("macOS DMG creation", () => {
     try {
       addWindowLayout(folder)
       const picture = readFileSync(join(folder, ".background", "background.png"))
-      expect([picture.readUInt32BE(16), picture.readUInt32BE(20)]).toEqual([1320, 800])
+      expect([picture.readUInt32BE(16), picture.readUInt32BE(20)]).toEqual([1320, 680])
       const layout = readFileSync(join(folder, ".DS_Store"))
       const named = name => layout.includes(Buffer.from(name, "utf16le").swap16())
       expect([named("DataConnect.app"), named("Applications")]).toEqual([true, true])
