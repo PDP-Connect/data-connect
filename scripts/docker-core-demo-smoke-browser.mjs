@@ -131,13 +131,14 @@ try {
       `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
     );
     addSourceTrace.mark("open-service");
-    await page.goto(`${origin}/data-sources/add/${connector}`, { waitUntil: "domcontentloaded" });
-    const addButton = page.getByRole("button", { name: /^Add / });
+    // In its own tab: the page the person works in must never be loaded again.
+    const byAddress = await context.newPage();
+    await byAddress.goto(`${origin}/data-sources/add/${connector}`, { waitUntil: "domcontentloaded" });
+    const addButton = byAddress.getByRole("button", { name: /^Add / });
     await addButton.waitFor({ state: "visible", timeout: 60_000 });
     const afterOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(afterOpening.status, "none", `${connector} must not install from opening its page; status=${afterOpening.status}`);
-    await page.goto(`${origin}/data-sources/add`, { waitUntil: "domcontentloaded" });
-    await sourceRow.waitFor({ state: "visible" });
+    await byAddress.close();
     addSourceTrace.mark("press-add");
     await sourceRow.getByRole("link").click();
     await page.waitForURL(`**/data-sources/add/${connector}`);
