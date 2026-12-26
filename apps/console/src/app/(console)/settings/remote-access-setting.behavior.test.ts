@@ -517,7 +517,7 @@ test("an open step links out and is answered by Done", async () => {
 
 test("an open step without a safe link explains the problem instead of offering Done", async () => {
   for (const link of [undefined, null, "http://example.test", "javascript:alert(1)", "https://name:pass@example.test"]) {
-    const route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link });
+    const route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link: link as string | undefined });
     await withScreen({ "/state": stateOf(route) }, async ({ text, has, count }) => {
       assert.match(text(), /The page for this step is unavailable. Turn off remote access and try again./u);
       assert.equal(has("Done"), false);

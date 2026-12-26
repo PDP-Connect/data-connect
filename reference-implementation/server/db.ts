@@ -8237,7 +8237,7 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       },
     };
     try {
-      buildSqliteSchema(raw, { ...opts, preparing });
+      buildSqliteSchema(raw, preparing ? { ...opts, preparing } : opts);
       const upkeep = systemScope("SQLite vector table upkeep at start");
       renameLocalDeviceVectors(upkeep, raw, vectorIndexKind);
       reconcileSemanticVecFallback(upkeep, raw, vectorIndexKind);
