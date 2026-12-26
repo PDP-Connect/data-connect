@@ -50,46 +50,40 @@ test("a catalog without the computer sources lists none and finds none by name",
   assert.equal(result.kind, "no-match");
 });
 
-test("device sources are offered on Add only while the deviceSources early feature is on", () => {
+test("a source set up on the person's own computer is offered with every switch off", () => {
   // claudeCode is a real catalogue entry: a local collector set up on the person's own computer.
   assert.equal(setupGroup(claudeCode), "computer");
-  const model = build();
-  const off = searchAddSourceList(model, "", false, false);
-  assert.equal(off.kind, "rows");
-  if (off.kind === "rows") {
-    assert.equal(off.rows.some((row) => row.connectorKey === claudeCode.connectorKey), false);
-    assert.equal(off.blocked.some((row) => row.connectorKey === claudeCode.connectorKey), false);
-  }
-  assert.equal(searchAddSourceList(model, "Claude Code", false, false).kind, "hidden");
-  const on = searchAddSourceList(model, "Claude Code", false, true);
-  assert.equal(on.kind, "rows");
-  if (on.kind === "rows") {
-    assert.deepEqual(on.rows[0]?.action, { href: "/data-sources/add/claude-code", label: "Set up on your computer" });
-  }
-  // Already connected stays visible with the switch off, but Add offers no new setup.
-  const saved = searchAddSourceList(build({ "claude-code": ["cin_cc"] }), "Claude Code", false, false);
-  assert.equal(saved.kind, "rows");
-  if (saved.kind === "rows") {
-    assert.equal(saved.rows[0]?.accountCount, 1);
-    assert.deepEqual(saved.rows[0]?.action, { href: "/data-sources/claude-code?connection_id=cin_cc", label: "View accounts" });
+  for (const publicTier of ["supported", "preview"] as const) {
+    const result = searchAddSourceList(build({}, [{ ...claudeCode, publicTier }]), "");
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") {
+      assert.deepEqual(result.rows.map((row) => row.action), [{ href: "/data-sources/add/claude-code", label: "Set up on your computer" }], publicTier);
+    }
   }
 });
 
-test("a known device account stays reachable with the switch off when the accounts read is incomplete", () => {
-  const model = buildAddSourceList({
-    catalog: [claudeCode],
-    catalogTransientlyUnavailable: false,
-    existingAccountsUnavailable: true,
-    existingConnectionIds: { "claude-code": ["cin_cc"] },
-    lifecycleFor: () => notInstalled("claude-code"),
-  });
-  const result = searchAddSourceList(model, "Claude Code", false, false);
-  assert.equal(result.kind, "rows");
-  assert.equal(result.rows[0]?.accountCount, 0);
-  assert.deepEqual(result.rows[0]?.action, {
-    href: "/data-sources/claude-code?connection_id=cin_cc",
-    label: "View accounts",
-  });
+test("a source in development on the person's own computer needs the development switch; a known account stays reachable", () => {
+  const development = { ...claudeCode, publicTier: "development" as const };
+  const model = build({}, [development, chase]);
+  const browse = searchAddSourceList(model, "");
+  assert.equal(browse.kind, "rows");
+  if (browse.kind === "rows") assert.deepEqual(browse.rows.map((row) => row.connectorKey), ["chase"]);
+  assert.equal(searchAddSourceList(model, "Claude Code").kind, "hidden");
+  assert.equal(searchAddSourceList(model, "Claude Code", true).kind, "rows");
+  for (const existingAccountsUnavailable of [false, true]) {
+    const saved = searchAddSourceList(buildAddSourceList({
+      catalog: [development],
+      catalogTransientlyUnavailable: false,
+      existingAccountsUnavailable,
+      existingConnectionIds: { "claude-code": ["cin_cc"] },
+      lifecycleFor: () => notInstalled("claude-code"),
+    }), "Claude Code");
+    assert.equal(saved.kind, "rows");
+    if (saved.kind === "rows") {
+      assert.equal(saved.rows[0]?.accountCount, existingAccountsUnavailable ? 0 : 1);
+      assert.deepEqual(saved.rows[0]?.action, { href: "/data-sources/claude-code?connection_id=cin_cc", label: "View accounts" });
+    }
+  }
 });
 
 test("names that differ only in case or number sort the way a person reads them", () => {
@@ -589,17 +583,11 @@ test("development tier is absent from ordinary search and named in Developer mod
   assert.equal(developer.blocked[0]?.displayName, "A test service");
 });
 
-test("a search that matches only hidden sources names the switches that show them", () => {
-  const model = build({}, [{ ...ynab, publicTier: "development" }, amazon, { ...claudeCode, publicTier: "development" }]);
-  const switches = (query: string, development = false, device = false) => {
-    const result = searchAddSourceList(model, query, development, device);
-    return result.kind === "hidden" ? result.switches.map(({ id }) => id) : result.kind;
-  };
-  assert.deepEqual(switches("ynab"), ["early-feature-development-sources"]);
-  assert.deepEqual(switches("claude"), ["early-feature-development-sources", "early-feature-device-sources"]);
-  assert.deepEqual(switches("claude", true), ["early-feature-device-sources"]);
-  assert.equal(switches("claude", true, true), "rows");
-  assert.equal(switches("unlisted"), "no-match");
+test("a search that matches only sources in development says they are hidden until the switch is on", () => {
+  const model = build({}, [{ ...ynab, publicTier: "development" }, amazon]);
+  assert.deepEqual(searchAddSourceList(model, "ynab"), { kind: "hidden", query: "ynab" });
+  assert.equal(searchAddSourceList(model, "ynab", true).kind, "rows");
+  assert.equal(searchAddSourceList(model, "unlisted").kind, "no-match");
 });
 
 test("a source whose tier is unknown is not promised behind a switch", () => {

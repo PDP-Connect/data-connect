@@ -8,11 +8,9 @@ const collectorKey = "codex"
 const collectorPage = `/data-sources/add/${collectorKey}`
 const addCollector = [{ role: "button", name: gettingReadyCopy.add("OpenAI Codex CLI") }] as const
 const localSetup = [{ role: "button", name: programCopy.localSetup }] as const
-const showDeviceSources = { enableEarlyFeature: "Data sources that copy from your own devices" } as const
 const installedCollector = [
   { register: [collectorKey] },
   { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] },
-  showDeviceSources,
 ] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
 const retiredKind = {
@@ -22,17 +20,6 @@ const retiredKind = {
 } as const
 
 export const desktopWalkScenes = [
-  defineScene({
-    id: "desktop-collector-feature-off",
-    title: "A direct link to a device data source while its Early feature is off",
-    steps: [{ register: [collectorKey] }, { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] }],
-    pages: [{
-      absent: ["Page not found", programCopy.copySetup],
-      also: ["Data sources that copy from your own devices"],
-      expect: "Early features",
-      path: collectorPage,
-    }],
-  }),
   defineScene({
     id: "desktop-collector-network-setup",
     title: "Add a data source: copy a one-time setup command for the same network",
@@ -45,7 +32,7 @@ export const desktopWalkScenes = [
   defineScene({
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
-    steps: [showDeviceSources],
+    steps: [],
     pages: [{ actions: addCollector, changesWorld: true, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
   }),
   defineScene({

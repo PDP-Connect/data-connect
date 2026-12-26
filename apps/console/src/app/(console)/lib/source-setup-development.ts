@@ -3,20 +3,13 @@
 
 import type { ConnectorCatalogEntry } from "./connection-catalog.ts";
 
-/** Released and preview sources are always offered; one still in development needs its switch. An unknown tier is never offered. */
+/**
+ * Whether Add offers a data source, however it is set up. Released and preview sources are always offered; one still in
+ * development needs its switch. An unknown tier is never offered. The website reads this rule as well, so its list is the
+ * app's (apps/site/src/app/catalog.ts).
+ */
 export function isConnectorTierShownInAdd(tier: ConnectorCatalogEntry["publicTier"], earlyFeatures: boolean): boolean {
   return tier === "supported" || tier === "preview" || (earlyFeatures && tier === "development");
-}
-
-/**
- * Whether Add offers a data source to someone with these switches. A source set up on the person's own computer needs the device
- * sources switch too. The website reads this rule as well, so its list is the app's (apps/site/src/app/catalog.ts).
- */
-export function isSourceOfferedInAdd(
-  source: { readonly tier: ConnectorCatalogEntry["publicTier"]; readonly onThisComputer: boolean },
-  switches: { readonly earlyFeatures: boolean; readonly deviceSources: boolean },
-): boolean {
-  return isConnectorTierShownInAdd(source.tier, switches.earlyFeatures) && (switches.deviceSources || !source.onThisComputer);
 }
 
 /** Only a source still in development gets the note; a preview source counts as working, and an unknown tier proves nothing. */
