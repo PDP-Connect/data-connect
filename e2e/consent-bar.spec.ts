@@ -32,6 +32,8 @@ for (const hosted of [false, true]) {
 				await expect(allow).toBeVisible();
 				await expect(deny).toBeVisible();
 				if (!hosted) {
+					// A tick made before the page's scripts run does not stay.
+					await expect(page.locator('[data-hydrated="true"]')).toBeVisible();
 					await page.getByRole("checkbox", { name: / · Account \d+$/ }).first().check();
 					await page.getByRole("checkbox", { name: "This is what I want to share." }).check();
 				}
