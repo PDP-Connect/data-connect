@@ -274,8 +274,8 @@ export function browserSetupBlock(name: string, reason: ConnectorReadinessReason
   switch (reason) {
     case "host_requirement_unmet": return addSourceBlockCopy(name, "browser-host");
     case "artifact_invalid": return addSourceBlockCopy(name, "verification");
+    case "not_supported": return addSourceBlockCopy(name, "unsupported");
     case "not_implemented":
-    case "not_supported":
     case "not_published": return addSourceBlockCopy(name, "unsupported-browser");
     case "catalog_loading":
       return { autoCheck: true, checkAgain: true, links: [], message: `Checking whether ${name} can be added…` };

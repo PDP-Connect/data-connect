@@ -1052,9 +1052,10 @@ jobs:
       matrix:
         include:
           - platform: macos-15
-            asset_pattern: "*_aarch64.dmg"
+            # The signing run replaces the Mac files of a release with these.
+            asset_pattern: "*_aarch64_signed.dmg"
           - platform: macos-15-intel
-            asset_pattern: "*_x86_64.dmg"
+            asset_pattern: "*_x86_64_signed.dmg"
           - platform: windows-latest
             asset_pattern: "*-setup.exe"
     runs-on: ${{ matrix.platform }}
