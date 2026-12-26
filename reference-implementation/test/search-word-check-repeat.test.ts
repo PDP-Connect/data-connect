@@ -257,6 +257,24 @@ test("SQLite does not mark proved words unproven just because meanings await rep
   });
 });
 
+test("a stream that waits only for search by meaning gets its turn while others always have new words", async () => {
+  initDb(":memory:");
+  try {
+    const waiting = { connectorId: CONNECTOR, connectorInstanceId: INSTANCE, stream: "items" };
+    markSearchIndexDirtySqlite(waiting, "2026-07-16T00:00:00.000Z", true);
+    getDb().prepare("UPDATE search_index_dirty SET words_checked_revision = revision").run();
+    // More than one round's worth of older and newer streams whose words are never checked for long.
+    for (let i = 0; i < 40; i += 1) {
+      const busy = { connectorId: CONNECTOR, connectorInstanceId: `cin_busy_${i}`, stream: "items" };
+      markSearchIndexDirtySqlite(busy, `2026-07-${i < 3 ? 15 : 17}T00:00:00.000Z`, true);
+    }
+    const page = await listDirtySearchIndexScopes(5);
+    assert.ok(page.some((scope) => scope.connectorInstanceId === INSTANCE));
+  } finally {
+    closeDb();
+  }
+});
+
 test("a full round reaches a newer stream with unchecked words before older ones that only wait for the model", async () => {
   initDb(":memory:");
   try {
@@ -277,12 +295,16 @@ test("a full round reaches a newer stream with unchecked words before older ones
       // biome-ignore lint/performance/noAwaitInLoops: Two small reads of one list, in order.
       const page = await listDirtySearchIndexScopes(pageSize);
       assert.equal(page.length, pageSize);
-      assert.equal(page[0]?.connectorInstanceId, INSTANCE);
+      assert.deepEqual(
+        page.slice(0, 2).map((scope) => scope.connectorInstanceId),
+        ["cin_old_0", INSTANCE],
+        "the oldest that waits for the model keeps its turn, the new words come next"
+      );
     }
     checkWords(newer);
     assert.equal((await listDirtySearchIndexScopes(5))[0]?.connectorInstanceId, "cin_old_0", "oldest first again");
     markSearchIndexDirtySqlite({ ...newer, connectorInstanceId: "cin_old_29" }, "2026-07-17T00:00:00.000Z");
-    assert.equal((await listDirtySearchIndexScopes(5))[0]?.connectorInstanceId, "cin_old_29", "new entries, new check");
+    assert.equal((await listDirtySearchIndexScopes(5))[1]?.connectorInstanceId, "cin_old_29", "new entries, new check");
   } finally {
     closeDb();
   }
