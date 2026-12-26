@@ -7188,20 +7188,19 @@ const SEMANTIC_VEC_LOCAL_DEVICE_IDS = "semantic_vec_local_device_ids_v1";
  * `semantic_search_rowid` but not in the vector table, and a search by meaning filters on the id in both. Copy the id
  * over, once per database. It reads the vector table whole, and vec0 takes such a change only at an exact rowid.
  */
-function renameLocalDeviceVectors(scope: SystemScope, raw: SqliteDatabase, kind: VectorIndexKind): void {
+function renameLocalDeviceVectors(scope: SystemScope, raw: SqliteDatabase, opts: InitDbOptions): void {
   requireSystemScope(scope);
-  if (kind !== "sqlite-vec") return;
+  if (!hasTableColumn(raw, "semantic_search_vec", "connector_instance_id")) return;
   if (raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id = ?").get(SEMANTIC_VEC_LOCAL_DEVICE_IDS)) return;
+  opts.preparing?.start();
   raw.transaction(() => {
-    if (hasTableColumn(raw, "semantic_search_vec", "connector_instance_id")) {
-      const stale = raw.prepare(`SELECT CAST(v.rowid AS TEXT) AS rowid, s.connector_id FROM semantic_search_vec v
-        JOIN semantic_search_rowid s ON s.rowid = v.rowid AND s.connector_instance_id = v.connector_instance_id
-          AND s.scope_key = v.scope_key AND s.record_key = v.record_key
-        WHERE substr(v.connector_id, 1, 13) = 'local-device:' AND s.connector_id <> v.connector_id`)
-        .all<{ connector_id: string; rowid: string }>();
-      const rename = raw.prepare("UPDATE semantic_search_vec SET connector_id = ? WHERE rowid = ?");
-      for (const { connector_id, rowid } of stale) rename.run(connector_id, BigInt(rowid));
-    }
+    const stale = raw.prepare(`SELECT CAST(v.rowid AS TEXT) AS rowid, s.connector_id FROM semantic_search_vec v
+      JOIN semantic_search_rowid s ON s.rowid = v.rowid AND s.connector_instance_id = v.connector_instance_id
+        AND s.scope_key = v.scope_key AND s.record_key = v.record_key
+      WHERE substr(v.connector_id, 1, 13) = 'local-device:' AND s.connector_id <> v.connector_id`)
+      .all<{ connector_id: string; rowid: string }>();
+    const rename = raw.prepare("UPDATE semantic_search_vec SET connector_id = ? WHERE rowid = ?");
+    for (const { connector_id, rowid } of stale) rename.run(connector_id, BigInt(rowid));
     raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,updated_at) VALUES (?, 'complete', ?)
       ON CONFLICT(migration_id) DO NOTHING`).run(SEMANTIC_VEC_LOCAL_DEVICE_IDS, new Date().toISOString());
   }).immediate();
@@ -7211,7 +7210,7 @@ function renameLocalDeviceVectors(scope: SystemScope, raw: SqliteDatabase, kind:
 // vec0 rows. Use the existing SQLite migration ledger as a one-shot debt note.
 const SEMANTIC_VEC_FALLBACK_NOTE = "semantic_vec_fallback_cleanup_v1";
 
-function reconcileSemanticVecFallback(scope: SystemScope, raw: SqliteDatabase, kind: VectorIndexKind): void {
+function reconcileSemanticVecFallback(scope: SystemScope, raw: SqliteDatabase, kind: VectorIndexKind, opts: InitDbOptions): void {
   requireSystemScope(scope);
   const hasVecTable = () => raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_search_vec'").get();
   if (kind === "blob-flat") {
@@ -7224,6 +7223,7 @@ function reconcileSemanticVecFallback(scope: SystemScope, raw: SqliteDatabase, k
   }
   const owed = raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id = ?");
   if (!owed.get(SEMANTIC_VEC_FALLBACK_NOTE)) return;
+  opts.preparing?.start();
   raw.transaction(() => {
     // A healthy boot never runs this full comparison. On returning from fallback, compare
     // exact metadata, not counts, and clear the note only with the deletions.
@@ -7271,8 +7271,9 @@ export function publishSchemaSnapshotFile(
  * It does not read or write the module's database handle or store-cache
  * identity, so `initDb` can run it on a private `:memory:` connection (see
  * `buildPrivateSchemaSnapshot`) as well as on the connection it returns.
+ * `vectors` says what search by meaning uses here; it is left out for a database that is only a template.
  */
-function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
+function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions, vectors?: VectorIndexKind): void {
   const scope = systemScope("SQLite schema setup and migrations");
   // SQLite's documented table-rebuild procedure disables FK enforcement before
   // BEGIN, checks references before COMMIT, then restores enforcement outside
@@ -7294,6 +7295,10 @@ function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
     );
   } finally {
     raw.pragma("foreign_keys = ON");
+  }
+  if (vectors) {
+    if (vectors === "sqlite-vec") renameLocalDeviceVectors(scope, raw, opts);
+    reconcileSemanticVecFallback(scope, raw, vectors, opts);
   }
 }
 
@@ -8237,10 +8242,7 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       },
     };
     try {
-      buildSqliteSchema(raw, preparing ? { ...opts, preparing } : opts);
-      const upkeep = systemScope("SQLite vector table upkeep at start");
-      renameLocalDeviceVectors(upkeep, raw, vectorIndexKind);
-      reconcileSemanticVecFallback(upkeep, raw, vectorIndexKind);
+      buildSqliteSchema(raw, preparing ? { ...opts, preparing } : opts, vectorIndexKind);
     } finally {
       if (noted) marker?.stop();
     }

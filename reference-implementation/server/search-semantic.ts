@@ -1727,7 +1727,8 @@ function makeSqliteVecIndex({
       const sql = String(existing.sql || "");
       const expectedDims = `FLOAT[${dimensions}]`;
       const expectedMetric = `distance_metric=${distanceMetric}`;
-      if (sql.includes(expectedDims) && sql.includes(expectedMetric)) {
+      // A table from before connections had their own entries cannot be read by connection: build it again.
+      if (sql.includes(expectedDims) && sql.includes(expectedMetric) && sql.includes("connector_instance_id")) {
         return;
       }
       // REVIEWED-DYNAMIC: DROP/CREATE of semantic_search_vec is DDL the
