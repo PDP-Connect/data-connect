@@ -8,8 +8,8 @@ import test from "node:test";
 import { createEarlyFeatureStore, earlyFlags, parseEarlyFeatureChange } from "../server/early-feature-store.ts";
 
 test("only Chat inherits an environment default; device collectors start off; a saved false wins", () => {
-  assert.deepEqual(earlyFlags({}, false), {chat:false,developmentSources:false,deviceSources:false,claudeDesktop:false});
-  assert.deepEqual(earlyFlags({}, true), {chat:true,developmentSources:false,deviceSources:false,claudeDesktop:false});
+  assert.deepEqual(earlyFlags({}, false), {chat:false,developmentSources:false,deviceSources:false});
+  assert.deepEqual(earlyFlags({}, true), {chat:true,developmentSources:false,deviceSources:false});
   assert.equal(earlyFlags({chat:false}, true).chat, false);
   assert.equal(parseEarlyFeatureChange({feature:"constructor",enabled:true}), null);
   assert.equal(parseEarlyFeatureChange({feature:"chat",enabled:true,extra:1}), null);
@@ -20,7 +20,7 @@ test("writes of different flags commute and survive a second store read", async 
     const path = join(folder, "settings.json");
     const store = createEarlyFeatureStore(path);
     await Promise.all([store.save({feature:"chat",enabled:false}),store.save({feature:"developmentSources",enabled:true})]);
-    assert.deepEqual(await createEarlyFeatureStore(path).read(), {chat:false,developmentSources:true,deviceSources:false,claudeDesktop:false});
+    assert.deepEqual(await createEarlyFeatureStore(path).read(), {chat:false,developmentSources:true,deviceSources:false});
   } finally { await rm(folder, {force:true,recursive:true}); }
 });
 
@@ -56,7 +56,7 @@ test("choices that an earlier version saved in the home folder still count", () 
   assert.equal((await createEarlyFeatureStore().read()).deviceSources, true);
 }));
 test("choices in the data directory win over the ones an earlier version left in the home folder", () => withFolders({ data: {deviceSources:false}, home: {deviceSources:true,developmentSources:true} }, async () => {
-  assert.deepEqual(await createEarlyFeatureStore().read(), {chat:false,developmentSources:false,deviceSources:false,claudeDesktop:false});
+  assert.deepEqual(await createEarlyFeatureStore().read(), {chat:false,developmentSources:false,deviceSources:false});
 }));
 test("the first save after an upgrade keeps the other earlier choices and leaves the old file alone", () => withFolders({ home: {deviceSources:true} }, async (files) => {
   await createEarlyFeatureStore().save({feature:"developmentSources",enabled:true});

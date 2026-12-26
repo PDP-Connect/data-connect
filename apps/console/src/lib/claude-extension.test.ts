@@ -14,7 +14,7 @@ mock.module(new URL("../app/(console)/lib/owner-token.ts", import.meta.url).href
   namedExports: { getAsInternalUrl: () => "http://as.internal", referenceFetch: (input: string, init?: RequestInit) => globalThis.fetch(input, init) },
 });
 const home = mkdtempSync(path.join(tmpdir(), "claude-extension-"));
-Object.assign(process.env, { HOME: home, PDPP_MANAGED_DESKTOP_HOST: "1", USERPROFILE: home });
+Object.assign(process.env, { HOME: home, PDPP_DESKTOP_PLATFORM: "darwin", PDPP_MANAGED_DESKTOP_HOST: "1", USERPROFILE: home });
 after(() => rmSync(home, { force: true, recursive: true }));
 const load = async () => ({ ...(await import("./claude-extension.ts")), ...(await import("../app/claude-extension/DataConnect.mcpb/route.ts")) });
 
@@ -57,7 +57,7 @@ function serverSays(status: number, body: object): string[] {
   };
   return asked;
 }
-const OFFER = { console: "c", offered: true, port: 7664, public_key: KEY, signature: "s" };
+const OFFER = { console: "c", port: 7664, public_key: KEY, signature: "s" };
 
 test("the file holds a manifest, the program and its icon, and names the port and the key that the server gave", async () => {
   const asked = serverSays(200, OFFER);
@@ -71,6 +71,7 @@ test("the file holds a manifest, the program and its icon, and names the port an
   // What the format requires (manifest_version 0.3).
   for (const field of ["manifest_version", "name", "version", "description", "server"]) assert.ok(manifest[field], field);
   assert.ok(manifest.author.name);
+  assert.deepEqual(manifest.compatibility.platforms, ["darwin"]);
   assert.match(manifest.version, /^\d+\.\d+\.\d+/);
   assert.ok(files.has(manifest.server.entry_point));
   assert.ok(files.has(manifest.icon));
@@ -101,18 +102,24 @@ test("only a page opened on DataConnect’s own computer gets the file", async (
   assert.deepEqual(asked, []);
 });
 
-test("there is no file while the switch is off, or where the server cannot prove its port", async () => {
-  serverSays(200, { ...OFFER, offered: false });
-  assert.equal((await get({ host: "localhost:7664" })).status, 404);
+test("there is no file where the server cannot prove its port, and none outside the desktop app on a Mac", async () => {
   serverSays(404, { error: { code: "console_not_observed" } });
   assert.equal((await get({ host: "localhost:7664" })).status, 404);
   assert.deepEqual(readdirSync(path.join(home, ".dataconnect", "claude")), [], "no question stays");
-  // A server without the desktop app is not asked, and nothing is written there.
+  // Elsewhere the server is not asked, and nothing is written there.
   const asked = serverSays(200, OFFER);
-  process.env.PDPP_MANAGED_DESKTOP_HOST = "0";
-  assert.equal((await get({ host: "localhost:7664" })).status, 404);
-  process.env.PDPP_MANAGED_DESKTOP_HOST = "1";
+  for (const [name, elsewhere, here] of [
+    ["PDPP_MANAGED_DESKTOP_HOST", "0", "1"], ["PDPP_DESKTOP_PLATFORM", "win32", "darwin"], ["PDPP_DESKTOP_PLATFORM", "linux", "darwin"],
+  ] as const) {
+    process.env[name] = elsewhere;
+    assert.equal((await get({ host: "localhost:7664" })).status, 404, `${name}=${elsewhere}`);
+    process.env[name] = here;
+  }
   assert.deepEqual(asked, []);
+  // Without the picture checks' word, the computer itself decides.
+  delete process.env.PDPP_DESKTOP_PLATFORM;
+  assert.equal((await load()).canAddToClaudeApp(), process.platform === "darwin");
+  process.env.PDPP_DESKTOP_PLATFORM = "darwin";
 });
 
 test("the program calls itself what the row is called, so Apps and the connect page name the same thing", () => {

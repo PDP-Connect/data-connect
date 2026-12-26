@@ -465,6 +465,8 @@ async function startStackOn(
     // The console reads the password keeper from its own environment too: that needs a new world.
     if (next.password !== current.password)
       throw new SceneError("scene", "The password dial cannot change in a running world", "Start the world with --dial password=<value>")
+    if (next.computer !== current.computer)
+      throw new SceneError("scene", "The computer dial cannot change in a running world", "Start the world with --dial computer=<value>")
     // The proof cookie and the stand-in are set when the world starts: that needs a new world.
     if (next.desktopService !== current.desktopService)
       throw new SceneError("scene", "The desktopService dial cannot change in a running world", "Start the world with --dial desktopService=present")

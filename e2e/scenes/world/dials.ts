@@ -31,6 +31,8 @@ export const DIAL_VALUES = {
   password: ["env", "desktop", "desktop-chosen"],
   /** The desktop app's background service (remote access, start at login, recovery code). "present" starts the stand-in in world/desktop-service.ts. */
   desktopService: ["absent", "present"],
+  /** The computer the desktop app runs on: the one the scene runs on, or a Mac. */
+  computer: ["this", "mac"],
   /** Remote access providers. No stand-in yet: needs the background service. */
   remoteAccess: ["absent"],
   /** Push notification services. No stand-in yet. */
@@ -54,6 +56,7 @@ export const DIAL_APPLIES: Record<DialName, "live" | "boot" | "fixed"> = {
   catalogue: "live",
   credentialStorage: "boot",
   clock: "fixed",
+  computer: "boot",
   desktopService: "boot",
   disk: "fixed",
   pairedComputer: "fixed",
@@ -70,6 +73,7 @@ export const DEFAULT_DIALS: Dials = {
   catalogue: "ok",
   credentialStorage: "ready",
   clock: "scene",
+  computer: "this",
   desktopService: "absent",
   disk: "real",
   pairedComputer: "none",
@@ -138,5 +142,6 @@ export function bootEnvironment(dials: Dials, worldDir: string): Record<string, 
     env.PDPP_MANAGED_DESKTOP_HOST = "1"
     env.PDPP_OWNER_PASSWORD_SOURCE = "desktop_generated"
   }
+  if (dials.computer === "mac") env.PDPP_DESKTOP_PLATFORM = "darwin"
   return env
 }
