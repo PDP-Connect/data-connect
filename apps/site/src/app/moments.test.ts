@@ -18,8 +18,8 @@ test("the six cards are Friends, Health, Money, Memory, Your year, Work, each wi
   const cards = await stageMoments();
   assert.deepEqual(cards.map((card) => [card.tab, card.who, card.ask]), [
     ["Friends", "Sam asked Claude", "What should I know before dinner tonight?"],
-    ["Health", "Sam asked ChatGPT", "Why am I so tired lately?"],
-    ["Money", "Sam asked ChatGPT", "What was that $412.89 Amazon charge?"],
+    ["Health", "Sam asked Claude", "Why am I so tired lately?"],
+    ["Money", "Sam asked Claude", "What was that $412.89 Amazon charge?"],
     ["Memory", "Sam asked Claude", "Which apartment did I pick, and why?"],
     ["Your year", "Sam asked Claude", "What did my year look like?"],
     ["Work", "Sam asked Codex", "Where did I leave off yesterday?"],

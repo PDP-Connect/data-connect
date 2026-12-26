@@ -106,6 +106,19 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
 
+  # The website builds its list of services and its pictures from what is published. It has no timer: a release starts it.
+  update-site:
+    if: needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
+    needs: [prepare, publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Build and deploy the website for this release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run site-follow.yml --repo "$GITHUB_REPOSITORY" --ref main -f dry_run=false
+
   dispatch-macos-signer:
     if: needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
     needs: [prepare, publish-release]

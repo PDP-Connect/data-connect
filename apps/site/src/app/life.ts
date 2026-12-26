@@ -304,7 +304,7 @@ export const DESIGN_MOMENTS: readonly StageMoment[] = [
     ],
     sources: [source("oura", "Oura"), source("doordash", "DoorDash")],
     tab: "Health",
-    who: "Sam asked ChatGPT",
+    who: "Sam asked Claude",
   },
   {
     ask: "What did my year look like?",

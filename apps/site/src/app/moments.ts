@@ -12,13 +12,16 @@ import { connectorIdOf, displayNameOf, type SamRow, samRows } from "./sam-rows.t
 
 export type Assistant = "ChatGPT" | "Claude";
 
-/** Which assistant says each moment. The scene does not choose; the page does, and mixes them. */
+/**
+ * Which assistant says each moment. The scene does not choose; the page does. The cards of the opening name an assistant whose setup with
+ * DataConnect was tested, so not ChatGPT yet (see assistant-plans.ts).
+ */
 const ASSISTANT_OF: Readonly<Record<string, Assistant>> = {
   friends: "Claude",
   paid: "ChatGPT",
   play: "ChatGPT",
   "switch-assistants": "Claude",
-  "what-it-was": "ChatGPT",
+  "what-it-was": "Claude",
   "your-year": "Claude",
 };
 

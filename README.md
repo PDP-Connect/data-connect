@@ -13,8 +13,7 @@ You need:
 - A Mac with macOS 13.5 or later, a Windows computer (x64), or a Linux computer (x86-64).
   On a Mac, search by meaning may need macOS 14. On a Mac with an Intel chip it does
   not work; search by words does.
-- Room for the download: about 290 MB for Windows, 430 to 460 MB for Linux and
-  580 MB for a Mac.
+- Room for the download. The page and the release list say how large each file is.
 - An assistant that can connect to it. [Which plans work](#connect-an-assistant)
   is worth a look first if you use ChatGPT or Claude.
 
@@ -318,70 +317,15 @@ persists across app updates.
 
 ## Data sources
 
-### GitHub PDPP Collection Profile
+**Add a data source** on Home lists every source you can add today, with its steps.
+[dataconnectapp.com](https://dataconnectapp.com) shows the same list. Both read the
+published connector catalog, so a new connector appears without a change here.
 
-GitHub is a PDPP-native collection path. DataConnect prefers this path when the
-GitHub PDPP connector is available. It collects GitHub profile, repositories,
-stars, issues, pull requests, and gists through the PDPP Collection Profile
-protocol.
-
-To collect GitHub data:
-
-1. Select **GitHub** on the Home page.
-2. Enter a GitHub personal access token when DataConnect requests one.
-3. Give the token the GitHub permissions needed for the data that you want to
-   collect.
-4. Select **Start import**.
-
-The desktop app uses the token for that import only and does not save it. A
-Personal Server can store the token encrypted so it can collect again later.
-Use a token that you can revoke in GitHub if you no longer want to use it.
-
-### ChatGPT PDPP Collection Profile
-
-ChatGPT is also available as a PDPP Collection Profile. It uses a browser
-session to collect conversations, messages, memories, custom GPTs, custom
-instructions, and shared conversations.
-
-To collect ChatGPT data:
-
-1. Select **ChatGPT** on the Home page.
-2. Enter your ChatGPT sign-in details when DataConnect requests them.
-3. Complete any browser sign-in or verification step.
-4. Select **Start import**.
-
-### Legacy browser connectors
-
-DataConnect keeps its Playwright-based legacy connectors. They automate export
-flows in a browser and write exports to local disk. The bundled legacy
-connectors currently cover ChatGPT, Claude, GitHub, H-E-B, Instagram,
-Instagram Ads, LinkedIn, Oura, Shop, Spotify, Whole Foods Market, and YouTube.
-
-These connectors depend on the website and export process of each service. A
-service can change that process without notice. A connector can therefore fail
-or collect less data than expected.
+A connector depends on the website or export of its service. A service can change
+that without notice, and the connector can then fail or collect less than expected.
 
 The [PDP-Connect Data Connectors repository](https://github.com/PDP-Connect/data-connectors)
-contains the connector artifacts and their signed index.
-
-## Use Timeline locally
-
-Timeline gives a chronological view of records from connected sources. The
-current Timeline reads verified GitHub records from your local Personal Server.
-
-1. Collect GitHub data with the GitHub PDPP Collection Profile.
-2. Open **Apps > Timeline**.
-3. Select **Review local Timeline access**.
-4. Review the requested GitHub streams, access mode, retention, and expiry.
-5. Select **Approve local Timeline access**.
-6. View the Timeline.
-
-The approval applies only to the local Personal Server on that device.
-Timeline access expires after its issued lifetime, which is eight hours by
-default.
-
-To stop Timeline access, select **Revoke Timeline access** in Timeline. The
-app revokes the local approval and returns you to the consent screen.
+contains the connectors and their signed index.
 
 ## Connector management
 
@@ -428,7 +372,6 @@ DataConnect's server follows the Personal Data Portability Protocol (PDPP). The 
 
 ## Not supported yet
 
-- Timeline data from sources other than verified GitHub PDPP records.
 - A guarantee that every legacy connector works with every account, browser, or
   service change.
 
