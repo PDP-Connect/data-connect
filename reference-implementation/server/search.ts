@@ -3737,7 +3737,7 @@ function readSqliteFtsWindows({
   });
 }
 
-/** The best matches of each wanted window, best first. */
+/** The best matches of each wanted window, best first; of equal ones the older entry. */
 function rankSqliteFtsMatches({
   ftsQuery,
   person,
@@ -3749,44 +3749,62 @@ function rankSqliteFtsMatches({
 }): Map<string, SqliteFtsWindowRow[]> {
   // The lists of other people are dropped before the walk, so that this is asked once for each list and not for each match.
   const own = sqlitePersonConnectionFilter(person, "value->>'instance'");
-  const byPlace = sqliteByPlace();
-  const windows = new Map<string, SqliteFtsWindowRow[]>();
-  // REVIEWED-DYNAMIC: the window size is a numeric literal. MATERIALIZED, because bm25() works only where the MATCH is,
-  // and CROSS JOIN keeps the walk through the matches outermost.
-  for (const row of iterateDynamicSqlAcknowledged<{
-    field: string;
-    instance_id: string;
+  const best = wanted.map(() => bestMatches<{ record_key: string; score: number }>(SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT));
+  // REVIEWED-DYNAMIC: the name of an index. CROSS JOIN keeps the walk through the matches outermost; it goes up the row
+  // numbers. SQLite could keep the best of each window itself (row_number), but sorts all matches for that.
+  for (const { number, record_key, score } of iterateDynamicSqlAcknowledged<{
+    number: number;
     record_key: string;
     score: number;
-    stream: string;
   }>(
     `
         WITH wanted AS MATERIALIZED (
           SELECT key AS number, value->>'instance' AS instance_id, value->>'stream' AS stream, value->>'field' AS field
           FROM json_each(?)
           WHERE ${own.sql}
-        ), matches AS MATERIALIZED (
-          SELECT lsi.rowid AS id, wanted.number AS number, bm25(lexical_search_index) AS score
-          FROM lexical_search_index lsi
-          CROSS JOIN lexical_search_index_content place ${byPlace} ON place.id = lsi.rowid
-          CROSS JOIN wanted
-            ON wanted.instance_id = place.c1 AND wanted.stream = place.c2 AND wanted.field = place.c4
-          WHERE lsi.text MATCH ?
         )
-        SELECT place.c1 AS instance_id, place.c2 AS stream, place.c4 AS field, place.c3 AS record_key, best.score AS score
-        FROM (SELECT *, row_number() OVER (PARTITION BY number ORDER BY score, id) AS nth FROM matches) best
-        CROSS JOIN lexical_search_index_content place ${byPlace} ON place.id = best.id
-        WHERE best.nth <= ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
-        ORDER BY best.score, best.id
+        SELECT wanted.number AS number, place.c3 AS record_key, bm25(lexical_search_index) AS score
+        FROM lexical_search_index lsi
+        CROSS JOIN lexical_search_index_content place ${sqliteByPlace()} ON place.id = lsi.rowid
+        CROSS JOIN wanted
+          ON wanted.instance_id = place.c1 AND wanted.stream = place.c2 AND wanted.field = place.c4
+        WHERE lsi.text MATCH ?
+        ORDER BY lsi.rowid
       `,
     [JSON.stringify(wanted), ...own.binds, ftsQuery]
   )) {
-    const key = sqliteFtsWindowKey(row.instance_id, row.stream, row.field);
-    const rows = windows.get(key) ?? [];
-    rows.push({ record_key: row.record_key, score: row.score, shown: null });
-    windows.set(key, rows);
+    best[number]?.add({ record_key, score });
   }
-  return windows;
+  return new Map(
+    wanted.map(({ field, instance, stream }, number) => [
+      sqliteFtsWindowKey(instance, stream, field),
+      (best[number]?.rows() ?? []).map((row) => ({ ...row, shown: null })),
+    ])
+  );
+}
+
+/** Keeps the `limit` rows with the lowest scores; of equal scores the one that was added first. */
+function bestMatches<T extends { score: number }>(limit: number) {
+  let kept: T[] = [];
+  let worst = Number.POSITIVE_INFINITY;
+  // Array sorting is stable, so equal scores stay in the order in which they were added.
+  const cut = () => {
+    kept = kept.sort((a, b) => a.score - b.score).slice(0, limit);
+    if (kept.length === limit) {
+      worst = (kept[limit - 1] as T).score;
+    }
+  };
+  return {
+    add(row: T): void {
+      if (row.score < worst && kept.push(row) >= limit * 2) {
+        cut();
+      }
+    },
+    rows(): readonly T[] {
+      cut();
+      return kept;
+    },
+  };
 }
 
 /** The ranked matches whose record is deleted. Only streams that hold deleted records are asked. */

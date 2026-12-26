@@ -407,7 +407,7 @@ test("a search reads the texts and records of the page it shows, and of no other
     assert.equal(hits.length, 150, "all pages");
     assert.deepEqual(Object.fromEntries(read), { excerpt: 150, record_json: 150, snippet_text: 0 }, "each shown hit once");
     const places = plans.filter((step) => /\bplace\b/.test(step));
-    assert.equal(places.length, 2);
+    assert.equal(places.length, 1);
     for (const step of places) {
       assert.match(step, /USING COVERING INDEX idx_lexical_search_places \(id=\?\)$/, "one lookup for each match, not in the text table");
     }
