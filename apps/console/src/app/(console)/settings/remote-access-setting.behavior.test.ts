@@ -515,6 +515,18 @@ test("an open step links out and is answered by Done", async () => {
   assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: true }]);
 });
 
+test("an open step without a safe link explains the problem instead of offering Done", async () => {
+  for (const link of [undefined, null, "http://example.test", "javascript:alert(1)", "https://name:pass@example.test"]) {
+    const route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link });
+    await withScreen({ "/state": stateOf(route) }, async ({ text, has, count }) => {
+      assert.match(text(), /The page for this step is unavailable. Turn off remote access and try again./u);
+      assert.equal(has("Done"), false);
+      assert.ok(has("Turn off"));
+      assert.equal(count("/answer"), 0);
+    });
+  }
+});
+
 test("a wait step shows its words and takes no input", async () => {
   const route = needsYou({ kind: "wait", words: { title: "Checking", body: "Checking whether the last step finished.", help: null } });
   await withScreen({ "/state": stateOf(route) }, async ({ text, container, has }) => {
