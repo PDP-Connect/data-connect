@@ -1848,7 +1848,7 @@ peopleTest(
 		const ownReads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
-			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/blobs/${a.blobId}?connector_id=gmail&instance_id=${a.connectionId}`,
 		];
 		for (const path of ownReads) {
 			const own = await aToken.rs(path);
@@ -1861,7 +1861,7 @@ peopleTest(
 		const reads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
-			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/blobs/${a.blobId}?connector_id=gmail&instance_id=${a.connectionId}`,
 		];
 		for (const path of reads) {
 			const response = await bToken.rs(path);

@@ -906,7 +906,7 @@ function timelineRecordToEntry(
     rec.child_line,
   );
   return {
-    blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
+    blobAffordance: buildBlobAffordance(data, fieldCapabilities, connectionId) ?? undefined,
     connectionKnown,
     presentFields: Object.entries(data).filter(([, value]) => hasValue(value)).map(([name]) => name),
     connectionDisplayName,
@@ -1465,7 +1465,7 @@ function toTimeRangeEntry({
   const declaredFieldRoles = declaredRolesFromCapabilities(fieldCapabilities);
   const { kind } = classifyRecordKind(streamName, data, declaredFieldTypes, undefined, declaredFieldRoles);
   return {
-    blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
+    blobAffordance: buildBlobAffordance(data, fieldCapabilities, summary.connection_id) ?? undefined,
     connectionDisplayName: connectorSummaryDisplayName(summary),
     connectionId: summary.connection_id,
     connectorId: summary.connector_id,
@@ -3085,7 +3085,7 @@ export async function buildPeek(
       connectorId: parsed.connectorId,
       emittedAt: record.emitted_at,
       error: null,
-      fields: buildPeekFields(data, fieldCapabilities),
+      fields: buildPeekFields(data, fieldCapabilities, parsed.connectionId ?? connection?.connection_id),
       readUrl,
       recordId: parsed.recordId,
       semanticTimestamp,

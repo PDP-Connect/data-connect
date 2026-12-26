@@ -591,14 +591,14 @@ test("owner-auth blob upload and read route through explicit connector instance 
     assert.equal(ingestResp.status, 200);
 
     const workRead = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadResp.body.blob_id)}?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=cin_spotify_work`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadResp.body.blob_id)}?connector_id=${encodeURIComponent(connectorId)}&instance_id=cin_spotify_work`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(workRead.status, 200);
     assert.equal(await workRead.text(), "work blob");
 
     const personalRead = await fetchJson<ErrorBody>(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadResp.body.blob_id)}?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=cin_spotify_personal`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadResp.body.blob_id)}?connector_id=${encodeURIComponent(connectorId)}&instance_id=cin_spotify_personal`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(personalRead.status, 404);

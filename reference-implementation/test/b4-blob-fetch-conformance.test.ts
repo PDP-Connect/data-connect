@@ -192,10 +192,14 @@ interface ClientGrantParams {
   streams: { name: string; fields: string[] }[];
 }
 
+function defaultInstanceId(connectorId: string, ownerSubjectId: string): string {
+  return makeDefaultAccountConnectorInstanceId(ownerSubjectId, canonicalConnectorKey(connectorId) ?? connectorId);
+}
+
 async function seedDefaultGrantInstance(connectorId: string, ownerSubjectId: string): Promise<void> {
   const store = createRequestConnectorInstanceStore();
   const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
-  const connectorInstanceId = makeDefaultAccountConnectorInstanceId(ownerSubjectId, connectorKey);
+  const connectorInstanceId = defaultInstanceId(connectorId, ownerSubjectId);
   if (await store.get(connectorInstanceId)) {
     return;
   }
@@ -231,7 +235,7 @@ async function issueClientGrant(asUrl: string, subjectId: string, params: Client
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: { id: params.source_id, kind: "connector" },
+          source: { id: params.source_id },
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },
@@ -586,7 +590,7 @@ test("blob fetch forces active content to download instead of rendering inline (
     ]);
 
     const response = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(blob.blob_id)}?connector_id=${encodeURIComponent(connectorId)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(blob.blob_id)}?instance_id=${encodeURIComponent(defaultInstanceId(connectorId, "owner_local"))}&connector_id=${encodeURIComponent(connectorId)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(response.status, 200);

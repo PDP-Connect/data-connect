@@ -8771,7 +8771,6 @@ function buildRsApp(opts: ServerOpts = {}) {
   // blob-read route (`GET /v1/blobs/:blob_id`) mounts after `POST /v1/blobs`
   // below, preserving the original registration order.
   const rsReadContext = {
-    AmbiguousConnectionError,
     aggregateRecordsAcrossBindings,
     buildClientSourceDescriptor,
     buildConnectorAwareFreshness,
@@ -8805,7 +8804,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     listStreamsAcrossBindings,
     negotiateCoreVersion,
     opts,
-    projectBindingForWire,
     queryRecordsAcrossBindings,
     rejectQuery,
     rejectUnsupportedCoreVersion,

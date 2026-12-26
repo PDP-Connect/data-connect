@@ -392,7 +392,7 @@ test("trusted owner-agent bearer reaches connector-scoped blob read surface", as
     assert.equal(search.status, 200);
 
     const blobRead = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(upload.body.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(upload.body.blob_id)}?instance_id=${encodeURIComponent(attachmentsConnectionId)}&connector_id=${encodeURIComponent(manifest.connector_id)}`,
       {
         headers: authHeaders,
       }
