@@ -29,6 +29,7 @@ import {
 
 interface RouteRequest {
   readonly body: Record<string, unknown> | null | undefined;
+  readonly headers?: Readonly<Record<string, unknown>>;
 }
 
 interface RegisteredClientLike {
@@ -100,13 +101,14 @@ export interface MountAsParContext {
   oauthError: (res: RouteResponse, status: number, code: string, description: string) => unknown;
 }
 
-// A pushed request that carries all four of these is a standard RFC 9126 request: it is judged by the pushed-request
-// rules, not by the first-party body shape below. A body with only some of them is still refused as an unsupported
-// field, as before: the first-party command line and the existing client gate tests send such bodies and expect that
-// refusal text.
+// A form-encoded request, or any that carries all four of these, is a standard RFC 9126 request: it is judged by the
+// pushed-request rules, not by the first-party body shape below, so an app that leaves out a parameter reads which one
+// in an OAuth error. First-party callers send JSON; a JSON body with only some of the four is still refused as an
+// unsupported field.
 const STANDARD_REQUEST_MARKERS = ["response_type", "redirect_uri", "code_challenge", "code_challenge_method"];
 
-function isStandardPushedRequest(body: Record<string, unknown> | null | undefined): boolean {
+function isStandardPushedRequest({ body, headers }: RouteRequest): boolean {
+  if (/^application\/x-www-form-urlencoded\b/i.test(String(headers?.["content-type"] ?? ""))) return true;
   return !!body && typeof body === "object" && STANDARD_REQUEST_MARKERS.every((name) => name in body);
 }
 
@@ -188,7 +190,7 @@ export function mountAsPar(app: AppLike, ctx: MountAsParContext): void {
   const handler: RouteHandler = async (req, res): Promise<void> => {
     // Pushed-request receipts are request-specific and must never be cached.
     res.setHeader("Cache-Control", "no-store");
-    if (isStandardPushedRequest(req.body)) {
+    if (isStandardPushedRequest(req)) {
       return standardRequest(req, res);
     }
     try {

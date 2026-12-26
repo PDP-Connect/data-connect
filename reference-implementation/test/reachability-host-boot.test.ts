@@ -3,7 +3,6 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { request } from "node:http"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -11,6 +10,7 @@ import { startHostReachability } from "../server/reachability/host.ts"
 import { SERVICE_CHALLENGE_PATH } from "../server/reachability/service-challenge.ts"
 import { closeTestServer } from "./helpers/close-test-server.ts"
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts"
+import { loopbackPort } from "./helpers/loopback-port.ts"
 
 const KEY_ENV = { PDPP_CREDENTIAL_ENCRYPTION_KEY: "boot-test-key-material-0123456789" }
 
@@ -25,13 +25,6 @@ const base = (dataDir: string, env: NodeJS.ProcessEnv = KEY_ENV) => ({
   passwordConfigured: false,
   rsPort: 7663,
 })
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve))
-  const { port } = probe.address() as { port: number }
-  await new Promise((resolve) => probe.close(resolve))
-  return port
-}
 function get(port: number, path: string, host: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = request({ headers: { host }, host: "127.0.0.1", path, port }, (res) => {
@@ -100,7 +93,7 @@ test("the server answers the service challenge on its RS port only for an approv
   const dataDir = temp()
   const previous = process.env.PDPP_DATA_DIR
   process.env.PDPP_DATA_DIR = dataDir
-  const rsPort = await freePort()
+  const rsPort = await loopbackPort()
   const { startServer } = await import("../server/index.ts")
   const server = await startServer({
     asPort: 0,

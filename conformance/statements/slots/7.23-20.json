@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-20",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1825,
+    "coreText": "While the AS cannot establish a grant's history, it MUST fail closed for that grant: it issues and re-delivers no token, issues no processing authority, reports no active introspection result, and returns no positive assessment.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-20"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "When a stored permission is damaged or has a form the server cannot check, introspection answers that the token is not active, and exchanging or renewing a token fails because both read the permission through the same check (reference-implementation/server/auth.ts:3256-3328; reference-implementation/server/auth.ts:14527-14553; reference-implementation/server/auth.ts:14693-14709; reference-implementation/server/auth.ts:15350-15360). A data request gets 401 for a damaged permission or an old form, 403 when a stream's list of always included fields is wrong or missing (a version 0.1 permission with no such list in any stream counts as an old form), and 400 for another main version (reference-implementation/server/index.ts:2748-2791). When the saved history cannot show how the grant ended, the lifecycle query gets 503 `temporarily_unavailable` with a time to retry (reference-implementation/server/stores/grant-lifecycle-operation.ts:404-406). An assistant's token that covers several permissions goes on for its other permissions, not for this one. DataConnect issues no processing authority. This does not cover a restored older backup, which the server does not notice. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

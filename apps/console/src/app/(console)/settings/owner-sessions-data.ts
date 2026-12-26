@@ -22,6 +22,7 @@ export interface OwnerSessionView {
 export interface OwnerBearerView {
   clientId?: string;
   internal?: true;
+  ownPages?: true;
   id: string;
   label: string;
   createdAt: string;

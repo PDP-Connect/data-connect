@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isUnknownStop, resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP, unknownSyncStop } from "../lib/sync-cause.ts";
+import { isSignInPageUnexpected, isUnknownStop, resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP, unknownSyncStop } from "../lib/sync-cause.ts";
 
 const failed = (connector_error: unknown) => resolveSyncCause({ reason: "connector_reported_failed", connector_error }, "Jellyfin");
 const hinted = (action: string) => failed({ code: "some_source_code", message: "x", recovery_hint: { action } });
@@ -170,4 +170,13 @@ test("a connection that failed before any service answered says to check the con
   for (const message of ["page.waitForSelector: Timeout 30000ms exceeded", "batch detail fetch failed (http 500)", "ics_fetch_failed"]) {
     assert.equal(failed({ message }).unrecognised, true, message);
   }
+});
+
+test("a USAA sign-in page without its first field is known in both ways Playwright writes a selector", () => {
+  const message = (field: string) =>
+    `page.waitForSelector: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(${field}) to be visible\n`;
+  // Playwright 1.65 puts the selector in quotes.
+  assert.equal(isSignInPageUnexpected("usaa_session_failed", message(`'input[name="memberId"]'`)), true);
+  assert.equal(isSignInPageUnexpected("usaa_session_failed", message(`input[name="memberId"]`)), true);
+  assert.equal(isSignInPageUnexpected("usaa_session_failed", message(`'input[name="password"]'`)), false);
 });

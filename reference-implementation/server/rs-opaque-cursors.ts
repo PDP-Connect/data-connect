@@ -25,10 +25,13 @@ export const RS_CURSOR_TTL_MS: Readonly<Record<RsCursorKind, number>> = {
   page: 24 * 60 * 60 * 1000,
 };
 
-/** Live tokens kept per authenticated scope and kind; the oldest go first. */
+/**
+ * Live tokens kept per authenticated scope and kind; the oldest go first. An app that loses a sync token must download
+ * the stream again, and a sync that finds nothing also makes a token, so the count allows for frequent syncs.
+ */
 export const RS_CURSOR_QUOTA: Readonly<Record<RsCursorKind, number>> = {
   changes_page: 1000,
-  changes_since: 100,
+  changes_since: 1000,
   page: 1000,
 };
 

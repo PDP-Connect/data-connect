@@ -730,7 +730,7 @@ function sqliteInsertBatchAudit(
     `INSERT OR IGNORE INTO spine_events(
       event_id, event_seq, event_type, occurred_at, recorded_at, scenario_id, trace_id,
       actor_type, actor_id, subject_type, subject_id, object_type, object_id, status, data_json, version
-    ) VALUES (?, (SELECT COALESCE(MAX(event_seq), 0) + 1 FROM spine_events), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, (SELECT COALESCE(MAX(event_seq), 0) + 1 FROM spine_events WHERE event_seq IS NOT NULL), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       eventId,
       `maintenance.browser_surface_replacement_selection_override.${operation}`,

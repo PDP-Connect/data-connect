@@ -59,7 +59,7 @@ const REFERENCE_LANES: ReferenceLane[] = [
     gateJob: "gate",
     testStep: "Test reference implementation",
     profile: "memory-default",
-    shardCount: 5,
+    shardCount: 6,
     consoleShards: [0, 3],
   },
   {
@@ -67,7 +67,7 @@ const REFERENCE_LANES: ReferenceLane[] = [
     shardJob: "test-postgres-shard",
     testStep: "Test reference implementation (postgres)",
     profile: "postgres",
-    shardCount: 8,
+    shardCount: 7,
     consoleShards: [0, 4],
     preservedSteps: ["Check the skip gate", "Install PostgreSQL server tools and pgvector"],
   },
@@ -283,7 +283,7 @@ test("each reference lane builds only in shards that read console output and cle
     /docs\/agent-skills/,
     /scripts\/dev-origins\.ts/,
     /\.npmrc/,
-    /node24\.22\.1-workers1-ask-e2e-empty/,
+    /node24\.24\.0-workers1-ask-e2e-empty/,
   ]) {
     assert.match(action, input);
   }

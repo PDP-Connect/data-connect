@@ -16,6 +16,7 @@
  * ./request-helpers.js — this module imports from there; it does not re-export them.
  */
 
+import { bearerToken } from "../lib/bearer-token.ts";
 import { introspect } from "./auth.ts";
 import { bearerChallengeHeader } from "./metadata.ts";
 import {
@@ -213,12 +214,11 @@ async function respondToInactiveToken(req: RequestLike, res: ResponseLike, info:
 }
 
 export async function requireToken(req: RequestLike, res: ResponseLike, next: Next): Promise<void> {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) {
+  const token = bearerToken(req.headers.authorization);
+  if (!token) {
     setProtectedResourceMetadataChallenge(res);
     return pdppError(res, 401, "authentication_error", "Missing Bearer token");
   }
-  const token = auth.slice(7);
   const info = await introspect(token);
   if (!info.active) {
     const inactiveInfo: InactiveTokenInfo = "inactive_reason" in info ? info : {};

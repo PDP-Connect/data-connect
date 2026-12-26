@@ -30,6 +30,7 @@ import {
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
 const TEST_OWNER = "u1";
@@ -488,7 +489,6 @@ interface ResourceRecordPageResponse extends ResourceRecordListResponse {
 interface ResourceRecordDetailResponse extends ResourceRecord {}
 
 interface ResourceStreamSummary extends JsonRecord {
-  last_updated: string | null;
   name: string;
   record_count: number;
 }
@@ -924,16 +924,22 @@ function parseResourceRecordDetailResponse(
   return parseResourceRecord(value, "resource record-detail response", tokenKind);
 }
 
-function parseResourceStreamListResponse(value: unknown): ResourceStreamListResponse {
+function parseResourceStreamListResponse(
+  value: unknown,
+  tokenKind: RecordTokenKind = "owner"
+): ResourceStreamListResponse {
   const body = requireJsonRecord(value, "resource stream-list response");
   const data = requireJsonRecordArray(body.data, "resource stream-list response.data");
+  for (const [index, stream] of data.entries()) {
+    if (tokenKind === "client") {
+      assert.equal(Object.hasOwn(stream, "last_updated"), false, "an app is not told when a record last changed");
+    } else {
+      requireNullableString(stream.last_updated, `resource stream-list response.data[${index}].last_updated`);
+    }
+  }
   return {
     data: data.map((stream, index) => ({
       ...stream,
-      last_updated: requireNullableString(
-        stream.last_updated,
-        `resource stream-list response.data[${index}].last_updated`
-      ),
       name: requireString(stream.name, `resource stream-list response.data[${index}].name`),
       record_count:
         typeof stream.record_count === "number"
@@ -1619,11 +1625,11 @@ test("PDPP reference implementation integration", async (t) => {
     );
 
     let server = await startFixtureServer({
-      asPort: 0,
+      asPort: await loopbackPort(),
       dbPath,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
-      rsPort: 0,
+      rsPort: await loopbackPort(),
       ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
@@ -4529,7 +4535,7 @@ test("PDPP reference implementation integration", async (t) => {
       const clientStreamsTraceId = clientStreamsResp.headers.get("PDPP-Reference-Trace-Id");
       assert.ok(clientStreamsRequestId?.startsWith("req_"));
       assert.equal(clientStreamsTraceId, initialTimeline.trace_id);
-      const clientStreamsBody = parseResourceStreamListResponse(await clientStreamsResp.json());
+      const clientStreamsBody = parseResourceStreamListResponse(await clientStreamsResp.json(), "client");
       assert.deepEqual(
         clientStreamsBody.data.map((stream) => stream.name),
         ["pay_statements", "equity_grants"]
@@ -4794,12 +4800,12 @@ test("PDPP reference implementation integration", async (t) => {
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
     let server = await startFixtureServer({
-      asPort: 0,
+      asPort: await loopbackPort(),
       dbPath,
       nativeManifest,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
-      rsPort: 0,
+      rsPort: await loopbackPort(),
       ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
@@ -4878,12 +4884,12 @@ test("PDPP reference implementation integration", async (t) => {
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
     let server = await startFixtureServer({
-      asPort: 0,
+      asPort: await loopbackPort(),
       dbPath,
       nativeManifest,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
-      rsPort: 0,
+      rsPort: await loopbackPort(),
       ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
@@ -4960,12 +4966,12 @@ test("PDPP reference implementation integration", async (t) => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
       );
       let server = await startFixtureServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
       });
       const asUrl = `http://localhost:${server.asPort}`;
       const rsUrl = `http://localhost:${server.rsPort}`;
@@ -5118,12 +5124,12 @@ test("PDPP reference implementation integration", async (t) => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       );
       let server = await startFixtureServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;
@@ -5212,12 +5218,12 @@ test("PDPP reference implementation integration", async (t) => {
       );
       let server = await startFixtureServer({
         ownerAuthSubjectId: "owner_local",
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;
@@ -7477,7 +7483,7 @@ test("PDPP reference implementation integration", async (t) => {
   );
 
   await t.test(
-    "client stream lists respect grant resource restrictions when reporting counts and last_updated",
+    "client stream lists respect grant resource restrictions when reporting counts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
         const ownerToken = await issueOwnerToken(asUrl);
@@ -7511,7 +7517,7 @@ test("PDPP reference implementation integration", async (t) => {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
         assert.equal(streamsResp.status, 200);
-        const streamsBody = parseResourceStreamListResponse(await streamsResp.json());
+        const streamsBody = parseResourceStreamListResponse(await streamsResp.json(), "client");
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
         const topArtistsSummary = (streamsBody.data || []).find((stream) => stream.name === "top_artists");
         assert.ok(topArtistsSummary, "expected top_artists in the granted stream list");
@@ -7534,22 +7540,12 @@ test("PDPP reference implementation integration", async (t) => {
           clientRecords.map((record) => record.id).sort(),
           ["spotify:artist:0C0XlULifJtAgn6ZNCW2eu", "spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"].sort()
         );
-
-        // Core "Response records": client records carry no emitted_at, so each
-        // visible record's emitted_at is read from the owner list by id.
-        const ownerEmittedAt = new Map(ownerRecords.map((record) => [record.id, record.emitted_at] as const));
-        const expectedLastUpdated =
-          clientRecords
-            .map((record) => requireString(ownerEmittedAt.get(record.id), `owner emitted_at for ${record.id}`))
-            .sort()
-            .at(-1) || null;
-        assert.equal(topArtistsSummary.last_updated, expectedLastUpdated);
       });
     }
   );
 
   await t.test(
-    "client stream lists respect grant time_range restrictions when reporting counts and last_updated",
+    "client stream lists respect grant time_range restrictions when reporting counts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
         const ownerToken = await issueOwnerToken(asUrl);
@@ -7584,7 +7580,7 @@ test("PDPP reference implementation integration", async (t) => {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
         assert.equal(streamsResp.status, 200);
-        const streamsBody = parseResourceStreamListResponse(await streamsResp.json());
+        const streamsBody = parseResourceStreamListResponse(await streamsResp.json(), "client");
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
         const topArtistsSummary = (streamsBody.data || []).find((stream) => stream.name === "top_artists");
         assert.ok(topArtistsSummary, "expected top_artists in the granted stream list");
@@ -7603,16 +7599,6 @@ test("PDPP reference implementation integration", async (t) => {
           "time-range-restricted grant should expose fewer records than owner access"
         );
         assert.equal(topArtistsSummary.record_count, clientRecords.length);
-
-        // Core "Response records": client records carry no emitted_at, so each
-        // visible record's emitted_at is read from the owner list by id.
-        const ownerEmittedAt = new Map(ownerRecords.map((record) => [record.id, record.emitted_at] as const));
-        const expectedLastUpdated =
-          clientRecords
-            .map((record) => requireString(ownerEmittedAt.get(record.id), `owner emitted_at for ${record.id}`))
-            .sort()
-            .at(-1) || null;
-        assert.equal(topArtistsSummary.last_updated, expectedLastUpdated);
       });
     }
   );

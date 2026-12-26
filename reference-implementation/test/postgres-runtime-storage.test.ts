@@ -1278,7 +1278,7 @@ if (POSTGRES_URL) {
       const blobRow = await blobStore.loadContentAddressedBlob(blob.blob_id);
       assert.ok(blobRow, "blob must be persisted");
       assert.equal(blobRow.sha256, blob.sha256);
-      const bindings = await blobStore.listBlobBindings(blob.blob_id);
+      const bindings = await blobStore.listBlobBindings(blob.blob_id, String(blobRow.connector_instance_id));
       assert.ok(bindings.some((binding) => binding.connector_id === connectorId && binding.record_key === "a"));
       const accountBlob = await postgresPersistContentAddressedBlob({
         connectorId,
@@ -1288,7 +1288,7 @@ if (POSTGRES_URL) {
         recordKey: "shared",
         stream,
       });
-      const accountBindings = await blobStore.listBlobBindings(accountBlob.blob_id);
+      const accountBindings = await blobStore.listBlobBindings(accountBlob.blob_id, accountA.connector_instance_id);
       assert.ok(
         accountBindings.some(
           (binding) =>
@@ -1705,29 +1705,25 @@ if (POSTGRES_URL) {
       const semanticSnapshot = await postgresQuery("SELECT COUNT(*)::int AS count FROM semantic_search_snapshots");
       assert.ok(Number(semanticSnapshot.rows[0]?.count ?? 0) > 0);
 
-      // Postgres record-retrieval (hydration) seam coverage: emitted_at and the
-      // verbatim snippet on each hit are produced ONLY by the migrated
+      // Postgres record-retrieval (hydration) seam coverage: the verbatim
+      // snippet on each hit is produced ONLY by the migrated
       // hydrateSemanticSearchResult records-table read (getSemanticSearchStore
       // .getRecordRow on the Postgres adapter). Pin them against the canonical
       // records row for the hit so a broken Postgres record-retrieval adapter
-      // (null record -> null emitted_at, no snippet) fails this test.
+      // (null record -> no snippet) fails this test.
       await Promise.all(
         [semanticPage, semanticNextPage].map(async (resultPage) => {
           const [hit] = resultPage.envelope.data;
           assert.ok(hit, "expected a search hit");
           const storedResult = await postgresQuery(
-            `SELECT emitted_at, record_json->>'body' AS body
+            `SELECT record_json->>'body' AS body
                FROM records
               WHERE connector_id = $1 AND stream = $2 AND record_key = $3 AND deleted = FALSE`,
             [connectorId, stream, hit.record_key]
           );
           const [storedRow] = storedResult.rows;
           assert.ok(storedRow, `expected a stored records row for ${hit.record_key}`);
-          assert.equal(
-            hit.emitted_at,
-            storedRow.emitted_at,
-            "hydration must populate emitted_at from the records table on the Postgres path"
-          );
+          assert.equal("emitted_at" in hit, false, "an app's search result carries no emitted_at");
           assert.ok(hit.snippet, "hydration must produce a grant-safe snippet on the Postgres path");
           assert.equal(hit.snippet.field, "body");
           const snippetText = hit.snippet.text.replace(RE_SNIPPET_ELLIPSIS, "");

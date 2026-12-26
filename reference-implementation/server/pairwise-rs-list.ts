@@ -371,7 +371,10 @@ function projectClientFreshness(freshness: unknown, map: PairwiseReadMap | undef
 	});
 }
 
-/** A stream-summary row (`GET /v1/streams`): the stored members become the app's handle. */
+/**
+ * A stream-summary row (`GET /v1/streams`): the stored members become the app's handle. `last_updated` is left out: it
+ * moves when any field of any record changes, also one outside the grant (Core "Incremental sync").
+ */
 export function projectClientStreamSummary(row: unknown, scope: ClientReadScope): unknown {
 	if (!row || typeof row !== "object" || Array.isArray(row)) {
 		throw identityError("grant_invalid", "Stored stream summary is invalid");
@@ -387,7 +390,7 @@ export function projectClientStreamSummary(row: unknown, scope: ClientReadScope)
 	}
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(summary)) {
-		if (key === "connection_id" || key === "connector_instance_id" || key === "freshness") continue;
+		if (key === "connection_id" || key === "connector_instance_id" || key === "freshness" || key === "last_updated") continue;
 		out[key] = value;
 	}
 	const freshness = projectClientFreshness(summary.freshness, scope.mapFor(String(summary.name)), isUnboundMap(scope.all));
@@ -611,6 +614,7 @@ export function safeClientListError(
 	);
 	const status = typeof source?.status === "number" ? { status: source.status } : {};
 	const statusCode = typeof source?.statusCode === "number" ? { statusCode: source.statusCode } : {};
+	const retryAfter = typeof source?.retry_after_seconds === "number" ? { retry_after_seconds: source.retry_after_seconds } : {};
 	// The code's fixed text replaces a message only when that message named a stored id; ordinary text
 	// (e.g. "Unknown source: <provider>") stays as the route wrote it.
 	const fixedText = built.message !== message ? CODE_TEXT[code] : undefined;
@@ -625,6 +629,7 @@ export function safeClientListError(
 		message: fixedText ?? built.message,
 		...status,
 		...statusCode,
+		...retryAfter,
 	});
 }
 

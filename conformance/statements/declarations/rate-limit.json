@@ -1,0 +1,13 @@
+{
+  "feature": "rate-limit",
+  "whatItIs": "The data routes limit how many requests an app may send in a period.",
+  "answer": "DataConnect does not offer rate-limit on this deployment",
+  "evidence": "No data route counts requests. The server limits wrong passwords (`reference-implementation/server/owner-password-check.ts:126`), wrong command-line codes (`reference-implementation/server/routes/as-device-ui.ts:348`) and new app registrations (`reference-implementation/server/routes/as-dcr.ts:152`). Those are routes of the authorization server, not of the resource server. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "core": "2431 describes the answer to too many requests; it binds a server that sets such a limit.",
+  "tests": [
+    "family:8.L2431a/rate-limit-exhaustion-refusal",
+    "family:8.L2431b/rate-limit-refusal-retry-after"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

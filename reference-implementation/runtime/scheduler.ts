@@ -428,7 +428,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // no-op
     },
     schedulerStore,
-    readinessChecker = defaultReadinessChecker,
+    readinessChecker = (schedule) => defaultReadinessChecker(schedule, approvedEnvironmentBindings),
     getState = async () => null,
     setState = async () => {
       // no-op

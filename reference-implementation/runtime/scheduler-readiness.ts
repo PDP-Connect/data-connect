@@ -7,6 +7,8 @@ import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
+import { approvedLocalPathValue, type ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
 import type { ConnectorSchedule, SchedulerManifest, SchedulerReadinessResult } from "./scheduler-domain-types.ts";
 
 // ─── Automatic-run readiness checks ────────────────────────────────────────
@@ -91,10 +93,20 @@ function runExecutable(file: string, args: readonly string[], expectedExitCode: 
   });
 }
 
-function runDetectCommand(tool: NonNullable<RuntimeRequirements["external_tools"]>[number]): Promise<boolean> {
+type Bindings = readonly ConnectorEnvironmentBinding[];
+
+/** What the operator's policy gives this connector for a local path its manifest names. */
+function localPathVariable(manifest: SchedulerManifest, bindings: Bindings, name: string | undefined): string | undefined {
+  return name ? approvedLocalPathValue(bindings, canonicalConnectorKeyFromManifest(manifest), name)?.trim() : undefined;
+}
+
+function runDetectCommand(
+  manifest: SchedulerManifest,
+  bindings: Bindings,
+  tool: NonNullable<RuntimeRequirements["external_tools"]>[number]
+): Promise<boolean> {
   const expectedExitCode = Number.isInteger(tool.detect?.exit_code) ? Number(tool.detect?.exit_code) : 0;
-  const overrideVarName = tool.detect?.executable_env_override;
-  const overridePath = overrideVarName ? process.env[overrideVarName]?.trim() : undefined;
+  const overridePath = localPathVariable(manifest, bindings, tool.detect?.executable_env_override);
   if (overridePath) {
     return runExecutable(overridePath, tool.detect?.args || [], expectedExitCode);
   }
@@ -183,21 +195,26 @@ export function attendedBrowserHostAvailable(): boolean {
  * `runtime_requirements.local_paths` this manifest declared.
  */
 function resolveRequiredLocalPaths(
+  manifest: SchedulerManifest,
+  bindings: Bindings,
   localPaths: NonNullable<RuntimeRequirements["local_paths"]>
 ): readonly { readonly label: string; readonly path: string }[] {
   const home =
-    (localPaths.home_env_override && process.env[localPaths.home_env_override]?.trim()) ||
+    localPathVariable(manifest, bindings, localPaths.home_env_override) ||
     join(homedir(), localPaths.home_default_relative_to_user_home);
   return localPaths.paths
     .filter((entry) => entry.required_for_readiness)
     .map((entry) => ({
       label: entry.label,
       path:
-        (entry.env_override && process.env[entry.env_override]?.trim()) || join(home, entry.default_relative_to_home),
+        localPathVariable(manifest, bindings, entry.env_override) || join(home, entry.default_relative_to_home),
     }));
 }
 
-async function checkFirstPartyLocalSourceReadiness(manifest: SchedulerManifest): Promise<string | null> {
+async function checkFirstPartyLocalSourceReadiness(
+  manifest: SchedulerManifest,
+  bindings: Bindings
+): Promise<string | null> {
   if (!requiredBindingEnabled(manifest, "filesystem")) {
     return null;
   }
@@ -206,7 +223,7 @@ async function checkFirstPartyLocalSourceReadiness(manifest: SchedulerManifest):
     return null;
   }
   const missing: string[] = [];
-  for (const { label, path } of resolveRequiredLocalPaths(localPaths)) {
+  for (const { label, path } of resolveRequiredLocalPaths(manifest, bindings, localPaths)) {
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
     if (!(await canAccessPath(path))) {
       missing.push(`${label}=${path}`);
@@ -215,17 +232,22 @@ async function checkFirstPartyLocalSourceReadiness(manifest: SchedulerManifest):
   if (missing.length === 0) {
     return null;
   }
-  return `required local source path(s) are missing or unreadable: ${missing.join(", ")}`;
+  const key = canonicalConnectorKeyFromManifest(manifest);
+  const unused = [localPaths.home_env_override, ...localPaths.paths.map((entry) => entry.env_override)].filter(
+    (name) => name && !bindings.some((entry) => entry.connectorId === key && entry.logicalKey === name)
+  );
+  const hint = unused.length > 0 ? `. This server does not read ${unused.join(", ")} for this connector; keep the files at the path above, or name the variable in PDPP_CONNECTOR_ENVIRONMENT_POLICY` : "";
+  return `required local source path(s) are missing or unreadable: ${missing.join(", ")}${hint}`;
 }
 
 async function checkHostRequirements(
   manifest: SchedulerManifest,
-  options: { readonly unattendedBrowser: boolean }
+  options: { readonly bindings: Bindings; readonly unattendedBrowser: boolean }
 ): Promise<SchedulerReadinessResult> {
   const requirements = getRuntimeRequirements(manifest);
   for (const tool of requirements.external_tools || []) {
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    if (!(await runDetectCommand(tool))) {
+    if (!(await runDetectCommand(manifest, options.bindings, tool))) {
       return { ready: false, reason: formatMissingToolReason(tool) };
     }
   }
@@ -240,7 +262,7 @@ async function checkHostRequirements(
     };
   }
 
-  const localSourceReason = await checkFirstPartyLocalSourceReadiness(manifest);
+  const localSourceReason = await checkFirstPartyLocalSourceReadiness(manifest, options.bindings);
   if (localSourceReason) {
     return { ready: false, reason: localSourceReason };
   }
@@ -253,8 +275,11 @@ async function checkHostRequirements(
  * tools, a configured browser surface, and local source paths. The scheduler
  * asks this before an automatic run.
  */
-export function checkManifestHostReadiness(manifest: SchedulerManifest): Promise<SchedulerReadinessResult> {
-  return checkHostRequirements(manifest, { unattendedBrowser: true });
+export function checkManifestHostReadiness(
+  manifest: SchedulerManifest,
+  bindings: Bindings = []
+): Promise<SchedulerReadinessResult> {
+  return checkHostRequirements(manifest, { bindings, unattendedBrowser: true });
 }
 
 /**
@@ -263,10 +288,16 @@ export function checkManifestHostReadiness(manifest: SchedulerManifest): Promise
  * unattended browser surface; the launcher opens a local headed browser for an
  * attended run outside a container.
  */
-export function checkAttendedEnrollmentHostReadiness(manifest: SchedulerManifest): Promise<SchedulerReadinessResult> {
-  return checkHostRequirements(manifest, { unattendedBrowser: false });
+export function checkAttendedEnrollmentHostReadiness(
+  manifest: SchedulerManifest,
+  bindings: Bindings = []
+): Promise<SchedulerReadinessResult> {
+  return checkHostRequirements(manifest, { bindings, unattendedBrowser: false });
 }
 
-export function defaultReadinessChecker(schedule: ConnectorSchedule): Promise<SchedulerReadinessResult> {
-  return checkManifestHostReadiness(schedule.manifest);
+export function defaultReadinessChecker(
+  schedule: ConnectorSchedule,
+  bindings: Bindings = []
+): Promise<SchedulerReadinessResult> {
+  return checkManifestHostReadiness(schedule.manifest, bindings);
 }

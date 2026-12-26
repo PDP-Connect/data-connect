@@ -139,7 +139,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Setup pnpm
@@ -173,7 +173,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore pnpm store downloads and connector release archives
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -242,7 +242,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache

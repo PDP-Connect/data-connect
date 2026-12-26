@@ -456,15 +456,8 @@ export interface DeploymentDiagnosticsReport {
 // must be added here explicitly — an allowlist is safer than a blocklist for
 // a surface that renders to HTML.
 //
-// Connector/provider deployment-config env vars are NOT hand-typed here —
-// this module has zero knowledge of which providers exist. They are derived
-// at report-build time from every registered manifest's
-// `capabilities.auth.deployment_config[].env_alias` (see
-// `manifestDerivedEnvAllowlistEntries` below), the same sanctioned manifest
-// channel every other provider-auth-generic surface in the RI already reads.
-// Redaction is decided identically regardless of which list a candidate name
-// came from: `SECRET_NAME_RE` plus a declared `secret` flag, never anything
-// provider-specific.
+// A connector's app settings are not here: they come only from Settings
+// (connector-environment-access.ts), never from the environment.
 
 const STATIC_ENV_ALLOWLIST: ReadonlyArray<{ readonly name: string; readonly secret?: boolean }> = [
   { name: "PDPP_STORAGE_BACKEND" },
@@ -506,41 +499,8 @@ const STATIC_ENV_ALLOWLIST: ReadonlyArray<{ readonly name: string; readonly secr
 
 const SECRET_NAME_RE = /(SECRET|TOKEN|PASSWORD|KEY|CRED|COOKIE|PRIVATE)/i;
 
-/**
- * Every `env_alias` declared across the given manifests' `deployment_config`
- * entries, deduplicated by name. This is the sole channel through which a
- * provider's deployment-config env var name reaches this module — it is
- * never hardcoded here.
- */
-function manifestDerivedEnvAllowlistEntries(
-  manifests: readonly DiagnosticsManifestEntry[]
-): ReadonlyArray<{ readonly name: string; readonly secret?: boolean }> {
-  const byName = new Map<string, { readonly name: string; readonly secret?: boolean }>();
-  for (const entry of manifests) {
-    const declared = entry.manifest.capabilities?.auth?.deployment_config;
-    if (!Array.isArray(declared)) {
-      continue;
-    }
-    for (const configEntry of declared) {
-      if (typeof configEntry === "string" || !configEntry) {
-        continue;
-      }
-      const envAlias = typeof configEntry.env_alias === "string" ? configEntry.env_alias.trim() : "";
-      if (!envAlias || byName.has(envAlias)) {
-        continue;
-      }
-      byName.set(envAlias, { name: envAlias, secret: configEntry.secret === true });
-    }
-  }
-  return [...byName.values()];
-}
-
-export function buildEnvironmentReport(
-  env: DiagnosticsEnv,
-  manifests: readonly DiagnosticsManifestEntry[] = []
-): readonly EnvValueReport[] {
-  const allowlist = [...STATIC_ENV_ALLOWLIST, ...manifestDerivedEnvAllowlistEntries(manifests)];
-  return allowlist.map((entry): EnvValueReport => {
+export function buildEnvironmentReport(env: DiagnosticsEnv): readonly EnvValueReport[] {
+  return STATIC_ENV_ALLOWLIST.map((entry): EnvValueReport => {
     const raw = env[entry.name];
     if (raw === undefined || raw === "") {
       return { name: entry.name, provenance: "absent", secret: Boolean(entry.secret), value: null };
@@ -643,6 +603,7 @@ function buildWarnings(
   warmStatus: SemanticEmbeddingWarmStatus | null
 ): readonly DiagnosticsWarning[] {
   const warnings: DiagnosticsWarning[] = [];
+  const intelMacUnsupported = warmStatus?.reason === "intel_mac_unsupported";
 
   // Backend unavailability is the highest-impact condition: semantic
   // retrieval cannot embed without a working backend. Reported whether or
@@ -653,6 +614,12 @@ function buildWarnings(
       code: "backend_unavailable",
       message:
         "No embedding backend configured. Semantic retrieval is disabled; no semantic advertisement will be published.",
+    });
+  } else if (intelMacUnsupported) {
+    warnings.push({
+      code: "backend_unavailable",
+      message:
+        "Search by meaning does not work on Macs with an Intel chip: the library that runs the search model has no file for them. Search by words works.",
     });
   } else if (!backendAvailable) {
     warnings.push({
@@ -722,7 +689,9 @@ function buildWarnings(
   warnings.push(...buildRelationKeyIndexWarnings(input.postgresRelationKeyIndexReport ?? null));
 
   // Backend-specific cache/download warnings. Only surfaced when the
-  // backend reports these fields — the stub backend does not.
+  // backend reports these fields — the stub backend does not. Where no model
+  // can run, a missing one is not worth a word.
+  if (intelMacUnsupported) return warnings;
   if (input.backend?.modelCachePresent && input.backend.modelCachePresent() === false) {
     warnings.push({
       code: "missing_model_cache",
@@ -1288,7 +1257,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
       ...normalizePhysicalFootprint(input.physicalFootprint),
     },
     disk_headroom: normalizeDiskHeadroomEntries(input.diskHeadroom, input.pgDiskHeadroom),
-    environment: buildEnvironmentReport(input.env, input.manifests),
+    environment: buildEnvironmentReport(input.env),
     history_upgrade: input.historyUpgrade ?? null,
     lexical: {
       backend: lexicalBackend,

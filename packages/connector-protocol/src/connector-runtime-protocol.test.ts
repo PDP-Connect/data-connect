@@ -342,7 +342,7 @@ test("the capability vocabulary knows DETAIL_COVERAGE_KEY_SETS and OBSERVATION",
   assert.equal(isConnectorProtocolCapabilityArray(["OBSERVATION"]), true);
   assert.deepEqual(
     [...CONNECTOR_PROTOCOL_CAPABILITIES].sort((a, b) => (a < b ? -1 : Number(a > b))),
-    ["BLOB", "DETAIL_COVERAGE_KEY_SETS", "OBSERVATION", "RUN_COVERAGE_V1", "STREAM_EVIDENCE"]
+    ["BLOB", "CONDITIONAL_RECORDS", "DETAIL_COVERAGE_KEY_SETS", "OBSERVATION", "RUN_COVERAGE_V1", "STREAM_EVIDENCE"]
   );
 });
 
@@ -361,7 +361,7 @@ test("elective capabilities never block spawn; a required one needs advertisemen
   assert.deepEqual(unsupportedRequiredProtocolCapabilities(["DETAIL_COVERAGE_KEY_SETS"], []), []);
   assert.deepEqual(
     unsupportedRequiredProtocolCapabilities(
-      ["DETAIL_COVERAGE_KEY_SETS", "RUN_COVERAGE_V1", "OBSERVATION", "STREAM_EVIDENCE", "BLOB"],
+      ["DETAIL_COVERAGE_KEY_SETS", "RUN_COVERAGE_V1", "CONDITIONAL_RECORDS", "OBSERVATION", "STREAM_EVIDENCE", "BLOB"],
       new Set(["STREAM_EVIDENCE"] as const)
     ),
     ["OBSERVATION", "BLOB"]

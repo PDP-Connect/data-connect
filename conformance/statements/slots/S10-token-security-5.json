@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "S10-token-security-5",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "must-not",
+    "coreLine": 2732,
+    "coreText": "The RS MUST NOT use a result after that lifetime ends, cached or not.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "S10-token-security-5"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The age of a token check is counted from the moment the question was sent. An answer that arrives after its lifetime has ended is not used: the server asks once more, and if that answer is also too late the token counts as inactive (reference-implementation/server/request-introspection-scope.ts:76-90). An answer is shared only between the steps of one assistant request. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

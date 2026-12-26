@@ -7737,14 +7737,6 @@
               "minLength": 1,
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "subject_id",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -8235,14 +8227,6 @@
             "schema": {
               "description": "Deprecated wire alias for `connection_id`. Emitted alongside `connection_id` during the migration window. New clients SHOULD ignore this field and read `connection_id` instead.",
               "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "subject_id",
-            "required": false,
-            "schema": {
               "type": "string"
             }
           }
@@ -9214,14 +9198,6 @@
           },
           {
             "in": "query",
-            "name": "subject_id",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "view",
             "required": false,
             "schema": {
@@ -10024,14 +10000,6 @@
           },
           {
             "in": "query",
-            "name": "subject_id",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "time_zone",
             "required": false,
             "schema": {
@@ -10592,14 +10560,6 @@
             "required": false,
             "schema": {
               "type": "object"
-            }
-          },
-          {
-            "in": "query",
-            "name": "subject_id",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           }
         ],
@@ -11349,7 +11309,6 @@
                           "stream",
                           "record_key",
                           "connector_id",
-                          "emitted_at",
                           "matched_fields"
                         ],
                         "type": "object"
@@ -11937,7 +11896,6 @@
                           "stream",
                           "record_key",
                           "connector_id",
-                          "emitted_at",
                           "matched_fields",
                           "retrieval_mode"
                         ],
@@ -12557,7 +12515,6 @@
                           "stream",
                           "record_key",
                           "connector_id",
-                          "emitted_at",
                           "matched_fields",
                           "retrieval_mode",
                           "retrieval_sources"

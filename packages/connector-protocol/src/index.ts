@@ -64,6 +64,7 @@ export type {
 } from "./connector-runtime-protocol.ts";
 export {
   COLLECTION_PROFILE_VERSIONS,
+  CONDITIONAL_RECORDS_CAPABILITY,
   CONNECTOR_PROTOCOL_CAPABILITIES,
   CONNECTOR_PROTOCOL_VERSION,
   collectionProfileDeclarationError,

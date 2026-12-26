@@ -76,7 +76,7 @@ jobs:
       - name: Setup Node.js for the classifier
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Read full-ci override
@@ -162,7 +162,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install reference dependencies
@@ -208,7 +208,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install reference dependencies
@@ -241,7 +241,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,7 +253,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install reference dependencies
@@ -305,7 +305,7 @@ jobs:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
           PDPP_TEST_PROFILE: "memory-default"
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
-          PDPP_TEST_SHARD_COUNT: "5"
+          PDPP_TEST_SHARD_COUNT: "6"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
           PDPP_TEST_TIMING: "1"
           # The hosted runner is a disposable VM, which is the isolation
@@ -399,7 +399,7 @@ jobs:
         if: needs.test-reference-shard.result == 'success'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Download shard accounting receipts
@@ -412,7 +412,7 @@ jobs:
 
       - name: Verify complete file and skip coverage for ${{ github.base_ref }} at ${{ github.sha }}
         if: needs.test-reference-shard.result == 'success'
-        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 5
+        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 6
 
       # The shards run under this sampler, and the usage report reads its output.
       - name: Test the CI resource sampler and usage report
@@ -453,7 +453,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       # --freshness loads the installer core that verifies the published catalog.
@@ -482,7 +482,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       # CI, the Docker image and the desktop app must launch one Chromium revision.

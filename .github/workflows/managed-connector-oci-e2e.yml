@@ -216,9 +216,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # 24.22.1 is the version the reference-implementation job runs its tests on, and the
+          # 24.24.0 is the version the reference-implementation job runs its tests on, and the
           # install-path journey below is one of those tests. The producer's engines pin node 24 too.
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Restore connector release archives

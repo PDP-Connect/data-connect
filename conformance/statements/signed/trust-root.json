@@ -1,0 +1,8 @@
+{
+  "signers": {
+    "Tim Nunamaker, Protocol Engineer, Open Data Labs": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAPm/2iZ3BNEeiGoWEiZ62qfgHtpFnOa0G8RcweO6xfx8=\n-----END PUBLIC KEY-----\n"
+  },
+  "principals": {
+    "Tim Nunamaker, Protocol Engineer, Open Data Labs": "sha256:7474e9be66d8c93fdd12b6a3d59f0f244e6f30320cf4bb6d79172584713fb132"
+  }
+}

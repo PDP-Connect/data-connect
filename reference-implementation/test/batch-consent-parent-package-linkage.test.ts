@@ -235,6 +235,15 @@ async function approveBatch(
   return { body: (await resp.json().catch(() => null)) as ApproveResponseBody | null, status: resp.status };
 }
 
+/** The app is told nothing yet, and the owner can only decline: no choice of sources makes the request reviewable. */
+async function assertOnlyDeclinable(asUrl: string, pushed: ParResult): Promise<void> {
+  assert.equal(pushed.status, 201);
+  const refused = await approveBatch(asUrl, unwrapBody(pushed).request_uri, [0]);
+  assert.equal(refused.status, 400);
+  assert.equal(unwrapBody(refused).error?.code, "invalid_request");
+  assert.match(unwrapBody(refused).error?.message ?? "", NOT_A_PARENT);
+}
+
 async function approveSingle(asUrl: string, requestUri: string | undefined, subjectId: string): Promise<ApproveResult> {
   const reviewResp = await fetch(`${asUrl}/consent/review`, {
     body: JSON.stringify({ request_uri: requestUri, subject_id: subjectId }),
@@ -488,9 +497,7 @@ test("parent linkage: a non-existent parent fails closed before issuing", async 
       [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: "gpkg_does_not_exist" }
     );
-    assert.equal(resp.status, 400);
-    assert.equal(unwrapBody(resp).error?.code, "invalid_request");
-    assert.match(unwrapBody(resp).error?.message ?? "", NOT_A_PARENT);
+    await assertOnlyDeclinable(asUrl, resp);
 
     const db = getDb();
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM grant_packages").get() as { n: number }).n, 0);
@@ -515,8 +522,7 @@ test("parent linkage: a cross-client parent fails closed", async () => {
       { parent_package_id: rootPackageId },
       "concert_recommendation_app"
     );
-    assert.equal(cross.status, 400);
-    assert.match(unwrapBody(cross).error?.message ?? "", NOT_A_PARENT);
+    await assertOnlyDeclinable(asUrl, cross);
   });
 });
 
@@ -538,8 +544,7 @@ test("parent linkage: an inactive (revoked) parent fails closed", async () => {
       [detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }])],
       { parent_package_id: rootPackageId }
     );
-    assert.equal(linked.status, 400);
-    assert.match(unwrapBody(linked).error?.message ?? "", NOT_A_PARENT);
+    await assertOnlyDeclinable(asUrl, linked);
   });
 });
 

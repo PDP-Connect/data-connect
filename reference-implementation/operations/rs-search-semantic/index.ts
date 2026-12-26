@@ -417,7 +417,8 @@ export interface SearchSemanticResultItem {
    * captured a non-placeholder label. Mirrors records-list/detail wire shape.
    */
   display_name?: string;
-  emitted_at: string | null;
+  /** Only for the owner. Core: "A client-token response MUST NOT include `emitted_at`". */
+  emitted_at?: string | null;
   matched_fields: string[];
   object: "search_result";
   record_key: string;
@@ -762,7 +763,7 @@ async function buildResultItem(
   const hydrated = await hydrate({ hit, isOwner });
   const item: SearchSemanticResultItem = {
     connector_id: hit.connectorId,
-    emitted_at: hydrated.emittedAt ?? null,
+    ...(isOwner ? { emitted_at: hydrated.emittedAt ?? null } : {}),
     matched_fields: hit.matchedFields,
     object: "search_result",
     record_key: hit.recordKey,

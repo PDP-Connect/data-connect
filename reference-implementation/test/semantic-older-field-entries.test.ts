@@ -612,23 +612,22 @@ test("rebuilds take turns page by page, first come first served", async () => {
 test("a rebuild that is aborted in the queue, or throws on its page, holds up nothing", async () => {
   const seen: string[] = [];
   const rebuild = rebuildIn(new PageOrder(), seen);
-  const started = gate();
+  const onFirstPage = gate();
   const release = gate();
   const abort = new AbortController();
   const failing = rebuild("a", 2, {
     onPage: async () => {
-      started.open();
+      onFirstPage.open();
       await release.opened;
       throw new Error("page failed");
     },
   });
   const aborted = rebuild("b", 1, { signal: abort.signal });
   const last = rebuild("c", 1);
-  // On a busy machine a timer alone can end before the first page starts.
-  await started.opened;
-  await delay(5);
+  await onFirstPage.opened;
   abort.abort(new Error("shutdown"));
   await assert.rejects(aborted, /shutdown/);
+  await delay(5); // time for the last one to go on too early, if it would
   assert.deepEqual(seen, ["a1"], "the last one still waits for its turn");
   release.open();
   await assert.rejects(failing, /page failed/);

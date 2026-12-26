@@ -216,8 +216,8 @@ jobs:
           # run-script hardcodes its own bundled node-gyp for automatic native rebuilds
           # during `pnpm install`, ignoring that config (npm/cli#2839).
           #
-          # That blocker is gone. This workflow runs Node 24.22.1, which bundles npm
-          # 11.19.1 and node-gyp 12.4.0 — past the node-gyp 12.1.0 that added VS2026
+          # That blocker is gone. This workflow runs Node 24.24.0, which bundles npm
+          # 11.21.3 and node-gyp 12.4.0 — past the node-gyp 12.1.0 that added VS2026
           # detection. (The old note here said to wait for Node 22 LTS to bundle
           # npm>=11.6.3; that will not happen, because a Node line does not take a major
           # npm bump mid-life and npm 11 shipped with Node 24.) The runner is therefore
@@ -292,7 +292,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           architecture: ${{ matrix.node_arch }}
           package-manager-cache: false
 
@@ -686,7 +686,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Download branch-built Windows installer
@@ -1072,7 +1072,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Download release installer

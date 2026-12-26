@@ -178,6 +178,16 @@ test("disconnect reports incomplete only if its app has active access on the sec
   }
 });
 
+test("the result of a delete carries the statements that the review shows, and a keep has none", async () => {
+  const both = [grant("deleted"), grant("kept")];
+  const review = await reviewOwnerEnding(disconnect, fixture(both).deps);
+  const result = await endOwnerAccess({ ...disconnect, dispositions: { deleted: "delete", kept: "keep" } }, fixture(both).deps);
+  const [deleted, kept] = result.grants;
+  assert.ok(deleted?.statements?.length);
+  assert.deepEqual(deleted.statements, review[0]?.options.delete.statements);
+  assert.equal(kept && "statements" in kept, false);
+});
+
 test("saved Keep suppresses only that offer and can become Delete; stale Keep cannot undo Delete", async () => {
   const kept = { ...revoked, disposition: "keep" as const };
   const stated = fixture([kept, expired, locked]);
@@ -214,6 +224,6 @@ test("a failed second read still reports the saved endings, as not complete", as
   );
   assert.equal(writes.length, 1);
   assert.equal(result.complete, false);
-  assert.deepEqual(result.grants, [{ grant_id: "active", state: "recorded", ended: true, disposition: "delete" }]);
+  assert.deepEqual(result.grants.map((row) => [row.grant_id, row.state, row.ended, row.disposition]), [["active", "recorded", true, "delete"]]);
   assert.deepEqual(failures, [unavailable]);
 });

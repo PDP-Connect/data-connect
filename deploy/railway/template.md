@@ -83,19 +83,9 @@ PDPP_DATABASE_URL=${{Postgres.DATABASE_URL}}
 `/setup` with the one-time token in the Core deploy logs. Operators who automate
 deployment can set it as a Railway secret; a configured value skips the wizard.
 
-Optional, for the API-backed Google Maps Data Portability source:
-
-```sh
-GOOGLE_DATAPORTABILITY_CLIENT_ID=<google-oauth-client-id>
-GOOGLE_DATAPORTABILITY_CLIENT_SECRET=<google-oauth-client-secret>
-GOOGLE_DATAPORTABILITY_REDIRECT_URI=https://${{core.RAILWAY_PUBLIC_DOMAIN}}/_ref/provider-auth/callback
-GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS=
-```
-
-These are deployment-level Google OAuth app settings. Keep them optional in the
-public button unless the template can supply a reusable approved OAuth app;
-otherwise they become extra deploy-page prompts for a source many operators may
-not enable.
+Google app details, for the API-backed Google Maps Data Portability source, are
+entered in Settings, under Sign-in apps for data sources. The template has no
+variable for them.
 
 Do not set these as Railway service variables on `core`:
 

@@ -51,7 +51,9 @@ import {
 import { claimLifecycleClientAssertionJti } from "./stores/lifecycle-client-assertion-replay.ts";
 import {
   parseLifecycleRecoveryAuthorizationDetails,
+  redeemApprovedDeviceLifecycleRecovery,
   redeemApprovedLifecycleRecoveryCode,
+  storeApprovedDeviceLifecycleRecovery,
   storeApprovedLifecycleRecoveryCode,
 } from "./stores/lifecycle-recovery.ts";
 import { type LifecycleRecoveryReview, readLifecycleRecoveryReview } from "./stores/lifecycle-recovery-review.ts";
@@ -59,6 +61,7 @@ import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
+import { asksForForeignSettings, FOREIGN_SETTINGS_MESSAGE } from "./connector-environment-access.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
@@ -133,7 +136,7 @@ import {
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
 import { buildGrantedAuthorizationDetail, type GrantedAuthorizationDetail } from "./source-approved-authorization.ts";
-import { InvalidSourceDeclarationError, requireOfferedSourceDeclaration, requireRecordSchemaMeta, snapshotSourceDeclaration } from "./source-declaration.ts";
+import { deepFreezeJson, InvalidSourceDeclarationError, requireOfferedSourceDeclaration, requireRecordSchemaMeta, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
   retainDeclaredCollectionSourceIdentity,
@@ -284,6 +287,9 @@ interface PendingRequest {
 /** A well-formed request that this server cannot meet. The owner can only decline it. */
 interface UnmetRequest {
   client: PendingRequestClient;
+  device_authorization?: "issued";
+  /** The app named an account or a parent package, so `pendingRowNamesPerson` answers as if the request could be met. */
+  names_person?: true;
   request_kind: "pdpp_unmet_request";
   request_version: string;
   trace_context: TraceContext;
@@ -293,7 +299,10 @@ interface UnmetRequest {
 /** An app's request to look up grants it already received. It never becomes a data grant. */
 interface LifecycleRecoveryRequest {
   client: PendingRequestClient;
+  device_authorization?: "issued";
   grant_ids: readonly string[];
+  /** Set when a declined request named a grant that is not this app's from this owner. */
+  grants_refused?: true;
   request_kind: "pdpp_lifecycle_recovery";
   request_version: string;
   trace_context: TraceContext;
@@ -2264,6 +2273,8 @@ async function normalizeStagedGrantRequestBatch(
 ): Promise<StagedBatchRequest> {
   const envelope = requireStagedRequestEnvelope(input);
   const clientId = envelope.client_id;
+  // Malformed input first, as in normalizeAuthorizationDetails: its refusal must not depend on the sources held here.
+  const parentPackageId = normalizeParentPackageIdInput(input.parent_package_id);
   const entries = await normalizeAuthorizationDetails(envelope.authorization_details, opts);
   if (opts.acceptedProviderNativeRevision) {
     const acceptedSourceId = opts.acceptedProviderNativeRevision.source.id;
@@ -2304,7 +2315,7 @@ async function normalizeStagedGrantRequestBatch(
     // prior package's child grants. Validity (existence, same client, same
     // owner, active) is enforced at initiation and re-checked at approval,
     // before any new package row or child grant is written.
-    parent_package_id: normalizeParentPackageIdInput(input.parent_package_id),
+    parent_package_id: parentPackageId,
     request_kind: "pdpp_selection_request_batch",
     request_version: "reference.v1",
     soft_cap: BATCH_CONSENT_STAGED_ENTRY_SOFT_CAP,
@@ -4492,6 +4503,8 @@ interface DerivedInputs {
   /** Inputs of the lexical and semantic indexes: the stored field fingerprints. */
   readonly search: string;
   readonly searchDeclared: boolean;
+  /** The field that PostgreSQL stores in cursor_value. */
+  readonly sortField: unknown;
   /** Fingerprint of the declared lexical fields, or null when the stream declares none. */
   readonly lexicalFingerprint: string | null;
   /** Fingerprint of the declared semantic fields, or null when the stream declares none. */
@@ -4525,6 +4538,7 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
       columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
       search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
       searchDeclared: lexical.length > 0 || semantic.length > 0,
+      sortField: entry.cursor_field ?? null,
       lexicalFingerprint: lexical.length > 0 ? lexicalIndexFingerprint(lexical) : null,
       semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
     });
@@ -4617,6 +4631,14 @@ function derivedRepairPlanner(
     });
     return { columnStreams, searchStreams };
   };
+}
+
+/** Streams of the new manifest that sort by another field than in the previous one, or are not in the previous one. */
+function streamsWithChangedSortField(previousManifest: unknown, manifestJson: string): string[] {
+  const before = derivedInputsByStream(previousManifest);
+  return [...derivedInputsByStream(manifestJson)].flatMap(([name, { sortField }]) =>
+    before.get(name)?.sortField === sortField ? [] : [name]
+  );
 }
 
 /** Retain a previously explicit source identity when an update omits source.id. */
@@ -4714,7 +4736,10 @@ async function persistManifestAndAdvanceGenerations(
       if (options.replaceAcceptedDigest || (changed.rowCount ?? 0) > 0) {
         await recordDefinitionOriginPostgres(client, connectorId, options.replaceAcceptedDigest ? "shipped" : "added_on_server");
       }
-      if (options.queueDerivedRepair) {
+      // A changed sort field is queued by every publication, also one whose caller repairs the records itself: until
+      // that is done, an app's list must know that the stored sort values cannot serve it.
+      const resorted = streamsWithChangedSortField(previous, persistedManifestJson);
+      if (options.queueDerivedRepair || resorted.length > 0) {
         const planFor = derivedRepairPlanner(previous, persistedManifestJson);
         for (const connectorInstanceId of connectorInstanceIds) {
           const meta = await client.query<{
@@ -4731,26 +4756,33 @@ async function persistManifestAndAdvanceGenerations(
             "SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1",
             [connectorInstanceId]
           );
-          const gaps = [];
-          for (const stream of streamsMissingSearchMeta(persistedManifestJson, {
+          const missingMeta = streamsMissingSearchMeta(persistedManifestJson, {
             lexical: new Map(lexicalMeta.rows.map((row) => [row.stream, row.fields_fingerprint])),
             semantic: new Map(meta.rows.map((row) => [row.stream, row.fields_fingerprint])),
             semanticConfigured: getSemanticBackend() !== null,
-          })) {
+          });
+          const withRecords = new Set<string>();
+          for (const stream of new Set([...resorted, ...missingMeta])) {
             const any = await client.query(
               "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = $2 LIMIT 1",
               [connectorInstanceId, stream]
             );
-            if ((any.rowCount ?? 0) > 0) gaps.push(stream);
+            if ((any.rowCount ?? 0) > 0) withRecords.add(stream);
           }
+          for (const stream of resorted.filter((name) => withRecords.has(name))) {
+            const scope = { connectorId, connectorInstanceId, stream };
+            await markRecordDerivedRepairPendingPostgres(client, scope, markedAt, { sortFieldChanged: true });
+          }
+          if (!options.queueDerivedRepair) continue;
           const plan = planFor({
             lagging: await connectionEvidenceLagsPostgres(client, connectorInstanceId),
-            searchMetaGaps: gaps,
+            searchMetaGaps: missingMeta.filter((name) => withRecords.has(name)),
             semanticBehind: semanticStreamsBehindBackend(meta.rows),
           });
           for (const stream of plan.searchStreams) {
             await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt, true);
           }
+          // Queued again, a stream from above keeps what its row says of the sort field.
           for (const stream of plan.columnStreams) {
             await markRecordDerivedRepairPendingPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
           }
@@ -4970,11 +5002,67 @@ export async function getPersonalPendingConsent(
   scope: PersonScope,
   { allowUnbound, surface = "deviceCode" in selector ? "link" : "waiting" }: PendingConsentAccessOptions
 ): Promise<PendingConsentRow | null> {
-  const subjectId = requirePersonScope(scope).personId;
-  const postgres = isPostgresStorageBackend();
-  const key = postgres ? "$1" : ":selector";
   const column = "deviceCode" in selector ? "device_code" : "approval_id";
   const value = "deviceCode" in selector ? selector.deviceCode : selector.approvalId;
+  const binds = await pendingConsentPersonBinds(scope, allowUnbound, surface);
+  if (isPostgresStorageBackend()) {
+    const columns = "pending.*, pending.params_json::text, pending.approval_review_json::text";
+    return await pgOne<PendingConsentRow>(personalPendingConsentSql(true, columns, `pending.${column} = $1`), [value, ...binds.positional]);
+  }
+  return getDb().prepare(personalPendingConsentSql(false, "pending.*", `pending.${column} = :first`))
+    .get<PendingConsentRow>({ ...binds.named, first: value }) ?? null;
+}
+
+/**
+ * How many waiting requests one list shows, newest first. Anyone can start a request that names nobody, and they
+ * expire within minutes, so a longer list is a flood and not a person's own waiting requests.
+ */
+const WAITING_LIST_LIMIT = 256;
+
+/**
+ * The open requests that wait for this person: the rows `getPersonalPendingConsent` shows on the waiting surface, by
+ * the same condition. The person is part of the read, so other people's open requests neither count nor appear.
+ */
+export async function listPersonalPendingConsents(
+  scope: PersonScope,
+  allowUnbound: PendingConsentAccessOptions["allowUnbound"],
+  now: string
+): Promise<PendingConsentRow[]> {
+  const binds = await pendingConsentPersonBinds(scope, allowUnbound, "waiting");
+  const newest = `ORDER BY pending.created_at DESC LIMIT ${WAITING_LIST_LIMIT}`;
+  if (isPostgresStorageBackend()) {
+    const columns = "pending.device_code, pending.user_code, pending.params_json::text AS params_json, pending.created_at, pending.approval_id";
+    const sql = personalPendingConsentSql(true, columns, "pending.status = 'pending' AND pending.expires_at > $1");
+    return (await postgresQuery(`${sql} ${newest}`, [now, ...binds.positional])).rows as unknown as PendingConsentRow[];
+  }
+  const columns = "pending.device_code, pending.user_code, pending.params_json, pending.created_at, pending.approval_id";
+  const sql = personalPendingConsentSql(false, columns, "pending.status = 'pending' AND pending.expires_at > :first");
+  return getDb().prepare(`${sql} ${newest}`).all<PendingConsentRow>({ ...binds.named, first: now });
+}
+
+/** What `personalPendingConsentSql` binds after the caller's first value: by position on PostgreSQL, by name on SQLite. */
+async function pendingConsentPersonBinds(
+  scope: PersonScope,
+  allowUnbound: PendingConsentAccessOptions["allowUnbound"],
+  surface: NonNullable<PendingConsentAccessOptions["surface"]>
+) {
+  const owner = requirePersonScope(scope).personId;
+  const unbound = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
+  const native = resolveConfiguredNativeStorageBinding();
+  const configured = native
+    ? await activeAccountStore().undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: native.connector_id,
+        ownerSubjectId: owner,
+      })
+    : null;
+  const link = Number(surface !== "waiting");
+  const named = Number(surface !== "decline");
+  return { named: { configured, link, named, owner, unbound }, positional: [owner, configured, unbound, link, named] };
+}
+
+/** The one statement that reads pending requests for a person: the caller's columns and condition, and who may see them. */
+function personalPendingConsentSql(postgres: boolean, columns: string, where: string): string {
   const owner = postgres ? "$2" : ":owner";
   const configured = postgres ? "$3" : ":configured";
   const unbound = postgres ? "$4" : ":unbound";
@@ -5025,8 +5113,8 @@ export async function getPersonalPendingConsent(
                ))`;
   // Data the app requires is asked of the one person who has every account named for it. Optional data may name an
   // account they do not have: in each source, one account of theirs, or data asked for with no account named, is enough.
-  const sql = `SELECT pending.* FROM pending_consents pending
-    WHERE pending.${column} = ${key} AND EXISTS (
+  return `SELECT ${columns} FROM pending_consents pending
+    WHERE ${where} AND EXISTS (
       WITH asked_streams AS (${askedStreams}),
            explicit_connections AS (${explicitConnections}),
            requested_parent AS (SELECT ${parentPackageId} AS package_id)
@@ -5057,28 +5145,6 @@ export async function getPersonalPendingConsent(
           ))
         ))
     )`;
-  const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
-  const native = resolveConfiguredNativeStorageBinding();
-  const nativeConnectionId = native
-    ? await activeAccountStore().undeletedAccountId({
-        ...DEFAULT_ACCOUNT_BINDING_KEY,
-        connectorId: native.connector_id,
-        ownerSubjectId: subjectId,
-      })
-    : null;
-  if (postgres) {
-    return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
-      [value, subjectId, nativeConnectionId, unboundMode, Number(surface !== "waiting"), Number(surface !== "decline")]
-    );
-  }
-  return getDb().prepare(sql).get<PendingConsentRow>({
-    configured: nativeConnectionId,
-    link: Number(surface !== "waiting"),
-    named: Number(surface !== "decline"),
-    owner: subjectId,
-    selector: value,
-    unbound: unboundMode,
-  }) ?? null;
 }
 
 /** The columns of one pending-consent row that decide whether the request names a person. */
@@ -5106,12 +5172,19 @@ export function pendingRowNamesPerson(row: PendingConsentNaming): boolean {
     // A damaged request has no readable choices; the person check at approval still runs.
     return false;
   }
-  if (isRecord(params) && typeof params.parent_package_id === "string" && params.parent_package_id.length > 0) {
-    return true;
-  }
-  const entries = isRecord(params) && Array.isArray(params.entries) ? params.entries : [params];
-  return entries.some((entry) => {
-    const streams = isRecord(entry) && isRecord(entry.selection) ? entry.selection.streams : null;
+  if (!isRecord(params)) return false;
+  const entries = Array.isArray(params.entries) ? params.entries : [params];
+  return (
+    params.names_person === true ||
+    selectionNamesPerson(params.parent_package_id, entries.map((entry) => (isRecord(entry) ? entry.selection : null)))
+  );
+}
+
+/** Whether a request with these selections names a parent package, or an account for one of its streams. */
+function selectionNamesPerson(parentPackageId: unknown, selections: readonly unknown[]): boolean {
+  if (typeof parentPackageId === "string" && parentPackageId.length > 0) return true;
+  return selections.some((selection) => {
+    const streams = isRecord(selection) ? selection.streams : null;
     return (
       Array.isArray(streams) &&
       streams.some((stream) => isRecord(stream) && Array.isArray(stream.instance_ids) && stream.instance_ids.length > 0)
@@ -6908,8 +6981,8 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
     getOwnerSessionStore().listOwnerBearers(subjectId, Date.now() / 1000),
   ]);
   const fullAccess = new Map<string, { id: string; createdAt: string }[]>();
-  for (const { clientId, id, createdAt, internal } of bearers) {
-    if (!clientId || internal) continue;
+  for (const { clientId, id, createdAt, internal, ownPages } of bearers) {
+    if (!clientId || internal || ownPages) continue;
     const tokens = fullAccess.get(clientId) ?? [];
     tokens.push({ id, createdAt });
     fullAccess.set(clientId, tokens);
@@ -7534,6 +7607,9 @@ export async function registerConnector(
   // An installed package was checked when it was built, and one kept from an earlier release must still start.
   if (!options.verifiedSourceDeclaration) {
     requireOfferedManifest(manifest);
+    if (asksForForeignSettings(manifest)) {
+      throw invalidConnectorManifest(FOREIGN_SETTINGS_MESSAGE);
+    }
   }
   // A package that the installer or the server's own shipped set brings can be one from an earlier release, installed
   // before or restored now. It stays usable, and a stream of it whose time field holds no date cannot be limited by date.
@@ -8257,7 +8333,26 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
   if (!row) {
     return null;
   }
-  return parseAndValidateConnectorManifestRow(row, connectorId);
+  return readManifestRow(row, connectorId);
+}
+
+/** The last manifest that was read for each connector, with the exact text it was read from. */
+const readManifests = new Map<string, { readonly manifest: DbRow; readonly text: string }>();
+
+/**
+ * The checked manifest of a row. The result depends on the text alone, so the same text is not parsed and checked again.
+ * All callers share it, so it is frozen. A text that fails the check is not remembered.
+ */
+function readManifestRow(row: DbRow, connectorId: string): DbRow {
+  const text = row.manifest;
+  const known = readManifests.get(connectorId);
+  if (known && known.text === text) {
+    return known.manifest;
+  }
+  readManifests.delete(connectorId);
+  const manifest = deepFreezeJson(parseAndValidateConnectorManifestRow(row, connectorId));
+  readManifests.set(connectorId, { manifest, text: text as string });
+  return manifest;
 }
 
 /** The stored manifest, or null when there is none or when this server can no longer read it. */
@@ -8699,7 +8794,7 @@ export async function initiateGrant(
 ): Promise<Record<string, unknown>> {
   const preparedOpts = await prepareInitiateGrantOptions(opts);
   const recovery = parseLifecycleRecoveryAuthorizationDetails(input.authorization_details, input.scope);
-  if (recovery.kind === "invalid_authorization_details" || (recovery.kind === "recovery" && opts.deviceAuthorization)) {
+  if (recovery.kind === "invalid_authorization_details") {
     throw bindingError("invalid_authorization_details", "The grant-lifecycle authorization detail is malformed or not alone");
   }
   if (recovery.kind === "recovery") {
@@ -8734,6 +8829,8 @@ async function stageUnmetRequest(
     : getRequestTraceContext({}, opts.scenarioId || (isNonEmptyString(input.scenario_id) ? input.scenario_id : null));
   const request: UnmetRequest = {
     client: { client_display: readInlineClientDisplay(input.client_display), client_id: envelope.client_id },
+    ...(opts.deviceAuthorization === true ? { device_authorization: "issued" as const } : {}),
+    ...(selectionNamesPerson(input.parent_package_id, envelope.authorization_details) ? { names_person: true as const } : {}),
     request_kind: "pdpp_unmet_request",
     request_version: "reference.v1",
     trace_context: traceContext,
@@ -8804,6 +8901,7 @@ async function stageLifecycleRecovery(
   const traceContext = getRequestTraceContext({}, opts.scenarioId || null);
   const request: LifecycleRecoveryRequest = {
     client: { client_display: readInlineClientDisplay(input.client_display), client_id: clientId },
+    ...(opts.deviceAuthorization === true ? { device_authorization: "issued" as const } : {}),
     grant_ids: grantIds,
     request_kind: "pdpp_lifecycle_recovery",
     request_version: "reference.v1",
@@ -8822,7 +8920,13 @@ type PendingLifecycleRecovery = {
   /** Absent when any named grant is not one this owner gave this app; which one is never said. */
   readonly review: LifecycleRecoveryReview | undefined;
   readonly traceContext: TraceContext;
+  /** The code the device shows, for a request that came from one: its result waits there, not at a return address. */
+  readonly userCode: string | null;
 };
+
+export type LifecycleRecoveryDelivery =
+  | { readonly kind: "device" }
+  | { readonly code: string; readonly issuer: string | null; readonly kind: "redirect"; readonly redirectUri: string; readonly state: string | null };
 
 /** The open recovery request behind this link, reviewed for this owner; null when the link is for anything else. */
 export async function readPendingLifecycleRecovery(
@@ -8839,7 +8943,8 @@ export async function readPendingLifecycleRecovery(
   }
   const clientId = request.client.client_id;
   const authorization = await getOAuthCodeStore().getByDeviceCode(deviceCode);
-  // Without a registered return address there is nowhere to deliver the result, so it can only be declined.
+  const fromDevice = request.device_authorization === "issued";
+  // Without a device or a registered return address there is nowhere to deliver the result, so it can only be declined.
   const deliverable =
     authorization?.client_id === clientId &&
     authorization.status === "pending" &&
@@ -8848,18 +8953,19 @@ export async function readPendingLifecycleRecovery(
   return {
     authorization: deliverable ? authorization : null,
     clientId,
-    review: deliverable ? await readLifecycleRecoveryReview(scope, clientId, request.grant_ids) : undefined,
+    review: deliverable || fromDevice ? await readLifecycleRecoveryReview(scope, clientId, request.grant_ids) : undefined,
     traceContext: requirePersistedPendingTraceContext(pending),
+    userCode: fromDevice ? pending.user_code : null,
   };
 }
 
-/** Records the owner's Allow once and returns where to send the one-time code; null when it can't be approved. */
+/** Records the owner's Allow once and returns where the result goes; null when it can't be approved. */
 export async function approveLifecycleRecovery(
   deviceCode: string,
   scope: PersonScope
-): Promise<{ code: string; issuer: string | null; redirectUri: string; state: string | null } | null> {
+): Promise<LifecycleRecoveryDelivery | null> {
   const pending = await readPendingLifecycleRecovery(deviceCode, scope);
-  if (!(pending?.review && pending.authorization)) {
+  if (!(pending?.review && (pending.authorization || pending.userCode))) {
     return null;
   }
   const { authorization, review, traceContext } = pending;
@@ -8872,7 +8978,9 @@ export async function approveLifecycleRecovery(
   if (claimed.changes !== 1) {
     return null;
   }
-  const code = await storeApprovedLifecycleRecoveryCode(review, authorization.redirect_uri, authorization.code_challenge);
+  const code = authorization
+    ? await storeApprovedLifecycleRecoveryCode(review, authorization.redirect_uri, authorization.code_challenge)
+    : await storeApprovedDeviceLifecycleRecovery(review, deviceCode);
   await getOAuthCodeStore().markExpiredByDeviceCode(deviceCode);
   await emitSpineEvent({
     actor_id: scope.personId,
@@ -8889,9 +8997,11 @@ export async function approveLifecycleRecovery(
     subject_type: "subject",
     trace_id: traceContext.trace_id,
   });
+  if (!(authorization && code)) return { kind: "device" };
   return {
     code,
     issuer: authorization.issuer ?? null,
+    kind: "redirect",
     redirectUri: authorization.redirect_uri,
     state: authorization.state,
   };
@@ -9035,13 +9145,13 @@ async function initiateStagedGrantBatch(
     }
     applyRegisteredClientToPendingRequestClient(batch, registeredClient);
 
-    // Incremental add-source linkage: validate the parent now (same client,
-    // exists, active) so a malformed/cross-client link fails closed before a
-    // pending consent is created. The owner-scoped re-check happens at
-    // approval, when the approving subject is known.
-    await requireValidParentPackageLinkage(batch.parent_package_id, {
-      clientId: registeredClient.client_id,
-    });
+    // Incremental add-source linkage: a parent that is not an active package of
+    // this client leaves a request the owner can only decline. The app learns
+    // that no sooner than it learns of a source this server does not hold. The
+    // owner-scoped re-check happens at approval, when the subject is known.
+    await forOwnerOnly(() =>
+      requireValidParentPackageLinkage(batch.parent_package_id, { clientId: registeredClient.client_id })
+    );
 
     await forEachSequential(batch.entries, async (entry) => {
       const slice = asSingleEntryRequestSlice(batch, entry);
@@ -11219,7 +11329,11 @@ async function requireApprovedGrantScopedDeviceCode(row: DbRow, deviceCode: stri
   }
 }
 
-async function buildGrantScopedDeviceTokenPayload(row: DbRow, clientId: string): Promise<Record<string, unknown>> {
+async function buildGrantScopedDeviceTokenPayload(
+  row: DbRow,
+  clientId: string,
+  projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>
+): Promise<Record<string, unknown>> {
   const tokenInfo = await introspectStoredToken(row.token_id);
   if (!tokenInfo.active) {
     throw buildGrantScopedDeviceExchangeError("expired_token", "Client token is no longer active", row);
@@ -11247,7 +11361,52 @@ async function buildGrantScopedDeviceTokenPayload(row: DbRow, clientId: string):
   } else {
     payload.grant_id = tokenInfo.grant_id || row.grant_id || null;
   }
+  // As in the authorization-code exchange: built before the code is consumed, so a failure leaves it redeemable.
+  const details = await buildTokenAuthorizationDetails(tokenInfo, projectClientGrant);
+  if (details) {
+    payload.authorization_details = details;
+  }
   return payload;
+}
+
+/** The answer to a device that asked to look up its grants again: a token for exactly the approved grants, once. */
+async function exchangeDeviceLifecycleRecovery(
+  row: DbRow,
+  request: LifecycleRecoveryRequest,
+  { clientId, deviceCode }: { clientId: string; deviceCode: string }
+): Promise<Record<string, unknown>> {
+  if (row.status === "denied" && request.grants_refused) {
+    throw buildGrantScopedDeviceExchangeError("invalid_authorization_details", "The grant-lifecycle request was rejected", row);
+  }
+  if (row.status !== "approved") {
+    await requireApprovedGrantScopedDeviceCode(row, deviceCode);
+  }
+  const reply = await redeemApprovedDeviceLifecycleRecovery({ clientId, deviceCode });
+  if (!reply) {
+    throw buildGrantScopedDeviceExchangeError("invalid_grant", "Device code is already used or invalid", row);
+  }
+  return { ...reply, trace_context: getPersistedPendingTraceContext(row) };
+}
+
+/** Keeps why a device's request to look up grants is declined, so its answer is that of the other ways to ask. */
+async function recordRefusedRecoveryGrants(row: PendingConsentRow, request: LifecycleRecoveryRequest, scope: PersonScope): Promise<void> {
+  if (request.device_authorization !== "issued" ||
+    (await readLifecycleRecoveryReview(scope, request.client.client_id, request.grant_ids))) return;
+  // A request that another person has claimed is theirs to answer.
+  const parameters = [JSON.stringify({ ...request, grants_refused: true }), row.device_code, scope.personId];
+  if (isPostgresStorageBackend()) {
+    await pgExec(
+      `UPDATE pending_consents SET params_json = $1::jsonb
+        WHERE device_code = $2 AND status = 'pending' AND (subject_id IS NULL OR subject_id = $3)`,
+      parameters
+    );
+  } else {
+    execDynamicSqlAcknowledged(
+      `UPDATE pending_consents SET params_json = ?
+        WHERE device_code = ? AND status = 'pending' AND (subject_id IS NULL OR subject_id = ?)`,
+      parameters
+    );
+  }
 }
 
 /**
@@ -11259,9 +11418,12 @@ async function buildGrantScopedDeviceTokenPayload(row: DbRow, clientId: string):
 export async function exchangeGrantScopedDeviceCode({
   clientId,
   deviceCode,
+  projectClientGrant,
 }: {
   clientId: string;
   deviceCode: string;
+  /** The grant as the client may see it (its own pairwise identifiers); a null result fails the exchange. */
+  projectClientGrant?: (info: TokenIntrospectionResult) => Promise<unknown | null>;
 }): Promise<Record<string, unknown>> {
   if (!(clientId && deviceCode)) {
     throw buildGrantScopedDeviceExchangeError("invalid_request", "client_id and device_code are required");
@@ -11281,8 +11443,11 @@ export async function exchangeGrantScopedDeviceCode({
     throw buildGrantScopedDeviceExchangeError("invalid_client", "device_code is not bound to this client_id", row);
   }
 
+  if (isLifecycleRecoveryRequest(request)) {
+    return await exchangeDeviceLifecycleRecovery(row, request, { clientId, deviceCode });
+  }
   await requireApprovedGrantScopedDeviceCode(row, deviceCode);
-  const payload = await buildGrantScopedDeviceTokenPayload(row, clientId);
+  const payload = await buildGrantScopedDeviceTokenPayload(row, clientId, projectClientGrant);
   const consumedParams = JSON.stringify({ ...request, device_authorization: "consumed" });
   // Compare the exact persisted request and token binding. Concurrent exchanges
   // can validate the same snapshot, but only one may return the bearer.
@@ -12195,6 +12360,7 @@ async function requireValidParentPackageLinkage(
     const err: AuthError = new Error(message);
     err.code = "invalid_request";
     err.param = "parent_package_id";
+    err.owner_reason = "It asks to add to access that this app no longer has here. Start again from the app.";
     return err;
   };
   if (!isNonEmptyString(parentPackageId)) {
@@ -14154,18 +14320,10 @@ export async function exchangeOAuthAuthorizationCode({
     ...(row.package_id ? { grant_package_id: row.package_id } : { grant_id: row.grant_id }),
   };
 
-  if (row.grant_id) {
-    // Core "Client-visible authorization result": one `{ type, grant }` element per covered grant, built before the
-    // code is consumed so a failed projection leaves the code redeemable.
-    const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
-    if (element) {
-      response.authorization_details = [element];
-    }
-  } else if (row.package_id) {
-    const elements = await buildPackageAuthorizationDetails(row.package_id, projectClientGrant);
-    if (elements) {
-      response.authorization_details = [...elements.values()];
-    }
+  // Built before the code is consumed, so a failed projection leaves the code redeemable.
+  const details = await buildTokenAuthorizationDetails(tokenInfo, projectClientGrant);
+  if (details) {
+    response.authorization_details = details;
   }
   const refresh =
     clientSupportsOAuthRefreshToken(registeredClient) && (await authorizationCodeBindingSupportsRefresh(row, tokenInfo))
@@ -14856,6 +15014,19 @@ async function buildClientAuthorizationDetail(
   return { ...buildGrantedAuthorizationDetail(clientGrant), grant: clientGrant as Record<string, unknown> };
 }
 
+/** Core "Client-visible authorization result": one `{ type, grant }` element for each grant the new token covers. */
+async function buildTokenAuthorizationDetails(
+  tokenInfo: TokenIntrospectionResult,
+  projectClientGrant: ((info: TokenIntrospectionResult) => Promise<unknown | null>) | undefined
+): Promise<Record<string, unknown>[] | null> {
+  if (tokenInfo.pdpp_token_kind === "mcp_package" && isNonEmptyString(tokenInfo.grant_package_id)) {
+    const elements = await buildPackageAuthorizationDetails(tokenInfo.grant_package_id, projectClientGrant);
+    return elements && [...elements.values()];
+  }
+  const element = await buildClientAuthorizationDetail(tokenInfo, projectClientGrant);
+  return element && [{ ...element }];
+}
+
 /**
  * The elements of a token that covers several grants, by grant id: one for each grant it covers now, never merged
  * (Core: "the AS MUST return every covered grant as a separate element"). `prepared` holds elements built earlier in
@@ -14914,6 +15085,12 @@ async function loadGrantIssuanceRow(grantId: string): Promise<GrantIssuanceRow |
       )
     : getOne<GrantIssuanceRow>(referenceQueries.authGrantsGetForIssuance, [grantId]);
   return row ?? null;
+}
+
+/** The grant as it was issued, for a decision made outside a request of the app; null when it no longer allows reads. */
+export async function readLiveGrant(grantId: string) {
+  const row = await loadGrantIssuanceRow(grantId);
+  return row && isGrantLive(row.status, row.grant_expires_at ?? row.expires_at, Date.now()) ? requirePersistedGrantState(row).grant : null;
 }
 
 /**
@@ -15551,6 +15728,7 @@ export async function denyGrant(
     subject_type: "subject",
     trace_id: traceContext.trace_id,
   };
+  if (isLifecycleRecoveryRequest(request)) await recordRefusedRecoveryGrants(pending, request, opts.scope);
   await opts.beforeCasHook?.();
   const result = await getPendingConsentStore().markDeniedAtomically({
     deniedAt: nowIso(),
@@ -15676,15 +15854,34 @@ export async function getPersonalOwnerDeviceAuthorization(
   const column = byCode ? "user_code" : "approval_id";
   const value = byCode ? selector.userCode : selector.approvalId;
   const postgres = isPostgresStorageBackend();
-  const ownerBinding = postgres ? "$2" : ":owner";
-  const sql = `SELECT * FROM owner_device_auth
-    WHERE ${column} = ${postgres ? "$1" : ":selector"}
-      AND (subject_id = ${ownerBinding}
-        OR (subject_id IS NULL${byCode ? "" : " AND (SELECT COUNT(*) FROM people) = 1"}))`;
+  const sql = personalOwnerDeviceSql("*", `${column} = ${postgres ? "$1" : ":selector"}`, byCode);
   if (postgres) {
     return await pgOne<OwnerDeviceAuthRow>(sql, [value, subjectId]);
   }
   return getDb().prepare(sql).get<OwnerDeviceAuthRow>({ owner: subjectId, selector: value }) ?? null;
+}
+
+/** The open command-line sign-ins that wait for this person, by the condition above for a caller without the code. */
+export async function listPersonalPendingOwnerDevices(scope: PersonScope, now: string): Promise<OwnerDeviceAuthRow[]> {
+  const subjectId = requirePersonScope(scope).personId;
+  const postgres = isPostgresStorageBackend();
+  const sql = `${personalOwnerDeviceSql(
+    "device_code, user_code, client_id, created_at, approval_id",
+    `status = 'pending' AND approval_id IS NOT NULL AND expires_at > ${postgres ? "$1" : ":now"}`,
+    false
+  )} ORDER BY created_at DESC LIMIT ${WAITING_LIST_LIMIT}`;
+  if (postgres) {
+    return (await postgresQuery(sql, [now, subjectId])).rows as unknown as OwnerDeviceAuthRow[];
+  }
+  return getDb().prepare(sql).all<OwnerDeviceAuthRow>({ now, owner: subjectId });
+}
+
+/** The one statement that reads command-line sign-ins for a person; the person is bound second. */
+function personalOwnerDeviceSql(columns: string, where: string, holdsCode: boolean): string {
+  return `SELECT ${columns} FROM owner_device_auth
+    WHERE ${where}
+      AND (subject_id = ${isPostgresStorageBackend() ? "$2" : ":owner"}
+        OR (subject_id IS NULL${holdsCode ? "" : " AND (SELECT COUNT(*) FROM people) = 1"}))`;
 }
 
 export async function getOwnerDeviceAuthorizationByUserCode(
@@ -15837,7 +16034,10 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
-      internalOwnerBearer: opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
+      // Marks a key that this server gave to itself; only the lists of keys read it. The store takes the mark away again
+      // when an approved device request returns the same key.
+      internalOwnerBearer: insertPending ||
+        (opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID),
       ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,

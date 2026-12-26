@@ -25,7 +25,7 @@ import {
 } from "../server/search.ts";
 import { __setLexicalPageRetryWaitForTest } from "../server/search-priority.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
-import { computeSemanticEntries, makeStubBackend } from "../server/search-semantic.ts";
+import { computeSearchIndexHealth, computeSemanticEntries, makeStubBackend } from "../server/search-semantic.ts";
 import { queueStartupSearchIndexRetry } from "../server/startup-search-index-retry.ts";
 import { bumpStorageGeneration, currentStorageGeneration } from "../server/storage-generation.ts";
 import {
@@ -34,6 +34,7 @@ import {
   markStartupSearchIndexFailure,
 } from "../server/stores/search-index-dirty-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { intelMacSemanticBackend } from "./helpers/intel-mac-semantic-backend.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const RETAINED_PG_TABLES = [
@@ -786,6 +787,17 @@ test("no ticket is queued when no semantic backend is configured or the connecto
     assert.equal((await retainedTickets(lexicalOnly.connector_id)).length, 0, "no semantic_fields declared");
   } finally {
     await noFields.finish();
+  }
+});
+
+test("a Mac with an Intel chip starts as if no search model was set up: no ticket, and no source behind", async () => {
+  const run = await startOverRetainedRecord({ backend: intelMacSemanticBackend() });
+  try {
+    await run.server.startupBackfillDone;
+    assert.equal((await retainedTickets()).length, 0);
+    assert.deepEqual(await computeSearchIndexHealth(), { cause: "no_backend", kind: "broken" });
+  } finally {
+    await run.finish();
   }
 });
 

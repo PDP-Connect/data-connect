@@ -65,6 +65,7 @@ import {
 } from "../../packages/collector-runtime/src/collector-runner.ts";
 import { LocalDeviceClient } from "../../packages/collector-runtime/src/local-device-client.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "../../packages/collector-runtime/src/local-device-outbox.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { serveMutableCodexMessages } from "./helpers/mutable-codex-messages.ts";
 
@@ -951,6 +952,7 @@ async function withBackend(kind: BackendKind, fn: (driver: Driver) => Promise<vo
     const server: CloseableTestServer = await startServer({
       asPort: 0,
       dbPath: ":memory:",
+      preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
       rsPort: 0,
       semanticRetrievalBackend: backend,
@@ -981,6 +983,7 @@ async function withBackend(kind: BackendKind, fn: (driver: Driver) => Promise<vo
       asPort: 0,
       databaseUrl: url,
       dbPath: ":memory:",
+      preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
       rsPort: 0,
       semanticRetrievalBackend: backend,
@@ -3992,9 +3995,9 @@ async function runGroupEqualsOneByOneOracle(driver: Driver): Promise<void> {
   const told = new Map<string, unknown[]>();
   setClientEventEnqueueHook((changes: ClientEventNotification[]) => {
     for (const change of changes) {
-      const { connectorInstanceId = "", data, emittedAt, previousData, recordKey, stream, version } = change;
+      const { connectorInstanceId = "", emittedAt, recordKey, stream, version } = change;
       const list = told.get(connectorInstanceId) ?? [];
-      list.push({ data, emittedAt, previousData, recordKey, stream, version });
+      list.push({ emittedAt, recordKey, stream, version });
       told.set(connectorInstanceId, list);
     }
   });
@@ -4376,6 +4379,18 @@ async function runUnstorableTextOracle(driver: Driver): Promise<void> {
     await send[route](records);
     await send[route](records);
 
+    // Two halves would become one key: such a record is refused, on either route, and the next one is stored.
+    const afterBroken = `${route}-after-broken`;
+    const broken = [deviceRecord("\ud83d", "first"), deviceRecord("\ude00", "second"), deviceRecord(afterBroken, "third")];
+    if (route === "device") {
+      await send.device(broken);
+    } else {
+      const answer = (await (await hostedIngest(driver, device, ownerToken, broken)).json()) as Record<string, unknown>;
+      assert.equal(answer.records_rejected, 2);
+    }
+    assert.ok(!(await driver.record(device.connector_instance_id, "\uFFFD")), `${route}: no broken key is stored`);
+    assert.ok(await driver.record(device.connector_instance_id, afterBroken));
+
     assert.deepEqual(
       (await driver.record(device.connector_instance_id, storedKey))?.record_json,
       {
@@ -4606,6 +4621,117 @@ async function runGroupAnnouncementOracle(driver: Driver): Promise<void> {
   }
 }
 
+/** Approves an app for these records of `messages` as its owner does, and returns the grant's id. */
+async function approveAppForRecords(driver: Driver, resources: string[]): Promise<string> {
+  const post = async (path: string, body: JsonRecord) => {
+    const response = await postJson(`${driver.asUrl}${path}`, body, { Accept: "application/json" });
+    assert.ok(response.status < 300, `${path}: ${JSON.stringify(response.body)}`);
+    return response.body as JsonRecord;
+  };
+  const manifest = (await driver.manifest()) as { source_declaration?: { source?: { id?: string } } };
+  const { request_uri } = await post("/oauth/par", {
+    authorization_details: [
+      {
+        access_mode: "continuous",
+        purpose_code: "https://pdpp.dev/purpose/analytics",
+        purpose_description: "grouped notices",
+        source: { id: manifest.source_declaration?.source?.id, kind: "connector" },
+        streams: [{ fields: ["id"], name: "messages", resources }],
+        type: "https://pdpp.dev/data-access",
+      },
+    ],
+    client_id: "longview",
+  });
+  const { approval_review_revision } = await post("/consent/review", { request_uri, subject_id: "owner_local" });
+  const approved = await post("/consent/approve", {
+    approval_review_revision,
+    confirm_reviewed_decision: "1",
+    request_uri,
+  });
+  return stringField(approved, "grant_id");
+}
+
+/** An app that may read three records of a batch hears of those alone, and one notice that fails keeps no other back. */
+async function runGroupAppNoticeOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "group-app-notice");
+  const shown = ["key-3", "key-50", "key-97"];
+  const grantId = await approveAppForRecords(driver, shown);
+  const now = new Date().toISOString();
+  const subscription = nextId("sub");
+  await getDefaultClientEventSubscriptionStore().insertSubscription({
+    authority_kind: "client_grant",
+    callback_url: "https://127.0.0.1:9/hook",
+    client_id: "longview",
+    created_at: now,
+    disabled_at: null,
+    disabled_reason: null,
+    grant_id: grantId,
+    scope_json: JSON.stringify({
+      source: { connector_id: device.connector_id },
+      streams: [{ instance_ids: [device.connector_instance_id], name: "messages" }],
+    }),
+    secret_hash: "hash",
+    secret_text: "text",
+    status: "active",
+    subject_id: "owner_local",
+    subscription_id: subscription,
+    updated_at: now,
+    verification_challenge: null,
+  });
+  const grouped = driver.kind === "postgres";
+  let grantReads = 0;
+  let failures = 0;
+  let restore = () => undefined as void;
+  if (grouped) {
+    const pool = getPostgresPool() as unknown as { query: (...args: unknown[]) => Promise<unknown> };
+    const { query } = pool;
+    pool.query = async (...args) => {
+      const text = String(args[0]);
+      grantReads += /FROM grants WHERE grant_id/.test(text) ? 1 : 0;
+      if (failures === 0 && text.includes("INSERT INTO client_event_queue")) {
+        failures += 1;
+        throw new Error("deterministic queue failure");
+      }
+      return await query.apply(pool, args);
+    };
+    restore = () => {
+      pool.query = query;
+    };
+  }
+  const payloads = async (): Promise<JsonRecord[]> => {
+    const rows = grouped
+      ? (await postgresQuery("SELECT payload_json::text AS payload FROM client_event_queue WHERE subscription_id = $1", [subscription])).rows
+      : getDb().prepare("SELECT payload_json AS payload FROM client_event_queue WHERE subscription_id = ?").all(subscription);
+    return rows.map((row) => JSON.parse(String((row as Row).payload)) as JsonRecord);
+  };
+  const expected = grouped ? shown.length - 1 : shown.length;
+  try {
+    const records = Array.from({ length: 100 }, (_, index) => deviceRecord(`key-${index}`, `text ${index}`));
+    assert.equal((await driver.ingest(device, batch(device, nextId("app-notice"), records))).status, 201);
+    const until = Date.now() + 10_000;
+    while ((await payloads()).length < expected && Date.now() < until) {
+      // biome-ignore lint/performance/noAwaitInLoops: polls until the last single save is announced.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const notices = await payloads();
+    assert.equal(notices.length, expected);
+    for (const notice of notices) {
+      const data = notice.data as JsonRecord;
+      assert.deepEqual(Object.keys(data).sort(), ["change_count_hint", "changes_since", "connection_id", "stream", "subscription_id"]);
+      assert.match(String(data.connection_id), /^inst_v1_/, "the app's own name for the account");
+      assert.match(String(notice.time), /^\d{4}-\d\d-\d\dT\d\d:00:00\.000Z$/, "the hour, and nothing finer");
+      const text = JSON.stringify(notice);
+      assert.equal(text.includes(device.connector_instance_id), false, "no stored id");
+      assert.doesNotMatch(text, /key-\d|text \d/, "nothing of the record");
+    }
+    if (grouped) {
+      assert.equal(grantReads, 1, "the grant is read once for the group");
+    }
+  } finally {
+    restore();
+  }
+}
+
 /** The sweep gives a model that is down a few texts, not a page of them. */
 async function runModelDownOracle(driver: Driver): Promise<void> {
   const device = await enrollConfiguredDevice(driver, "model-down");
@@ -4742,6 +4868,7 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["an update makes more records of a half saved long batch usable", runMoreRecordsUsableInGroupsOracle],
   ["an update leaves the same records of a half saved batch usable", runSameRecordsUsableAfterUpdateOracle],
   ["a long batch is announced with one read of the subscriptions", runGroupAnnouncementOracle],
+  ["an app hears of a long batch only what its grant shows", runGroupAppNoticeOracle],
   ["a model that is down ends a page of the sweep", runModelDownOracle],
   ["a late save cannot move the prefix of a restarted batch", runLateSaveAfterRestartOracle],
   ["an update makes other records of a half saved batch usable", runOtherRecordsUsableAfterUpdateOracle],

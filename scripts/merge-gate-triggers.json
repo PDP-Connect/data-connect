@@ -91,6 +91,11 @@
     "mergeGroup": {}
   },
   {
+    "name": "Follow the conformance suite",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
     "name": "large-upload-proof",
     "pullRequest": null,
     "mergeGroup": null
@@ -216,6 +221,11 @@
         "main"
       ]
     },
+    "mergeGroup": null
+  },
+  {
+    "name": "reference nightly report",
+    "pullRequest": null,
     "mergeGroup": null
   },
   {

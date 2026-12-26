@@ -47,3 +47,14 @@ export function resolveNoAssistanceEndedTerminalStatus({
   }
   return noAssistanceEndingFromRunHandle(runHandleStatus);
 }
+
+/**
+ * The browser step the page may still offer. A connector that stops in the middle of a step leaves that step open on
+ * the timeline for good, so a sync that is over offers none: its outcome is shown instead of a browser that is gone.
+ */
+export function browserStepWhileRunning<Step>(
+  step: Step | null,
+  run: Parameters<typeof selectNoAssistanceStreamState>[0]
+): Step | null {
+  return selectNoAssistanceStreamState(run) === "running" ? step : null;
+}

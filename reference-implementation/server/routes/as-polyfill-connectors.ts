@@ -14,8 +14,9 @@
 //   GET  /connectors/:connectorId - retrieve a registered connector manifest
 //
 // Auth posture:
-//   GET  /connectors/:connectorId — unauthenticated. Manifest read exposes no
-//     user data and is needed by the unauthenticated client-side connect flow.
+//   GET  /connectors/:connectorId — owner session. Which connectors this server
+//     holds is the owner's own state (Core section 6, "Authorization privacy
+//     boundary"), so without a session every id gets the same refusal.
 //   POST /connectors — gated by owner session on any internet-facing posture
 //     (or when PDPP_LOCK_CONNECTOR_REGISTRY=1). A manifest upsert that bumps
 //     `version` invalidates every existing grant — a one-request grant-wipe
@@ -79,6 +80,8 @@ export interface MountAsPolyfillConnectorsContext {
    * Delegated to `registerConnector` in the `buildAsApp` closure.
    */
   registerConnector: (manifest: Record<string, unknown>) => Promise<unknown> | unknown;
+  /** Owner-session middleware for `GET /connectors/:connectorId`. */
+  requireOwnerSession: MiddlewareHandler;
   /**
    * Owner-session middleware to gate `POST /connectors`, or `null`/`undefined`
    * to leave the register route unauthenticated (local-dev posture). The host
@@ -153,5 +156,5 @@ export function mountAsPolyfillConnectorDetail(app: AppLike, ctx: MountAsPolyfil
       ctx.handleError(res, err);
     }
   };
-  app.get("/connectors/:connectorId", handler);
+  app.get("/connectors/:connectorId", ctx.requireOwnerSession, handler);
 }
