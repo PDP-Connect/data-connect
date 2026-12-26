@@ -136,7 +136,7 @@ import {
 import { acknowledgeConnectionLossAction, confirmCoverageHorizonAction } from "./confirmation-actions.ts";
 import type { ConfigRevisionWire, ConnectionConfigWire } from "./connection-config-view-model.ts";
 import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection-configuration.tsx";
-import { FolderExportHelp } from "../add/connect-bodies.tsx";
+import { FolderExportHelp } from "../add/folder-export-help.tsx";
 import { folderExportHelpFromManifest } from "../../lib/connection-catalog.ts";
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";

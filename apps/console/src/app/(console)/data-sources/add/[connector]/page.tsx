@@ -16,7 +16,7 @@ import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../../../sources/add/connect-parts.tsx";
 import { GettingReady } from "../../../sources/add/getting-ready.tsx";
 import { ProgramConnect } from "../../../sources/add/program-connect.tsx";
-import { FolderExportHelp } from "../../../sources/add/connect-bodies.tsx";
+import { FolderExportHelp } from "../../../sources/add/folder-export-help.tsx";
 import { DevelopmentSetup, OpenDevelopmentSetup } from "../../../sources/add/development-setup.tsx";
 import { connectPageHref, isProgramService } from "../../../sources/add/service-setup-href.ts";
 

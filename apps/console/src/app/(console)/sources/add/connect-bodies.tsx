@@ -3,8 +3,6 @@
 
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
-import type { FileExportInstructions } from "pdpp-reference-implementation/connection-setup-plan";
-import { exportInstructions, type ExportInstructions } from "../../connect/manual-upload/[connectorId]/manual-upload-steps.ts";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
@@ -25,16 +23,9 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { Steps } from "../../components/steps.tsx";
 import { dataHome, savesDataLine } from "./data-home.ts";
 import { SubmitButton, type SubmitGate } from "./submit-button.tsx";
+import { oneSentencePerLine } from "../../connect/manual-upload/[connectorId]/manual-upload-steps.ts";
 import { helpLinkLabel } from "./credential-help.ts";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
-
-/** "Open Health. Tap your picture." becomes two lines; a sentence ends at . ! or ? before a capital or digit. */
-export function oneSentencePerLine(step: string): string[] {
-  return step
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'“(])/u)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-}
 
 /**
  * The page bodies of "Connect <Name>" for each kind of service. Pages read the
@@ -279,60 +270,6 @@ export function KeyConnectBody({
   );
 }
 
-/** The same passive export steps used on the upload and folder setup pages. */
-export function ExportSteps({ instructions }: { instructions: ExportInstructions }) {
-  return (
-    <>
-      {instructions.steps.length > 0 ? (
-        <ol className="grid list-none gap-1 pdpp-body text-muted-foreground" data-testid="export-steps">
-          {instructions.steps.flatMap(oneSentencePerLine).map((sentence, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of sentences; the same sentence may repeat.
-            <li key={`${index}-${sentence}`}>{sentence.replaceAll(/PDPP/giu, "DataConnect")}</li>
-          ))}
-        </ol>
-      ) : null}
-      {instructions.links.length > 0 ? (
-        <ul className="grid gap-1" data-testid="export-links">
-          {instructions.links.map((link) => (
-            <li key={link.href}>
-              <OpenExternalLink
-                className="pdpp-caption inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4"
-                href={link.href}
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                {link.label}
-              </OpenExternalLink>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </>
-  );
-}
-
-export function FolderExportHelp({ help }: { help?: FileExportInstructions | null | undefined }) {
-  if (!help) return null;
-  const methods = help.acquisitionMethods.map((method) => ({
-    ...method,
-    help_url: method.helpUrl?.startsWith("https://") ? method.helpUrl : null,
-  }));
-  const instructions = exportInstructions(methods);
-  const links = [...instructions.links];
-  if (help.helpUrl?.startsWith("https://") && !links.some((link) => link.href === help.helpUrl)) {
-    links.push({ href: help.helpUrl, label: "Export instructions" });
-  }
-  if (!help.label && !help.description && !help.helpText && !links.length && !instructions.steps.length) return null;
-  return (
-    <div className="grid gap-2" data-testid="folder-export-help">
-      {help.label ? <p className="text-foreground">{help.label}</p> : null}
-      {help.description ? <p className="rr-g-second">{help.description}</p> : null}
-      {help.helpText ? <p className="rr-g-second whitespace-pre-line">{help.helpText}</p> : null}
-      <ExportSteps instructions={{ ...instructions, links }} />
-    </div>
-  );
-}
-
 /** File services (Apple Health, WhatsApp, ...): the two numbered steps around the file form. */
 export function FileConnectBody({
   form,
@@ -362,7 +299,34 @@ export function FileConnectBody({
         <Steps
           steps={[
             {
-              content: <ExportSteps instructions={instructions} />,
+              content: (
+                <>
+                  {instructions.steps.length > 0 ? (
+                    <ol className="grid list-none gap-1 pdpp-body text-muted-foreground" data-testid="export-steps">
+                      {instructions.steps.flatMap(oneSentencePerLine).map((sentence, index) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of sentences; the same sentence may repeat.
+                        <li key={`${index}-${sentence}`}>{sentence.replaceAll(/PDPP/giu, "DataConnect")}</li>
+                      ))}
+                    </ol>
+                  ) : null}
+                  {instructions.links.length > 0 ? (
+                    <ul className="grid gap-1" data-testid="export-links">
+                      {instructions.links.map((link) => (
+                        <li key={link.href}>
+                          <OpenExternalLink
+                            className="pdpp-caption inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4"
+                            href={link.href}
+                            rel="noopener noreferrer"
+                            target="_blank"
+                          >
+                            {link.label}
+                          </OpenExternalLink>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
+              ),
               state: "current",
               title: fileCopy.exportStep,
             },
