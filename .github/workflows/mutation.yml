@@ -194,7 +194,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0"
           package-manager-cache: false
@@ -357,6 +357,12 @@ jobs:
           pnpm --dir packages/connector-protocol run build
           pnpm --dir packages/collector-runtime run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
+
+      # A changed browser file selects the browser tests, and they launch
+      # Patchright's bundled Chromium, as the app does.
+      - name: Install Patchright Chromium
+        if: steps.plan.outputs.run == 'true' && matrix.cohort == 'reference-implementation'
+        run: pnpm exec patchright install chromium
 
       - name: Build console
         # The dry run executes this cohort's selected tests, and those tests

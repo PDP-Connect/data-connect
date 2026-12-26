@@ -82,7 +82,7 @@ jobs:
           writeFileSync(join(dir, "slices.json"), JSON.stringify(slices));
           appendFileSync(process.env.GITHUB_OUTPUT, "slices=" + JSON.stringify(slices) + "\n");
           NODE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dc-conformance-plan
           path: ${{ runner.temp }}/dc-plan/
@@ -105,7 +105,7 @@ jobs:
         id: setup
         with:
           mode: measure
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dc-conformance-plan
           path: ${{ runner.temp }}/dc-plan
@@ -205,7 +205,7 @@ jobs:
       - name: Stop the document host
         if: always()
         run: bash conformance/scripts/document-host.sh stop "$RUNNER_TEMP/conformance-host"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dc-conformance-part-${{ matrix.slice }}
           path: ${{ runner.temp }}/dc-public-part/
@@ -235,11 +235,11 @@ jobs:
         id: setup
         with:
           mode: join
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dc-conformance-plan
           path: ${{ runner.temp }}/dc-plan
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: dc-conformance-part-*
           path: ${{ runner.temp }}/dc-parts
@@ -263,7 +263,7 @@ jobs:
             "$RUNNER_TEMP/dc-public-assessment" "$PDPP_SUITE_COMMIT" "$PRODUCT"
           printf 'Complete measured assessment for %s (suite %s); not a passing verdict.\n' \
             "$PRODUCT" "$PDPP_SUITE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dataconnect-conformance-assessment
           path: |

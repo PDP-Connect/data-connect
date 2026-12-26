@@ -40,6 +40,7 @@ import {
   getPostgresPool,
   isPostgresStorageBackend,
   postgresQuery,
+  withPostgresTransaction,
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { inBatches } from "./helpers/in-batches.ts";
@@ -431,10 +432,15 @@ if (POSTGRES_URL) {
       async (url) =>
         await withMountedRoute(url, async () => {
           await seedFleetWithRecordsPerConnection("large", LARGE_RECORD_COUNT_PER_CONNECTION);
-          const result = await postgresQuery(
-            "EXPLAIN SELECT connector_instance_id, COUNT(*)::int AS total_records FROM records WHERE deleted = FALSE AND connector_instance_id = ANY($1::text[]) GROUP BY connector_instance_id",
-            [[instanceId("large", 0)]]
-          );
+          // Automatic statistics may have been taken while only the first connection was filled; the planner then rightly
+          // reads the whole table. With that choice made last, the plan says whether an index can serve the count.
+          const result = await withPostgresTransaction(async (client) => {
+            await client.query("SET LOCAL enable_seqscan = off");
+            return await client.query(
+              "EXPLAIN SELECT connector_instance_id, COUNT(*)::int AS total_records FROM records WHERE deleted = FALSE AND connector_instance_id = ANY($1::text[]) GROUP BY connector_instance_id",
+              [[instanceId("large", 0)]]
+            );
+          });
           const planText = (result.rows as readonly { "QUERY PLAN"?: string }[])
             .map((row) => row["QUERY PLAN"] ?? "")
             .join(" | ");

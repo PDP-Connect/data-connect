@@ -57,7 +57,7 @@
     "@sigstore/bundle": "^5.0.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "sigstore": "^5.0.1",
+    "sigstore": "^5.0.3",
     "tar": "^7.5.24",
     "zod": "^4.6.7"
   },
@@ -65,8 +65,8 @@
     "@opendatalabs/data-connectors-tools": "file:../../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz",
     "@pdpp/collector-runtime": "0.0.1",
     "@pdpp/connector-protocol": "0.0.1",
-    "playwright": "^1.65.1",
-    "tsx": "^4.23.15"
+    "playwright": "^1.66.1",
+    "tsx": "^4.23.16"
   },
   "engines": {
     "node": ">=22.15.0"

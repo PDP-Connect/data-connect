@@ -165,6 +165,14 @@ export async function recordSearchIndexWordsChecked(
   exec(referenceQueries.searchIndexDirtyRecordWordsChecked, [revision, key.connectorInstanceId, key.stream, revision]);
 }
 
+/**
+ * Call from inside the SAME SQLite transaction that deletes a whole list, which raises no mark. Its words go after that
+ * transaction; if that fails, an open mark must still repair it. PostgreSQL deletes the words in the same transaction.
+ */
+export function forgetSearchIndexWordsCheckedSqlite(_scope: SystemScope, key: SearchIndexScopeKey): void {
+  exec(referenceQueries.searchIndexDirtyForgetWordsChecked, [key.connectorInstanceId, key.stream]);
+}
+
 // Starvation-avoidance backoff schedule (I5/review): each successive
 // failure pushes next_attempt_at further out, reaching a 24-hour bound for
 // persistent failures. New changed automatic input resets this state; explicit

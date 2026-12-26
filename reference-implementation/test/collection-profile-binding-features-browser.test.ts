@@ -32,7 +32,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { pathToFileURL } from "node:url";
 
 import { RUNTIME_BINDING_SUPPORT } from "../runtime/binding-declarations.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
@@ -42,7 +41,6 @@ import { fakeAdmitRunConnection } from "./helpers/fake-admit-run-connection.ts";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("patchright") as typeof import("patchright");
-const PATCHRIGHT_ENTRY = pathToFileURL(require.resolve("patchright")).href;
 
 interface SeenRequest {
   readonly cookie: string | null;
@@ -57,6 +55,7 @@ interface Observations {
   readonly hostCookie: string | null;
   readonly hostRequestOk: boolean;
   readonly mainWorldGlobal: string | null;
+  readonly mainWorldGlobalOldForm: string | null;
   readonly pageFetch: { cookie: string | null; secFetchSite: string | null };
   readonly readyBeforeWait: boolean;
   readonly readyAfterWait: boolean;
@@ -193,9 +192,8 @@ function connectorSource(capturePath: string): string {
   return `
 import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 
-const { chromium } = createRequire(${JSON.stringify(PATCHRIGHT_ENTRY)})("patchright");
+const { chromium } = await import("patchright");
 const rl = createInterface({ input: process.stdin, terminal: false });
 
 rl.on("line", async (line) => {
@@ -215,9 +213,11 @@ rl.on("line", async (line) => {
     const url = page.url();
     const title = await page.title();
 
-    // evaluate(script, arg, options, isolatedContext): the last argument false runs in the page's main world.
-    const inMainWorld = (script) => page.evaluate(script, undefined, undefined, false);
+    // isolatedContext false runs the script in the page's main world.
+    const inMainWorld = (script) => page.evaluate(script, undefined, { isolatedContext: false });
     const mainWorldGlobal = await inMainWorld("window.__pageGlobal ?? null");
+    // Connectors released before Patchright 1.66 pass isolatedContext as a fourth argument.
+    const mainWorldGlobalOldForm = await page.evaluate("window.__pageGlobal ?? null", undefined, undefined, false);
     // Start the wait while the server still withholds the page. A wait that did not
     // wait would settle at once, so it must still be pending after a pause.
     const waiting = page.waitForFunction("window.__ready === true", undefined, { timeout: 10000 });
@@ -241,6 +241,7 @@ rl.on("line", async (line) => {
       hostCookie: hostBody.cookie,
       hostRequestOk: hostResponse.ok,
       mainWorldGlobal,
+      mainWorldGlobalOldForm,
       pageFetch,
       readyAfterWait,
       readyBeforeWait,
@@ -310,6 +311,7 @@ test("a connector requiring every advertised feature spawns and uses each one ag
     assert.equal(observed.title, "feature page");
     // page_script_evaluation
     assert.equal(observed.mainWorldGlobal, "set by the page's own script");
+    assert.equal(observed.mainWorldGlobalOldForm, "set by the page's own script");
     // page_condition_wait
     assert.equal(observed.settledBeforeRelease, false, "the wait stayed pending while the condition was false");
     assert.equal(observed.readyBeforeWait, false, "the condition was not yet true when the wait began");
