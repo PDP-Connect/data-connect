@@ -69,6 +69,7 @@ import {
 } from "../server/relation-key-index-declarations.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { inBatches } from "./helpers/in-batches.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const scope = systemScope("test: build the declared indexes");
@@ -1749,11 +1750,13 @@ if (POSTGRES_URL) {
 		const connectorInstanceId = String(instance.rows[0]?.connector_instance_id);
 		// Many other messages' bodies, so a walk over the child stream is far larger than the one parent's child.
 		const fillerRows = 30_000;
-		await postgresQuery(
-			`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
-       SELECT $1, $2, $3, 'b_' || n, jsonb_build_object('id', 'b_' || n, 'message_id', 'm_' || n, 'body_text', repeat('x', 200)), '2026-01-01T00:00:00Z', 'b_' || n
-         FROM generate_series(1, $4::int) AS n`,
-			[connectorId, connectorInstanceId, childStream, fillerRows],
+		await inBatches(fillerRows, (first, last) =>
+			postgresQuery(
+				`INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+         SELECT $1, $2, $3, 'b_' || n, jsonb_build_object('id', 'b_' || n, 'message_id', 'm_' || n, 'body_text', repeat('x', 200)), '2026-01-01T00:00:00Z', 'b_' || n
+           FROM generate_series($4::int, $5::int) AS n`,
+				[connectorId, connectorInstanceId, childStream, first, last],
+			),
 		);
 		await postgresQuery("ANALYZE records");
 

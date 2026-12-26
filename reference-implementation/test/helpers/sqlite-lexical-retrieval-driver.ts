@@ -86,7 +86,7 @@ export function createSqliteLexicalRetrievalDriver() {
       const connectorInstanceId = makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);
       const ftsQuery = buildFtsUserTextQuery(q);
       // Per-(stream, field) match against the FTS5 table. Same shape as
-      // production `runFtsQueryForConnector` minus the records join — the
+      // production `querySqliteFtsPlanEntry` minus the records join — the
       // harness focuses on lexical-index semantics, not the records
       // lifecycle. Per-record collapse and intra-(connector,stream) sort
       // by bm25 ascending, with record_key as a deterministic tiebreaker.

@@ -290,6 +290,9 @@ async function assertReadQueryKeys(asUrl: string, rsUrl: string, token: string) 
         ["/v1/search", "q=Title&streems[]=notes", "streems"],
         ["/v1/connectors", "streem=notes", "streem"],
         ["/v1/blobs/missing", "conection_id=cin_missing", "conection_id"],
+        [records, "subject_id=someone-else", "subject_id"],
+        [`${records}/n1`, "subject_id=someone-else", "subject_id"],
+        ["/v1/streams", "subject_id=someone-else", "subject_id"],
       ] as const
     ).map(async ([path, query, param]) => {
       const response = await fetchJson(`${rsUrl}${path}?${query}`, bearer(token));
@@ -324,7 +327,7 @@ async function assertLegalReadEncodings(rsUrl: string, token: string, connection
       "fields=id&fields=title",
       "fields[0]=id&fields[1]=title",
       "count=exact&window=exact&limit=1&order=asc",
-      `connection_id=${connectionId}&subject_id=context`,
+      `connection_id=${connectionId}`,
       `connector_instance_id=${connectionId}`,
       `connection_id=${connectionId}&connector_instance_id=${connectionId}`,
     ].map(async (query) => {

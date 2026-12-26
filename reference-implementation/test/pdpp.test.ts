@@ -30,6 +30,7 @@ import {
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
 const TEST_OWNER = "u1";
@@ -1624,11 +1625,11 @@ test("PDPP reference implementation integration", async (t) => {
     );
 
     let server = await startFixtureServer({
-      asPort: 0,
+      asPort: await loopbackPort(),
       dbPath,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
-      rsPort: 0,
+      rsPort: await loopbackPort(),
       ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
@@ -4799,12 +4800,12 @@ test("PDPP reference implementation integration", async (t) => {
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
     let server = await startFixtureServer({
-      asPort: 0,
+      asPort: await loopbackPort(),
       dbPath,
       nativeManifest,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
-      rsPort: 0,
+      rsPort: await loopbackPort(),
       ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
@@ -4883,12 +4884,12 @@ test("PDPP reference implementation integration", async (t) => {
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
     let server = await startFixtureServer({
-      asPort: 0,
+      asPort: await loopbackPort(),
       dbPath,
       nativeManifest,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
-      rsPort: 0,
+      rsPort: await loopbackPort(),
       ...TEST_INTROSPECTION_SERVER_OPTS,
     });
     const asUrl = `http://localhost:${server.asPort}`;
@@ -4965,12 +4966,12 @@ test("PDPP reference implementation integration", async (t) => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
       );
       let server = await startFixtureServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
       });
       const asUrl = `http://localhost:${server.asPort}`;
       const rsUrl = `http://localhost:${server.rsPort}`;
@@ -5123,12 +5124,12 @@ test("PDPP reference implementation integration", async (t) => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       );
       let server = await startFixtureServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;
@@ -5217,12 +5218,12 @@ test("PDPP reference implementation integration", async (t) => {
       );
       let server = await startFixtureServer({
         ownerAuthSubjectId: "owner_local",
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;

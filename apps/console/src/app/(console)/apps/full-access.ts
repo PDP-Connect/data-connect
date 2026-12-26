@@ -23,7 +23,7 @@ export interface FullAccessApp {
 
 /** A caller that already started the client read passes it in, so one load makes it once. */
 export async function loadFullAccess(demo?: string, clientsRead?: ReturnType<typeof listOwnerIssuedClients>) {
-  if (demo) return { apps: [], incomplete: false, isMember: false };
+  if (demo) return { apps: [], incomplete: false, isMember: false, ownPages: false };
   const [clients, session] = await Promise.all([
     (clientsRead ?? listOwnerIssuedClients()).catch((error) => { unstable_rethrow(error); return null; }),
     loadOwnerSessionInventory("/apps").catch((error) => { unstable_rethrow(error); return null; }),
@@ -41,7 +41,7 @@ export async function loadFullAccess(demo?: string, clientsRead?: ReturnType<typ
     });
   }
   for (const bearer of session?.bearers ?? []) {
-    if (covered.has(bearer.id) || bearer.internal === true) continue;
+    if (covered.has(bearer.id) || bearer.internal === true || bearer.ownPages === true) continue;
     const id = bearer.clientId ?? bearer.id;
     const app = apps.get(id) ?? { id, name: pendingApprovalAppName(bearer.label, "Unnamed app"), tokens: [] };
     app.tokens.push({ id: bearer.id, createdAt: bearer.createdAt });
@@ -53,6 +53,8 @@ export async function loadFullAccess(demo?: string, clientsRead?: ReturnType<typ
     incomplete: !clients || clients.has_more === true || !session ||
       clients.data.some((client) => client.active_token_count > 0 && client.full_access_tokens === undefined),
     isMember: session?.isAdmin !== true,
+    /** DataConnect's own web pages hold a key. They are no app that somebody connected, so they are not in `apps`. */
+    ownPages: session?.bearers.some((bearer) => bearer.ownPages === true) === true,
   };
 }
 

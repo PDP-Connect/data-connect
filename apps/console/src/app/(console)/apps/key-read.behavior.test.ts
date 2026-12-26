@@ -25,7 +25,7 @@ const tokens = [
 ];
 let data: import("../lib/ref-client.ts").OwnerIssuedClient[] = [];
 mock.module(new URL("../settings/owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ isAdmin: admin, bearers }) } });
-mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps, approvals: [] }) } });
+mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps, approvals: [], sourceNames: new Map([["member-archive", "Archive"]]) }) } });
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
@@ -109,7 +109,32 @@ test("a member's scoped approval appears once and opens its details", async () =
   assert.doesNotMatch(await renderAppDetail("member-grant"), /Can read everything/);
 });
 
-test("the Console bearer stays visible without changing a member’s scoped approval", async () => {
+test("DataConnect’s own pages come last, as no app: nothing to open, nothing to remove", async () => {
+  const { default: Page } = await import("./page.tsx");
+  const { loadFullAccess } = await import("./full-access.ts");
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  const render = async (query: Record<string, string> = {}) => renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve(query) })));
+  memberWithApproval();
+  const own = { id: "own-pages-handle", clientId: "dataconnect-console", label: "DataConnect console", createdAt: "2026-12-01T12:00:00Z", expiresAt: null, ownPages: true as const };
+  bearers = [own];
+  const html = await render();
+  const row = html.slice(html.indexOf("DataConnect’s own pages"), html.indexOf("<footer"));
+  assert.ok(html.indexOf("member-grant") < html.indexOf("DataConnect’s own pages"));
+  assert.match(row, /Can read everything · Part of DataConnect, so they can’t be removed here/);
+  assert.doesNotMatch(row, /href=|<button/);
+  assert.doesNotMatch(html, /full-access-dataconnect-console|DataConnect console|Script or tool/);
+  assert.deepEqual((await loadFullAccess()).apps, [], "it is not counted as an app with full access");
+  assert.doesNotMatch(await render({ source: "member-archive" }), /own pages/);
+  // With no app at all, the page still says so.
+  apps = []; data = [];
+  const alone = await render();
+  assert.match(alone, /No app can read your data yet/);
+  assert.match(alone, /DataConnect’s own pages/);
+  bearers = [];
+  assert.doesNotMatch(await render(), /own pages/);
+});
+
+test("a key that the server did not mark is an app that can be removed", async () => {
   const { default: Page } = await import("./page.tsx");
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
   memberWithApproval();

@@ -406,6 +406,9 @@ export function safePairwiseDetailError(value: unknown): Error & {
 	});
 }
 
+/** The window rules of record-field-window.ts: a selector's name and what it must be, never a value from the request. */
+const WINDOW_RULE = /^(?:offset_chars|limit_chars|(?:before|after)_chars|before_chars and after_chars|q) (?:must be|require|is exclusive with) [a-z_ <=\d-]{1,40}$/;
+
 /**
  * The error of a field-window read. Field-window codes keep their code with fixed text; everything else, including
  * any message that could carry a stored id, goes through `safePairwiseDetailError`.
@@ -419,6 +422,7 @@ export function safePairwiseFieldWindowError(value: unknown): Error & {
 	const fixed: Record<string, string> = {
 		field_not_text: "The requested field is not a text field",
 		invalid_field_path: "The field path is invalid",
+		query_not_found: "The text was not found in the requested field",
 	};
 	if (code in fixed) {
 		return Object.assign(new Error(fixed[code] as string), {
@@ -433,7 +437,9 @@ export function safePairwiseFieldWindowError(value: unknown): Error & {
 			typeof source?.param === "string" && /^[a-z_]{1,64}$/.test(source.param)
 				? source.param
 				: undefined;
-		return Object.assign(new Error(`${param ?? "window"} must be an integer`), {
+		const message = (value as { message?: unknown }).message;
+		const text = typeof message === "string" && WINDOW_RULE.test(message) ? message : `${param ?? "window"} must be an integer`;
+		return Object.assign(new Error(text), {
 			code,
 			...(param ? { param } : {}),
 		});

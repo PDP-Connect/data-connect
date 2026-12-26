@@ -224,6 +224,11 @@
     "mergeGroup": null
   },
   {
+    "name": "reference nightly report",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
     "name": "Release manual-install artifacts",
     "pullRequest": {
       "branches-ignore": [

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countWords, joinList } from "@pdpp/display/plain-words";
+import { INTEL_MAC_SEARCH_SENTENCE } from "../components/deployment-readiness-rows.ts";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type {
   RefreshTokenProbe,
@@ -101,7 +102,10 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
           : {
               name: "Search index",
               status: "ok",
-              sentence: "Search by meaning is off because no search model is set up, so its index is not being updated.",
+              sentence:
+                inputs.embeddingWarmStatus?.reason === "intel_mac_unsupported"
+                  ? "Search by meaning does not work on Macs with an Intel chip, so its index is not being updated."
+                  : "Search by meaning is off because no search model is set up, so its index is not being updated.",
             }
       case "ok":
         break
@@ -144,7 +148,9 @@ export function plainServerChecks(
     expected &&
     address.replace(/\/$/, "") !== expected.replace(/\/$/, "")
   const warm = inputs.embeddingWarmStatus
+  const unsupportedIntelMac = warm?.reason === "intel_mac_unsupported"
   const searchOff =
+    unsupportedIntelMac ||
     !inputs.embeddingBackendConfigured ||
     warm?.mode === "lexical_only" ||
     (inputs.embeddingModelCachePresent === false &&
@@ -192,17 +198,19 @@ export function plainServerChecks(
       name: "Search",
       status: searchStatus,
       ...(searchUnchecked ? { couldNotRun: true, unchecked: "search by meaning" } : {}),
-      sentence: searchOff
-        ? "Search by words works. Search by meaning is off."
-        : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
-          ? "Search by words and by meaning works."
-          : warm?.status === "failed"
-            ? "Search by meaning could not start. Search by words still works."
-            : warm?.status === "downloading"
-              ? "Search by meaning is getting ready. Search by words works."
-              : warm?.status === "not_started"
-                ? "Search by meaning has not started yet. Search by words works."
-                : "Search by words works. DataConnect could not check search by meaning.",
+      sentence: unsupportedIntelMac
+        ? INTEL_MAC_SEARCH_SENTENCE
+        : searchOff
+          ? "Search by words works. Search by meaning is off."
+          : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
+            ? "Search by words and by meaning works."
+            : warm?.status === "failed"
+              ? "Search by meaning could not start. Search by words still works."
+              : warm?.status === "downloading"
+                ? "Search by meaning is getting ready. Search by words works."
+                : warm?.status === "not_started"
+                  ? "Search by meaning has not started yet. Search by words works."
+                  : "Search by words works. DataConnect could not check search by meaning.",
       ...(searchStatus === "warn" ? { action: "Restart DataConnect." } : {}),
     },
     {

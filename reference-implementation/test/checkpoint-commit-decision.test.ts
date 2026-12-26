@@ -205,17 +205,20 @@ test("a hydrated key and a gapped key together commit; a key with neither withho
   });
 });
 
-test("a pending or recovered durable gap credits its key; any other status does not", () => {
-  for (const [status, commits] of [
-    ["pending", true],
-    ["recovered", true],
-    ["abandoned", false],
+test("a pending, recovered or set-aside durable gap credits its key; any other status does not", () => {
+  for (const [status, commits, reason] of [
+    ["pending", true, "temporary_unavailable"],
+    ["recovered", true, "temporary_unavailable"],
+    ["terminal", true, "quarantined"],
+    ["terminal", false, "gone"],
+    ["abandoned", false, "quarantined"],
   ] as const) {
     const decision = decideCheckpointCommits(
       detailInput(report({ requiredKeys: ["k"] }), {
         durableGaps: [
           {
             parent_stream: "orders",
+            reason,
             record_key: "k",
             status,
             stream: "details",
@@ -223,7 +226,7 @@ test("a pending or recovered durable gap credits its key; any other status does 
         ],
       })
     );
-    assert.deepEqual(decision.commit, commits ? ["orders"] : [], `status=${status}`);
+    assert.deepEqual(decision.commit, commits ? ["orders"] : [], `status=${status} reason=${reason}`);
   }
 });
 
@@ -455,6 +458,64 @@ test("a declared parent whose state_stream is aliased withholds the aliased curs
     "coverage_report_missing",
     "reported_omission",
   ]);
+});
+
+const chain = {
+  detailParentsByStream: new Map([
+    ["items", new Set(["orders"])],
+    ["attachments", new Set(["items"])],
+  ]),
+  inScopeStreams: new Set(["orders", "items", "attachments"]),
+};
+const hydrated = (stream: string, key: string) => ({
+  hydratedKeys: new Set([key]),
+  rejectedKeys: new Set<string>(),
+  requiredKeys: [key],
+  stream,
+});
+
+test("a chain of three streams commits when each step is accounted for, a gap under its own parent included", () => {
+  const coverageByStateStream = new Map([
+    ["orders", [hydrated("items", "i1")]],
+    ["items", [{ ...hydrated("attachments", "a1"), hydratedKeys: new Set<string>() }]],
+  ]);
+  const staged = input({ ...chain, coverageByStateStream, stagedStateStreams: ["orders", "items"] });
+  assert.deepEqual(decideCheckpointCommits(staged).commit, [], "a missing attachment holds every place above it");
+  const gap = { parent_stream: "items", record_key: "a1", status: "pending", stream: "attachments" };
+  assert.deepEqual(decideCheckpointCommits({ ...staged, durableGaps: [gap] }).commit, ["orders", "items"]);
+});
+
+test("a set-aside gap at the end of a chain releases every place above it, only under its own parent", () => {
+  const coverageByStateStream = new Map([
+    ["orders", [hydrated("items", "i1")]],
+    ["items", [{ ...hydrated("attachments", "a1"), hydratedKeys: new Set<string>() }]],
+  ]);
+  const setAside = { parent_stream: "items", reason: "quarantined", record_key: "a1", status: "terminal", stream: "attachments" };
+  const committed = (gap: typeof setAside) =>
+    decideCheckpointCommits(
+      input({ ...chain, coverageByStateStream, durableGaps: [gap], stagedStateStreams: ["orders", "items"] })
+    ).commit;
+  assert.deepEqual(committed(setAside), ["orders", "items"]);
+  assert.deepEqual(committed({ ...setAside, reason: "gone" }), [], "a gap given up for good does not account for the key");
+  assert.deepEqual(committed({ ...setAside, parent_stream: "orders" }), [], "a gap under another parent does not either");
+});
+
+test("a report is not asked for about a parent outside the run's scope", () => {
+  const decision = decideCheckpointCommits(
+    input({ ...chain, inScopeStreams: new Set(["orders", "attachments"]), stagedStateStreams: ["orders"] })
+  );
+  assert.deepEqual(decision.commit, ["orders"]);
+});
+
+test("a circle of declared parents ends, and holds every place in it", () => {
+  const decision = decideCheckpointCommits(
+    input({
+      omissions: [{ source: "retryable_skip", stream: "a" }],
+      stagedStateStreams: ["a", "b", "other"],
+      stateStreamByStream: new Map([["a", "b"], ["b", "a"]]),
+    })
+  );
+  assert.deepEqual(decision.commit, ["other"]);
 });
 
 test("control: an unaliased parent still withholds its own cursor on a child omission", () => {

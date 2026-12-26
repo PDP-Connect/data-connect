@@ -426,7 +426,7 @@ rl.on('line', (line) => {
           const msg = message as InteractionMessage;
           assert.equal(msg.kind, "otp");
           return {
-            data: { code: "123456" },
+            data: { code: "otp-for-the-connector-only" },
             request_id: msg.request_id,
             status: "success",
             type: "INTERACTION_RESPONSE",
@@ -460,7 +460,7 @@ rl.on('line', (line) => {
         type: "object",
       });
       assert.ok(
-        !JSON.stringify(runTimeline.data || []).includes("123456"),
+        !JSON.stringify(runTimeline.data || []).includes("otp-for-the-connector-only"),
         "run timelines should not persist OTP values"
       );
 
@@ -478,7 +478,7 @@ rl.on('line', (line) => {
           const msg = message as InteractionMessage;
           assert.equal(msg.kind, "otp");
           return {
-            data: { code: "654321" },
+            data: { code: "another-otp-for-the-connector-only" },
             request_id: msg.request_id,
             status: "success",
             type: "INTERACTION_RESPONSE",
@@ -507,7 +507,7 @@ rl.on('line', (line) => {
         type: "object",
       });
       assert.ok(
-        !JSON.stringify(hostTimeline.data || []).includes("654321"),
+        !JSON.stringify(hostTimeline.data || []).includes("another-otp-for-the-connector-only"),
         "host-mode run timelines must not persist OTP values"
       );
     } finally {

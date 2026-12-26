@@ -30,6 +30,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Same process-wire and durable diagnostic journeys on seeded SQLite/Postgres, not schema bootstrap.
   "test/collection-profile-020.test.ts",
   "test/collection-profile-owner-journey.test.ts",
+  // What an incomplete sync may change in a seeded store; the schema is only a fixture.
+  "test/partial-read-rules.test.ts",
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
   "test/connector-auto-update-state-postgres.test.ts",

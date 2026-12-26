@@ -29,6 +29,7 @@ import { startServer as startServerUntyped } from "../server/index.ts";
 import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { saveAppSettings } from "./helpers/saved-app-settings.ts";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 
 const REGEXP_1 = /access_token|refresh_token|tok_access|Bearer/i;
@@ -85,8 +86,10 @@ const TEST_PROVIDER_MANIFEST = withFixtureSourceDeclaration(
   {
     capabilities: {
       auth: {
+        authorization_url: "https://provider.example/oauth/authorize",
         deployment_config: ["TEST_PROVIDER_CLIENT_ID", "TEST_PROVIDER_CLIENT_SECRET"],
         kind: "oauth",
+        token_url: "https://provider.example/oauth/token",
       },
       proven: { provider_auth_lifecycle: true },
       refresh_policy: {
@@ -231,39 +234,18 @@ async function fetchJson(
 // TEST_PROVIDER_MANIFEST declares deployment_config: ["TEST_PROVIDER_CLIENT_ID",
 // "TEST_PROVIDER_CLIENT_SECRET"] (bare-string legacy shape). connection-setup-plan.ts's
 // buildDeploymentReadiness answers deployment readiness from the manifest's
-// OWN declared entries against the observed environment whenever the
-// manifest declares any — configuredProviderAuthConnectorKeys is only the
-// fallback for a manifest declaring NONE, so it cannot make this connector
-// "ready" by itself. A real deployment satisfies these via env or the
-// provider-app-config store; the test satisfies them via env, scoped to
-// exactly the withServer() call so no state leaks between tests.
-const TEST_PROVIDER_DEPLOYMENT_ENV = Object.freeze({
+// OWN declared entries whenever the manifest declares any;
+// configuredProviderAuthConnectorKeys is only the fallback for a manifest
+// declaring NONE, so it cannot make this connector "ready" by itself. The
+// owner enters these values in Settings, and the test saves them the same way.
+const TEST_PROVIDER_SETTINGS = Object.freeze({
   TEST_PROVIDER_CLIENT_ID: "test-provider-client-id",
   TEST_PROVIDER_CLIENT_SECRET: "test-provider-client-secret",
 });
 
-async function withDeploymentEnv<T>(values: Record<string, string>, operation: () => Promise<T>): Promise<T> {
-  const previous = new Map(Object.keys(values).map((key) => [key, process.env[key]]));
-  try {
-    for (const [key, value] of Object.entries(values)) {
-      process.env[key] = value;
-    }
-    return await operation();
-  } finally {
-    for (const [key, value] of previous) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-}
-
 // Start a server with the given exchanger and configured provider keys.
-// `deploymentConfigured` (default true) sets TEST_PROVIDER_CLIENT_ID/
-// TEST_PROVIDER_CLIENT_SECRET for the whole call (server startup through fn)
-// so connection-setup-plan.ts's manifest-driven deployment readiness reads
+// `deploymentConfigured` (default true) saves both settings, so
+// connection-setup-plan.ts's manifest-driven deployment readiness reads
 // ready for test-provider — pass false for a test that specifically wants
 // needs_config (deployment config missing).
 // `trustedProxies` declares which peers may set x-forwarded-* headers. The
@@ -280,38 +262,39 @@ async function withServer(
   }: { configuredKeys?: string[]; deploymentConfigured?: boolean; ownerPassword?: string; trustedProxies?: string },
   fn: (handles: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>
 ): Promise<void> {
-  await withDeploymentEnv(deploymentConfigured ? TEST_PROVIDER_DEPLOYMENT_ENV : {}, async () => {
-    // A provider sign-in reads the connector's installed release, so both test connectors are installed, then
-    // registered as the installer does.
-    const uninstall = await installReleasesForServer([TEST_PROVIDER_MANIFEST, NON_OAUTH_MANIFEST]);
-    const server = await startServer({
-      asPort: 0,
-      autoEnrollEligibleSchedules: false,
-      configuredProviderAuthConnectorKeys: configuredKeys,
-      ...(trustedProxies === undefined ? {} : { trustedProxies }),
-      dbPath: ":memory:",
-      ownerAuthPassword: ownerPassword,
-      ownerAuthSubjectId: OWNER_SUBJECT_ID,
-      providerAuthExchanger: exchanger,
-      quiet: true,
-      rsPort: 0,
-    });
-    const asUrl = `http://localhost:${server.asPort}`;
-    const rsUrl = `http://localhost:${server.rsPort}`;
-    try {
-      // Register the test provider connector.
-      const registration = await fetch(`${asUrl}/connectors`, {
-        body: JSON.stringify(TEST_PROVIDER_MANIFEST),
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      });
-      assert.equal(registration.status, 201, `provider test fixture registration (${await registration.text()})`);
-      await fn({ asUrl, rsUrl, server });
-    } finally {
-      await closeServer(server);
-      uninstall();
-    }
+  // A provider sign-in reads the connector's installed release, so both test connectors are installed, then
+  // registered as the installer does.
+  const uninstall = await installReleasesForServer([TEST_PROVIDER_MANIFEST, NON_OAUTH_MANIFEST]);
+  const server = await startServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    configuredProviderAuthConnectorKeys: configuredKeys,
+    ...(trustedProxies === undefined ? {} : { trustedProxies }),
+    dbPath: ":memory:",
+    ownerAuthPassword: ownerPassword,
+    ownerAuthSubjectId: OWNER_SUBJECT_ID,
+    providerAuthExchanger: exchanger,
+    quiet: true,
+    rsPort: 0,
   });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    // Register the test provider connector.
+    const registration = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(TEST_PROVIDER_MANIFEST),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registration.status, 201, `provider test fixture registration (${await registration.text()})`);
+    if (deploymentConfigured) {
+      await saveAppSettings(TEST_PROVIDER_MANIFEST, TEST_PROVIDER_SETTINGS);
+    }
+    await fn({ asUrl, rsUrl, server });
+  } finally {
+    await closeServer(server);
+    uninstall();
+  }
 }
 
 // The test server uses ownerAuthPassword: '' (open auth), so the owner session

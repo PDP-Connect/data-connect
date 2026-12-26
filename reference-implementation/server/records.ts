@@ -201,7 +201,15 @@ import {
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
-import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
+import {
+  EXPIRED_HISTORY_MESSAGE,
+  erasedKeptFields,
+  isStoredOrOwnerDeleted,
+  ownerDeleteHoldsKey,
+  passedFiltersAtHorizon,
+  replacementKeys,
+  storedCopyStays,
+} from "./record-erasure.ts";
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
@@ -225,8 +233,9 @@ import {
 } from "./stores/connector-instance-store.ts";
 import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
-import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
+import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
+import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
@@ -266,7 +275,13 @@ interface RecordEnvelope {
   data?: unknown;
   emitted_at?: string | null | undefined;
   key: unknown;
+  /** With `only_if_absent`: the fields this copy lacks. It also replaces a record that lacks all of them. */
+  missing_fields?: unknown;
+  /** The connector could not read all of this record: store it only where no live record has this key. */
+  only_if_absent?: unknown;
   op?: "delete" | "upsert";
+  /** On a delete: the keys that this record is stored under now. The delete waits until all of them are there. */
+  replaced_by?: unknown;
   stream: string;
 }
 interface AttemptStreamFacts {
@@ -581,12 +596,6 @@ interface PostgresClient {
 interface ConnectionStreamStore {
   listInstanceStreams: (connectorInstanceId: string) => Promise<readonly ConnectionStreamRow[]>;
 }
-interface ConnectionTeardown {
-  connectorId: string;
-  connectorInstanceId: string;
-  deletedRecordCount: number;
-  streams: readonly string[];
-}
 type WindowSelector =
   | { limit: number; limitClamped: boolean; mode: "offset"; offset: number }
   | {
@@ -702,6 +711,8 @@ interface SyncStateOptions {
   grantId?: string | null;
   /** Whose connection it is; a write that moves its start date back needs it. */
   person?: PersonScope;
+  /** What must be won for the write to count; see `StateWriteClaim`. */
+  claim?: StateWriteClaim;
 }
 interface StreamVisibleRow {
   emitted_at: string;
@@ -2334,7 +2345,10 @@ function toPostgresRecordInput(record: RecordEnvelope): {
   data?: RecordData;
   emitted_at?: string;
   key: unknown;
+  missing_fields?: unknown;
+  only_if_absent?: unknown;
   op?: "delete" | "upsert";
+  replaced_by?: unknown;
   stream: string;
 } {
   if (record.data !== undefined && record.data !== null && !isRecordData(record.data)) {
@@ -2348,7 +2362,10 @@ function toPostgresRecordInput(record: RecordEnvelope): {
     stream: record.stream,
     ...(isRecordData(record.data) ? { data: record.data } : {}),
     ...(typeof record.emitted_at === "string" ? { emitted_at: record.emitted_at } : {}),
+    ...(record.missing_fields === undefined ? {} : { missing_fields: record.missing_fields }),
+    ...(record.only_if_absent === undefined ? {} : { only_if_absent: record.only_if_absent }),
     ...(record.op ? { op: record.op } : {}),
+    ...(record.replaced_by === undefined ? {} : { replaced_by: record.replaced_by }),
   };
 }
 
@@ -2668,6 +2685,33 @@ async function ingestSqliteRecord(
     }
     if (op === "delete" && (!current || current.deleted)) {
       return finishDurableOutcome({ kind: "noop" });
+    }
+
+    if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
+      const stays =
+        record.missing_fields === undefined ||
+        storedCopyStays(
+          record,
+          current.record_json ? JSON.parse(current.record_json) : null,
+          getDeclaredStream(connectorId, stream)?.schema?.properties
+        );
+      if (stays) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+    }
+    if (op === "delete" && record.replaced_by !== undefined) {
+      const by = replacementKeys(record.replaced_by, recordKey);
+      const stored = (replacement: string) =>
+        isStoredOrOwnerDeleted(
+          getOne<CurrentRecordRow>(referenceQueries.recordsIngestGetCurrentRecordState, [
+            connectorInstanceId,
+            stream,
+            replacement,
+          ])
+        );
+      if (!by?.every(stored)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
     }
 
     // The stored record of an append-only stream stays as it is: no version and no change-history row, so neither the
@@ -7257,8 +7301,8 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
  *   1. enumerateConnectionStreams(target)            — pre-commit bounded read
  *   2. deleteConnectionRecordRows{Sqlite,Postgres}() — the record-family DELETEs,
  *      run INSIDE the store's transaction (no transaction of their own)
- *   3. teardownConnectionSearchProjection(...)       — post-commit projection
- *      teardown + dirty markers
+ *   3. teardownConnectionSearchProjection(...)       — post-commit delete of
+ *      the connection's search rows
  *
  * What phase 2 erases (all by connector_instance_id):
  *   - records, record_changes, version_counter   (the record + history spine)
@@ -7564,21 +7608,16 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
 }
 
 /**
- * Phase 3: tear down the per-stream search-index projection AFTER the durable
- * cascade has committed, and mark the derived dashboard projections dirty. This
- * is a rebuildable derived-cache cleanup — it runs post-commit and its failure
- * does NOT mean the committed source-of-truth delete failed (see the cascade
- * doc above). Idempotent if a stream had no index.
+ * Phase 3: delete the connection's search rows AFTER the durable cascade has
+ * committed. It runs post-commit and its failure does NOT mean the committed
+ * source-of-truth delete failed (see the cascade doc above). Idempotent.
  */
 export async function teardownConnectionSearchProjection({
-  connectorId,
   connectorInstanceId,
-  streams,
-}: ConnectionTeardown) {
-  await mapWithConcurrency([...streams], 1, async (stream) => {
-    await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-  });
+}: {
+  connectorInstanceId: string;
+}): Promise<void> {
+  await deleteConnectionSearchRows(DERIVED_DELETE_SCOPE, connectorInstanceId);
 }
 
 /**
@@ -9494,9 +9533,9 @@ export async function putSyncState(
 ) {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const { grantId = null, allowedStreams = null, person } = opts;
+  const { grantId = null, allowedStreams = null, person, claim } = opts;
   const store = getDefaultConnectorStateStore();
-  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}) }, stateMap);
+  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}), ...(claim ? { claim } : {}) }, stateMap);
   return store.getState({ connectorId, connectorInstanceId, grantId }, { allowedStreams });
 }
 
@@ -10038,7 +10077,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
 function getDeclaredStream(
   connectorId: string,
   streamName: string
-): { consent_time_field?: string; primary_key?: unknown; semantics?: unknown } | null {
+): { consent_time_field?: string; primary_key?: unknown; schema?: { properties?: object }; semantics?: unknown } | null {
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
     return null;

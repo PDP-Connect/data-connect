@@ -481,7 +481,8 @@ export type Manifest = Record<string, unknown> & {
 
 /** The persisted manifest as a shipped one would carry it, without the block the server generates. */
 export async function persistedManifest(harness: Harness): Promise<Manifest> {
-	const manifest = (await getConnectorManifest(harness.connectorId)) as Manifest;
+	// A copy: the server hands out one manifest object to every reader, and it can't be changed.
+	const manifest = { ...(await getConnectorManifest(harness.connectorId)) } as Manifest;
 	Reflect.deleteProperty(manifest, "source_declaration");
 	return manifest;
 }

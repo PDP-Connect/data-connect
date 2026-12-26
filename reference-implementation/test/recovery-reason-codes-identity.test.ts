@@ -25,6 +25,7 @@ test("recovery reason consumers share the authoritative pressure set", () => {
     ...OWNER_REQUIRED_REASONS,
     ...CONNECTOR_DEFECT_REASONS,
     ...INFORMATIONAL_RECOVERY_REASONS,
+    "connector_transform_failed",
     "retry_exhausted",
     "run_cap_deferred",
     "source_unrepresentable",

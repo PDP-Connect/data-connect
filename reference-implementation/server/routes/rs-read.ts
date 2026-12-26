@@ -111,6 +111,7 @@ import {
 } from "../pairwise-rs-identity.ts";
 import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
+import { parseOwnerSearchScope, SEARCH_SCOPE_HEADER, streamInSearchScope } from "../owner-search-scope.ts";
 import { parseSearchHybridParams } from "../../operations/rs-search-hybrid/index.ts";
 import { parseSearchLexicalParams } from "../../operations/rs-search-lexical/index.ts";
 import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/index.ts";
@@ -118,6 +119,7 @@ import { parsePageOrder, rejectListOnlyParamsForChangesFeed, validateCountKind, 
 import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
+import { clampRecordsPageLimit } from "../connection-id-request.ts";
 import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
@@ -139,6 +141,7 @@ import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerL
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { connectionsWithOneSortField } from "../stores/record-derived-repair-store.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
+import { BLOB_BINDING_PAGE } from "../stores/blob-store.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import { serveRecordReferences } from "./record-references.ts";
 
@@ -236,6 +239,7 @@ function rejectMalformedListQuery(query: Record<string, unknown>, client: boolea
   validateCountKind(query.count);
   validateWindowKind(query.window);
   parsePageOrder(query.order);
+  clampRecordsPageLimit(query.limit);
 }
 
 /**
@@ -321,7 +325,7 @@ function recordListCursorContext(
   const { filter, ...query } = params;
   delete query.cursor;
   delete query.changes_since;
-  for (const key of ["limit", "count", "window", "subject_id", "connector_id", "connection_id", "connector_instance_id"]) {
+  for (const key of ["limit", "count", "window", "connector_id", "connection_id", "connector_instance_id"]) {
     delete query[key];
   }
   const fields = normalizeProjectionFields(query.fields);
@@ -582,7 +586,11 @@ interface BlobRow {
 }
 
 interface BlobStoreLike {
-  listBlobBindings: (blobId: string) => Promise<BlobBindingRow[]>;
+  listBlobBindings: (
+    blobId: string,
+    connectorInstanceId: string,
+    after?: { record_key: string; stream: string } | null
+  ) => Promise<readonly BlobBindingRow[]> | readonly BlobBindingRow[];
   loadContentAddressedBlob: (blobId: string) => Promise<BlobRow | null>;
 }
 
@@ -2283,6 +2291,11 @@ function buildOwnerReadGrantForManifest(manifest: ManifestLike): GrantLike {
   };
 }
 
+/** The person of an owner's request, from the token that was checked. The only place here that makes this scope. */
+function ownerTokenScope(req: RouteRequest): PersonScope {
+  return personScopeFromOwnerToken(req);
+}
+
 function buildPolyfillOwnerScope(ctx: MountRsReadContext, req: RouteRequest, connectorId: string): OwnerScopeLike {
   const connectorKey = ctx.canonicalConnectorKey(connectorId) ?? connectorId;
   return {
@@ -2299,7 +2312,7 @@ async function listOwnerStreamsForConnector(
   connectorId: string
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
-  const person = personScopeFromOwnerToken(req);
+  const person = ownerTokenScope(req);
   const ownerScope = buildPolyfillOwnerScope(ctx, req, connectorId);
   const ownerResolved = await ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts);
   const source = ctx.buildSourceDescriptor(ownerScope.source);
@@ -2341,7 +2354,7 @@ async function listExplicitPolyfillOwnerStreams(
   ownerResolved: ResolvedManifest
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
-  const person = personScopeFromOwnerToken(req);
+  const person = ownerTokenScope(req);
   const grant = buildOwnerReadGrantForManifest(ownerResolved.manifest);
   const firstStream = Array.isArray(grant.streams) ? grant.streams[0]?.name : null;
   const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
@@ -3060,9 +3073,14 @@ async function serveReferences(
 
 /** Whether the console, and no other caller, sent `header`. These headers are not part of the public API. */
 function consoleAsks(req: RouteRequest, header: string): boolean {
-  return req.tokenInfo.pdpp_token_kind === "owner" &&
-    req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
-    req.headers[header] === "1";
+  return consoleHeader(req, header) === "1";
+}
+
+/** What the console sent in `header`, or null when it sent none or when another caller did. */
+function consoleHeader(req: RouteRequest, header: string): string | null {
+  const value = req.headers[header];
+  return req.tokenInfo.pdpp_token_kind === "owner" && req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    typeof value === "string" ? value : null;
 }
 
 export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void {
@@ -3605,15 +3623,21 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
 // helper; this keeps the duplication to one place exactly as the inline
 // handlers expressed it (per-route literal objects).
 function buildSearchHelpers(req: RouteRequest, ctx: MountRsReadContext): Record<string, unknown> {
+  const header = consoleHeader(req, SEARCH_SCOPE_HEADER);
+  const scope = header === null ? null : parseOwnerSearchScope(header);
   return {
     // Synthetic owner read grant covering every stream of the manifest;
     // fields = undefined ⇒ "all fields authorized" per
     // buildSearchPlanForGrant semantics.
     buildOwnerReadGrantForManifest: (manifest: ManifestLike) => ({
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      streams: (manifest?.streams || []).map((s) => ({ name: s.name })),
+      streams: (manifest?.streams || [])
+        .filter((s) => scope === null || streamInSearchScope(scope, String(s.name)))
+        .map((s) => ({ name: s.name })),
     }),
     getOwnerSubjectId: () => ctx.getOwnerTokenSubjectId(req),
+    ...(req.tokenInfo.pdpp_token_kind === "owner" && { ownerPerson: ownerTokenScope(req) }),
+    ...(scope && { searchScope: scope }),
     // Client-mode resolver
     resolveGrantManifest: (info: TokenInfo) => ctx.resolveGrantManifest(info, ctx.opts),
     resolveOwnerManifestFromScope: (ownerScope: unknown) => ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts),
@@ -3843,13 +3867,16 @@ async function resolveBlobActorScope(
 // connection_not_found / invalid_argument tolerance) and the visibility scan.
 // Behaviour-identical to the previous inline loop + `resolveAddressableForStream`
 // closure.
+/** Bounds the work of one request: a file whose first 8,192 records in a connection are all out of reach is not found. */
+const BLOB_BINDING_PAGES_PER_CONNECTION = 8;
+
 async function scanBlobBindingMatches(
   ctx: MountRsReadContext,
   args: {
     req: RouteRequest;
     tokenInfo: TokenInfo;
     blobId: string;
-    blobBindings: BlobBindingRow[];
+    blobStore: Pick<BlobStoreLike, "listBlobBindings">;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
     actorConnectorId: string | null;
@@ -3860,7 +3887,7 @@ async function scanBlobBindingMatches(
     req,
     tokenInfo,
     blobId,
-    blobBindings,
+    blobStore,
     storageBinding,
     manifest,
     actorConnectorId,
@@ -3946,25 +3973,26 @@ async function scanBlobBindingMatches(
   }
 
   const matchedByInstance = new Map<string, { binding: BlobBindingRow; record: unknown }>();
-  for (const binding of blobBindings) {
-    if (!actorConnectorId || binding.connector_id !== actorConnectorId) {
-      continue;
+  // Each connection's references are read apart, so the records of others that share the file cannot hide this caller's.
+  for (const instanceId of [...defaultAddressableInstanceIds].sort()) {
+    let after: BlobBindingRow | null = null;
+    for (let page = 0; page < BLOB_BINDING_PAGES_PER_CONNECTION && !matchedByInstance.has(instanceId); page += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: a page starts after the last row of the one before.
+      const bindings: readonly BlobBindingRow[] = await blobStore.listBlobBindings(blobId, instanceId, after);
+      for (const binding of bindings) {
+        if (!actorConnectorId || binding.connector_id !== actorConnectorId || !(await bindingIsAddressable(binding))) {
+          continue;
+        }
+        const record = await loadMatchingRecord(binding);
+        if (record) {
+          // The first visible record of a connection answers for it.
+          matchedByInstance.set(instanceId, { binding, record });
+          break;
+        }
+      }
+      if (bindings.length < BLOB_BINDING_PAGE) break;
+      after = bindings.at(-1) ?? null;
     }
-    // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    if (!(await bindingIsAddressable(binding))) {
-      continue;
-    }
-    const record = await loadMatchingRecord(binding);
-    if (!record) {
-      continue;
-    }
-    // Dedup by connection: the first visible record per instance wins, and
-    // bindings without an instance id are not addressable connections.
-    const instanceId = binding.connector_instance_id || null;
-    if (!instanceId || matchedByInstance.has(instanceId)) {
-      continue;
-    }
-    matchedByInstance.set(instanceId, { binding, record });
   }
   return matchedByInstance;
 }
@@ -4171,7 +4199,6 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
           notFound.code = "blob_not_found";
           throw notFound;
         }
-        const blobBindings = await blobStore.listBlobBindings(blobId);
         // Blob bindings are stored under the canonical connector key at ingest.
         // The grant/owner storage binding may still carry a legacy URL-shaped
         // connector id, so canonicalize before matching binding.connector_id or
@@ -4187,8 +4214,8 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         // that expose a visible record referencing this blob.
         const matchedByInstance = await scanBlobBindingMatches(ctx, {
           actorConnectorId,
-          blobBindings,
           blobId,
+          blobStore,
           defaultAddressableInstanceIds,
           manifest,
           req,

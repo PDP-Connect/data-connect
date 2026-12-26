@@ -13,9 +13,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
@@ -31,6 +29,7 @@ import { createOwnerPasswordVerifierStore } from "../../../server/stores/owner-p
 import { createPeopleStore, type PersonRecord } from "../../../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "../introspection-test-credentials.ts";
 import { OWNER_PASSWORD, signInAs } from "./world.ts";
+import { loopbackPort } from "../loopback-port.ts";
 
 export const SESSION_COOKIE = "pdpp_owner_session";
 export const BROWSER_COOKIE = "pdpp_people_oidc";
@@ -41,15 +40,6 @@ const REQUEST_MS = 10_000;
 type Fixture = Awaited<ReturnType<typeof startHouseholdProviderFixture>>;
 /** The accounts the fake service holds: Sam is the admin's, Maya and Maya's namesake are anyone's. */
 export type ServiceAccount = "sam" | "maya" | "maya-other";
-
-async function loopbackPort() {
-	const probe = createServer().listen(0, "127.0.0.1");
-	await once(probe, "listening");
-	const address = probe.address();
-	assert.ok(address && typeof address === "object");
-	await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
-	return address.port;
-}
 
 export function cookieOf(response: Response, name: string): string | undefined {
 	return response.headers.getSetCookie().find((item) => item.startsWith(`${name}=`))?.split(";")[0];

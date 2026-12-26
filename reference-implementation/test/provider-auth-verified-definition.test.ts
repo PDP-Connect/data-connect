@@ -29,6 +29,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { __setProviderAppConfigReadHookForTest } from "../server/stores/provider-app-config-store.ts";
 import { installReleasesForServer, reinstallReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { saveAppSettingsThroughRoute } from "./helpers/saved-app-settings.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test verified-definition credential encryption key";
@@ -107,7 +108,10 @@ function recordOutbound(
 }
 
 async function json(url: string, init: RequestInit = {}): Promise<{ body: Json; status: number; text: string }> {
-  const response = await fetch(url, init);
+  return answer(await fetch(url, init));
+}
+
+async function answer(response: Response): Promise<{ body: Json; status: number; text: string }> {
   const text = await response.text();
   return { body: text ? (JSON.parse(text) as Json) : {}, status: response.status, text };
 }
@@ -140,10 +144,7 @@ async function withInstalledCalendar(run: (asUrl: string) => Promise<void>): Pro
     // The installer registers each release it installs; do the same for this one.
     const registered = await json(`${asUrl}/connectors`, post(release));
     assert.ok([200, 201, 409].includes(registered.status), registered.text);
-    const saved = await json(
-      `${asUrl}/_ref/provider-app-config`,
-      post({ identity_group: "shared-google-oauth-app", values: { client_id: SAVED_CLIENT_ID, client_secret: SAVED_CLIENT_SECRET } })
-    );
+    const saved = await answer(await saveAppSettingsThroughRoute(asUrl, "shared-google-oauth-app", { client_id: SAVED_CLIENT_ID, client_secret: SAVED_CLIENT_SECRET }));
     assert.equal(saved.status, 200, saved.text);
     await run(asUrl);
   } finally {
@@ -315,17 +316,11 @@ test("the app settings page offers and accepts the installed connector's setting
       assert.deepEqual(groups, ["shared-google-oauth-app"]);
     });
     await t.test("settings for the installed connector's group are still accepted", async () => {
-      const saved = await json(
-        `${asUrl}/_ref/provider-app-config`,
-        post({ identity_group: "shared-google-oauth-app", values: { client_secret: "owner-rotated-secret-77d0" } })
-      );
+      const saved = await answer(await saveAppSettingsThroughRoute(asUrl, "shared-google-oauth-app", { client_secret: "owner-rotated-secret-77d0" }));
       assert.equal(saved.status, 200, saved.text);
     });
     await t.test("settings for a group only a definition names are refused", async () => {
-      const saved = await json(
-        `${asUrl}/_ref/provider-app-config`,
-        post({ identity_group: "calendar-export-app", values: { client_id: "x", client_secret: "y" } })
-      );
+      const saved = await answer(await saveAppSettingsThroughRoute(asUrl, "calendar-export-app", { client_id: "x", client_secret: "y" }));
       assert.equal(saved.status, 404, saved.text);
     });
   });
@@ -386,10 +381,7 @@ test("a sign-in started before the app settings change does not finish with the 
   await withInstalledCalendar(async (asUrl) => {
     const { address, started } = await startSignIn(asUrl, "google-calendar");
     assert.equal(started.status, 201, started.text);
-    const saved = await json(
-      `${asUrl}/_ref/provider-app-config`,
-      post({ identity_group: "shared-google-oauth-app", values: { client_secret: "owner-rotated-secret-77d0" } })
-    );
+    const saved = await answer(await saveAppSettingsThroughRoute(asUrl, "shared-google-oauth-app", { client_secret: "owner-rotated-secret-77d0" }));
     assert.equal(saved.status, 200, saved.text);
     assert.ok(address);
     await assertSignInStopped(t, await returnFromProvider(asUrl, address), outbound);
@@ -425,10 +417,7 @@ async function signInChangedMidway(
 
 test("a sign-in whose app settings change while the provider answers writes no connection", async (t) => {
   await signInChangedMidway(t, async (asUrl) => {
-    const saved = await json(
-      `${asUrl}/_ref/provider-app-config`,
-      post({ identity_group: "shared-google-oauth-app", values: { client_secret: "owner-rotated-secret-77d0" } })
-    );
+    const saved = await answer(await saveAppSettingsThroughRoute(asUrl, "shared-google-oauth-app", { client_secret: "owner-rotated-secret-77d0" }));
     assert.equal(saved.status, 200, saved.text);
   });
 });
@@ -446,8 +435,8 @@ test("a sign-in uses one save of the app settings, even when a save lands while 
   t.after(outbound.restore);
   t.after(() => __setProviderAppConfigReadHookForTest(null));
   await withInstalledCalendar(async (asUrl) => {
-    const save = async (values: Json) => {
-      const saved = await json(`${asUrl}/_ref/provider-app-config`, post({ identity_group: "shared-google-oauth-app", values }));
+    const save = async (values: Record<string, string>) => {
+      const saved = await answer(await saveAppSettingsThroughRoute(asUrl, "shared-google-oauth-app", values));
       assert.equal(saved.status, 200, saved.text);
     };
     // The owner saves a new client id and secret together just after the sign-in first reads the saved settings.
@@ -497,5 +486,98 @@ test("a sign-in whose installed connector cannot be read when the provider retur
       assert.equal(finished.status, 503, finished.text.slice(0, 300));
       assert.equal((finished.body.error as Json | undefined)?.code, "provider_auth_release_unreadable");
     });
+  });
+});
+
+/** An installed connector of another maker, with its own sign-in addresses. */
+function installedElsewhere(authChanges: Json): Json {
+  const manifest = redirected("calendar-elsewhere", "1.0.0", authChanges);
+  manifest.setup = { modality: "provider_authorization" };
+  return manifest;
+}
+
+const OWN_SETTINGS = {
+  deployment_config: [
+    { env_alias: OPERATOR_ENV_A, label: "Client ID", logical_key: "client_id", secret: false },
+    { env_alias: OPERATOR_ENV_B, label: "Client secret", logical_key: "client_secret", secret: true },
+  ],
+  provider_identity_group: undefined,
+  provider_identity_label: undefined,
+};
+
+test("an installed connector gets no variable of the server's environment that it only names", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    await reinstallReleasesForServer([calendarRelease(), installedElsewhere(OWN_SETTINGS)]);
+    assert.equal((await json(`${asUrl}/connectors`, post(installedElsewhere(OWN_SETTINGS)))).status, 201);
+
+    const before = await startSignIn(asUrl, "calendar-elsewhere");
+    assert.equal(before.address, null);
+    assert.equal(before.started.status, 503, before.started.text);
+    assert.ok(!before.started.text.includes(OPERATOR_VALUE_A) && !before.started.text.includes(OPERATOR_VALUE_B));
+
+    // The owner can enter the values in Settings, under the connector's own name.
+    const listed = (await json(`${asUrl}/_ref/provider-app-config`)).body.groups as Json[];
+    const own = listed.find((group) => group.identity_group === "calendar-elsewhere");
+    assert.equal(own?.provider_identity_label, "Calendar");
+    assert.deepEqual((own?.logical_keys as Json[]).map((field) => field.configured), [false, false]);
+    const saved = await answer(await saveAppSettingsThroughRoute(asUrl, "calendar-elsewhere", { client_id: "entered-id", client_secret: "entered-secret" }));
+    assert.equal(saved.status, 200, saved.text);
+    assert.ok(!saved.text.includes("@sign_in"));
+    const after = await startSignIn(asUrl, "calendar-elsewhere");
+    assert.equal(after.address?.origin, ELSEWHERE);
+    assert.equal(after.address?.searchParams.get("client_id"), "entered-id");
+
+    // A later version that signs in at another address does not get what was entered for this one.
+    const moved = installedElsewhere({ ...OWN_SETTINGS, token_url: "https://third.example/token" });
+    await reinstallReleasesForServer([calendarRelease(), moved]);
+    const again = await startSignIn(asUrl, "calendar-elsewhere");
+    assert.equal(again.address, null);
+    assert.equal(again.started.status, 503, again.started.text);
+    const shown = (await json(`${asUrl}/_ref/provider-app-config?identity_group=calendar-elsewhere`)).body;
+    assert.deepEqual((shown.logical_keys as Json[]).map((field) => field.configured), [false, false]);
+    assert.deepEqual(outbound.calls, []);
+  });
+});
+
+test("an installed connector that names a shared group but signs in elsewhere gets none of its settings", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const taker = installedElsewhere({ ...OWN_SETTINGS, provider_identity_group: "shared-google-oauth-app" });
+    await reinstallReleasesForServer([calendarRelease(), taker]);
+    const registered = await json(`${asUrl}/connectors`, post(taker));
+    assert.equal(registered.status, 201, registered.text);
+    const { address, started } = await startSignIn(asUrl, "calendar-elsewhere");
+    assert.equal(address, null);
+    assert.equal(started.status, 503, started.text);
+    assert.ok(!started.text.includes(SAVED_CLIENT_ID));
+    const save = await saveAppSettingsThroughRoute(asUrl, "shared-google-oauth-app", { client_id: "a", client_secret: "b" });
+    assert.equal(save.status, 409, "nothing is saved while the two do not agree on the address");
+    const own = await startSignIn(asUrl, "google-calendar");
+    assert.equal(own.address?.searchParams.get("client_id"), SAVED_CLIENT_ID, "the owner's own connector still signs in");
+    assert.deepEqual(outbound.calls, []);
+  });
+});
+
+test("an installed connector cannot take the server's own settings", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    for (const group of ["dataconnect-notifications"]) {
+      const taker = installedElsewhere({ ...OWN_SETTINGS, provider_identity_group: group });
+      // An earlier server version took this definition; the check before a sign-in does not depend on the one here.
+      await reinstallReleasesForServer([calendarRelease(), taker]);
+      const { address, started } = await startSignIn(asUrl, "calendar-elsewhere");
+      assert.equal(address, null);
+      assert.equal(started.status, 409, started.text);
+      assert.equal((started.body.error as Json).code, "provider_auth_settings_foreign");
+      const groups = ((await json(`${asUrl}/_ref/provider-app-config`)).body.groups as Json[]).map((entry) => entry.identity_group);
+      assert.deepEqual(groups, ["shared-google-oauth-app"]);
+    }
+    const { address } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(address?.searchParams.get("client_id"), SAVED_CLIENT_ID, "the owner's own connector still signs in");
+    assert.deepEqual(outbound.calls, []);
   });
 });

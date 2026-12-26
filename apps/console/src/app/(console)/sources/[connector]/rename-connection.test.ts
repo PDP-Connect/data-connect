@@ -13,8 +13,7 @@
  *    discriminated result (no redirect that would drop the message);
  *  - the inline island re-seeds from server-confirmed state and refreshes;
  *  - the row surfaces a "label needed" hint only behind the list-supplied
- *    `labelNeeded` prop (decided by the cross-row ambiguity rule in
- *    `lib/connection-label-ambiguity.ts`, not the row itself) so a lone
+ *    `labelNeeded` prop (decided across rows, not by the row itself) so a lone
  *    connection of a type is never nagged and loading/empty states cannot
  *    invent a false prompt.
  */
@@ -119,7 +118,7 @@ test("rename button's hit area meets the 44px touch-target bar with a 16px icon"
 // same connector type exist, so a lone connection is never nagged) lived in
 // the now-deleted `connector-row.tsx` (Wave 10a/10b, 2026-07-09 state-model
 // convergence — that whole component was unimported dead code). The ambiguity
-// computation itself is covered directly in `lib/connection-label-ambiguity.test.ts`.
+// computation had no other user and is gone too.
 // The live Sources list does not currently render an inline "label needed"
 // hint at all; re-adding one is out of this tranche's scope.
 

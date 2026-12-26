@@ -33,6 +33,7 @@ import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.t
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installReleasesForServer, reinstallReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { saveAppSettings } from "./helpers/saved-app-settings.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test reconnect credential encryption key";
@@ -43,7 +44,12 @@ function providerManifest(connectorKey: string): Record<string, unknown> {
   return withFixtureSourceDeclaration(
     {
       capabilities: {
-        auth: { deployment_config: ["TEST_RECONNECT_CLIENT_ID", "TEST_RECONNECT_CLIENT_SECRET"], kind: "oauth" },
+        auth: {
+          authorization_url: "https://provider.example/authorize",
+          deployment_config: ["TEST_RECONNECT_CLIENT_ID", "TEST_RECONNECT_CLIENT_SECRET"],
+          kind: "oauth",
+          token_url: "https://provider.example/token",
+        },
         proven: { provider_auth_lifecycle: true },
         refresh_policy: {
           background_safe: true,
@@ -124,9 +130,6 @@ async function runReconnect(
 ): Promise<void> {
   const connectorKey = `reconnect-${name}-${state}-${Date.now()}`;
   const manifest = providerManifest(connectorKey);
-  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
-  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
-  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
   const uninstall = await installReleasesForServer([manifest]);
   const { exchanger, states } = providerDouble();
   const server = await startServer({
@@ -149,6 +152,7 @@ async function runReconnect(
       method: "POST",
     });
     assert.equal(registered.status, 201, await registered.text());
+    await saveAppSettings(manifest, { TEST_RECONNECT_CLIENT_ID: "client-id", TEST_RECONNECT_CLIENT_SECRET: "client-secret" });
     const connections = async () =>
       (await createRequestConnectorInstanceStore().listByOwner(OWNER)).filter(
         (connection: { connectorId: string }) => connection.connectorId === connectorKey
@@ -186,16 +190,6 @@ async function runReconnect(
     await closePostgresStorage();
     closeDb();
     uninstall();
-    for (const [key, value] of [
-      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
-      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
-    ] as const) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
   }
 }
 
@@ -224,9 +218,6 @@ function twoAccountDouble(): { exchanger: ProviderAuthExchanger; states: string[
 async function runTwoAccounts(name: string, databaseUrl?: string): Promise<void> {
   const connectorKey = `two-accounts-${name}-${Date.now()}`;
   const manifest = providerManifest(connectorKey);
-  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
-  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
-  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
   const uninstall = await installReleasesForServer([manifest]);
   const { exchanger, states } = twoAccountDouble();
   const server = await startServer({
@@ -249,6 +240,7 @@ async function runTwoAccounts(name: string, databaseUrl?: string): Promise<void>
       method: "POST",
     });
     assert.equal(registered.status, 201, await registered.text());
+    await saveAppSettings(manifest, { TEST_RECONNECT_CLIENT_ID: "client-id", TEST_RECONNECT_CLIENT_SECRET: "client-secret" });
     const started = await fetch(`${asUrl}/_ref/connectors/${connectorKey}/provider-auth-initiate`, { method: "POST" });
     assert.equal(started.status, 201, await started.text());
     const finished = await fetch(
@@ -271,16 +263,6 @@ async function runTwoAccounts(name: string, databaseUrl?: string): Promise<void>
     await closePostgresStorage();
     closeDb();
     uninstall();
-    for (const [key, value] of [
-      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
-      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
-    ] as const) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
   }
 }
 
@@ -307,9 +289,6 @@ async function runScheduleFromRelease(name: string, databaseUrl?: string): Promi
   const update = structuredClone(manifest);
   update.version = "2.0.0";
   ((update.capabilities as Record<string, unknown>).refresh_policy as Record<string, unknown>).recommended_interval_seconds = 7200;
-  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
-  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
-  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
   const uninstall = await installReleasesForServer([manifest]);
   const { exchanger, states } = updatingDouble(update);
   const server = await startServer({
@@ -332,6 +311,7 @@ async function runScheduleFromRelease(name: string, databaseUrl?: string): Promi
       method: "POST",
     });
     assert.equal(registered.status, 201, await registered.text());
+    await saveAppSettings(manifest, { TEST_RECONNECT_CLIENT_ID: "client-id", TEST_RECONNECT_CLIENT_SECRET: "client-secret" });
     assert.equal(await signIn(asUrl, connectorKey, states), 201, "the sign-in connects");
     const schedules = (await (await fetch(`${asUrl}/_ref/schedules`)).json()) as {
       data: { connector_id?: string; interval_seconds?: number }[];
@@ -346,16 +326,6 @@ async function runScheduleFromRelease(name: string, databaseUrl?: string): Promi
     await closePostgresStorage();
     closeDb();
     uninstall();
-    for (const [key, value] of [
-      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
-      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
-    ] as const) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
   }
 }
 
@@ -429,9 +399,6 @@ test("signing in again returns to the same connection for everything but a provi
 test("a removed provider source stays removed until a sign-in is finished, and that sign-in brings the same one back", async () => {
   const connectorKey = `returns-${Date.now()}`;
   const manifest = providerManifest(connectorKey);
-  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
-  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
-  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
   const uninstall = await installReleasesForServer([manifest]);
   const states: string[] = [];
   const exchanger: ProviderAuthExchanger = {
@@ -464,6 +431,7 @@ test("a removed provider source stays removed until a sign-in is finished, and t
       method: "POST",
     });
     assert.equal(registered.status, 201, await registered.text());
+    await saveAppSettings(manifest, { TEST_RECONNECT_CLIENT_ID: "client-id", TEST_RECONNECT_CLIENT_SECRET: "client-secret" });
     const connections = async () =>
       (await createRequestConnectorInstanceStore().listByOwner(OWNER)).filter(
         (connection: { connectorId: string }) => connection.connectorId === connectorKey
@@ -498,15 +466,5 @@ test("a removed provider source stays removed until a sign-in is finished, and t
     await closePostgresStorage();
     closeDb();
     uninstall();
-    for (const [key, value] of [
-      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
-      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
-    ] as const) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
   }
 });

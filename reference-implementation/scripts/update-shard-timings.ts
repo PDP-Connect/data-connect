@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { stripAnsiCsi } from "./report-test-step-buckets.ts";
 import { discoverSelectedTestFiles, PRIVATE_NETWORK_TEST_FILES } from "./run-tests-discovery.ts";
+import { postgresLaneFiles } from "./run-tests-postgres-lane.ts";
 import {
   medianOf,
   parseShardTimingHistory,
@@ -152,10 +153,25 @@ export function validateRunFileTimings(
   return timings;
 }
 
-/** Keep the last five measurements for each currently observed file. */
+/**
+ * The files a run's shards had to time. A PostgreSQL run on a change leaves out the files whose run would only repeat
+ * their run in the default lane; if any of those was timed, the run was a complete one.
+ */
+export function expectedRunFiles(
+  allFiles: readonly string[],
+  laneFiles: readonly string[],
+  shardTimings: readonly ReadonlyMap<string, number>[]
+): readonly string[] {
+  const lane = new Set(laneFiles);
+  const complete = allFiles.some((file) => !lane.has(file) && shardTimings.some((shard) => shard.has(file)));
+  return complete ? allFiles : laneFiles;
+}
+
+/** Keep the last five measurements for each file. A file no run timed keeps its history if it is in `stillThere`. */
 export function mergeRunTimings(
   runs: readonly ReadonlyMap<string, number>[],
-  previous: ShardTimingHistory = {}
+  previous: ShardTimingHistory = {},
+  stillThere: readonly string[] = []
 ): ShardTimingHistory {
   const byFile = new Map<string, number[]>();
   for (const run of runs) {
@@ -167,7 +183,10 @@ export function mergeRunTimings(
     return previous;
   }
 
-  const merged: Record<string, number[]> = {};
+  const merged: Record<string, readonly number[]> = {};
+  for (const file of stillThere) {
+    if (previous[file]) merged[file] = previous[file];
+  }
   for (const [file, values] of byFile) {
     merged[file] = [...(previous[file] ?? []), ...values]
       .map((seconds) => Math.round(seconds * 10) / 10)
@@ -323,12 +342,17 @@ async function readRunTimings(
   if (shardsWithoutTimings.length > 0) {
     throw new Error(`run ${runId}: shards ${shardsWithoutTimings.join(",")} have no PDPP_TEST_FILE_TIMING lines`);
   }
-  const timings = validateRunFileTimings(expectedFiles, shardTimings, runId);
+  const laneFiles = profile === "postgres" ? postgresLaneFiles(REFERENCE_ROOT, expectedFiles) : expectedFiles;
+  const timings = validateRunFileTimings(expectedRunFiles(expectedFiles, laneFiles, shardTimings), shardTimings, runId);
   return { profile, shards: jobs.length, timings, workers };
 }
 
-async function writeProfileTimings(profile: string, runs: ProfileTimingRuns): Promise<void> {
-  const history = mergeRunTimings(runs.runs, await readExistingHistory(profile));
+async function writeProfileTimings(
+  profile: string,
+  runs: ProfileTimingRuns,
+  expectedFiles: readonly string[]
+): Promise<void> {
+  const history = mergeRunTimings(runs.runs, await readExistingHistory(profile), expectedFiles);
   const timings = Object.fromEntries(
     Object.entries(history).map(([file, observations]) => [file, Math.round(medianOf(observations) * 10) / 10])
   );
@@ -362,7 +386,7 @@ async function main(argv: string[]): Promise<void> {
     entry.workers = observation.workers;
     runsByProfile.set(observation.profile, entry);
   }
-  await Promise.all([...runsByProfile].map(([profile, runs]) => writeProfileTimings(profile, runs)));
+  await Promise.all([...runsByProfile].map(([profile, runs]) => writeProfileTimings(profile, runs, expectedFiles)));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -175,6 +175,10 @@ export function buildRecordContentLadder(record: unknown, options: AnyOptions = 
   }
 
   const encodeResourceUri = resourceUriEncoder(options.encodeResourceUri);
+  if (objectValue(record)?.deleted === true) {
+    // Nothing is left to read in a deleted record: its fields get no links.
+    return { ...recordHandles(identity, encodeResourceUri), field_windows: [] };
+  }
   const fieldWindows = recordContentFields(record, identity, {
     encodeResourceUri,
     fieldLimit: numberOption(options.fieldLimit, DEFAULT_FIELD_WINDOW_LIMIT),
@@ -189,6 +193,15 @@ export function buildRecordContentLadder(record: unknown, options: AnyOptions = 
   });
 
   return {
+    ...recordHandles(identity, encodeResourceUri),
+    field_windows: fieldWindows,
+    ...(jsonFields.length > 0 ? { json_fields: jsonFields } : {}),
+    ...(binaryFields.length > 0 ? { binary_fields: binaryFields } : {}),
+  };
+}
+
+function recordHandles(identity: NonNullable<ReturnType<typeof recordContentIdentity>>, encodeResourceUri: ResourceUriEncoder) {
+  return {
     id: identity.id,
     connection_id: identity.connectionId,
     stream: identity.stream,
@@ -199,9 +212,6 @@ export function buildRecordContentLadder(record: unknown, options: AnyOptions = 
       stream: identity.stream,
       record_id: identity.recordId,
     }),
-    field_windows: fieldWindows,
-    ...(jsonFields.length > 0 ? { json_fields: jsonFields } : {}),
-    ...(binaryFields.length > 0 ? { binary_fields: binaryFields } : {}),
   };
 }
 
@@ -303,7 +313,10 @@ function recordContentIdentity(record: unknown, fallback: AnyRecord = {}) {
     recordObject.record_id,
     recordObject.recordId
   );
-  const parsed = directId ? parseRecordResultId(directId) : null;
+  // A record as the server returns it names its own key. The key may look like a search result's ID, and the record's
+  // data may have an `id` of its own that is not the key.
+  const ownKey = recordObject.object === "record" ? firstString(recordObject.id) : null;
+  const parsed = directId && !ownKey ? parseRecordResultId(directId) : null;
   const stream = firstString(
     fallback.stream,
     recordObject.stream,
@@ -316,6 +329,7 @@ function recordContentIdentity(record: unknown, fallback: AnyRecord = {}) {
     fallback.record_id,
     recordObject.record_id,
     recordObject.recordId,
+    ownKey,
     payload.id,
     payload.record_id,
     parsed?.recordId

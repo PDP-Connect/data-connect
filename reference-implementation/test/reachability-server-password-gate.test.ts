@@ -17,7 +17,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -25,6 +24,7 @@ import { ReachabilityError } from "../server/reachability/approvals.ts";
 import { serverRoutePolicy } from "../server/reachability/host.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 
 function policy(signedIn: { on: boolean }) {
   return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663 });
@@ -72,19 +72,11 @@ function send(port: number, method: string, path: string, headers: Record<string
   });
 }
 
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address() as { port: number };
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
-
 test("a server install started with no owner password reports remote access as needing a password", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "server-password-gate-"));
   const previous = process.env.PDPP_DATA_DIR;
   process.env.PDPP_DATA_DIR = dataDir;
-  const rsPort = await freePort();
+  const rsPort = await loopbackPort();
   const { startServer } = await import("../server/index.ts");
   const server = await startServer({
     asPort: 0,

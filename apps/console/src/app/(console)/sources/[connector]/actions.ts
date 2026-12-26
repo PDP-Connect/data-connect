@@ -13,6 +13,7 @@ import { isSetupFailedSource } from "@pdpp/display";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { profilePurgeSentence } from "../../lib/connection-control-result.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
+import { sourceOwnName } from "./source-header-lines.ts";
 import { connectionForRemoval, deleteRefusal } from "../../lib/delete-confirmation.ts";
 import { deleteConnectionWithRunCancel } from "../../lib/delete-connection-with-run-cancel.ts";
 import { getConnectionSetupStatus, listConnectorSummaries, type RefConnectorSummary } from "../../lib/ref-client.ts";
@@ -586,7 +587,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   const summary = connectionForRemoval(summaries.data, connectionId);
   if (!summary && inPlace) return "That access was already removed.";
   const name = summary
-    ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
+    ? sourceOwnName(summary, connectionDisplayName(null, summary.connector_display_name, summary.connector_id))
     : null;
   const nothingToErase = formData.get("nothing_to_erase") === "yes";
   const refusal = deleteRefusal({

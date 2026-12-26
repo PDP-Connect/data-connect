@@ -29,6 +29,7 @@ import {
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { isAppendOnlyStream } from "./append-only-records.ts";
+import { encodeKey } from "./record-key.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
@@ -106,6 +107,8 @@ import {
   OWNER_HELD_ROW_SQL,
   ownerDeleteHoldsKey,
   passedFiltersAtHorizon,
+  replacementKeys,
+  storedCopyStays,
 } from "./record-erasure.ts";
 import { type ErasedSize, postgresOwnerDeleteHolds } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
@@ -343,7 +346,13 @@ interface IngestRecord {
   data?: JsonObject;
   emitted_at?: string;
   key: unknown;
+  /** See RecordEnvelope.missing_fields in server/records.ts. */
+  missing_fields?: unknown;
+  /** See RecordEnvelope.only_if_absent in server/records.ts. */
+  only_if_absent?: unknown;
   op?: "upsert" | "delete";
+  /** See RecordEnvelope.replaced_by in server/records.ts. */
+  replaced_by?: unknown;
   stream: string;
 }
 
@@ -606,10 +615,6 @@ export function __setPostgresRecordSortBackfillPhaseHookForTest(
 
 async function maybePostgresRecordSortBackfillPhaseForTest(point: string, context: JsonObject): Promise<void> {
   await postgresRecordSortBackfillPhaseHook?.(point, context);
-}
-
-function encodeKey(key: unknown): string {
-  return Array.isArray(key) ? JSON.stringify(key) : String(key);
 }
 
 function decodeKey(keyStr: string): string | string[] {
@@ -2424,6 +2429,10 @@ export async function postgresIngestRecord(
     stream,
   } = prepared;
   prepared.reportInvalidTime();
+  const declaredFields =
+    record.missing_fields === undefined
+      ? null
+      : (await getCachedPostgresManifestStream(resolvedConnectorId, stream))?.schema?.properties;
 
   crashPoint("ingest:before-write-transaction");
   const outcome = await withPostgresTransaction<DurableIngestOutcome>(
@@ -2451,6 +2460,15 @@ export async function postgresIngestRecord(
       // into version churn, observed in production as Slack `workspace`
       // accumulating 31k+ versions of the same payload. `jsonb` equality is
       // structural and ignores both incidental layout differences.
+      const replacedBy =
+        op === "delete" && record.replaced_by !== undefined ? replacementKeys(record.replaced_by, recordKey) : undefined;
+      // How many of the replacements are settled (isStoredOrOwnerDeleted), read under the same connection lock. Any other
+      // write asks for its own row only.
+      const settledReplacements = replacedBy
+        ? `, (SELECT count(*)::int FROM records
+              WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($5::text[])
+                AND (NOT deleted OR ${OWNER_HELD_ROW_SQL})) AS settled_replacements`
+        : "";
       const currentResult = await client.query(
         `SELECT record_json,
               deleted,
@@ -2459,10 +2477,11 @@ export async function postgresIngestRecord(
               primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
               ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical
+              ${settledReplacements}
        FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
        FOR UPDATE`,
-        [connectorInstanceId, stream, recordKey, recordJson]
+        [connectorInstanceId, stream, recordKey, recordJson, ...(replacedBy ? [replacedBy] : [])]
       );
       const current = currentResult.rows[0] || null;
 
@@ -2508,6 +2527,18 @@ export async function postgresIngestRecord(
         });
       }
       if (op === "delete" && (!current || current.deleted)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (
+        op !== "delete" &&
+        record.only_if_absent &&
+        current &&
+        !current.deleted &&
+        storedCopyStays(record, current.record_json, declaredFields)
+      ) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (replacedBy !== undefined && (!replacedBy || current?.settled_replacements !== replacedBy.length)) {
         return finishDurableOutcome({ kind: "noop" });
       }
 
@@ -2677,7 +2708,13 @@ export async function postgresPrepareDeviceRecordGroup(
     // biome-ignore lint/performance/noAwaitInLoops: the group ends at the first record that cannot join it.
     const prepared = await preparePostgresIngest(connectorId, record, options);
     const key = JSON.stringify([prepared.stream, prepared.recordKey]);
-    if (prepared.op === "delete" || prepared.identityError || prepared.recordJson === null || keys.has(key)) {
+    if (
+      prepared.op === "delete" ||
+      record.only_if_absent ||
+      prepared.identityError ||
+      prepared.recordJson === null ||
+      keys.has(key)
+    ) {
       break;
     }
     keys.add(key);
@@ -4744,18 +4781,22 @@ export async function postgresLoadBlobSize(blobId: string): Promise<number | nul
 
 export async function postgresListBlobBindings(
   blobId: string,
-  { limit = 1024 }: { limit?: number } = {}
+  connectorInstanceId: string,
+  after: { record_key: string; stream: string } | null,
+  limit: number
 ): Promise<PgRow[]> {
   const result = await postgresQuery(
     `SELECT connector_id, connector_instance_id, stream, record_key
      FROM (
-       SELECT connector_id, connector_instance_id, stream, record_key FROM blobs WHERE blob_id = $1
+       SELECT connector_id, connector_instance_id, stream, record_key FROM blobs
+        WHERE blob_id = $1 AND connector_instance_id = $2 AND (stream, record_key) > ($3, $4)
        UNION
-       SELECT connector_id, connector_instance_id, stream, record_key FROM blob_bindings WHERE blob_id = $1
+       SELECT connector_id, connector_instance_id, stream, record_key FROM blob_bindings
+        WHERE blob_id = $1 AND connector_instance_id = $2 AND (stream, record_key) > ($3, $4)
      ) bindings
-     ORDER BY connector_id, connector_instance_id, stream, record_key
-     LIMIT $2`,
-    [blobId, limit]
+     ORDER BY stream, record_key, connector_id
+     LIMIT $5`,
+    [blobId, connectorInstanceId, after?.stream ?? "", after?.record_key ?? "", limit]
   );
   return result.rows;
 }

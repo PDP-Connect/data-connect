@@ -61,6 +61,7 @@ export const RUNTIME_GENERIC_REASON_CODES: ReadonlySet<string> = new Set([
   ...OWNER_REQUIRED_REASONS,
   ...CONNECTOR_DEFECT_REASONS,
   ...INFORMATIONAL_RECOVERY_REASONS,
+  "connector_transform_failed",
   "retry_exhausted",
   "run_cap_deferred",
   // Permanent source loss (DETAIL_GAP retryable:false). Not pressure, not recoverable.

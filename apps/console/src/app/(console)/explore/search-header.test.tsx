@@ -10,23 +10,20 @@ import { exactRecordMatchHref } from "./explore-control-state.ts";
 mock.module("server-only", { namedExports: {} });
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
-async function header(descriptor: unknown, searchSort: "relevance" | "recent" = "relevance") {
+async function header(descriptor: unknown) {
   const { SearchHeader } = await import("./explore-canvas.tsx");
-  const data = { descriptor, searchSort } as unknown as RecordsExplorerData;
-  return renderToStaticMarkup(<SearchHeader buildSearchSortHref={(sort) => `/explore?q=a&sort=${sort}`} data={data} shown={5} />);
+  return renderToStaticMarkup(<SearchHeader data={{ descriptor } as unknown as RecordsExplorerData} shown={5} />);
 }
 
-test("a relevance-bounded set offers no newest-first sort, only a quiet link to the chronological list", async () => {
-  const html = await header({ completeness: "bounded_sample", cursor: null, has_more: false, kind: "relevance_bounded", ordering: "relevance", total: 40 });
-  assert.doesNotMatch(html, /Newest first<\/span>/);
-  assert.doesNotMatch(html, /aria-label="Sort:/);
-  assert.match(html, /<a href="\/explore\?q=a&amp;sort=recent">Browse matching records, newest first<\/a>/);
-});
-
-test("a time-ordered set keeps the sort pill", async () => {
-  const html = await header({ completeness: "pageable", cursor: null, has_more: false, kind: "keyword_pageable", ordering: "time" }, "recent");
-  assert.match(html, /aria-label="Sort: Newest first"/);
-  assert.doesNotMatch(html, /Browse matching records/);
+test("a search says how many results it shows and offers no other order, because the server has none", async () => {
+  for (const descriptor of [
+    { completeness: "bounded_sample", cursor: null, has_more: false, kind: "relevance_bounded", ordering: "relevance", total: 40 },
+    { completeness: "pageable", cursor: null, has_more: false, kind: "keyword_pageable", ordering: "relevance" },
+  ]) {
+    const html = await header(descriptor);
+    assert.match(html, /5/);
+    assert.doesNotMatch(html, /<a |Sort|[Nn]ewest first/);
+  }
 });
 
 const rec = (recordId: string, connectionId = "c1") => ({ connectionId, connectorId: "x", recordId, stream: "s" });

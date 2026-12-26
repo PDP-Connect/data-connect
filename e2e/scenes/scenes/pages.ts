@@ -52,10 +52,10 @@ export const pageScenes = [
   defineScene({
     id: "home-one-source-no-apps",
     journey: "home",
-    // One source and no app: Home is its usual page, and the Apps section offers to connect one. The scene's own key has full access,
-    // so the section says that, never that nothing can read the data.
+    // One source and no app: Home is its usual page, and the Apps section offers to connect one. The only key is the one of
+    // DataConnect's own pages, which are no app, so the section says that no app can read the data.
     pages: [
-      { absent: ["Set up DataConnect", "No app can read your data yet."], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "1 script or tool has full access", heading: "Home", path: "/" },
+      { absent: ["Set up DataConnect", "has full access"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Home", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
@@ -458,11 +458,11 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    // The revoked approval is separate from the Console key’s full access.
+    // The revoked approval is separate from DataConnect's own pages, which stay listed.
     pages: [{
       actions: [{ name: "1 app no longer has access", role: "button" }],
-      also: ["Full access", "DataConnect console", "Removed just now", "Connect an app"],
-      absent: ["Can read your data", "No longer have access"],
+      also: ["DataConnect’s own pages", "Removed just now", "Connect an app"],
+      absent: ["Can read your data", "No longer have access", "Full access"],
       expect: "Scene Assistant",
       path: "/apps",
     }, {

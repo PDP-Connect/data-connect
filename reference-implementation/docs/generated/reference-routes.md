@@ -349,7 +349,6 @@ List streams available under the current grant or owner scope. Returns stream-le
 - `connection_id` - string · Canonical public identifier for a connection (one owner-configured account/device/profile). Prefer this over the deprecated `connector_instance_id` alias.
 - `connector_id` - string
 - `connector_instance_id` - string · Deprecated wire alias for `connection_id`. Emitted alongside `connection_id` during the migration window. New clients SHOULD ignore this field and read `connection_id` instead.
-- `subject_id` - string
 
 ### Responses
 
@@ -370,7 +369,6 @@ Return stream metadata including declared query capabilities and advisory freshn
 - `connection_id` - string · Canonical public identifier for a connection (one owner-configured account/device/profile). Prefer this over the deprecated `connector_instance_id` alias.
 - `connector_id` - string
 - `connector_instance_id` - string · Deprecated wire alias for `connection_id`. Emitted alongside `connection_id` during the migration window. New clients SHOULD ignore this field and read `connection_id` instead.
-- `subject_id` - string
 
 ### Path parameters
 
@@ -403,7 +401,6 @@ List records in a stream under grant enforcement. Supports logical-cursor pagina
 - `filter` - object · Owner-token current-capability filter map only. Client-token v0.1 reads reject exact `filter[field]=value` and range `filter[field][op]=value` before consulting current source metadata.
 - `limit` - integer · min: 1 · max: 100
 - `order` - enum `asc | desc`
-- `subject_id` - string
 - `view` - string
 - `window` - enum `none | exact`
 
@@ -438,7 +435,6 @@ Compute a single-stream grant-safe aggregation. Supports count, numeric sum, num
 - `group_by_time` - string · Group counts into calendar time buckets over a declared date/date-time field. Mutually exclusive with `group_by`. Requires `granularity`.
 - `limit` - integer · min: 1 · max: 100
 - `metric` - enum `count | sum | min | max | count_distinct`
-- `subject_id` - string
 - `time_zone` - string · IANA time zone used to compute `group_by_time` bucket boundaries. Defaults to `UTC`; the response echoes the effective zone.
 
 ### Path parameters
@@ -466,7 +462,6 @@ Fetch a single record by primary key under grant enforcement, with optional decl
 - `connector_instance_id` - string · Deprecated wire alias for `connection_id`. Emitted alongside `connection_id` during the migration window. New clients SHOULD ignore this field and read `connection_id` instead.
 - `expand` - array
 - `expand_limit` - object
-- `subject_id` - string
 
 ### Path parameters
 

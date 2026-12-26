@@ -4379,6 +4379,18 @@ async function runUnstorableTextOracle(driver: Driver): Promise<void> {
     await send[route](records);
     await send[route](records);
 
+    // Two halves would become one key: such a record is refused, on either route, and the next one is stored.
+    const afterBroken = `${route}-after-broken`;
+    const broken = [deviceRecord("\ud83d", "first"), deviceRecord("\ude00", "second"), deviceRecord(afterBroken, "third")];
+    if (route === "device") {
+      await send.device(broken);
+    } else {
+      const answer = (await (await hostedIngest(driver, device, ownerToken, broken)).json()) as Record<string, unknown>;
+      assert.equal(answer.records_rejected, 2);
+    }
+    assert.ok(!(await driver.record(device.connector_instance_id, "\uFFFD")), `${route}: no broken key is stored`);
+    assert.ok(await driver.record(device.connector_instance_id, afterBroken));
+
     assert.deepEqual(
       (await driver.record(device.connector_instance_id, storedKey))?.record_json,
       {

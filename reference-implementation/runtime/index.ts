@@ -36,11 +36,13 @@ import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-number-digits.ts";
+import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
+import { subMillisecondDigits } from "../server/record-filters.ts";
 import { encodeKey } from "../server/records.ts";
 import { getDefaultCheckpointWithholdStore } from "../server/stores/checkpoint-withhold-store.ts";
 import { getDefaultConnectorObservationStore } from "../server/stores/connector-observation-store.ts";
@@ -210,6 +212,7 @@ interface ManifestStream {
   primary_key?: string | string[] | null;
   schema?: { required?: string[]; [key: string]: unknown } | null;
   selection?: { fields?: boolean; resources?: boolean; resource_field?: string } | null;
+  semantics?: string | null;
   state_stream?: string | null;
   [key: string]: unknown;
 }
@@ -416,6 +419,11 @@ interface RuntimeDetailGapStoreCapabilities {
     grantId: string | null;
   }) => Promise<unknown>;
   releaseLeasedGaps?: (leases: ServedGapLease[]) => unknown;
+  reopenSetAsideGapsForConnectorVersion?: (
+    connectorId: string,
+    connectorInstanceId: string,
+    connectorVersion: string
+  ) => Promise<unknown>;
   settleLeasedGapPending?: (lease: ServedGapLease, input: RuntimeDetailGapInput) => Promise<DurableDetailGap | null>;
   settleLeasedGapRecovered?: (lease: ServedGapLease) => Promise<DurableDetailGap | null>;
   upsertPendingGap?: (input: RuntimeDetailGapInput) => Promise<DurableDetailGap | null>;
@@ -498,6 +506,8 @@ interface BufferedRecord {
   line: string;
   lineBytes: number;
   op: unknown;
+  /** Sent with `only_if_absent`: the connector could not read all of this record. */
+  incomplete?: boolean;
   /** Reported through `reportUnstorableRecord`; sent only so that the server keeps the refused line. */
   unstorable: boolean;
 }
@@ -947,6 +957,16 @@ function recordMatchesScopeResource(
   }
   const resourceKey = Array.isArray(value) ? JSON.stringify(value.map(String)) : String(value);
   return allowed.has(resourceKey);
+}
+
+/**
+ * Whether a delete leaves out the field that places it in the selection. A delete needs only its key fields (Collection
+ * Profile §5.2). It can be let through: the source no longer has this record, and for a key that is not stored it does
+ * nothing.
+ */
+function lacksResourceField(data: unknown, manifestStream: ManifestStream | null | undefined): boolean {
+  const field = readStreamResourceField(manifestStream);
+  return field !== null && isNullish((data as Record<string, unknown> | null | undefined)?.[field]);
 }
 
 function buildRunSourceDescriptor(
@@ -1881,11 +1901,17 @@ function passesTimeRange(
   // An unparseable bound is never "no bound": fail closed, as record-filters.ts does.
   const sinceMs = timeRange.since ? new Date(timeRange.since).getTime() : null;
   const untilMs = timeRange.until ? new Date(timeRange.until).getTime() : null;
-  if ((sinceMs !== null && (Number.isNaN(sinceMs) || timestamp < sinceMs)) ||
-      (untilMs !== null && (Number.isNaN(untilMs) || timestamp >= untilMs))) {
+  if (Number.isNaN(sinceMs) || Number.isNaN(untilMs)) {
     return false;
   }
-  return true;
+  // A Date holds whole milliseconds; the digits below them decide between two equal ones.
+  const digits = subMillisecondDigits(value);
+  const isBefore = (boundMs: number, bound: unknown) =>
+    timestamp < boundMs || (timestamp === boundMs && digits < subMillisecondDigits(bound));
+  return !(
+    (sinceMs !== null && isBefore(sinceMs, timeRange.since)) ||
+    (untilMs !== null && !isBefore(untilMs, timeRange.until))
+  );
 }
 
 // Test seams for the runtime reader's time-range gate, mirroring __buildPostgresGrantVisibilityForTest.
@@ -3628,6 +3654,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     runId,
   });
 
+  const connectorVersion = typeof manifest.version === "string" && manifest.version ? manifest.version : null;
   let startDetailGaps: unknown[] = [];
   let startDetailGapAdmission: unknown = null;
   try {
@@ -3640,6 +3667,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         currentRunId: spawnRunId,
         grantId,
       });
+    }
+    // An entry is set aside when this version of the connector could not read it. Another version gets one more try.
+    if (connectorVersion && normalizedConnectorInstanceId) {
+      await detailGapStore.reopenSetAsideGapsForConnectorVersion?.(
+        connectorId,
+        normalizedConnectorInstanceId,
+        connectorVersion
+      );
     }
     const page = await readDetailGapPage({
       streams: startScope.streams.map((stream) => stream.name),
@@ -3671,6 +3706,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const startMsg = {
     bindings: availableBindings,
     collection_mode: startCollectionMode,
+    detail_gap_reasons: [...RETRYABLE_DETAIL_GAP_REASONS, PERMANENT_DETAIL_GAP_REASON],
     detail_gaps: startDetailGaps,
     protocol_capabilities: RUNTIME_PROTOCOL_CAPABILITIES,
     run_id: runId,
@@ -5194,7 +5230,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       rejectedIndexes,
       (record) => parentRefsOf(stream, record)
     );
-    const acceptedKeys = batch.flatMap((record, index) => (rejectedIndexes.has(index) ? [] : [encodeKey(record.key)]));
+    // An incomplete copy is not the record that could not be stored, so it closes nothing.
+    const acceptedKeys = batch.flatMap((record, index) =>
+      rejectedIndexes.has(index) || record.incomplete ? [] : [encodeKey(record.key)]
+    );
     for (const gap of await unstorableRecordGaps.closeStored(stream, acceptedKeys)) {
       durableDetailGaps.push(gap);
       dropKnownDetailGap(gap);
@@ -6526,6 +6565,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
             {
               reason: gapReason,
               stream: gapStream,
+              ...(connectorVersion ? { connector_version: connectorVersion } : {}),
               ...(gapLastError?.class ? { failure_class: String(gapLastError.class) } : {}),
             },
             DEFAULT_QUARANTINE_POLICY
@@ -6657,7 +6697,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       data: unknown,
       op: unknown
     ): boolean {
-      if (!recordMatchesScopeResource(streamScope.resources, key, data, manifestStream)) {
+      if (
+        !(
+          recordMatchesScopeResource(streamScope.resources, key, data, manifestStream) ||
+          (op === "delete" && lacksResourceField(data, manifestStream))
+        )
+      ) {
         throw new Error(`Connector emitted RECORD outside declared resources for stream: ${stream}`);
       }
       if (Array.isArray(streamScope.fields) && data && typeof data === "object") {
@@ -6791,6 +6836,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const manifestStream = manifestByStream.get(stream) || null;
+      // Collection Profile Section 5.2. The owner can still delete: that does not come through a connector.
+      if (op === "delete" && isAppendOnlyStream(manifestStream)) {
+        throw new Error(`Connector emitted a delete for stream '${stream}', which only ever adds records (append_only)`);
+      }
       const admitted = admitRecord(stream, streamScope, manifestStream, key, data, op);
 
       // A host blob is stored before its record is buffered, so no accepted
@@ -6809,10 +6858,22 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const exact = exactRecords.get(msg);
-      const line = JSON.stringify({ data: storedData, emitted_at, key, op, ...exact });
+      // The server decides with these three, in the transaction that writes. JSON leaves out what the connector did.
+      const { missing_fields, only_if_absent, replaced_by } = msg;
+      const line = JSON.stringify({
+        data: storedData,
+        emitted_at,
+        key,
+        missing_fields,
+        only_if_absent,
+        op,
+        replaced_by,
+        ...exact,
+      });
       const record: BufferedRecord = {
         data: storedData,
         emitted_at,
+        incomplete: Boolean(only_if_absent),
         key,
         line,
         lineBytes: Buffer.byteLength(line, "utf8"),

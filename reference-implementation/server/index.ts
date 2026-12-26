@@ -101,6 +101,7 @@ import {
 import { REFERENCE_COLLECTION_PROFILE_SUPPORT } from "../runtime/collection-profile-support.ts";
 import {
   type ConnectorEnvironmentPolicy,
+  connectorEnvironmentPolicyFromEnv,
   parseConnectorEnvironmentPolicy,
 } from "../runtime/connector-child-environment.ts";
 import {
@@ -117,10 +118,24 @@ import {
   createConnectorInstallStore,
   inspectActiveConnector,
   listVerifiedActiveConnectors,
+  readActiveConnectorManifest,
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
 import { sealClientEventToken } from "./client-event-tokens.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
+import {
+  appSettingsGroup,
+  asksForForeignSettings,
+  FOREIGN_SETTINGS_MESSAGE,
+  SETTINGS_BINDING_KEY,
+  type SignInAddresses,
+  sameSignInAddresses,
+  settingsGroupIsForeign,
+  settingsToSave,
+  signInDestination,
+  signInAddresses,
+  usableSavedSettings,
+} from "./connector-environment-access.ts";
 import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { deviceProfileToStore, installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
@@ -130,7 +145,7 @@ import {
   withConnectorLifecycleLock,
 } from "./connector-lifecycle-lock.ts";
 import { createFileLocalConnectorSourceStore } from "./connector-install/local-source.ts";
-import { attendedBrowserHostAvailable } from "../runtime/scheduler-readiness.ts";
+import { attendedBrowserHostAvailable, checkAttendedEnrollmentHostReadiness } from "../runtime/scheduler-readiness.ts";
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
 import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
 import { remoteAccessConfigPath, remoteAccessPostureOnReader } from "./remote-access-store.ts";
@@ -252,7 +267,7 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
-import { canonicalConnectorKey, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
+import { canonicalConnectorKey, canonicalConnectorKeyFromManifest, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
   createRecordDerivedRepairSweep,
@@ -649,6 +664,8 @@ import {
   reconcileAbandonedManualUploadArtifactsAtBoot,
 } from "./routes/ref-manual-upload-draft-connection.ts";
 import {
+  ADDRESS_CHANGED_MESSAGE,
+  ADDRESS_CONFLICT_MESSAGE,
   mountRefProviderAppConfigGet,
   mountRefProviderAppConfigPost,
   type ProviderIdentityGroupDescriptor,
@@ -718,6 +735,7 @@ import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
   configureSemanticBackend,
+  getReportedSemanticBackend,
   getSemanticBackend,
   getSemanticCapabilityIdentity,
   getSemanticIndexBackfillProgress,
@@ -818,7 +836,13 @@ import {
   createPostgresProviderAppConfigStore,
   createSqliteProviderAppConfigStore,
 } from "./stores/provider-app-config-store.ts";
-import { resolveProviderAuthRunEnv } from "./stores/provider-auth-run-credentials.ts";
+import {
+  APP_SETTINGS_MISSING,
+  APP_SETTINGS_MISSING_MESSAGE,
+  ProviderAuthRunCredentialError,
+  programRenewsItsToken,
+  resolveProviderAuthRunEnv,
+} from "./stores/provider-auth-run-credentials.ts";
 import {
   createRecordRejectionStore,
   deletePostgresRecordRejectionsForConnectionWithClient,
@@ -3243,7 +3267,7 @@ async function buildStaticSecretCredentialProber() {
 // revoked, or rejected; optional captures and browser-session connections may
 // proceed without a stored secret. The child receives only this connection's
 // env fragment.
-function buildControllerStaticSecretRunEnvResolver() {
+export function buildControllerStaticSecretRunEnvResolver() {
   return async ({
     connectorId,
     connectorInstanceId,
@@ -3254,7 +3278,7 @@ function buildControllerStaticSecretRunEnvResolver() {
     ownerSubjectId: string;
   }) => {
     const [manifest, connectorInstance] = await Promise.all([
-      resolveRegisteredConnectorManifest(connectorId).catch(() => null),
+      findRunConnectorManifest(connectorId).catch(() => null),
       createRequestConnectorInstanceStore().get(connectorInstanceId),
     ]);
     return await resolveStaticSecretRunEnv({
@@ -3335,12 +3359,25 @@ async function collectReleaseManifestsByConnectorKey(): Promise<Map<string, Conn
   return byConnectorKey;
 }
 
+/** The one pair of sign-in addresses all these connectors use, or null when they do not agree. */
+function sharedSignInAddresses(manifests: readonly ConnectorManifest[]): SignInAddresses | null {
+  const [first, ...others] = manifests.map(signInAddresses);
+  return first && others.every((addresses) => sameSignInAddresses(first, addresses)) ? first : null;
+}
+
 function providerIdentityGroupDescriptorFromManifests(
   identityGroup: string,
   manifests: readonly ConnectorManifest[]
 ): ProviderIdentityGroupDescriptor {
   const fieldsByLogicalKey = new Map<string, ProviderIdentityGroupDescriptor["fields"][number]>();
   let providerIdentityLabel: string | null = null;
+  // What a reader sees: two names that differ only in capitals, spaces or invisible characters look the same.
+  const seen = (name: string) => name.normalize("NFKC").toLowerCase().replace(/[\s\p{Default_Ignorable_Code_Point}\p{C}]/gu, "");
+  const names = manifests.map((manifest) => {
+    const { display_name: displayName } = manifest as { display_name?: unknown };
+    const key = canonicalConnectorKeyFromManifest(manifest) ?? "";
+    return { key, name: (typeof displayName === "string" ? displayName.trim() : "") || key };
+  });
   for (const manifest of manifests) {
     const auth = (
       manifest as unknown as {
@@ -3350,25 +3387,31 @@ function providerIdentityGroupDescriptorFromManifests(
     if (!providerIdentityLabel && typeof auth?.provider_identity_label === "string") {
       providerIdentityLabel = auth.provider_identity_label.trim() || null;
     }
-    for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
-      if (!fieldsByLogicalKey.has(entry.logicalKey)) {
-        fieldsByLogicalKey.set(entry.logicalKey, entry);
+    for (const { label, logicalKey, secret } of connectionConfigDeploymentFieldsFromManifest(manifest)) {
+      if (!fieldsByLogicalKey.has(logicalKey)) {
+        fieldsByLogicalKey.set(logicalKey, { label, logicalKey, secret });
       }
     }
   }
   return {
+    // A connector chooses its own name, so two that look the same are told apart by their keys.
+    connectors: names
+      .map(({ key, name }) => (names.filter((other) => seen(other.name) === seen(name)).length > 1 ? `${name} (${key})` : name))
+      .sort(),
     fields: Array.from(fieldsByLogicalKey.values()),
     identityGroup,
-    providerIdentityLabel,
+    providerIdentityLabel: providerIdentityLabel ?? names[0]?.name ?? null,
+    signIn: signInDestination(sharedSignInAddresses(manifests)),
   };
 }
 
 /** `deployment_config` normalized to the route's field shape, reusing
  * connection-setup-plan.ts's manifest-shape acceptance (bare string, legacy
  * `{key,...}`, or current `{logical_key,...}`) so this never re-derives its
- * own parsing of the same manifest data. */
+ * own parsing of the same manifest data. `declaredAlias` is the name under which the connector's program reads the
+ * setting. The server never reads a variable of its own by that name. */
 function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifest): readonly {
-  envAlias: string | null;
+  declaredAlias: string | null;
   label: string;
   logicalKey: string;
   secret: boolean;
@@ -3382,16 +3425,16 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
     return [];
   }
   const out: {
-    envAlias: string | null;
+    declaredAlias: string | null;
     label: string;
     logicalKey: string;
     secret: boolean;
   }[] = [];
   for (const entry of declared) {
     if (typeof entry === "string") {
-      if (entry.trim()) {
+      if (entry.trim() && entry.trim() !== SETTINGS_BINDING_KEY) {
         out.push({
-          envAlias: null,
+          declaredAlias: null,
           label: entry.trim(),
           logicalKey: entry.trim(),
           secret: false,
@@ -3409,11 +3452,12 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
         : typeof record.key === "string" && record.key.trim()
           ? record.key.trim()
           : null;
-    if (!logicalKey) {
+    if (!logicalKey || logicalKey === SETTINGS_BINDING_KEY) {
       continue;
     }
+    const declaredAlias = typeof record.env_alias === "string" ? record.env_alias.trim() || null : null;
     out.push({
-      envAlias: typeof record.env_alias === "string" && record.env_alias.trim() ? record.env_alias.trim() : null,
+      declaredAlias,
       label: typeof record.label === "string" && record.label.trim() ? record.label.trim() : logicalKey,
       logicalKey,
       secret: record.secret === true,
@@ -3431,21 +3475,41 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
  * ref-provider-app-config.ts's own contract.
  */
 async function resolveProviderIdentityGroup(identityGroup: string): Promise<ProviderIdentityGroupDescriptor | null> {
-  const manifests = Array.from((await collectReleaseManifestsByConnectorKey()).values()).filter(
-    (manifest) => manifestProviderIdentityGroup(manifest) === identityGroup
-  );
+  const manifests = await releaseManifestsOfGroup(identityGroup);
   return manifests.length > 0 ? providerIdentityGroupDescriptorFromManifests(identityGroup, manifests) : null;
 }
 
-/** Every distinct `provider_identity_group` any registered manifest
- * declares, each already resolved to its descriptor. */
+/**
+ * Whether the owner can enter app settings for this connector: it declares a group or at least one setting. Settings
+ * that belong to the server are never offered through it.
+ */
+function offersAppSettings(manifest: ConnectorManifest): boolean {
+  return (
+    !settingsGroupIsForeign(appSettingsGroup(manifest)) &&
+    (manifestProviderIdentityGroup(manifest) !== null ||
+      connectionConfigDeploymentFieldsFromManifest(manifest).length > 0)
+  );
+}
+
+async function releaseManifestsOfGroup(identityGroup: string): Promise<ConnectorManifest[]> {
+  return Array.from((await collectReleaseManifestsByConnectorKey()).values()).filter(
+    (manifest) => appSettingsGroup(manifest) === identityGroup && offersAppSettings(manifest)
+  );
+}
+
+/** The one pair of sign-in addresses every connector of the group uses, or null when they do not agree. */
+async function groupSignInAddresses(identityGroup: string): Promise<SignInAddresses | null> {
+  return sharedSignInAddresses(await releaseManifestsOfGroup(identityGroup));
+}
+
+/** Every group of app settings that an installed connector uses, each already resolved to its descriptor. */
 async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGroupDescriptor[]> {
   const manifestsByGroup = new Map<string, ConnectorManifest[]>();
   for (const manifest of (await collectReleaseManifestsByConnectorKey()).values()) {
-    const group = manifestProviderIdentityGroup(manifest);
-    if (!group) {
+    if (!offersAppSettings(manifest)) {
       continue;
     }
+    const group = appSettingsGroup(manifest);
     const existing = manifestsByGroup.get(group);
     if (existing) {
       existing.push(manifest);
@@ -3468,13 +3532,17 @@ function adapterIdentityGroup(manifest: ConnectorManifest): string {
 }
 
 /**
- * Reads a manifest's declared app settings (`capabilities.auth.deployment_config`) once, through the store-first,
- * environment-fallback resolver (createDeploymentConfigResolver), as the provider-auth adapter asks for them. The
- * saved group is read in one query, so the values are one save's, never part of two.
+ * Reads a manifest's declared app settings (`capabilities.auth.deployment_config`) once, as the provider-auth adapter
+ * asks for them. They come only from what the owner saved in Settings, never from the server's environment. The saved
+ * group is read in one query, so the values are one save's, never part of two.
  */
 async function readProviderAppSettings(manifest: ConnectorManifest): Promise<ReadonlyMap<string, string | null>> {
-  const identityGroup = adapterIdentityGroup(manifest);
-  const saved = identityGroup ? await createRequestProviderAppConfigStore().readGroup(identityGroup) : new Map();
+  const identityGroup = appSettingsGroup(manifest);
+  const saved = usableSavedSettings(
+    identityGroup,
+    signInAddresses(manifest),
+    identityGroup ? (await createRequestProviderAppConfigStore().readSaved(identityGroup)).values : new Map()
+  );
   const resolver = createDeploymentConfigResolver({
     store: { get: ({ logicalKey }) => Promise.resolve(saved.get(logicalKey) ?? null) },
   });
@@ -3484,31 +3552,29 @@ async function readProviderAppSettings(manifest: ConnectorManifest): Promise<Rea
       entry.logicalKey,
       identityGroup
         ? // biome-ignore lint/performance/noAwaitInLoops: A manifest declares a handful of settings, read in order.
-          await resolver({ envAlias: entry.envAlias, identityGroup, logicalKey: entry.logicalKey })
+          await resolver({ identityGroup, logicalKey: entry.logicalKey })
         : null
     );
   }
   return values;
 }
 
+/** What readiness sees in place of a setting's value. */
+const SETTING_IS_SET = "set";
+
 /**
- * The environment view setup readiness reads (connection-setup-plan.ts `buildDeploymentReadiness`:
- * `env[entry.envAlias ?? entry.logicalKey]`): `process.env`, with each declared setting's value laid over it when
- * the manifest declares a `provider_identity_group`. A saved value therefore satisfies readiness as it will win at
- * the token exchange.
+ * The view of the app settings that setup readiness reads (connection-setup-plan.ts `buildDeploymentReadiness`:
+ * `env[entry.envAlias ?? entry.logicalKey]`). It holds only the settings that the token exchange will have, and says
+ * only that they are set. Nothing else of the server's environment is in it.
  */
 function providerAppSettingsEnv(
   manifest: ConnectorManifest,
   values: ReadonlyMap<string, string | null>
 ): Readonly<Record<string, string | undefined>> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  if (!manifestProviderIdentityGroup(manifest)) {
-    return env;
-  }
+  const env: Record<string, string | undefined> = {};
   for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
-    const value = values.get(entry.logicalKey);
-    if (value) {
-      env[entry.envAlias ?? entry.logicalKey] = value;
+    if (values.get(entry.logicalKey)) {
+      env[entry.declaredAlias ?? entry.logicalKey] = SETTING_IS_SET;
     }
   }
   return env;
@@ -3555,6 +3621,9 @@ async function resolveProviderSignInRelease(connectorId: string): Promise<Provid
     return null;
   }
   const { manifest } = release;
+  if (asksForForeignSettings(manifest)) {
+    throw new GenericProviderAuthDispatchError("provider_auth_settings_foreign", FOREIGN_SETTINGS_MESSAGE, 409);
+  }
   const identityGroup = adapterIdentityGroup(manifest);
   const values = await readProviderAppSettings(manifest);
   const fence = createHmac("sha256", PROVIDER_SIGN_IN_FENCE_KEY)
@@ -3568,6 +3637,37 @@ async function resolveProviderSignInRelease(connectorId: string): Promise<Provid
     fence,
     manifest: manifest as unknown as ProviderSignInRelease["manifest"],
   };
+}
+
+/**
+ * The app settings that a connector's program needs to renew its own token, under the names it declares for them, or
+ * null when it needs none (`programRenewsItsToken`). They are the values the owner saved in Settings for this
+ * sign-in's addresses, and the manifest is the installed release's, as for a sign-in. Without them the sync does not
+ * start: the source keeps its records and its token, and syncs again once they are saved.
+ */
+async function renewalAppSettings(connectorId: string): Promise<Record<string, string> | null> {
+  const release = await inspectConnectorRelease(
+    connectorId,
+    createFileLocalConnectorSourceStore(),
+    createConnectorInstallStore()
+  );
+  if (release.status !== "active" || !programRenewsItsToken(release.manifest)) {
+    return null;
+  }
+  const { manifest } = release;
+  const values = await readProviderAppSettings(manifest);
+  const env: Record<string, string> = {};
+  for (const { declaredAlias, logicalKey } of connectionConfigDeploymentFieldsFromManifest(manifest)) {
+    if (!declaredAlias) {
+      continue;
+    }
+    const value = values.get(logicalKey);
+    if (!value) {
+      throw new ProviderAuthRunCredentialError(APP_SETTINGS_MISSING, APP_SETTINGS_MISSING_MESSAGE);
+    }
+    env[declaredAlias] = value;
+  }
+  return env;
 }
 
 /**
@@ -3597,12 +3697,12 @@ function buildControllerProviderAuthRunEnvResolver() {
   }) => {
     const [connectorInstance, manifest] = await Promise.all([
       createRequestConnectorInstanceStore().get(connectorInstanceId),
-      resolveRegisteredConnectorManifest(connectorId).catch(() => null),
+      findRunConnectorManifest(connectorId).catch(() => null),
     ]);
     const connectionConfig = connectionConfigEntriesFromManifest(
       manifest as unknown as Parameters<typeof connectionConfigEntriesFromManifest>[0]
     );
-    return resolveProviderAuthRunEnv({
+    const tokenEnv = await resolveProviderAuthRunEnv({
       connectionConfig,
       connectorId,
       connectorInstanceId,
@@ -3620,6 +3720,8 @@ function buildControllerProviderAuthRunEnvResolver() {
       ownerSubjectId,
       sourceBinding: connectorInstance?.sourceBinding ?? null,
     });
+    // The token comes last: a declared name cannot put an app setting in its place.
+    return tokenEnv && { ...(await renewalAppSettings(connectorId)), ...tokenEnv };
   };
 }
 
@@ -4029,10 +4131,7 @@ export function resolveConnectorEnvironmentPolicy(
   if (process.env.NODE_TEST_CONTEXT && process.env.PDPP_CONNECTOR_ENVIRONMENT_POLICY === undefined) {
     return parseConnectorEnvironmentPolicy(undefined);
   }
-  return parseConnectorEnvironmentPolicy(
-    process.env.PDPP_CONNECTOR_ENVIRONMENT_POLICY,
-    "PDPP_CONNECTOR_ENVIRONMENT_POLICY"
-  );
+  return connectorEnvironmentPolicyFromEnv(process.env);
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
@@ -4262,11 +4361,15 @@ async function findRegisteredConnectorManifest(connectorId: string) {
   // The installed signed artifact is the production source of truth. Core may
   // skip manifest-table persistence, so OAuth and other routes must resolve
   // its active, integrity-checked manifest before falling back to the table.
+  // This is for pages, searches and requests: the files are checked in full once, then again only when the saved record
+  // changes. Anything that prepares a run uses findRunConnectorManifest.
+  return (await readActiveConnectorManifest(createConnectorInstallStore(), connectorId)) ?? getConnectorManifest(connectorId);
+}
+
+/** As findRegisteredConnectorManifest, with the full check of the installed files each time. */
+async function findRunConnectorManifest(connectorId: string) {
   const activeInstall = await inspectActiveConnector(createConnectorInstallStore(), connectorId);
-  if (activeInstall.status === "active") {
-    return activeInstall.record.manifest;
-  }
-  return getConnectorManifest(connectorId);
+  return activeInstall.status === "active" ? activeInstall.record.manifest : getConnectorManifest(connectorId);
 }
 
 async function resolveRegisteredConnectorManifest(connectorId: string) {
@@ -6284,7 +6387,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         {
           computeIndexHealth: () => computeSearchIndexHealth(),
           computeIndexState: () => computeSemanticIndexState(),
-          getBackend: () => getSemanticBackend(),
+          getBackend: () => getReportedSemanticBackend(),
           getBackfillProgress: () => getSemanticIndexBackfillProgress(),
           getConfiguredNativeManifest: () => getConfiguredNativeManifest(),
           getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
@@ -6969,6 +7072,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "controller_unavailable",
         };
 
+  /** The part that keeps schedules. Without it nothing can be changed, and the person is told so. */
+  const scheduleControl = () => {
+    if (!controller) {
+      throw Object.assign(
+        new Error("Syncing is unavailable now, so the schedule was not changed. Try again when DataConnect can sync."),
+        { code: "schedules_unavailable" }
+      );
+    }
+    return controller;
+  };
+
   const refConnectorsContext = {
     restoreDraftWithHistory: (connectorInstanceId: string) => restoreDraftsWithHistory({ connectorInstanceId }),
     ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
@@ -6987,7 +7101,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
       }),
     deleteSchedule: (connectorId: string, options: unknown) =>
-      controller?.deleteSchedule(
+      scheduleControl().deleteSchedule(
         connectorId,
         options as Parameters<NonNullable<typeof controller>["deleteSchedule"]>[1]
       ),
@@ -7203,7 +7317,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     setReferenceTraceId,
     setScheduleEnabled: (connectorId: string, enabled: boolean, options: unknown) =>
-      controller?.setScheduleEnabled(
+      scheduleControl().setScheduleEnabled(
         connectorId,
         enabled,
         options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]
@@ -7221,7 +7335,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         options as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["updateStatus"]>[1]
       ),
     upsertSchedule: (connectorId: string, input: unknown, options: unknown) =>
-      controller?.upsertSchedule(
+      scheduleControl().upsertSchedule(
         connectorId,
         input as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[1],
         options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2]
@@ -7509,6 +7623,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     readinessResolver: createBrowserEnrollmentReadinessResolver({
       installService: connectorInstallService,
+      checkHost: (manifest) => checkAttendedEnrollmentHostReadiness(manifest, resolveConnectorEnvironmentPolicy(opts).approvedBindings),
       registeredManifest: async (connectorKey) =>
         resolveRegisteredConnectorManifest(connectorKey) as Promise<Record<string, unknown> | null>,
     }),
@@ -7599,6 +7714,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     pendingAuthStore,
     publicAddressConfigured,
+    desktopAppRunsServer: () => process.env.PDPP_MANAGED_DESKTOP_HOST === "1",
     remoteAccessIsOn: async () =>
       // A configured public address is remote access too, whatever the saved setting says.
       publicAddressConfigured() || (await (opts.remoteAccessIsOn ?? reachableFromOutside)()),
@@ -7634,20 +7750,45 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestProviderAppConfigStore: () => {
       const store = createRequestProviderAppConfigStore();
       return {
-        listConfiguredKeys: (identityGroup: string) => store.listConfiguredKeys(identityGroup),
-        setMany: (args: { identityGroup: string; values: Readonly<Record<string, string>>; updatedAt: string }) =>
-          store.setMany({
+        // Only what a sign-in of this group can use counts as configured; other values have to be entered again.
+        readKeys: async (identityGroup: string) => {
+          const saved = await store.readSaved(identityGroup);
+          const usable = usableSavedSettings(identityGroup, await groupSignInAddresses(identityGroup), saved.values);
+          return { configured: [...usable.keys()], unreadable: saved.unreadable };
+        },
+        setMany: async (args: {
+          identityGroup: string;
+          signInVersion: string | null;
+          values: Readonly<Record<string, string>>;
+          updatedAt: string;
+        }) => {
+          const addresses = await groupSignInAddresses(args.identityGroup);
+          if (!addresses) {
+            throw new GenericProviderAuthDispatchError(
+              "provider_app_config_address_conflict",
+              ADDRESS_CONFLICT_MESSAGE,
+              409
+            );
+          }
+          if (signInDestination(addresses)?.version !== args.signInVersion) {
+            throw new GenericProviderAuthDispatchError(
+              "provider_app_config_address_changed",
+              ADDRESS_CHANGED_MESSAGE,
+              409
+            );
+          }
+          const { values: saved } = await store.readSaved(args.identityGroup);
+          await store.setMany({
             identityGroup: args.identityGroup,
             updatedAt: args.updatedAt,
-            values: Object.entries(args.values).map(([logicalKey, value]) => ({
-              logicalKey,
-              value,
-            })),
-          }),
+            values: Object.entries(settingsToSave(args.identityGroup, addresses, saved, args.values)).map(
+              ([logicalKey, value]) => ({ logicalKey, value })
+            ),
+          });
+        },
       };
     },
     handleError,
-    isEnvAliasSatisfied: (envAlias: string) => Boolean(process.env[envAlias]?.trim()),
     listProviderIdentityGroups,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -9242,6 +9383,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     readReferenceLocalConnectorCatalogManifestResult: readPinnedLocalCollectorManifest,
     requireOwner,
     requireToken,
+    resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
     resolveEnrollBaseUrl: resolveAsIssuerBase,
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountOwnerConnectionIntent>[1]);
@@ -9249,6 +9391,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   const ownerConnectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
 
   const ownerConnectorReadinessResolver = createBrowserEnrollmentReadinessResolver({
+    checkHost: (manifest) => checkAttendedEnrollmentHostReadiness(manifest, resolveConnectorEnvironmentPolicy(opts).approvedBindings),
     installService: ownerConnectorInstallService,
     registeredManifest: async (connectorKey) =>
       (await getConnectorManifest(connectorKey)) as Record<string, unknown> | null,
@@ -11047,7 +11190,7 @@ async function startServerOwned(
             ? {}
             : { reconcile: opts.reconcilePolyfillManifestsImpl }),
         })
-  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRegisteredConnectorManifest));
+  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRunConnectorManifest));
 
   // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
   const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone

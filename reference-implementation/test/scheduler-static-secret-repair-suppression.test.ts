@@ -9,6 +9,12 @@ import test from "node:test";
 
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
+import { resolveSyncCause } from "../lib/sync-cause.ts";
+import {
+  APP_SETTINGS_MISSING,
+  APP_SETTINGS_MISSING_MESSAGE,
+  ProviderAuthRunCredentialError,
+} from "../server/stores/provider-auth-run-credentials.ts";
 
 const BACKGROUND_SAFE_MANIFEST = {
   capabilities: {
@@ -126,6 +132,46 @@ test("scheduled static-secret credential rejection suppresses repeated automatic
       false,
       "credential repair state must not deepen scheduler failure/backoff history"
     );
+  } finally {
+    scheduler.stop();
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+});
+
+test("a scheduled sync whose app details are missing is recorded with that reason, not as a lost sign-in", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-app-settings-missing-"));
+  const { attemptsPath, connectorPath } = writeCountingConnector(tmpDir);
+  const completedRuns: RunRecord[] = [];
+  const scheduler = createScheduler({
+    admitRunConnection: async () => ({ connectorId: "acme", connectorInstanceId: "cin_acme", ownerSubjectId: "owner-repair" }),
+    connectors: [
+      {
+        connectorId: "acme",
+        connectorInstanceId: "cin_acme",
+        connectorPath,
+        intervalMs: 25,
+        manifest: BACKGROUND_SAFE_MANIFEST,
+        maxRetries: 0,
+        ownerSubjectId: "owner-repair",
+        ownerToken: "owner-token",
+      },
+    ],
+    onInteraction: async () => ({ status: "cancelled" }),
+    onRunComplete: (record) => completedRuns.push(record),
+    resolveStaticSecretRunEnv: () =>
+      Promise.reject(new ProviderAuthRunCredentialError(APP_SETTINGS_MISSING, APP_SETTINGS_MISSING_MESSAGE)),
+    rsUrl: "http://localhost.invalid",
+  });
+  try {
+    scheduler.start();
+    await waitFor(() => completedRuns.length >= 1);
+    scheduler.stop();
+    assert.deepEqual(readAttempts(attemptsPath), [], "the connector does not start");
+    const [first] = completedRuns;
+    assert.equal(first?.status, "failed");
+    assert.equal(first?.failureReason, "provider_app_settings_missing");
+    const cause = resolveSyncCause({ error: first?.error ?? null, reason: first?.failureReason ?? null }, "Acme");
+    assert.match(cause.sentence, /^Acme needs its app details\./);
   } finally {
     scheduler.stop();
     rmSync(tmpDir, { force: true, recursive: true });

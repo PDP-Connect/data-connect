@@ -61,6 +61,7 @@ import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
+import { asksForForeignSettings, FOREIGN_SETTINGS_MESSAGE } from "./connector-environment-access.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
@@ -135,7 +136,7 @@ import {
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
 import { buildGrantedAuthorizationDetail, type GrantedAuthorizationDetail } from "./source-approved-authorization.ts";
-import { InvalidSourceDeclarationError, requireOfferedSourceDeclaration, requireRecordSchemaMeta, snapshotSourceDeclaration } from "./source-declaration.ts";
+import { deepFreezeJson, InvalidSourceDeclarationError, requireOfferedSourceDeclaration, requireRecordSchemaMeta, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
   retainDeclaredCollectionSourceIdentity,
@@ -5001,11 +5002,67 @@ export async function getPersonalPendingConsent(
   scope: PersonScope,
   { allowUnbound, surface = "deviceCode" in selector ? "link" : "waiting" }: PendingConsentAccessOptions
 ): Promise<PendingConsentRow | null> {
-  const subjectId = requirePersonScope(scope).personId;
-  const postgres = isPostgresStorageBackend();
-  const key = postgres ? "$1" : ":selector";
   const column = "deviceCode" in selector ? "device_code" : "approval_id";
   const value = "deviceCode" in selector ? selector.deviceCode : selector.approvalId;
+  const binds = await pendingConsentPersonBinds(scope, allowUnbound, surface);
+  if (isPostgresStorageBackend()) {
+    const columns = "pending.*, pending.params_json::text, pending.approval_review_json::text";
+    return await pgOne<PendingConsentRow>(personalPendingConsentSql(true, columns, `pending.${column} = $1`), [value, ...binds.positional]);
+  }
+  return getDb().prepare(personalPendingConsentSql(false, "pending.*", `pending.${column} = :first`))
+    .get<PendingConsentRow>({ ...binds.named, first: value }) ?? null;
+}
+
+/**
+ * How many waiting requests one list shows, newest first. Anyone can start a request that names nobody, and they
+ * expire within minutes, so a longer list is a flood and not a person's own waiting requests.
+ */
+const WAITING_LIST_LIMIT = 256;
+
+/**
+ * The open requests that wait for this person: the rows `getPersonalPendingConsent` shows on the waiting surface, by
+ * the same condition. The person is part of the read, so other people's open requests neither count nor appear.
+ */
+export async function listPersonalPendingConsents(
+  scope: PersonScope,
+  allowUnbound: PendingConsentAccessOptions["allowUnbound"],
+  now: string
+): Promise<PendingConsentRow[]> {
+  const binds = await pendingConsentPersonBinds(scope, allowUnbound, "waiting");
+  const newest = `ORDER BY pending.created_at DESC LIMIT ${WAITING_LIST_LIMIT}`;
+  if (isPostgresStorageBackend()) {
+    const columns = "pending.device_code, pending.user_code, pending.params_json::text AS params_json, pending.created_at, pending.approval_id";
+    const sql = personalPendingConsentSql(true, columns, "pending.status = 'pending' AND pending.expires_at > $1");
+    return (await postgresQuery(`${sql} ${newest}`, [now, ...binds.positional])).rows as unknown as PendingConsentRow[];
+  }
+  const columns = "pending.device_code, pending.user_code, pending.params_json, pending.created_at, pending.approval_id";
+  const sql = personalPendingConsentSql(false, columns, "pending.status = 'pending' AND pending.expires_at > :first");
+  return getDb().prepare(`${sql} ${newest}`).all<PendingConsentRow>({ ...binds.named, first: now });
+}
+
+/** What `personalPendingConsentSql` binds after the caller's first value: by position on PostgreSQL, by name on SQLite. */
+async function pendingConsentPersonBinds(
+  scope: PersonScope,
+  allowUnbound: PendingConsentAccessOptions["allowUnbound"],
+  surface: NonNullable<PendingConsentAccessOptions["surface"]>
+) {
+  const owner = requirePersonScope(scope).personId;
+  const unbound = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
+  const native = resolveConfiguredNativeStorageBinding();
+  const configured = native
+    ? await activeAccountStore().undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: native.connector_id,
+        ownerSubjectId: owner,
+      })
+    : null;
+  const link = Number(surface !== "waiting");
+  const named = Number(surface !== "decline");
+  return { named: { configured, link, named, owner, unbound }, positional: [owner, configured, unbound, link, named] };
+}
+
+/** The one statement that reads pending requests for a person: the caller's columns and condition, and who may see them. */
+function personalPendingConsentSql(postgres: boolean, columns: string, where: string): string {
   const owner = postgres ? "$2" : ":owner";
   const configured = postgres ? "$3" : ":configured";
   const unbound = postgres ? "$4" : ":unbound";
@@ -5056,8 +5113,8 @@ export async function getPersonalPendingConsent(
                ))`;
   // Data the app requires is asked of the one person who has every account named for it. Optional data may name an
   // account they do not have: in each source, one account of theirs, or data asked for with no account named, is enough.
-  const sql = `SELECT pending.* FROM pending_consents pending
-    WHERE pending.${column} = ${key} AND EXISTS (
+  return `SELECT ${columns} FROM pending_consents pending
+    WHERE ${where} AND EXISTS (
       WITH asked_streams AS (${askedStreams}),
            explicit_connections AS (${explicitConnections}),
            requested_parent AS (SELECT ${parentPackageId} AS package_id)
@@ -5088,28 +5145,6 @@ export async function getPersonalPendingConsent(
           ))
         ))
     )`;
-  const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
-  const native = resolveConfiguredNativeStorageBinding();
-  const nativeConnectionId = native
-    ? await activeAccountStore().undeletedAccountId({
-        ...DEFAULT_ACCOUNT_BINDING_KEY,
-        connectorId: native.connector_id,
-        ownerSubjectId: subjectId,
-      })
-    : null;
-  if (postgres) {
-    return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
-      [value, subjectId, nativeConnectionId, unboundMode, Number(surface !== "waiting"), Number(surface !== "decline")]
-    );
-  }
-  return getDb().prepare(sql).get<PendingConsentRow>({
-    configured: nativeConnectionId,
-    link: Number(surface !== "waiting"),
-    named: Number(surface !== "decline"),
-    owner: subjectId,
-    selector: value,
-    unbound: unboundMode,
-  }) ?? null;
 }
 
 /** The columns of one pending-consent row that decide whether the request names a person. */
@@ -6946,8 +6981,8 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
     getOwnerSessionStore().listOwnerBearers(subjectId, Date.now() / 1000),
   ]);
   const fullAccess = new Map<string, { id: string; createdAt: string }[]>();
-  for (const { clientId, id, createdAt, internal } of bearers) {
-    if (!clientId || internal) continue;
+  for (const { clientId, id, createdAt, internal, ownPages } of bearers) {
+    if (!clientId || internal || ownPages) continue;
     const tokens = fullAccess.get(clientId) ?? [];
     tokens.push({ id, createdAt });
     fullAccess.set(clientId, tokens);
@@ -7572,6 +7607,9 @@ export async function registerConnector(
   // An installed package was checked when it was built, and one kept from an earlier release must still start.
   if (!options.verifiedSourceDeclaration) {
     requireOfferedManifest(manifest);
+    if (asksForForeignSettings(manifest)) {
+      throw invalidConnectorManifest(FOREIGN_SETTINGS_MESSAGE);
+    }
   }
   // A package that the installer or the server's own shipped set brings can be one from an earlier release, installed
   // before or restored now. It stays usable, and a stream of it whose time field holds no date cannot be limited by date.
@@ -8295,7 +8333,26 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
   if (!row) {
     return null;
   }
-  return parseAndValidateConnectorManifestRow(row, connectorId);
+  return readManifestRow(row, connectorId);
+}
+
+/** The last manifest that was read for each connector, with the exact text it was read from. */
+const readManifests = new Map<string, { readonly manifest: DbRow; readonly text: string }>();
+
+/**
+ * The checked manifest of a row. The result depends on the text alone, so the same text is not parsed and checked again.
+ * All callers share it, so it is frozen. A text that fails the check is not remembered.
+ */
+function readManifestRow(row: DbRow, connectorId: string): DbRow {
+  const text = row.manifest;
+  const known = readManifests.get(connectorId);
+  if (known && known.text === text) {
+    return known.manifest;
+  }
+  readManifests.delete(connectorId);
+  const manifest = deepFreezeJson(parseAndValidateConnectorManifestRow(row, connectorId));
+  readManifests.set(connectorId, { manifest, text: text as string });
+  return manifest;
 }
 
 /** The stored manifest, or null when there is none or when this server can no longer read it. */
@@ -15797,15 +15854,34 @@ export async function getPersonalOwnerDeviceAuthorization(
   const column = byCode ? "user_code" : "approval_id";
   const value = byCode ? selector.userCode : selector.approvalId;
   const postgres = isPostgresStorageBackend();
-  const ownerBinding = postgres ? "$2" : ":owner";
-  const sql = `SELECT * FROM owner_device_auth
-    WHERE ${column} = ${postgres ? "$1" : ":selector"}
-      AND (subject_id = ${ownerBinding}
-        OR (subject_id IS NULL${byCode ? "" : " AND (SELECT COUNT(*) FROM people) = 1"}))`;
+  const sql = personalOwnerDeviceSql("*", `${column} = ${postgres ? "$1" : ":selector"}`, byCode);
   if (postgres) {
     return await pgOne<OwnerDeviceAuthRow>(sql, [value, subjectId]);
   }
   return getDb().prepare(sql).get<OwnerDeviceAuthRow>({ owner: subjectId, selector: value }) ?? null;
+}
+
+/** The open command-line sign-ins that wait for this person, by the condition above for a caller without the code. */
+export async function listPersonalPendingOwnerDevices(scope: PersonScope, now: string): Promise<OwnerDeviceAuthRow[]> {
+  const subjectId = requirePersonScope(scope).personId;
+  const postgres = isPostgresStorageBackend();
+  const sql = `${personalOwnerDeviceSql(
+    "device_code, user_code, client_id, created_at, approval_id",
+    `status = 'pending' AND approval_id IS NOT NULL AND expires_at > ${postgres ? "$1" : ":now"}`,
+    false
+  )} ORDER BY created_at DESC LIMIT ${WAITING_LIST_LIMIT}`;
+  if (postgres) {
+    return (await postgresQuery(sql, [now, subjectId])).rows as unknown as OwnerDeviceAuthRow[];
+  }
+  return getDb().prepare(sql).all<OwnerDeviceAuthRow>({ now, owner: subjectId });
+}
+
+/** The one statement that reads command-line sign-ins for a person; the person is bound second. */
+function personalOwnerDeviceSql(columns: string, where: string, holdsCode: boolean): string {
+  return `SELECT ${columns} FROM owner_device_auth
+    WHERE ${where}
+      AND (subject_id = ${isPostgresStorageBackend() ? "$2" : ":owner"}
+        OR (subject_id IS NULL${holdsCode ? "" : " AND (SELECT COUNT(*) FROM people) = 1"}))`;
 }
 
 export async function getOwnerDeviceAuthorizationByUserCode(
@@ -15958,7 +16034,10 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
-      internalOwnerBearer: opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
+      // Marks a key that this server gave to itself; only the lists of keys read it. The store takes the mark away again
+      // when an approved device request returns the same key.
+      internalOwnerBearer: insertPending ||
+        (opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID),
       ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,

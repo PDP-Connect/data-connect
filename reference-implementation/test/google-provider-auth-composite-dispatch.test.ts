@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { saveAppSettings } from "./helpers/saved-app-settings.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { startServer } from "../server/index.ts";
@@ -60,14 +61,6 @@ async function fetchJson(url: string | URL, opts: RequestInit = {}): Promise<Jso
 
 test("both Google provider-auth adapters are simultaneously reachable through one composite dispatcher", async () => {
   const asPublicUrl = "https://pdpp.example";
-  const originalEnv = { ...process.env };
-  Object.assign(process.env, {
-    GOOGLE_DATAPORTABILITY_CLIENT_ID: "dp-client-id",
-    GOOGLE_DATAPORTABILITY_CLIENT_SECRET: "dp-client-secret",
-    GOOGLE_DATAPORTABILITY_REDIRECT_URI: `${asPublicUrl}/_ref/provider-auth/callback`,
-    GOOGLE_OAUTH_CLIENT_ID: "owner-client-id",
-    GOOGLE_OAUTH_CLIENT_SECRET: "owner-client-secret",
-  });
   const dataPortabilityManifest = readShippedPolyfillManifest("google_maps_data_portability.json");
   const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
   const contactsManifest = readShippedPolyfillManifest("google_contacts.json");
@@ -98,6 +91,12 @@ test("both Google provider-auth adapters are simultaneously reachable through on
         method: "POST",
       });
     }
+    await saveAppSettings(dataPortabilityManifest, {
+      client_id: "dp-client-id",
+      client_secret: "dp-client-secret",
+      redirect_uri: `${asPublicUrl}/_ref/provider-auth/callback`,
+    });
+    await saveAppSettings(calendarManifest, { client_id: "owner-client-id", client_secret: "owner-client-secret" });
 
     const dataPortabilityInitiate = await fetchJson(
       `${asUrl}/_ref/connectors/google-maps-data-portability/provider-auth-initiate`,
@@ -137,7 +136,6 @@ test("both Google provider-auth adapters are simultaneously reachable through on
   } finally {
     await closeServer(server);
     uninstall();
-    process.env = originalEnv;
   }
 });
 
@@ -150,7 +148,8 @@ test("generic dispatcher is always mounted; an unconfigured Google-family connec
     "GOOGLE_OAUTH_CLIENT_ID",
     "GOOGLE_OAUTH_CLIENT_SECRET",
   ]) {
-    delete process.env[key];
+    // A variable of the server is not one of these settings, so the connector stays unconfigured.
+    process.env[key] = "server-value";
   }
   const calendarManifest = readShippedPolyfillManifest("google_calendar.json");
   const uninstall = await installReleasesForServer([calendarManifest] as Record<string, unknown>[]);
@@ -178,7 +177,7 @@ test("generic dispatcher is always mounted; an unconfigured Google-family connec
     // The generic dispatcher (server/provider-auth/generic-dispatch.ts) is
     // manifest-driven, never null, and always mounted — readiness is decided
     // per-connector by connection-setup-plan.ts's deployment-readiness check
-    // (manifest deployment_config against env / the provider-app-config
+    // (manifest deployment_config against the provider-app-config
     // store), not by whether ANY provider happens to be configured at
     // process start. An unconfigured connector is a 503, not a 404.
     const body = initiate.body as { error?: { code?: string } };

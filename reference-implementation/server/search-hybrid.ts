@@ -264,6 +264,7 @@ function buildSemanticSearchArgs(args: NativeSearchArgs, params: SearchHybridSub
       return requireSemanticGrant(args.buildOwnerReadGrantForManifest(requireLexicalManifest(manifest)));
     },
     getOwnerSubjectId: args.getOwnerSubjectId,
+    searchScope: args.searchScope,
     opts: semanticOptionsFrom(args.opts),
     req: buildSubRequest(args.req, params),
     async resolveGrantManifest(tokenInfo: SemanticTokenInfo): Promise<SemanticResolvedGrant> {
@@ -299,6 +300,7 @@ export async function runHybridSearch(args: NativeSearchArgs) {
     buildOwnerReadGrantForManifest,
     resolveGrantManifest,
     getOwnerSubjectId,
+    searchScope,
   } = args;
   const isOwner = tokenInfo.pdpp_token_kind === "owner";
   const actor: SearchHybridActor = isOwner
@@ -319,6 +321,8 @@ export async function runHybridSearch(args: NativeSearchArgs) {
         await runLexicalSearch({
           buildOwnerReadGrantForManifest,
           getOwnerSubjectId,
+          ...(args.ownerPerson && { ownerPerson: args.ownerPerson }),
+          searchScope,
           ...(opts === undefined ? {} : { opts }),
           req: buildSubRequest(req, params),
           resolveGrantManifest,

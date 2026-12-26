@@ -38,9 +38,9 @@ export async function consumePendingCode(query: Query, shape: { connector: strin
     canonicalConnectorKey: (id: string) => id,
     deviceExporterStore: postgres ? createPostgresDeviceExporterStore() : createSqliteDeviceExporterStore(),
     createRequestConnectorInstanceStore: () => store,
-    putSyncState: async (target: { connector_id: string; connector_instance_id: string }, state: Record<string, unknown>) => {
+    putSyncState: async (target: { connector_id: string; connector_instance_id: string }, state: Record<string, unknown>, opts: Pick<Parameters<typeof stateStore.putState>[0], "claim"> = {}) => {
       const scope = { connectorId: target.connector_id, connectorInstanceId: target.connector_instance_id, grantId: null };
-      await stateStore.putState(scope, state);
+      await stateStore.putState({ ...scope, ...(opts.claim ? { claim: opts.claim } : {}) }, state);
       return stateStore.getState(scope);
     },
     enforceCollectorProtocolVersion: () => false,
