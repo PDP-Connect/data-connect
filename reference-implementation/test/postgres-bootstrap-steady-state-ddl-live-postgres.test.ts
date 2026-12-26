@@ -41,6 +41,7 @@ import {
   withoutExistingPostgresIndexes,
 } from "../server/postgres-storage.ts";
 import { seedPostgresRecordLiveCounts } from "../server/record-live-counts.ts";
+import { TEST_DATABASE_SENTINEL_SCHEMA } from "../server/postgres-test-database-guard.ts";
 import { createPostgresConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -1085,15 +1086,12 @@ if (POSTGRES_URL) {
         const admin = new Client({ connectionString: databaseUrl });
         await admin.connect();
         const role = `dc_boot_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
-        const url = new URL(databaseUrl);
-        const database = url.pathname.slice(1);
-        url.username = role;
-        url.password = role;
+        const database = new URL(databaseUrl).pathname.slice(1);
         const lines: string[] = [];
         const start = async () => {
           lines.length = 0;
           await closePostgresStorage();
-          await initPostgresStorage({ backend: "postgres", databaseUrl: url.toString() }, { log: (line) => lines.push(line) });
+          await initPostgresStorage({ backend: "postgres", databaseUrl }, { log: (line) => lines.push(line) });
         };
         const tableOf = async (index: string) =>
           (
@@ -1108,7 +1106,12 @@ if (POSTGRES_URL) {
           await admin.query(`ALTER TABLE ${table}_backup OWNER TO CURRENT_USER`);
         };
         try {
-          await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${role}'`);
+          // The test address allows only the user postgres, so the server's connections to this database take on a role
+          // without its rights. `admin` was open before and keeps them.
+          await admin.query(`CREATE ROLE ${role}`);
+          await admin.query(`GRANT USAGE ON SCHEMA ${TEST_DATABASE_SENTINEL_SCHEMA} TO ${role}`);
+          await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${TEST_DATABASE_SENTINEL_SCHEMA} TO ${role}`);
+          await admin.query(`ALTER ROLE CURRENT_USER IN DATABASE "${database}" SET role = '${role}'`);
           await admin.query(`GRANT ALL ON DATABASE "${database}" TO ${role}`);
           await admin.query(`GRANT ALL ON SCHEMA public TO ${role}`);
           await start();
@@ -1137,7 +1140,7 @@ if (POSTGRES_URL) {
           await backUp("blobs");
           const refused = await start().then(() => null, (error: unknown) => String(error));
           assert.match(refused ?? "started", /cannot start: index uniq_blobs_sha256 belongs to table blobs_backup of database user /);
-          for (const step of steps([refused, ...lines].join("\n"))) {
+          for (const step of new Set(steps([refused, ...lines].join("\n")))) {
             // biome-ignore lint/performance/noAwaitInLoops: sequential DDL.
             await admin.query(step);
           }
@@ -1145,6 +1148,7 @@ if (POSTGRES_URL) {
           assert.equal(await tableOf("uniq_blobs_sha256"), "blobs");
         } finally {
           await closePostgresStorage();
+          await admin.query(`ALTER ROLE CURRENT_USER IN DATABASE "${database}" RESET role`).catch(() => undefined);
           await admin.query(`DROP OWNED BY ${role} CASCADE`).catch(() => undefined);
           await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => undefined);
           await admin.end();
