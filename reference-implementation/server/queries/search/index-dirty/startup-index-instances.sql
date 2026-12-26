@@ -7,7 +7,7 @@
 -- Loose index scan of the large tables: one probe per connection and per stream
 -- or scope key, not one read per row. listStartupSearchIndexInstances says why
 -- the first and last row show the connector ids of a stream. The full-text table
--- (FTS5) has no index by connection, so that one is still read as a whole.
+-- (FTS5) is still read as a whole; only a failed startup backfill asks.
 WITH RECURSIVE asked(connector_id) AS (SELECT ?),
 records_ids(id) AS (
   SELECT min(connector_instance_id) FROM records

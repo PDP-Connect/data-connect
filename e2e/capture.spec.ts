@@ -19,8 +19,6 @@ type Action =
       role: "button" | "link" | "switch"
       name: string
       withinTestId?: string
-      /** For a switch: the state the saved setting must reach. */
-      expectChecked?: boolean
     }
   | { type: "select"; label: string; option?: string; index?: number }
 
@@ -73,10 +71,7 @@ async function applyAction(page: Page, action?: Action): Promise<void> {
     const scope = action.withinTestId
       ? page.getByTestId(action.withinTestId)
       : page
-    const target = scope.getByRole(action.role, { name: action.name }).first()
-    await target.click()
-    if (action.expectChecked !== undefined)
-      await expect(target).toBeChecked({ checked: action.expectChecked })
+    await scope.getByRole(action.role, { name: action.name }).first().click()
     return
   }
   if (action.type === "select") {

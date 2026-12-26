@@ -92,6 +92,7 @@ function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {})
         configured: [...storedByKey.keys()]
           .filter((k) => k.startsWith(`${identityGroup}:`))
           .map((k) => k.split(":")[1] as string),
+        encryptionKeyMissing: false,
         unreadable: [],
       }),
     setMany: ({ identityGroup, values, updatedAt }) => {

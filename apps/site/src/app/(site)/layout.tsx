@@ -4,15 +4,14 @@
 import { brandMono, brandSans } from "@pdpp/brand/fonts";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { BUILT_WALL } from "../built-catalog.tsx";
-import { countOf } from "../catalog.ts";
+import { BUILT_SERVICES, BUILT_WALL } from "../built-catalog.tsx";
 import "../globals.css";
 import { openingParagraph } from "../sentences.ts";
 
 export const metadata: Metadata = {
   title: "DataConnect: your AI, meet your life",
-  // What a search result and a pasted link say under the title: the page's own opening paragraph, with the number of services the wall shows read from the catalog the page is built with.
-  description: `${openingParagraph(countOf(BUILT_WALL.counts, "total"))} Free and open source.`,
+  // What a search result and a pasted link say under the title: the page's own opening paragraph, for the catalog the page is built with.
+  description: `${openingParagraph(BUILT_SERVICES, BUILT_WALL.counts.offered)} Free and open source.`,
   // The picture a pasted link shows: the page's own opening (apps/site/notes/shots.md).
   metadataBase: new URL("https://dataconnectapp.com"),
   openGraph: { images: [{ alt: "Your AI, meet your life. Services around one answer an AI gave from them.", height: 630, url: "/share.png", width: 1200 }], siteName: "DataConnect", type: "website" },

@@ -1,6 +1,6 @@
 // The product site: the static export in ./out behind a small Worker (edge/worker.ts).
 // Build with `pnpm run build`, then deploy with `wrangler deploy` from apps/site.
-// Normally .github/workflows/site-follow.yml retakes the pictures, rebuilds and deploys, reading the live SITE_GATE and re-setting it exactly; its credential is the CLOUDFLARE_API_TOKEN repository secret.
+// Normally .github/workflows/site-follow.yml retakes the pictures, rebuilds and deploys, reading the live SITE_GATE and re-setting it exactly. Under "open" and "open-preview" it builds the published catalog, and only under "password" the pinned one. Its credential is the CLOUDFLARE_API_TOKEN repository secret.
 // While SITE_GATE is "password", every request needs the secret SITE_PASSWORD (`wrangler secret put SITE_PASSWORD`).
 // Set SITE_GATE to "open" to remove the gate. "open-preview" also removes the gate (no password, no noindex) but, unlike "open", serves a preview build too: it exists so the site
 // can be public while it shows the next release's services before that release is out, and is set back to "open" with an ordinary build once the release and the connectors' catalog are published.

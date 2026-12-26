@@ -9,6 +9,8 @@ const PRIVATE_172_ADDRESS = /^172\.(1[6-9]|2\d|3[01])\./;
 const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const PLAIN_HTTP_ADDRESS = /^https?:\/\/(?:[a-z0-9._~-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?(?:\/[a-z0-9._~:/-]*)?$/i;
 
+export const ADDRESS_AFTER_PASSWORD = "You choose how to get it once step 1 is done.";
+
 export const SAME_COMPUTER_ADDRESS_NOTE = "This address works only on this computer.";
 /** What a member of someone else's server is told when it has no address an assistant can reach: the admin sets that up. */
 export const MEMBER_ADDRESS_ASK = `Ask ${adminName()} to give it an address your assistant can reach.`;

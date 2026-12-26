@@ -48,7 +48,7 @@ test("with Developer mode on the page lists the packages, and the link to it app
   try {
     const draw = async (developmentSources: boolean) => {
       await act(async () => root.render(
-        <EarlyFeaturesProvider flags={{ chat: false, developmentSources, deviceSources: false }}>
+        <EarlyFeaturesProvider flags={{ chat: false, developmentSources }}>
           <DeveloperModeAccessTools />
           {await Page()}
         </EarlyFeaturesProvider>,

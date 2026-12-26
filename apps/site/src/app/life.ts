@@ -145,17 +145,13 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
 ];
 
-/** A kind of thing a sentence on the page promises, with the wall services that hold it. */
+/** A kind of thing a sentence on the page promises, or a service it names, with the wall services that hold it. */
 export interface Kind {
   readonly words: string;
   readonly services: readonly string[];
 }
 
-/**
- * The five kinds of thing the opening paragraph names, in its own words ("your messages, health, money, music and code"), each with the wall
- * services that hold it. The words are fixed; life.test.ts fails when none of a kind's services is on the wall, so the paragraph cannot name a
- * kind the wall has nothing for.
- */
+/** The five kinds of thing the opening paragraph names, each with the wall services that hold it. */
 export const OPENING_KINDS: readonly Kind[] = [
   { services: ["whatsapp", "gmail", "imessage", "groupme", "discord_browser", "signal", "slack", "google_messages"], words: "messages" },
   { services: ["apple_health", "oura", "whoop", "strava", "garmin_browser", "fitbit"], words: "health" },
@@ -164,7 +160,7 @@ export const OPENING_KINDS: readonly Kind[] = [
   { services: ["github", "claude_code", "codex"], words: "code" },
 ];
 
-/** The same for the sentence above the wall, which names things one at a time: the page writes it from this list, and life.test.ts holds it to the same rule. */
+/** The kinds of data the sentence above the wall can name, one at a time: only those of a service a person signs in to (sentences.ts). */
 export const WALL_KINDS: readonly Kind[] = [
   { services: ["gmail"], words: "email" },
   { services: ["groupme", "whatsapp", "imessage", "signal", "slack", "discord_browser", "google_messages"], words: "message" },
@@ -194,7 +190,7 @@ export const SAME_SERVICE: Readonly<Record<string, string>> = {
 export const CLIENT_GROUPS: readonly { readonly title: string; readonly line: string; readonly apps: readonly string[] }[] = [
   { apps: ["ChatGPT", "Claude", "Gemini", "Perplexity", "Mistral Vibe"], line: "The assistants most people already have open.", title: "Everyday assistants" },
   { apps: ["Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity"], line: "Your history, in the terminal and the editor.", title: "Coding agents" },
-  { apps: ["Open WebUI", "LM Studio", "LibreChat", "AnythingLLM"], line: "Local models, with nothing leaving the house.", title: "Self-hosted AI" },
+  { apps: ["Open WebUI", "LM Studio", "LibreChat", "AnythingLLM"], line: "Run the model at home, and nothing leaves the house.", title: "Self-hosted AI" },
   { apps: ["Proton Lumo", "Maple AI"], line: "Hosted assistants built so their makers cannot read your chats.", title: "Private by design" },
 ];
 
@@ -223,13 +219,16 @@ export interface StageMoment {
 }
 
 /** Every service a card draws on, each once: its sources, its rows and its figures. */
-export const servicesOf = (moment: StageMoment): string[] => [
-  ...new Set([...moment.sources.map((source) => source.id), ...(moment.rows ?? []).map((row) => row.id), ...(moment.stats ?? []).map((stat) => stat.source.id)]),
+export const sourcesOf = (moment: StageMoment): Source[] => [
+  ...new Map(
+    [...moment.sources, ...(moment.rows ?? []).map((row) => source(row.id, row.source)), ...(moment.stats ?? []).map((stat) => stat.source)].map((entry) => [entry.id, entry] as const),
+  ).values(),
 ];
+export const servicesOf = (moment: StageMoment): string[] => sourcesOf(moment).map((entry) => entry.id);
 
 /**
  * The cards the opening shows: those whose every service is on the wall (any tier, offered or in development), in the order given. `onWall` is
- * the services the wall shows (BUILT_ON_WALL in built-catalog.tsx), the same ones the marks are drawn for. A card that draws on a service the
+ * the services the wall shows (BUILT_SERVICES in built-catalog.tsx), the same ones the marks are drawn for. A card that draws on a service the
  * wall does not show is left out. The stage applies the same rule (cardsOnWall) in the browser when it learns of a newer catalog, which can
  * take a card away when the catalog drops a service altogether and never adds one.
  */
@@ -239,7 +238,7 @@ export function momentsOnWall(moments: readonly StageMoment[], onWall: ReadonlyS
 
 /**
  * The thirty marks resting on the opening's painting, as on 9 December: fifteen in the left field, then fifteen in the right (stage-spots.ts gives
- * each its place by its position here). A mark shows when its service is on the wall, offered or in development, with no sign of which.
+ * each its place by its position here). A mark shows when its service is on the wall.
  */
 export const STAGE_TILES: readonly string[] = [
   "whatsapp", "oura", "gmail", "chase", "spotify", "google_maps", "google_calendar", "strava", "notion", "venmo",
@@ -283,7 +282,6 @@ export const DESIGN_MOMENTS: readonly StageMoment[] = [
     ],
     sources: [source("google_calendar", "Google Calendar"), source("whatsapp", "WhatsApp"), source("venmo", "Venmo"), source("netflix_export", "Netflix")],
     tab: "Friends",
-    // TRUTH GATE: a message the assistant starts needs one assistant tested end to end.
     who: "Claude, an hour before dinner",
   },
   {

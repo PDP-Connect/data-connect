@@ -58,5 +58,5 @@
   { "number": 57, "view": "An invitation opened without a token", "path": "/invite", "scene": "people-invite-unavailable" },
   { "number": 58, "view": "Choose how invited people sign in", "path": "/settings/how-people-sign-in", "scene": "people-sign-in-settings" },
   { "number": 59, "view": "See who can sign in to this server", "path": "/settings/people", "scene": "people-roster" },
-  { "number": 60, "view": "Open device-source setup while the Early feature is off", "path": "/data-sources/add/codex", "scene": "desktop-collector-feature-off" }
+  { "number": 60, "view": "Set up a data source on your own computer", "path": "/data-sources/add/codex", "scene": "desktop-collector-network-setup" }
 ]

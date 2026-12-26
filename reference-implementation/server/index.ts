@@ -7754,7 +7754,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
         readKeys: async (identityGroup: string) => {
           const saved = await store.readSaved(identityGroup);
           const usable = usableSavedSettings(identityGroup, await groupSignInAddresses(identityGroup), saved.values);
-          return { configured: [...usable.keys()], unreadable: saved.unreadable };
+          return {
+            configured: [...usable.keys()],
+            encryptionKeyMissing: saved.encryptionKeyMissing,
+            unreadable: saved.unreadable,
+          };
         },
         setMany: async (args: {
           identityGroup: string;

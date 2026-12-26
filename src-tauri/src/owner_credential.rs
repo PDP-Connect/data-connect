@@ -1482,7 +1482,8 @@ fn open_owner_password_window(app: &AppHandle, purpose: Option<&str>, other_sign
         WebviewUrl::App(owner_password_window_page(purpose, other_sign_ins).into()),
     )
     .title("DataConnect - Choose a password")
-    .inner_size(520.0, 420.0)
+    // Tall enough that Save shows without scrolling, also with the sentence about other sign-ins.
+    .inner_size(520.0, 600.0)
     .min_inner_size(460.0, 360.0)
     .center()
     .resizable(true)

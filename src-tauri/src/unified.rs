@@ -3204,6 +3204,7 @@ impl crate::commands::process_supervisor::ProcessObserver for RunLeaseObserver {
             started_at_ticks,
             owner_pid: self.owner_pid,
             owner_started_at_ticks: self.owner_started_at_ticks,
+            boot_id: crate::run_lease::current_boot_id(),
             port: Some(port),
         };
         if let Err(error) = lease.publish(app_data_dir) {

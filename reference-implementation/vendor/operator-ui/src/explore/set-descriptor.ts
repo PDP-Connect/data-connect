@@ -188,9 +188,8 @@ export function descriptorHasTotal(descriptor: SetDescriptor): descriptor is Fil
  *     presentation role, not a sort capability — using it would be the cardinal
  *     name/role-guessing sin).
  *
- * A search has NO other order than its rank: the server cannot order matches by
- * time. So both search kinds return `{axis:"none"}` and the canvas renders no
- * sort control for them.
+ * A search has no such direction: it is ordered by best match or newest first,
+ * which the search header offers. So both search kinds return `{axis:"none"}`.
  *
  * This is a switch on `descriptor.kind`, so an unrepresentable sort claim is
  * structurally impossible (mirrors `feedHeaderLabel`/`descriptorIsTimeOrdered`),
@@ -211,7 +210,7 @@ export function legalSortOptions(descriptor: SetDescriptor): LegalSortOptions {
       return { axis: "time", options: ["newest", "oldest"] };
     case "keyword_pageable":
     case "relevance_bounded":
-      // Search: ranked by the server, which has no other order for it.
+      // Search: its order is chosen in the search header.
       return { axis: "none" };
     default: {
       // Exhaustiveness guard: a new descriptor kind must declare its legal sort

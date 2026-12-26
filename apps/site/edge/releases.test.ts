@@ -13,7 +13,10 @@ const onGitHub = (name: string) => `${RELEASES}/download/v0.10.0/DataConnect_0.1
 /** The files of v0.10.0 as published on 11 December 2026, before the signed Mac files. */
 const PUBLISHED = ["aarch64.dmg", "x86_64.dmg", "x64-setup.exe", "amd64.deb", "amd64.AppImage"];
 
-/** GitHub's public release addresses: the latest release redirects to its tag; a file redirects when it exists, and `status` replaces the answer for one. */
+/** Where a file's address leads. */
+const STORED = "https://release-assets.githubusercontent.com/";
+
+/** GitHub's public release addresses: the latest release redirects to its tag; a file redirects when it exists. `odd` replaces the answer for one. */
 function github(names: readonly string[], odd: Readonly<Record<string, number>> = {}): { calls: string[]; fetch: FetchFn } {
   const calls: string[] = [];
   const fetch: FetchFn = async (url, init) => {
@@ -23,7 +26,7 @@ function github(names: readonly string[], odd: Readonly<Record<string, number>> 
     if (url === `${RELEASES}/latest`) return odd.latest ? new Response(null, { status: odd.latest }) : to(`${RELEASES}/tag/v0.10.0`);
     const name = url.replace(onGitHub(""), "");
     if (odd[name]) return new Response(null, { status: odd[name] });
-    return names.includes(name) ? to("https://release-assets.githubusercontent.com/x") : new Response(null, { status: 404 });
+    return names.includes(name) ? to(`${STORED}${name}`) : new Response(null, { status: 404 });
   };
   return { calls, fetch };
 }

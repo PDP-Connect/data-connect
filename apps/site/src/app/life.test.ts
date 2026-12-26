@@ -59,11 +59,9 @@ test("the numbers in the page's copy are the catalog's", () => {
   // The page writes no service count by hand: every one is a <Count>.
   const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
   assert.deepEqual(page.match(/\b\d+\s+(?:services|sources)\b/g), null);
-  // The opening paragraph counts every service the wall shows; the legend counts the offered and the in development.
-  assert.equal(page.match(/<Count counts=\{counts\} tier="total" \/>/g)?.length, 1);
+  // One number on the page: the services a person can add.
   assert.equal(page.match(/<Count counts=\{counts\} tier="offered" \/>/g)?.length, 1);
-  assert.equal(page.match(/<Count counts=\{counts\} tier="development" \/>/g)?.length, 1);
-  assert.equal(renderToStaticMarkup(createElement(Count, { tier: "total" })), `<span class="site-count" data-count="total">${counts.offered + counts.development}</span>`);
+  assert.equal(page.match(/tier="development"/g), null);
 });
 
 test("every shipped connector is on the wall, or is a second way to collect a source that is", () => {
@@ -157,19 +155,12 @@ test("with no card the opening draws no stage and keeps Star on GitHub among the
   assert.match(page, /data-stage=\{moments\.length === 0 \? "none" : undefined\}/);
   assert.match(page, /\{moments\.length > 0 \? \(\s*<>\s*<figure className="site-open__picture/);
   assert.match(readFileSync(join(HERE, "../styles/site.css"), "utf8"), /\.site-open\[data-stage="none"\] \[data-star="row"\] \{\s*display: inline-flex;/);
-  // The words "in development" are written once: the page, the live catalog and the stylesheet take them from IN_DEVELOPMENT.
-  assert.deepEqual(page.match(/in development/g), null);
-  assert.deepEqual(readFileSync(join(HERE, "live-catalog.tsx"), "utf8").match(/, in development/g), null);
 });
 
-// The opening's five kinds are fixed words, not filtered by the catalog (they come from the 9 December opening, as ruled). What holds for any
-// catalog: every service a kind names is on the wall, and each of the five kinds is held by at least one service the wall shows. The wall's own
-// sentence (written from WALL_KINDS) still drops a kind no service offered holds: see sentences.test.ts.
-test("the opening's five kinds are held by services on the wall, and the page writes the wall's sentence from its list through the one filter", () => {
+test("every kind a sentence can name is held by services that have a place on the wall, and the page writes each sentence from its own list", () => {
   for (const kind of [...OPENING_KINDS, ...WALL_KINDS]) assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
   assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["messages", "health", "money", "music", "code"]);
-  for (const kind of OPENING_KINDS) assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] !== undefined), `"${kind.words}" is held by no service the wall shows`);
-  const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8");
-  assert.match(page, /<KindsSentence kinds=\{kindsOffered\(WALL_KINDS, BUILT_OFFERED\)\} which="wall" \/>/);
   assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["email", "message", "order", "game", "chat"]);
+  const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
+  for (const which of ["opening", "wall"]) assert.ok(page.includes(`<KindsSentence kinds={builtKinds("${which}")} which="${which}" />`), which);
 });

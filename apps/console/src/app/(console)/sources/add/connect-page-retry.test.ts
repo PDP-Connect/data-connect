@@ -163,11 +163,16 @@ test("a malformed source address shows the unavailable recovery", async () => {
   assert.match(html, /Choose another/);
 });
 
-test("a direct link to a device source points to its switch while setup is off", async () => {
-  read = transientRead({ catalog: [claudeCode], catalogTransientlyUnavailable: false });
+test("a direct link to a source on the person's own computer opens its setup without a switch; one in development is refused", async () => {
   const { default: ConnectServicePage } = await page;
-  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "claude-code" }) }));
-  assert.match(html, /Data sources that copy from your own devices/);
-  assert.match(html, /href="\/settings#early-feature-device-sources"[^>]*>Early features</);
-  assert.doesNotMatch(html, /Page not found|getting-ready|<form/);
+  const open = async (publicTier: "supported" | "development") => {
+    read = transientRead({ catalog: [{ ...claudeCode, publicTier }], catalogTransientlyUnavailable: false });
+    return renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "claude-code" }) }));
+  };
+  const released = await open("supported");
+  assert.match(released, /data-testid="(?:getting-ready|program-connect)"/);
+  assert.doesNotMatch(released, /Early features|still in testing/);
+  const development = await open("development");
+  assert.match(development, /Claude Code is still in testing here\./);
+  assert.doesNotMatch(development, /data-testid="(?:getting-ready|program-connect)"/);
 });

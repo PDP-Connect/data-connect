@@ -10,7 +10,7 @@ import {
   formatReadDayHeading as writeReadDayHeading, formatReadTime as writeReadTime,
   isCalendarDay, isCivilDateTime, isValidPersonZone, personDate as writeDate, personDateTime as writeDateTime,
   personDateSettings, personDateWithYear as writeDateWithYear, personDayDistance, personDayHeading as writeDayHeading,
-  personInstant, personInstantTitle, personLanguage, personOffset, personTime as writeTime, personTimeZone,
+  personInstant, personInstantTitle, personLanguage, personMonth, personOffset, personTime as writeTime, personTimeZone,
   readStoredTime, reportedPersonClock, reportedPersonOffset, TIME_NOT_AVAILABLE, zoneOfClock, type PersonTimeValue,
 } from "./date-words.ts";
 import { formatReadRelativeTime, relativeTime } from "./relative-time.ts";
@@ -190,6 +190,8 @@ for (const [label, at, losAngeles, tokyo] of inputs) {
           personTime: [personTime(at, zone, language), words.time],
           personDateTime: [personDateTime(at, zone, language, now), words.dateTime],
           personDateWithYear: [personDateWithYear(storedDay, language, true), words.forced],
+          // Every readable case is a day in March 2026.
+          personMonth: [plain(personMonth(at, zone, language)), words === unreadable ? unavailable : "March 2026"],
           personDayHeading: [personDayHeading(storedDay, language, "2026"), words.heading],
           relativeTime: [plain(relativeTime(at, { now, zone, language })), words.relative[side]],
           formatReadRelativeTime: [plain(formatReadRelativeTime(read, { now, zone, language })), words.relative[side]],
@@ -341,4 +343,10 @@ test("a narrow no-break space from the formatter becomes the same no-break space
   assert.equal(withNarrowSpace[1], `Nov${NBSP}25, 6:30${NBSP}PM`);
   assert.equal(withNarrowSpace[2], `Wed, Nov${NBSP}25,${NBSP}2026, 12:30:05${NBSP}PM${NBSP}CST`);
   for (const text of withNarrowSpace) assert.equal(text.includes("\u202f"), false);
+});
+
+test("a month is the person's own month, with its year", () => {
+  assert.equal(plain(personMonth("2024-03-01T02:00:00Z", "UTC", "en-US")), "March 2024");
+  assert.equal(plain(personMonth("2024-03-01T02:00:00Z", "America/Chicago", "en-US")), "February 2024");
+  assert.equal(personMonth("not a date", "UTC", "en-US"), TIME_NOT_AVAILABLE);
 });
