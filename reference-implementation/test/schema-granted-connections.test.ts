@@ -37,6 +37,7 @@ import { ingestRecord } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { withContentDeclarationVersion } from "./helpers/fixture-source-declaration.ts";
 
 interface GrantedConnection {
   connection_id: string;
@@ -784,7 +785,7 @@ test("client schema and stream metadata remain a closed resolved-grant projectio
       changedStream.selection = { fields: false, resources: false };
       changedStream.views = [{ fields: ["secret"], id: "secret", label: "Secret" }];
       const updateResponse = await fetch(`${asUrl}/connectors`, {
-        body: JSON.stringify(changedManifest),
+        body: JSON.stringify(withContentDeclarationVersion(changedManifest)),
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
@@ -876,7 +877,7 @@ test("client relationship metadata checks has_many foreign keys against the rela
         semantics: "mutable_state",
       });
       const update = await fetch(`${asUrl}/connectors`, {
-        body: JSON.stringify(manifest),
+        body: JSON.stringify(withContentDeclarationVersion(manifest)),
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });

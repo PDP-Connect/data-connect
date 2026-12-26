@@ -4497,6 +4497,42 @@ export async function getAcceptedDeclarationDigest(connectorId: string, version:
   return row?.content_digest ?? null;
 }
 
+/** `code` of a registration that offers other content under a version this server already accepted. */
+const DECLARATION_EQUIVOCATION = "declaration_equivocation";
+
+/**
+ * The key and content digest of a manifest's source declaration (Core, "Declaration acceptance"): an accepted revision
+ * is its source id and `declaration_version`, whatever the connector's own version. `declared_source_id` is this
+ * server's note in the stored copy, not content that was offered. The key shares `connector_accepted_declarations`
+ * with connector keys; a source id is a URI and a connector key never is one.
+ */
+function sourceDeclarationRevisionOf(manifest: unknown): { digest: string; sourceId: string; version: string } | null {
+  const declaration = sourceDeclarationOf(manifest);
+  const sourceId = sourceIdOfDeclaration(declaration);
+  if (!(declaration && sourceId && isNonEmptyString(declaration.declaration_version))) {
+    return null;
+  }
+  const content = cloneJson(declaration) as Record<string, unknown>;
+  const collection = isRecord(content.extensions) ? content.extensions[COLLECTION_PROFILE_URI] : undefined;
+  if (isRecord(collection)) {
+    delete collection.declared_source_id;
+  }
+  return { digest: connectorDeclarationDigest(content), sourceId, version: declaration.declaration_version };
+}
+
+/** Throwing here ends the publication's transaction, so the content accepted first stays and nothing is disabled. */
+function assertAcceptedSourceDeclaration(
+  offered: { digest: string; sourceId: string; version: string },
+  acceptedDigest: string | undefined
+): void {
+  if (acceptedDigest !== offered.digest) {
+    throw invalidConnectorManifest(
+      `Source description ${offered.sourceId} version ${offered.version} is already registered with different content. Give the changed description a new declaration_version.`,
+      DECLARATION_EQUIVOCATION
+    );
+  }
+}
+
 interface DerivedInputs {
   /** Inputs of the record columns: cursor_value, semantic_time, primary_key_text. */
   readonly columns: string;
@@ -4702,6 +4738,23 @@ async function persistManifestAndAdvanceGenerations(
         if (options.replaceAcceptedDigest) await recordDefinitionOriginPostgres(client, connectorId, "shipped");
         return false;
       }
+      const offered = sourceDeclarationRevisionOf(persistedManifestJson);
+      if (offered) {
+        // The stored declaration goes first: it is the accepted content of a version from before these were kept.
+        for (const revision of [sourceDeclarationRevisionOf(previous), offered]) {
+          if (!revision) continue;
+          await client.query(
+            `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
+             VALUES($1, $2, $3) ON CONFLICT DO NOTHING`,
+            [revision.sourceId, revision.version, revision.digest]
+          );
+        }
+        const accepted = await client.query<{ content_digest: string }>(
+          "SELECT content_digest FROM connector_accepted_declarations WHERE connector_id = $1 AND declaration_version = $2",
+          [offered.sourceId, offered.version]
+        );
+        assertAcceptedSourceDeclaration(offered, accepted.rows[0]?.content_digest);
+      }
       const connectorInstanceIds = await lockConnectionsOfConnector(client, connectorId);
       if (identityMove) {
         await moveSourceIdentityPostgres(client, identityMove);
@@ -4829,6 +4882,22 @@ async function persistManifestAndAdvanceGenerations(
     ) {
       if (options.replaceAcceptedDigest) recordDefinitionOriginSqlite(connectorId, "shipped");
       return false;
+    }
+    const offered = sourceDeclarationRevisionOf(persistedManifestJson);
+    if (offered) {
+      // The stored declaration goes first: it is the accepted content of a version from before these were kept.
+      for (const revision of [sourceDeclarationRevisionOf(existing?.manifest), offered]) {
+        if (!revision) continue;
+        execDynamicSqlAcknowledged(
+          `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
+           VALUES(?, ?, ?) ON CONFLICT DO NOTHING`,
+          [revision.sourceId, revision.version, revision.digest]
+        );
+      }
+      const accepted = db
+        .prepare("SELECT content_digest FROM connector_accepted_declarations WHERE connector_id = ? AND declaration_version = ?")
+        .get<{ content_digest: string }>(offered.sourceId, offered.version);
+      assertAcceptedSourceDeclaration(offered, accepted?.content_digest);
     }
     if (identityMove) {
       moveSourceIdentitySqlite(identityMove);

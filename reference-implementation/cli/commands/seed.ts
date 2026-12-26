@@ -377,7 +377,7 @@ async function registerManifest(asUrl: string | true, manifest: SeedManifest): P
   // declaration_equivocation is not: the content changed under the same version.
   if (res.status === 409 && text.includes("declaration_equivocation")) {
     throw new Error(
-      `register manifest rejected: the connector declares different content under an already-registered version. Bump \`version\` in the manifest and seed again. ${text}`
+      `register manifest rejected: the connector declares different content under an already-registered version. Bump \`version\` in the manifest, and \`declaration_version\` when it carries its own source description, and seed again. ${text}`
     );
   }
   if (res.status !== 201 && res.status !== 200 && res.status !== 409) {

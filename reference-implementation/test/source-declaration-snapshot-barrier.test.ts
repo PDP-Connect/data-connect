@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { accessTokenIdOf } from "../lib/access-token-id.ts";
-import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
+import { FIXTURE_PUBLISHER, withContentDeclarationVersion } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -377,7 +377,7 @@ test("source declaration snapshot survives same-version replacement and deletion
         { id: "artists-basic", label: "Basic artists", streams: [{ name: "top_artists", view: "basic" }] },
       ],
     };
-    await registerConnector(manifestWithPreset);
+    await registerConnector(withContentDeclarationVersion(manifestWithPreset));
     const presetStarted = await initiateGrant({
       authorization_details: [
         {
@@ -828,7 +828,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
         stream.name === "top_artists" ? { ...stream, primary_key: ["id", "name"] } : stream
       ),
     };
-    await registerConnector(compoundManifest);
+    await registerConnector(withContentDeclarationVersion(compoundManifest));
     await assert.rejects(
       () =>
         reviewNewRequest({

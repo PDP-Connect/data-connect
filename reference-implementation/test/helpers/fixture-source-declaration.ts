@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
+
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../../server/source-declaration-legacy-collection.ts";
 
 export const FIXTURE_PUBLISHER = "https://publishers.pdpp.test/fixtures";
@@ -37,6 +39,16 @@ export function withReauthoredFixtureDeclaration<T extends object>(manifest: T):
   const sourceId = declaration?.source?.id;
   if (typeof sourceId !== "string") throw new Error("Stored fixture manifest must retain its source identity");
   return withFixtureSourceDeclaration(manifest, { sourceId });
+}
+
+/**
+ * Gives a hand-written source description a declaration_version taken from its content, as published connectors have.
+ * A test can then register changed content of one source again without inventing a version each time.
+ */
+export function withContentDeclarationVersion<T extends object>(manifest: T): T {
+  const declaration = (manifest as Record<string, unknown>).source_declaration as Record<string, unknown>;
+  const digest = createHash("sha256").update(JSON.stringify({ ...declaration, declaration_version: "" })).digest("hex");
+  return { ...manifest, source_declaration: { ...declaration, declaration_version: `fixture-content:sha256:${digest}` } };
 }
 
 const NON_SLUG_CHARACTER = /[^a-z0-9._-]/;
