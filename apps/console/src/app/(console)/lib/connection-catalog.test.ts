@@ -107,7 +107,6 @@ const TIMELINE_API_DISTINCTION_RE = /not exposed by Google's documented Data Por
 const TIMELINE_NO_SIGN_IN_RE = /no Google account sign-in is used/i;
 const GOOGLE_DEPLOYMENT_BLOCKER_RE = /GOOGLE_DATAPORTABILITY_CLIENT_ID/;
 const OWNER_INTENT_URL_RE = /\/v1\/owner\/connections\/intents$/;
-const LIVE_VALIDATION_RE = /live validation/i;
 const NOT_YET_SHIPPED_RE = /does not yet ship/i;
 
 function canonicalKeyFromManifestId(connectorId: string): string {
@@ -659,9 +658,7 @@ test("requested-connector reachability: Google Calendar/Contacts show honest non
       assert.notEqual(guidance, "This dashboard cannot add this source yet.", `${key}: must not be silently generic`);
       assert.ok(guidance.length > 0, `${key}: guidance must be non-empty`);
       if (entry.disposition === "provider_auth_proof_gated") {
-        // Copy must be accurate: the flow is code-complete/tested, not "not
-        // shipped" — and must not claim a live account was tested.
-        assert.match(guidance, LIVE_VALIDATION_RE);
+        assert.equal(guidance, "This version of DataConnect can’t add this source.");
         assert.doesNotMatch(guidance, NOT_YET_SHIPPED_RE);
       }
     }

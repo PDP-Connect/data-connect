@@ -47,7 +47,7 @@ const CONFIRM_GUARD_RE = /confirm\s*!==\s*"yes"|confirm\s*===\s*"yes"/;
 const REVOKE_CALL_RE = /endAccess\(\{ action: "revoke", grant_ids: ids/;
 const CUMULATIVE_FETCH_RE = /getCumulativeClientAccess\(packageId\)/;
 const CUMULATIVE_SECTION_RE = /title="Cumulative client access"/;
-const CUMULATIVE_EXPERIMENTAL_RE = /Reference-experimental/;
+const CUMULATIVE_REMOVAL_RE = /You can remove each approval by itself\./;
 const CUMULATIVE_LINEAGE_LINK_RE = /\/apps\/grant-packages\/\$\{encodeURIComponent\(member\.package_id\)\}/;
 const PARENT_LINK_RE = /\/apps\/grant-packages\/\$\{encodeURIComponent\(pkg\.parent_package_id\)\}/;
 const CUMULATIVE_IFACE_RE = /export interface CumulativeClientAccess/;
@@ -126,11 +126,11 @@ test("revoke server action enforces confirm_revoke=yes before ending access", as
   assert.ok(confirmIdx < revokeIdx, "confirm_revoke guard must precede the endAccess call in source order");
 });
 
-test("package detail page renders the reference-experimental cumulative per-client lineage view", async () => {
+test("package detail page renders the cumulative per-client lineage view", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(src, CUMULATIVE_FETCH_RE, "page must fetch the cumulative client access view");
   assert.match(src, CUMULATIVE_SECTION_RE, "page must render a cumulative client access section");
-  assert.match(src, CUMULATIVE_EXPERIMENTAL_RE, "cumulative view must carry the reference-experimental label");
+  assert.match(src, CUMULATIVE_REMOVAL_RE, "cumulative view must say that each approval can be removed by itself");
   assert.match(src, CUMULATIVE_LINEAGE_LINK_RE, "lineage members must link to their own package detail pages");
   assert.match(src, PARENT_LINK_RE, "a linked package must surface a pivot to its parent package");
 });

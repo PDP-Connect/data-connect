@@ -409,7 +409,7 @@ test("Add shows the default development note when the manifest supplies only a r
     lifecycleFor: () => installed(practiceSource),
   });
   const html = renderWithEarly(React.createElement(AddSourceList, { model, query: practiceName }));
-  assert.ok(html.includes("In development: this connector’s setup path is implemented, but no live run against a real account has proven it yet. Test it with non-critical data."));
+  assert.ok(html.includes("This version of DataConnect can’t add this source."));
   assert.ok(!html.includes(rationale));
 });
 
