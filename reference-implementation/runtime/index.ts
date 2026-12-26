@@ -1080,6 +1080,8 @@ interface AcceptedKeysStore {
   distinctCount: (stream: string) => number;
   /** Whether this run's flush proved a record with this key accepted. */
   has: (stream: string, key: string) => boolean;
+  /** Distinct keys of `stream` that the RS rejected and never accepted in this run. */
+  rejectedCount: (stream: string) => number;
   /**
    * Of `keys` for the (`stream`, `parentStream`) coverage boundary: the keys
    * a record the RS rejected and never accepted answers for.
@@ -1116,6 +1118,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
   let hasStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let insertRefStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let rejectedStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
+  let rejectedCountStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
 
   function ensureOpen(): void {
     if (db) {
@@ -1160,6 +1163,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
     );
     const refsFor = "FROM record_refs r WHERE r.stream = ? AND r.ref = ? AND r.parent IN (?, ?)";
     rejectedStmt = db.prepare(`SELECT 1 AS hit ${refsFor} AND r.accepted = 0 LIMIT 1`);
+    rejectedCountStmt = db.prepare("SELECT COUNT(*) AS c FROM record_refs WHERE stream = ? AND parent = ? AND accepted = 0");
   }
 
   return {
@@ -1187,6 +1191,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       hasStmt = null;
       insertRefStmt = null;
       rejectedStmt = null;
+      rejectedCountStmt = null;
       if (dir) {
         try {
           rmSync(dir, { force: true, recursive: true });
@@ -1201,6 +1206,10 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
         return 0;
       }
       const row = countStmt.get(stream) as { c: number } | undefined;
+      return row?.c ?? 0;
+    },
+    rejectedCount(stream: string): number {
+      const row = rejectedCountStmt?.get(stream, OWN_KEY_PARENT) as { c: number } | undefined;
       return row?.c ?? 0;
     },
     has(stream: string, key: string): boolean {
@@ -3004,9 +3013,9 @@ export function createJsonlLineDispatcher(): {
  * have that many DISTINCT (stream, key) tuples this run's own flush proved
  * durably accepted. Emitting the same key N times and claiming `emitted: N`
  * fails here because `acceptedKeysDb` collapses repeats via `INSERT OR
- * IGNORE`. Rejected records never entered the set, so this also closes
- * claiming coverage over records the RS permanently rejected — no separate
- * subtraction term is needed.
+ * IGNORE`. A connector also counts the records the RS permanently rejected:
+ * it cannot know of them. The caller moves those from `emitted` to `gapped`
+ * first, so they never pass as covered.
  */
 function assertStreamEvidenceEmittedMatchesAcceptedKeys(
   stream: string,
@@ -6041,15 +6050,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const evidenceStream = msg.stream as string;
       const evidenceConsidered = msg.considered as number;
       const outcomes = msg.outcomes as StreamEvidenceOutcomes;
-      // The connector emitted these records, but the run holds a gap for each instead. One that this run also stored
-      // in an earlier copy counts once, as emitted; its gap stays open for the copy that is missing.
+      // The connector counts every record it sent as emitted; it is not told which ones were not stored. Those move to
+      // `gapped`: the ones that cannot be stored, and the ones the server refused, with or without a gap of their own.
+      // One that this run also stored in another copy counts once, as emitted.
       const unstorable = [...unstorableRecordGaps.reportedKeys(evidenceStream)];
-      const notStored = unstorable.filter((key) => !acceptedKeysDb.has(evidenceStream, key)).length;
-      const countedAsEmitted = new Set(
-        unstorable
-          .filter((key) => acceptedKeysDb.has(evidenceStream, key))
-          .flatMap((key) => [...unstorableRecordGaps.openGapIds(evidenceStream, key)])
-      );
+      const alsoRejected = acceptedKeysDb.rejectedKeys(evidenceStream, OWN_KEY_PARENT, unstorable);
+      const notStored =
+        unstorable.filter((key) => !(acceptedKeysDb.has(evidenceStream, key) || alsoRejected.has(key))).length +
+        acceptedKeysDb.rejectedCount(evidenceStream);
       const evidenceEmitted = outcomes.emitted - notStored;
       const evidenceGapped = outcomes.gapped + notStored;
       const normalizedEvidencePayload = {
@@ -6104,10 +6112,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         assertStreamEvidenceEmittedMatchesAcceptedKeys(evidenceStream, evidenceEmitted, acceptedKeysDb);
         assertStreamEvidenceGappedMatchesDurableGaps(
           evidenceStream,
-          evidenceGapped,
-          durableDetailGaps.filter(
-            (gap) => !(countedAsEmitted.has(gap.gap_id) || unstorableRecordGaps.refusedGapIds().has(gap.gap_id))
-          )
+          outcomes.gapped,
+          durableDetailGaps.filter((gap) => !unstorableRecordGaps.madeGapIds().has(gap.gap_id))
         );
       }
 
@@ -6989,7 +6995,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
 
     reportRefusedRecord = async (stream, recordKey, cause) => {
-      if (unstorableRecordGaps.refusedGapIds().size >= MAX_REFUSED_RECORD_GAPS) {
+      if (unstorableRecordGaps.refusedCount() >= MAX_REFUSED_RECORD_GAPS) {
         return;
       }
       const gapKey = refusedRecordGapKey(recordKey);
