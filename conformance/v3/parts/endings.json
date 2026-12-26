@@ -1,0 +1,91 @@
+{
+  "ownerEndings": {
+    "evidence": {
+      "test": "reference-implementation/test/ending-inventory.test.ts",
+      "name": "every route that can end a permission is in one of the two lists"
+    },
+    "interfaces": [
+      {
+        "id": "access-endings",
+        "kind": "programmatic",
+        "route": "POST /_ref/access-endings (disconnect_client)",
+        "source": "reference-implementation/server/routes/ref-access-endings.ts",
+        "use": "builtin-programmatic"
+      },
+      {
+        "id": "access-endings-review",
+        "kind": "interactive",
+        "route": "GET /_ref/access-endings/review; POST /_ref/access-endings",
+        "source": "reference-implementation/server/routes/ref-access-endings.ts",
+        "use": "builtin-interactive"
+      },
+      {
+        "id": "grant-revoke",
+        "kind": "programmatic",
+        "route": "POST /grants/:grantId/revoke",
+        "source": "reference-implementation/server/routes/as-grant-revoke.ts",
+        "use": "revoke"
+      },
+      {
+        "id": "access-endings-decommission",
+        "kind": "programmatic",
+        "route": "POST /_ref/access-endings (decommission)",
+        "source": "reference-implementation/server/routes/ref-access-endings.ts",
+        "use": "decommission"
+      },
+      {
+        "id": "registered-client-delete",
+        "kind": "programmatic",
+        "route": "DELETE /oauth/register/:clientId",
+        "source": "reference-implementation/server/routes/as-dcr.ts",
+        "use": "not-driven"
+      },
+      {
+        "id": "client-document-delete",
+        "kind": "programmatic",
+        "route": "DELETE /_ref/cimd-client-documents/:documentId",
+        "source": "reference-implementation/server/routes/ref-admin.ts",
+        "use": "not-driven"
+      },
+      {
+        "id": "person-leaves",
+        "kind": "interactive",
+        "route": "POST /owner/people/leave",
+        "source": "reference-implementation/server/owner-people-routes.ts",
+        "use": "not-driven"
+      }
+    ],
+    "separate": [
+      {
+        "route": "POST /oauth/revoke",
+        "source": "reference-implementation/server/routes/as-token-revocation.ts",
+        "why": "The app ends its own access; the choice is the owner's and is offered to them afterwards."
+      },
+      {
+        "route": "POST /oauth/grant-lifecycle",
+        "source": "reference-implementation/server/routes/as-grant-lifecycle.ts",
+        "why": "The app ends or replaces its own access; the owner is not the one acting."
+      },
+      {
+        "route": "POST /oauth/authorize/consent-challenges/:challenge/accept",
+        "source": "reference-implementation/server/routes/as-authorize.ts",
+        "why": "Server clean-up: a hosted approval that failed part way takes back what it had just issued."
+      },
+      {
+        "route": "POST /oauth/authorize/mcp-package",
+        "source": "reference-implementation/server/routes/as-authorize.ts",
+        "why": "Server clean-up: a hosted approval that failed part way takes back what it had just issued."
+      },
+      {
+        "route": "POST /oauth/authorize/mcp-package/confirm",
+        "source": "reference-implementation/server/routes/as-authorize.ts",
+        "why": "Server clean-up: a hosted approval that failed part way takes back what it had just issued."
+      },
+      {
+        "route": "POST /owner/people/:personId/access",
+        "source": "reference-implementation/server/owner-people-routes.ts",
+        "why": "An admin pauses or removes somebody else: nothing is chosen for that person, who is offered the choice later."
+      }
+    ]
+  }
+}

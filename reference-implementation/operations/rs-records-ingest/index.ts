@@ -33,6 +33,7 @@
  *   `process` / `process.env`.
  */
 
+import { storableRecord } from "../../lib/storable-text.ts";
 import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../../lib/whole-number-digits.ts";
 
 export interface RecordsIngestInput {
@@ -368,7 +369,7 @@ function parseRecordLines(lines: readonly Buffer[], streamName: string): ParsedR
       continue;
     }
     try {
-      const parsed = JSON.parse(decoded) as Record<string, unknown>;
+      const parsed = storableRecord(JSON.parse(decoded) as Record<string, unknown> | null);
       parsedInputs.push({ inputIndex: lineIndex, parsedRecord: { ...parsed, stream: streamName }, rawLine: line });
     } catch (err) {
       // Malformed NDJSON is permanent by construction: the same bytes will

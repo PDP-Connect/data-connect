@@ -1002,25 +1002,13 @@ function rejectMissingHostedMcpSelection(
 // re-resolve that same snapshot FRESH — a real second read of connector
 // manifests and active bindings, not a reuse of anything from the GET — and
 // require the freshly computed digest to match what the POST carried.
-// Reject if the carried digest is present but tampered/mismatched, or if the
+// Reject if the carried digest is missing, tampered or mismatched, or if the
 // fresh re-resolve itself fails: a failed re-resolve is not evidence the
 // original digest was still valid, so it must not silently pass through to
-// minting. On rejection: typed re-render with a digest for the CURRENT
+// minting, and a submission without a digest does not say what the owner
+// reviewed. On rejection: typed re-render with a digest for the CURRENT
 // state (so the owner's next submission binds to what's actually there
 // now), nothing minted, no side effect has run yet.
-//
-// A submission with NO `review_digest` field at all skips this check
-// entirely rather than being rejected as stale — "absent" and "stale" are
-// different failures with different existing contracts (a request missing
-// required picker fields already fails downstream, e.g.
-// `rejectMissingHostedMcpSelection`; a request whose active-binding lookup
-// itself fails already gets a typed 500 from the approval route).
-// Conflating "never carried a digest" with "carried a stale one" would
-// duplicate and reshape those existing, independently-tested error
-// contracts. This keeps the guard strictly additive: it can only make a
-// request that DID carry a digest fail closed when that digest turns out
-// to be wrong; it never changes what happens to a request that never
-// claimed to have reviewed anything.
 async function verifyHostedMcpPickerReview(
   req: RouteRequest,
   res: RouteResponse,
@@ -1031,7 +1019,14 @@ async function verifyHostedMcpPickerReview(
 ): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
   const carriedDigest = typeof body.review_digest === "string" ? body.review_digest : null;
   if (!carriedDigest) {
-    return { stale: false, displayValues: [] };
+    await renderHostedMcpPickerValidationPage(
+      req,
+      res,
+      ctx,
+      "We couldn't confirm what you approved. Review this request and approve again.",
+      client
+    );
+    return { stale: true };
   }
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   let fresh: Awaited<ReturnType<typeof resolveHostedMcpPickerSnapshot>>;

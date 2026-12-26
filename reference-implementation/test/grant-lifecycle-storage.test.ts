@@ -51,12 +51,26 @@ test("SQLite retained report replays preserve the answer, content, and grant bou
     assert.ok("grants" in different);
     assert.deepEqual(await counts(), [2, 0]);
 
+    // The first report again, after a correction, corrects the correction. Then it is the latest, and a repeat changes nothing.
+    now += 1000;
+    const back = await assessOrdered(["grant-one"], report, client, now);
+    assert.ok("grants" in back);
+    const answered = back.grants[0];
+    assert.ok(answered && "assessed_at" in answered);
+    assert.equal(answered.assessed_at, new Date(now).toISOString());
+    const shown = (await readOwnerGrantLifecycles(["grant-one"], scopeFor("owner-a"))).get("grant-one")?.erasure?.exceptions;
+    assert.deepEqual(shown?.at(-1)?.retained_until, shown?.at(0)?.retained_until);
+    assert.deepEqual(await counts(), [3, 0]);
+    now += 1000;
+    assert.deepEqual(await assessOrdered(["grant-one"], report, client, now), back);
+    assert.deepEqual(await counts(), [3, 0]);
+
     const other = { ...report, instructionId: "instruction-two" };
     const otherFirst = await assessOrdered(["grant-two"], other, client, now);
     assert.ok("grants" in otherFirst);
     now += 2000;
     assert.deepEqual(await assessOrdered(["grant-two"], other, client, now), otherFirst);
-    assert.deepEqual(await counts(), [2, 1]);
+    assert.deepEqual(await counts(), [3, 1]);
   } finally {
     closeDb();
   }

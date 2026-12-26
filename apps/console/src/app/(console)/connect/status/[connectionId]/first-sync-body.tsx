@@ -7,12 +7,14 @@ import Link from "next/link";
 import { buttonClass } from "../../../components/button.tsx";
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { Row, RowGroup } from "../../../components/row.tsx";
+import { RunProgressLine } from "../../../components/run-progress.tsx";
 import { TechnicalDetailsLink } from "../../../components/technical-details-link.tsx";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import { recordCountLabel } from "../../../lib/record-count-label.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { durationWords } from "../../../syncs/[runId]/one-sync-model.ts";
 import { ConnectTask, ConnectWorkingMark } from "../../../sources/add/connect-parts.tsx";
+import { QuestionRow } from "../../question-row.tsx";
 import { resultHref, sourceDetailHref } from "./connect-status-links.ts";
 import { headingWords, type FirstSyncOutcome, type OutcomeLink } from "./first-sync-outcome.ts";
 import { StopCopying } from "./stop-copying.tsx";
@@ -72,7 +74,7 @@ export function FirstSyncBody({
   retryAction?: FormAction;
   retryFailed?: boolean;
 }) {
-  const { collected, missing, progress } = outcome;
+  const { askNow, collected, missing, notCopied, progress } = outcome;
   // The page re-renders on its own refresh, so this stays current without a timer.
   const elapsed = progress?.startedAt ? durationWords(progress.startedAt, new Date().toISOString()) : null;
   const crumb = connectorId
@@ -93,6 +95,7 @@ export function FirstSyncBody({
       >
         <div className="rr-g-stack">
           {progress ? <ConnectWorkingMark label={progress.label} /> : null}
+          {progress?.done ? <RunProgressLine progress={progress.done} /> : null}
           {elapsed ? <p className="text-muted-foreground" role="status">{words.runningFor(elapsed)}</p> : null}
           {progress?.signedIn ? <p className="text-muted-foreground" role="status">{words.signedIn}</p> : null}
           {collected?.length ? (
@@ -110,9 +113,16 @@ export function FirstSyncBody({
               </RowGroup>
             </div>
           ) : null}
+          {askNow ? <p>{askNow.sentence}</p> : null}
+          {askNow?.question ? <RowGroup label={words.tryAsking}><QuestionRow question={askNow.question} /></RowGroup> : null}
           {missing?.length ? (
             <RowGroup label={words.missing}>
               {missing.map((gap) => <Row key={gap.stream ?? ""} label="missing" name={gap.label} second={gap.message} />)}
+            </RowGroup>
+          ) : null}
+          {notCopied?.length ? (
+            <RowGroup label={words.notIncluded}>
+              {notCopied.map((limit) => <Row key={limit.sentence} name={limit.label} second={limit.sentence} />)}
             </RowGroup>
           ) : null}
           {outcome.note ? <p className="text-muted-foreground">{outcome.note}</p> : null}

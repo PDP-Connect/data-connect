@@ -109,6 +109,22 @@ if [[ "$IMAGE_BUILD" != "1" ]]; then
   docker build --target core --build-arg "PDPP_REFERENCE_REVISION=$revision" --tag "$IMAGE" "$REPOSITORY_ROOT"
 fi
 
+# Each run signs in with a key of its own. The public half goes into the client
+# metadata document that the ingress serves; the private half is only ever in
+# this process and the smoke's browser process, never in a file.
+CLIENT_PRIVATE_KEY="$(node -e '
+  const { generateKeyPairSync } = require("node:crypto");
+  const { chmodSync, readFileSync, writeFileSync } = require("node:fs");
+  const [template, output] = process.argv.slice(1);
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = { ...publicKey.export({ format: "jwk" }), alg: "RS256", kid: "docker-core-smoke-key", use: "sig" };
+  const metadata = { ...JSON.parse(readFileSync(template, "utf8")), jwks: { keys: [key] } };
+  // The ingress reads this file as another user, so the mode does not depend on the umask.
+  writeFileSync(output, JSON.stringify(metadata));
+  chmodSync(output, 0o644);
+  process.stdout.write(privateKey.export({ format: "pem", type: "pkcs8" }));
+' "$REPOSITORY_ROOT/scripts/fixtures/docker-core-smoke-cimd.json" "$TEMP_ROOT/docker-core-smoke-cimd.json")"
+
 docker network create --ipv6=false --subnet "$NETWORK_SUBNET" "$NETWORK" >/dev/null || { echo "docker-core-demo-smoke: cannot create $NETWORK_SUBNET; remove a leftover pdpp-core-demo-*-network or set PDPP_CORE_SMOKE_SUBNET" >&2; exit 1; }
 docker volume create "$VOLUME" >/dev/null
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$TEMP_ROOT/tunnel.key" -out "$TEMP_ROOT/tunnel.crt" -days 1 -subj "/CN=$TUNNEL_HOST" -addext "subjectAltName=DNS:$TUNNEL_HOST,DNS:$CIMD_HOST" >/dev/null 2>&1
@@ -162,18 +178,18 @@ docker run --detach --name "$PROXY_CONTAINER" --log-driver none \
   --volume "$TEMP_ROOT/nginx.conf:/etc/nginx/nginx.conf:ro" \
   --volume "$TEMP_ROOT/tunnel.crt:/etc/nginx/tunnel.crt:ro" \
   --volume "$TEMP_ROOT/tunnel.key:/etc/nginx/tunnel.key:ro" \
-  --volume "$REPOSITORY_ROOT/scripts/fixtures/docker-core-smoke-cimd.json:/srv/cimd/docker-core-smoke-cimd.json:ro" \
+  --volume "$TEMP_ROOT/docker-core-smoke-cimd.json:/srv/cimd/docker-core-smoke-cimd.json:ro" \
   --pull=never "${PDPP_CORE_SMOKE_NGINX_IMAGE:-nginx:1.29-alpine}" >/dev/null
 
 setup_token="$(wait_for_setup_token)"
 # The helper lives in /app so ESM resolves the image's own Patchright package.
 docker cp "$REPOSITORY_ROOT/scripts/docker-core-demo-smoke-browser.mjs" "$CORE_CONTAINER:/app/scripts/docker-core-demo-smoke-browser.mjs"
 docker cp "$REPOSITORY_ROOT/scripts/docker-core-add-source-trace.mjs" "$CORE_CONTAINER:/app/scripts/docker-core-add-source-trace.mjs"
-docker cp "$REPOSITORY_ROOT/scripts/fixtures/docker-core-smoke-private-key.pem" "$CORE_CONTAINER:/app/scripts/fixtures/docker-core-smoke-private-key.pem"
 docker exec \
   --env "PDPP_CORE_SMOKE_ORIGIN=$ORIGIN" \
   --env "PDPP_CORE_SMOKE_SETUP_TOKEN=$setup_token" \
   --env "PDPP_CORE_SMOKE_OWNER_PASSWORD=$OWNER_PASSWORD" \
+  --env "PDPP_CORE_SMOKE_CLIENT_PRIVATE_KEY=$CLIENT_PRIVATE_KEY" \
   --env PDPP_DATA_DIR=/var/lib/pdpp \
   --workdir /app \
   "$CORE_CONTAINER" node --import tsx scripts/docker-core-demo-smoke-browser.mjs

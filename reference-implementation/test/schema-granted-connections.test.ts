@@ -534,7 +534,6 @@ interface WireStream {
   consent_time_field?: string;
   sort_field?: string;
   field_capabilities?: Record<string, unknown>;
-  freshness?: { captured_at?: string; status?: string };
   granted_connections?: GrantedConnection[];
   instance_ids?: string[];
   name: string;
@@ -710,7 +709,6 @@ test("client metadata uses the approving subject's granted instance and never ow
       assert.equal(schemaResponse.status, 200, JSON.stringify(schemaResponse.body));
       const schemaBody = asRecord(schemaResponse.body);
       const schemaStream = findStream(at(schemaBody.connectors as WireConnector[], 0), STREAM);
-      assert.equal(schemaStream.freshness?.captured_at, hostedTimestamp);
       assertHandlesOnly(schemaStream.instance_ids ?? [], 1, JSON.stringify(schemaBody));
 
       const connectorsResponse = await fetchJson(`${rsUrl}/v1/connectors`, { headers });
@@ -719,7 +717,6 @@ test("client metadata uses the approving subject's granted instance and never ow
       const connector = at(connectorsBody.data as Array<{ streams: Record<string, unknown>[] }>, 0);
       const connectorStream = at(connector.streams, 0);
       assert.equal(connectorStream.record_count, 1);
-      assert.equal((connectorStream.freshness as { captured_at?: string }).captured_at, hostedTimestamp);
 
       const streamResponse = await fetchJson(`${rsUrl}/v1/streams/${STREAM}`, { headers });
       assert.equal(streamResponse.status, 200, JSON.stringify(streamResponse.body));
@@ -729,11 +726,9 @@ test("client metadata uses the approving subject's granted instance and never ow
       assertHandlesOnly((streamBody.freshness as { instance_id: string }[]).map((entry) => entry.instance_id), 1, JSON.stringify(streamBody));
 
       const serialized = JSON.stringify([schemaBody, connectorsBody, streamBody]);
-      assert.equal(
-        serialized.includes(ownerLocalTimestamp),
-        false,
-        "owner_local freshness leaked into hosted metadata"
-      );
+      for (const timestamp of [ownerLocalTimestamp, hostedTimestamp]) {
+        assert.equal(serialized.includes(timestamp), false, "an app is not told when a record last changed");
+      }
       assert.equal(serialized.includes(INSTANCE_A), false, "owner_local instance leaked into hosted metadata");
     },
     {

@@ -19,9 +19,13 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
-import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
+import {
+  __setLexicalBackfillPhaseHookForTest,
+  lexicalIndexBackfillForManifest,
+} from "../server/search.ts";
+import { __setLexicalPageRetryWaitForTest } from "../server/search-priority.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
-import { computeSemanticEntries, makeStubBackend } from "../server/search-semantic.ts";
+import { computeSearchIndexHealth, computeSemanticEntries, makeStubBackend } from "../server/search-semantic.ts";
 import { queueStartupSearchIndexRetry } from "../server/startup-search-index-retry.ts";
 import { bumpStorageGeneration, currentStorageGeneration } from "../server/storage-generation.ts";
 import {
@@ -30,6 +34,7 @@ import {
   markStartupSearchIndexFailure,
 } from "../server/stores/search-index-dirty-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { intelMacSemanticBackend } from "./helpers/intel-mac-semantic-backend.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const RETAINED_PG_TABLES = [
@@ -707,14 +712,17 @@ test("a start that loses its turn inside a word rebuild asks for a full check", 
     })),
   });
   // The first pass indexes the subjects. The second is the start's rebuild for the update: its page
-  // stands, and then the source is busy.
+  // stands, and then the source stays busy until the pass has used up its tries.
   let passes = 0;
+  let busy = false;
+  __setLexicalPageRetryWaitForTest(1);
   __setLexicalBackfillPhaseHookForTest((point) => {
     if (point === "before-meta-publication") {
       passes += 1;
     } else if (point === "after-page-upsert" && passes === 2) {
-      throw new ConnectorInstanceAdmissionError();
+      busy = true;
     }
+    if (busy) throw new ConnectorInstanceAdmissionError();
   });
   try {
     const run = await startOverRetainedRecord({
@@ -752,6 +760,7 @@ test("a start that loses its turn inside a word rebuild asks for a full check", 
     }
   } finally {
     __setLexicalBackfillPhaseHookForTest(null);
+    __setLexicalPageRetryWaitForTest(null);
   }
 });
 
@@ -778,6 +787,17 @@ test("no ticket is queued when no semantic backend is configured or the connecto
     assert.equal((await retainedTickets(lexicalOnly.connector_id)).length, 0, "no semantic_fields declared");
   } finally {
     await noFields.finish();
+  }
+});
+
+test("a Mac with an Intel chip starts as if no search model was set up: no ticket, and no source behind", async () => {
+  const run = await startOverRetainedRecord({ backend: intelMacSemanticBackend() });
+  try {
+    await run.server.startupBackfillDone;
+    assert.equal((await retainedTickets()).length, 0);
+    assert.deepEqual(await computeSearchIndexHealth(), { cause: "no_backend", kind: "broken" });
+  } finally {
+    await run.finish();
   }
 });
 

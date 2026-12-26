@@ -279,3 +279,37 @@ for (const [label, row] of [
     assert.equal(recordUrls.length, 0);
   });
 }
+
+test("a search in a part of the data carries its scope, and a search of everything none", async (t) => {
+  const { searchRecordsHybrid, searchRecordsLexical } = await client;
+  const sent: (string | null)[] = [];
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(new Headers(init?.headers).get("x-dc-search-scope"));
+    return Response.json({ data: [], has_more: false, object: "list" });
+  });
+  const everything = { connections: [], excludeConnections: [], excludeStreams: [], streams: [] };
+  const scope = { ...everything, connections: ["cin_a"], excludeStreams: ["caf\u00e9"] };
+  for (const search of [searchRecordsLexical, searchRecordsHybrid]) {
+    await search("q", { scope });
+    await search("q", { scope: everything });
+  }
+  assert.deepEqual(sent.map((header) => header && JSON.parse(decodeURIComponent(header))), [scope, null, scope, null]);
+});
+
+test("the server accepts every parameter that the console sends with a search", async (t) => {
+  const { searchRecordsHybrid, searchRecordsLexical } = await client;
+  const operations = "../../../../../../reference-implementation/operations";
+  const { parseSearchLexicalParams } = await import(`${operations}/rs-search-lexical/index.ts`);
+  const { parseSearchHybridParams } = await import(`${operations}/rs-search-hybrid/index.ts`);
+  let query: Record<string, string> = {};
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    query = Object.fromEntries(new URL(String(input)).searchParams);
+    return Response.json({ data: [], has_more: false, object: "list" });
+  });
+  await searchRecordsLexical("q", { cursor: "c", limit: 25, streams: ["notes"] });
+  assert.deepEqual(Object.keys(query).sort(), ["cursor", "limit", "q", "streams"]);
+  assert.doesNotThrow(() => parseSearchLexicalParams(query));
+  await searchRecordsHybrid("q", { limit: 25, streams: ["notes"] });
+  assert.deepEqual(Object.keys(query).sort(), ["limit", "q", "streams"]);
+  assert.doesNotThrow(() => parseSearchHybridParams(query));
+});

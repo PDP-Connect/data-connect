@@ -599,7 +599,7 @@ test(
           );
           const bearers = await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds());
           assert.equal(bearers.find((bearer) => bearer.clientId === RUNTIME_CLIENT)?.internal, true);
-          assert.ok(bearers.some((bearer) => bearer.clientId === CONSOLE_CLIENT && bearer.internal === undefined));
+          assert.ok(bearers.some((bearer) => bearer.clientId === CONSOLE_CLIENT && bearer.ownPages === true && bearer.internal === undefined));
           assert.deepEqual(
             getDb().prepare("SELECT DISTINCT client_id FROM tokens ORDER BY client_id").all(),
             [{ client_id: RUNTIME_CLIENT }, { client_id: CONSOLE_CLIENT }],
@@ -621,6 +621,41 @@ test(
     },
     { PDPP_MANAGED_DESKTOP_HOST: "1" }
   )
+);
+
+test(
+  "only a key that the server gave to itself is listed as DataConnect's own pages",
+  withDataDir(async (dataDir) => {
+    const { server, asUrl } = await start(join(dataDir, "pdpp.sqlite"));
+    try {
+      const outsideIds = new Set<string>();
+      const consoleBearer = async () => (await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds()))
+        .filter((entry) => entry.clientId === CONSOLE_CLIENT && !outsideIds.has(entry.id))
+        .map(({ internal, ownPages }) => ({ internal, ownPages }));
+      // A sign-in that a person approved, with the client id of the pages.
+      const outside = await approveAs(CONSOLE_CLIENT);
+      assert.equal(await isActive(outside.access_token), true);
+      assert.deepEqual(await consoleBearer(), [{ internal: undefined, ownPages: undefined }], "an approved sign-in is an app");
+      for (const { id } of await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds())) outsideIds.add(id);
+
+      const cookie = await desktopSignIn(asUrl, "This computer");
+      const own = await mintLikeConsole(asUrl, cookie);
+      assert.deepEqual(await consoleBearer(), [{ internal: undefined, ownPages: true }]);
+
+      // Approved in the same session, a sign-in gets the same key. From then on the key is listed as an app.
+      const sessionIdHash = await ownerSessionHash(own, false);
+      assert.ok(sessionIdHash);
+      const device = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT);
+      const shared = await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT), { authorizationFence: { sessionIdHash } });
+      assert.equal(shared.access_token, own);
+      assert.deepEqual(await consoleBearer(), [{ internal: undefined, ownPages: undefined }], "it is an app like any other, with a way to remove it");
+      assert.equal(await mintLikeConsole(asUrl, cookie), own);
+      assert.deepEqual(await consoleBearer(), [{ internal: undefined, ownPages: undefined }], "the pages' next start does not take it back");
+      assert.equal(await isActive(own), true, "the key works as before");
+    } finally {
+      await stop(server);
+    }
+  })
 );
 
 /** The spine events of one type for one client, oldest first. */
@@ -811,7 +846,8 @@ test(
       const bearer = (await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds()))
         .find((entry) => entry.clientId === CONSOLE_CLIENT);
       assert.ok(bearer);
-      assert.equal(bearer.internal, undefined, "session authority alone leaves the bearer visible in inventory");
+      assert.equal(bearer.internal, undefined, "the bearer stays in the inventory");
+      assert.equal(bearer.ownPages, true, "it is named as DataConnect's own, because the server issued it to itself");
 
       assert.deepEqual(spineEvents("request.submitted", CONSOLE_CLIENT), [], "no submitted record for a request nobody decided");
       const [approval, ...more] = getDb()

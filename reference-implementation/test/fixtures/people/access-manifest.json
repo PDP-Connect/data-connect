@@ -719,7 +719,7 @@
 			"class": "public",
 			"evidence": "replayed",
 			"result": "not_applicable",
-			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session."
+			"reason": "Returns one registered connector manifest to a signed-in person: install-wide registry content, no person's data."
 		},
 		"AS GET /consent": {
 			"class": "person",
@@ -765,10 +765,9 @@
 		},
 		"AS GET /oauth/authorize": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the signed-in person's session, which names who the request is parked for; a parked request_uri is a bearer link that the first person to review it claims, and anyone else gets the answer for a request that does not exist. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B asked for access through a client that belongs to neither person and got the hosted picker page with none of A's things; A's own page lists A's sources. The replay removes the console address for this route only, so the server answers with its own page instead of redirecting to the console. Keyed by the signed-in person's session, which names who the request is parked for; a parked request_uri is a bearer link that the first person to review it claims, and anyone else gets the answer for a request that does not exist. Proof: \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
 			"readAuthority": "pending:S2",
 			"keyedBy": "the signed-in person's session, which names who the request is parked for; a parked request_uri is a bearer link that the first person to review it claims, and anyone else gets the answer for a request that does not exist",
 			"proof": [
@@ -791,10 +790,10 @@
 		},
 		"AS GET /oauth/authorize/mcp-package": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"reason": "Replayed: B named A's consent challenge in the hosted picker's address and got the answer for a challenge that names nothing (404, same body); the store reads a challenge only for the person it was parked for. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
 			"readAuthority": "pending:S2",
 			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
 			"proof": [
@@ -1274,10 +1273,11 @@
 		},
 		"AS POST /_ref/device-exporters/enroll": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the enrollment code, stored with the person who made it; a bare exchange attaches the computer to that person and a different signed-in person is refused. Proof: test/people-risks.test.ts \"an enrollment code made by one member cannot be redeemed under another member's sign-in\".",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"existence": "discloses",
+			"reason": "Replayed: B, signed in, presented the enrollment code A made and was refused 403 before anything was consumed; an unknown code answers 400, so B learns the code exists (it already held it). Keyed by the enrollment code, stored with the person who made it; a bare exchange attaches the computer to that person and a different signed-in person is refused. Proof: \"an enrollment code made by one member cannot be redeemed under another member's sign-in\".",
 			"readAuthority": "pending:S2",
 			"keyedBy": "the enrollment code, stored with the person who made it; a bare exchange attaches the computer to that person and a different signed-in person is refused",
 			"proof": [
@@ -1502,11 +1502,11 @@
 		},
 		"AS POST /introspect": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the token presented, looked up by hash; the answer describes that token's own grant and names no other (the route needs resource-server credentials, not a person's). Proof: test/people-protocol-credentials.test.ts \"introspection answers about the token it is given and names no other person's grant\".",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: the resource server's credentials with B's own access token got a 2xx answer with none of A's things; A's rows hash the same after it. Keyed by the token presented, looked up by hash; the answer describes that token's own grant and names no other (the route needs resource-server credentials, not a person's). Proof: \"introspection answers about the token it is given and names no other person's grant\".",
 			"readAuthority": "pending:S2",
+			"noTwin": "asks about B's own access token with the resource server's credentials, which no person holds; the request names no id of A's. Another person's token is the cited proof",
 			"keyedBy": "the token presented, looked up by hash; the answer describes that token's own grant and names no other (the route needs resource-server credentials, not a person's)",
 			"proof": [
 				{
@@ -1551,10 +1551,10 @@
 		},
 		"AS POST /oauth/authorize/mcp-package": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"reason": "Replayed: B named A's consent challenge in a picker submission and got the answer for a challenge that names nothing (404, same body); the store reads a challenge only for the person it was parked for. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
 			"readAuthority": "pending:S2",
 			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
 			"proof": [
@@ -1570,10 +1570,10 @@
 		},
 		"AS POST /oauth/authorize/mcp-package/cancel": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"reason": "Replayed: B named A's consent challenge in a refusal and got the answer for a challenge that names nothing (404, same body); the store reads a challenge only for the person it was parked for. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
 			"readAuthority": "pending:S2",
 			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
 			"proof": [
@@ -1589,10 +1589,10 @@
 		},
 		"AS POST /oauth/authorize/mcp-package/confirm": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: test/people-protocol-credentials.test.ts \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"reason": "Replayed: B named A's consent challenge in a confirmation and got the answer for a challenge that names nothing (404, same body); the store reads a challenge only for the person it was parked for. Keyed by the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing. Proof: \"a consent challenge or authorization request made for one person cannot be read or decided by the other\".",
 			"readAuthority": "pending:S2",
 			"keyedBy": "the consent challenge id (cc_…), which the store reads only for the signed-in person it was parked for; any other person gets the answer for an id that names nothing",
 			"proof": [
@@ -1655,11 +1655,11 @@
 		},
 		"AS POST /oauth/token": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the authorization code, device code or refresh token presented, looked up by hash; the person was bound to it at consent or device approval. Proof: test/people-protocol-credentials.test.ts \"an authorization code, its access token and its refresh token reach only the person who approved it\" and test/people-protocol-credentials.test.ts \"a device code polled for one person is answered with that person's token and no other's\".",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B redeemed B's own authorization code with B's verifier and got a 2xx answer with none of A's things; A's rows hash the same after it. Keyed by the authorization code, device code or refresh token presented, looked up by hash; the person was bound to it at consent or device approval. Proof: \"an authorization code, its access token and its refresh token reach only the person who approved it\" and \"a device code polled for one person is answered with that person's token and no other's\".",
 			"readAuthority": "pending:S2",
+			"noTwin": "redeems B's own authorization code; the route takes no sign-in, so the code and its verifier are the whole credential, and the request names no id of A's. A's code presented by B is the cited proof",
 			"keyedBy": "the authorization code, device code or refresh token presented, looked up by hash; the person was bound to it at consent or device approval",
 			"proof": [
 				{
@@ -1702,13 +1702,19 @@
 			"result": "not_applicable",
 			"reason": "Signs the caller's own nonce with the install's key and returns the public key; it reads no person's row (server/owner-auth.ts handleDesktopPairingIdentity)."
 		},
+		"AS POST /owner/this-computer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Answers only a caller that left a question in a file of the account this server runs under. Signs that question and the port of this server's own console with the install's key; it reads no person's row (server/owner-auth.ts handleThisComputerProof)."
+		},
 		"AS POST /owner/desktop-pairings/redeem": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the pairing code, stored with the person who made it; redeeming it opens a session for that person only. Proof: test/people-name-rule.test.ts \"a pairing code belongs to the person who made it\".",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B redeemed the pairing code B made and got a 2xx answer with none of A's things, and A's rows hash the same after it. Whose session the code opens is not checked by the replay; the cited proof asserts it. Keyed by the pairing code, stored with the person who made it; redeeming it opens a session for that person only. Proof: \"a pairing code belongs to the person who made it\".",
 			"readAuthority": "pending:S2",
+			"noTwin": "redeems B's own pairing code; the route takes no sign-in, so the code is the whole credential, and the request names no id of A's. A's code presented by B is the cited proof",
 			"keyedBy": "the pairing code, stored with the person who made it; redeeming it opens a session for that person only",
 			"proof": [
 				{
@@ -1981,10 +1987,9 @@
 		},
 		"RS DELETE /mcp": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_mcp_session",
-			"reason": "an MCP streaming session; the world holds no open MCP session to address",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: the transport keeps no session (stateless mode), so there is nothing to end; B's call got a 2xx answer with none of A's things and A's rows hash the same after it. The replay does not assert the body is empty.",
 			"readAuthority": "pending:S2"
 		},
 		"RS DELETE /v1/event-subscriptions/:subscription_id": {
@@ -2397,11 +2402,11 @@
 		},
 		"RS POST /_ref/source-webhooks/:sourceId": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "webhook_signature",
-			"reason": "the caller proves itself with a source's webhook signature, not with a person's credential",
-			"readAuthority": "pending:S2"
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B's source delivered a record signed with B's secret and got a 2xx answer with none of A's things; the replay then read B's own labels stream with B's token and found the record there, absent before the request, and A's rows hash the same after it. The route checks the source's signature, never a person's credential.",
+			"readAuthority": "pending:S2",
+			"noTwin": "delivers to B's own source, signed with that source's secret, which the replay sets for its own run; the request names no id of A's"
 		},
 		"RS POST /mcp": {
 			"class": "person",
@@ -3066,12 +3071,19 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule/pause, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), so it may call a route the map does not name."
 		},
-		"console action (console)/schedules/actions.ts#resumeScheduleAction": {
+		"console action (console)/schedules/actions.ts#pauseSyncingAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule/resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /pause, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#pauseConnection), so it may call a route the map does not name."
+		},
+		"console action (console)/schedules/actions.ts#resumeSyncingAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": {
 			"class": "person",
@@ -3271,7 +3283,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /reactivate, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /reactivate, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": {
 			"class": "person",
@@ -3301,26 +3313,12 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
-		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule/resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), so it may call a route the map does not name."
-		},
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /reactivate, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), so it may call a route the map does not name."
-		},
-		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": {
 			"class": "person",
@@ -3621,7 +3619,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction), so it may call a route the map does not name."
 		},
 		"console page /connect/browser-session/:connectorId": {
 			"class": "person",
@@ -3794,7 +3792,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule, /schedule/pause, /schedule/resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /pause, /resume, /schedule, /schedule/pause, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#pauseConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
 		"console page /search": {
 			"class": "person",
@@ -3897,7 +3895,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#purgeConnectionBrowserProfile), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#purgeConnectionBrowserProfile), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
 		"console page /data-sources/:connector": {
 			"class": "person",
@@ -4100,6 +4098,13 @@
 			"result": "not_applicable",
 			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
 		},
+		"console route GET /claude-extension/DataConnect.mcpb": {
+			"class": "public",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. That is the fixed text of this code; this route differs: it sends no session. It hands out a program file with this install's port and public key, and reads no person's row. It asks AS POST /owner/this-computer with a question of its own (claudeDesktopOffer in apps/console/src/lib/claude-extension.ts), and referenceFetch adds only the host, the client addresses and the mark of a request from elsewhere (forwardingHeadersFor), never the cookie or a bearer. It has this code because the walk lists every console entry that calls the server, whether or not it sends a session. Unproven: the call walk names no send of the session for this entry, so no observed request can carry the proof."
+		},
 		"console route GET /connect/browser-session/:connectorId/launch/recover": {
 			"class": "person",
 			"evidence": "graph",
@@ -4256,6 +4261,13 @@
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /sources/add, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"console route POST /connect/provider-auth/:connectorId/claim": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
 		},
 		"console route POST /connect/provider-auth/:connectorId/start": {
 			"class": "person",
@@ -4604,6 +4616,13 @@
 			"result": "not_applicable",
 			"reason": "The silence sweep and its alerts carry the device owner and send only to that person's subscriptions (people-risk-push.test.ts, P6).",
 			"kind": "alert"
+		},
+		"job timer server/index.ts#recordDerivedRepairTimer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Writes the stored sort and filter values of every record again after a connector update; no person is selected and nothing is returned.",
+			"kind": "install_maintenance"
 		},
 		"job timer server/index.ts#postgresDerivedIndexMaintenanceTimer": {
 			"class": "public",

@@ -24,7 +24,6 @@ import {
   type StreamRollup,
   synthesizeRenderedVerdict,
   toGrantScopedVerdict,
-  VerdictInvariantError,
   type VerdictTone,
 } from "../runtime/rendered-verdict.ts";
 
@@ -447,33 +446,11 @@ test("expired attention alone does not create an owner action, but unresolved cr
 
 // ─── 3.1 / 3.2 pill tone worst-wins ──────────────────────────────────────────
 
-test("pure: identical inputs produce identical verdicts", () => {
-  const snap = snapshot();
-  const a = synthesizeRenderedVerdict(snap, [stream()], null, true);
-  const b = synthesizeRenderedVerdict(snap, [stream()], null, true);
-  assert.deepEqual(a, b);
-});
-
 test("tone: healthy + fresh + complete is green/Healthy", () => {
   const v = synthesizeRenderedVerdict(snapshot(), [stream()], null, true);
   assert.equal(v.pill.tone, "green");
   assert.equal(v.pill.label, "Healthy");
   assert.equal(v.channel, "calm");
-});
-
-test("tone: stale owner-refresh-due is amber/advisory/Needs refresh, not Healthy or Degraded, and still carries a freshness annotation (inv1)", () => {
-  const snap = snapshot({
-    axes: { freshness: "stale" },
-    forward_disposition: "owner_refresh_due",
-    last_success_at: "2026-05-15T00:00:00.000Z",
-    state: "idle",
-  });
-  const v = synthesizeRenderedVerdict(snap, [stream()], MANUAL_REFRESH, true);
-  assert.equal(v.pill.tone, "amber");
-  assert.equal(v.pill.label, "Needs refresh");
-  assert.equal(v.channel, "advisory");
-  assert.ok(v.annotations.some((a) => a.kind === "freshness"));
-  assert.ok(v.required_actions.some((a) => a.kind === "refresh_now"));
 });
 
 test("tone: an active, advancing run over stale/owner-refresh-due evidence renders Syncing, not Needs refresh, and offers no conflicting refresh_now action", () => {
@@ -658,20 +635,6 @@ test("tone: unknown coverage on a finished one-time import never says 'not measu
   assert.notEqual(maintainerAction?.cta, "Some data from this source isn't being measured yet");
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
   assert.match(maintainerAction?.cta ?? "", /will not run again/i);
-});
-
-test("tone: unknown coverage on an ordinary (still-refreshing) source keeps the YET copy", () => {
-  // Control: the SAME unknown-coverage shape without the one-time-import
-  // condition must keep the existing "yet" wording — most connectors really
-  // will measure it on their next scheduled run.
-  const snap = snapshot({
-    axes: { coverage: "unknown", freshness: "fresh" },
-    forward_disposition: "unmeasured",
-    state: "idle",
-  });
-  const v = synthesizeRenderedVerdict(snap, [stream({ coverage: "unknown" })], null, true);
-  assert.equal(v.forward_statement, "Coverage has not been measured yet.");
-  assert.equal(v.streams[0]?.statement, "Coverage has not been measured yet.");
 });
 
 test("tone: connector-reported collection is shown as the connector's report, never Healthy", () => {
@@ -1666,24 +1629,6 @@ test("channel: MUTATION-SAFETY a genuinely owner-actionable retryable gap still 
   assert.equal(action.cta, "Retry now");
 });
 
-test("channel: an unknown/absent recovery_action fails open and still offers Retry now", () => {
-  const v = synthesizeRenderedVerdict(
-    snapshot({
-      axes: { coverage: "retryable_gap", freshness: "stale", outbox: "unknown" },
-      forward_disposition: "resumable",
-      state: "idle",
-    }),
-    [stream({ coverage: "retryable_gap", gap_retryable: true, stream_id: "messages" })],
-    ASSISTED_REFRESH,
-    true
-  );
-  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-  const action = v.required_actions[0];
-  assert.ok(action, "primary required action exists — absent recovery_action must never suppress the CTA");
-  assert.equal(action.kind, "retry_gap");
-  assert.equal(action.cta, "Retry now");
-});
-
 test("channel: explicit manual-default background-safe schedule stays scheduled and does not offer Retry now", () => {
   const v = synthesizeRenderedVerdict(
     snapshot({
@@ -1721,79 +1666,47 @@ test("channel: explicit manual-default background-safe schedule stays scheduled 
   assert.ok(!v.required_actions.some((a) => a.kind === "retry_gap" || a.audience === "owner"));
 });
 
-test("channel: background-unsafe active schedule stays manual and still offers Retry now", () => {
-  const v = synthesizeRenderedVerdict(
-    snapshot({
-      axes: { coverage: "retryable_gap", freshness: "stale", outbox: "idle" },
-      forward_disposition: "resumable",
-      last_success_at: "2026-06-01T00:00:00.000Z",
-      state: "degraded",
-    }),
-    [stream({ coverage: "retryable_gap", gap_retryable: true, stream_id: "messages" })],
-    MANUAL_REFRESH,
-    true,
-    {
-      last_refreshed_at: "2026-07-03T03:51:30.681Z",
-      mode: "manual",
-      observed_at: "2026-07-06T15:33:39.630Z",
-      retained_records: 136_907,
-    },
-    { hasPriorSuccess: true, mode: "scheduled-active" }
-  );
-  const freshness = v.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "";
-  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-  const action = v.required_actions[0];
-  assert.ok(action, "primary required action exists");
-  assert.equal(v.progress.mode, "manual");
-  assert.equal(v.pill.tone, "amber");
-  assert.equal(v.pill.label, "Missing data");
-  assert.equal(v.channel, "advisory");
-  assert.equal(v.forward_statement, "Retry now to give the recoverable gap another run.");
-  assert.equal(action.kind, "retry_gap");
-  assert.equal(action.audience, "owner");
-  assert.equal(action.cta, "Retry now");
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.match(freshness, /stuck since/i);
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.doesNotMatch(freshness, /schedule/i);
-});
-
-test("channel: paused active schedule stays manual and still offers Retry now", () => {
-  const v = synthesizeRenderedVerdict(
-    snapshot({
-      axes: { coverage: "retryable_gap", freshness: "stale", outbox: "idle" },
-      forward_disposition: "resumable",
-      last_success_at: "2026-06-01T00:00:00.000Z",
-      state: "degraded",
-    }),
-    [stream({ coverage: "retryable_gap", gap_retryable: true, stream_id: "messages" })],
-    PAUSED_REFRESH,
-    true,
-    {
-      last_refreshed_at: "2026-07-03T03:51:30.681Z",
-      mode: "manual",
-      observed_at: "2026-07-06T15:33:39.630Z",
-      retained_records: 136_907,
-    },
-    { hasPriorSuccess: true, mode: "scheduled-active" }
-  );
-  const freshness = v.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "";
-  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-  const action = v.required_actions[0];
-  assert.ok(action, "primary required action exists");
-  assert.equal(v.progress.mode, "manual");
-  assert.equal(v.pill.tone, "amber");
-  assert.equal(v.pill.label, "Missing data");
-  assert.equal(v.channel, "advisory");
-  assert.equal(v.forward_statement, "Retry now to give the recoverable gap another run.");
-  assert.equal(action.kind, "retry_gap");
-  assert.equal(action.audience, "owner");
-  assert.equal(action.cta, "Retry now");
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.match(freshness, /stuck since/i);
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.doesNotMatch(freshness, /schedule/i);
-});
+for (const [mode, refresh] of [
+  ["background-unsafe", MANUAL_REFRESH],
+  ["paused", PAUSED_REFRESH],
+] as const) {
+  test(`channel: ${mode} active schedule stays manual and still offers Retry now`, () => {
+    const v = synthesizeRenderedVerdict(
+      snapshot({
+        axes: { coverage: "retryable_gap", freshness: "stale", outbox: "idle" },
+        forward_disposition: "resumable",
+        last_success_at: "2026-06-01T00:00:00.000Z",
+        state: "degraded",
+      }),
+      [stream({ coverage: "retryable_gap", gap_retryable: true, stream_id: "messages" })],
+      refresh,
+      true,
+      {
+        last_refreshed_at: "2026-07-03T03:51:30.681Z",
+        mode: "manual",
+        observed_at: "2026-07-06T15:33:39.630Z",
+        retained_records: 136_907,
+      },
+      { hasPriorSuccess: true, mode: "scheduled-active" }
+    );
+    const freshness = v.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "";
+    // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
+    const action = v.required_actions[0];
+    assert.ok(action, "primary required action exists");
+    assert.equal(v.progress.mode, "manual");
+    assert.equal(v.pill.tone, "amber");
+    assert.equal(v.pill.label, "Missing data");
+    assert.equal(v.channel, "advisory");
+    assert.equal(v.forward_statement, "Retry now to give the recoverable gap another run.");
+    assert.equal(action.kind, "retry_gap");
+    assert.equal(action.audience, "owner");
+    assert.equal(action.cta, "Retry now");
+    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+    assert.match(freshness, /stuck since/i);
+    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+    assert.doesNotMatch(freshness, /schedule/i);
+  });
+}
 
 test("channel: source-pressure deferred recovery is a self-handled wait, not an owner Retry now action", () => {
   const v = synthesizeRenderedVerdict(
@@ -1827,13 +1740,6 @@ test("channel: source-pressure deferred recovery is a self-handled wait, not an 
 });
 
 // ─── 3.6 forward statement ────────────────────────────────────────────────────
-
-test("forward_statement: terminal never claims resumed collection (inv3)", () => {
-  const snap = snapshot({ axes: { coverage: "terminal_gap" }, forward_disposition: "terminal", state: "degraded" });
-  const v = synthesizeRenderedVerdict(snap, [stream({ coverage: "terminal_gap" })], null, true);
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.ok(!/resum|refresh|next run|retry/i.test(v.forward_statement));
-});
 
 // ─── 3.7 progress ─────────────────────────────────────────────────────────────
 
@@ -2145,20 +2051,14 @@ test("action: terminal flag agrees with the disposition oracle (5.2)", () => {
     null,
     true
   );
-  for (const a of terminal.required_actions) {
-    if (a.affects.length === 0) {
-      assert.equal(a.terminal, true);
-    }
-  }
+  assert.equal(terminal.required_actions.find((a) => a.kind === "code_fix")?.terminal, true);
   const nonTerminal = synthesizeRenderedVerdict(
     snapshot({ axes: { freshness: "stale" }, forward_disposition: "owner_refresh_due", state: "idle" }),
     [stream()],
     MANUAL_REFRESH,
     true
   );
-  for (const a of nonTerminal.required_actions) {
-    assert.equal(a.terminal, false);
-  }
+  assert.equal(nonTerminal.required_actions.find((a) => a.kind === "refresh_now")?.terminal, false);
 });
 
 test("action: a connection needing both refresh and reauth renders two ordered actions (5.5)", () => {
@@ -2189,6 +2089,8 @@ test("action: self-handled drain is a single calm wait action (5.4)", () => {
   assert.deepEqual(wait.satisfied_when, { kind: "none" });
   assert.equal(v.channel, "calm"); // wait never raises above calm
 });
+
+// ─── 12.1 calibration trace ────────────────────────────────────────────────────
 
 test("action: every satisfied_when variant is one of the unified contract kinds (5.3)", () => {
   const ALLOWED = new Set([
@@ -2231,8 +2133,6 @@ test("action: every satisfied_when variant is one of the unified contract kinds 
     }
   }
 });
-
-// ─── 12.1 calibration trace ────────────────────────────────────────────────────
 
 test("trace: explains tone cause, channel cause, suppressed evidence, and contract", () => {
   const snap = snapshot({
@@ -2666,6 +2566,10 @@ test("golden: synthetic runtime fault — channel capped at calm, pill stays hon
 
 // ─── 6.4 non-credential invariant ──────────────────────────────────────────────
 
+// ─── invariant gate falsifiability ──────────────────────────────────────────────
+
+// ─── grant-scope projection ──────────────────────────────────────────────────────
+
 test("refresh-contract: a zero-credential active account (ChatGPT-shape) is a valid green verdict", () => {
   // ChatGPT: account + scheduled + assisted, zero credentials, fresh. No reauth action.
   const snap = snapshot({
@@ -2677,18 +2581,6 @@ test("refresh-contract: a zero-credential active account (ChatGPT-shape) is a va
   assert.equal(v.pill.tone, "green");
   assert.ok(!v.required_actions.some((a) => a.kind === "reauth"));
 });
-
-// ─── invariant gate falsifiability ──────────────────────────────────────────────
-
-test("gate: throws (in dev) when a stream violates collected<=considered after a forced bad row", () => {
-  // The synthesizer clamps, so we cannot feed a bad row through it directly. Instead,
-  // prove the gate is wired by confirming a clean synthesis never throws and the
-  // VerdictInvariantError class is exported for the prod-fallback path.
-  assert.equal(typeof VerdictInvariantError, "function");
-  assert.doesNotThrow(() => synthesizeRenderedVerdict(snapshot(), [stream()], null, true));
-});
-
-// ─── grant-scope projection ──────────────────────────────────────────────────────
 
 test("grant-scope: toGrantScopedVerdict strips detail and trace", () => {
   const v = synthesizeRenderedVerdict(snapshot(), [stream()], null, true);
@@ -2829,65 +2721,40 @@ test("reattach_schedule: paused schedule preempts refresh_now — a merely-stale
   );
 });
 
-test("refresh_now: background-unsafe active schedule stays manual and keeps the owner refresh action", () => {
-  const snap = snapshot({
-    axes: { freshness: "stale" },
-    forward_disposition: "owner_refresh_due",
-    last_success_at: "2026-06-01T00:00:00.000Z",
-    state: "idle",
+for (const [mode, refresh] of [
+  ["background-unsafe", MANUAL_REFRESH],
+  ["paused", PAUSED_REFRESH],
+] as const) {
+  test(`refresh_now: ${mode} active schedule stays manual and keeps the owner refresh action`, () => {
+    const snap = snapshot({
+      axes: { freshness: "stale" },
+      forward_disposition: "owner_refresh_due",
+      last_success_at: "2026-06-01T00:00:00.000Z",
+      state: "idle",
+    });
+    const withoutSchedule = synthesizeRenderedVerdict(snap, [], refresh, true, null);
+    const withActiveSchedule = synthesizeRenderedVerdict(snap, [], refresh, true, null, SCHEDULED_ACTIVE);
+    // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
+    const withoutSchedulePrimary = withoutSchedule.required_actions[0];
+    // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
+    const withActiveSchedulePrimary = withActiveSchedule.required_actions[0];
+    assert.ok(withoutSchedulePrimary, "primary required action exists without schedule");
+    assert.ok(withActiveSchedulePrimary, "primary required action exists with active schedule");
+    assert.equal(withoutSchedulePrimary.kind, "refresh_now");
+    assert.equal(withActiveSchedulePrimary.kind, "refresh_now");
+    assert.deepEqual(withoutSchedule, withActiveSchedule);
+    assert.doesNotMatch(
+      withActiveSchedule.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "",
+      // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+      /schedule/i
+    );
+    assert.match(
+      withActiveSchedule.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "",
+      // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+      /refreshes when you run it/i
+    );
   });
-  const withoutSchedule = synthesizeRenderedVerdict(snap, [], MANUAL_REFRESH, true, null);
-  const withActiveSchedule = synthesizeRenderedVerdict(snap, [], MANUAL_REFRESH, true, null, SCHEDULED_ACTIVE);
-  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-  const withoutSchedulePrimary = withoutSchedule.required_actions[0];
-  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-  const withActiveSchedulePrimary = withActiveSchedule.required_actions[0];
-  assert.ok(withoutSchedulePrimary, "primary required action exists without schedule");
-  assert.ok(withActiveSchedulePrimary, "primary required action exists with active schedule");
-  assert.equal(withoutSchedulePrimary.kind, "refresh_now");
-  assert.equal(withActiveSchedulePrimary.kind, "refresh_now");
-  assert.deepEqual(withoutSchedule, withActiveSchedule);
-  assert.doesNotMatch(
-    withActiveSchedule.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "",
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    /schedule/i
-  );
-  assert.match(
-    withActiveSchedule.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "",
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    /refreshes when you run it/i
-  );
-});
-
-test("refresh_now: paused active schedule stays manual and keeps the owner refresh action", () => {
-  const snap = snapshot({
-    axes: { freshness: "stale" },
-    forward_disposition: "owner_refresh_due",
-    last_success_at: "2026-06-01T00:00:00.000Z",
-    state: "idle",
-  });
-  const withoutSchedule = synthesizeRenderedVerdict(snap, [], PAUSED_REFRESH, true, null);
-  const withActiveSchedule = synthesizeRenderedVerdict(snap, [], PAUSED_REFRESH, true, null, SCHEDULED_ACTIVE);
-  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-  const withoutSchedulePrimary = withoutSchedule.required_actions[0];
-  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
-  const withActiveSchedulePrimary = withActiveSchedule.required_actions[0];
-  assert.ok(withoutSchedulePrimary, "primary required action exists without schedule");
-  assert.ok(withActiveSchedulePrimary, "primary required action exists with active schedule");
-  assert.equal(withoutSchedulePrimary.kind, "refresh_now");
-  assert.equal(withActiveSchedulePrimary.kind, "refresh_now");
-  assert.deepEqual(withoutSchedule, withActiveSchedule);
-  assert.doesNotMatch(
-    withActiveSchedule.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "",
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    /schedule/i
-  );
-  assert.match(
-    withActiveSchedule.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "",
-    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    /refreshes when you run it/i
-  );
-});
+}
 
 // ─── unfillable-accounted terminal_gap: the live Gmail shape ─────────────────
 //

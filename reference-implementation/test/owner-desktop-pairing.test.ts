@@ -28,6 +28,7 @@ import {
 import { createOwnerPasswordVerifierStore, setOwnerPassword } from "../server/stores/owner-password-verifier-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { startPeopleWorld } from "./helpers/people/world.ts";
 
 // The instance identity file lives under PDPP_DATA_DIR; keep it out of the working tree.
@@ -832,19 +833,8 @@ test("desktop identity: on a hosted server the signed origin is PDPP_REFERENCE_O
   );
 });
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = http.createServer();
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address() as { port: number };
-      probe.close(() => resolve(port));
-    });
-    probe.on("error", reject);
-  });
-}
-
 test("desktop identity: Docker quickstart configuration signs PDPP_REFERENCE_ORIGIN, whichever loopback name was dialed", async () => {
-  const port = await freePort();
+  const port = await loopbackPort();
   await withServer(
     {
       asPort: port,

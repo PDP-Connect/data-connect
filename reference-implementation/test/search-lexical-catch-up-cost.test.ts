@@ -13,6 +13,9 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import { CONNECTOR_ID, defineLexicalCatchUpCostTests, INSTANCE_ID, manifest } from "./helpers/lexical-catch-up-cost.ts";
 
+// Index writes wait until a source was not saved to for a while. No test here is about that wait.
+process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
+
 defineLexicalCatchUpCostTests({
   markFullCheck: async () => {
     markSearchIndexDirtySqlite({ connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, stream: "items" }, new Date().toISOString(), true);

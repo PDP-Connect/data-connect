@@ -70,13 +70,11 @@ test("source: the header keeps device IDs out of account labels and uses the 40p
   assert.match(tokens, /--scale-40: 40px;/);
 });
 
-test("a disconnected source has setup in the header and Manage", async () => {
+test("a removed source comes back from one button, the header's", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  // DIRECTION.md §One data source: the two disconnected-source links share one setup destination.
-  // The header's button and the Manage row (GRAMMAR.md 4).
   assert.equal((src.match(/>Set up again<\/Link>/g) ?? []).length, 1);
-  assert.match(src, /<Row href=\{addSourceHrefForConnector\(connectorId\)\} label="set-up-again" name=\{<>Set up again<\/>\}/);
-  // DIRECTION.md §One data source: keep one “Set up again” action, not the duplicate reconnect label.
+  assert.doesNotMatch(src, /label="set-up-again"/);
+  assert.match(src, /<SyncAgain action=\{reactivateConnectionAction\}/);
   assert.doesNotMatch(src, />Reconnect source</);
 });
 

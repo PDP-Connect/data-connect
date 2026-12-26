@@ -35,6 +35,7 @@ const OFF_REASONS: Record<string, string> = {
   saved_choice_unreadable: "DataConnect could not read that it was left on.",
   owner_password_required: "Remote access needs your password first.",
   host_policy_denied: "Remote access is turned off in this computer’s settings.",
+  host_settings_unreadable: "DataConnect could not read its remote access settings.",
   host_supervisor_unavailable: "DataConnect could not reach its own window to share.",
   invalid_input: "DataConnect could not reach its own window to share.",
   requirements_unsatisfied: "The way you chose cannot run on this computer now.",

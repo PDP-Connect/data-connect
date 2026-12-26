@@ -30,6 +30,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Same process-wire and durable diagnostic journeys on seeded SQLite/Postgres, not schema bootstrap.
   "test/collection-profile-020.test.ts",
   "test/collection-profile-owner-journey.test.ts",
+  // What an incomplete sync may change in a seeded store; the schema is only a fixture.
+  "test/partial-read-rules.test.ts",
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
   "test/connector-auto-update-state-postgres.test.ts",
@@ -125,6 +127,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-instance-credential-revoke-postgres.test.ts",
   "test/connector-instance-delete-upsert-two-process-race.test.ts",
   "test/connector-instance-delete-vs-queued-write-fence.test.ts",
+  // Lock order of real writers over a seeded connection; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/connection-row-lock-order.test.ts",
   "test/connector-instance-record-ingest-admission.test.ts",
   "test/connector-instance-revoked-write-refusal.test.ts",
   "test/connector-instance-writer-paths.test.ts",
@@ -236,6 +240,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
   "test/people-server-isolation.test.ts",
+  "test/people-server-isolation-routes-1.test.ts",
+  "test/people-server-isolation-routes-2.test.ts",
+  "test/people-server-isolation-routes-3.test.ts",
+  "test/people-server-isolation-routes-4.test.ts",
   // Consent visibility and refusals over fresh seeded people; does not observe schema bootstrap.
   "test/people-consent-option-c.test.ts",
   // Live stream attach and delivery over fresh seeded people; does not observe schema bootstrap.
@@ -327,6 +335,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-index-dirty-parked-list.postgres.test.ts",
   "test/search-index-lexical-resume.postgres.test.ts",
   "test/search-lexical-catch-up-cost.postgres.test.ts",
+  // Records and index rows are seeded fixtures; no test depends on schema bootstrap.
+  "test/search-lexical-statement-limit.postgres.test.ts",
+  "test/search-words-upgrade.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
   "test/search-index-repeated-rebuild.postgres.test.ts",
@@ -363,6 +374,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-lexical-scope-statistics.test.ts",
   // Exercises the real bootstrap trigger and online-index DDL on a fresh schema: the bootstrap is the subject.
   "test/postgres-bootstrap-online-ddl-live-postgres.test.ts",
+  // Bootstraps a fresh database, then asserts a second migration run issues no schema change: the bootstrap is the subject.
+  "test/postgres-bootstrap-steady-state-ddl-live-postgres.test.ts",
   // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
   "test/access-family-lock.test.ts",
   "test/access-lock-order.test.ts",

@@ -29,7 +29,7 @@ import { HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { connectorInstanceIdForConnection } from "../../sources/connection-id.ts";
 import { HomeNeedSync } from "./home-need-sync.tsx";
-import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { HOME_APP_LIMIT, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
 
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
@@ -207,7 +207,7 @@ function SourcesSummary({ data, language }: { data: HomeData; language: string }
       ) : only ? (
         <Row href={only.href} mark={<LogoTile iconId={only.source.connector_id} name={only.name} />} name={<SourceName value={only.name} />} />
       ) : (
-        <Row href={data.sourcesHref} name={data.partialSourceCount === null
+        <Row href={data.sourcesBehindCount > 0 ? `${data.sourcesHref}#not-up-to-date` : data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
           : `Checked ${formatCount(data.partialSourceCount, language)} of your data sources.`} />
       )}
@@ -304,7 +304,7 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notificationOffer, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timeZone, timezoneOffset = null, language }: { data: HomeData; notificationOffer?: ReactNode; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timeZone?: string; timezoneOffset?: number | null }) {
+export function StandingOverview({ data, notificationOffer, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], now = data.now, sources = [], timeZone, timezoneOffset = null, language }: { data: HomeData; notificationOffer?: ReactNode; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; now?: number; sources?: HistorySource[]; timeZone?: string; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title={productPageNames.home}>
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -342,8 +342,7 @@ export function StandingOverview({ data, notificationOffer, notice, records = []
       <div className="rr-g-split">
         <div className="rr-g-split__lead">
           <NeedsBlock data={data} notificationOffer={notificationOffer} />
-          {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup> : null}
-          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} timeZone={timeZone} />}
+          {addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} timeZone={timeZone} />}
         </div>
         <div className="rr-g-split__aside">
           {appsSlot ?? <AppsBlock data={data} />}

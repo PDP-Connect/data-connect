@@ -521,14 +521,14 @@ test("runCollectorConnector lets SKIP_RESULT defeat a collected DONE assertion",
   }
 });
 
-test("runCollectorConnector keeps a resolved rejected ingest receipt unacknowledged", async () => {
+test("drainCollectorOutbox keeps a batch whose receipt does not account for every record", async () => {
   const queuePath = await tempQueuePath();
-  const sourceInstanceId = "src-rejected-receipt";
+  const sourceInstanceId = "src-short-receipt";
   const batchId = `${sourceInstanceId}:batch-1`;
   const records = transformRecordsToCollectorEnvelopes({
     batchId,
     batchSeq: 1,
-    connectorId: "fixture-rejected-receipt",
+    connectorId: "fixture-short-receipt",
     deviceId: "device-1",
     messages: [
       {
@@ -549,7 +549,7 @@ test("runCollectorConnector keeps a resolved rejected ingest receipt unacknowled
       payload: {
         batchId,
         batchSeq: 1,
-        connectorId: "fixture-rejected-receipt",
+        connectorId: "fixture-short-receipt",
         deviceId: "device-1",
         records,
         sourceInstanceId,
@@ -561,28 +561,28 @@ test("runCollectorConnector keeps a resolved rejected ingest receipt unacknowled
       ingestBatch: async () => ({
         accepted_record_count: 0,
         object: "device_ingest_batch_result",
-        rejected_record_count: 1,
+        rejected_record_count: 0,
         status: "accepted",
       }),
       putSourceInstanceState: async () => ({ ok: true }),
     } as unknown as LocalDeviceClient;
     const result = await drainCollectorOutbox({
       client,
-      connectorId: "fixture-rejected-receipt",
+      connectorId: "fixture-short-receipt",
       holderId: "receipt-test",
       outbox,
       policy: { ...DEFAULT_COLLECTOR_OUTBOX_POLICY, maxDrainIterations: 1 },
       sourceInstanceId,
     });
-    assert.equal(result.sent, 0, "a resolved receipt with rejections is not durable admission");
-    assert.equal(outbox.summary({ sourceInstanceId }).succeeded, 0, "the rejected batch must not be acknowledged");
+    assert.equal(result.sent, 0, "a receipt that leaves a record out is not durable admission");
+    assert.equal(outbox.summary({ sourceInstanceId }).succeeded, 0, "the batch must not be acknowledged");
     assert.ok(outbox.summary({ sourceInstanceId }).ready + outbox.summary({ sourceInstanceId }).deadLetter > 0);
   } finally {
     outbox.close();
   }
 });
 
-test("runCollectorConnector withholds collected coverage after an HTTP receipt rejects a record", async () => {
+test("runCollectorConnector saves its position but claims only partial coverage after the server refuses a record", async () => {
   const harness = await startCollectorHarness({ ingestFailureMode: "rejected-receipt", priorState: {} });
   const queuePath = await tempQueuePath();
   try {
@@ -622,21 +622,22 @@ test("runCollectorConnector withholds collected coverage after an HTTP receipt r
     });
     const verify = new LocalDeviceOutbox({ path: queuePath });
     try {
-      const terminal = verify
-        .list({ sourceInstanceId: "src-rejected-http-receipt" })
-        .find((item) => item.kind === "terminal_run_commit");
-      assert.ok(terminal, "failed admission must retain an inspectable terminal result");
-      const payload = terminal.payload as TerminalRunCommitRequest;
-      const fact = payload.terminal_facts[0] as unknown as Record<string, unknown>;
+      const [commit] = harness.terminalCommits;
+      const fact = (commit?.terminal_facts as Record<string, unknown>[] | undefined)?.[0];
+      assert.ok(fact, "the run must report what it collected");
+      assert.deepEqual(fact.stores, [{ status: "partial", store: "messages" }]);
       const accounting = fact.runtime_accounting as Record<string, unknown>;
-      assert.equal(accounting.durable_admission, false);
-      assert.equal(accounting.checkpoint_eligible, false);
-      assert.ok(Number(accounting.outstanding_debt) > 0);
-      assert.deepEqual(payload.state_delta, {});
-      assert.equal(harness.terminalCommits.length, 0);
-      assert.equal(harness.stateOps.filter((operation) => operation.method === "PUT").length, 0);
-      assert.equal(harness.ingestedBatches.length, 0);
-      assert.equal(verify.summary({ sourceInstanceId: "src-rejected-http-receipt" }).succeeded, 0);
+      assert.equal(accounting.durable_admission, true);
+      assert.equal(accounting.checkpoint_eligible, true);
+      assert.equal(accounting.detail_complete, false);
+      assert.equal(accounting.outstanding_debt, 1);
+      assert.deepEqual(commit?.state_delta, { messages: "m-1" });
+      const summary = verify.summary({ sourceInstanceId: "src-rejected-http-receipt" });
+      assert.equal(
+        summary.ready + summary.leased + summary.deadLetter,
+        0,
+        "nothing may wait behind the refused record"
+      );
     } finally {
       verify.close();
     }

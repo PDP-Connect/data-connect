@@ -46,15 +46,19 @@ test("gains are reported and green", () => {
 
 test("stable fail, inconclusive and not-run are green with no new passes claimed", () => {
   const unchanged = [row("fail"), row("not-run", { id: "4.6-4" }), row("inconclusive", { id: "4.6-5" })];
-  assert.deepEqual(compare(unchanged, unchanged), { findings: [], exit: 0 });
+  assert.deepEqual(compare(unchanged, unchanged), { findings: [], moved: false, exit: 0 });
 });
 
-test("different suite revision or Core text refuses comparison", () => {
-  const records = [row("pass")];
-  const base = report(records);
+test("another suite revision or Core text shows the changes and stays red until a new baseline", () => {
+  const base = report([row("pass")]);
+  const records = [row("pass"), row("fail", { id: "4.6-4" })];
   for (const current of [report(records, "c".repeat(40)), report(records, base.suite.revision, "d".repeat(64))]) {
-    assert.throws(() => compareResults(base, current), /Record a new baseline with the pin change/u);
+    const out = compareResults(base, current);
+    assert.equal(out.moved, true);
+    assert.deepEqual(out.findings.map(({ status }) => status), ["NEW FAIL"]);
+    assert.equal(compareResults(base, { ...current, records: base.records }).exit, 1);
   }
+  assert.throws(() => compareResults(base, { records }), /Missing suite revision or Core digest/u);
 });
 
 test("duplicate or malformed rows cannot be silently collapsed", () => {

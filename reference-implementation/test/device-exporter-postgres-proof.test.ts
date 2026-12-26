@@ -746,6 +746,7 @@ if (DEDICATED_POSTGRES_URL) {
           client,
           {
             ...identity,
+            manifestFingerprint: fingerprintDeviceAttemptManifest(manifest),
             recordCount: 2,
           },
           1
@@ -890,7 +891,7 @@ if (DEDICATED_POSTGRES_URL) {
           await setMessagesManifest((messages) => {
             messages.query.search.semantic_fields = ["content"];
           });
-          setClientEventEnqueueHook((change: { version: number }) => notifications.push(change));
+          setClientEventEnqueueHook((changes: { version: number }[]) => notifications.push(...changes));
           const records = [recordFor("first-key", "first"), recordFor("second-key", "second")];
           const batch = batchFor(device, "pg-partial-failure", records);
           const failed = await postJson(
@@ -1010,7 +1011,7 @@ if (DEDICATED_POSTGRES_URL) {
           messages.query.search.semantic_fields = ["content"];
         });
         const notifications: Array<{ version: number }> = [];
-        setClientEventEnqueueHook((change: { version: number }) => notifications.push(change));
+        setClientEventEnqueueHook((changes: { version: number }[]) => notifications.push(...changes));
         try {
           const records = [recordFor("same-key", "payload-a")];
           const batch = batchFor(device, "pg-authoritative-interleave", records);

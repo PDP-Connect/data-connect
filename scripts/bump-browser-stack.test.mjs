@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { bumpManifestText, MANIFESTS } from "./bump-browser-stack.mjs";
+import { bumpManifestText, bumpWorkspaceText, MANIFESTS } from "./bump-browser-stack.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -45,5 +45,18 @@ describe("bumpManifestText", () => {
 				bumpManifestText(readFileSync(join(root, path), "utf8"), name, "9.9.9"),
 			).not.toThrow();
 		}
+	});
+});
+
+describe("bumpWorkspaceText", () => {
+	it("moves the override the repository really has, and nothing else", () => {
+		const text = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+		const next = bumpWorkspaceText(text, "9.9.9");
+		const changed = next.split("\n").filter((line, i) => line !== text.split("\n")[i]);
+		expect(changed).toEqual(['  "@pdpp/polyfill-connectors>patchright": 9.9.9']);
+	});
+
+	it("refuses a workspace file without the override", () => {
+		expect(() => bumpWorkspaceText("overrides: {}\n", "9.9.9")).toThrow(/exactly one/);
 	});
 });

@@ -35,6 +35,9 @@ mock.module("./(console)/lib/owner-token.ts", {
     getOwnerToken: async () => "owner-token",
   },
 });
+mock.module("./(console)/lib/app-config-client.ts", {
+  namedExports: { readEarlyFeatures: async () => null },
+});
 mock.module("./(console)/lib/ref-client.ts", {
   namedExports: { listAppAccess: async () => ({ data: [] }) },
 });

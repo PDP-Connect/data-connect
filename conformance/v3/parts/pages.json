@@ -18,6 +18,38 @@
       ]
     },
     {
+      "task": "choose-accounts",
+      "match": "{as}/consent*",
+      "commands": [
+        [
+          "each",
+          "decision.pickInstances",
+          "p",
+          [
+            [
+              "check",
+              "css",
+              "#hosted-ui-account-choice input[type='radio'][value='{p.instance}']",
+              "if-offered"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.afterPicks",
+          "a",
+          [
+            [
+              "click",
+              "css",
+              "button[type='submit'][form='hosted-ui-account-choice']",
+              "if-offered"
+            ]
+          ]
+        ]
+      ]
+    },
+    {
       "task": "show",
       "match": "{as}/consent*",
       "commands": [
@@ -27,8 +59,44 @@
           "form[action='/consent/review'], form[action='/consent/approve'], form[action='/consent/deny']"
         ],
         [
+          "open",
+          "css",
+          "details[data-approval-final-facts]:not([open]) > summary",
+          "details[data-approval-final-facts][open], body:not(:has(details[data-approval-final-facts]))"
+        ],
+        [
+          "open",
+          "css",
+          "details.hosted-ui-narrow:not([open]) > summary",
+          "details.hosted-ui-narrow[open], body:not(:has(details.hosted-ui-narrow))"
+        ],
+        [
+          "capture",
+          "envelopeIdentifiers",
+          "[data-approval-record-identifiers], .hosted-ui-scope-fields > p.pdpp-caption, details.hosted-ui-narrow p.pdpp-caption:last-child",
+          "text"
+        ],
+        [
+          "capture",
+          "envelopeStatement",
+          "[data-approval-record-identifiers], .hosted-ui-scope-fields > p.pdpp-caption, details.hosted-ui-narrow p.pdpp-caption:last-child",
+          "text"
+        ],
+        [
+          "capture",
+          "eligibility",
+          ".hosted-ui-surface:has([data-consent-refusal='unmet'])",
+          "text"
+        ],
+        [
           "capture",
           "accessMode",
+          "[data-approval-duration] [data-authorship='protocol']",
+          "text"
+        ],
+        [
+          "capture",
+          "expiresAt",
           "[data-hosted-approval-duration]",
           "text"
         ],
@@ -52,22 +120,300 @@
         ],
         [
           "capture",
+          "stream.{stream}.fields",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-fields]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.instances",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-instances]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.resources",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-resources]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.requiredFields",
+          "[data-approval-stream-facts='{stream}'] [data-approval-exact-floor]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.time",
+          "[data-approval-type='{stream}'] [data-approval-date-limit]",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.necessity",
+          "[data-narrow-stream='{stream}'] [data-approval-necessity]",
+          "text"
+        ],
+        [
+          "capture",
+          "purposeCode",
+          "[data-approval-final-facts] [data-approval-purpose-code]",
+          "text"
+        ],
+        [
+          "capture",
+          "clientId",
+          "[data-approval-final-facts] [data-approval-client-id]",
+          "text"
+        ],
+        [
+          "capture",
           "retention",
-          "body:has(#hosted-ui-request-allow, #hosted-ui-final-review):not(:has([data-approval-source])) [data-approval-outcomes] > p.pdpp-body:nth-of-type(2)",
+          "[data-approval-retention-promise], body:not(:has([data-approval-retention-promise])):has(#hosted-ui-request-allow, #hosted-ui-final-review):not(:has([data-approval-source])) [data-approval-outcomes] > p.pdpp-body:nth-of-type(2)",
           "text"
         ],
         [
           "capture",
           "timeExplanation",
-          "[data-approval-reviewed-sources] > .hosted-ui-consent-account-group:only-child > [data-approval-type]:not([data-approval-type] ~ [data-approval-type]):not(:has(~ [data-approval-type])) [data-approval-date-limit]",
+          "[data-approval-reviewed-sources] > .hosted-ui-consent-account-group:only-child:not(:has(> [data-approval-type] ~ [data-approval-type] [data-approval-date-limit])) > [data-approval-type] [data-approval-date-limit]",
           "text"
+        ],
+        [
+          "capture",
+          "claimsSection",
+          "[data-authorship='client'][aria-label='Client-authored claims']",
+          "render"
+        ],
+        [
+          "capture",
+          "claimsList",
+          "[data-authorship='client'][aria-label='Client-authored claims'] .hosted-ui-client-claim-commitments",
+          "render"
+        ],
+        [
+          "capture",
+          "claimsAttribution",
+          "[data-authorship='client'][aria-label='Client-authored claims'] .hosted-ui-authorship-eyebrow",
+          "text"
+        ],
+        [
+          "capture",
+          "claimsDisclaimer",
+          "[data-authorship='client'][aria-label='Client-authored claims'] .hosted-ui-client-claim-disclaimer",
+          "text"
+        ],
+        [
+          "capture",
+          "trustIndicator",
+          "[data-approval-app-trust]:not([data-approval-app-trust='unverified']) [data-approval-address]",
+          "text"
+        ],
+        [
+          "capture",
+          "requesterLogo",
+          ".hosted-ui-client-mark-slot img",
+          "render"
+        ],
+        [
+          "capture",
+          "declarationLabel",
+          "[data-approval-declaration-label]",
+          "render"
+        ],
+        [
+          "capture",
+          "purposeBlock",
+          "[data-approval-identity] > [data-authorship='client'] > p.pdpp-caption",
+          "render"
+        ],
+        [
+          "capture",
+          "fieldsBlock",
+          "[data-approval-type]",
+          "render"
+        ],
+        [
+          "capture",
+          "coreConditions",
+          ".hosted-ui-held-data-list li",
+          "lines"
+        ],
+        [
+          "capture",
+          "heldData",
+          ".hosted-ui-held-data-list",
+          "content"
+        ],
+        [
+          "capture",
+          "retentionOutcomes",
+          "[data-approval-outcomes]",
+          "content"
+        ],
+        [
+          "capture",
+          "onwardDisclosure",
+          "[data-approval-held] > p",
+          "content"
+        ],
+        [
+          "capture",
+          "disclosureExplanation",
+          "[data-approval-explanation]",
+          "text"
+        ],
+        [
+          "capture",
+          "category.requester",
+          "[data-approval-claim], [data-approval-warning]",
+          "lines"
+        ],
+        [
+          "capture",
+          "category.policy",
+          "[data-approval-identity] > [data-authorship='client'] > p.pdpp-caption, [data-hosted-approval-duration], [data-approval-outcomes] p",
+          "lines"
+        ],
+        [
+          "capture",
+          "category.data",
+          "[data-approval-read]",
+          "text"
+        ],
+        [
+          "capture",
+          "category.client-claims",
+          "[data-authorship='client'][aria-label='Client-authored claims']",
+          "text"
+        ],
+        [
+          "capture",
+          "requesterLabel.sentence",
+          "[data-approval-claim]",
+          "text"
+        ],
+        [
+          "capture",
+          "purposeDescription.sentence",
+          "[data-approval-identity] > [data-authorship='client'] > p.pdpp-caption",
+          "text"
+        ],
+        [
+          "capture",
+          "requesterPolicyLink",
+          "[data-approval-app-link='policy']",
+          "render"
+        ],
+        [
+          "capture",
+          "requesterTermsLink",
+          "[data-approval-app-link='terms']",
+          "render"
+        ],
+        [
+          "capture-render",
+          "consentRender",
+          {
+            "images": "img",
+            "monogram": ".hosted-ui-consent-head .hosted-ui-client-monogram",
+            "sinks": [
+              {
+                "name": "requester-name",
+                "selector": "[data-approval-claimed-name]"
+              },
+              {
+                "name": "source-name",
+                "selector": "[data-approval-declaration-label]"
+              },
+              {
+                "name": "stream-label",
+                "selector": "[data-approval-reviewed-type-name]",
+                "each": true,
+                "suffixFrom": {
+                  "attribute": "data-approval-reviewed-type-name"
+                }
+              },
+              {
+                "name": "purpose",
+                "selector": "[data-approval-identity] > [data-authorship='client'] > p.pdpp-caption bdi"
+              },
+              {
+                "name": "claim",
+                "selector": "[aria-label='Client-authored claims'] li bdi",
+                "each": true
+              }
+            ]
+          }
         ]
       ]
     },
     {
-      "task": "approve",
+      "task": "narrow",
       "match": "{as}/consent?*",
       "commands": [
+        [
+          "click",
+          "css",
+          "details.hosted-ui-narrow:not([open]) > summary",
+          "if-offered"
+        ],
+        [
+          "each",
+          "decision.dropStreams",
+          "s",
+          [
+            [
+              "uncheck",
+              "css",
+              "[data-narrow-stream='{s.stream}'] input[name^='narrow_streams_'][type='checkbox']"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.keepFields",
+          "k",
+          [
+            [
+              "check",
+              "css",
+              "[data-narrow-stream='{k.stream}'] .hosted-ui-narrow-field input[type='checkbox'][value='{k.field}']:not([disabled])",
+              "if-offered"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.dropFields",
+          "d",
+          [
+            [
+              "uncheck",
+              "css",
+              "[data-narrow-stream='{d.stream}'] .hosted-ui-narrow-field input[type='checkbox'][value='{d.field}']:not([disabled])",
+              "if-offered"
+            ]
+          ]
+        ],
+        [
+          "each",
+          "decision.timeBounds",
+          "t",
+          [
+            [
+              "text",
+              "css",
+              "[data-narrow-stream='{t.stream}'] input[name^='narrow_{t.bound}_']",
+              "{t.value}"
+            ]
+          ]
+        ],
+        [
+          "click",
+          "css",
+          "body:has(input[name^='narrow_choice_']):not(:has(input[name^='narrow_streams_']:is(:checked, [type='hidden']))) form[action='/consent/deny'] button[type='submit']",
+          "if-offered"
+        ],
         [
           "check",
           "css",
@@ -91,6 +437,57 @@
           "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
         ],
         [
+          "final-review"
+        ],
+        [
+          "click",
+          "css",
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
+        ]
+      ]
+    },
+    {
+      "task": "approve",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "each",
+          "decision.declineDetails",
+          "d",
+          [
+            [
+              "uncheck",
+              "css",
+              "input[name='approved_source_indexes'][value='{d.index}']"
+            ]
+          ]
+        ],
+        [
+          "check",
+          "css",
+          "input[name='confirm_reviewed_decision']:is([form='hosted-ui-request-allow'], [form='hosted-ui-batch-per-source-form'])",
+          "if-offered"
+        ],
+        [
+          "click",
+          "css",
+          ":is(#hosted-ui-request-allow button[type='submit'], button[type='submit'][form='hosted-ui-batch-per-source-form'][data-approval-action='allow'])",
+          "if-offered"
+        ],
+        [
+          "wait",
+          "css",
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
+        ],
+        [
+          "check",
+          "css",
+          "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
+        ],
+        [
+          "final-review"
+        ],
+        [
           "click",
           "css",
           "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
@@ -99,7 +496,7 @@
     },
     {
       "task": "deny",
-      "match": "{as}/consent?*",
+      "match": "{as}/consent*",
       "commands": [
         [
           "click",
@@ -108,5 +505,59 @@
         ]
       ]
     }
-  ]
+  ],
+  "disclosure": {
+    "regions": [
+      "retentionOutcomes",
+      "onwardDisclosure",
+      "heldData"
+    ],
+    "language": "en",
+    "facets": {
+      "keep-use-for-purpose": [
+        "\\bmay keep using data it received for the approved purpose\\b"
+      ],
+      "retention-limit-bounds": [
+        "\\bpromises to (?:delete|anonymize) its copy after\\b",
+        "\\bmust still follow any stated time limit\\b"
+      ],
+      "no-retention-limit": [
+        "\\bstates no limit for keeping your data\\b",
+        "^It may keep the data until it receives a deletion request\\b"
+      ],
+      "owner-can-decline-unlimited": [
+        "^You can decline access if no limit is stated\\b"
+      ],
+      "deletion-any-time": [
+        "^You can ask it to delete that data at any time\\b"
+      ],
+      "learns-on-answer": [
+        "\\blearns of a deletion request made here only when it next gets an answer\\b",
+        "^While running, it checks at least once a day\\b"
+      ],
+      "attempt-not-answer": [
+        "\\bmay fail to get an answer when it checks\\b",
+        "^There is no maximum delay\\b"
+      ],
+      "not-running-does-not-check": [
+        "\\bdoes not check while it is not running\\b",
+        "^It learns of your request only when it next runs\\b"
+      ],
+      "outage-keeps-indefinitely": [
+        "\\bserver stops answering for good\\b.*\\bindefinitely\\b"
+      ],
+      "erasure-scope": [
+        "^Deleting data from\\b.*\\bcovers everything it received\\b",
+        "^Exceptions cover legally required copies\\b"
+      ],
+      "offered-deletion-instruction": [
+        "\\boffers deletion, choosing it there binds it at once\\b",
+        "^This is not instant physical deletion\\b"
+      ],
+      "independent-recipient-restriction": [
+        "\\bis not allowed to pass your data to anyone else\\b"
+      ]
+    },
+    "explanation": "disclosureExplanation"
+  }
 }

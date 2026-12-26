@@ -19,7 +19,8 @@ Both routes require an owner session and use only that owner's grants.
 Nothing is preselected. Choose `keep` or `delete` for every covered grant
 without an earlier delete request. `keep` does not allow new use. `delete`
 records a request; it does not mean the app has received it or deleted its
-copies. A delete request cannot be withdrawn. If the review warns a request
+copies. For each grant with `delete`, the answer also holds the `statements`
+that the review shows for that choice. A delete request cannot be withdrawn. If the review warns a request
 has not reached the app, shutting down the server permanently prevents the
 app from learning of it through that server.
 

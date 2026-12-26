@@ -46,6 +46,7 @@ export interface ResolvedSort {
 
 export interface ManifestStreamLike {
   cursor_field?: string | null | undefined;
+  schema?: { properties?: Record<string, unknown> | undefined } | null | undefined;
 }
 
 export interface GrantStreamLike {
@@ -74,6 +75,27 @@ export function usesRecordKeyOrder(
   grantStream?: GrantStreamLike | null | undefined
 ): boolean {
   return Array.isArray(grantStream?.instance_ids) && frozenSortField(manifestStream, grantStream) === null;
+}
+
+/**
+ * The declaration of a stream as a list read orders by it. An app's list follows the sort field frozen in its grant
+ * (Core "Stable sort"), also when the source declares another one, or none, since then. A frozen sort field held dates
+ * when the grant was issued, so its values sort as dates whatever the source calls them now.
+ */
+export function orderedByGrant<S extends ManifestStreamLike | null | undefined>(
+  manifestStream: S,
+  grantStream: GrantStreamLike | null | undefined
+): S {
+  const field = grantStream?.sort_field;
+  if (!(manifestStream && field) || manifestStream.cursor_field === field) return manifestStream;
+  const properties = manifestStream.schema?.properties;
+  const format = (properties?.[field] as { format?: unknown } | undefined)?.format;
+  const dated = format === "date" || format === "date-time";
+  return {
+    ...manifestStream,
+    cursor_field: field,
+    ...(dated ? {} : { schema: { ...manifestStream.schema, properties: { ...properties, [field]: { format: "date-time", type: "string" } } } }),
+  } as S;
 }
 
 /**
@@ -210,15 +232,7 @@ export function resolveListOrder(rawOrder: unknown, resolvedSort: ResolvedSort |
   return parsePageOrder(rawOrder);
 }
 
-/**
- * Encode a compound key to its canonical string form (minified JSON array or plain string)
- */
-export function encodeKey(key: unknown): string {
-  if (Array.isArray(key)) {
-    return JSON.stringify(key);
-  }
-  return String(key);
-}
+export { encodeKey } from "./record-key.ts";
 
 /**
  * Decode a canonical key string back to string|string[]

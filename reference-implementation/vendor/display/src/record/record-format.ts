@@ -34,10 +34,23 @@ export type { DeclaredFieldTypes } from "./declared-field-types.ts";
 // Declared presentation types denoting a monetary value carried in MINOR units
 // (integer cents). `currency` is the vocabulary the pilot manifests use (e.g.
 // chase `amount`); the explicit aliases future-proof the same intent. A field
-// with one of these declared types is divided by 100, independent of magnitude.
+// with one of these declared types is divided by its currency's own minor unit
+// (by 100 when the currency is unknown), independent of magnitude.
 const MINOR_UNITS_TYPE_RE = /^(currency|currency_minor_units|minor_units|cents)$/;
 // Declared types denoting MILLI units (thousandths), e.g. YNAB-style amounts.
 const MILLI_UNITS_TYPE_RE = /^(currency_milliunits|milliunits|milli_units)$/;
+
+// The currencies without two decimals in ISO 4217 (list of 2026-09-17). A fixed
+// list, because connectors store amounts by the standard and `Intl` differs from
+// it: it gives 0 decimals for HUF, COP and IDR (2 in the standard) and IQD (3).
+const CURRENCY_DECIMALS: Readonly<Record<string, number>> = {
+  BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, JPY: 0, KMF: 0, KRW: 0, PYG: 0, RWF: 0, UGX: 0, UYI: 0, VND: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
+  BHD: 3, IQD: 3, JOD: 3, KWD: 3, LYD: 3, OMR: 3, TND: 3,
+  CLF: 4, UYW: 4,
+};
+function currencyDecimals(currency: string | undefined): number {
+  return CURRENCY_DECIMALS[currency ?? ""] ?? 2;
+}
 
 export interface FormattedAmount {
   positive: boolean;
@@ -64,18 +77,22 @@ export function declaredCurrency(declaration: unknown, data: Record<string, unkn
   const raw = typeof meta.currency === "string" ? meta.currency : typeof meta.currencyField === "string" ? data[meta.currencyField] : undefined;
   if (typeof raw !== "string") return undefined;
   const code = raw.trim().toUpperCase();
-  return Intl.supportedValuesOf("currency").includes(code) ? code : undefined;
+  // `Intl` leaves out CLF, UYI and UYW, which the standard has.
+  return code in CURRENCY_DECIMALS || Intl.supportedValuesOf("currency").includes(code) ? code : undefined;
 }
 function formatMoney(n: number, language: string, currency: string | undefined): FormattedAmount {
-  const options: Intl.NumberFormatOptions = currency
-    ? { style: "currency", currency }
-    : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  const decimals = currencyDecimals(currency);
+  const options: Intl.NumberFormatOptions = {
+    ...(currency ? { style: "currency", currency } : {}),
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  };
   return { positive: n >= 0, text: new Intl.NumberFormat(language, options).format(n) };
 }
 
 /**
  * Format a numeric value as a monetary amount IFF the declared type names a
- * monetary unit (minor units → ÷100, milli units → ÷1000). Returns null when
+ * monetary unit (minor units → ÷ the currency's minor unit, milli units → ÷1000). Returns null when
  * the value is not a finite number or the declared type is not monetary — in
  * which case the caller keeps its plain rendering. No magnitude heuristic: an
  * undeclared field is never guessed at here.
@@ -88,12 +105,13 @@ export function formatDeclaredAmount(value: unknown, declaredType: unknown, data
   if (!declared) {
     return null;
   }
-  if (declared === "currency_major_units") return formatMoney(value, language, declaredCurrency(declaredType, data));
+  const currency = declaredCurrency(declaredType, data);
+  if (declared === "currency_major_units") return formatMoney(value, language, currency);
   if (MINOR_UNITS_TYPE_RE.test(declared)) {
-    return formatMoney(value / 100, language, declaredCurrency(declaredType, data));
+    return formatMoney(value / 10 ** currencyDecimals(currency), language, currency);
   }
   if (MILLI_UNITS_TYPE_RE.test(declared)) {
-    return formatMoney(value / 1000, language, declaredCurrency(declaredType, data));
+    return formatMoney(value / 1000, language, currency);
   }
   return null;
 }

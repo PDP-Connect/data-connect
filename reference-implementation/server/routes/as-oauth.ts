@@ -40,6 +40,7 @@ import type { AsIntrospectInfo } from "../../operations/as-introspect/index.ts";
 import { executeAsIntrospect } from "../../operations/as-introspect/index.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
+import { mapParProtocolError } from "./as-par.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
 // transport's `.js` ambient types. Each interface documents only the fields
@@ -167,7 +168,7 @@ async function handleMcpDeviceAuthorization(
     }
     return res.status(200).json(publicResult);
   } catch (err) {
-    const e = err as { code?: string; message?: string; request_id?: string; trace_id?: string };
+    const e = mapParProtocolError(err) as { code?: string; message?: string; request_id?: string; trace_id?: string };
     if (e.request_id) {
       res.setHeader("Request-Id", String(e.request_id));
     }

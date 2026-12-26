@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, randomBytes, sign } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { startAddSourceTrace } from "./docker-core-add-source-trace.mjs";
 import { chromium } from "patchright";
 import { createConnectorInstallStore, inspectActiveConnector } from "../reference-implementation/server/connector-install/index.ts";
@@ -13,9 +13,9 @@ import { createSqliteConnectorInstanceStore } from "../reference-implementation/
 const origin = requiredEnv("PDPP_CORE_SMOKE_ORIGIN");
 const setupToken = requiredEnv("PDPP_CORE_SMOKE_SETUP_TOKEN");
 const ownerPassword = requiredEnv("PDPP_CORE_SMOKE_OWNER_PASSWORD");
-// Served from this checkout by the smoke's TLS ingress (see docker-core-demo-smoke.sh).
+// Served by the smoke's TLS ingress with the public half of this run's key (see docker-core-demo-smoke.sh).
 const clientId = "https://cimd.pdpp-smoke.test/docker-core-smoke-cimd.json";
-const privateKeyPath = "/app/scripts/fixtures/docker-core-smoke-private-key.pem";
+const clientPrivateKey = requiredEnv("PDPP_CORE_SMOKE_CLIENT_PRIVATE_KEY");
 
 function requiredEnv(name) {
   const value = process.env[name];
@@ -87,11 +87,12 @@ try {
   await page.waitForURL(`${origin}/settings#early-feature-device-sources`);
   const deviceSources = page.getByRole("switch", { name: switchName, exact: true });
   await deviceSources.waitFor({ state: "visible" });
+  // React's own properties are visible only in the page's world.
   await page.waitForFunction((label) => {
     const button = [...document.querySelectorAll('button[role="switch"]')]
       .find((element) => element.getAttribute("aria-label") === label);
     return button !== undefined && Object.keys(button).some((key) => key.startsWith("__reactProps$"));
-  }, switchName);
+  }, switchName, { isolatedContext: false });
   assert.equal(await deviceSources.getAttribute("aria-checked"), "false");
   const enableDeviceSources = await waitForResponse(page, "/settings", "POST", () => deviceSources.click());
   assert.ok(enableDeviceSources.ok(), `Device sources setting returned ${enableDeviceSources.status()}`);
@@ -107,7 +108,7 @@ try {
   await page.waitForFunction(() => {
     const link = [...document.querySelectorAll("a")].find((anchor) => anchor.textContent?.trim() === "Data sources");
     return link !== undefined && Object.keys(link).some((key) => key.startsWith("__reactProps$"));
-  });
+  }, undefined, { isolatedContext: false });
   const documentId = await page.evaluate(() => {
     window.__coreSmokeDocumentId = crypto.randomUUID();
     return window.__coreSmokeDocumentId;
@@ -292,7 +293,7 @@ try {
   assert.ok(code, "consent callback must carry an authorization code");
 
   const tokenEndpoint = `${origin}/oauth/token`;
-  const privateKey = createPrivateKey(await readFile(privateKeyPath));
+  const privateKey = createPrivateKey(clientPrivateKey);
   const tokenResponse = await fetch(tokenEndpoint, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },

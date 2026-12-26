@@ -49,7 +49,7 @@ export const routeScenes = [
       { expect: "This page is for developers.", name: "grant-packages", path: "/apps/grant-packages" },
       { expect: "Scripts and tools with full access", name: "grant-bootstrap", path: "/apps/bootstrap" },
       { expect: "This page is for developers.", name: "grant-request", path: "/apps/request" },
-      { expect: "Server", name: "sources-deployment", path: "/sources/deployment" },
+      { expect: "Copy details for support", name: "sources-deployment", path: "/sources/deployment" },
       { expect: "Schedules", name: "sources-schedules", path: "/sources/schedules" },
       { expect: "Foundation showcase", name: "design-system", path: "/design-system" },
     ],

@@ -56,6 +56,7 @@ const nextConfig = {
     "*": ["**/node_modules/@img/sharp-linuxmusl-x64/**", "**/node_modules/@img/sharp-libvips-linuxmusl-x64/**"],
   },
   outputFileTracingIncludes: {
+    "/claude-extension/**": ["./claude-extension/dataconnect.mjs", "./claude-extension/icon.png"],
     "/llms-full.txt": ["../../docs/agent-skills/**/*.md"],
     "/llms.txt": ["../../docs/agent-skills/**/*.md"],
     "/well-known/skills/**": ["../../docs/agent-skills/**/*.md"],

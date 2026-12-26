@@ -210,3 +210,39 @@ test("storeTokens with no sourceBinding (e.g. a hand-rolled test exchanger call)
   const secret = capturedSecrets.find((s) => s.connectorInstanceId === "inst-no-binding");
   assert.ok(secret && JSON.parse(secret.secret).flow_marker_seen === "MISSING");
 });
+
+test("a sign-in finds the client ID and the client secret by name, in whatever order a connector lists them", async () => {
+  const dispatch = buildDispatch();
+  const start = async (deploymentConfig: unknown) =>
+    dispatch.initiateAuthorization({
+      connectorId: "c1",
+      redirectUri: "https://pdpp.example/callback",
+      release: {
+        ...RELEASE,
+        deploymentConfigResolver: async ({ logicalKey }: { logicalKey: string }) => `value-of-${logicalKey}`,
+        manifest: {
+          capabilities: {
+            auth: {
+              authorization_url: "https://provider.example/authorize",
+              deployment_config: deploymentConfig,
+              exchanger_kind: "oauth2_generic",
+            },
+          },
+          connector_id: "c1",
+        } as unknown as ProviderSignInRelease["manifest"],
+      },
+      state: "state-1",
+    } as Parameters<typeof dispatch.initiateAuthorization>[0]);
+  for (const settings of [
+    [{ logical_key: "client_secret", secret: true }, { logical_key: "client_id" }],
+    ["region", "client_secret", " client_id "],
+    [{ key: "client_id" }, { key: "client_secret" }],
+  ]) {
+    const { authorizationUrl } = await start(settings);
+    assert.equal(new URL(authorizationUrl).searchParams.get("client_id"), "value-of-client_id");
+    assert.doesNotMatch(authorizationUrl, /client_secret/);
+  }
+  for (const settings of [undefined, [], ["client_id"], ["client_secret", "app"], [null, 7, { logical_key: 3 }]]) {
+    await assert.rejects(start(settings), (error: unknown) => (error as { code?: string }).code === "provider_auth_settings_unnamed");
+  }
+});

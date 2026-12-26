@@ -43,6 +43,33 @@ export async function lockConnectorDefinitionOwnership(client: PostgresTransacti
   await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
 }
 
+/**
+ * Lock a connector's row to change its definition, and read the stored one.
+ *
+ * Not FOR UPDATE: a save holds its connection's row and, when it updates that row twice, PostgreSQL checks the row's
+ * foreign key again and wants a key share of this row. FOR UPDATE would refuse that while the change waits for the
+ * connection's row: a deadlock. Only the removal of a definition needs FOR UPDATE.
+ */
+export async function lockConnectorForDefinitionChange(client: PostgresTransactionClient, connectorId: string): Promise<unknown> {
+  const { rows } = await client.query<{ manifest: unknown }>(
+    "SELECT manifest FROM connectors WHERE connector_id = $1 FOR NO KEY UPDATE",
+    [connectorId]
+  );
+  return rows[0]?.manifest;
+}
+
+/**
+ * Lock every connection of a connector, in one order, before a change of its definition writes anything about them.
+ * A save holds its connection's row and then writes the same search marks and sizes.
+ */
+export async function lockConnectionsOfConnector(client: PostgresTransactionClient, connectorId: string): Promise<string[]> {
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id FOR NO KEY UPDATE",
+    [connectorId]
+  );
+  return rows.map((row) => row.connector_instance_id);
+}
+
 export function recordDefinitionOriginSqlite(connectorId: string, origin: WrittenOrigin): void {
   getDb().prepare(`INSERT INTO connector_definition_origins(connector_id, origin) VALUES(?, ?)
     ON CONFLICT(connector_id) DO UPDATE SET origin=excluded.origin
@@ -140,7 +167,7 @@ function removeSqlite(connectorId: string, expectedRevision: string, actorScope:
     if (!row) return { kind: "not_found" };
     const refusal = removalRefusal(row, expectedRevision);
     if (refusal) return refusal;
-    const group = manifestProviderIdentityGroup(row.manifest);
+    const group = manifestProviderIdentityGroup(row.manifest) ?? connectorId;
     if (group && exclusiveProviderDefinition(db.prepare("SELECT connector_id, manifest FROM connectors").all<DefinitionRow>(), group) === connectorId) {
       db.prepare(`DELETE FROM provider_app_config WHERE identity_group=? AND logical_key IN (
         SELECT logical_key FROM connector_definition_app_settings WHERE connector_id=? AND identity_group=?
@@ -167,7 +194,7 @@ async function removePostgres(client: PostgresTransactionClient, connectorId: st
   if (!row) return { kind: "not_found" };
   const refusal = removalRefusal(row, expectedRevision);
   if (refusal) return refusal;
-  const group = manifestProviderIdentityGroup(row.manifest);
+  const group = manifestProviderIdentityGroup(row.manifest) ?? connectorId;
   if (group && exclusiveProviderDefinition((await client.query<DefinitionRow>("SELECT connector_id, manifest FROM connectors")).rows, group) === connectorId) {
     await client.query(`DELETE FROM provider_app_config WHERE identity_group=$1 AND logical_key IN (
       SELECT logical_key FROM connector_definition_app_settings WHERE connector_id=$2 AND identity_group=$1

@@ -24,6 +24,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { exec, referenceQueries } from "../lib/db.ts";
 import { registerConnector } from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { ingestRecord } from "../server/records.ts";
@@ -648,5 +649,36 @@ test("GET /v1/blobs/:blob_id sets PDPP-Warning header when caller used deprecate
     );
     const buf = Buffer.from(await resp.arrayBuffer());
     assert.deepEqual(buf, bytes);
+  });
+});
+
+test("a file that thousands of other records share is still found for the one record that may show it", async () => {
+  await issueOwnerOnlyHarness(async (server) => {
+    const blobId = "blob_sha256_shared_by_many";
+    const record = (key: string, instanceId: string) =>
+      ingestRecord(target(instanceId), {
+        data: { blob_ref: { blob_id: blobId }, id: key, received_at: "2026-05-19T00:00:00.000Z" },
+        emitted_at: "2026-05-19T00:00:00.000Z",
+        key,
+        stream: STREAM_A,
+      });
+    seedBlob({ blobId, connectorInstanceId: INSTANCE_A, data: Buffer.from("x"), mimeType: "text/plain", recordKey: "gone-0", stream: STREAM_A });
+    // The first 1,500 references of each account lead to records that are gone.
+    const insert = getDb().prepare(
+      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES(?, ?, ?, ?, ?)"
+    );
+    for (let i = 0; i < 1500; i += 1) {
+      const key = `gone-${String(i).padStart(4, "0")}`;
+      for (const instanceId of [INSTANCE_A, INSTANCE_B]) insert.run(blobId, CONNECTOR_ID, instanceId, STREAM_A, key);
+    }
+    seedBlobBinding({ blobId, connectorInstanceId: INSTANCE_B, recordKey: "zz-kept", stream: STREAM_A });
+    await record("zz-kept", INSTANCE_B);
+    const ownerToken = await getOwnerToken(server);
+    const resp = await fetch(
+      `http://localhost:${server.rsPort}/v1/blobs/${blobId}?connector_id=${encodeURIComponent(CONNECTOR_ID)}`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    assert.equal(resp.status, 200);
+    assert.equal(await resp.text(), "x");
   });
 });

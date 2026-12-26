@@ -3,12 +3,15 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PRIVATE_NETWORK_TEST_FILES } from "./run-tests-discovery.ts";
 import { parseShardTimings } from "./run-tests-shard.ts";
 import {
+  expectedRunFiles,
   formatShardTimings,
   mergeRunTimings,
   parseShardJobLog,
   predictShardSeconds,
+  shardPlanTimings,
   validateRunFileTimings,
 } from "./update-shard-timings.ts";
 
@@ -100,6 +103,11 @@ test("run timings fail on a file the runner did not discover", () => {
   );
 });
 
+test("the private-network files a shard job also runs are left out, and nothing else is", () => {
+  const seconds = new Map([["a.test.ts", 1], ["gone.test.ts", 2], ...PRIVATE_NETWORK_TEST_FILES.map((file) => [file, 9] as const)]);
+  assert.deepEqual([...shardPlanTimings(seconds)], [["a.test.ts", 1], ["gone.test.ts", 2]]);
+});
+
 test("run timings fail when a duration is NaN", () => {
   assert.throws(
     () => validateRunFileTimings(["a.test.ts"], [new Map([["a.test.ts", Number.NaN]])], "nan"),
@@ -152,6 +160,17 @@ test("files absent from current runs are dropped, while an uninstrumented run pr
   const previous = { kept: [2, 3], removed: [7] };
   assert.deepEqual(mergeRunTimings([new Map([["kept", 4]])], previous), { kept: [2, 3, 4] });
   assert.deepEqual(mergeRunTimings([], previous), previous);
+});
+
+test("a run that leaves files out is complete without them, and they keep their history", () => {
+  const all = ["both", "only-default"];
+  const shard = new Map([["both", 4]]);
+  assert.deepEqual(expectedRunFiles(all, ["both"], [shard]), ["both"]);
+  assert.deepEqual(expectedRunFiles(all, ["both"], [shard, new Map([["only-default", 1]])]), all);
+  assert.deepEqual(mergeRunTimings([shard], { both: [2], "only-default": [7], removed: [9] }, all), {
+    both: [2, 4],
+    "only-default": [7],
+  });
 });
 
 test("a timings file lists keys in code-point order, one per line", () => {

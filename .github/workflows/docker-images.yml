@@ -7,7 +7,7 @@ name: docker-images
 # 206abe0b57^) against the root Dockerfile restored in this same change (see
 # that file's header comment for the packages/*->real-path conversion notes).
 # This repo's Dockerfiles install with pnpm, from pnpm-lock.yaml and
-# pnpm-workspace.yaml, on the Node version (24.22.1, matching this repo's
+# pnpm-workspace.yaml, on the Node version (24.24.0, matching this repo's
 # package.json engines field), and the GHCR org (ghcr.io/pdp-connect/data-connect,
 # not ghcr.io/pdp-connect/pdpp).
 #

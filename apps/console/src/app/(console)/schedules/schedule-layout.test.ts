@@ -14,7 +14,7 @@ test("Schedules and the Explore loading screen add no gutter of their own", () =
 test("the cadence selector and Pause say which source they change", () => {
   const src = read("schedule-row.tsx");
   assert.match(read("../components/source-cadence-control.tsx"), /aria-label=\{`How often \$\{name\} syncs`\}/);
-  assert.match(src, /aria-label=\{`\$\{enabled \? "Pause" : "Resume"\} syncing/);
+  assert.match(src, /aria-label=\{`\$\{syncingButton\.label\} syncing/);
 });
 
 test("the Schedules page words its count line with the shared summary function", () => {

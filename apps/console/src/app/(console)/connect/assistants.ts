@@ -12,7 +12,7 @@ export function namedAssistantName(assistant: ReturnType<typeof selectedAssistan
 }
 /** The assistant as it reads inside a sentence: "Another app" is a picker label, so a sentence says "your app". */
 export function inlineAssistantName(assistant: NonNullable<ReturnType<typeof selectedAssistant>>) {
-  return namedAssistantName(assistant) ?? "your app";
+  return assistant.inSentence ?? namedAssistantName(assistant) ?? "your app";
 }
 
 export function assistantNeedsAddress(id: string, origin: string) {

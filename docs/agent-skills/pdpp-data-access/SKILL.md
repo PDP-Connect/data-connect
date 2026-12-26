@@ -255,6 +255,8 @@ MCP tool surface.
 
 Record bodies are **never included** in event payloads. Use the `changes_since`
 cursor from the event payload with the §7 query tools to fetch changed records.
+A notice's `time` is the start of the hour, not the moment of the change, so do
+not sort notices by it.
 
 **Subscription lifecycle:**
 

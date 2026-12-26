@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -14,6 +13,7 @@ import { registerConnector } from "../../../server/auth.ts";
 import { startServer } from "../../../server/index.ts";
 import { ingestRecord } from "../../../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../../../server/request-store-factories.ts";
+import { loopbackPort } from "../../../test/helpers/loopback-port.ts";
 import { runOwnerAgent } from "../src/owner-agent/command.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -67,17 +67,6 @@ async function closeServer(server) {
       });
     });
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
-}
-
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 }
 
 async function withTmpHome(fn) {
@@ -243,8 +232,8 @@ function buildAutoApprovingFetch({ asUrl, sessionCookie }) {
 test("owner-agent CLI smoke discovers metadata, writes a local credential, reads REST, rejects MCP, and revokes", async () => {
   await withTmpHome(async (home) => {
     const nativeManifest = loadNorthstarManifest();
-    const asPort = await freePort();
-    const rsPort = await freePort();
+    const asPort = await loopbackPort();
+    const rsPort = await loopbackPort();
     const asUrl = `http://127.0.0.1:${asPort}`;
     const rsUrl = `http://127.0.0.1:${rsPort}`;
     const server = await startServer({

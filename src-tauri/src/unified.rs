@@ -763,7 +763,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         tray_builder = tray_builder.icon(icon);
     }
     tray_builder.build(app)?;
-    report_unhandled_deep_links(app);
+    handle_deep_links(app);
 
     // Seed the in-memory closeToTray cache once, synchronously, at startup
     // -- before any window can receive a CloseRequested event -- so the
@@ -816,27 +816,124 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
-/// No URL scheme is registered, so the OS should not deliver links. Record any
-/// that arrive so a dropped link shows in the log instead of vanishing.
-fn report_unhandled_deep_links(app: &tauri::App) {
+/// The scheme the app registers for its deep links (RFC 8252 section 7.1).
+pub(crate) const DEEP_LINK_SCHEME: &str = "dataconnect";
+
+/// A provider sign-in that finished in the system browser, handed to the app by the link
+/// `dataconnect://provider-auth/claim?connector=<id>&secret=<one-time secret>` that the server's return page opens.
+/// The secret is what lets this app's window claim the return; it never goes in a log or in a console address.
+#[derive(Debug, PartialEq, Eq)]
+struct ProviderClaimLink {
+    connector: String,
+    secret: String,
+}
+
+impl ProviderClaimLink {
+    /// Accepts only that exact shape. Anything else is not ours to act on.
+    fn parse(url: &tauri::Url) -> Option<Self> {
+        if url.scheme() != DEEP_LINK_SCHEME
+            || url.host_str() != Some("provider-auth")
+            || url.path() != "/claim"
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        let mut connector = None;
+        let mut secret = None;
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "connector" if connector.is_none() => connector = Some(value.into_owned()),
+                "secret" if secret.is_none() => secret = Some(value.into_owned()),
+                _ => return None,
+            }
+        }
+        let (connector, secret) = (connector?, secret?);
+        let connector_is_plain = !connector.is_empty()
+            && connector.len() <= 128
+            && connector
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        let secret_is_plain = secret.starts_with("pcs_")
+            && (20..=132).contains(&secret.len())
+            && secret
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+        (connector_is_plain && secret_is_plain).then_some(Self { connector, secret })
+    }
+
+    /// The console page that finishes the sign-in. The origin always comes from the console this process runs.
+    /// The secret goes in the fragment: a fragment never reaches a server, a log or a referrer, and the page
+    /// removes it from the address before it does anything else.
+    fn console_url(&self, console_origin: &tauri::Url) -> tauri::Url {
+        let mut url = console_origin.clone();
+        url.set_path(&format!("/connect/provider-auth/{}", self.connector));
+        url.set_query(None);
+        url.set_fragment(Some(&format!("claim={}", self.secret)));
+        url
+    }
+}
+
+/// Opens the console's provider page with the one-time secret, in the app's own window. Does nothing visible
+/// if the console is not up: the sign-in was started in this app, so it is running.
+fn open_provider_claim(app: &AppHandle, link: ProviderClaimLink) {
+    let Some(origin) = current_console_origin(app) else {
+        log::warn!("Ignoring a provider sign-in link: the console is not running");
+        return;
+    };
+    let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) else {
+        log::warn!("Ignoring a provider sign-in link: there is no console window");
+        return;
+    };
+    let url = link.console_url(&origin);
+    log::info!("Finishing the provider sign-in for {} from its link", link.connector);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) =
+            navigate_console_window(&window, url, ConsoleAuthentication::with_cookies(Vec::new())).await
+        {
+            log::warn!("Could not open the provider sign-in in the console: {error}");
+            return;
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    });
+}
+
+fn handle_deep_link(app: &AppHandle, url: &tauri::Url) {
+    match ProviderClaimLink::parse(url) {
+        Some(link) => open_provider_claim(app, link),
+        None => log::warn!("{}", unhandled_deep_link_notice(url)),
+    }
+}
+
+/// Acts on the links the OS delivers (the registered `dataconnect` scheme); records any other that arrives so a
+/// dropped link shows in the log instead of vanishing.
+fn handle_deep_links(app: &tauri::App) {
     use tauri_plugin_deep_link::DeepLinkExt;
+    // Linux and Windows development builds and AppImages are not registered by an installer: do it at startup.
+    #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+    if let Err(error) = app.deep_link().register_all() {
+        log::warn!("Could not register the {DEEP_LINK_SCHEME} link scheme: {error}");
+    }
+    let handle = app.handle().clone();
     if let Ok(Some(urls)) = app.deep_link().get_current() {
         for url in &urls {
-            log::warn!("{}", unhandled_deep_link_notice(url));
+            handle_deep_link(&handle, url);
         }
     }
+    let handle = app.handle().clone();
     app.deep_link().on_open_url(move |event| {
         for url in &event.urls() {
-            log::warn!("{}", unhandled_deep_link_notice(url));
+            handle_deep_link(&handle, url);
         }
     });
 }
 
-/// Log line for an unhandled deep link. Grant links carry a session secret
-/// in the query, so only the scheme and host are included.
+/// Log line for an unhandled deep link. Links can carry a secret in the
+/// query, so only the scheme and host are included.
 fn unhandled_deep_link_notice(url: &tauri::Url) -> String {
     format!(
-        "Ignoring a {} link: unified mode has no handler for incoming links",
+        "Ignoring a {} link: unified mode does not handle it",
         log_url_origin(url)
     )
 }
@@ -3205,6 +3302,39 @@ pub(crate) enum OwnerPasswordSource {
     DesktopGenerated,
 }
 
+/// The remote-access settings for this start. Settings that cannot be read
+/// must not keep the whole app from opening: it then starts with remote access
+/// off. The file stays as it is, because the server counts it as on until the
+/// owner turns remote access off in Settings.
+fn remote_access_config_or_off(
+    loaded: Result<RemoteAccessConfig, String>,
+    tell_owner: impl FnOnce(),
+) -> RemoteAccessConfig {
+    loaded.unwrap_or_else(|error| {
+        log::error!("Starting with remote access off: {error}");
+        tell_owner();
+        off_remote_access_config()
+    })
+}
+
+fn remote_access_config_for_start(app: &AppHandle) -> RemoteAccessConfig {
+    // The stack can start many times in one run of the app. Say it once.
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    remote_access_config_or_off(load_remote_access_config(app), || {
+        TOLD.call_once(|| {
+            if let Err(error) = app
+                .notification()
+                .builder()
+                .title("Remote access is off")
+                .body("DataConnect couldn’t read its remote access settings. If you use remote access, turn it on again in Settings.")
+                .show()
+            {
+                log::warn!("Failed to show the remote access notification: {error}");
+            }
+        });
+    })
+}
+
 /// Load `BootstrapSecrets` synchronously. Must run inside spawn_blocking:
 /// every call here can block on a D-Bus round trip to the OS keychain
 /// (gnome-keyring/kwallet via the `keyring` crate's secret-service backend)
@@ -3219,7 +3349,7 @@ fn load_bootstrap_secrets(
     let remote_access = if attach_mode {
         off_remote_access_config()
     } else {
-        load_remote_access_config(app).map_err(DatabaseKeyError::Other)?
+        remote_access_config_for_start(app)
     };
     let credential_path = owner_credential_path(app).map_err(DatabaseKeyError::Other)?;
     let (stored_credential, credential_encryption_key, database_encryption_key) = if attach_mode {
@@ -3951,7 +4081,7 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
             let remote_access = if attach_mode() {
                 off_remote_access_config()
             } else {
-                load_remote_access_config(&app)?
+                remote_access_config_for_start(&app)
             };
             let credential_key_app = app.clone();
             let loaded_credential_key = tokio::task::spawn_blocking(move || {
@@ -4205,8 +4335,8 @@ pub(crate) async fn restart_after_remote_access_config(
         if shutdown_has_been_requested(&app) {
             return Err("DataConnect is shutting down".into());
         }
-        restart_managed_stack_with_stack_guard(&app, notice, |preserved_path| {
-            replace_managed_stack(app.clone(), preserved_path, owner_session_reset)
+        restart_managed_stack_with_stack_guard(&app, notice, |preserved_path, should_show| {
+            replace_managed_stack(app.clone(), should_show, preserved_path, owner_session_reset)
         })
         .await
     })
@@ -4223,8 +4353,9 @@ pub(crate) enum RestartNotice {
     /// Any other change that the servers read only at start.
     Settings,
     /// An automatic repeat of a `Settings` restart that failed. The first
-    /// failure already opened a window; a repeat opens none, so it never
-    /// takes the screen from someone who closed it.
+    /// failure already opened a window. If that window is still on screen, the
+    /// console replaces it; if not, a repeat opens none, so it never takes the
+    /// screen from someone who closed it.
     Retry,
 }
 
@@ -4235,6 +4366,13 @@ impl RestartNotice {
             Self::SignInChanged => "Updating sign-in. A few seconds.",
             Self::Settings | Self::Retry => "Applying your change. A few seconds.",
         }
+    }
+
+    /// A restart after a change comes from someone at the settings, so its
+    /// window must reappear, whatever the start-minimized preference says (that
+    /// governs only the first launch). Nobody asked for an automatic repeat.
+    fn opens_window(self) -> bool {
+        self != Self::Retry
     }
 }
 
@@ -4285,19 +4423,31 @@ fn cover_visible_console<R: Runtime>(app: &AppHandle<R>, notice: RestartNotice) 
 async fn restart_managed_stack_with_stack_guard<Fut>(
     app: &AppHandle,
     notice: RestartNotice,
-    restart: impl FnOnce(Option<String>) -> Fut,
+    restart: impl FnOnce(Option<String>, bool) -> Fut,
 ) -> Result<(), String>
 where
     Fut: std::future::Future<Output = Result<(), BootstrapFailure>>,
 {
+    // The watcher looked before it waited for the start gate. "Try again" may
+    // have held that gate, and started the stack with these same settings.
+    if notice == RestartNotice::Retry && unified_status(app) == UnifiedStatus::Ready {
+        return Ok(());
+    }
     let preserved_path = console_path_before_restart(app);
+    // A start that works closes the error window. Someone who still has it on
+    // screen gets the console in its place, not an empty screen.
+    let should_show = notice.opens_window()
+        || [STARTUP_WINDOW_LABEL, RECOVERY_WINDOW_LABEL].iter().any(|label| {
+            app.get_webview_window(label)
+                .is_some_and(|window| window.is_visible().unwrap_or(false))
+        });
     set_status(app, UnifiedStatus::Restarting);
     // A visible console stays on screen under a cover, so the app does not
     // vanish while the servers restart. Without one, the small restart window
     // opens and any hidden console stays hidden.
     let covered = cover_visible_console(app, notice);
     let startup_opened = !covered
-        && notice != RestartNotice::Retry
+        && notice.opens_window()
         && open_startup_window(app)
             .inspect_err(|error| log::warn!("Failed to open the restart window: {error}"))
             .is_ok();
@@ -4314,7 +4464,7 @@ where
         }
         let _ = wait_for_hide.await;
     }
-    restart(preserved_path).await.map_err(|failure| {
+    restart(preserved_path, should_show).await.map_err(|failure| {
         let message = match &failure {
             BootstrapFailure::Recovery { message, .. }
             | BootstrapFailure::Other { message, .. } => message.clone(),
@@ -4327,7 +4477,7 @@ where
             }
         }
         let failed = record_bootstrap_failure(app, "Restarting DataConnect", failure);
-        if let (Some(kind), true) = (failed, notice != RestartNotice::Retry) {
+        if let (Some(kind), true) = (failed, notice.opens_window()) {
             show_startup_failure(app, kind);
         }
         message
@@ -4336,6 +4486,7 @@ where
 
 async fn replace_managed_stack(
     app: AppHandle,
+    should_show: bool,
     preserved_path: Option<String>,
     owner_session_reset: Option<OwnerSessionReset>,
 ) -> Result<(), BootstrapFailure> {
@@ -4345,11 +4496,7 @@ async fn replace_managed_stack(
     })
     .await
     .map_err(|error| format!("Managed stack shutdown task failed: {error}"))??;
-    // A restart after a config change is always user-initiated from a
-    // visible settings surface, so the console must reappear regardless of
-    // the start-minimized preference (that preference only governs the
-    // very first launch of the app).
-    bootstrap_and_open_console_with_stack_guard(app, true, preserved_path, owner_session_reset)
+    bootstrap_and_open_console_with_stack_guard(app, should_show, preserved_path, owner_session_reset)
         .await
 }
 
@@ -5429,6 +5576,8 @@ enum NavigationPolicy {
     AllowInternal,
     RestartDesktop,
     QuitDesktop,
+    /// Save the extension for the Claude desktop app and open it.
+    AddToClaude,
     RefuseDesktopActionAttached,
     OpenExternally,
     /// Attached to a remote server: the page comes from that server, and
@@ -5452,6 +5601,16 @@ fn console_navigation_policy(
             NavigationPolicy::RefuseDesktopActionAttached
         } else {
             NavigationPolicy::QuitDesktop
+        }
+    } else if is_console_origin(url, console_origin)
+        && url.path() == crate::claude_extension::REQUEST_PATH
+        && url.query().is_none()
+        && url.fragment().is_none()
+    {
+        if attached {
+            NavigationPolicy::RefuseDesktopActionAttached
+        } else {
+            NavigationPolicy::AddToClaude
         }
     } else if is_desktop_restart_url(url, console_origin) {
         if attached {
@@ -5498,6 +5657,14 @@ fn decide_console_navigation_with(
                 app.exit(0);
             } else {
                 log::warn!("on_navigation: no app handle for quit; not quitting");
+            }
+        }
+        NavigationPolicy::AddToClaude => {
+            log::info!("{}", console_navigation_notice(url, "add-to-claude"));
+            if let Some(app) = NAVIGATION_DIALOG_APP.get() {
+                crate::claude_extension::save_and_open(app.clone(), console_origin.clone());
+            } else {
+                log::warn!("on_navigation: no app handle; not adding to Claude");
             }
         }
         NavigationPolicy::RestartDesktop => {
@@ -6303,7 +6470,7 @@ mod tests {
             // A console hidden in the tray is restarted behind the small window.
             console.hide().unwrap();
             wait_for_fixture_window(|| !console.is_visible().unwrap()).await;
-            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |path| {
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |path, _| {
                 let app = app.clone();
                 async move {
                     assert_eq!(path.as_deref(), Some("/settings"));
@@ -6432,6 +6599,94 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs an isolated X display and session bus"]
+    fn an_automatic_repeat_replaces_the_open_error_window_with_the_console() {
+        run_startup_window_test(|app| async move {
+            let server = FakeHttpServer::start(vec![("/", ("200 OK", "Home"))]);
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |_, _| async {
+                Err(BootstrapFailure::at(
+                    StartupFailureKind::Server,
+                    "fixture failure".into(),
+                ))
+            })
+            .await;
+            assert!(result.is_err());
+            wait_for_fixture_window(|| {
+                app.get_webview_window(STARTUP_WINDOW_LABEL)
+                    .is_some_and(|window| window.is_visible().unwrap())
+            })
+            .await;
+
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Retry, |path, should_show| {
+                let app = app.clone();
+                let origin = server.url("/");
+                async move {
+                    finish_bootstrap(
+                        &app,
+                        OwnerSignIn::Session("test".into()),
+                        origin.clone(),
+                        origin,
+                        false,
+                        should_show,
+                        "",
+                        path,
+                        None,
+                    )
+                    .await
+                }
+            })
+            .await;
+            assert_eq!(result, Ok(()));
+            wait_for_fixture_window(|| app.get_webview_window(STARTUP_WINDOW_LABEL).is_none()).await;
+            let console = app.get_webview_window(CONSOLE_WINDOW_LABEL).unwrap();
+            assert!(console.is_visible().unwrap(), "the error window closed and left nothing");
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
+    fn an_automatic_repeat_opens_no_window_and_leaves_a_ready_stack_alone() {
+        run_startup_window_test(|app| async move {
+            set_status(&app, UnifiedStatus::Error);
+            let server = FakeHttpServer::start(vec![("/", ("200 OK", "Home"))]);
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Retry, |path, should_show| {
+                let app = app.clone();
+                let origin = server.url("/");
+                async move {
+                    assert!(app.get_webview_window(STARTUP_WINDOW_LABEL).is_none());
+                    finish_bootstrap(
+                        &app,
+                        OwnerSignIn::Session("test".into()),
+                        origin.clone(),
+                        origin,
+                        false,
+                        should_show,
+                        "",
+                        path,
+                        None,
+                    )
+                    .await
+                }
+            })
+            .await;
+            assert_eq!(result, Ok(()));
+            assert_eq!(unified_status(&app), UnifiedStatus::Ready);
+            let console = app.get_webview_window(CONSOLE_WINDOW_LABEL).unwrap();
+            assert!(!console.is_visible().unwrap(), "nobody asked for this window");
+
+            // "Try again" started the stack while the repeat waited for the gate.
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Retry, |_, _| async {
+                Err(BootstrapFailure::from("restarted a stack that is ready".to_string()))
+            })
+            .await;
+            assert_eq!(result, Ok(()));
+            assert_eq!(unified_status(&app), UnifiedStatus::Ready);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
     fn retry_after_restart_failure_restores_the_existing_console() {
         run_startup_window_test(|app| async move {
             let server = FakeHttpServer::start(vec![
@@ -6453,7 +6708,7 @@ mod tests {
 
             console.hide().unwrap();
             wait_for_fixture_window(|| !console.is_visible().unwrap()).await;
-            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |_| async {
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |_, _| async {
                 Err(BootstrapFailure::at(
                     StartupFailureKind::Server,
                     "fixture failure".into(),
@@ -6749,6 +7004,59 @@ mod tests {
         let notice = unhandled_deep_link_notice(&url);
         assert!(notice.contains("example://connect"), "{notice}");
         assert!(!notice.contains("hunter2") && !notice.contains("s-1"), "{notice}");
+    }
+
+    const CLAIM_SECRET: &str = "pcs_AbCdEf0123456789_-AbCdEf0123456789_-AbCd";
+
+    fn claim_link(raw: &str) -> Option<ProviderClaimLink> {
+        ProviderClaimLink::parse(&raw.parse::<tauri::Url>().expect("url"))
+    }
+
+    #[test]
+    fn a_provider_claim_link_carries_the_connector_and_the_secret() {
+        let link = claim_link(&format!(
+            "dataconnect://provider-auth/claim?connector=github&secret={CLAIM_SECRET}"
+        ))
+        .expect("a valid link");
+        assert_eq!(link.connector, "github");
+        assert_eq!(link.secret, CLAIM_SECRET);
+    }
+
+    #[test]
+    fn a_provider_claim_link_of_any_other_shape_is_refused() {
+        let ok = format!("connector=github&secret={CLAIM_SECRET}");
+        for raw in [
+            format!("other://provider-auth/claim?{ok}"),
+            format!("dataconnect://grant/claim?{ok}"),
+            format!("dataconnect://provider-auth/other?{ok}"),
+            format!("dataconnect://provider-auth/claim?{ok}#frag"),
+            format!("dataconnect://provider-auth/claim?{ok}&extra=1"),
+            format!("dataconnect://provider-auth/claim?{ok}&connector=gmail"),
+            format!("dataconnect://provider-auth/claim?secret={CLAIM_SECRET}"),
+            "dataconnect://provider-auth/claim?connector=github".to_string(),
+            format!("dataconnect://provider-auth/claim?connector=a%2Fb&secret={CLAIM_SECRET}"),
+            format!("dataconnect://provider-auth/claim?connector=&secret={CLAIM_SECRET}"),
+            format!("dataconnect://provider-auth/claim?connector={}&secret={CLAIM_SECRET}", "a".repeat(129)),
+            "dataconnect://provider-auth/claim?connector=github&secret=pcs_short".to_string(),
+            "dataconnect://provider-auth/claim?connector=github&secret=abcdefghijklmnopqrstuvwxyz".to_string(),
+            format!("dataconnect://provider-auth/claim?connector=github&secret={CLAIM_SECRET}%2F"),
+        ] {
+            assert!(claim_link(&raw).is_none(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn the_claim_goes_to_the_console_in_the_fragment_and_never_the_query() {
+        let link = claim_link(&format!(
+            "dataconnect://provider-auth/claim?connector=github&secret={CLAIM_SECRET}"
+        ))
+        .expect("a valid link");
+        let origin: tauri::Url = "http://127.0.0.1:3000/connect?old=1#old".parse().expect("origin");
+        let url = link.console_url(&origin);
+        assert_eq!(url.origin(), origin.origin());
+        assert_eq!(url.path(), "/connect/provider-auth/github");
+        assert_eq!(url.query(), None);
+        assert_eq!(url.fragment(), Some(format!("claim={CLAIM_SECRET}").as_str()));
     }
 
     const FAKE_READINESS_DEADLINE: Duration = Duration::from_secs(3);
@@ -8419,6 +8727,21 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         assert_eq!(console.env.vars.get(OsStr::new("PDPP_BIND_HOST")), Some(&"127.0.0.1".into()));
         assert_eq!(ri_env.get(OsStr::new("PDPP_BIND_HOST")), Some(&"127.0.0.1".into()));
         assert_eq!(ri_env.get(OsStr::new(LAN_PAUSE_REASON_ENV)), Some(&"retired".into()));
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_start_with_remote_access_off_and_say_so() {
+        let mut told = false;
+        let config = remote_access_config_or_off(Err("Failed to parse".into()), || told = true);
+        assert_eq!(config, off_remote_access_config());
+        assert!(told);
+
+        let saved = RemoteAccessConfig {
+            console_port: Some(4321),
+            ..off_remote_access_config()
+        };
+        let config = remote_access_config_or_off(Ok(saved.clone()), || panic!("nothing is wrong"));
+        assert_eq!(config, saved);
     }
 
     #[tokio::test]
@@ -11204,6 +11527,30 @@ setInterval(() => {}, 1000);
         );
         let other: tauri::Url = "http://127.0.0.1:4311/__desktop/quit".parse().unwrap();
         assert_eq!(console_navigation_policy(&other, &console, false), NavigationPolicy::Refuse);
+    }
+
+    #[test]
+    fn adding_to_claude_is_only_for_the_local_console() {
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().unwrap();
+        let add: tauri::Url = "http://127.0.0.1:4310/__desktop/add-to-claude".parse().unwrap();
+        assert_eq!(
+            console_navigation_policy(&add, &console, false),
+            NavigationPolicy::AddToClaude
+        );
+        // The file would point Claude at this computer, which has no DataConnect of its own while attached.
+        assert_eq!(
+            console_navigation_policy(&add, &console, true),
+            NavigationPolicy::RefuseDesktopActionAttached
+        );
+        for other in [
+            "http://127.0.0.1:4311/__desktop/add-to-claude",
+            "http://attacker.example/__desktop/add-to-claude",
+        ] {
+            assert_eq!(
+                console_navigation_policy(&other.parse().unwrap(), &console, false),
+                NavigationPolicy::Refuse
+            );
+        }
     }
 
     #[test]

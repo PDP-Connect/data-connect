@@ -231,6 +231,31 @@ test("AS POST /owner/desktop-pairings/identity", async (t) => {
 	t.diagnostic(`People protocol backend: ${world.backend}`);
 });
 
+test("AS POST /owner/this-computer", async (t) => {
+	const b = actAs(world, personActor(world, "B"));
+	const { A, B } = world.people;
+	const db = openPersonalDb(world.backend);
+	const sessions = async () => Number((await db.all("SELECT COUNT(*) AS n FROM owner_sessions"))[0]?.n);
+	const sessionsBefore = await sessions();
+	const rowsBefore = [await rowsOf(A.subject), await rowsOf(B.subject)] as const;
+
+	// The answer is about the install's own console: B and someone with no
+	// account get the same one. This world has no desktop app, so that is a
+	// refusal; test/reachability-desktop-host.test.ts covers the signature.
+	const request = { body: { ask: Buffer.alloc(16, 7).toString("base64url") }, method: "POST" };
+	const foreign = await b.as("/owner/this-computer", request);
+	const anonymous = await sendActorRequest(world.asUrl, "/owner/this-computer", {}, request);
+	assert.equal(foreign.status, 404, foreign.text);
+	assert.deepEqual([foreign.status, foreign.body], [anonymous.status, anonymous.body], "B and nobody are answered alike");
+	assert.equal(await sessions(), sessionsBefore, "asking created no session");
+	assert.deepEqual(
+		[changedTables(rowsBefore[0], await rowsOf(A.subject)), changedTables(rowsBefore[1], await rowsOf(B.subject))],
+		[[], []],
+		"asking wrote neither A's nor B's rows",
+	);
+	t.diagnostic(`People protocol backend: ${world.backend}`);
+});
+
 test("AS POST /consent/exchange", async (t) => {
 	const b = actAs(world, personActor(world, "B"));
 	const { A, B } = world.people;

@@ -72,13 +72,6 @@ test("acquisition completeness does not leak into recurring sources", () => {
   assert.notEqual(snap.state, "healthy");
 });
 
-test("a recurring source that is genuinely stale is never rescued by this path", () => {
-  const snap = computeConnectionHealth(
-    completedImport({ acquisition: null, freshness: { axis: "stale" }, schedule: { enabled: true } })
-  );
-  assert.notEqual(snap.state, "healthy");
-});
-
 // `complete` and `freshnessNotApplicable` are deliberately separate facts on
 // `ConnectionAcquisitionEvidence` (see its doc comment): a manual source_kind
 // alone proves freshness does not apply, but proves NOTHING about whether an

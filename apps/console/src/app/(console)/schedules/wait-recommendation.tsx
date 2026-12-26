@@ -22,7 +22,7 @@ export function WaitRecommendation({ connectorId, connectionId, displayName }: {
         setDone(true);
         router.refresh();
       } catch { setFailed(true); }
-    })}>Pause automatic syncs</Button>
+    })}>Only when you choose Sync now</Button>
     {failed ? <p role="status">Couldn’t change the schedule. Try again.</p> : null}
   </div>;
 }

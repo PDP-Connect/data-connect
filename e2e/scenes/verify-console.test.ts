@@ -85,18 +85,18 @@ test("the checker requires each state at a route, including intentional prolonge
     id: "source-removal",
     pages: [
       { path: "/data-sources/123", expect: "Keep its saved records" },
-      { path: "/data-sources/123", expect: "Delete the records and remove" },
+      { path: "/data-sources/123", expect: "Remove and delete records" },
     ],
   }, {
     id: "slow-explore",
     pages: [{ path: "/explore", expect: "Loading records.", captureFault: "loading-after-deadline" }],
   }] as const
   const keep = { scene: "source-removal", page: "/data-sources/123", loading: false, expect: { text: "Keep its saved records", found: true } }
-  const remove = { ...keep, expect: { text: "Delete the records and remove", found: true } }
+  const remove = { ...keep, expect: { text: "Remove and delete records", found: true } }
   const slow = { scene: "slow-explore", page: "/explore", loading: true, expect: { text: "Loading records.", found: true } }
   assert.deepEqual(missingSceneCaptures(scenes, [keep, remove, slow]), [])
   assert.deepEqual(missingSceneCaptures(scenes, [keep, { ...remove, loading: true }, { ...slow, expect: { ...slow.expect, found: false } }]), [
-    'source-removal: missing settled shot for /data-sources/123 showing "Delete the records and remove"',
+    'source-removal: missing settled shot for /data-sources/123 showing "Remove and delete records"',
     'slow-explore: missing prolonged loading shot for /explore showing "Loading records."',
   ])
 })

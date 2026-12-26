@@ -18,6 +18,11 @@ name: reference-implementation postgres
 # network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
 # the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.
 
+# On a change it leaves out the test files that would only repeat their run in
+# reference-implementation.yml (reference-implementation/scripts/run-tests-postgres-lane.ts);
+# the scheduled run and any run for a pull request into main take every file. reference-nightly-report.yml
+# says so when a scheduled run is red.
+
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -51,6 +56,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      postgres_files_only: ${{ steps.decide.outputs.postgres_files_only }}
       affected_files: ${{ steps.affected.outputs.files }}
     steps:
       - name: Checkout
@@ -85,9 +91,9 @@ jobs:
         run: bash scripts/ci/postgres-lane-gate-test.sh
 
       - name: Setup Node.js for the classifier
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Decide
@@ -109,6 +115,15 @@ jobs:
           fi
           printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
           echo "PostgreSQL test scope: $scope"
+          # The default lane runs beside this one on a push, in the merge queue and on a pull request that changes the
+          # reference. There, leave out the files that would only repeat their run in the default lane
+          # (reference-implementation/scripts/run-tests-postgres-lane.ts). Every other run, such as the nightly one,
+          # runs every file, and so does a pull request into main that runs this lane, as the batch one always does.
+          case "$EVENT_NAME:$scope:$BASE_REF" in
+            pull_request:*:main) echo "postgres_files_only=0" >> "$GITHUB_OUTPUT" ;;
+            push:*|merge_group:*|pull_request:full:*|pull_request:reference:*) echo "postgres_files_only=1" >> "$GITHUB_OUTPUT" ;;
+            *) echo "postgres_files_only=0" >> "$GITHUB_OUTPUT" ;;
+          esac
           case "$scope" in
             console-only) echo "run=false" >> "$GITHUB_OUTPUT" ;;
             reference|other) bash scripts/ci/postgres-lane-gate.sh "$EVENT_NAME" "$BASE_REF" "$HEAD_REF" >> "$GITHUB_OUTPUT" ;;
@@ -152,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,9 +180,9 @@ jobs:
         run: bash scripts/ci/postgres-skip-gate-test.sh
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install PostgreSQL server tools and pgvector
@@ -237,7 +252,8 @@ jobs:
           # default 120 s idle watchdog killed it on the hosted runner.
           PDPP_TEST_FILE_TIMEOUT_MS: "300000"
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
-          PDPP_TEST_SHARD_COUNT: "6"
+          PDPP_TEST_SHARD_COUNT: "7"
+          PDPP_TEST_SHARD_POSTGRES_FILES_ONLY: ${{ needs.gate.outputs.postgres_files_only }}
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
           PDPP_TEST_TIMING: "1"
           PDPP_TEST_RESOURCE_CGROUP: agent-tests
@@ -352,9 +368,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Install reference dependencies
@@ -415,9 +431,9 @@ jobs:
 
       - name: Setup Node.js
         if: needs.test-postgres-shard.result == 'success'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Download shard accounting receipts
@@ -430,7 +446,9 @@ jobs:
 
       - name: Verify complete PostgreSQL file and skip coverage
         if: needs.test-postgres-shard.result == 'success'
-        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 6 postgres
+        env:
+          PDPP_TEST_SHARD_POSTGRES_FILES_ONLY: ${{ needs.gate.outputs.postgres_files_only }}
+        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 7 postgres
 
       - name: Download the slices' PostgreSQL case counts
         if: needs.test-postgres-shard.result == 'success'
@@ -445,9 +463,9 @@ jobs:
         run: |
           set -euo pipefail
           # The whole-lane floor of scripts/ci/postgres-skip-gate.sh, held over the sum.
-          [[ "$(ls counts | wc -l)" -eq 6 ]] || { echo "::error::expected 6 slice counts"; exit 1; }
+          [[ "$(ls counts | wc -l)" -eq 7 ]] || { echo "::error::expected 7 slice counts"; exit 1; }
           total=$(cat counts/*.txt | awk '{ sum += $1 } END { print sum + 0 }')
-          echo "PostgreSQL lane: ${total} URL-dependent PostgreSQL cases passed in 6 slices" >> "$GITHUB_STEP_SUMMARY"
+          echo "PostgreSQL lane: ${total} URL-dependent PostgreSQL cases passed in 7 slices" >> "$GITHUB_STEP_SUMMARY"
           [[ "$total" -ge 20 ]] || { echo "::error::PostgreSQL execution evidence is insufficient: ${total} cases, expected at least 20"; exit 1; }
 
       - name: Require the PostgreSQL lane checks to pass

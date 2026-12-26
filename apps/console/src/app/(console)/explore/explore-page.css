@@ -180,6 +180,42 @@
   content: none;
 }
 
+/* "Exclude" shows on the row you point at or reach by keyboard, and where it is on. Hidden, it takes no room: the
+   row uses its full width, and Exclude lies over the row's end, before the arrow, without moving anything. A device
+   without hover shows it on every row, in its own place. */
+@media (hover: hover) and (pointer: fine) {
+  .explore-page .rr-x-facet-not:not(.is-on) {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    background: var(--background);
+    opacity: 0;
+  }
+
+  .explore-page .rr-x-facet-row:has(.rr-x-facet.is-on) .rr-x-facet-not:not(.is-on) {
+    background: var(--muted);
+  }
+
+  /* The arrow keeps the row's edge and stays clickable beside Exclude. */
+  .explore-page .rr-x-facet-row .rr-x-source-disclosure {
+    inline-size: var(--button-regular);
+    padding-inline-end: 0;
+  }
+
+  /* The icon is a block, and its drawing stops a quarter short of its own box. */
+  .explore-page .rr-x-source-disclosure__chevron {
+    margin-inline: auto -0.25em;
+  }
+
+  .explore-page .rr-x-facet-row:has(.rr-x-source-disclosure) .rr-x-facet-not:not(.is-on) {
+    inset-inline-end: var(--button-regular);
+  }
+
+  .explore-page .rr-x-facet-row:is(:hover, :focus-within) .rr-x-facet-not {
+    opacity: 1;
+  }
+}
+
 .explore-page .rr-x-facet.is-on {
   color: var(--foreground);
   background: var(--muted);
@@ -482,6 +518,7 @@
 
 /* Let the name shrink so the disclosure and Exclude controls stay on the row. */
 .explore-page .rr-x-facet-row {
+  position: relative;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -515,6 +552,11 @@
 }
 
 @media (min-width: 861px) {
+  /* The data source list is on the page, so nothing has to open it. */
+  .explore-page .rr-x-sources-button {
+    display: none;
+  }
+
   .rr-x.explore-page {
     grid-template-columns: clamp(280px, 23vw, 320px) minmax(0, 1fr);
   }

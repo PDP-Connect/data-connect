@@ -66,6 +66,8 @@ import {
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
 } from "./connection-identity.ts";
+import { bindingsInSearchScope, type OwnerSearchScope } from "./owner-search-scope.ts";
+import { mapWithConcurrency } from "./concurrency.ts";
 import { withConnectorInstanceWrite, type WriteOptions } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
@@ -73,6 +75,7 @@ import {
   assertConnectorManifestStreamSubsetNow,
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
+  assertPublicationManifestsWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
@@ -103,6 +106,7 @@ import {
   postgresSemanticIndexDeleteByConnectorStream,
   postgresSemanticIndexDeleteWithClient,
   postgresSemanticIndexInsertManyGuarded,
+  postgresSemanticIndexPublishGroupWithClient,
   postgresSemanticIndexPublishWithClient,
   postgresSemanticRecordsPage,
   postgresSemanticSearch,
@@ -122,6 +126,7 @@ import {
 } from "./postgres-storage.ts";
 import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
+import { authoredTime, readerFieldsOf } from "./search-authored-time.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { meaningPages, type PageTurns, searchStarted } from "./search-priority.ts";
 import { searchRecordUrl } from "./search-record-url.ts";
@@ -212,6 +217,8 @@ interface SemanticResolvedGrant {
 interface SemanticRunArgs {
   buildOwnerReadGrantForManifest: (manifest: SearchSemanticManifest) => SemanticGrant;
   getOwnerSubjectId?: () => string | null;
+  /** Set when the owner searches a part of their data; see owner-search-scope.ts. */
+  searchScope?: OwnerSearchScope | undefined;
   opts: SemanticRunOptions;
   req: { query: Record<string, unknown> };
   resolveGrantManifest: (tokenInfo: SemanticRequestTokenInfo) => Promise<SemanticResolvedGrant>;
@@ -269,6 +276,7 @@ export interface SemanticEmbeddingWarmStatus {
   readonly last_observed_at: string;
   readonly last_progress_at: string | null;
   readonly mode: "lexical_only" | "semantic";
+  readonly reason?: "intel_mac_unsupported";
   readonly ready_at: string | null;
   readonly started_at: string | null;
   readonly status: SemanticEmbeddingPreparationState;
@@ -699,8 +707,12 @@ export function semanticWorkLimitStepForCpuCount(cpuCount: number): number {
   return selected;
 }
 
+let machineSemanticWorkLimit: number | null = null;
+
+/** Read once: it comes from files under /proc and /sys, and every embedded text asks for it. */
 function defaultSemanticWorkLimit(): number {
-  return semanticWorkLimitStepForCpuCount(resolveEmbeddingConcurrency().workLimit);
+  machineSemanticWorkLimit ??= semanticWorkLimitStepForCpuCount(resolveEmbeddingConcurrency().workLimit);
+  return machineSemanticWorkLimit;
 }
 
 function configuredSemanticWorkLimit() {
@@ -1031,8 +1043,14 @@ function semanticInputIdentity(frozenBackendIdentity: string, normalizedInput: s
  */
 export function makeLocalTransformerBackend(
   config: SemanticEmbeddingConfig = resolveLocalEmbeddingProfile(),
-  { executorOptions = {} }: { executorOptions?: Record<string, unknown> } = {}
+  {
+    executorOptions = {},
+    platform = process.platform,
+    arch = process.arch,
+  }: { executorOptions?: Record<string, unknown>; platform?: NodeJS.Platform; arch?: string } = {}
 ): SemanticEmbeddingBackend {
+  // ONNX Runtime has no native binary for Intel Macs; a cached model cannot make it run.
+  const intelMacUnsupported = platform === "darwin" && arch === "x64";
   let lastLoadError: unknown = null;
   const executor = new LocalTransformerExecutor(executorOptions);
   // Threads are sized to the ACTUAL effective semantic-work admission
@@ -1052,10 +1070,11 @@ export function makeLocalTransformerBackend(
     failed_at: null,
     last_observed_at: new Date().toISOString(),
     last_progress_at: null,
-    mode: initialCachePresent || config.downloadAllowed ? "semantic" : "lexical_only",
-    ready_at: initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
+    mode: !intelMacUnsupported && (initialCachePresent || config.downloadAllowed) ? "semantic" : "lexical_only",
+    ...(intelMacUnsupported ? { reason: "intel_mac_unsupported" as const } : {}),
+    ready_at: intelMacUnsupported || initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
     started_at: null,
-    status: initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
+    status: intelMacUnsupported || initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
   };
   let preparationPromise: Promise<void> | null = null;
 
@@ -1081,6 +1100,9 @@ export function makeLocalTransformerBackend(
   }
 
   async function embed(text: string): Promise<SemanticVector> {
+    if (intelMacUnsupported) {
+      throw new Error("intel_mac_unsupported");
+    }
     try {
       return normalizeEmbeddingVector(
         await executor.embed(
@@ -1169,7 +1191,7 @@ export function makeLocalTransformerBackend(
 
   return {
     available: () => {
-      if (lastLoadError) {
+      if (intelMacUnsupported || lastLoadError) {
         return false;
       }
       return config.downloadAllowed || modelCachePresent(config);
@@ -1177,7 +1199,7 @@ export function makeLocalTransformerBackend(
     close: () => executor.close(),
     dimensions: () => config.dimensions,
     distanceMetric: () => config.distanceMetric,
-    downloadAllowed: () => config.downloadAllowed,
+    downloadAllowed: () => !intelMacUnsupported && config.downloadAllowed,
     dtype: () => config.dtype,
     embedDocument: embed,
     embedQuery: embed,
@@ -1219,6 +1241,8 @@ export function resolveSemanticBackendFromEnv(env: NodeJS.ProcessEnv = process.e
 // Module-scoped backend, configured by configureSemanticBackend() or left
 // null (extension is not advertised).
 let backend: SemanticEmbeddingBackend | null = null;
+// A backend that can never run on this computer. It is kept only to say so.
+let unsupportedBackend: SemanticEmbeddingBackend | null = null;
 let activeBackfillCount = 0;
 let nextBackfillJobId = 1;
 const backfillJobs = new Map<string, SemanticBackfillJob>();
@@ -1296,12 +1320,20 @@ function embedSemanticQueryWithCache(input: unknown, subjectId: string | null): 
  *   - the vector index is never populated
  */
 export function configureSemanticBackend(b: SemanticEmbeddingBackend | null): void {
-  backend = b;
+  // One that cannot run here counts as none: nothing is queued for it, tried or reported as failed.
+  const unsupported = Boolean(b?.warmStatus?.()?.reason);
+  backend = unsupported ? null : b;
+  unsupportedBackend = unsupported ? b : null;
   semanticQueryVectorCache.clear();
 }
 
 export function getSemanticBackend(): SemanticEmbeddingBackend | null {
   return backend;
+}
+
+/** For the deployment report only: the backend in use, or the one that was asked for and cannot run on this computer. */
+export function getReportedSemanticBackend(): SemanticEmbeddingBackend | null {
+  return backend ?? unsupportedBackend;
 }
 
 export function startSemanticEmbeddingWarmup({ log }: { log?: (message: string) => void } = {}): Promise<void> {
@@ -2247,6 +2279,7 @@ export async function computeSemanticEntries({
   data,
   declaredFields,
   generation,
+  storedManifest,
 }: {
   connectorId: string;
   connectorInstanceId: string;
@@ -2254,13 +2287,15 @@ export async function computeSemanticEntries({
   recordKey: string;
   data?: SemanticRecordData | null;
   declaredFields?: string[];
+  /** The stored manifest, when the caller has read it for several records. The publish checks that it still holds. */
+  storedManifest?: SemanticSearchManifest | null;
   /** Storage generation the caller captured; re-checked before the lazy vector-index init. */
   generation?: number;
 }): Promise<ComputedSemanticEntries | null> {
   if (!backend) {
     return null;
   }
-  const manifest = await getConnectorManifest(connectorId);
+  const manifest = storedManifest === undefined ? await getConnectorManifest(connectorId) : storedManifest;
   const manifestStream = manifest?.streams.find((candidate) => candidate.name === stream) as
     | SemanticManifestStream
     | undefined;
@@ -2439,6 +2474,60 @@ export async function applySemanticEntriesWithClient(
     });
   }
   assertSemanticRepairBackend(computed);
+}
+
+/**
+ * `applySemanticEntriesWithClient` for several current records of one stream. New vectors go together; a record that
+ * keeps a stored vector goes alone, because that vector must be checked first.
+ */
+export async function applySemanticEntriesGroupWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorId,
+    connectorInstanceId,
+    records,
+    stream,
+  }: {
+    connectorId: string;
+    connectorInstanceId: string;
+    records: readonly { computed: ComputedSemanticEntries; recordKey: string }[];
+    stream: string;
+  }
+): Promise<void> {
+  const alone = records.filter(({ computed }) => computed.retained.length > 0);
+  const together = records.filter(({ computed }) => computed.retained.length === 0);
+  for (const { computed, recordKey } of alone) {
+    // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
+    await applySemanticEntriesWithClient(client, { computed, connectorId, connectorInstanceId, recordKey, stream });
+  }
+  if (together.length === 0) {
+    return;
+  }
+  for (const { computed } of together) {
+    assertSemanticRepairBackend(computed);
+  }
+  await assertPublicationManifestsWithClient(client, connectorId, together);
+  await postgresSemanticIndexPublishGroupWithClient(client, {
+    connectorId,
+    connectorInstanceId,
+    records: together.map(({ computed, recordKey }) => ({ entries: computed.entries, recordKey })),
+    stream,
+  });
+  const withEntries = together.find(({ computed }) => computed.entries.length > 0)?.computed;
+  if (withEntries) {
+    await postgresUpsertSemanticMetaWithClient(client, {
+      connectorId,
+      connectorInstanceId,
+      dimensions: withEntries.frozenBackend.dimensions(),
+      distanceMetric: withEntries.frozenBackend.distanceMetric(),
+      fieldsFingerprint: fingerprintSearchFields(withEntries.declared),
+      modelId: withEntries.frozenBackendIdentity,
+      stream,
+    });
+  }
+  for (const { computed } of together) {
+    assertSemanticRepairBackend(computed);
+  }
 }
 
 /** Postgres client-scoped semantic delete — see `applySemanticEntriesWithClient`'s header. */
@@ -2691,6 +2780,9 @@ export function semanticStreamsBehindBackend(
   ];
 }
 
+/** As many texts at once as the search work of a device batch. */
+const REPAIR_EMBEDDING_CONCURRENCY = 4;
+
 /** What a page of records needs in the index: the entries to write, and those that must go. */
 async function buildSemanticIndexEntries(
   rows: readonly SemanticDbRow[],
@@ -2699,9 +2791,8 @@ async function buildSemanticIndexEntries(
   existingIdentities: ReadonlyMap<string, string | null> | null
 ): Promise<{ entries: SemanticIndexEntry[]; obsolete: SemanticObsoleteEntry[] }> {
   const { connectorId, connectorInstanceId, declaredFields, frozenBackend, frozenBackendIdentity, stream } = scope;
-  const entries: SemanticIndexEntry[] = [];
+  const wanted: { inputIdentity: string; recordKey: string; scopeKey: string; text: string; version: number }[] = [];
   const obsolete: SemanticObsoleteEntry[] = [];
-  let embeddingChain = Promise.resolve();
   for (const row of rows) {
     let data: SemanticRecordData | null = null;
     try {
@@ -2731,20 +2822,28 @@ async function buildSemanticIndexEntries(
       if (existing === inputIdentity || !(declaredFields.includes(field) || existing !== undefined)) {
         continue;
       }
-      embeddingChain = embeddingChain.then(async () => {
-        entries.push({
-          connectorId,
-          connectorInstanceId,
-          recordKey: row.record_key,
-          scopeKey,
-          inputIdentity,
-          vector: await embedDocumentWithAdmission(text, frozenBackend),
-          version,
-        });
-      });
+      wanted.push({ inputIdentity, recordKey: row.record_key, scopeKey, text, version });
     }
   }
-  await embeddingChain;
+  // The machine's threads are divided over the places for embedding work: one text at a time would use one share.
+  // The first failure ends the page: a model that is down is not asked for each of its texts.
+  let failure: { err: unknown } | undefined;
+  const entries = await mapWithConcurrency(
+    wanted,
+    Math.min(REPAIR_EMBEDDING_CONCURRENCY, configuredSemanticWorkLimit()),
+    async ({ text, ...entry }) => {
+      if (failure) {
+        throw failure.err;
+      }
+      try {
+        const vector = await embedDocumentWithAdmission(text, frozenBackend);
+        return { ...entry, connectorId, connectorInstanceId, vector };
+      } catch (err) {
+        failure ??= { err };
+        throw err;
+      }
+    }
+  );
   return { entries, obsolete };
 }
 
@@ -3055,6 +3154,7 @@ function pagesWhileManifestCurrent(
 ): PageTurns {
   let nextCheckAt = 0;
   return {
+    pause: pages.pause,
     next: async () => {
       await pages.next();
       if (performance.now() < nextCheckAt) {
@@ -5139,6 +5239,7 @@ export async function runSemanticSearch({
   resolveOwnerScopeForConnector,
   resolveOwnerManifestFromScope,
   buildOwnerReadGrantForManifest,
+  searchScope,
   resolveGrantManifest,
   getOwnerSubjectId,
 }: SemanticRunArgs): Promise<{ disclosureData: unknown; envelope: Record<string, unknown> }> {
@@ -5223,13 +5324,27 @@ export async function runSemanticSearch({
     getAdvertisement: () => advertisement,
     getCurrentBackendIdentity: () => hashBackendIdentity(backend),
     hydrateResult: ({ hit }) =>
-      hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
+      hydrateSemanticSearchResult({
+        hit: hit as SearchSemanticSnapshotResult & { topField: string },
+        readerFields: actor.kind === "client" ? readerFieldsOf(actor.grant, hit.stream) : null,
+      }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      const bindings = await listReadableOwnerBindingsForConnectors({
+      const readable = await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });
+      const bindings =
+        searchScope && ownerSubjectId
+          ? bindingsInSearchScope(
+              searchScope,
+              readable,
+              await resolveCanonicalConnectorInstanceIdsForBindings({
+                connectorInstanceIds: readable.map((binding) => binding.connectorInstanceId),
+                ownerSubjectId,
+              })
+            )
+          : readable;
       scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings;
     },
@@ -5680,8 +5795,10 @@ function getSemanticSearchStore(): SemanticSearchStore {
  */
 async function hydrateSemanticSearchResult({
   hit,
+  readerFields,
 }: {
   hit: SearchSemanticSnapshotResult & { topField: string };
+  readerFields: readonly string[] | null;
 }): Promise<{ authoredAt: string | null; emittedAt: string | null; snippet: { field: string; text: string } | null }> {
   const recordRow = await getSemanticSearchStore().getRecordRow({
     connectorId: hit.connectorId,
@@ -5697,7 +5814,7 @@ async function hydrateSemanticSearchResult({
     try {
       const data =
         typeof recordRow.record_json === "string" ? JSON.parse(recordRow.record_json) : recordRow.record_json;
-      authoredAt = authoredTimestampFromRecordData(data);
+      authoredAt = authoredTime(data, readerFields);
       const value = data?.[hit.topField];
       if (typeof value === "string" && value.length > 0) {
         snippet = { field: hit.topField, text: pickVerbatimExcerpt(value) };
@@ -5707,33 +5824,6 @@ async function hydrateSemanticSearchResult({
     }
   }
   return { authoredAt, emittedAt, snippet };
-}
-
-function authoredTimestampFromRecordData(data: unknown): string | null {
-  if (!data || typeof data !== "object") {
-    return null;
-  }
-  const record = data as SemanticRecordData;
-  for (const key of [
-    "sent_at",
-    "sentAt",
-    "authored_at",
-    "authoredAt",
-    "created_at",
-    "createdAt",
-    "source_created_at",
-    "sourceCreatedAt",
-    "occurred_at",
-    "occurredAt",
-    "updated_at",
-    "updatedAt",
-  ]) {
-    const value = record[key];
-    if (typeof value === "string" && value.length > 0) {
-      return value;
-    }
-  }
-  return null;
 }
 
 /**

@@ -138,10 +138,10 @@ test("the real-shaped practice has 56 permissions and exactly 45 source rows eve
   assert.equal(app.grantIds.length, 56);
   assert.equal(app.sources.length, 45);
   assert.equal(app.sourceAccess.length, 45);
-  assert.equal(
-    (renderToStaticMarkup(React.createElement(AppPage, { app, demo: "app-fifty-six" })).match(/data-row="source"/g) || []).length,
-    45
-  );
+  const html = renderToStaticMarkup(React.createElement(AppPage, { app, demo: "app-fifty-six" }));
+  assert.equal((html.match(/data-row="source"/g) || []).length, 8);
+  assert.match(html, /What it can read · 45</);
+  assert.match(html, />Show all 45</);
 });
 test("the real-shaped app list has 34 unused apps including 12 that never read", () => {
   const { apps } = buildAppPractice("forty-eight");

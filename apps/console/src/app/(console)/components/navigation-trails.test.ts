@@ -70,6 +70,7 @@ function assertSharedTrail(file: string, value: ts.Expression | undefined) {
     "components/row.tsx": "trail",
     "components/record-page.tsx": "trail",
     "settings/remote-access-setting.tsx": "frame.trail",
+    "settings/troubleshooting/troubleshooting-checks.tsx": "trail",
   };
   const text = value?.getText() ?? "";
   assert.ok(/^(navTrail|settingsTrail|developersTrail)\(/.test(text) || forwarded[relative(ROOT, file)] === text,

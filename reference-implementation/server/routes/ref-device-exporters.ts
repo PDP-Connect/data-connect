@@ -27,13 +27,13 @@
 
 import { createHash } from "node:crypto";
 import type { CollectionScope } from "@pdpp/reference-contract/evidence";
+import { storableRecord } from "../../lib/storable-text.ts";
 import {
   handleLocalDeviceRunStart,
   handleLocalDeviceTerminalCollection,
   handleLocalDeviceTerminalRunCommit,
   type RegisteredCollectionProfileRelease,
 } from "../../operations/local-device-terminal-collection.ts";
-import { mapWithConcurrency } from "../concurrency.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
@@ -43,13 +43,15 @@ import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
-import { assertRecordIdentity, normalizePrimaryKey } from "../record-expand-helpers.ts";
+import { type StateWriteClaim, StateWriteNotClaimedError } from "../stores/connector-state-store.ts";
+import { normalizePrimaryKey, recordIdentityError } from "../record-expand-helpers.ts";
 import {
   type CollectionRevisionEventInput,
   isCollectionRevisionUnavailable,
   issueCollectionRunSequence,
   recordCollectionRevisionEvent,
 } from "../stores/collection-revision-store.ts";
+import type { InsertOrReplayRecordRejectionInput } from "../stores/record-rejection-store.ts";
 import { commitTerminalRun, findTerminalRunReceipt } from "../stores/terminal-run-commit-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import {
@@ -288,6 +290,7 @@ interface DeviceExporterStore {
     getCurrentSemanticCapabilityIdentity: () => string;
   }) => Promise<BatchOutcomeRow>;
   consumeEnrollmentCode: (enrollmentCodeId: string, deviceId: string, at: string) => Promise<boolean>;
+  enrollmentCodeClaim: (enrollmentCodeId: string, deviceId: string, at: string) => StateWriteClaim;
   createCredential: (params: {
     credentialId: string;
     deviceId: string;
@@ -342,9 +345,10 @@ interface DeviceExporterStore {
   getBatchOutcome: (deviceId: string, batchId: string) => Promise<BatchOutcomeRow | null>;
   getDevice: (deviceId: string) => Promise<DeviceRow | null>;
   getSourceInstance: (deviceId: string, sourceInstanceId: string) => Promise<SourceInstanceRow | null>;
-  listBatchOutcomes: (options: { limit: number }) => Promise<BatchOutcomeRow[]>;
+  listBatchOutcomesForOwner: (scope: PersonScope, options: { limit: number }) => Promise<BatchOutcomeRow[]>;
   listDevices: (ownerSubjectId: string) => Promise<DeviceRow[]>;
   listSourceInstances: (options?: { deviceId?: string | null }) => Promise<SourceInstanceRow[]>;
+  listSourceInstancesForOwner: (scope: PersonScope) => Promise<SourceInstanceRow[]>;
   markDeviceHeartbeat: (
     deviceId: string,
     params: { receivedAt: string; agentVersion: string | null; lastError: unknown }
@@ -379,7 +383,9 @@ interface DeviceExporterStore {
     connectorId: string;
     batchSeq: number;
     manifestFingerprint: string;
+    recordCount: number;
     semanticCapabilityIdentity: string;
+    submittedCount: number;
   }) => Promise<BatchOutcomeRow>;
   // Design D6 (fix-enroll-stable-binding-identity-key), qualified by
   // sourceKind per D7 (fix-enroll-source-kind-identity-gap). Atomically
@@ -533,7 +539,11 @@ export interface MountRefDeviceExportersContext {
   // Schedules an operation onto the SAME per-connector-instance ordered index
   // lane every other writer's derived-index maintenance uses — see
   // `enqueueDeviceIndexMaintenance`'s header in server/records.ts.
-  enqueueDeviceIndexMaintenance: (connectorInstanceId: string, operation: () => Promise<void>) => Promise<void>;
+  enqueueDeviceIndexMaintenance: (
+    connectorInstanceId: string,
+    recordCount: number,
+    operation: () => Promise<void>
+  ) => Promise<void>;
 
   // Catalog entry registration at enroll time
   ensureReferenceConnectorCatalogEntry: (
@@ -564,14 +574,19 @@ export interface MountRefDeviceExportersContext {
 
   // Hashing and sanitization
   hashDeviceSecret: (value: string) => string;
-  ingestRecord: (storageTarget: StorageTarget, record: unknown, options?: unknown) => Promise<unknown>;
+  /** Saves the next record, or the next group of records, and returns one outcome for each saved record. */
+  ingestDeviceRecords: (
+    storageTarget: StorageTarget,
+    records: readonly unknown[],
+    options: unknown
+  ) => Promise<readonly { conflict?: boolean; version?: number }[]>;
+  insertOrReplayRecordRejection: (input: InsertOrReplayRecordRejectionInput) => Promise<unknown>;
   isDeviceSemanticAttemptSupported: () => boolean;
 
-  maintainRecordIndexes: (
+  maintainDeviceRecordIndexes: (
     storageTarget: StorageTarget,
-    record: unknown,
-    expectedVersion: number,
-    options?: unknown
+    entries: readonly { inputIndex: number; record: unknown; version: number }[],
+    options: unknown
   ) => Promise<unknown>;
   makeConnectorInstanceSourceBindingKey: (identity: { kind: string; local_binding_name: string }) => string;
   pdppError: PdppErrorFn;
@@ -585,7 +600,7 @@ export interface MountRefDeviceExportersContext {
   putSyncState: (
     storageTarget: StorageTarget,
     stateMap: Record<string, unknown>,
-    options: { grantId: null; person?: PersonScope }
+    options: { claim?: StateWriteClaim; grantId: null; person?: PersonScope }
   ) => Promise<SyncStateProjection>;
   readCollectorProtocolHeader: (headers: unknown) => string | null;
   // Resolves a local-collector catalog manifest (claude-code, codex) by key, or
@@ -745,6 +760,12 @@ async function handleIdempotentReEnroll(
   });
   if (!sourceInstance?.connectorInstanceId) {
     // No live source instance for this binding: cannot prove same-binding retry.
+    return "not_handled";
+  }
+
+  // A connection that its owner ended stays ended: the spent code does not say "connected" for it again.
+  const connection = await ctx.createRequestConnectorInstanceStore().get(sourceInstance.connectorInstanceId);
+  if (!connection || connection.status === "revoked") {
     return "not_handled";
   }
 
@@ -960,25 +981,6 @@ async function performFirstEnrollment(
     updatedAt: now.toISOString(),
   });
 
-  // Apply the EFFECTIVE boundary the route already resolved (server-declared
-  // narrowed-or-honored by the device's request, or the honest recent-history
-  // default when neither side declared anything — see
-  // `enrollment-scope-narrowing.ts`/`resolveEffectiveEnrollmentScope`). This
-  // is the FIRST write to `connector_state.$collection_scope` for this
-  // connection, so there is no prior proof to declassify — unlike
-  // `owner-connection-collection-scope.ts`'s PUT handler, which changes an
-  // already-declared boundary. `effectiveScope: null` is itself a real,
-  // deliberate declaration (an explicit full pass), written the same way as
-  // any other boundary — never left unwritten, which is why this call is
-  // unconditional rather than gated on truthiness.
-  const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
-  const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
-  await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, {
-    grantId: null,
-    // The person who made the enrollment code this device presented.
-    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
-  });
-
   // Test-only interruption point: identity (device, connector instance,
   // source instance) is now fully durable; the code is still pending. This is
   // the exact partial state a live writer-pressure failure or transport drop
@@ -1018,10 +1020,33 @@ async function performFirstEnrollment(
   // never installs this hook.
   await maybeEnrollPhaseFault("after_rotation_before_consume");
 
-  const consumed = await ctx.deviceExporterStore.consumeEnrollmentCode(
-    enrollment.enrollmentCodeId,
-    deviceId,
-    now.toISOString()
+  // Apply the EFFECTIVE boundary the route already resolved (server-declared
+  // narrowed-or-honored by the device's request, or the honest recent-history
+  // default when neither side declared anything — see
+  // `enrollment-scope-narrowing.ts`/`resolveEffectiveEnrollmentScope`). This
+  // is the FIRST write to `connector_state.$collection_scope` for this
+  // connection, so there is no prior proof to declassify — unlike
+  // `owner-connection-collection-scope.ts`'s PUT handler, which changes an
+  // already-declared boundary. `effectiveScope: null` is itself a real,
+  // deliberate declaration (an explicit full pass), written the same way as
+  // any other boundary — never left unwritten, which is why this call is
+  // unconditional rather than gated on truthiness.
+  const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
+  const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
+  //
+  // The code is spent in the same transaction. Of two computers that present one code at the same time, only the one
+  // that gets the source says how far back it collects; and a code is never spent without that boundary stored.
+  const consumed = await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, {
+    claim: ctx.deviceExporterStore.enrollmentCodeClaim(enrollment.enrollmentCodeId, deviceId, now.toISOString()),
+    grantId: null,
+    // The person who made the enrollment code this device presented.
+    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
+  }).then(
+    () => true,
+    (err: unknown) => {
+      if (err instanceof StateWriteNotClaimedError) return false;
+      throw err;
+    }
   );
   if (!consumed) {
     // A concurrent attempt for the SAME code already consumed it first. Two
@@ -1266,7 +1291,7 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
     err.param = "records";
     throw err;
   }
-  const r = record as Record<string, unknown>;
+  const r = storableRecord(record as Record<string, unknown>);
   const key = r.record_key ?? r.key;
   if (key === null || (typeof key !== "string" && !Array.isArray(key))) {
     const err = new Error(`records[${index}].record_key is required`) as Error & { code: string; param: string };
@@ -1316,14 +1341,14 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
   };
 }
 
-function normalizeDeviceIngestRecords(records: unknown): unknown[] {
+function normalizeDeviceIngestRecords(records: unknown): NormalizedDeviceRecord[] {
   if (!Array.isArray(records) || records.length === 0) {
     const err = new Error("records must be a non-empty array") as Error & { code: string; param: string };
     err.code = "invalid_request";
     err.param = "records";
     throw err;
   }
-  return records.map(normalizeDeviceIngestRecord);
+  return records.map((record, index) => normalizeDeviceIngestRecord(record, index));
 }
 
 function attemptContextError(message: string): Error {
@@ -1386,27 +1411,24 @@ function attemptStreamFacts(rawStreams: unknown[]): Record<string, DeviceAttempt
   return streams;
 }
 
-function validateAttemptRecords(records: unknown[], streams: DeviceAttemptContext["streams"]): void {
+function assertDeclaredStreams(records: unknown[], streams: DeviceAttemptContext["streams"]): void {
   for (const [index, value] of records.entries()) {
-    const record = value as { stream?: unknown; key?: unknown; data?: unknown };
-    const facts = typeof record.stream === "string" ? streams[record.stream] : null;
-    if (!facts) {
+    const { stream } = value as { stream?: unknown };
+    if (!(typeof stream === "string" && streams[stream])) {
       throw attemptContextError(`records[${index}].stream is not declared by the connector manifest`);
-    }
-    try {
-      assertRecordIdentity(facts.primaryKey, record.key, record.data);
-    } catch {
-      // Identity guards are intentionally detailed for general server writes,
-      // but device envelopes must never reflect key/data values or raw guard
-      // messages. The index is enough to repair the collector payload.
-      // biome-ignore lint/style/useErrorCause: This compatibility path preserves the established error shape and propagation.
-      throw attemptContextError(`records[${index}] has invalid record identity`);
     }
   }
 }
 
+type NormalizedDeviceRecord = ReturnType<typeof normalizeDeviceIngestRecord>;
+
+/** Whether a record's data holds its own key. No retry can repair one that does not. */
+function hasRecordIdentity(record: NormalizedDeviceRecord, streams: DeviceAttemptContext["streams"]): boolean {
+  return recordIdentityError(streams[record.stream]?.primaryKey, record.key as string | string[], record.data) === null;
+}
+
 /**
- * Pure except for the one manifest read: validate every record and reduce the
+ * Pure except for the one manifest read: check every record's stream and reduce the
  * manifest to the exact facts the durable and index seams require.  This is
  * deliberately performed before `ensureProcessingBatch`; malformed new input
  * therefore cannot leave a resumable reservation behind.
@@ -1435,7 +1457,7 @@ export async function compileDeviceAttemptContext(
       semanticFields: [],
     };
   }
-  validateAttemptRecords(records, streams);
+  assertDeclaredStreams(records, streams);
   const requiresSemanticWork = records.some((record) => {
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     const stream = (record as { stream?: unknown }).stream;
@@ -1781,10 +1803,11 @@ async function buildDeviceExporterDiagnostics(
   ownerSubjectId: string
 ): Promise<unknown[]> {
   const store = ctx.deviceExporterStore;
+  const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_session");
   const [devices, sourceInstances, outcomes] = await Promise.all([
     store.listDevices(ownerSubjectId),
-    store.listSourceInstances(),
-    store.listBatchOutcomes({ limit: 5000 }),
+    store.listSourceInstancesForOwner(scope),
+    store.listBatchOutcomesForOwner(scope, { limit: 5000 }),
   ]);
   const now = Date.now();
   const connectorInstances = await ctx.createRequestConnectorInstanceStore().listByOwner(ownerSubjectId);
@@ -2518,7 +2541,7 @@ export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefD
           batchSeq: body.batch_seq as number,
           bodyHash,
           connectorId,
-          connectorInstanceId: connectorInstance.connectorInstanceId,
+          connectorInstance,
           deviceId,
           records: normalizeDeviceIngestRecords(canonical.records),
           sourceConnectorMatches,
@@ -2627,8 +2650,9 @@ async function processDeviceIngestBatch(
     batchId: string;
     bodyHash: string;
     batchSeq: number;
-    connectorInstanceId: string;
-    records: unknown[];
+    /** The connection that the route has checked for this device. */
+    connectorInstance: ConnectorInstanceRow;
+    records: NormalizedDeviceRecord[];
     sourceConnectorMatches: boolean;
   }
 ): Promise<void> {
@@ -2639,10 +2663,11 @@ async function processDeviceIngestBatch(
     batchId,
     bodyHash,
     batchSeq,
-    connectorInstanceId,
-    records,
+    connectorInstance,
+    records: submitted,
     sourceConnectorMatches,
   } = params;
+  const { connectorInstanceId } = connectorInstance;
   const identity = { batchSeq, bodyHash, connectorId, connectorInstanceId, sourceInstanceId };
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this boundary keeps reservation, durable prefix, derived repair, and terminal response precedence visible.
   await withDeviceIngestBatchAttempt(deviceId, batchId, async () => {
@@ -2692,7 +2717,27 @@ async function processDeviceIngestBatch(
 
     // Accepted replays returned above intentionally do not consult the current
     // manifest or semantic backend. Every new/processing attempt does.
-    const attemptContext = await compileDeviceAttemptContext(ctx, connectorId, records);
+    const attemptContext = await compileDeviceAttemptContext(ctx, connectorId, submitted);
+    // One record without a usable identity must not hold back the others or the
+    // batches behind it. Keep it as a receipt the person can see, and go on.
+    const records = submitted.filter((record) => hasRecordIdentity(record, attemptContext.streams));
+    if (records.length < submitted.length) {
+      await observeRefusedBatch(connectorInstanceId);
+      for (const [inputIndex, record] of submitted.entries()) {
+        if (!hasRecordIdentity(record, attemptContext.streams)) {
+          // biome-ignore lint/performance/noAwaitInLoops: receipts are written one at a time, like records.
+          await ctx.insertOrReplayRecordRejection({
+            connectorId,
+            connectorInstanceId,
+            inputIndex,
+            ownerSubjectId: connectorInstance.ownerSubjectId,
+            rawLine: JSON.stringify(record),
+            reasonCode: "invalid_record_identity",
+            stream: record.stream,
+          });
+        }
+      }
+    }
     const phaseFaultRequestIdentity = Object.freeze({ batchId, deviceId });
 
     maybeDeviceIngestStoreFault("before-ensure-processing-batch");
@@ -2714,10 +2759,14 @@ async function processDeviceIngestBatch(
       return;
     }
     await maybeDeviceIngestPhaseFault("after-reservation", phaseFaultRequestIdentity);
-    // A retry can find a processing row from a prior manifest/backend. Keep its
-    // durable cursor intact, replace only frozen facts, and repair every final
-    // key below under the rebuilt attempt context.
+    // A retry can find a processing row from a prior manifest/backend. Replace
+    // its frozen facts and repair every final key below under the rebuilt
+    // attempt context. The prefix counts positions in `records`. When another
+    // manifest accepts other records, the store restarts it at 0: saving an
+    // equal record again, or one its owner deleted, changes nothing.
+    const savedBefore = reservation.durablePrefixCount ?? 0;
     if (
+      reservation.recordCount !== records.length ||
       reservation.manifestFingerprint !== attemptContext.manifestFingerprint ||
       reservation.semanticCapabilityIdentity !== attemptContext.semanticCapabilityIdentity
     ) {
@@ -2730,8 +2779,10 @@ async function processDeviceIngestBatch(
         connectorInstanceId,
         deviceId,
         manifestFingerprint: attemptContext.manifestFingerprint,
+        recordCount: records.length,
         semanticCapabilityIdentity: attemptContext.semanticCapabilityIdentity,
         sourceInstanceId,
+        submittedCount: submitted.length,
       });
     }
     // Hoisted so the catch boundary below can report how far the durable
@@ -2739,26 +2790,30 @@ async function processDeviceIngestBatch(
     // distinguishes a batch stuck with work remaining from one stranded
     // with every record already durable.
     const start = reservation.durablePrefixCount ?? 0;
+    // After a restart any record may be one that an earlier attempt saved, so each is read again for its index entries.
+    const readAgainBefore = start < savedBefore ? records.length : start;
     try {
       const storageTarget = referenceLocalDeviceStorageTarget(ctx, connectorId, connectorInstanceId);
       const attemptDeadline = performance.now() + batchAttemptDeadlineMs();
       const durableVersionByInputIndex = new Map<number, number>();
       let conflicts = 0;
-      for (let inputIndex = start; inputIndex < records.length; inputIndex += 1) {
-        const record = records[inputIndex];
+      let nextIndex = start;
+      while (nextIndex < records.length) {
+        const firstIndex = nextIndex;
         assertBatchAttemptBefore(attemptDeadline);
-        // EACH record acquires its own fresh, short-lived connector-instance
-        // fence here — no batch-long `coordinatorOwnership` is threaded
+        // Each call saves the next record, or the next group of plain records,
+        // under its own fresh, short-lived connector-instance
+        // fence — no batch-long `coordinatorOwnership` is threaded
         // through, unlike the old design. `requireConnectionAdmission: true`
-        // re-checks the connector-instance row still exists inside THIS
-        // record's own locked transaction, closing the delete/write TOCTOU
+        // re-checks the connector-instance row still exists inside EACH
+        // locked transaction, closing the delete/write TOCTOU
         // for every record in the batch, not only the first (mirrors
         // `ingestRecords`'s per-record HTTP-path fix). This is what keeps an
         // UNRELATED same-instance writer (e.g. a concurrent blob upload) from
         // queuing behind the whole batch's duration — see
         // harden-connector-instance-write-fence-transaction-native.
         // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-        const ingestOutcome = await ctx.ingestRecord(storageTarget, record, {
+        const ingestOutcomes = await ctx.ingestDeviceRecords(storageTarget, records.slice(firstIndex), {
           attemptContext,
           deferIndexes: true,
           deviceReservation: {
@@ -2768,11 +2823,13 @@ async function processDeviceIngestBatch(
             connectorId,
             connectorInstanceId,
             deviceId,
-            inputIndex,
+            inputIndex: firstIndex,
+            manifestFingerprint: attemptContext.manifestFingerprint,
             sourceInstanceId,
           },
           requireConnectionAdmission: true,
         });
+        nextIndex += ingestOutcomes.length;
         // Captured for the final-plan's derived-index publish below: that
         // step needs to know the version EACH final key's content was
         // durably committed at, to gate lexical/semantic publication on it
@@ -2781,18 +2838,15 @@ async function processDeviceIngestBatch(
         // the prior durable version for that key (if this input collapses
         // into a repeat within the same batch) or the reservation's replay
         // path already covers that case via prepareDeviceFinalRecords.
-        if (ingestOutcome && typeof ingestOutcome === "object" && "conflict" in ingestOutcome && ingestOutcome.conflict === true) {
-          conflicts += 1;
+        for (const [offset, outcome] of ingestOutcomes.entries()) {
+          if (outcome.conflict === true) {
+            conflicts += 1;
+          }
+          if (typeof outcome.version === "number") {
+            durableVersionByInputIndex.set(firstIndex + offset, outcome.version);
+          }
         }
-        if (
-          ingestOutcome &&
-          typeof ingestOutcome === "object" &&
-          "version" in ingestOutcome &&
-          typeof ingestOutcome.version === "number"
-        ) {
-          durableVersionByInputIndex.set(inputIndex, ingestOutcome.version);
-        }
-        await maybeDeviceIngestPhaseFault("after-durable-record", phaseFaultRequestIdentity, inputIndex);
+        await maybeDeviceIngestPhaseFault("after-durable-record", phaseFaultRequestIdentity, nextIndex - 1);
         assertBatchAttemptBefore(attemptDeadline);
       }
       await maybeDeviceIngestPhaseFault("after-durable-phase", phaseFaultRequestIdentity);
@@ -2826,7 +2880,12 @@ async function processDeviceIngestBatch(
       // acquires its own fresh fence ONLY when it actually has repair work to
       // do (a retry whose durable prefix already covered some final keys) —
       // see its own short-circuit for the common first-attempt case.
-      const preparedFinalPlan = await ctx.prepareDeviceFinalRecords(storageTarget, finalPlan, attemptContext, start);
+      const preparedFinalPlan = await ctx.prepareDeviceFinalRecords(
+        storageTarget,
+        finalPlan,
+        attemptContext,
+        readAgainBefore
+      );
       assertBatchAttemptBefore(settleDeadline);
       // A repaired (retry-repaired) entry already carries its own fresh
       // `version` from `prepareDeviceFinalRecords`'s reread. A fresh
@@ -2863,7 +2922,7 @@ async function processDeviceIngestBatch(
         connector_instance_id: connectorInstanceId,
         device_id: deviceId,
         object: "device_ingest_batch_result",
-        rejected_record_count: 0,
+        rejected_record_count: submitted.length - records.length,
         source_instance_id: sourceInstanceId,
         status: "accepted",
       };
@@ -2894,30 +2953,24 @@ async function processDeviceIngestBatch(
       // must therefore never race ahead of the durable acknowledgement that
       // makes the collector's retry/replay contract safe.
       ctx
-        .enqueueDeviceIndexMaintenance(connectorInstanceId, async () => {
-          await mapWithConcurrency(
-            authoritativeFinalPlan,
-            finalIndexPlanConcurrency(),
-            async ({ record, inputIndex, version }) => {
-              const { stream } = record as { stream?: unknown };
-              if (attemptContext.retiredCoverageDiagnostic && stream === "coverage_diagnostics") {
-                // The current signed manifest no longer declares this stream.
-                // The dirty-scope reconciler removes any old index entries.
-                return;
-              }
-              if (typeof version !== "number") {
-                // No durable version could be resolved for this key (e.g. it was
-                // never actually written this attempt and has no repair reread
-                // either) — nothing to gate a publish against, so there is
-                // nothing safe to publish. Left dirty for the reconcile sweep.
-                return;
-              }
-              await ctx.maintainRecordIndexes(storageTarget, record, version, {
-                attemptContext,
-                deviceFinalInputIndex: inputIndex,
-              });
+        .enqueueDeviceIndexMaintenance(connectorInstanceId, authoritativeFinalPlan.length, async () => {
+          const entries = authoritativeFinalPlan.flatMap(({ record, inputIndex, version }) => {
+            const { stream } = record as { stream?: unknown };
+            if (attemptContext.retiredCoverageDiagnostic && stream === "coverage_diagnostics") {
+              // The current signed manifest no longer declares this stream.
+              // The dirty-scope reconciler removes any old index entries.
+              return [];
             }
-          );
+            // Without a version (the key was never actually written this attempt
+            // and has no repair reread either) there is nothing to gate a publish
+            // against, so there is nothing safe to publish. Left dirty for the
+            // reconcile sweep.
+            return typeof version === "number" ? [{ inputIndex, record, version }] : [];
+          });
+          await ctx.maintainDeviceRecordIndexes(storageTarget, entries, {
+            attemptContext,
+            concurrency: finalIndexPlanConcurrency(),
+          });
         })
         .catch((err) => {
           const code =

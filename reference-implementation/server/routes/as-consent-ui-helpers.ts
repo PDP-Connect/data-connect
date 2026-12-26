@@ -1560,7 +1560,8 @@ export function renderLifecycleRecoveryHtml(
   csrfToken: string | null,
   csrfFieldName: string,
   providerName: string,
-  ui: ConsentUiRenderer
+  ui: ConsentUiRenderer,
+  userCode: string | null = null
 ): string {
   const fields = [
     ...(csrfToken ? [{ name: csrfFieldName, value: csrfToken }] : []),
@@ -1572,6 +1573,7 @@ export function renderLifecycleRecoveryHtml(
   return ui.renderHostedDocument({
     body: [
       renderLifecycleRecoveryDisclosure(review, ui),
+      ...(userCode ? [renderCodeCheck("this app", userCode, ui)] : []),
       `<div class="hosted-ui-actions">${renderApprovalTick(REVIEWED_ALLOW_FORM_ID)}<form class="hosted-ui-form" id="${REVIEWED_ALLOW_FORM_ID}" method="POST" action="/consent/approve">${inputs}<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button></form></div>`,
       ui.renderActionRow([
         { action: "/consent/deny", hidden: fields, label: "Decline", method: "POST", variant: "default" },
@@ -3480,9 +3482,11 @@ ${hiddenInputs(hidden, ui)}
 /** Said right before Allow, so it names the app only when DataConnect vouches for it, as the headline does. */
 function renderConsentCode(pending: PendingGrant, client: ConsentTrustFacts, ui: ConsentUiRenderer): string {
   const app = approvalSentenceName(headlineName(client), "middle");
-  return pending.userCode && pending.request.device_authorization === "issued"
-    ? `<p>Check that <bdi>${ui.escapeHtml(app)}</bdi> shows this code: <bdi class="hosted-ui-code">${ui.escapeHtml(pending.userCode)}</bdi></p>`
-    : "";
+  return pending.userCode && pending.request.device_authorization === "issued" ? renderCodeCheck(app, pending.userCode, ui) : "";
+}
+
+function renderCodeCheck(app: string, userCode: string, ui: ConsentUiRenderer): string {
+  return `<p>Check that <bdi>${ui.escapeHtml(app)}</bdi> shows this code: <bdi class="hosted-ui-code">${ui.escapeHtml(userCode)}</bdi></p>`;
 }
 
 function singleSourceGroups(

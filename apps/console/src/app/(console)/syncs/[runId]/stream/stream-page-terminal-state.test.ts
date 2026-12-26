@@ -6,7 +6,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { getCurrentBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
-import { resolveNoAssistanceEndedTerminalStatus, selectNoAssistanceStreamState } from "./stream-state.ts";
+import {
+  browserStepWhileRunning,
+  resolveNoAssistanceEndedTerminalStatus,
+  selectNoAssistanceStreamState,
+} from "./stream-state.ts";
 
 const pageSource = readFileSync(fileURLToPath(new URL("../../../sync-history/[runId]/stream/page.tsx", import.meta.url)), "utf8") + readFileSync(fileURLToPath(new URL("./sign-in-parts.tsx", import.meta.url)), "utf8");
 const streamViewerSource = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
@@ -63,6 +67,16 @@ test("ended fallback status preserves specific terminal labels when timeline sta
     resolveNoAssistanceEndedTerminalStatus({ runHandleStatus: "deferred", terminalStatus: null }),
     "deferred"
   );
+});
+
+test("a sync that is over no longer offers the browser step it left open", () => {
+  const step = { id: "assist_open" };
+  assert.equal(browserStepWhileRunning(step, { runHandleStatus: "active", terminalStatus: null }), step);
+  for (const terminalStatus of ["failed", "cancelled", "abandoned", "completed"] as const) {
+    assert.equal(browserStepWhileRunning(step, { runHandleStatus: null, terminalStatus }), null, terminalStatus);
+  }
+  assert.equal(browserStepWhileRunning(step, { runHandleStatus: "failed", terminalStatus: null }), null);
+  assert.match(pageSource, /browserStepWhileRunning\(getCurrentBrowserSurfaceAssistance\(envelope\.events\)/);
 });
 
 test("active runs without assistance go to status; only reported completion shows signed-in", () => {

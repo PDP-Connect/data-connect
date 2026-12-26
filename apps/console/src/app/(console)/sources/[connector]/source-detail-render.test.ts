@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { sourceOwnName } from "./source-header-lines.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
@@ -10,7 +11,7 @@ import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
-import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
+import { hasPrimaryOwnerLocalDeviceRemediation, primaryRequiredAction } from "../../lib/source-actionability.ts";
 import type { RefConnectorSummary } from "../../lib/ref-client.ts";
 import { canStartSync, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
@@ -155,7 +156,6 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
     renameConnectionAction: async () => ({ ok: true, display_name: "Name" }),
     resetAndSyncConnectionAction: async () => ({ ok: true }),
     resumeConnectionAction: async () => {},
-    resumeConnectorScheduleAction: async () => {},
     resumeSetupConnectionAction: async () => {},
     revokeConnectionAction: async () => {},
   },
@@ -285,7 +285,7 @@ test("an archived source shows what was saved without early or unchecked notices
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), originNote, updateDemo }));
   const text = visibleOutsideDetails(new JSDOM(html));
   assert.match(text, /Saved from a data source that was removed\./);
-  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it|Install it again|Update available|2\.0\.0/);
+  assert.doesNotMatch(text, /is an early data source|DataConnect has not checked it|needs a repair|Update available|2\.0\.0/);
 });
 
 test("unresolved device commands do not offer an empty steps panel", async () => {
@@ -548,7 +548,7 @@ test("the technical page says a cooldown’s time in the person’s own language
 test("an install the server will not run is worded on the technical page, and unverified files are said in the source page's main body with the reinstall button, with no Sync now", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
-  for (const [reason, expected] of [["connector_install_invalid", /DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./], ["connector_not_installed", /needs to be installed again before it can sync\./]] as const) {
+  for (const [reason, expected] of [["connector_install_invalid", /needs a repair\./], ["connector_not_installed", /needs a repair\./]] as const) {
     const model = coolingModel({ admitted: false, reason, until: null });
     const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
     assert.match(dom.window.document.querySelector('[data-testid="reinstall-detail"]')?.textContent ?? "", expected, reason);
@@ -556,7 +556,7 @@ test("an install the server will not run is worded on the technical page, and un
     assert.deepEqual(page.manualStarts.filter((label) => label !== "Force run anyway"), [], `${reason}: no Sync now`);
     if (reason === "connector_install_invalid") {
       assert.match(page.text, expected, "the main body says the files could not be checked");
-      assert.equal([...page.document.querySelectorAll("button")].filter((node) => node.textContent?.trim() === "Reinstall").length, 1, "one button that reinstalls it");
+      assert.equal([...page.document.querySelectorAll("button")].filter((node) => node.textContent?.trim() === "Repair").length, 1, "one button that reinstalls it");
     }
   }
 });
@@ -572,10 +572,9 @@ test("unverified files lead the source page, with the last good sync below the f
   };
   const { document } = await renderModelPage(model);
   const status = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
-  assert.match(status, /^DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./);
+  assert.match(status, /^.+ needs a repair\./);
   assert.match(status, /Last synced 10 minutes ago/);
-  assert.doesNotMatch(document.querySelector("header")?.textContent ?? "", /is an early data source/);
-  assert.match(document.body.textContent ?? "", /About.*is an early data source/);
+  assert.match(document.querySelector("header")?.textContent ?? "", /needs a repair\..*Repair.*is an early data source/, "status, button, then the early note");
   assert.ok(![...document.querySelectorAll("button .rr-g-row__name")].some(node => node.textContent === "Copy everything again"));
   assert.doesNotMatch(status, /\bSynced just now\./);
 });
@@ -619,6 +618,25 @@ test("device sources name the computer separately and say whether this is a firs
   }
 });
 
+test("a page of one of two unnamed accounts says when it was added, as the list does", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  const source = { ...base.source, connection_account_identity: null, connection_added_at: "2026-11-12T12:00:00Z", display_name: null, source_kind: "account" as const };
+  const under = async (extra: Partial<typeof base.source>) => {
+    const { document } = await renderModelPage({ ...base, source: { ...source, ...extra } as typeof base.source });
+    return document.querySelector(".rr-g-page__source-account")?.textContent ?? null;
+  };
+  assert.match((await under({ connection_has_sibling: true })) ?? "", /^added\sNov\s12$/u);
+  assert.equal(await under({ connection_has_sibling: false }), null);
+});
+
+test("the remove form and the server's check use one name for a computer's source", () => {
+  for (const saved of ["this-computer", "this-computer Claude Code", "This computer Claude Code"]) {
+    assert.equal(sourceOwnName({ connector_id: "claude-code", display_name: saved, source_kind: "local_device" }, "Claude Code"), "This computer");
+  }
+  assert.equal(sourceOwnName({ connector_id: "claude-code", display_name: "Office laptop", source_kind: "local_device" }, "Claude Code"), "Office laptop");
+  assert.equal(sourceOwnName({ connector_id: "steam", display_name: "Weekend", source_kind: "account" }, "Steam"), "Weekend");
+});
+
 test("file verification keeps the pending code and Stop for a sync already running", async () => {
   const base = buildRecoveryDemoModel(11, false);
   const lastRun = base.source.last_run;
@@ -645,7 +663,7 @@ test("file verification keeps the pending code and Stop for a sync already runni
   };
   const { document } = await renderModelPage(model);
   const status = document.querySelector("header .rr-g-page__state");
-  assert.match(status?.textContent ?? "", /^DataConnect couldn’t check/);
+  assert.match(status?.textContent ?? "", /^.+ needs a repair\./);
   assert.equal(status?.querySelector("button[data-run]")?.getAttribute("data-run"), runId);
   assert.ok(Array.from(status?.querySelectorAll("button") ?? []).some(button => button.textContent === "Stop"));
 });
@@ -754,8 +772,8 @@ test("a source the server refuses a manual start offers no Sync now, and offers 
   assert.ok(admitted.manualStarts.length > 0, "an admitted start is offered");
 });
 
-// A paused schedule: Resume (re-attach) is the schedule's own control and stays; a run-now is a separate decision of the newest stop.
-test("a paused schedule keeps Resume, and a run-now beside it follows the server’s answer, whatever the newest stop suggests", async () => {
+// A schedule that is off is the person's own frequency choice: the page offers no Resume, and a run-now follows the server.
+test("a schedule that is off offers no Resume, and its one run-now follows the server’s answer, whatever the newest stop suggests", async () => {
   const paused = (connector_error: unknown, manual_start?: RefConnectorSummary["manual_start"]) => {
     const base = agreementPractice("schedule-off-failure")!;
     const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error } as never;
@@ -763,15 +781,15 @@ test("a paused schedule keeps Resume, and a run-now beside it follows the server
     return { ...base, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, last_run, manual_start } } as typeof base;
   };
   const ordinary = await renderModelPage(paused({ code: "some_new_source_code", retryable: false }));
-  assert.ok(ordinary.resumes > 0, "Resume is offered");
-  assert.ok(ordinary.manualStarts.length > 0, "an ordinary stop keeps the run-now beside Resume");
+  assert.equal(ordinary.resumes, 0, "nothing is paused");
+  assert.equal(ordinary.manualStarts.length, 1, "an ordinary stop keeps one run-now");
   for (const recovery_hint of [{ action: "not_retriable" }, { action: "retry_by_runtime" }]) {
     const error = { code: "some_new_source_code", retryable: false, recovery_hint };
     const page = await renderModelPage(paused(error));
-    assert.ok(page.resumes > 0, `${recovery_hint.action}: Resume stays`);
+    assert.equal(page.resumes, 0, recovery_hint.action);
     assert.ok(page.manualStarts.length > 0, `${recovery_hint.action}: the stop’s hint does not remove the run-now`);
     const refused = await renderModelPage(paused(error, { admitted: false, reason: "run_already_active", until: null }));
-    assert.ok(refused.resumes > 0, `${recovery_hint.action}: Resume stays when the server refuses a start`);
+    assert.equal(refused.resumes, 0, recovery_hint.action);
     assert.deepEqual(refused.manualStarts, [], `${recovery_hint.action}: the server refused, so no run-now`);
   }
 });
@@ -1125,7 +1143,7 @@ test("state-specific sections, counts and sentences do not contradict each other
   const unknown = (await renderDemo("unknown-count")).window.document;
   assert.doesNotMatch(unknown.querySelector("header")?.textContent ?? "", /records/);
   const install = (await renderDemo("status-4")).window.document.body.textContent ?? "";
-  assert.equal(install.split("Claude Code needs to be installed again before it can sync.").length, 2);
+  assert.equal(install.split("Claude Code needs a repair.").length, 2);
   assert.equal([...((await renderDemo("status-10")).window.document.querySelectorAll("a, button"))].filter((node) => /Resume/.test(node.textContent ?? "")).length, 1);
 });
 
@@ -1176,7 +1194,8 @@ test("management questions show their sentence once with compact confirmation co
     const panel = document.querySelector('[role="alertdialog"]');
     assert.ok(panel);
     assert.match(panel.className, /rr-g-stack/);
-    const sentence = panel.querySelector('[id$="-sentence"]')?.textContent;
+    // Where the panel offers a choice, each answer carries its own consequence and no sentence stands above them.
+    const sentence = panel.querySelector('[id$="-sentence"], fieldset .rr-g-second')?.textContent;
     assert.ok(sentence);
     assert.equal((document.body.textContent ?? "").split(sentence).length, 2, state);
     const buttons = [...panel.querySelectorAll("button")];
@@ -1289,8 +1308,9 @@ test("timing and controls follow disconnected, paused and running states", async
   const disconnected = (await renderDemo("status-3")).window.document;
   const schedule = [...disconnected.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /Change/);
-  // One "Set up again" control: the header's button. The Manage list does not offer a second one.
-  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 1);
+  // One way back, the header's "Sync again". The Manage list does not offer a second one.
+  assert.equal([...disconnected.querySelectorAll("button, a")].filter((node) => node.textContent === "Sync again").length, 1);
+  assert.doesNotMatch(disconnected.body.textContent ?? "", /Set up again|Reactivate/);
   assert.match(visibleOutsideDetails(await renderDemo("status-10")), /Not checked while paused/);
   const running = visibleOutsideDetails(await renderDemo("status-11"));
   assert.equal(running.match(/Syncing now/gu)?.length, 1);
@@ -1298,12 +1318,12 @@ test("timing and controls follow disconnected, paused and running states", async
 });
 
 
-test("a disconnected source whose older run is still active keeps one Set up again control", async () => {
+test("a disconnected source whose older run is still active keeps one Sync again control", async () => {
   const base = buildRecoveryDemoModel(3, true);
   const model = { ...base, overview: { ...base.overview, isRunning: true } } as typeof base;
   const page = await renderModelPage(model);
-  const controls = [...page.document.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again");
-  assert.equal(controls.length, 1, "the header does not draw it while a run is going, so the Manage list does");
+  const controls = [...page.document.querySelectorAll("button, a")].filter((node) => node.textContent === "Sync again");
+  assert.equal(controls.length, 1, "a run that lingers on a removed source does not take away its way back");
 });
 
 test("raw gap evidence stays intact under Raw report on the technical page", async () => {
@@ -1433,7 +1453,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
 
 test("polished controls give disconnected setup one filled action and device navigation one home", async () => {
   const disconnected = (await renderDemo("status-3")).window.document;
-  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] a")].find((node) => node.textContent === "Set up again")?.className ?? "", /^pdpp-btn$/);
+  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] button")].find((node) => node.textContent === "Sync again")?.className ?? "", /^pdpp-btn$/);
   const device = (await renderDemo("status-10-local-device")).window.document;
   assert.equal([...device.querySelectorAll("a")].filter((node) => node.textContent === "View this device").length, 1);
   assert.equal((visibleOutsideDetails(await renderDemo("status-19")).match(/Rename/g) ?? []).length, 1);
@@ -1470,7 +1490,7 @@ for(const state of AGREEMENT_STATES) {
     assert.equal(element.getAttribute("data-source-words"),status.words);
     assert.equal(element.getAttribute("data-source-action"),status.action?.label ?? "");
     assert.ok(element.textContent?.startsWith(sentence.text));
-    const primaryLabels=new Set(["Try again","Sync again","Sign in again","Reinstall","Resume schedule","What to do","View this device"]);
+    const primaryLabels=new Set(["Try again","Sync again","Sign in again","Repair","Resume schedule","What to do","View this device"]);
     if(status.action?.label === "Sync now") {primaryLabels.add("Sync now");}
     const actual=[...dom.window.document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].map(node=>node.textContent?.trim() ?? "").filter(label=>primaryLabels.has(label));
     assert.deepEqual(actual,status.action ? [status.action.label] : []);
@@ -1482,7 +1502,7 @@ test("a connector that must be installed again gives no schedule promise", async
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
   const html = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: "Steam", connectorImplementation: { connector_id: "steam", state: "not_installed" }, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
-  assert.match(html, /Not checked until Steam is installed again\./);
+  assert.match(html, /Not checked until Steam is repaired\./);
   assert.doesNotMatch(html, /checks Steam|Next check/);
 });
 
@@ -1501,7 +1521,7 @@ test("the source page waits for automatic restore", async () => {
   const document = new JSDOM(html).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /Restoring the .+ connection…/);
   assert.match(document.querySelector('[data-testid="source-schedule-summary"]')?.textContent ?? "", /while DataConnect restores this connection/);
-  assert.doesNotMatch(document.body.textContent ?? "", /needs to be installed again|Reinstall|Sync now|Next check/);
+  assert.doesNotMatch(document.body.textContent ?? "", /needs a repair|Repair|Sync now|Next check/);
 });
 
 test("Schedule copy explains why the connector cannot be installed", async () => {
@@ -1512,7 +1532,7 @@ test("Schedule copy explains why the connector cannot be installed", async () =>
   assert.match(unpublished, /Steam can’t sync in this version of DataConnect yet/);
   const unavailable = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, ...props, connectorImplementation: { connector_id: "steam", state: "catalog_unavailable" } }));
   assert.match(unavailable, /DataConnect can’t check the connector catalog/);
-  assert.doesNotMatch(unpublished + unavailable, /installed again|Next check/);
+  assert.doesNotMatch(unpublished + unavailable, /needs a repair|Next check/);
 });
 
 test("Pause syncing is the button only, not also a heading above it", async () => {
@@ -2022,4 +2042,91 @@ test("a source whose first sync never finished can only be deleted", async () =>
   const removal = (await renderDemo("status-9")).window.document.querySelector("#danger-zone")?.textContent ?? "";
   assert.match(removal, /Delete it.*off your list\. There is nothing to erase\./);
   assert.doesNotMatch(removal, /You choose whether to keep/);
+});
+
+test("a problem with no step of its own leads to the last sync, or starts one where there is none to show", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const page = (last_run: RefConnectorSummary["last_run"]) => renderModelPage({
+    ...base,
+    connectionPrimaryAction: null,
+    overview: { ...base.overview, localDeviceProgress: null },
+    source: {
+      ...base.source, source_kind: "account", last_run, local_device_progress: null, manual_start: { admitted: true },
+      owner_state: undefined, rendered_verdict: { ...base.source.rendered_verdict!, required_actions: [], pill: { label: "Missing data", tone: "amber", code: "missing_data" } },
+    } as RefConnectorSummary,
+  });
+  const link = (document: Document) => [...document.querySelectorAll("a")].find((node) => node.textContent === "See the last sync");
+
+  const withRun = await page({ ...base.source.last_run!, run_id: "run one", status: "succeeded", known_gaps: [] });
+  assert.match(withRun.text, /Some records weren’t copied/);
+  assert.equal(link(withRun.document)?.getAttribute("href"), "/sync-history/run%20one");
+
+  const without = await page(null);
+  assert.equal(link(without.document), undefined);
+  assert.deepEqual(without.manualStarts, ["Sync now"]);
+});
+
+test("every page says its state before it says it is an early data source", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const early = { ...base, manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } } } as typeof base;
+  const healthy = { ...early, connectionPrimaryAction: null, source: { ...early.source, owner_state: { evidence_as_of: null, owner_of_state: "owner", posture: "observed", resolver: "healthy" }, last_run: null, manual_start: { admitted: true }, rendered_verdict: { ...early.source.rendered_verdict!, required_actions: [], pill: { label: "Healthy", tone: "green", code: "healthy" } } } } as typeof base;
+  // A source that reads "Synced" and says its last sync stopped is not fine.
+  const stopped = { ...healthy, source: { ...healthy.source, owner_state: { ...healthy.source.owner_state!, resolver: "blocked_maintainer" }, last_run: { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: null } } } as typeof base;
+  for (const model of [healthy, early, stopped]) {
+    const { document } = await renderModelPage(model);
+    const status = document.querySelector('[data-testid="source-state-sentence"]')!;
+    const notice = [...document.querySelectorAll("p")].find((node) => /is an early data source/.test(node.textContent ?? ""));
+    assert.ok(notice, "the notice is shown");
+    assert.ok(status.compareDocumentPosition(notice) & 4, "the status comes first");
+    const actions = document.querySelector('[data-testid="source-actions"]');
+    if (actions) assert.ok(actions.compareDocumentPosition(notice) & 4, "and the button");
+  }
+});
+
+test("a removed source offers Sync again as its one way back", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const removed = { ...base, connectionPrimaryAction: null, overview: { ...base.overview, connectionStatus: "revoked", revokedAt: NOW.toISOString(), localDeviceProgress: null }, source: { ...base.source, status: "revoked", revoked_at: NOW.toISOString(), source_kind: "account", local_device_progress: null } } as typeof base;
+  const { document, text } = await renderModelPage(removed);
+  const offers = [...document.querySelectorAll("button, a")].map((node) => node.textContent?.trim()).filter((label) => /^(Sync again|Set up again|Reactivate)/.test(label ?? ""));
+  assert.deepEqual(offers, ["Sync again"]);
+  assert.doesNotMatch(text, /Set up again|Reactivate/);
+});
+
+test("a removed source's page offers the return only where signing in again reaches it", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const offered = async (kind: string, returns: boolean | undefined) => {
+    const removed = { ...base, connectionPrimaryAction: null, overview: { ...base.overview, connectionStatus: "revoked", revokedAt: NOW.toISOString(), localDeviceProgress: null }, source: { ...base.source, status: "revoked", revoked_at: NOW.toISOString(), source_kind: "account", source_binding_kind: kind, sign_in_returns_to_this_connection: returns, local_device_progress: null } } as typeof base;
+    const { document, text } = await renderModelPage(removed);
+    const buttons = [...document.querySelectorAll("button, a")].map((node) => node.textContent?.trim()).filter((label) => /^(Sync again|Set up again)$/.test(label ?? ""));
+    return { buttons, needsNewSetup: /needs a new setup\. Your old records stay where they are\./.test(text) };
+  };
+  for (const [kind, returns] of [["static_secret", true], ["browser_collector", true], ["account", true], ["provider_auth_account", true]] as const) {
+    assert.deepEqual(await offered(kind, returns), { buttons: ["Sync again"], needsNewSetup: false }, kind);
+  }
+  for (const returns of [false, undefined]) {
+    assert.deepEqual(await offered("provider_auth_account", returns), { buttons: ["Set up again"], needsNewSetup: true }, String(returns));
+  }
+});
+
+test("a switched-off schedule the server asks to resume still offers Sync now on the source page", async () => {
+  const base = buildRecoveryDemoModel(12, true);
+  const action = { affects: [], audience: "owner", cta: "Resume schedule", kind: "reattach_schedule", satisfied_when: { kind: "schedule_attached_and_enabled" }, surface: { kind: "schedule" }, terminal: false, urgency: "soon" };
+  const schedule = { ...base.source.schedule, enabled: false, effective_mode: "paused", scheduler_backoff: null, next_due_at: null };
+  const rendered_verdict = { ...base.source.rendered_verdict!, required_actions: [action] };
+  const last_run = { ...base.source.last_run!, status: "succeeded", failure_reason: null, terminal_reason: null, connector_error: null };
+  const source = { ...base.source, source_kind: "account", status: "active", last_run, schedule, manual_start: { admitted: true }, owner_state: { ...base.source.owner_state, owner_of_state: "owner", resolver: "owner_paused" }, rendered_verdict } as never;
+  // The page's primary action comes from the shared classifier, which drops this one.
+  const dom = await sourcePage({ ...base, schedule, source, connectionRenderedVerdict: rendered_verdict, connectionPrimaryAction: primaryRequiredAction(rendered_verdict as never) } as typeof base);
+  const labels = [...dom.window.document.querySelectorAll("button, a")].map((node) => node.textContent?.trim());
+  assert.ok(labels.includes("Sync now"), labels.join(" | "));
+  assert.ok(!labels.includes("Resume schedule"));
+});
+
+test("a problem page says when the source last synced, once", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const at = "2026-11-24T11:50:00.000Z";
+  const model = { ...base, source: { ...base.source, connection_health: { ...base.source.connection_health, last_success_at: at } } };
+  const { document } = await renderModelPage(model);
+  const state = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
+  assert.equal(state.match(/last synced/giu)?.length, 1, state);
 });

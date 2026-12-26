@@ -46,7 +46,7 @@
 # Examples:
 #   scripts/ci/setup-ci-env.sh -- pnpm --dir reference-implementation run typecheck
 #   scripts/ci/setup-ci-env.sh --skip-install --skip-console -- \
-#     env PDPP_TEST_PROFILE=memory-default PDPP_TEST_SHARD_INDEX=3 PDPP_TEST_SHARD_COUNT=5 \
+#     env PDPP_TEST_PROFILE=memory-default PDPP_TEST_SHARD_INDEX=3 PDPP_TEST_SHARD_COUNT=6 \
 #     PDPP_OWNER_PASSWORD=reference-implementation-ci TEST_SANDBOX_DISABLE=1 \
 #     pnpm --dir reference-implementation run test
 #   scripts/ci/setup-ci-env.sh --skip-install --skip-console --postgres -- \

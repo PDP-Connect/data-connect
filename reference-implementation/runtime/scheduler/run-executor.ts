@@ -707,6 +707,9 @@ function buildCredentialResolutionFailure(
   };
 }
 
+/** The one refusal here that is not about the saved sign-in: the pages say what to enter (`lib/sync-cause.ts`). */
+const APP_SETTINGS_MISSING = "provider_app_settings_missing";
+
 function buildRunAdmissionFailure(connectorId: string, message: string, connectorInstanceId?: string): RunRecord {
   return {
     attempt: 0,
@@ -1786,7 +1789,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (!isManual && ownerRepairCode) {
       return buildCredentialResolutionOwnerActionSkip(connectorId, ownerRepairCode, message, connectorInstanceId);
     }
-    return buildCredentialResolutionFailure(connectorId, message, connectorInstanceId);
+    const failure = buildCredentialResolutionFailure(connectorId, message, connectorInstanceId);
+    return (err as { code?: unknown } | null)?.code === APP_SETTINGS_MISSING
+      ? { ...failure, error: `${APP_SETTINGS_MISSING}: ${message}`, failureReason: APP_SETTINGS_MISSING }
+      : failure;
   }
 
   async function admitScheduledRunConnection(

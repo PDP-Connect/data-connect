@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countWords, joinList } from "@pdpp/display/plain-words";
+import { INTEL_MAC_SEARCH_SENTENCE } from "../components/deployment-readiness-rows.ts";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type {
   RefreshTokenProbe,
@@ -25,6 +26,8 @@ export interface PlainCheck {
   sentence: string
   status: ReadinessStatus
   couldNotRun?: boolean
+  /** What could not be checked, to complete "DataConnect could not check …". */
+  unchecked?: string
   action?: string
   href?: string
 }
@@ -42,7 +45,7 @@ function storageChecks(inputs: ServerInputs, language: string): PlainCheck[] {
       }))
     }
     if ((health.failed_groups ?? 0) + (health.parked_groups ?? 0) > 0) {
-      const names = health.behind_sources.length ? health.behind_sources : ["Storage"]
+      const names = health.behind_sources.length ? health.behind_sources : ["Search index"]
       return names.map((name) => ({
         id: `index:${name}`,
         name,
@@ -62,7 +65,7 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
     switch (health.kind) {
       case "catching_up":
         return {
-          name: "Storage",
+          name: "Search index",
           status: "info",
           sentence: "Search is catching up on new records. Nothing to do.",
         }
@@ -71,12 +74,12 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
         // rebuild is the one cause a restart really fixes.
         return health.behind_sources.length > 0
           ? {
-              name: "Storage",
+              name: "Search index",
               status: "warn",
               sentence: `Search is missing recent records from ${joinList(health.behind_sources, language)}.`,
             }
           : {
-              name: "Storage",
+              name: "Search index",
               status: "warn",
               sentence: "Search is missing recent records. A rebuild stopped part way.",
               action: "Restart DataConnect.",
@@ -89,7 +92,7 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
         // is a normal state. So it is stated, not flagged.
         return health.cause === "profile_mismatch"
           ? {
-              name: "Storage",
+              name: "Search index",
               status: "warn",
               sentence: health.cause_detail
                 ? `The search index needs attention. It was ${health.cause_detail}.`
@@ -97,9 +100,12 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
               action: "Restart DataConnect.",
             }
           : {
-              name: "Storage",
+              name: "Search index",
               status: "ok",
-              sentence: "Search by meaning is off because no search model is set up, so its index is not being updated.",
+              sentence:
+                inputs.embeddingWarmStatus?.reason === "intel_mac_unsupported"
+                  ? "Search by meaning does not work on Macs with an Intel chip, so its index is not being updated."
+                  : "Search by meaning is off because no search model is set up, so its index is not being updated.",
             }
       case "ok":
         break
@@ -108,7 +114,7 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
   const unknownIndex = !health && inputs.vectorIndexKind !== null && inputs.vectorIndexState === null
   const rebuilding = !health && inputs.vectorIndexState === "building"
   return {
-    name: "Storage",
+    name: "Search index",
     status: (inputs.vectorIndexState === "stale" && !health) || unknownIndex || rebuilding ? "warn" : "ok",
     sentence:
       inputs.vectorIndexState === "building"
@@ -120,7 +126,7 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
             : unknownIndex
               ? "DataConnect could not check the search index."
               : "No search-index problems were reported.",
-    ...(unknownIndex ? { couldNotRun: true } : {}),
+    ...(unknownIndex ? { couldNotRun: true, unchecked: "the search index" } : {}),
     ...(rebuilding
       ? { action: "Check again.", href: "/server-checks" }
       : (inputs.vectorIndexState === "stale" && !health) || unknownIndex
@@ -142,7 +148,9 @@ export function plainServerChecks(
     expected &&
     address.replace(/\/$/, "") !== expected.replace(/\/$/, "")
   const warm = inputs.embeddingWarmStatus
+  const unsupportedIntelMac = warm?.reason === "intel_mac_unsupported"
   const searchOff =
+    unsupportedIntelMac ||
     !inputs.embeddingBackendConfigured ||
     warm?.mode === "lexical_only" ||
     (inputs.embeddingModelCachePresent === false &&
@@ -163,7 +171,7 @@ export function plainServerChecks(
     {
       name: "Sign-in",
       ...(inputs.ownerSignInRequired === null
-        ? { status: "warn" as const, sentence: "DataConnect could not check whether a sign-in is required.", couldNotRun: true }
+        ? { status: "warn" as const, sentence: "DataConnect could not check whether a sign-in is required.", couldNotRun: true, unchecked: "whether a sign-in is required" }
         : inputs.ownerSignInRequired
           ? { status: "ok" as const, sentence: "DataConnect asks people to sign in." }
           : {
@@ -189,23 +197,25 @@ export function plainServerChecks(
     {
       name: "Search",
       status: searchStatus,
-      ...(searchUnchecked ? { couldNotRun: true } : {}),
-      sentence: searchOff
-        ? "Search by words works. Search by meaning is off."
-        : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
-          ? "Search by words and by meaning works."
-          : warm?.status === "failed"
-            ? "Search by meaning could not start. Search by words still works."
-            : warm?.status === "downloading"
-              ? "Search by meaning is getting ready. Search by words works."
-              : warm?.status === "not_started"
-                ? "Search by meaning has not started yet. Search by words works."
-                : "DataConnect could not check search by meaning. Search by words works.",
+      ...(searchUnchecked ? { couldNotRun: true, unchecked: "search by meaning" } : {}),
+      sentence: unsupportedIntelMac
+        ? INTEL_MAC_SEARCH_SENTENCE
+        : searchOff
+          ? "Search by words works. Search by meaning is off."
+          : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
+            ? "Search by words and by meaning works."
+            : warm?.status === "failed"
+              ? "Search by meaning could not start. Search by words still works."
+              : warm?.status === "downloading"
+                ? "Search by meaning is getting ready. Search by words works."
+                : warm?.status === "not_started"
+                  ? "Search by meaning has not started yet. Search by words works."
+                  : "Search by words works. DataConnect could not check search by meaning.",
       ...(searchStatus === "warn" ? { action: "Restart DataConnect." } : {}),
     },
     {
       id: BROWSER_REFRESH_CHECK_ID,
-      ...(probe.state === "unreachable" ? { couldNotRun: true } : {}),
+      ...(probe.state === "unreachable" ? { couldNotRun: true, unchecked: "whether apps can stay connected" } : {}),
       name: "Apps staying connected",
       status:
         probe.state === "loading"
@@ -243,10 +253,16 @@ export function checksHeadline(
   const rows = includeBrowserProbe ? allRows : allRows.filter(row => row.id !== BROWSER_REFRESH_CHECK_ID)
   const blocked = rows.filter(row => row.status === "error").length
   const attention = rows.filter(row => row.status === "warn" && !row.couldNotRun).length
-  const unavailable = rows.filter(row => row.couldNotRun).length + Number(otherCheckStatus === "unavailable")
-  const unavailableMessage = unavailable
-    ? `${countWords(unavailable, { one: "check", other: "checks" }, language)} could not run.`
-    : ""
+  const unrun = [
+    ...rows.filter(row => row.couldNotRun).map(row => row.unchecked),
+    ...(otherCheckStatus === "unavailable" ? ["remote access"] : []),
+  ]
+  // One or two are named; more are counted.
+  const unavailableMessage = !unrun.length
+    ? ""
+    : unrun.length <= 2 && unrun.every(Boolean)
+      ? `DataConnect could not check ${unrun.join(" or ")}.`
+      : `${countWords(unrun.length, { one: "check", other: "checks" }, language)} could not run.`
   if (blocked) {
     const message = `DataConnect can’t work until ${countWords(blocked, { one: "thing is", other: "things are" }, language)} fixed.`
     return [message, unavailableMessage].filter(Boolean).join(" ")
@@ -255,11 +271,22 @@ export function checksHeadline(
     const message = `${countWords(attention, { one: "check needs", other: "checks need" }, language)} attention.`
     return [message, unavailableMessage].filter(Boolean).join(" ")
   }
-  if (unavailableMessage) return unavailableMessage
+  if (unavailableMessage) {
+    const restIsGood = otherCheckStatus !== "checking" && rows.every(row => row.couldNotRun || row.status === "ok")
+    return restIsGood ? `${unavailableMessage} Everything else is working.` : unavailableMessage
+  }
   if (otherCheckStatus === "checking" || rows.some(row => row.status === "unknown")) return CHECKING_DATACONNECT
   if (rows.some(row => row.status === "info"))
     return "No checks need action."
   return EVERYTHING_WORKING
+}
+
+/** The one word a check ends in. One still running, or whose part is still getting ready, ends in none. */
+export function checkWord(row: PlainCheck): "Working" | "Needs a look" | "Not checked" | undefined {
+  if (row.status === "unknown") return undefined
+  if (row.couldNotRun) return "Not checked"
+  if (row.status === "info") return undefined
+  return row.status === "ok" ? "Working" : "Needs a look"
 }
 
 /**

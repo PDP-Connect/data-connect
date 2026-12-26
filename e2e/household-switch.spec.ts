@@ -433,7 +433,7 @@ test("one household browser switches from A to B without retaining A's data or a
   await savedViewPage.getByRole("combobox", { name: "View", exact: true }).selectOption({ label: aView })
   await expect(savedViewPage).toHaveURL(/saved_view_scope=/)
   const rememberedAView = savedViewPage.url()
-  const filter = savedViewPage.getByRole("combobox", { name: "Search or filter", exact: true })
+  const filter = savedViewPage.getByRole("combobox", { name: "Search your records", exact: true })
   await filter.fill("private to a after:2025-01-01")
   await filter.press("Enter")
   await expect(savedViewPage).toHaveURL(/since=/)

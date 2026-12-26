@@ -15,7 +15,7 @@ cd ../pdpp-client-suite
 pnpm install --frozen-lockfile
 ```
 
-Build the DataConnect client from the DataConnect checkout using Node `24.22.1` and pnpm (`corepack enable` provides the version `package.json` pins):
+Build the DataConnect client from the DataConnect checkout using Node `24.24.0` and pnpm (`corepack enable` provides the version `package.json` pins):
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts

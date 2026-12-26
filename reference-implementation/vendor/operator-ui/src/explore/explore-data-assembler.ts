@@ -61,6 +61,7 @@ import type {
   RecordsWindowMeta,
   SearchRecallMeta,
   SearchResultPage,
+  SearchScope,
   StreamMetadata,
 } from "../lib/rs-client.ts";
 import {
@@ -1980,88 +1981,6 @@ export function resolveStreamDisplayLabel(
 }
 
 /**
- * Most-recent mode for a single connection+stream using LEXICAL search in recency
- * order (F2 fix). This replaces the former queryRecords-without-query path which
- * listed ALL records regardless of the query, making the "Browse all matching records,
- * newest first" label false.
- *
- * Lexical search:
- *   1. Applies the query as a real filter (only MATCHING records are returned).
- *   2. Accepts a cursor for keyset pagination through ALL matching records.
- *   3. Is scoped to the single stream so only results from that stream appear.
- *
- * The caller (loadSearchFeed) passes the user's cursor so subsequent pages advance
- * through matching records newest-first until exhausted.
- */
-async function loadMostRecentSingleStream(
-  query: string,
-  summary: RefConnectorIdentitySummary,
-  streamName: string,
-  cursor: string | null,
-  timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
-  manifestFieldNames: ReadonlyMap<string, readonly string[]>,
-  declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
-  declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>,
-  dataSource: DashboardDataSource,
-  keepHit: (hit: SearchResultPage["data"][number]) => boolean
-): Promise<{ entries: ExplorerFeedEntry[]; searchNextCursor: string | null; searchHasMore: boolean }> {
-  const page = await dataSource.searchRecordsLexical(query, {
-    limit: SEARCH_PAGE_LIMIT,
-    // order=recent: genuine emitted_at DESC ordering within the lexical candidate
-    // window. This is what makes keyword_pageable with ordering=time honest (F2 fix).
-    order: "recent",
-    streams: [streamName],
-    ...(cursor ? { cursor } : {}),
-  });
-  // Post-filter to the exact stream (the server streams param narrows scope but
-  // may return results from aliased stream names on older RS builds).
-  // The same connection rule the other search paths apply: the search cannot be limited to one connection, so a hit that
-  // names another connection is dropped, and one that names none is matched by its service alone and says so.
-  const hits = page.data.filter((h) => h.stream === streamName && keepHit(h));
-  const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
-  const metadata = streamUiMetadataFromManifest(declaredFieldTypes.get(metaKey), manifestFieldNames.get(metaKey));
-  const entries: ExplorerFeedEntry[] = hits.map((hit) => {
-    const display = pickSearchDisplayTimestamp({
-      data: null,
-      emittedAt: hit.emitted_at,
-      metadata: lookupSearchTimestampMetadata(timestampMetadata, summary.connector_id, streamName),
-    });
-    const { kind } = classifyRecordKind(
-      streamName,
-      null,
-      metadata.declaredFieldTypes,
-      metadata.fieldNames,
-      declaredFieldRoles.get(metaKey)
-    );
-    const attribution = attributeSearchHit(hit, [summary]);
-    return {
-      blobAffordance: undefined,
-      connectionDisplayName: attribution.connectionDisplayName,
-      connectionId: attribution.connectionId,
-      ...(attribution.inferred && { connectionInferred: true as const }),
-      connectorId: summary.connector_id,
-      displayAt: display.value,
-      displayIsSemantic: display.isSemantic,
-      emittedAt: hit.emitted_at,
-      kind,
-      recordId: hit.record_key,
-      retrievalMode: "lexical" as const,
-      // The matched-text excerpt for this search hit — a clearly-labelled secondary in
-      // the row, NEVER a faked title. Absent when the server returns no snippet (the row
-      // then shows the neutral record id, which is honest for a bodyless retrieval hit).
-      snippet: hit.snippet?.text ? plainSnippetText(hit.snippet.text) : undefined,
-      snippetSegments: hit.snippet?.text ? snippetSegments(hit.snippet.text) : undefined,
-      stream: streamName,
-    };
-  });
-  return {
-    entries,
-    searchHasMore: page.has_more,
-    searchNextCursor: page.next_cursor ?? null,
-  };
-}
-
-/**
  * Read the response-level recall disclosure from a lexical search page. The
  * server may surface it at `page.recall` or nested under `page.meta.recall`
  * (per `disclose-lexical-recall-windows`). Returns null when neither is present.
@@ -2114,21 +2033,17 @@ interface LexicalProbe {
  */
 async function probeLexical(
   query: string,
-  searchSort: "relevance" | "recent",
   searchCursor: string | null,
+  scope: SearchScope,
   dataSource: DashboardDataSource
 ): Promise<LexicalProbe> {
-  // Most-relevant: pass the user cursor for pagination. Most-recent: no user
-  // cursor (this fetch only feeds stream-door detection; the display results
-  // come from the single-stream loader or the multi-stream fallback).
-  const cursorOpt = searchSort !== "recent" && searchCursor ? { cursor: searchCursor } : {};
-  const page = await dataSource.searchRecordsLexical(query, { limit: SEARCH_PAGE_LIMIT, ...cursorOpt });
+  const cursorOpt = searchCursor ? { cursor: searchCursor } : {};
+  const page = await dataSource.searchRecordsLexical(query, { limit: SEARCH_PAGE_LIMIT, scope, ...cursorOpt });
   const lexicalRecallExhaustive = lexicalRecallIsExhaustive(page);
   // Bounded-search truth: the lexical page reported more results than this
   // bounded window. When recall is not provably full-corpus, surface it so the
   // owner never reads the window as a complete result set.
   const hasMoreRecords = page.has_more === true;
-  const paged = searchSort !== "recent";
   const warning: ExplorerWarning | null =
     hasMoreRecords && !lexicalRecallExhaustive
       ? {
@@ -2140,22 +2055,22 @@ async function probeLexical(
   return {
     hasMoreRecords,
     hits: page.data,
-    lexicalHasMore: paged ? page.has_more : false,
-    lexicalNextCursor: paged ? (page.next_cursor ?? null) : null,
+    lexicalHasMore: page.has_more,
+    lexicalNextCursor: page.next_cursor ?? null,
     lexicalRecallExhaustive,
     warning,
   };
 }
 
 /**
- * The Most-relevant search result's recall-gated cursor + descriptor. Pulled out
+ * The search result's recall-gated cursor + descriptor. Pulled out
  * of loadSearchFeed so the recall honesty gate is one testable place and the
  * loader stays under the complexity budget.
  *
  *  - hybrid OR a bounded lexical candidate window → relevance_bounded: a ranked
  *    SAMPLE with no sound deep pagination (no cursor, no Load-more).
  *  - lexical with PROVEN full-corpus recall → keyword_pageable: the cursor pages
- *    exhaustively, so "Browse all matching records" is true.
+ *    exhaustively, so every matching record is reachable.
  */
 function mostRelevantSearchResult(args: {
   hybridUsed: boolean;
@@ -2193,7 +2108,6 @@ function mostRelevantSearchResult(args: {
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The branch structure directly represents the supported data variants; extraction would split one decision table.
 async function loadSearchFeed(
   query: string,
-  searchSort: "relevance" | "recent",
   searchCursor: string | null,
   filteredSummaries: RefConnectorIdentitySummary[],
   filterStreams: ReadonlySet<string>,
@@ -2208,10 +2122,6 @@ async function loadSearchFeed(
   exclude: { instanceIds: ReadonlySet<string>; streams: ReadonlySet<string> },
   dataSource: DashboardDataSource
 ): Promise<FeedLoadResult> {
-  // Selected-connection chips cannot be enforced at the request layer for
-  // search today (public `/v1/search` does not accept `connection_id`), so
-  // we narrow post-hoc by connector type. When a forward-compatible RS returns
-  // concrete connection identity on a hit, we tighten to per-connection.
   const allowedConnectors = new Set(filteredSummaries.map((s) => s.connector_id));
   const allowedConnectionIds = new Set<string>();
   for (const s of filteredSummaries) {
@@ -2221,17 +2131,18 @@ async function loadSearchFeed(
     }
   }
   const enforceConnectionFilter = selectedConnectionIds.size > 0;
+  // The server searches only inside this scope, so the ranking, the counts and the cursor belong to it. The checks of
+  // each hit below stay: a hit without a connection id is still matched by its service.
+  const scope: SearchScope = {
+    connections: enforceConnectionFilter ? [...new Set([...selectedConnectionIds, ...allowedConnectionIds])] : [],
+    excludeConnections: [...exclude.instanceIds],
+    excludeStreams: [...exclude.streams],
+    streams: [...filterStreams],
+  };
   const hybridAdvertised = await dataSource.isHybridRetrievalAdvertised();
 
-  // ── Most-relevant mode (default): global top-N ranked results ──────────────
-  //
   // Hybrid has no sound relevance cursor; lexical is deep-pageable via next_cursor.
-  // We wire the next_cursor so "Load more results" works in Most-relevant lexical mode.
-  //
-  // Most-recent mode also needs a lexical probe (without the user cursor) to discover
-  // which stream(s) the query matches so detectSingleStreamDoor can fire. The probe
-  // results are only used for stream-door detection; the actual display results come
-  // from loadMostRecentSingleStream (single-stream) or the lexical fallback (multi-stream).
+  // We wire the next_cursor so "Load more results" works in lexical mode.
 
   const warnings: ExplorerWarning[] = [];
   let hits: Awaited<ReturnType<typeof dataSource.searchRecordsLexical>>["data"] = [];
@@ -2243,13 +2154,12 @@ async function loadSearchFeed(
   // relevance_bounded (a sample), never keyword_pageable (claims exhaustive).
   let lexicalRecallExhaustive = false;
   // Bounded-search truth: the lexical page reported more matches than this window.
-  // Function-scoped so the Most-relevant return can mark the feed truncated.
+  // Function-scoped so the return can mark the feed truncated.
   let hasMoreRecords = false;
 
-  if (hybridAdvertised && searchSort !== "recent") {
-    // Hybrid is only available for Most-relevant (it has no sound deep pagination).
+  if (hybridAdvertised) {
     try {
-      const page = await dataSource.searchRecordsHybrid(query, { limit: SEARCH_PAGE_LIMIT });
+      const page = await dataSource.searchRecordsHybrid(query, { limit: SEARCH_PAGE_LIMIT, scope });
       hits = page.data;
       hybridUsed = true;
       // Hybrid does not return a next_cursor by design — not a bug.
@@ -2265,7 +2175,7 @@ async function loadSearchFeed(
     }
   }
   if (!hybridUsed) {
-    const probe = await probeLexical(query, searchSort, searchCursor, dataSource);
+    const probe = await probeLexical(query, searchCursor, scope, dataSource);
     ({ hasMoreRecords, hits, lexicalHasMore, lexicalNextCursor, lexicalRecallExhaustive } = probe);
     if (probe.warning) {
       warnings.push(probe.warning);
@@ -2288,171 +2198,26 @@ async function loadSearchFeed(
     });
   });
 
-  // Detect single-entity case (all hits share same connection+stream) for the
-  // per-source browse door and for Most-recent single-stream pagination.
-  const streamDoor = detectSingleStreamDoor(filtered, filteredSummaries, streamDisplayLabels);
-
-  // ── Most-recent mode: chronological, exhaustively pageable ─────────────────
-  //
-  // For a single-stream result set, use that stream's keyset cursor for true
-  // exhaustive access. For multi-stream results, Phase 3 merged-timeline is
-  // needed — leave an honest note and surface the per-source doors.
-  if (searchSort === "recent") {
-    if (streamDoor) {
-      // Single-stream case: use lexical search scoped to that stream, with the user
-      // cursor forwarded so pages advance through MATCHING records newest-first.
-      const summary = filteredSummaries.find((s) => s.connection_id === streamDoor.connectionId);
-      if (summary) {
-        try {
-          const result = await loadMostRecentSingleStream(
-            query,
-            summary,
-            streamDoor.stream,
-            searchCursor,
-            timestampMetadata,
-            manifestFieldNames,
-            declaredFieldTypes,
-            declaredFieldRoles,
-            dataSource,
-            (hit) =>
-              shouldIncludeSearchHit(hit, {
-                allowedConnectionIds,
-                allowedConnectors,
-                enforceConnectionFilter,
-                excludeConnectionIds: exclude.instanceIds,
-              })
-          );
-          return {
-            // keyword_pageable ordered by time: genuine emitted_at DESC via lexical
-            // order=recent. This is the honest "Browse all matching records, newest
-            // first" path for a single stream (F2 fix).
-            descriptor: {
-              completeness: "pageable",
-              cursor: result.searchNextCursor,
-              has_more: result.searchHasMore,
-              kind: "keyword_pageable",
-              ordering: "time",
-            },
-            entries: result.entries,
-            exactWindowComplete: false,
-            exactWindows: [],
-            fromSearch: true,
-            hybridUsed: false,
-            newSinceAnchor: null,
-            nextCursor: null,
-            searchHasMore: result.searchHasMore,
-            searchNextCursor: result.searchNextCursor,
-            snapshotAnchor: null,
-            streamDoor,
-            streamSeeAllLinks: [],
-            truncated: false,
-            warnings,
-          };
-        } catch (err) {
-          // Owner-facing copy carries no raw error detail. The stream name is
-          // useful and stays; the raw error is debug evidence logged server-side.
-          console.warn(`[explore] most-recent ordering failed for ${streamDoor.displayName}: ${describeError(err)}`);
-          warnings.push({
-            code: "search_cursor_unavailable",
-            message: `Couldn't switch ${streamDoor.displayName} to most-recent ordering, so it's showing the default order instead.`,
-          });
-        }
-      }
+  if (filtered.length === 0 && !searchCursor) {
+    // A search by meaning doesn't say whether it saw everything; the search by words does.
+    const complete = hybridUsed
+      ? await probeLexical(query, null, scope, dataSource).then(
+          (probe) => probe.lexicalRecallExhaustive,
+          () => false
+        )
+      : lexicalRecallExhaustive;
+    if (!complete || hits.length > 0) {
+      const unsearched = selectedConnectionIds.size === 1 ? "this data source" : "your data";
+      warnings.push({
+        code: "search_empty_unproven",
+        message: `Nothing found yet. Part of ${unsearched} could not be searched. Try again later.`,
+      });
     }
-    // Multi-stream Most-recent (F2 fix): use lexical search with the user cursor so
-    // the "Browse all matching records, newest first" label is true — every page
-    // returns only MATCHING records and the cursor advances to older ones exhaustively.
-    // We do NOT add a warning here because the results are genuinely query-filtered;
-    // the absence of cross-source time ordering is an inherent trait of lexical search
-    // (results are ranked, not strictly time-ordered), which the label does not claim.
-    const fallbackPage = await dataSource.searchRecordsLexical(query, {
-      limit: SEARCH_PAGE_LIMIT,
-      // order=recent: genuine emitted_at DESC ordering so "Browse all matching records,
-      // newest first" is not a lie. F2 fix for multi-stream Most-recent path.
-      order: "recent",
-      ...(searchCursor ? { cursor: searchCursor } : {}),
-    });
-    const fallbackFiltered = fallbackPage.data.filter((h) => {
-      if (filterStreams.size > 0 && !filterStreams.has(h.stream)) {
-        return false;
-      }
-      if (exclude.streams.size > 0 && exclude.streams.has(h.stream)) {
-        return false;
-      }
-      return shouldIncludeSearchHit(h, {
-        allowedConnectionIds,
-        allowedConnectors,
-        enforceConnectionFilter,
-        excludeConnectionIds: exclude.instanceIds,
-      });
-    });
-    const fallbackEntries: ExplorerFeedEntry[] = fallbackFiltered.map((hit) => {
-      const display = pickSearchDisplayTimestamp({
-        data: null,
-        emittedAt: hit.emitted_at,
-        metadata: lookupSearchTimestampMetadata(timestampMetadata, hit.connector_id, hit.stream),
-      });
-      const attribution = attributeSearchHit(hit, filteredSummaries);
-      const metaKey = searchTimestampMetadataKey(hit.connector_id, hit.stream);
-      return {
-        connectionDisplayName: attribution.connectionDisplayName,
-        connectionId: attribution.connectionId,
-        ...(attribution.inferred && { connectionInferred: true as const }),
-        connectorId: hit.connector_id,
-        displayAt: display.value,
-        displayIsSemantic: display.isSemantic,
-        emittedAt: hit.emitted_at,
-        kind: classifyRecordKind(
-          hit.stream,
-          null,
-          declaredFieldTypes.get(metaKey),
-          manifestFieldNames.get(metaKey),
-          declaredFieldRoles.get(metaKey)
-        ).kind,
-        recordId: hit.record_key,
-        retrievalMode: "lexical" as const,
-        // The matched-text excerpt for this search hit — a clearly-labelled secondary in
-        // the row, NEVER a faked title. Absent when the server returns no snippet (the row
-        // then shows the neutral record id, which is honest for a bodyless retrieval hit).
-        snippet: hit.snippet?.text ? plainSnippetText(hit.snippet.text) : undefined,
-        snippetSegments: hit.snippet?.text ? snippetSegments(hit.snippet.text) : undefined,
-        stream: hit.stream,
-      };
-    });
-    const fallbackDoor = detectSingleStreamDoor(fallbackFiltered, filteredSummaries, streamDisplayLabels);
-    const fallbackNextCursor = fallbackPage.next_cursor ?? null;
-    return {
-      // keyword_pageable ordered by time: multi-stream Most-recent path uses
-      // lexical order=recent, so results are genuinely emitted_at DESC within
-      // the lexical candidate window. Cross-source strict time ordering requires
-      // the Phase 3 merged timeline; this is the honest bounded alternative.
-      descriptor: {
-        completeness: "pageable",
-        cursor: fallbackNextCursor,
-        has_more: fallbackPage.has_more,
-        kind: "keyword_pageable",
-        ordering: "time",
-      },
-      entries: fallbackEntries,
-      exactWindowComplete: false,
-      exactWindows: [],
-      fromSearch: true,
-      hybridUsed: false,
-      newSinceAnchor: null,
-      nextCursor: null,
-      // Wire the lexical cursor so "Browse all matching records" pages exhaustively
-      // through MATCHING records (F2 fix: previously searchHasMore was hardcoded false).
-      searchHasMore: fallbackPage.has_more,
-      searchNextCursor: fallbackNextCursor,
-      snapshotAnchor: null,
-      streamDoor: fallbackDoor,
-      streamSeeAllLinks: [],
-      truncated: false,
-      warnings,
-    };
   }
 
-  // ── Most-relevant mode: map hits to feed entries ────────────────────────────
+  // Detect single-entity case (all hits share same connection+stream) for the
+  // per-source browse door.
+  const streamDoor = detectSingleStreamDoor(filtered, filteredSummaries, streamDisplayLabels);
 
   const entries: ExplorerFeedEntry[] = filtered.map((hit) => {
     const display = pickSearchDisplayTimestamp({
@@ -2474,7 +2239,7 @@ async function loadSearchFeed(
       connectorId: hit.connector_id,
       displayAt: display.value,
       displayIsSemantic: display.isSemantic,
-      emittedAt: hit.emitted_at,
+      emittedAt: display.emittedAt,
       kind: classifyRecordKind(
         hit.stream,
         null,
@@ -2519,7 +2284,6 @@ interface FeedDispatch {
 
 async function dispatchFeed(args: {
   query: string;
-  searchSort: "relevance" | "recent";
   searchCursor: string | null;
   /** Recent-lens accumulating cursor trail (`cursors=c1,c2,…`); empty = first page. */
   cursorTrail: readonly string[];
@@ -2557,7 +2321,6 @@ async function dispatchFeed(args: {
 }): Promise<FeedDispatch> {
   const {
     query,
-    searchSort,
     searchCursor,
     cursorTrail,
     upcomingTrail,
@@ -2593,7 +2356,6 @@ async function dispatchFeed(args: {
   if (query) {
     const feed = await loadSearchFeed(
       query,
-      searchSort,
       searchCursor,
       filteredSummaries,
       filterStreamSet,
@@ -3362,9 +3124,7 @@ export interface ExplorerSearchParams {
    */
   connections_page_cursor?: string;
   /**
-   * Opaque cursor for lexical search pagination in Most-relevant mode OR the
-   * keyset cursor for Most-recent single-stream pagination (search lenses).
-   * Cleared when the query or sort mode changes.
+   * Opaque cursor for lexical search pagination. Cleared when the query changes.
    */
   cursor?: string;
   /**
@@ -3386,12 +3146,6 @@ export interface ExplorerSearchParams {
   order?: string;
   peek?: string;
   q?: string;
-  /**
-   * Search result sort mode. "relevance" (default) = global top-N ranked.
-   * "recent" = chronological, exhaustively pageable (single-stream via keyset
-   * cursor; multi-stream requires Phase 3 merged-timeline endpoint).
-   */
-  search_sort?: string;
   since?: string;
   stream?: string | string[];
   /**
@@ -3573,7 +3327,6 @@ function parsePageParams(
   query: string,
   supportsTimelineDirection: boolean
 ): {
-  searchSort: "relevance" | "recent";
   feedDirection: "asc" | "desc";
   searchCursor: string | null;
   cursorTrail: string[];
@@ -3582,7 +3335,6 @@ function parsePageParams(
   isFirstPage: boolean;
   snapshotAnchorFallback: string | null;
 } {
-  const searchSort: "relevance" | "recent" = params.search_sort === "recent" ? "recent" : "relevance";
   // "oldest" direction is only active when the server explicitly supports true ascending keyset paging.
   const feedDirection: "asc" | "desc" = supportsTimelineDirection && params.order === "oldest" ? "asc" : "desc";
   const searchCursor = typeof params.cursor === "string" && params.cursor.length > 0 ? params.cursor : null;
@@ -3597,7 +3349,6 @@ function parsePageParams(
     isFirstPage,
     rawAnchor,
     searchCursor,
-    searchSort,
     snapshotAnchorFallback,
     upcomingTrail,
   };
@@ -3749,7 +3500,6 @@ export async function assembleExplorerData(
 
   const supportsTimelineDirection = (await dataSource.supportsExploreTimelineDirection?.()) ?? false;
   const {
-    searchSort,
     feedDirection,
     searchCursor,
     cursorTrail,
@@ -3776,7 +3526,6 @@ export async function assembleExplorerData(
       manifestFieldNames,
       query,
       searchCursor,
-      searchSort,
       since,
       snapshotAnchorParam: rawAnchor,
       summaries,
@@ -3917,10 +3666,9 @@ export async function assembleExplorerData(
     nextCursor: feedResult.nextCursor ?? null,
     peek,
     query,
-    // P2: search sort toggle + lexical cursor trail
+    // P2: lexical cursor trail
     searchHasMore: feedResult.searchHasMore,
     searchNextCursor: feedResult.searchNextCursor,
-    searchSort: feedResult.fromSearch ? searchSort : "relevance",
     selectedConnectionIds,
     selectedStreams,
     serverFilterableFields: [...filterableFieldUnion].sort(),

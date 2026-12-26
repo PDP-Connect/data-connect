@@ -16,6 +16,13 @@ test("another browser or a command-line token counts as another sign-in; this sc
   assert.equal(otherSignIns({ enabled: true, sessions: [], bearers: [{}, {}] }), "yes")
 })
 
+test("the keys of DataConnect's own pages and of its own sync are nobody else's sign-in", () => {
+  const own = [{ ownPages: true as const }, { internal: true as const }]
+  assert.equal(otherSignIns({ enabled: true, sessions: [mine], bearers: own }), "no")
+  assert.equal(otherSignIns({ enabled: true, sessions: [mine, another], bearers: own }), "yes")
+  assert.equal(otherSignIns({ enabled: true, sessions: [mine], bearers: [...own, {}] }), "yes")
+})
+
 test("with sign-in off nothing is signed in, whatever the lists hold", () => {
   assert.equal(otherSignIns({ enabled: false, sessions: [another], bearers: [{}] }), "no")
 })

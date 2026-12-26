@@ -28,7 +28,7 @@ test("a Mac gets the signed Apple chip file, with the signed Intel one beside it
 test("a Mac whose browser says it is Intel gets the two the other way round", () => {
   const offer = offerFor("Mac", true, SIGNED);
   assert.equal(offer.button.href, at("x86_64_signed.dmg"));
-  assert.equal(words(offer), `For Macs with an Intel chip. [Download for Apple chip] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later. Search by meaning may need macOS 14.`);
+  assert.equal(words(offer), `For Macs with an Intel chip. [Download for Apple chip] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later. Search by meaning doesn’t work on an Intel Mac. Search by words does.`);
   assert.deepEqual(links(offer), [at("aarch64_signed.dmg")]);
 });
 
@@ -82,9 +82,9 @@ test("the size said is the button's file, in whole MB, and only when it is known
 });
 
 test("the oldest macOS said was read from the Node.js the app carries now", () => {
-  // Node.js 24.22.1 for macOS is built for 13.5 (`otool -l node`, LC_BUILD_VERSION minos), on both chips. With another version, read it again and change both.
+  // Node.js 24.24.0 for macOS is built for 13.5 (`otool -l node`, LC_BUILD_VERSION minos), on both chips. With another version, read it again and change both.
   const stage = readFileSync(new URL("../../../../scripts/stage-pdpp-node.mjs", import.meta.url), "utf8");
-  assert.match(stage, /RELEASE_NODE_VERSION = "24\.22\.1"/);
+  assert.match(stage, /RELEASE_NODE_VERSION = "24\.24\.0"/);
 });
 
 test("a phone is never given an installer, whatever the release has", () => {

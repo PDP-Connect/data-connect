@@ -119,11 +119,12 @@ jobs:
     needs: classify
     if: needs.classify.outputs.scene_impacting == 'true'
     # Both parts need the console build. The scene tooling's own tests (about 1.5 min) and the
-    # scene checks (about 3 min) run on separate runners, so neither waits for the other.
+    # scene checks run on separate runners, so neither waits for the other. The scenes are dealt
+    # over three runners by measured time (`sceneSlice` in e2e/scenes/ci-scope.ts).
     strategy:
       fail-fast: false
       matrix:
-        part: [tooling, scenes]
+        part: [tooling, scenes 1/3, scenes 2/3, scenes 3/3]
     # Pinned to 24.04 like the reference-implementation jobs, so the browser and native modules
     # stay on one ABI.
     runs-on: ubuntu-24.04
@@ -136,9 +137,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Setup pnpm
@@ -172,7 +173,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore pnpm store downloads and connector release archives
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -219,7 +220,7 @@ jobs:
           fi
 
       - name: Save installed node_modules
-        if: github.event_name == 'push' && matrix.part == 'scenes' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && matrix.part == 'scenes 1/3' && steps.node-modules-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -241,7 +242,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: scene-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.24.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache
@@ -291,20 +292,21 @@ jobs:
         run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
 
       - name: Check the scenes
-        if: matrix.part == 'scenes'
+        if: startsWith(matrix.part, 'scenes ')
         env:
           SCOPE: ${{ inputs.all_scenes && 'all' || 'ci' }}
           THEME: ${{ inputs.theme || 'light' }}
+          PART: ${{ matrix.part }}
         run: |
           scope=(--ci)
           if [[ "$SCOPE" == "all" ]]; then scope=(); fi
-          pnpm --dir e2e run -s scenes shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
+          pnpm --dir e2e run -s scenes shoot "${scope[@]}" --slice "${PART#scenes }" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
       - name: Upload the scene manifest and pictures
-        if: always() && matrix.part == 'scenes'
+        if: always() && startsWith(matrix.part, 'scenes ')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scene-checks-output
+          name: scene-checks-output-${{ strategy.job-index }}
           path: ${{ runner.temp }}/scenes
           if-no-files-found: ignore
           retention-days: 14

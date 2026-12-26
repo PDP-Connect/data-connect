@@ -163,7 +163,8 @@ export interface SearchResultHit {
   connector_id: string;
   connector_instance_id?: string;
   display_name?: string;
-  emitted_at: string;
+  /** When the server saved the record. Only the owner reads it. */
+  emitted_at?: string;
   matched_fields: string[];
   object: "search_result";
   record_key: string;
@@ -207,6 +208,14 @@ export interface SearchRecallMeta {
   /** How many candidates the ranker actually scored, when reported. */
   ranked_candidate_count?: number;
   ranking_scope: SearchRankingScope;
+}
+
+/** The part of the data a search looks at; an empty list of data sources or kinds means all of them. */
+export interface SearchScope {
+  readonly connections: readonly string[];
+  readonly excludeConnections: readonly string[];
+  readonly excludeStreams: readonly string[];
+  readonly streams: readonly string[];
 }
 
 export interface SearchResultPage {

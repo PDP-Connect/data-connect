@@ -41,6 +41,18 @@ jobs:
         id: setup
         with:
           mode: measure
+      # The repository's own install path (pnpm version, store and installed-tree cache), as the test lanes use it. A kit test starts the product.
+      - name: Install DataConnect dependencies
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
+      # A restored tree skips the workspace prepare scripts; build them as client-tests.yml does.
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
       - id: plan
         name: Assemble, check and plan
         env:
@@ -70,7 +82,7 @@ jobs:
           writeFileSync(join(dir, "slices.json"), JSON.stringify(slices));
           appendFileSync(process.env.GITHUB_OUTPUT, "slices=" + JSON.stringify(slices) + "\n");
           NODE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dc-conformance-plan
           path: ${{ runner.temp }}/dc-plan/
@@ -93,7 +105,7 @@ jobs:
         id: setup
         with:
           mode: measure
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dc-conformance-plan
           path: ${{ runner.temp }}/dc-plan
@@ -109,12 +121,19 @@ jobs:
           pnpm --dir packages/collector-runtime run build
           pnpm --dir reference-implementation/vendor/read-core run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
+      # The launcher moves the product's clock with this library; without it the rules about time are not measured.
+      - name: Install the clock library
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfaketime
+          test -f /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1
       - name: Install the public document tunnel
         run: |
           set -euo pipefail
           # Cloudflare's stable apt repository, with its key restricted to this source.
           sudo install -d -m 0755 /usr/share/keyrings
-          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+          curl -fsSL --retry 4 --retry-all-errors https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
           echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' |
             sudo tee /etc/apt/sources.list.d/cloudflared.list >/dev/null
           sudo apt-get update -qq
@@ -134,13 +153,22 @@ jobs:
           . conformance/suite-pins.sh
           [[ "$PRODUCT" == "$(git rev-parse HEAD)" ]]
           plan="$RUNNER_TEMP/dc-plan/slice-$INDEX.txt"
-          part="$RUNNER_TEMP/dc-part"
-          rc=0
-          (cd "$SUITE" && node --import tsx src/cli.ts run \
-            --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
-            --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
-            --group "$plan" --out "$part") \
-            >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
+          # A test app needs the public document address. When the tunnel is down as the run starts, most tests cannot
+          # begin and the run still ends as complete, so such a slice is measured again and never published.
+          for attempt in 1 2 3; do
+            part="$RUNNER_TEMP/dc-part-$attempt"
+            bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host" >/dev/null
+            rc=0
+            (cd "$SUITE" && node --import tsx src/cli.ts run \
+              --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
+              --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
+              --group "$plan" --out "$part") \
+              >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
+            grep -qF '"control:clients.client"' "$part/records.json" 2>/dev/null || break
+            echo "Slice $INDEX, attempt $attempt: the public document address did not answer" >&2
+            (( attempt < 3 )) || exit 1
+            sleep 60
+          done
           printf 'Slice %s suite exit: %s\n' "$INDEX" "$rc" >> "$GITHUB_STEP_SUMMARY"
           if (( rc > 2 )); then
             # A throwaway local instance and a synthetic owner; long token-like strings are masked anyway.
@@ -177,7 +205,7 @@ jobs:
       - name: Stop the document host
         if: always()
         run: bash conformance/scripts/document-host.sh stop "$RUNNER_TEMP/conformance-host"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dc-conformance-part-${{ matrix.slice }}
           path: ${{ runner.temp }}/dc-public-part/
@@ -207,11 +235,11 @@ jobs:
         id: setup
         with:
           mode: join
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dc-conformance-plan
           path: ${{ runner.temp }}/dc-plan
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: dc-conformance-part-*
           path: ${{ runner.temp }}/dc-parts
@@ -235,12 +263,13 @@ jobs:
             "$RUNNER_TEMP/dc-public-assessment" "$PDPP_SUITE_COMMIT" "$PRODUCT"
           printf 'Complete measured assessment for %s (suite %s); not a passing verdict.\n' \
             "$PRODUCT" "$PDPP_SUITE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dataconnect-conformance-assessment
           path: |
             ${{ runner.temp }}/dc-public-assessment/assessment.json
             ${{ runner.temp }}/dc-public-assessment/assessment.md
+            ${{ runner.temp }}/dc-public-assessment/run.json
           if-no-files-found: error
       - name: Compare against the committed assessment
         run: |

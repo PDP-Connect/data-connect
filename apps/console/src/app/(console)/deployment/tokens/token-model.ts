@@ -53,7 +53,7 @@ export function tokenGroups(
   })
   const byName = new Map<string, TokenGroup>()
   for (const token of owners) {
-    if (covered.has(token.id) || token.internal === true) continue
+    if (covered.has(token.id) || token.internal === true || token.ownPages === true) continue
     const name = scriptName(token.label)
     let group = byName.get(name)
     if (!group) {

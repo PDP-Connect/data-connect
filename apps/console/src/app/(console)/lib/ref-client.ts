@@ -138,6 +138,8 @@ export interface RunStatusEnvelope {
 interface TimelinePageOptions {
   cursor?: string | null;
   limit?: number;
+  /** The end of a long timeline instead of its start: where an open question and the outcome are. No cursor. */
+  newest?: boolean;
 }
 
 /**
@@ -289,6 +291,7 @@ function withTimelinePage(path: string, options: TimelinePageOptions = {}): stri
   const params = new URLSearchParams();
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.newest) params.set("newest", "true");
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }
@@ -900,6 +903,8 @@ export interface RefConnectorSummary {
   revoked_at?: string | null;
   schedule: RefSchedule | null;
   source_binding_kind?: string | null;
+  /** Whether signing in again returns to this same connection. Absent from an older reference: see `signInReturns`. */
+  sign_in_returns_to_this_connection?: boolean;
   /** What the connection saved to sign in with ("api_key", "username_password"). Null or absent: nothing saved, or an older server. */
   credential_kind?: string | null;
   /**
@@ -1700,6 +1705,8 @@ export interface ProviderAuthClaimResponse {
   connections?: { connection_id: string }[];
   connector_id: string;
   message?: string;
+  /** Set with `message` when the provider's return is kept, but the browser has not opened the desktop app with it. */
+  waiting?: string;
 }
 
 /**
@@ -1707,9 +1714,12 @@ export interface ProviderAuthClaimResponse {
  * browser a desktop app opens): the server kept the provider's code, and only the session that started the
  * sign-in can claim it. Safe to repeat: with nothing waiting it answers `claimed: false`.
  */
-export async function claimProviderAuthorization(connectorId: string): Promise<ProviderAuthClaimResponse> {
+export async function claimProviderAuthorization(
+  connectorId: string,
+  secret?: string
+): Promise<ProviderAuthClaimResponse> {
   return (await refFetch(`/_ref/connectors/${encodeURIComponent(connectorId)}/provider-auth-claim`, undefined, {
-    body: "{}",
+    body: JSON.stringify(secret ? { secret } : {}),
     headers: { "content-type": "application/json" },
     method: "POST",
   })) as ProviderAuthClaimResponse;
@@ -1735,14 +1745,22 @@ export interface ProviderAppConfigField {
   label: string;
   logical_key: string;
   secret: boolean;
+  /** A value was saved, but the present encryption key cannot open it. It has to be entered again. */
+  unreadable: boolean;
 }
 
 export interface ProviderAppConfigGroup {
+  /** The installed data sources that use these details, by name. */
+  connectors: string[];
   /** The group's fields, under the name GET /_ref/provider-app-config sends them. */
   logical_keys: ProviderAppConfigField[];
   identity_group: string;
   /** Human-facing label for the group, e.g. "Google account access". Render this, never `identity_group`. */
   provider_identity_label: string;
+  /** The host that gets the values, or null when there is no one address and nothing can be saved. */
+  sign_in_host: string | null;
+  /** Sent back with a save, so that values never go to an address the owner did not see. */
+  sign_in_version: string | null;
 }
 
 export interface ProviderAppConfigListResponse {
@@ -1762,11 +1780,13 @@ export async function getProviderAppConfig(): Promise<ProviderAppConfigListRespo
 // call shape; the only difference is how many keys `values` happens to carry.
 export async function setProviderAppConfig(args: {
   identityGroup: string;
+  signInVersion: string;
   values: Record<string, string>;
 }): Promise<void> {
   await refFetch("/_ref/provider-app-config", undefined, {
     body: JSON.stringify({
       identity_group: args.identityGroup,
+      sign_in_version: args.signInVersion,
       values: args.values,
     }),
     headers: { "content-type": "application/json" },
@@ -2554,6 +2574,7 @@ export interface DeploymentDiagnostics {
         last_observed_at: string;
         last_progress_at: string | null;
         mode: "lexical_only" | "semantic";
+        reason?: "intel_mac_unsupported";
         ready_at: string | null;
         started_at: string | null;
         status: "not_started" | "downloading" | "ready" | "failed";

@@ -527,6 +527,14 @@ test("newest-first browse pages follow the published event-time role across a ti
     return url;
   }
 
+  if (configuredPostgresTestUrl) {
+    // Until a new server knows that its placement index is ready, records are placed by another date, and a cursor from
+    // before that moment is refused. Reach that moment here, so that it cannot come between two pages.
+    await server.stopPostgresDerivedIndexMaintenance?.();
+    await runPostgresRunHistoryIndexMaintenance();
+    forgetPostgresReadIndexValidity();
+  }
+
   await t.test("Explore orders by the declared event instead of the consent date", async () => {
     const stream = manifest.streams.find(({ name }) => name === "threads");
     assert.ok(stream);

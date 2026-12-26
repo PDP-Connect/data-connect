@@ -24,6 +24,7 @@ const CLIENT_FAULT_CODES = new Set([
   "expired_token",
   "invalid_grant",
   "invalid_client",
+  "invalid_authorization_details",
 ]);
 
 export interface AsDeviceTokenExchangeInput {

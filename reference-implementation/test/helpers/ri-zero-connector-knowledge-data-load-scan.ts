@@ -291,6 +291,13 @@ const SANCTIONED_GENERIC_DATA_READ_CALL_SITES: ReadonlySet<string> = new Set([
   // the spool directory is checked before and after opening. The bytes are
   // caller-produced run data, not an RI-owned policy resource.
   'reference-implementation/runtime/host-blob-spool.ts::readVerifiedSpoolBlob::readSync(fd, bytes, offset, Math.min(READ_CHUNK_BYTES, bytes.length - offset), null)',
+  // questionFromThisComputer(name) in this-computer-question.ts reads one
+  // random value that a program under the same account left in a fixed folder
+  // of that account's home. The name must match a fixed pattern, the
+  // descriptor is opened without following a link, and only a plain file of
+  // 43 bytes that matches a second pattern is returned. Nothing is parsed, so
+  // it cannot carry connector or provider identity.
+  'reference-implementation/server/this-computer-question.ts::questionFromThisComputer::file.readFile("utf8")',
   // SQLite file checks: readSync compares the 16-byte SQLite header or
   // streams the file into a SHA-256 digest. The bytes never reach a parser,
   // so they cannot carry connector or provider identity.

@@ -64,6 +64,8 @@ export function stageJoined(source, out, suite, product) {
   if (!markdown.trim()) throw new Error("The joined public Markdown assessment is empty");
   mkdirSync(out, { recursive: true });
   put(join(out, "assessment.json"), assessment);
+  // The assessment names no commit, so what adds signatures to it reads the build here.
+  put(join(out, "run.json"), { format: run.format, status: run.status, partial: run.partial, suite: run.suite, subject: run.subject });
   writeFileSync(join(out, "assessment.md"), markdown);
 }
 

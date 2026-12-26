@@ -9,7 +9,7 @@
 import { buttonVariants, type ConnectorIconLike } from "@pdpp/brand-react";
 import type { CSSProperties, ReactNode } from "react";
 import { ConnectorMark } from "../../../../console/src/app/(console)/components/connector-mark.tsx";
-import { assistantInstructions } from "../../../../console/src/app/(console)/connect/assistant-instructions.ts";
+import { offeredAssistants } from "../../../../console/src/app/(console)/connect/assistant-instructions.ts";
 import { ASSISTANT_PLANS } from "../assistant-plans.ts";
 import { approvalExampleHeadline, approvalExampleModel } from "../approval-example.ts";
 import { CLIENT_MARKS, CLIENT_PICTURES } from "../client-marks.ts";
@@ -36,7 +36,7 @@ const REPO = "https://github.com/PDP-Connect/data-connect";
 const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
 const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
 const TUNNEL_GUIDE = `${SELF_HOST_GUIDE}#use-a-tunnel-for-remote-mcp-access`;
-const CONFORMANCE = `${REPO}/tree/main/docs/pdpp-core-evidence`;
+const CONFORMANCE = `${REPO}/blob/main/conformance/reports/assessment.md`;
 
 /** The pages of the app the site shows, from the practice scene for Sam (apps/site/notes/shots.md). */
 const APP_VIEWS = [
@@ -64,6 +64,8 @@ const APP_VIEWS = [
 const SHOT_SIZE = { laptop: { height: 1500, width: 2400 }, phone: { height: 1688, width: 780 } } as const;
 
 /** The address a person pastes into their AI app. Theirs differs; this one only shows its shape. */
+// Without the Claude desktop app: the site names it once its install was seen to work on a real computer.
+const ASSISTANTS = offeredAssistants(false);
 const EXAMPLE_ADDRESS = "https://your-address/mcp";
 
 function Mark() {
@@ -468,7 +470,7 @@ export default async function Page() {
                 </p>
                 <fieldset className="site-add__apps">
                   <legend className="sr-only">Your assistant</legend>
-                  {assistantInstructions.map((assistant, index) => (
+                  {ASSISTANTS.map((assistant, index) => (
                     <label className="site-add__app" key={assistant.name}>
                       <input className="sr-only" defaultChecked={index === 0} name="add-to" type="radio" value={index} />
                       {assistant.name}
@@ -476,7 +478,7 @@ export default async function Page() {
                   ))}
                 </fieldset>
                 <div className="site-add__panels">
-                  {assistantInstructions.map((assistant, index) => (
+                  {ASSISTANTS.map((assistant, index) => (
                     <div className="site-add__panel" data-n={index} key={assistant.name}>
                       <ol className="site-add__steps">
                         {assistant.steps.map((step) => (

@@ -22,6 +22,7 @@
 // separate gate per design.md.
 
 import { allowUnboundedReadAcknowledged, execOn, getOneOn, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { storableText } from "../../lib/storable-text.ts";
 import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWrite } from "../connector-instance-admission.ts";
 import { getDb } from "../db.ts";
 import {
@@ -45,6 +46,24 @@ export interface ConnectorStateScope {
   readonly grantId?: string | null;
   /** Whose connection it is. A write that moves the start date back is refused without it. */
   readonly person?: PersonScope;
+  /** What must be won for this write to count, such as a code that works once. */
+  readonly claim?: StateWriteClaim;
+}
+
+/** Runs first, in the transaction of the write. When it answers false, nothing is written. */
+export interface StateWriteClaim {
+  readonly postgres: (client: PostgresTransactionClient) => Promise<boolean>;
+  readonly sqlite: () => boolean;
+}
+
+/** Another caller won the claim of this write first. Nothing was written. */
+export class StateWriteNotClaimedError extends Error {
+  readonly code = "state_write_not_claimed";
+
+  constructor() {
+    super("Another request made this change first");
+    this.name = "StateWriteNotClaimedError";
+  }
 }
 
 export interface ConnectorStateReadOptions {
@@ -85,6 +104,7 @@ interface PostgresTransactionClient {
     sql: string,
     params: readonly unknown[]
   ) => Promise<{
+    readonly rowCount?: number | null;
     readonly rows: readonly {
       readonly manifest?: unknown;
       readonly manifest_generation?: number;
@@ -137,7 +157,7 @@ export function putSqliteConnectorStateDeltaInTransaction(
       scope.connectorId,
       connectorInstanceId,
       stream,
-      JSON.stringify(cursor),
+      JSON.stringify(storableText(cursor)),
       updatedAt,
       generation,
       hooks.collectionRevision ?? null,
@@ -179,7 +199,7 @@ export async function putPostgresConnectorStateDeltaInTransaction(
         scope.connectorId,
         connectorInstanceId,
         stream,
-        JSON.stringify(cursor),
+        JSON.stringify(storableText(cursor)),
         updatedAt,
         generation,
         hooks.collectionRevision ?? null,
@@ -259,6 +279,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     const grantId = scope.grantId ?? null;
     const now = nowIso();
     writeTransaction(() => {
+      if (scope.claim && !scope.claim.sqlite()) throw new StateWriteNotClaimedError();
       assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
       if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
         const previous = getStateSync(
@@ -304,7 +325,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
                connector_id = excluded.connector_id, state_json = excluded.state_json,
                updated_at = excluded.updated_at, manifest_generation = excluded.manifest_generation`
             )
-            .run(grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation);
+            .run(grantId, connectorId, connectorInstanceId, stream, JSON.stringify(storableText(cursor)), now, generation);
           continue;
         }
         getDb()
@@ -320,7 +341,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
             connectorId,
             connectorInstanceId,
             stream,
-            JSON.stringify(cursor),
+            JSON.stringify(storableText(cursor)),
             now,
             generation,
             advanced?.revision ?? null
@@ -397,6 +418,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
       const grantId = scope.grantId ?? null;
       const now = nowIso();
       await withPostgresTransaction(async (client: PostgresTransactionClient) => {
+        if (scope.claim && !(await scope.claim.postgres(client))) throw new StateWriteNotClaimedError();
         await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
         if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
           const previous = await getState(
@@ -438,7 +460,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
                SET connector_id = EXCLUDED.connector_id,
                    state_json = EXCLUDED.state_json,
                    updated_at = EXCLUDED.updated_at, manifest_generation = EXCLUDED.manifest_generation`,
-              [grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation]
+              [grantId, connectorId, connectorInstanceId, stream, JSON.stringify(storableText(cursor)), now, generation]
             );
             continue;
           }
@@ -454,7 +476,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
               connectorId,
               connectorInstanceId,
               stream,
-              JSON.stringify(cursor),
+              JSON.stringify(storableText(cursor)),
               now,
               generation,
               advanced?.revision ?? null,

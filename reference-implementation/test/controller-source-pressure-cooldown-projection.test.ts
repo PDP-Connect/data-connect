@@ -341,3 +341,42 @@ test("a manual / background-unsafe connector cannot enable an automatic schedule
   });
   assert.equal(schedule ?? null, null, "a rejected automatic schedule must not be persisted");
 });
+
+test("a source keeps its last sync and error when newer syncs of other sources fill the server's list", async (t) => {
+  closeDb();
+  initDb(makeTemporaryDbPath("pdpp-schedule-own-history-"));
+  __resetControllerInteractionStateForTests();
+  t.after(() => {
+    __resetControllerInteractionStateForTests();
+    closeDb();
+  });
+  const failed = {
+    completedAt: "2026-12-01T10:05:00.000Z",
+    connectorId: CONNECTOR_ID,
+    connectorInstanceId: INSTANCE_ID,
+    error: "connector_protocol_violation",
+    knownGaps: [],
+    recordsEmitted: 0,
+    source: { id: CONNECTOR_ID },
+    startedAt: "2026-12-01T10:00:00.000Z",
+    status: "failed",
+  };
+  const other = { ...failed, completedAt: "2026-12-02T10:05:00.000Z", connectorInstanceId: "cin_other", status: "succeeded" };
+  const schedulerStore: SchedulerStore = {
+    ...createSchedulerStore(),
+    listRunHistory: ((limit: number, ids?: readonly string[]) =>
+      ids ? [failed].filter((run) => ids.includes(run.connectorInstanceId)) : Array.from({ length: limit }, () => other)) as never,
+  };
+  const controller = createController({
+    connectorPathResolver: () => "/tmp/connector.js",
+    detailGapStore: fakeDetailGapStore(new Map()),
+    logger: { error: () => undefined, warn: () => undefined },
+    runConnectorImpl: () => Promise.resolve({ records_emitted: 0, status: "succeeded" }),
+    schedulerStore,
+  });
+  await controller.upsertSchedule(CONNECTOR_ID, { interval_seconds: 3600 }, { connectorInstanceId: INSTANCE_ID });
+  const [schedule] = await controller.listSchedules();
+  assert.equal(schedule?.last_started_at, failed.startedAt);
+  assert.equal(schedule?.last_finished_at, failed.completedAt);
+  assert.ok(schedule?.last_error_code);
+});

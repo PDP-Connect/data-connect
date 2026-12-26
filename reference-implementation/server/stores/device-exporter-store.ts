@@ -14,6 +14,8 @@ import {
 import { isNullish } from "../../lib/nullish.ts";
 import { getDb } from "../db.ts";
 import { fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import type { StateWriteClaim } from "./connector-state-store.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
@@ -564,6 +566,7 @@ export function advanceSqliteDeviceIngestPrefix(record: Row, inputIndex: number)
   const result = exec(referenceQueries.deviceExportersAdvanceProcessingPrefix, [
     ...reservationIdentityBinds(record),
     inputIndex,
+    record.manifestFingerprint,
   ]);
   if (result.changes !== 1) {
     const err = new Error("device ingest reservation prefix is no longer current");
@@ -580,16 +583,20 @@ interface PostgresTransactionClient {
 export async function advancePostgresDeviceIngestPrefix(
   client: PostgresTransactionClient,
   record: Row,
-  inputIndex: number
+  inputIndex: number,
+  count = 1
 ) {
+  // An attempt under another manifest counts other records, so it may not move the prefix. Another server process can
+  // have restarted the batch while this one was saving.
   const result = await client.query(
     `UPDATE device_ingest_batch_outcomes
-        SET durable_prefix_count = durable_prefix_count + 1
+        SET durable_prefix_count = durable_prefix_count + $9
       WHERE device_id = $1 AND batch_id = $2 AND body_hash = $3
         AND source_instance_id = $4 AND connector_instance_id = $5
         AND connector_id = $6 AND batch_seq = $7
-        AND status = 'processing' AND durable_prefix_count = $8`,
-    [...reservationIdentityBinds(record), inputIndex]
+        AND status = 'processing' AND durable_prefix_count = $8
+        AND manifest_fingerprint = $10`,
+    [...reservationIdentityBinds(record), inputIndex, count, record.manifestFingerprint]
   );
   if (result.rowCount !== 1) {
     const err = new Error("device ingest reservation prefix is no longer current");
@@ -599,6 +606,18 @@ export async function advancePostgresDeviceIngestPrefix(
   // The record transaction already holds the connection row lock (its
   // admission check reads it FOR UPDATE), so this takes no new lock.
   await requirePostgresCollectionRevisionInTransaction(client, record.connectorInstanceId, batchRecordRevision());
+}
+
+const POSTGRES_CONSUME_ENROLLMENT_CODE = `UPDATE device_enrollment_codes SET status = 'consumed', device_id = $1, consumed_at = $2
+         WHERE enrollment_code_id = $3 AND status = 'pending'`;
+
+/** Spends a code once, inside the transaction of what the code allows: only the winner's write counts. */
+function enrollmentCodeClaim(enrollmentCodeId: string, deviceId: string, consumedAt: string): StateWriteClaim {
+  const params = [deviceId, consumedAt, enrollmentCodeId];
+  return {
+    postgres: async (client) => (await client.query(POSTGRES_CONSUME_ENROLLMENT_CODE, params)).rowCount === 1,
+    sqlite: () => exec(referenceQueries.deviceExportersConsumeEnrollmentCode, params).changes === 1,
+  };
 }
 
 export function createSqliteDeviceExporterStore() {
@@ -634,13 +653,10 @@ export function createSqliteDeviceExporterStore() {
     },
 
     consumeEnrollmentCode(enrollmentCodeId: string, deviceId: string, consumedAt: string) {
-      const result = exec(referenceQueries.deviceExportersConsumeEnrollmentCode, [
-        deviceId,
-        consumedAt,
-        enrollmentCodeId,
-      ]);
-      return result.changes === 1;
+      return enrollmentCodeClaim(enrollmentCodeId, deviceId, consumedAt).sqlite();
     },
+
+    enrollmentCodeClaim,
 
     createCredential(record: Row) {
       exec(referenceQueries.deviceExportersInsertCredential, [
@@ -752,6 +768,33 @@ export function createSqliteDeviceExporterStore() {
       );
     },
 
+    /** Source instances of the person's own devices only. */
+    listSourceInstancesForOwner(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
+      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [personId]).flatMap(
+        (device) =>
+          allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListSourceInstances, [
+            device.device_id,
+            device.device_id,
+          ]).map(mapSourceInstance)
+      );
+    },
+
+    /** Newest batch outcomes of the person's own devices only. */
+    listBatchOutcomesForOwner(scope: PersonScope, { limit = 500 }: { limit?: number } = {}) {
+      const { personId } = requirePersonScope(scope);
+      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [personId])
+        .flatMap((device) =>
+          getMany<Record<string, unknown>>(
+            referenceQueries.deviceExportersListBatchOutcomes,
+            [device.device_id, device.device_id],
+            { limit }
+          ).rows.map(mapOutcome)
+        )
+        .sort((a, b) => String(b?.createdAt ?? "").localeCompare(String(a?.createdAt ?? "")))
+        .slice(0, limit);
+    },
+
     listSilentSourceInstances({ silentBefore, limit }: SilentSourceInstanceQuery): SilentSourceInstance[] {
       return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListSilentSourceInstances, [
         silentBefore,
@@ -856,6 +899,10 @@ export function createSqliteDeviceExporterStore() {
 
     refreshProcessingAttemptContext(record: Row) {
       const result = exec(referenceQueries.deviceExportersRefreshProcessingAttemptContext, [
+        record.recordCount,
+        record.manifestFingerprint,
+        record.submittedCount,
+        record.recordCount,
         record.manifestFingerprint,
         record.semanticCapabilityIdentity,
         ...reservationIdentityBinds(record),
@@ -1000,7 +1047,12 @@ export function createPostgresDeviceExporterStore() {
   return {
     completeProcessingBatch(record: Row) {
       return withPostgresTransaction(async (client: PostgresTransactionClient) => {
-        // The acceptance takes its collection revision first. That locks the
+        // The connector's row first: a change of its definition holds that row
+        // and then locks the rows of its connections.
+        const manifest = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1 FOR SHARE", [
+          record.connectorId,
+        ]);
+        // Then the collection revision. That locks the
         // connection row before the reservation row, the order every device
         // record transaction already uses.
         await requirePostgresCollectionRevisionInTransaction(
@@ -1018,9 +1070,6 @@ export function createPostgresDeviceExporterStore() {
         if (reservation.rowCount !== 1) {
           throw retryableReservationError();
         }
-        const manifest = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1 FOR SHARE", [
-          record.connectorId,
-        ]);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const rawManifest = manifest.rows?.[0]?.manifest;
         const currentManifestFingerprint = isNullish(rawManifest)
@@ -1069,12 +1118,13 @@ export function createPostgresDeviceExporterStore() {
 
     async consumeEnrollmentCode(enrollmentCodeId: string, deviceId: string, consumedAt: string) {
       const result = await postgresQuery(
-        `UPDATE device_enrollment_codes SET status = 'consumed', device_id = $1, consumed_at = $2
-         WHERE enrollment_code_id = $3 AND status = 'pending'`,
+        POSTGRES_CONSUME_ENROLLMENT_CODE,
         [deviceId, consumedAt, enrollmentCodeId]
       );
       return result.rowCount === 1;
     },
+
+    enrollmentCodeClaim,
 
     async createCredential(record: Row) {
       await postgresQuery(
@@ -1254,6 +1304,38 @@ export function createPostgresDeviceExporterStore() {
         [ownerSubjectId]
       );
       return result.rows.map(mapDevice);
+    },
+
+    /** Source instances of the person's own devices only. */
+    async listSourceInstancesForOwner(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery(
+        `SELECT s.source_instance_id, s.device_id, s.connector_id, s.connector_instance_id, s.local_binding_id, s.display_name, s.status, s.last_error_json, s.last_heartbeat_at, s.last_heartbeat_status, s.records_pending, s.outbox_diagnostics_json, s.manifest_generation, s.created_at, s.updated_at, s.revoked_at
+         FROM device_source_instances s
+         JOIN device_exporters d ON d.device_id = s.device_id
+         WHERE d.owner_subject_id = $1
+         ORDER BY s.device_id ASC, s.created_at DESC, s.source_instance_id ASC`,
+        [personId]
+      );
+      return result.rows.map(mapSourceInstance);
+    },
+
+    /** Newest batch outcomes of the person's own devices only. */
+    async listBatchOutcomesForOwner(scope: PersonScope, { limit = 500 }: { limit?: number } = {}) {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery(
+        `SELECT o.device_id, o.batch_id, o.body_hash, o.source_instance_id, o.connector_instance_id,
+                o.connector_id, o.batch_seq, o.status, o.http_status, o.response_json,
+                o.record_count, o.durable_prefix_count, o.manifest_fingerprint,
+                o.semantic_capability_identity, o.created_at, o.accepted_at
+         FROM device_ingest_batch_outcomes o
+         JOIN device_exporters d ON d.device_id = o.device_id
+         WHERE d.owner_subject_id = $1
+         ORDER BY o.created_at DESC
+         LIMIT $2`,
+        [personId, limit]
+      );
+      return result.rows.map(mapOutcome);
     },
 
     async listSilentSourceInstances({
@@ -1492,13 +1574,25 @@ export function createPostgresDeviceExporterStore() {
     },
 
     async refreshProcessingAttemptContext(record: Row) {
+      // The saved prefix counts from 0 when the list of usable records can be another one. It is the same list when its
+      // length is and either the manifest is too, or every submitted record was and is usable.
       const result = await postgresQuery(
         `UPDATE device_ingest_batch_outcomes
-            SET manifest_fingerprint = $1, semantic_capability_identity = $2
+            SET durable_prefix_count = CASE
+                  WHEN record_count = $10 AND (manifest_fingerprint = $1 OR record_count = $11) THEN durable_prefix_count
+                  ELSE 0
+                END,
+                record_count = $10, manifest_fingerprint = $1, semantic_capability_identity = $2
           WHERE device_id = $3 AND batch_id = $4 AND body_hash = $5
             AND source_instance_id = $6 AND connector_instance_id = $7
             AND connector_id = $8 AND batch_seq = $9 AND status = 'processing'`,
-        [record.manifestFingerprint, record.semanticCapabilityIdentity, ...reservationIdentityBinds(record)]
+        [
+          record.manifestFingerprint,
+          record.semanticCapabilityIdentity,
+          ...reservationIdentityBinds(record),
+          record.recordCount,
+          record.submittedCount,
+        ]
       );
       if (result.rowCount !== 1) {
         throw retryableReservationError("device ingest reservation context is no longer current");

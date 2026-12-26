@@ -18,8 +18,9 @@
  * restart the process.
  */
 
+import { randomUUID } from "node:crypto"
 import { statSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { DesktopLanPauseReason } from "./reachability/lan-pause.ts"
 import {
@@ -40,6 +41,24 @@ export interface RemoteAccessConfigStore {
 
 export function remoteAccessConfigPath(dataDir: string): string {
   return join(dataDir, REMOTE_ACCESS_CONFIG_FILE)
+}
+
+/** Write beside the file, sync, then rename: a stop halfway leaves the earlier settings whole. */
+async function replaceFile(path: string, content: string): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  try {
+    const file = await open(temporary, "wx", 0o600)
+    try {
+      await file.writeFile(content, "utf8")
+      await file.sync()
+    } finally {
+      await file.close()
+    }
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined)
+    throw error
+  }
 }
 
 // `onWrite` runs after every save; the server passes the live channel's `bump`.
@@ -103,7 +122,7 @@ export function createRemoteAccessConfigStore(
       throw new Error(validated.message)
     }
     await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, `${JSON.stringify(validated.config, null, 2)}\n`, "utf8")
+    await replaceFile(path, `${JSON.stringify(validated.config, null, 2)}\n`)
     onWrite()
     return validated.config
   }

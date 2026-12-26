@@ -34,6 +34,9 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+// Index writes wait until a source was not saved to for a while. No test here is about that wait.
+process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
+
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 let usingPostgres = false;
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
@@ -188,8 +191,12 @@ async function scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure(): Prom
   configureSemanticBackend(makeStubBackend());
   await ingestDirty("cin_slow_holder", "alpha");
 
-  const previousWait = process.env.PDPP_INGEST_LOCK_WAIT_MS;
-  process.env.PDPP_INGEST_LOCK_WAIT_MS = "20";
+  // Index upkeep first gives way for the longest allowed time, then waits for the holder. The defaults add up to 50 s.
+  const waits = ["PDPP_INGEST_LOCK_WAIT_MS", "PDPP_INGEST_BACKGROUND_MAX_DEFER_MS", "PDPP_INGEST_BACKGROUND_WAIT_MS"] as const;
+  const previousWaits = waits.map((name) => process.env[name]);
+  for (const name of waits) {
+    process.env[name] = "20";
+  }
   let releaseHolder!: () => void;
   const released = new Promise<void>((resolve) => {
     releaseHolder = resolve;
@@ -201,10 +208,13 @@ async function scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure(): Prom
   } finally {
     releaseHolder();
     await holder;
-    if (previousWait === undefined) {
-      delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
-    } else {
-      process.env.PDPP_INGEST_LOCK_WAIT_MS = previousWait;
+    for (const [index, name] of waits.entries()) {
+      const previous = previousWaits[index];
+      if (previous === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = previous;
+      }
     }
   }
   const row = await readRow("cin_slow_holder");

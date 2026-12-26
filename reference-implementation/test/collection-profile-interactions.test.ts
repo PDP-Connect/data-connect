@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe } from "node:test";
@@ -168,6 +168,107 @@ rl.on('line', (line) => {
     }
   });
 
+  test("what the person typed is not kept when the connector repeats it", async (t) => {
+    const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+    const { asPort, rsPort } = server;
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
+    const typed = { method: "text_message", password: 'open "sesame"', pin: "4821" };
+    const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-repeat-"));
+    const traceDir = join(tmpDir, "trace");
+    const connectorPath = join(tmpDir, "connector.mjs");
+    writeFileSync(
+      connectorPath,
+      `
+import { createInterface } from 'readline';
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+const ask = (id, said, schema) => send({ type: 'INTERACTION', request_id: id, kind: 'credentials', message: 'Sign in' + said, schema, timeout_seconds: 300 });
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'START') {
+    ask('int_1', '', { type: 'object', properties: { method: { type: 'string', enum: ['text_message', 'app'] }, password: { type: 'string' }, pin: { type: 'string' } } });
+  } else if (msg.request_id === 'int_1') {
+    const said = ' refused for ' + msg.data.password + ' and ' + msg.data.pin + ' by text_message';
+    send({ type: 'PROGRESS', message: 'Progress' + said });
+    send({ type: 'SKIP_RESULT', stream: 'items', reason: 'login_refused', message: 'Skip' + said, diagnostics: { detail: 'Diagnostics' + said } });
+    send({ type: 'RECORD', stream: 'items', key: 'note', data: { id: 'note', value: 'my pin is ' + msg.data.pin }, emitted_at: new Date().toISOString() });
+    ask('int_2', said, { type: 'object', properties: { password: { type: 'string', description: 'Schema' + said } } });
+  } else {
+    const said = ' refused for ' + msg.data.password + ' by text_message';
+    send({ type: 'DONE', status: 'failed', records_emitted: 1, error: { code: 'login_refused', message: 'Done' + said, retryable: false } });
+    process.exitCode = 1;
+    process.stdin.destroy();
+  }
+});
+`,
+      "utf-8"
+    );
+    const previousTraceDir = process.env.PDPP_TRACE_DIR;
+    process.env.PDPP_TRACE_DIR = traceDir;
+    t.after(async () => {
+      if (previousTraceDir === undefined) {
+        delete process.env.PDPP_TRACE_DIR;
+      } else {
+        process.env.PDPP_TRACE_DIR = previousTraceDir;
+      }
+      rmSync(tmpDir, { force: true, recursive: true });
+      await closeServer(server);
+    });
+
+    const progress: unknown[] = [];
+    let outcome: unknown;
+    try {
+      outcome = await runTestConnector({
+        collectionMode: "full_refresh",
+        connectorId,
+        connectorPath,
+        manifest: HUMAN_INTERACTION_MANIFEST,
+        onInteraction: async (message: unknown) => ({
+          data: (message as InteractionMessage).request_id === "int_1" ? typed : { password: typed.password },
+          request_id: (message as InteractionMessage).request_id,
+          status: "success",
+          type: "INTERACTION_RESPONSE",
+        }),
+        onProgress: (message: unknown) => progress.push(message),
+        ownerToken,
+        persistState: true,
+        rsUrl: `http://localhost:${rsPort}`,
+        state: null,
+      });
+    } catch (error) {
+      const failure = asRuntimeError(error);
+      outcome = { ...failure, text: failure.message };
+    }
+    const runId = requireRunId(outcome as Parameters<typeof requireRunId>[0]);
+    const { body: timeline } = await fetchJson<TimelineBody>(
+      `http://localhost:${asPort}/_ref/runs/${encodeURIComponent(runId)}/timeline`
+    );
+    const trace = readdirSync(traceDir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"))
+      .join("\n");
+    const kept = { outcome, progress, timeline: timeline.data, trace };
+    for (const [place, value] of Object.entries(kept)) {
+      // Take the text apart at every level of quoting, so an escaped quote cannot hide the password.
+      const text = JSON.stringify(value).replaceAll("\\", "");
+      assert.ok(!text.includes(typed.password), `${place} must not hold the password`);
+      assert.ok(!text.includes(typed.pin), `${place} must not hold the short code`);
+    }
+
+    // What happened stays readable, and a choice that the connector itself offered is not a secret.
+    const said = JSON.stringify(timeline.data);
+    for (const prefix of ["Progress", "Skip", "Diagnostics", "Sign in", "Schema", "Done"]) {
+      const held = prefix === "Done" ? "[REDACTED]" : "[REDACTED] and [REDACTED]";
+      const where = prefix === "Progress" ? JSON.stringify(progress) : said;
+      assert.ok(where.includes(`${prefix} refused for ${held} by text_message`), `${prefix} text`);
+    }
+    assert.equal((outcome as { terminal_reason?: string }).terminal_reason, "connector_reported_failed");
+    assert.ok(said.includes("login_refused"));
+
+    // A record is the person's data. It is stored as the connector sent it.
+    const [record] = await fetchRecords(rsPort, connectorId, ownerToken);
+    assert.equal(record?.data?.value, "my pin is 4821");
+  });
+
   test("resolved OTP assistance completes a pending interaction after page advancement", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
@@ -325,7 +426,7 @@ rl.on('line', (line) => {
           const msg = message as InteractionMessage;
           assert.equal(msg.kind, "otp");
           return {
-            data: { code: "123456" },
+            data: { code: "otp-for-the-connector-only" },
             request_id: msg.request_id,
             status: "success",
             type: "INTERACTION_RESPONSE",
@@ -359,7 +460,7 @@ rl.on('line', (line) => {
         type: "object",
       });
       assert.ok(
-        !JSON.stringify(runTimeline.data || []).includes("123456"),
+        !JSON.stringify(runTimeline.data || []).includes("otp-for-the-connector-only"),
         "run timelines should not persist OTP values"
       );
 
@@ -377,7 +478,7 @@ rl.on('line', (line) => {
           const msg = message as InteractionMessage;
           assert.equal(msg.kind, "otp");
           return {
-            data: { code: "654321" },
+            data: { code: "another-otp-for-the-connector-only" },
             request_id: msg.request_id,
             status: "success",
             type: "INTERACTION_RESPONSE",
@@ -406,7 +507,7 @@ rl.on('line', (line) => {
         type: "object",
       });
       assert.ok(
-        !JSON.stringify(hostTimeline.data || []).includes("654321"),
+        !JSON.stringify(hostTimeline.data || []).includes("another-otp-for-the-connector-only"),
         "host-mode run timelines must not persist OTP values"
       );
     } finally {

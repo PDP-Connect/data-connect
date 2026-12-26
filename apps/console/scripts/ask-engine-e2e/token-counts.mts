@@ -20,11 +20,13 @@ interface Sample {
 const [modelDir, log] = process.argv.slice(2);
 if (!modelDir || !log) throw new Error("Pass a model fixture directory and a benchmark JSONL file.");
 
-// These two helpers live inside the pinned webgllm release. The replay checks
+// These helpers live inside the pinned webgllm release. The replay checks
 // the engine's reported token count on every call, including tool-call turns.
 const root = new URL(".", import.meta.resolve("webgllm/package.json"));
 const { loadTokenizer } = await import(new URL("src/tokenizer.ts", root).href);
 const { planCompletion } = await import(new URL("src/chat-completions.ts", root).href);
+const { knownModelMeta } = await import(new URL("src/model-meta.ts", root).href);
+const { withSpaceBeforeCalls } = await import(new URL("src/tool-calls.ts", root).href);
 const read = (name: string) => readFileSync(join(modelDir, name), "utf8");
 const tokenizer = loadTokenizer({
 	tokenizerJson: JSON.parse(read("tokenizer.json")),
@@ -37,17 +39,24 @@ for (const line of readFileSync(log, "utf8").trim().split("\n")) {
 	if (!answer) continue;
 	const prompt = answer.requests.map((request, i) => {
 		const model = planCompletion(request).generate;
+		// The engine continues a last assistant message instead of opening a new turn.
+		const continues = model.continueFinalMessage ?? (model.chat.at(-1)?.role === "assistant" || undefined);
 		const template = {
 			...model.templateVariables,
-			enableThinking: model.thinking ?? true,
-			addGenerationPrompt: true,
+			...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
+			...(model.thinking === undefined ? {} : { enableThinking: model.thinking }),
+			addGenerationPrompt: !continues && model.addGenerationPrompt !== false,
+			...(continues ? { continueFinalMessage: continues } : {}),
 		};
-		const total = tokenizer.encodeChat(model.chat, { ...template, tools: model.tools }).length;
+		// The engine writes earlier tool-only turns this way when the reply cannot think.
+		const format = knownModelMeta((request as { model: string }).model)?.toolFormat ?? "lfm3";
+		const chat = withSpaceBeforeCalls(model.chat, format, model.thinking === false || model.thinkingBudgetTokens === 0);
+		const total = tokenizer.encodeChat(chat, { ...template, tools: model.tools }).length;
 		if (total !== answer.turns[i]?.usage.promptTokens) {
 			throw new Error(`Token replay disagrees with the engine on step ${i + 1}`);
 		}
-		const tools = total - tokenizer.encodeChat(model.chat, template).length;
-		const roleTokens = (role: string) => model.chat.reduce(
+		const tools = total - tokenizer.encodeChat(chat, template).length;
+		const roleTokens = (role: string) => chat.reduce(
 			(sum: number, m: { role: string; content: string }) => sum + (m.role === role ? count(m.content) : 0), 0);
 		const system = roleTokens("system");
 		const results = roleTokens("tool");

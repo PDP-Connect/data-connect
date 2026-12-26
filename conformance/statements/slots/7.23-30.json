@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-30",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1828,
+    "coreText": "It MUST describe the durability it actually provides, including its restore mechanism, the disk and host losses it does not survive, and the restore and rollback paths its mechanism does not detect.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-30"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The durability text says where the history is saved (the database on this server's disk, or the operator's PostgreSQL database), that it is lost with that disk or computer unless there is a backup, and that the server does not notice a restored older backup or older copy of the computer (reference-implementation/server/access-history-durability.ts:6-25). DataConnect has no restore mechanism of its own. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

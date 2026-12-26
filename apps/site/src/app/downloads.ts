@@ -13,11 +13,11 @@ export const RELEASES = `${REPO}/releases/latest`;
 const SITE = "https://dataconnectapp.com";
 /** Apple's own steps for opening an app macOS blocks ("Safely open apps on your Mac"). */
 const OPEN_UNSIGNED = "https://support.apple.com/en-us/102445";
-/** The oldest macOS the app runs on: what the Node.js inside it is built for (24.22.1, scripts/stage-pdpp-node.mjs), the newest minimum of the programs it starts with. downloads.test.ts asks for it to be read again when that version changes. */
+/** The oldest macOS the app runs on: what the Node.js inside it is built for (24.24.0, scripts/stage-pdpp-node.mjs), the newest minimum of the programs it starts with. downloads.test.ts asks for it to be read again when that version changes. */
 const OLDEST_MACOS = "13.5";
-/** The library behind search by meaning is built for macOS 14. Nobody has run it on 13.5, so the page says "may". */
-const SEARCH_BY_MEANING = "Search by meaning may need macOS 14.";
-/** True of the Windows installer of v0.11.0, which has no signature. Take it out when a release signs it. */
+/** The library behind search by meaning is built for macOS 14. Nobody has run it on 13.5, so the page says "may". It has no build for an Intel Mac: the app's status page says so too (intelMacSemanticBackend in the server's tests). */
+const SEARCH_BY_MEANING = { apple: "Search by meaning may need macOS 14.", intel: "Search by meaning doesn’t work on an Intel Mac. Search by words does." };
+/** True of the Windows installer of v0.14.0, which has no signature. Take it out when a release signs it. */
 const WINDOWS_UNSIGNED = "Not signed yet, so Windows may warn you when you open it.";
 
 /** Where the Worker answers for a release's file: this, then the file's name (edge/releases.ts). */
@@ -85,7 +85,7 @@ export function offerFor(device: Device | null, intel: boolean, files: Downloads
     if (main && other) line.push("Not sure? Open the Apple menu, then About This Mac.");
     const offered = main ?? other;
     if (main?.signed) line.push("Signed, and notarized by Apple.");
-    if (offered) line.push(...sizeOf(main), `Needs macOS ${OLDEST_MACOS} or later.`, SEARCH_BY_MEANING);
+    if (offered) line.push(...sizeOf(main), `Needs macOS ${OLDEST_MACOS} or later.`, main && intel ? SEARCH_BY_MEANING.intel : SEARCH_BY_MEANING.apple);
     if (offered && !offered.signed) line.push("This version isn’t signed yet, so macOS will block it at first.", { href: OPEN_UNSIGNED, label: "How to open it" });
     return { button: button(main), line: line.length > 0 ? line : [ANY_COMPUTER] };
   }

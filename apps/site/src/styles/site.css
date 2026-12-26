@@ -1421,7 +1421,8 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 .site-add:has(input[value="0"]:checked) .site-add__panel[data-n="0"],
 .site-add:has(input[value="1"]:checked) .site-add__panel[data-n="1"],
 .site-add:has(input[value="2"]:checked) .site-add__panel[data-n="2"],
-.site-add:has(input[value="3"]:checked) .site-add__panel[data-n="3"] {
+.site-add:has(input[value="3"]:checked) .site-add__panel[data-n="3"],
+.site-add:has(input[value="4"]:checked) .site-add__panel[data-n="4"] {
   opacity: 1;
   visibility: visible;
   transition: opacity 0.35s ease 0.05s;

@@ -56,6 +56,7 @@ class FakeBootstrapClient {
   indexUnique = new Map<string, boolean>();
   triggers = new Map<string, string>();
   triggerEnabled = new Map<string, string>();
+  triggerFunctionInCurrentSchema = new Map<string, boolean>();
   failNextIndexCreate = false;
   undroppable = new Set<string>();
 
@@ -69,6 +70,7 @@ class FakeBootstrapClient {
         .map((name) => ({
           tgname: name,
           definition: this.triggers.get(name),
+          function_in_current_schema: this.triggerFunctionInCurrentSchema.get(name) ?? true,
           tgenabled: this.triggerEnabled.get(name) ?? "O",
         }));
       return { rows, rowCount: rows.length };
@@ -106,11 +108,13 @@ class FakeBootstrapClient {
     if (createTrigger?.[1] && TRIGGER_DEFINITIONS[createTrigger[1]]) {
       this.triggers.set(createTrigger[1], TRIGGER_DEFINITIONS[createTrigger[1]] as string);
       this.triggerEnabled.set(createTrigger[1], "O");
+      this.triggerFunctionInCurrentSchema.set(createTrigger[1], true);
     }
     const dropTrigger = statement.match(/^DROP TRIGGER IF EXISTS (\w+)/);
     if (dropTrigger?.[1]) {
       this.triggers.delete(dropTrigger[1]);
       this.triggerEnabled.delete(dropTrigger[1]);
+      this.triggerFunctionInCurrentSchema.delete(dropTrigger[1]);
     }
     return { rows: [], rowCount: 0 };
   }
@@ -179,10 +183,10 @@ test("semantic-proof triggers are created once; a second bootstrap issues no DRO
 
   client.statements = [];
   await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
-  assert.ok(
-    !client.statements.some((s) => /^(CREATE|DROP) TRIGGER/.test(s)),
-    `second bootstrap issued trigger DDL: ${client.statements.join(" | ")}`
-  );
+  // Only DROP/CREATE TRIGGER statements count as trigger DDL; the catalog
+  // SELECT that reads pg_get_triggerdef / function_in_current_schema is not.
+  const secondDdl = client.statements.filter((s) => /^(?:DROP|CREATE) TRIGGER\b/.test(s));
+  assert.deepEqual(secondDdl, [], `second bootstrap issued trigger DDL: ${client.statements.join(" | ")}`);
 });
 
 test("only a trigger whose definition differs is dropped and re-created", async () => {
@@ -340,6 +344,20 @@ test("a replica-only trigger, which never fires in an ordinary session, is re-cr
   assert.equal(ddl.length, 2);
   assert.match(ddl[1] ?? "", /^CREATE TRIGGER semantic_proof_after_delete /);
   assert.equal(client.triggerEnabled.get("semantic_proof_after_delete"), "O");
+});
+
+test("a trigger bound to a same-name function in another schema is re-created", async () => {
+  const client = new FakeBootstrapClient();
+  for (const [name, definition] of Object.entries(TRIGGER_DEFINITIONS)) {
+    client.triggers.set(name, definition);
+  }
+  client.triggerFunctionInCurrentSchema.set("semantic_proof_after_update", false);
+  await ensurePostgresSemanticProofTriggers(TEST_SCOPE, client.asClient());
+  const ddl = client.statements.filter((s) => /^(?:DROP|CREATE) TRIGGER\b/.test(s));
+  assert.equal(ddl.length, 2);
+  assert.match(ddl[0] ?? "", /^DROP TRIGGER IF EXISTS semantic_proof_after_update /);
+  assert.match(ddl[1] ?? "", /^CREATE TRIGGER semantic_proof_after_update /);
+  assert.equal(client.triggerFunctionInCurrentSchema.get("semantic_proof_after_update"), true);
 });
 
 test("a predecessor-named index that is not the one this server built is left in place", async () => {
