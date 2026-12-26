@@ -2081,14 +2081,10 @@ async function ensureReferenceConnectorCatalogEntry(
     throw Object.assign(new Error(localCollectorResult.reason), { code: "local_collector_profile_repair_required" });
   }
   if (localCollectorResult.kind === "verified") {
-    // Persist the catalog row + advance generations, but SKIP retrieval-index
-    // backfill. Enroll is a control-plane op; the backfill enters the
-    // connector-instance writer-admission fence (withConnectorInstanceWrite →
-    // pg_try_advisory_lock) shared with bulk ingest, which starves enrollment.
-    // It is also a no-op for a fresh enroll (the new instance has no records to
-    // index); real retrieval-index maintenance happens on the ingest write path
-    // and on any manifest (re)registration. See
-    // decouple-device-enrollment-from-ingest-writer-admission design D1.
+    // Enroll is a control-plane operation. Publish a changed manifest and
+    // durable derived repair work in the same transaction; the repair sweep
+    // handles existing instances afterwards. An equal manifest is not a new
+    // publication and must not scan the stored history.
     const pinned = localCollectorResult.manifest;
     // The write depends on what is stored, so it takes the lock that installs
     // hold. Otherwise an install that finishes between the read and the write
@@ -2097,7 +2093,9 @@ async function ensureReferenceConnectorCatalogEntry(
       const stored = await getReadableConnectorManifest(pinned.connector_id);
       if (storedProfileIsLater(pinned, stored)) return;
       await registerConnector(await deviceProfileToStore(pinned), {
-        backfillRetrievalIndexes: false,
+        queueDerivedRepair: true,
+        skipDerivedRepair: true,
+        skipIfAlreadyRegistered: true,
         keepServerMadeSourceId: true,
         // The server's own shipped manifest: a trusted publication, so it may
         // supersede the accepted content recorded for its version.

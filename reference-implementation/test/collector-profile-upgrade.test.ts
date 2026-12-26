@@ -46,6 +46,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { readLocalCollectorProfile } from "../server/local-collector-profiles.ts";
 import { putSyncState } from "../server/records.ts";
+import { runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { fetchJson, issueOwnerToken, type TestServer } from "./helpers/legacy-upgrade.ts";
@@ -413,6 +414,79 @@ test("a restarted server that reconciles no installs, as in the desktop app, tak
       assert.equal(await Promise.race([pairing, delay(500, "waiting")]), "waiting");
     });
     assert.equal(await pairing, "paired");
+  } finally {
+    await closeTestServer(server);
+  }
+});
+
+test("enrollment queues a changed profile's repair, then identical enrollments do not read retained records", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-enroll-repair-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const start = () => startServer({
+    asPort: 0, rsPort: 0, dbPath: join(dir, "pdpp.sqlite"), quiet: true, reconcilePolyfillManifests: false,
+  }) as Promise<TestServer>;
+  let server = await start();
+  try {
+    const asUrl = `http://localhost:${server.asPort}`;
+    const first = await enroll(asUrl, "first-computer");
+    const previous = readProfile("claude-code-0.3.0.json");
+    const earlier = {
+      ...previous,
+      streams: (previous.streams as Record<string, unknown>[]).map(stream =>
+        stream.name === "messages" ? { ...stream, cursor_field: "id" } : stream),
+    };
+    await register(CONNECTOR_ID, earlier);
+    const retained = await push(asUrl, first, CONNECTOR_ID, [
+      emitted("sessions", "s1", { id: "s1" }),
+      emitted("messages", "m1", { id: "m1", session_id: "s1", timestamp: "2026-10-01T09:00:00.000Z" }),
+    ]);
+    assert.equal(retained.status, 201, JSON.stringify(retained.body));
+    const pending = () => getDb().prepare(
+      "SELECT stream, job_id FROM record_derived_repair_pending WHERE connector_instance_id = ? ORDER BY stream"
+    ).all<{ stream: string; job_id: string }>(first.connector_instance_id);
+    // The owner has just paired another computer. A changed declaration must
+    // leave a durable repair obligation for the first computer, not run it inline.
+    await enroll(asUrl, "second-computer");
+    const queued = pending();
+    assert.ok(queued.some(row => row.stream === "messages"), JSON.stringify(queued));
+
+    // Observe execution, not only preparation: statements are cached by SQL.
+    const proto = Object.getPrototypeOf(getDb().prepare("SELECT 1"));
+    const methods = ["get", "all", "iterate"] as const;
+    const originals = methods.map(method => proto[method]);
+    const reads: string[] = [];
+    for (const [index, method] of methods.entries()) {
+      proto[method] = function observed(this: { source: string }, ...args: unknown[]) {
+        if (/\bFROM\s+records\b/i.test(this.source)) reads.push(this.source);
+        return originals[index].apply(this, args);
+      };
+    }
+    try {
+      const two = await Promise.all([enroll(asUrl, "third-computer"), enroll(asUrl, "fourth-computer")]);
+      assert.notEqual(two[0].connector_instance_id, two[1].connector_instance_id);
+    } finally {
+      for (const [index, method] of methods.entries()) proto[method] = originals[index];
+    }
+    assert.deepEqual(reads, [], "unchanged enrollment did not query retained records");
+    assert.deepEqual(pending(), queued, "unchanged enrollment preserves existing queued repair");
+    assert.equal(recordCount(first.connector_instance_id, "messages"), 1);
+    // The queue is durable even if a restart happens before the first repair
+    // round. Give the historical row a stale derived value, not changed content.
+    const data = () => getDb().prepare(
+      "SELECT semantic_time, record_json FROM records WHERE connector_instance_id = ? AND stream = 'messages' AND record_key = 'm1'"
+    ).get<{ semantic_time: string; record_json: string }>(first.connector_instance_id);
+    const original = data()?.record_json;
+    getDb().prepare("UPDATE records SET semantic_time = ? WHERE connector_instance_id = ? AND stream = 'messages' AND record_key = 'm1'")
+      .run("2000-01-01T00:00:00.000Z", first.connector_instance_id);
+    await closeTestServer(server);
+    server = await start();
+    assert.deepEqual(pending(), queued);
+    assert.equal(data()?.semantic_time, "2000-01-01T00:00:00.000Z");
+    const round = await runRecordDerivedRepairRound(TEST_SYSTEM_SCOPE, { connectorId: CONNECTOR_ID });
+    assert.equal(round.failed, 0);
+    assert.deepEqual(pending(), []);
+    assert.equal(data()?.semantic_time, "2026-10-01T09:00:00.000Z");
+    assert.equal(data()?.record_json, original);
   } finally {
     await closeTestServer(server);
   }
