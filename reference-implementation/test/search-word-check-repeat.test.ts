@@ -218,8 +218,8 @@ test("without its row indexes the word index stays right, and the next start bri
   const rowIndexes = () =>
     getDb()
       .prepare("SELECT name FROM sqlite_master WHERE name IN ('idx_lexical_search_places', 'idx_lexical_search_rows') ORDER BY name")
-      .pluck()
-      .all();
+      .all<{ name: string }>()
+      .map(({ name }) => name);
   const both = ["idx_lexical_search_places", "idx_lexical_search_rows"];
   const words = () =>
     getDb().prepare("SELECT record_key, text FROM lexical_search_index WHERE text MATCH 'subject' ORDER BY record_key").all<{ record_key: string; text: string }>().map((row) => `${row.record_key}: ${row.text}`);

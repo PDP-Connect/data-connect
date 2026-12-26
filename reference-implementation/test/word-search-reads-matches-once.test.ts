@@ -361,9 +361,9 @@ test("each person's search returns only their own rows, also when it is handed a
       }
       const handed = returned.length === 0 ? everyWindow : everyHit;
       const [, ...rest] = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
-      const rows = [...original.apply(this, [JSON.stringify(handed), ...rest])];
-      returned.push(rows.map((row) => row.instance_id ?? (handed[row.number]?.instance as string)));
-      return rows;
+      const widest = [...original.apply(this, [JSON.stringify(handed), ...rest])];
+      returned.push(widest.map((row) => row.instance_id ?? (handed[row.number]?.instance as string)));
+      return original.apply(this, args);
     });
     for (const person of people) {
       returned.length = 0;
