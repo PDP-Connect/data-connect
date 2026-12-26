@@ -1203,12 +1203,12 @@ function postgresPartitionPageCursorClause(
   if (!cursorValues) {
     return "";
   }
-  params.push(...cursorValues);
+  params.push(cursorValues[0], cursorValues[2]);
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const seek = PARTITION_PAGE_DIRECTION_SQL[direction].seek;
-  // The first comparison repeats what the second implies, so that the index is entered at the cursor (as on SQLite).
-  return `AND ${semanticExpression} ${seek}= $${params.length - 2}
-       AND (${semanticExpression} ${seek} $${params.length - 2} OR (${semanticExpression} = $${params.length - 1} AND record_key ${seek} $${params.length}))`;
+  // One comparison of the pair, which the date index holds in this order, so a page starts at the cursor. Written with an
+  // OR, the database reads on from the newest record, or collects a small partition whole and sorts it.
+  return `AND (${semanticExpression}, record_key) ${seek} ($${params.length - 1}, $${params.length})`;
 }
 
 async function postgresFetchPartitionPage(input: PartitionPageInput, person: PersonScope, browseStream: BrowseDeclaration | undefined): Promise<PartitionPageResult> {

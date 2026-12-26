@@ -30,6 +30,8 @@ import {
   normalizeScope,
   type PartitionBucket,
   type PartitionCursorPosition,
+  type PartitionPageInput,
+  type PartitionPageResult,
   type PartitionRow,
   partitionRowToRecord,
   pinPlacementMode,
@@ -41,7 +43,7 @@ import {
 
 /** Records one request looks at while it walks. A number, not a time, so that the work of a request is known. */
 export const WALK_RECORDS = 5000;
-/** The walk reads a partition in larger pieces once its first piece is used up. */
+/** The walk starts with a small piece of each partition and doubles it whenever it is used up, to this size at most. */
 const WALK_PIECE = 500;
 const TURN_MS = 20;
 
@@ -147,11 +149,13 @@ interface Walk {
 async function walkBack(
   buckets: readonly PartitionBucket[],
   { deps, nowCeiling, snapshotSeq }: Walk,
-  { excerpt, piece, records, room }: { excerpt: WordSearchDependencies["excerpt"]; piece: number; records: number; room: number }
+  { excerpt, records, room }: { excerpt: WordSearchDependencies["excerpt"]; records: number; room: number }
 ): Promise<{ found: WordSearchRecord[]; stoppedAt: string | null }> {
   const refill = (bucket: PartitionBucket, size: number) =>
     refillBucket(bucket, snapshotSeq, size, deps, nowCeiling, "desc");
-  await Promise.all(buckets.map((bucket) => refill(bucket, Math.max(room, 10))));
+  const firstPiece = Math.max(room, 10);
+  const pieces = new Map<PartitionBucket, number>();
+  await Promise.all(buckets.map((bucket) => refill(bucket, firstPiece)));
   const found: WordSearchRecord[] = [];
   let turnStarted = performance.now();
   let stoppedAt: string | null = null;
@@ -159,6 +163,8 @@ async function walkBack(
     let newest: PartitionBucket | null = null;
     for (const bucket of buckets) {
       if (bucket.buffer.length === 0 && !bucket.exhausted) {
+        const piece = Math.min(2 * (pieces.get(bucket) ?? firstPiece), WALK_PIECE);
+        pieces.set(bucket, piece);
         // biome-ignore lint/performance/noAwaitInLoops: the next row can only be chosen when every partition shows its first.
         await refill(bucket, piece);
       }
@@ -191,6 +197,27 @@ async function walkBack(
     }
   }
   return { found, stoppedAt: null };
+}
+
+/**
+ * A page of a partition's named matches. Each of them is read to know its date, so a long list is read in pieces, and
+ * other requests go in between.
+ */
+async function namedPage(
+  page: PartitionPageInput,
+  keys: readonly string[],
+  deps: ExploreTimelineDependencies
+): Promise<PartitionPageResult> {
+  let rows: PartitionRow[] = [];
+  let hasMore = false;
+  for (let start = 0; start < keys.length; start += WALK_PIECE) {
+    // biome-ignore lint/performance/noAwaitInLoops: one piece at a time is the point.
+    const piece = await deps.fetchPartitionPage({ ...page, recordKeys: keys.slice(start, start + WALK_PIECE) });
+    rows = [...rows, ...piece.rows].sort(compareRowsDesc);
+    hasMore ||= piece.hasMore || rows.length > page.limit;
+    rows = rows.slice(0, page.limit);
+  }
+  return { hasMore, rows };
 }
 
 /** The records of a screen as they are now, in the order they were shown; a deleted one is left out. */
@@ -274,15 +301,11 @@ export async function executeExploreWordSearch(
       {
         ...walk,
         deps: keys
-          ? {
-              ...deps,
-              fetchPartitionPage: (page) => deps.fetchPartitionPage({ ...page, recordKeys: keys.get(partitionKey(page)) ?? [] }),
-            }
+          ? { ...deps, fetchPartitionPage: (page) => namedPage(page, keys.get(partitionKey(page)) ?? [], deps) }
           : deps,
       },
       {
         excerpt: search.excerpt,
-        piece: WALK_PIECE,
         // Named matches are few enough to look at all of them.
         records: keys ? Number.POSITIVE_INFINITY : (search.walkRecords ?? WALK_RECORDS),
         room: Math.max(0, limit - before.length),

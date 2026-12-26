@@ -3,6 +3,7 @@
 
 /** What "Newest first" in Explore asks the database: whose services there are, and which records the word index names. */
 
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
 import type { ExploreTimelinePartition } from "../../operations/rs-explore-timeline/index.ts";
 import { type PersonScope, postgresPersonConnectionFilter, sqlitePersonConnectionFilter } from "../person-scope.ts";
@@ -11,6 +12,7 @@ import { ftsUserTextQuery } from "../search-words.ts";
 
 /** PostgreSQL may take this long to name the matches; after that the records are walked. */
 const NAMING_TIMEOUT_MS = 1000;
+const SQLITE_MATCHES_AT_ONCE = 500;
 
 export interface MatchRow extends Record<string, unknown> {
   connector_instance_id: string;
@@ -29,30 +31,33 @@ export async function readPersonConnectorManifests(person: PersonScope): Promise
 }
 
 /** The records of this person whose words match, from the word index; null when there are more than `cap`. */
-export function sqliteWordMatches(q: string, person: PersonScope, cap: number): MatchRow[] | null {
-  const words = ftsUserTextQuery(q);
+export async function sqliteWordMatches(q: string, person: PersonScope, cap: number): Promise<MatchRow[] | null> {
+  // The word index alone gives the row numbers, of everybody's matches on the server; their count only decides how to
+  // search. The matches themselves are this person's.
+  const found = [
+    ...iterateDynamicSqlAcknowledged<{ id: number }>(
+      `SELECT rowid AS id FROM lexical_search_index WHERE lexical_search_index MATCH ? LIMIT ${cap + 1}`,
+      [ftsUserTextQuery(q)]
+    ),
+  ];
+  if (found.length > cap) {
+    return null;
+  }
   const own = sqlitePersonConnectionFilter(person);
   const rows: MatchRow[] = [];
-  // The first row says how many matches the index holds, counted up to the cap from the word index alone. That covers
-  // everybody on the server and only decides how to search. The matches themselves are this person's, and are read only
-  // when the count is within the cap.
-  for (const { matches, ...row } of iterateDynamicSqlAcknowledged<MatchRow & { matches: number | null }>(
-    `WITH size AS MATERIALIZED (
-       SELECT COUNT(*) AS n FROM (
-         SELECT rowid FROM lexical_search_index WHERE lexical_search_index MATCH ? LIMIT ${cap + 1}
-       )
-     )
-     SELECT n AS matches, NULL AS connector_instance_id, NULL AS stream, NULL AS record_key FROM size
-     UNION ALL
-     SELECT NULL, connector_instance_id, stream, record_key FROM lexical_search_index
-      WHERE (SELECT n FROM size) <= ${cap} AND lexical_search_index MATCH ? AND ${own.sql}`,
-    [words, words, ...own.binds]
-  )) {
-    if (matches === null) {
-      rows.push(row as MatchRow);
-    } else if (matches > cap) {
-      return null;
-    }
+  // Each match is a read of its own, and a SQLite read holds the whole server: other requests go in between.
+  for (let start = 0; start < found.length; start += SQLITE_MATCHES_AT_ONCE) {
+    const ids = found.slice(start, start + SQLITE_MATCHES_AT_ONCE).map(({ id }) => id);
+    rows.push(
+      ...iterateDynamicSqlAcknowledged<MatchRow>(
+        `SELECT connector_instance_id, stream, record_key
+           FROM json_each(?) AS found CROSS JOIN lexical_search_index
+          WHERE lexical_search_index.rowid = found.value AND ${own.sql}`,
+        [JSON.stringify(ids), ...own.binds]
+      )
+    );
+    // biome-ignore lint/performance/noAwaitInLoops: the pause between two pieces is the point.
+    await yieldImmediate();
   }
   return rows;
 }

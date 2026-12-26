@@ -51,6 +51,7 @@ export async function buildWordSearchDeps(
   const postgresQueryText = isPostgres ? (postgresWordQuery(q)?.document ?? null) : null;
   const timeline = buildExploreTimelineDeps(person);
   const connectorTypes = new Map<string, string>();
+  let sqliteTurn: Promise<void> = Promise.resolve();
 
   return {
     excerpt({ connectorType, data, inWordIndex, stream }) {
@@ -103,7 +104,7 @@ export async function buildWordSearchDeps(
       if (isPostgres) {
         rows = postgresQueryText === null ? [] : await postgresWordMatches(postgresQueryText, person, partitions, cap);
       } else {
-        rows = sqliteWordMatches(q, person, cap);
+        rows = await sqliteWordMatches(q, person, cap);
       }
       if (rows === null) {
         return null;
@@ -122,7 +123,10 @@ export async function buildWordSearchDeps(
       ...timeline,
       async fetchPartitionPage(input) {
         if (!isPostgres) {
-          await yieldImmediate(); // SQLite reads hold the server: let other requests in between two pieces
+          // A SQLite read holds the server. Pages asked for together wait for each other here, so that other requests
+          // get in between any two of them.
+          sqliteTurn = sqliteTurn.then(() => yieldImmediate());
+          await sqliteTurn;
         }
         return timeline.fetchPartitionPage(
           postgresQueryText === null
