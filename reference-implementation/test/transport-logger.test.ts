@@ -56,19 +56,15 @@ test("a process whose log nobody reads any more still exits", async () => {
   `;
   const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", script], {
     env: { ...process.env, LOG_LEVEL: "info", NODE_ENV: "production" },
+    killSignal: "SIGKILL",
     stdio: ["pipe", "pipe", "inherit"],
+    timeout: 20_000,
   });
   const exited = once(child, "exit");
-  try {
-    await once(child.stdout, "data");
-    child.stdout.destroy();
-    child.stdin.end();
-    const code = await Promise.race([exited.then(([status]) => status), new Promise((resolve) => setTimeout(resolve, 5000, "still runs"))]);
-    assert.equal(code, 0);
-  } finally {
-    child.kill("SIGKILL");
-    await exited;
-  }
+  await once(child.stdout, "data");
+  child.stdout.destroy();
+  child.stdin.end();
+  assert.deepEqual(await exited, [0, null], "it ends by itself, not by the time limit");
 });
 
 // An app that builds its own development logger prints through a worker thread. If closing the app leaves
