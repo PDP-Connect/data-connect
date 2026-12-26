@@ -276,4 +276,7 @@ test("PostgreSQL: a filtered list without an index sorts the stream once and kee
   const ended = await fx.client(`${LIST}?filter[kind]=absent`);
   assert.equal(ended.status, 503, ended.text);
   assert.match(ended.headers, /retry-after/i);
+  // The same list can end like this every time, so the answer must not say that waiting helps.
+  assert.match(ended.text, /Without a filter it is faster.*PDPP_UNINDEXED_LIST_TIMEOUT_MS/);
+  assert.doesNotMatch(ended.text, /try again/i);
 });
