@@ -214,6 +214,14 @@ import {
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
+import {
+  cursorFieldIsInstant,
+  findNewestIndex,
+  isUnusableIndexError,
+  type NewestList,
+  newestListSql,
+  sortInstantSql,
+} from "./sqlite-newest-indexes.ts";
 import { createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
@@ -3923,16 +3931,6 @@ function isMissingCursorValue(value: unknown): boolean {
   return value === null || value === undefined || value === "";
 }
 
-/** Whether the stream's cursor_field holds dates or date-times, which sort as the day or instant they name. */
-function cursorFieldIsInstant(manifestStream: ManifestStream | null | undefined): boolean {
-  const schema = manifestStream?.cursor_field ? getFieldSchema(manifestStream, manifestStream.cursor_field) : null;
-  if (!schema || (schema.format !== "date" && schema.format !== "date-time")) {
-    return false;
-  }
-  const types = nonNullSchemaTypes(schema);
-  return types.size === 1 && types.has("string");
-}
-
 /** The value a record sorts by; null puts it after every record that has one, in both directions. */
 function cursorSortKey(manifestStream: ManifestStream | null | undefined, value: unknown): unknown {
   if (isMissingCursorValue(value)) {
@@ -4542,7 +4540,7 @@ function logSqlFallbackOnce(connectorId: string, stream: string, reason: string)
 // all consume these same terms: missing bucket, normalized cursor, then full
 // typed primary key.
 function sqliteRecordOrder(
-  manifestStream: ManifestStream | null | undefined, order: PageOrder, keyOrder = false
+  manifestStream: ManifestStream | null | undefined, order: PageOrder, keyOrder = false, sortAt = "sort_at"
 ) {
   if (keyOrder) {
     const compare = (left: LogicalPosition | null | undefined, right: LogicalPosition | null | undefined) =>
@@ -4582,7 +4580,7 @@ function sqliteRecordOrder(
     value: (position: LogicalPosition | null | undefined) => unknown;
   }> = [];
   if (manifestStream?.cursor_field) {
-    const cursor = cursorFieldIsInstant(manifestStream) ? "sort_at" : jsonExtractExpr(manifestStream.cursor_field);
+    const cursor = cursorFieldIsInstant(manifestStream) ? sortAt : jsonExtractExpr(manifestStream.cursor_field);
     const missing = `(${cursor} IS NULL OR ${cursor} = '')`;
     terms.push(
       {
@@ -4600,7 +4598,7 @@ function sqliteRecordOrder(
   // The date key costs a call into JavaScript and the terms name it five times, so the page reads it as a column.
   const sortAtSql =
     manifestStream?.cursor_field && cursorFieldIsInstant(manifestStream)
-      ? `pdpp_sort_instant(${jsonExtractExpr(manifestStream.cursor_field)})`
+      ? sortInstantSql(manifestStream.cursor_field)
       : undefined;
   const sortValueTerms = [...terms];
   primaryKeyColumns.forEach((column, index) => {
@@ -4768,9 +4766,9 @@ function buildPaginatedSqlParts(
   return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, sortAtSql: ordering.sortAtSql, whereBinds, whereParts };
 }
 
-function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope) {
-  const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
-  const whereBinds: BindValue[] = [connectorInstanceId, stream];
+function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope, newest?: NewestList) {
+  const whereParts = newest ? [newestListSql(newest)] : ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
+  const whereBinds: BindValue[] = newest ? [] : [connectorInstanceId, stream];
   appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
   return { whereBinds, whereParts };
 }
@@ -4818,11 +4816,78 @@ function placementPasses(cursorPosition: Required<LogicalPosition> | null, order
   return passes;
 }
 
+/**
+ * The passes over a long list that has an index on its date (sqlite-newest-indexes.ts): the dated records in the
+ * index's order, then the undated ones, which come last in both directions. Same records and same order as the one pass
+ * over the whole list; only the reading differs.
+ */
+function newestPasses(
+  sortAt: string, manifestStream: ManifestStream | null | undefined, cursorPosition: Required<LogicalPosition> | null, order: PageOrder
+): SqlitePagePass[] {
+  const ordering = sqliteRecordOrder(manifestStream, order, false, sortAt);
+  const at = cursorPosition ? cursorSortKey(manifestStream, cursorPosition.cursor_value) : null;
+  const seek = cursorPosition ? ordering.seek(cursorPosition) : { binds: [], sql: "" };
+  const primaryKey = ordering.primaryKeyColumns.map((column) => `${column} ${order}`);
+  const pass = (orderByParts: string[], seekSql: string, seekBinds: BindValue[]): SqlitePagePass => ({
+    orderByParts,
+    rowOf: (row, rawData) => ({
+      emitted_at: row.emitted_at,
+      rawData,
+      record_key: row.record_key,
+      sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
+    }),
+    seekBinds,
+    seekSql,
+    selectParts: ["record_key", "record_json", "emitted_at"],
+  });
+  const passes: SqlitePagePass[] = [];
+  if (!cursorPosition) {
+    // Not "IS NOT NULL": SQLite would walk past the undated records, which stand first in the index.
+    passes.push(pass([`${sortAt} ${order}`, ...primaryKey], `AND ${sortAt} > ''`, []));
+  } else if (at !== null) {
+    // The first bound is what the index seeks to; the seek terms then pass over the records already read.
+    passes.push(pass(
+      [`${sortAt} ${order}`, ...primaryKey],
+      `AND ${sortAt} ${order === "ASC" ? ">=" : "<="} ? ${seek.sql}`,
+      [asSqliteBindValue(at), ...seek.binds]
+    ));
+  }
+  passes.push(cursorPosition && at === null
+    ? pass(primaryKey, `AND ${sortAt} IS NULL ${seek.sql}`, seek.binds)
+    : pass(primaryKey, `AND ${sortAt} IS NULL`, []));
+  return passes;
+}
+
+let loggedUnusableNewestIndex = false;
+
+function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+  const { browsePlacement, connectorInstanceId, keyOrder, manifestStream, stream } = args;
+  const field = manifestStream?.cursor_field;
+  if (field && !(browsePlacement || keyOrder) && cursorFieldIsInstant(manifestStream)) {
+    const list = { connectorInstanceId, field, stream };
+    const index = findNewestIndex(getDb(), list);
+    if (index) {
+      try {
+        return fetchVisibleRecordRowsPaginated(args, { list, name: index });
+      } catch (error) {
+        if (!isUnusableIndexError(error)) throw error;
+        if (!loggedUnusableNewestIndex) {
+          loggedUnusableNewestIndex = true;
+          console.warn(`[records] a newest-entries index could not be used, the list is sorted instead: ${(error as Error).message}`);
+        }
+      }
+    }
+  }
+  return fetchVisibleRecordRowsPaginated(args, null);
+}
+
 // Person scope: the connection this read names is chosen by the route before the read runs.
 // `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
 // `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
 // placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
-function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+function fetchVisibleRecordRowsPaginated(
+  args: FetchVisibleRecordsArgs, newest: { list: NewestList; name: string } | null
+): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
     manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false,
@@ -4851,10 +4916,10 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
     });
   }
 
-  const paginated = browsePlacement
+  const paginated = browsePlacement || newest
     ? undefined
     : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order, keyOrder);
-  const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective);
+  const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective, newest?.list);
   const passes: SqlitePagePass[] = paginated
     ? [{
         orderByParts: paginated.orderByParts,
@@ -4869,7 +4934,9 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
         seekSql: paginated.seekSql,
         selectParts: paginated.selectParts,
       }]
-    : placementPasses(cursorPosition, order);
+    : newest
+      ? newestPasses(sortInstantSql(newest.list.field), manifestStream, cursorPosition ?? null, order)
+      : placementPasses(cursorPosition, order);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
 
@@ -4886,7 +4953,7 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   for (const pass of passes) {
     const columns = pass.selectParts.join(", ");
     const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
-    const visible = `SELECT ${columns}${sortAt} FROM records WHERE ${whereParts.join(" AND ")}`;
+    const visible = `SELECT ${columns}${sortAt} FROM records${newest ? ` INDEXED BY ${newest.name}` : ""} WHERE ${whereParts.join(" AND ")}`;
     // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
     const sql = `
       ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
@@ -5208,7 +5275,7 @@ function fetchExpansionChildrenGroupedByForeignKey({
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds = [connectorInstanceId, childStream];
 
-  // time_constraint pushdown has the same shape as fetchVisibleRecordRowsPaginated.
+  // time_constraint pushdown has the same shape as fetchVisibleRecordPage.
   appendSqliteGrantTimeConstraint(whereParts, whereBinds, childEffective);
 
   // resources pushdown.
@@ -5668,7 +5735,7 @@ async function buildPagedRecordsPage({
     else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
   }
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
-  const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
+  const { rows: pagedRows, hasMore } = fetchVisibleRecordPage({
     browsePlacement,
     browseText: browseTextRequested(requestParams),
     compiledFilters,
