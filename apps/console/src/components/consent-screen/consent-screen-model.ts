@@ -107,6 +107,8 @@ export interface ConsentScreenModel {
     readonly nameNotice?: string | null;
     readonly name: string;
     readonly policyLinks: ReadonlyArray<{ readonly href: string; readonly label: string }>;
+    /** The app has no way to renew its access, so it must ask again after a year at the latest. */
+    readonly cannotRenew?: boolean;
     /** Host the owner will be sent back to. A different fact from `domain`. */
     readonly returnTo: string | null;
     readonly trust: ConsentTrustTier;

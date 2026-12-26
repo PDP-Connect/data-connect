@@ -550,6 +550,22 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
   return approvalDurationWords.unknown;
 }
 
+/**
+ * What the owner should know about an app that cannot renew its access: allowed for longer than a year, it still has to
+ * ask again after a year. Nothing when the access ends by itself before that, or the app can renew.
+ */
+export function approvalRenewalNote({ cannotRenew, mode, expiresAt, now = Date.now() }: {
+  cannotRenew?: boolean | undefined;
+  mode: unknown;
+  /** When the approval ends; null for no end. */
+  expiresAt: string | number | null;
+  now?: number | undefined;
+}): string {
+  if (!cannotRenew || mode === "single_use") return "";
+  const end = expiresAt === null ? Number.POSITIVE_INFINITY : new Date(expiresAt).getTime();
+  return end > now + 365 * 86_400_000 ? "This app cannot renew its access by itself. After a year at the latest, it must ask you again." : "";
+}
+
 /** The words the Allow bar's summary line is built from, so a page that updates it as the owner ticks can say the same. */
 export const approvalSummaryWords = {
   separator: " · ",

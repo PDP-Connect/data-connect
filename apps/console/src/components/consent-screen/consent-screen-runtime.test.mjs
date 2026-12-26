@@ -2650,3 +2650,12 @@ test("a date limit shows its facts as soon as the person sets it", async () => {
   fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
   assert.equal(within(panel).queryByText("Without an end date, new records are included as they arrive."), null);
 });
+
+test("an app without renewal says that it must ask again when it is allowed without an end", () => {
+  const note = "This app cannot renew its access by itself. After a year at the latest, it must ask you again.";
+  const sample = structuredClone(buildConsentDemoModel("one"));
+  sample.client.cannotRenew = true;
+  const view = pickerRegressionView(sample);
+  fireEvent.click(view.getByRole("button", { name: "Until I remove it" }));
+  assert.ok(view.getByText(note));
+});

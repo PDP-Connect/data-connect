@@ -25,7 +25,7 @@
 
 import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
-import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource, approvalRenewalNote } from "@pdpp/display";
 import { personLanguage } from "@pdpp/display/date-words";
 import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
@@ -212,6 +212,7 @@ interface OAuthClient {
   readonly metadata?: {
     client_name?: string | null;
     client_uri?: string | null;
+    grant_types?: string[] | undefined;
     logo_uri?: string | null;
     policy_uri?: string | null;
     redirect_uris?: string[];
@@ -238,6 +239,7 @@ function toPendingGrantRequestClient(client: OAuthClient): NonNullable<PendingGr
     },
     client_id: client.client_id ?? null,
     registration_mode: client.registration_mode ?? "pre_registered_public",
+    cannot_renew: client.metadata?.grant_types?.includes("refresh_token") !== true,
     set_up_on_server: client.trust_signal?.method === "same_origin_document",
   };
 }
@@ -1177,6 +1179,11 @@ async function renderNativeMcpConfirmation(
     duration,
     hidden,
     keep,
+    renewal: approvalRenewalNote({
+      cannotRenew: clientDisplay.cannotRenew,
+      expiresAt: decision.grant.opts.grantExpiresAt ?? null,
+      mode: decision.accessMode,
+    }),
     returnTo: decision.redirectUri,
     sources,
   }, ctx.providerName, ctx.consentUi));

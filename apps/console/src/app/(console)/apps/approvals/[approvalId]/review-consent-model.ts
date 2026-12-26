@@ -170,6 +170,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       nameNotice,
       policyLinks,
       returnTo: input.client?.return_host ?? null,
+      ...(input.client?.cannot_renew ? { cannotRenew: true } : {}),
       trust,
     },
     grantExpiry: { defaultId: "fixed", options: [] },

@@ -263,6 +263,8 @@ interface GrantSelection {
 }
 
 interface PendingRequestClient {
+  /** The app has no way to renew its access, so it asks the person again when its token ends. */
+  cannot_renew?: true;
   set_up_on_server?: true;
   client_display?: ClientDisplay | null;
   client_id: string;
@@ -633,6 +635,22 @@ export type AuthorizationDecisionFaultHook = (stage: AuthorizationDecisionFaultS
 
 /** Lifetime of an owner bearer. */
 export const OWNER_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+/** How long a token lasts that the app cannot renew, when the approval has no earlier end. */
+const UNRENEWED_ACCESS_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+/** The end of a new token at approval: with the approval, and after a year at the latest. A refresh link replaces it. */
+function approvedAccessTokenExpiresAt(approvalEnd: string | null): string {
+  const latest = Date.now() + UNRENEWED_ACCESS_TOKEN_TTL_MS;
+  return approvalEnd !== null && Date.parse(approvalEnd) <= latest ? approvalEnd : new Date(latest).toISOString();
+}
+
+/** When a package's last grant ends; null while any of them has no end. */
+function packageApprovalEnd(grantEnds: readonly (string | null | undefined)[]): string | null {
+  const ends = grantEnds.filter(isNonEmptyString);
+  if (ends.length === 0 || ends.length < grantEnds.length) return null;
+  return ends.reduce((latest, end) => (Date.parse(end) > Date.parse(latest) ? end : latest));
+}
 
 interface OwnerDeviceApprovalInput {
   authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
@@ -1215,7 +1233,13 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "trace_context",
   "ui_locales",
 ]);
-const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode", "set_up_on_server"]);
+const SUPPORTED_PENDING_CLIENT_FIELDS = new Set([
+  "cannot_renew",
+  "client_display",
+  "client_id",
+  "registration_mode",
+  "set_up_on_server",
+]);
 const SUPPORTED_PENDING_SELECTION_FIELDS = new Set([
   "grant_version",
   "access_mode",
@@ -1945,7 +1969,7 @@ export function retainClientDisplay(grant: GrantEnvelope, registeredClient: Regi
 }
 
 function applyRegisteredClientToPendingRequestClient(
-  request: { client: PendingRequestClient },
+  request: { client: PendingRequestClient; device_authorization?: "issued" | "consumed" | undefined },
   registeredClient: RegisteredClient
 ): void {
   Object.assign(request.client, {
@@ -1961,6 +1985,12 @@ function applyRegisteredClientToPendingRequestClient(
     request.client.set_up_on_server = true;
   } else {
     delete request.client.set_up_on_server;
+  }
+  // A device sign-in answers with an access token only.
+  if (request.device_authorization || !clientSupportsOAuthRefreshToken(registeredClient)) {
+    request.client.cannot_renew = true;
+  } else {
+    delete request.client.cannot_renew;
   }
 }
 
@@ -2593,6 +2623,9 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   if (request.client.set_up_on_server !== undefined && request.client.set_up_on_server !== true) {
     throw bindingError("invalid_request", "Invalid server setup evidence on the pending client");
   }
+  if (request.client.cannot_renew !== undefined && request.client.cannot_renew !== true) {
+    throw bindingError("invalid_request", "Invalid renewal evidence on the pending client");
+  }
   if (!isNonEmptyString(request.client.client_id)) {
     throw bindingError("invalid_request", "client.client_id is required");
   }
@@ -3195,7 +3228,10 @@ async function requirePendingRequestClientRegistration(
   if (!request.client) {
     throw bindingError("invalid_request", "client is required");
   }
-  applyRegisteredClientToPendingRequestClient({ client: request.client }, registeredClient);
+  applyRegisteredClientToPendingRequestClient(
+    { client: request.client, device_authorization: request.device_authorization },
+    registeredClient
+  );
   return registeredClient;
 }
 
@@ -6382,7 +6418,12 @@ async function persistApprovedSingleGrantAtomically({
           grantDigest(grantJson),
         ]
       );
-      const { tokenId } = await insertPostgresGrantToken(client, { clientId, expiresAt, grantId, subjectId });
+      const { tokenId } = await insertPostgresGrantToken(client, {
+        clientId,
+        expiresAt: approvedAccessTokenExpiresAt(expiresAt),
+        grantId,
+        subjectId,
+      });
       await postgresEmitSpineEventInTransaction(client, consentApprovedEvent as SpineEventInput);
       await postgresEmitSpineEventInTransaction(client, grantIssuedEvent as SpineEventInput);
       await postgresEmitSpineEventInTransaction(client, tokenIssuedEvent(tokenId) as SpineEventInput);
@@ -6440,7 +6481,12 @@ async function persistApprovedSingleGrantAtomically({
       traceContext.scenario_id ?? null,
       grantDigest(grantJson),
     ]);
-    const { tokenId } = insertSqliteGrantTokenInCurrentTransaction({ clientId, expiresAt, grantId, subjectId });
+    const { tokenId } = insertSqliteGrantTokenInCurrentTransaction({
+      clientId,
+      expiresAt: approvedAccessTokenExpiresAt(expiresAt),
+      grantId,
+      subjectId,
+    });
     emitRawSpineEvent(consentApprovedEvent as SpineEventInput, db);
     emitRawSpineEvent(grantIssuedEvent as SpineEventInput, db);
     emitRawSpineEvent(tokenIssuedEvent(tokenId) as SpineEventInput, db);
@@ -10544,8 +10590,15 @@ async function persistApprovedBatchRowsAtomically(input: {
       const packageToken = mintAccessTokenId();
       await client.query(
         `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
-         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
-        [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
+         VALUES($1, NULL, $2, $3, $4, 'mcp_package', $5, $6)`,
+        [
+          packageToken,
+          input.packageId,
+          input.subjectId,
+          input.clientId,
+          approvedAccessTokenExpiresAt(packageApprovalEnd(input.childGrants.map(({ grant }) => grant.expires_at))),
+          nowIso(),
+        ]
       );
       await recordPostgresLifecycleCredential(client, {
         tokenDigest: digestOfAccessTokenId(packageToken),
@@ -10684,7 +10737,7 @@ async function persistApprovedBatchRowsAtomically(input: {
       input.packageId,
       input.subjectId,
       input.clientId,
-      null,
+      approvedAccessTokenExpiresAt(packageApprovalEnd(input.childGrants.map(({ grant }) => grant.expires_at))),
       nowIso(),
     ]);
     recordSqliteLifecycleCredential({
@@ -12784,8 +12837,15 @@ async function persistHostedPackageAtomically(input: {
       const packageToken = mintAccessTokenId();
       await client.query(
         `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at, created_at)
-         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL, $5)`,
-        [packageToken, input.packageId, input.subjectId, input.clientId, nowIso()]
+         VALUES($1, NULL, $2, $3, $4, 'mcp_package', $5, $6)`,
+        [
+          packageToken,
+          input.packageId,
+          input.subjectId,
+          input.clientId,
+          approvedAccessTokenExpiresAt(packageApprovalEnd(input.children.map(({ grant }) => grant.expires_at))),
+          nowIso(),
+        ]
       );
       await recordPostgresLifecycleCredential(client, {
         tokenDigest: digestOfAccessTokenId(packageToken),
@@ -12821,7 +12881,7 @@ async function persistHostedPackageAtomically(input: {
       input.packageId,
       input.subjectId,
       input.clientId,
-      null,
+      approvedAccessTokenExpiresAt(packageApprovalEnd(input.children.map(({ grant }) => grant.expires_at))),
       nowIso(),
     ]);
     recordSqliteLifecycleCredential({
@@ -14087,9 +14147,10 @@ function requireRedeemableOAuthAuthorizationCode(
 function prepareOAuthRefreshTokenForAuthorizationCode(
   row: OAuthIssuedCodeRow,
   clientId: string,
-  tokenInfo: TokenIntrospectionResult & { subject_id: string }
+  tokenInfo: TokenIntrospectionResult & { subject_id: string },
+  /** The refresh lasts as long as the approval, not as long as the first access token. */
+  expiresAt: string | null
 ): PreparedInitialOAuthRefreshToken {
-  const expiresAt = typeof tokenInfo.exp === "number" ? new Date(tokenInfo.exp * 1000).toISOString() : null;
   if (isNonEmptyString(row.package_id)) {
     return prepareInitialOAuthRefreshTokenForPackage({
       clientId,
@@ -14109,18 +14170,22 @@ function prepareOAuthRefreshTokenForAuthorizationCode(
   });
 }
 
-async function authorizationCodeBindingSupportsRefresh(
+/** When the approval behind this code ends (null: no end), or undefined when its access cannot be renewed. */
+async function renewableApprovalEnd(
   row: OAuthIssuedCodeRow,
   tokenInfo: TokenIntrospectionResult
-): Promise<boolean> {
+): Promise<string | null | undefined> {
   if (isNonEmptyString(row.grant_id)) {
-    return isRecord(tokenInfo.grant) && tokenInfo.grant.access_mode === "continuous";
+    const { grant } = tokenInfo;
+    if (!isRecord(grant) || grant.access_mode !== "continuous") return undefined;
+    return isNonEmptyString(grant.expires_at) ? grant.expires_at : null;
   }
   if (!isNonEmptyString(row.package_id)) {
-    return false;
+    return undefined;
   }
   const members = await getGrantPackageStore().listAllMembers(row.package_id);
-  return members.length > 0 && members.every((member) => member.grant_access_mode === "continuous");
+  if (members.length === 0 || members.some((member) => member.grant_access_mode !== "continuous")) return undefined;
+  return packageApprovalEnd(members.map((member) => member.grant_expires_at));
 }
 
 interface OAuthCodeExchangeActivityRow extends DbRow {
@@ -14437,10 +14502,11 @@ export async function exchangeOAuthAuthorizationCode({
   if (details) {
     response.authorization_details = details;
   }
+  const approvalEnd = clientSupportsOAuthRefreshToken(registeredClient) ? await renewableApprovalEnd(row, tokenInfo) : undefined;
   const refresh =
-    clientSupportsOAuthRefreshToken(registeredClient) && (await authorizationCodeBindingSupportsRefresh(row, tokenInfo))
-      ? prepareOAuthRefreshTokenForAuthorizationCode(row, normalized.clientId, tokenInfo)
-      : null;
+    approvalEnd === undefined
+      ? null
+      : prepareOAuthRefreshTokenForAuthorizationCode(row, normalized.clientId, tokenInfo, approvalEnd);
   await consumeOAuthAuthorizationCodeAtomically({
     clientId: normalized.clientId,
     code: normalized.code,
@@ -16870,6 +16936,17 @@ async function introspectStoredToken(tokenId: unknown, opts: IntrospectionOption
     : { active: false };
 }
 
+/**
+ * Why an ended token is refused. The approval can go on after the token has ended: then the app renews the token, or
+ * asks the person again when it cannot renew.
+ */
+function expiredTokenReason(row: TokenIntrospectionRow): string {
+  if (row.token_kind === "client" && deriveGrantLifecycle(row.grant_status ?? "", row.grant_expires_at, Date.now()) !== "active") {
+    return "grant_expired";
+  }
+  return row.token_kind === "owner" || row.refresh_family_id ? "token_expired" : "fresh_consent_required";
+}
+
 async function introspectTokenRow(
   row: TokenIntrospectionRow | null,
   opts: IntrospectionOptions
@@ -16924,7 +17001,7 @@ async function introspectTokenRow(
   if (!tokenExpiryIsActive(row.expires_at)) {
     return {
       active: false,
-      inactive_reason: row.token_kind === "client" ? "grant_expired" : "token_expired",
+      inactive_reason: expiredTokenReason(row),
       ...getInactiveTokenBinding(row),
     };
   }

@@ -41,6 +41,7 @@ import {
   approvalHeldDataLabel,
   connectionAccountLabels,
   approvalPurpose,
+  approvalRenewalNote,
   approvalAccessMode,
   approvalDuration,
   approvalEndSentence,
@@ -1189,6 +1190,12 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     : durationChoice === "custom" ? customEnd ? approvalEndOfDay(expiry, !endZone) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, { ...clock, language })
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
+  const renewalNote = approvalRenewalNote({
+    cannotRenew: model.client.cannotRenew,
+    expiresAt: review ? review.facts.expiresAt : (durationChoice === "custom" ? customEnd : fixedEnd) ?? null,
+    mode: review ? review.facts.accessMode : accessMode,
+    now: clock?.now,
+  });
   const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
   const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
@@ -1304,6 +1311,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       {review && approvalAccessMode(review.facts.accessMode) ? <p data-approval-access-mode>{approvalAccessMode(review.facts.accessMode)}</p> : null}
       <p>{!review && durationChoice === "custom" && customEnd ? approvalCustomEndLine : durationSentence}</p>
+      {renewalNote ? <p data-approval-renewal>{renewalNote}</p> : null}
     </section>
   );
   const afterYouAllow = model.sources.length ? (

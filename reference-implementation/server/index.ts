@@ -708,6 +708,7 @@ import {
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
 import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
+import { FRESH_CONSENT_MESSAGE } from "./auth-middleware.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
@@ -2776,7 +2777,10 @@ async function requireTokenWithIntrospection(
             : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
               info.inactive_reason === "authorization_state.unsupported_legacy_shape"
               ? "Fresh consent is required"
-              : "Invalid or expired token";
+              : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
+                info.inactive_reason === "fresh_consent_required"
+                ? FRESH_CONSENT_MESSAGE
+                : "Invalid or expired token";
     await emitAuthGateQueryRejection(req, res, info, {
       code: info.inactive_reason || "authentication_error",
       message: gateErrMsg,
@@ -2795,7 +2799,7 @@ async function requireTokenWithIntrospection(
     if (info.inactive_reason === "authorization_state.unsupported_legacy_shape") {
       return pdppError(res, 401, info.inactive_reason, "Fresh consent is required");
     }
-    return pdppError(res, 401, "authentication_error", "Invalid or expired token");
+    return pdppError(res, 401, "authentication_error", gateErrMsg);
   }
   req.tokenInfo = info;
   next();

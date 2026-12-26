@@ -753,6 +753,11 @@ test("agent-connect: owner approval completes polling without exposing owner tok
     assert.equal(completedPoll.resp.status, 200);
     assertCredentialNoStoreHeaders(completedPoll.resp);
     assert.equal(completedPoll.body.token_type, "Bearer");
+    // An approval without an end still gives a token that ends, after a year at the latest. The app reads when.
+    const tokenEnd = Date.parse(String(completedPoll.body.expires_at));
+    assert.ok(tokenEnd > Date.now() && tokenEnd <= Date.now() + 365 * 86_400_000, String(completedPoll.body.expires_at));
+    const polledAgain = await pollAgentConnectToken({ pollingCode: start.polling_code, tokenUrl: start.token_url });
+    assert.equal(polledAgain.body.expires_at, completedPoll.body.expires_at);
     assert.equal(typeof completedPoll.body.access_token, "string");
     assert.equal(typeof completedPoll.body.grant_id, "string");
 

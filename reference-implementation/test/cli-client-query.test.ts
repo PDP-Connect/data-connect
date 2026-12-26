@@ -85,6 +85,13 @@ interface AuthGateScenario {
 }
 
 // Retain the original parent label in Node's full names for these subtests.
+/** The approval ended a minute ago, and its token with it. */
+function endApproval(approved: { grant: { grant_id: string }; token: string }): void {
+  const end = new Date(Date.now() - 60_000).toISOString();
+  getDb().prepare("UPDATE grants SET expires_at = ? WHERE grant_id = ?").run(end, approved.grant.grant_id);
+  getDb().prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?").run(end, accessTokenIdOf(approved.token));
+}
+
 describe("PDPP CLI smoke", () => {
   test("trace show returns the enclosing trace for an issued grant", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
@@ -755,13 +762,7 @@ describe("PDPP CLI smoke", () => {
           streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
-        getDb()
-          .prepare(`
-        UPDATE tokens
-        SET expires_at = ?
-        WHERE token_id = ?
-      `)
-          .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+        endApproval(approved);
 
         const result = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
           PDPP_CLIENT_TOKEN: approved.token,
@@ -819,13 +820,7 @@ describe("PDPP CLI smoke", () => {
         expectedMessage: TOP_LEVEL_REGEX_107,
         name: "grant_expired",
         prepare: ({ approved, server }) => {
-          getDb()
-            .prepare(`
-            UPDATE tokens
-            SET expires_at = ?
-            WHERE token_id = ?
-          `)
-            .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+          endApproval(approved);
           return Promise.resolve(server);
         },
       },
@@ -947,13 +942,7 @@ describe("PDPP CLI smoke", () => {
           expectedMessage: TOP_LEVEL_REGEX_110,
           name: "grant_expired",
           prepare: ({ approved, server }) => {
-            getDb()
-              .prepare(`
-            UPDATE tokens
-            SET expires_at = ?
-            WHERE token_id = ?
-          `)
-              .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+            endApproval(approved);
             return Promise.resolve(server);
           },
         },

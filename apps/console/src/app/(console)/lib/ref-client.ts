@@ -3329,6 +3329,8 @@ export interface PendingApprovalClient {
   return_host: string | null;
   /** Set only when this server verified the app's domain. */
   verified_domain: string | null;
+  /** The app has no way to renew its access, so it must ask again after a year at the latest. */
+  cannot_renew?: boolean;
   /** Set only for an app configured on this server. */
   set_up_on_server?: boolean;
 }

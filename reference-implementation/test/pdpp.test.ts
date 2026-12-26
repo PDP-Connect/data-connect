@@ -9387,13 +9387,9 @@ test("PDPP reference implementation integration", async (t) => {
 
       const { body: timeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
 
-      getDb()
-        .prepare(`
-        UPDATE tokens
-        SET expires_at = ?
-        WHERE token_id = ?
-      `)
-        .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+      const end = new Date(Date.now() - 60_000).toISOString();
+      getDb().prepare("UPDATE grants SET expires_at = ? WHERE grant_id = ?").run(end, approved.grant.grant_id);
+      getDb().prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?").run(end, accessTokenIdOf(approved.token));
 
       const expired = await fetchJson(`${rsUrl}/v1/streams/pay_statements/records?limit=1`, {
         headers: { Authorization: `Bearer ${approved.token}` },
@@ -9496,13 +9492,9 @@ test("PDPP reference implementation integration", async (t) => {
             inactiveReason: "grant_expired",
             // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
             mutate: async (approved: ApprovedGrantResponse) => {
-              getDb()
-                .prepare(`
-              UPDATE tokens
-              SET expires_at = ?
-              WHERE token_id = ?
-            `)
-                .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+              const end = new Date(Date.now() - 60_000).toISOString();
+              getDb().prepare("UPDATE grants SET expires_at = ? WHERE grant_id = ?").run(end, approved.grant.grant_id);
+              getDb().prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?").run(end, accessTokenIdOf(approved.token));
             },
           },
         ]) {

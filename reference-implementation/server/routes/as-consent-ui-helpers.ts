@@ -69,6 +69,7 @@ import {
   approvalPickerNeedsSource,
   approvalPickerNote,
   approvalPurpose,
+  approvalRenewalNote,
   approvalServerPurpose,
   approvalRetention,
   approvalIdentity,
@@ -900,6 +901,8 @@ export interface HostedMcpConsentChallengeModel {
     readonly monogram: string;
     readonly nameNotice?: string | null;
     readonly name: string;
+    /** The app must ask again when its token ends; the console words it with `approvalRenewalNote`. */
+    readonly cannotRenew?: boolean;
     /** Policy/terms links the client's own identity document declared, if any. */
     readonly policyLinks: ReadonlyArray<{ readonly href: string; readonly label: string }>;
     /**
@@ -1043,6 +1046,7 @@ export async function buildHostedMcpConsentChallengeModel(
       //   verified   — `operator_registered`: an operator of this server
       //                explicitly registered the client. Trusted with no
       //                verified domain is exactly that basis.
+      ...(clientDisplay?.cannotRenew ? { cannotRenew: true } : {}),
       trust: clientDisplay?.isUnverified !== false ? "unverified" : clientDisplay.setUpOnServer || !clientDisplay.verifiedDomain ? "verified" : "domain",
     },
     grantExpiry: {
@@ -1724,10 +1728,14 @@ export function renderSingleConsentIdentity(
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
 
-function renderApprovalDuration(text: string, ui: ConsentUiRenderer, accessMode?: unknown): string {
+function renderRenewalNote(note: string, ui: ConsentUiRenderer): string {
+  return note ? `<p data-approval-renewal>${ui.escapeHtml(note)}</p>` : "";
+}
+
+function renderApprovalDuration(text: string, ui: ConsentUiRenderer, accessMode?: unknown, renewal = ""): string {
   const mode = approvalAccessMode(accessMode);
   const modeLine = mode ? `<p data-approval-access-mode>${ui.escapeHtml(mode)}</p>` : "";
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${modeLine}<p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${modeLine}<p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p>${renderRenewalNote(renewal, ui)}</div></section>`;
 }
 
 function consentStreamLabel(name: string, display?: ConsentDeclarationDisplay): string {
@@ -1981,6 +1989,7 @@ export interface PendingGrantRequest {
     client_display?: PendingGrantRequestClientDisplay | null;
     client_id?: string | null;
     registration_mode?: string | null;
+    cannot_renew?: boolean | undefined;
     set_up_on_server?: boolean | undefined;
   } | null;
   selection?: {
@@ -2329,6 +2338,8 @@ export interface ConsentClientDisplay {
   // than was proven.
   verifiedDomain: string | null;
   setUpOnServer?: boolean;
+  /** The app has no way to renew its access, so it must ask again when its token ends. */
+  cannotRenew?: boolean;
   // A short text/CSS monogram placeholder for client identity — the spec
   // (client-display:676) prohibits fetching/rendering a remote client-supplied
   // logo for an unverified client; this is the safe fallback, never a URL.
@@ -2456,6 +2467,7 @@ export function buildConsentClientDisplay(
     // vouches for, which outranks the self-asserted one.
     const vouchedName = approvalAppName(trust.operatorDisplayName, clientName);
     return {
+      ...(client.cannot_renew ? { cannotRenew: true } : {}),
       clientFacts: [{ label: "Requesting app", value: vouchedName }],
       clientId,
       displayName: vouchedName,
@@ -2491,6 +2503,7 @@ export function buildConsentClientDisplay(
   }
   const resolvedDisplayName = approvalAppName(clientName, identity);
   return {
+    ...(client.cannot_renew ? { cannotRenew: true } : {}),
     clientFacts,
     clientId,
     // spec-core.md:673 — display the resolved name when available; the
@@ -2518,7 +2531,9 @@ function buildReviewedClientDisplay(
   ui: ConsentUiRenderer,
 ): ConsentClientDisplay {
   const setUpOnServer = submitted?.client_id === reviewed.client_id && submitted?.set_up_on_server === true;
-  return buildConsentClientDisplay({ ...reviewed, set_up_on_server: setUpOnServer }, ui);
+  // The limit stays on the page when the request no longer tells about the reviewed app.
+  const cannotRenew = submitted?.client_id !== reviewed.client_id || submitted?.cannot_renew === true;
+  return buildConsentClientDisplay({ ...reviewed, cannot_renew: cannotRenew, set_up_on_server: setUpOnServer }, ui);
 }
 
 /**
@@ -3122,19 +3137,21 @@ function renderBatchDuration(
   expiresAt: string | null,
   sources: ConsentSummarySource[],
   ui: ConsentUiRenderer,
+  cannotRenew: boolean | undefined,
   live = false,
 ): string {
+  const renewal = cards.map(card => approvalRenewalNote({ cannotRenew, expiresAt, mode: card.access_mode })).find(Boolean) ?? "";
   const durations = cards.map(card => approvalDuration(card.access_mode, expiresAt));
   const oneMode = cards.every(card => card.access_mode === cards[0]?.access_mode);
   if (new Set(durations).size <= 1 && oneMode) {
-    return renderApprovalDuration(durations[0] ?? approvalDurationWords.unknown, ui, cards[0]?.access_mode);
+    return renderApprovalDuration(durations[0] ?? approvalDurationWords.unknown, ui, cards[0]?.access_mode, renewal);
   }
   const facts = durations.map((duration, index) => {
     const card = cards[index];
     const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
     return `<p${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · ${ui.escapeHtml([approvalAccessMode(card?.access_mode), duration].filter(Boolean).join(" "))}</p>`;
   }).join("");
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${facts}</div></section>`;
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface" data-approval-duration><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${facts}${renderRenewalNote(renewal, ui)}</div></section>`;
 }
 
 function renderBatchCopies(
@@ -3248,7 +3265,7 @@ function renderReviewedBatchConsentHtml(
     renderConsentIntro(clientDisplay, title, ui),
     renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
-      duration: renderBatchDuration(cards, review.expires_at, sources, ui),
+      duration: renderBatchDuration(cards, review.expires_at, sources, ui, clientDisplay.cannotRenew),
       after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui, false, true), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(sources, ui) + renderUnavailableStreamNotice(pending),
     }),
@@ -3346,7 +3363,7 @@ function renderBatchConsentHtml(
 
   const sources = batchSummarySources(cards, sourceNames, hasReviewedDecision);
   const title = approvalReviewHeadline(headlineName(clientDisplay), sources.map(source => source.service || source.name));
-  const duration = renderBatchDuration(cards, null, sources, ui, Boolean(sourceFormId));
+  const duration = renderBatchDuration(cards, null, sources, ui, clientDisplay.cannotRenew, Boolean(sourceFormId));
   const copies = renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui, Boolean(sourceFormId));
   const sourceSelection = sourceFormId
     ? `<section class="hosted-ui-batch-sources hosted-ui-surface" data-approval-read aria-label="Data sources">
@@ -3480,6 +3497,8 @@ export function renderHostedMcpDecisionReview(
     client: ConsentClientDisplay;
     duration: string;
     keep: string;
+    /** From `approvalRenewalNote`. */
+    renewal?: string;
     sources: ConsentSummarySource[];
     hidden: Array<{ name: string; value: string }>;
     returnTo: string;
@@ -3502,7 +3521,7 @@ ${hiddenInputs(hidden, ui)}
       renderConsentIntro(client, title, ui),
       renderDecisionTerms({
         identity: renderSingleConsentIdentity(client, ui, renderPurposeLines(client, [PICKER_PURPOSE], ui), knownRedirectHost([returnTo])),
-        duration: renderApprovalDuration(duration, ui),
+        duration: renderApprovalDuration(duration, ui, undefined, input.renewal),
         after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(client), ui, [buildHostedMcpRetentionSentence(consentSentenceName(client))], keep), renderFinalHeldDataDisclosure(consentSentenceName(client), ui)),
         read: renderConsentKinds(sources, ui),
       }),
@@ -3603,7 +3622,9 @@ function renderReviewedSingleConsentHtml(
     renderConsentIntro(clientDisplay, title, ui),
     renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: review.purpose_set_by !== "server" }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
-      duration: renderApprovalDuration(duration, ui, review.access_mode),
+      duration: renderApprovalDuration(duration, ui, review.access_mode, approvalRenewalNote({
+        cannotRenew: clientDisplay.cannotRenew, expiresAt: review.expires_at, mode: review.access_mode,
+      })),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)], undefined, true), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui) + renderUnavailableStreamNotice(pending),
     }),
@@ -3821,7 +3842,9 @@ export function renderPendingGrantConsentHtml(
     renderConsentIntro(clientDisplay, title, ui),
     renderDecisionTerms({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: request.purpose_set_by !== "server" }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
-      duration: renderApprovalDuration(duration, ui, selection.access_mode),
+      duration: renderApprovalDuration(duration, ui, selection.access_mode, approvalRenewalNote({
+        cannotRenew: clientDisplay.cannotRenew, expiresAt: null, mode: selection.access_mode,
+      })),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui, false, narrowing ? approvalNarrowNote : approvalReviewNote) + narrowing + renderUnavailableStreamNotice(pending),
     }),
@@ -4507,7 +4530,7 @@ export async function renderHostedMcpSourceSelection(
       `
     : "";
   const duration = rows.length
-    ? `<section class="hosted-ui-picker-duration" data-approval-duration aria-labelledby="picker-duration-heading"><h2 class="pdpp-title" id="picker-duration-heading">${approvalLabels.duration}</h2>${accessModeControl}${rows.length ? "<p data-hosted-approval-duration hidden></p>" : ""}</section>`
+    ? `<section class="hosted-ui-picker-duration" data-approval-duration aria-labelledby="picker-duration-heading"><h2 class="pdpp-title" id="picker-duration-heading">${approvalLabels.duration}</h2>${accessModeControl}<p data-hosted-approval-duration hidden></p>${renderRenewalNote(approvalRenewalNote({ cannotRenew: clientDisplay?.cannotRenew, expiresAt: null, mode: "continuous" }), ui)}</section>`
     : "";
 
   const pickerBehaviorStyles = rows.length
@@ -4530,6 +4553,7 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-scope-summary::-webkit-details-marker {
   display: none;
 }
+body:has([data-hosted-mcp-picker-form]):not(:has(input[data-grant-expiry="never"][data-access-mode="continuous"]:checked, input[data-grant-expiry=""][data-access-mode="continuous"]:checked)) [data-approval-renewal],
 body:has(input[data-access-mode="single_use"]:checked) [data-approval-date-fact="ongoing"] {
   display: none;
 }

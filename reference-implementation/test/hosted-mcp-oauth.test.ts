@@ -328,10 +328,11 @@ test("OAuth token lifetime and refresh eligibility follow the persisted grant co
     const noRefreshClient = await registerAuthCodeClient(asUrl, { refreshToken: false });
     const continuous = await completeOauthCodeFlow({ asUrl, client: noRefreshClient, manifest });
     assert.equal(continuous.refreshToken, null);
-    assert.equal(continuous.expiresIn, null, "expires_in is omitted when the persisted access token has no expiry");
+    const year = 365 * 86_400;
+    assert.ok(continuous.expiresIn !== null && continuous.expiresIn > year - 600 && continuous.expiresIn <= year, "a token that cannot be renewed ends after a year at the latest");
     const continuousIntrospection = await introspectAccessToken(asUrl, continuous.accessToken);
     assert.equal(continuousIntrospection.active, true);
-    assert.equal(Object.hasOwn(continuousIntrospection, "exp"), false, "RFC 7662 exp is omitted when absent");
+    assert.equal(typeof continuousIntrospection.exp, "number");
 
     const refreshCapableClient = await registerAuthCodeClient(asUrl);
     const singleUse = await completeOauthCodeFlow({

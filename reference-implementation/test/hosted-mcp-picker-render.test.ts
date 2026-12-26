@@ -1185,7 +1185,7 @@ test("picker asks how long as one list, with the same four words as the console"
     assert.match(html, new RegExp(`name="grant_duration" value="${choice}"[^>]*data-duration-ms="${durationMs}"`), `${choice} uses its issued duration`);
   }
   // The choice stands alone: no extra line under it about what the app can or cannot do after 24 hours.
-  assert.doesNotMatch(html, /has to ask again|can read for up to|renew/i);
+  assert.doesNotMatch(html.replace(/<style\b[\s\S]*?<\/style>/gi, " "), /has to ask again|can read for up to|renew/i);
   const durationIndex = html.indexOf('id="picker-duration-heading"');
   const controlIndex = html.indexOf("data-hosted-mcp-grant-duration");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
@@ -1822,4 +1822,11 @@ test("the date controls say what a date limit leaves out and lets through, befor
   ]);
   assert.ok(html.lastIndexOf("data-approval-date-fact") < html.indexOf('name="decision" value="allow"'));
   assert.match(html, /body:has\(input\[data-access-mode="single_use"\]:checked\) \[data-approval-date-fact="ongoing"\]/);
+});
+
+test("the picker says that an app without renewal must ask again, and nothing for one that can renew", async () => {
+  const note = "This app cannot renew its access by itself. After a year at the latest, it must ask you again.";
+  const client = CIMD_CLIENT_SELF_DESCRIBED;
+  assert.ok((await renderPicker(makeCaps(), { client: { ...client, cannot_renew: true } })).includes(note));
+  assert.equal((await renderPicker(makeCaps(), { client })).includes(note), false);
 });
