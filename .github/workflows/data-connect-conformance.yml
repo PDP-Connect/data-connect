@@ -154,7 +154,8 @@ jobs:
           [[ "$PRODUCT" == "$(git rev-parse HEAD)" ]]
           plan="$RUNNER_TEMP/dc-plan/slice-$INDEX.txt"
           # The run also ends as complete when its own setup failed: the public document address did not answer (most
-          # tests cannot begin), or the port for the test client's callback was taken (each run picks a new one). Such a
+          # tests cannot begin), or the port for the test client's callback was taken (each run picks a new one).
+          # Or P4-7 stopped the server only before or after the few milliseconds that count. Such a
           # slice is measured again and never published, so it is red itself and "Re-run failed jobs" repeats it.
           for attempt in 1 2 3; do
             part="$RUNNER_TEMP/dc-part-$attempt"
@@ -168,7 +169,7 @@ jobs:
             # An unreadable result is judged below, with its own message.
             cause="$(node conformance/scripts/measure-receipts.mjs setup "$part")" || cause=""
             [[ -n "$cause" ]] || break
-            printf 'Slice %s, attempt %s: the measurement could not be set up: %s\n' "$INDEX" "$attempt" "$cause" |
+            printf 'Slice %s, attempt %s: to be measured again: %s\n' "$INDEX" "$attempt" "$cause" |
               tee -a "$GITHUB_STEP_SUMMARY" >&2
             (( attempt < 3 )) || exit 1
             sleep 60
