@@ -45,7 +45,7 @@ import {
 import { __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
 import { detachFromRequest, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { __setPostgresAdmissionLockedPhaseHookForTest } from "../server/postgres-records.ts";
-import { bootstrapPostgresSchema, closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
 import {
   getConnectorDetail,
@@ -282,9 +282,14 @@ async function registerFixtureManifest(
   );
 }
 
+interface ServerDatabase {
+  readonly dbPath: string;
+  readonly postgresUrl?: string;
+}
+
 async function withServerLane(
   backend: Backend,
-  options: { readonly dbPath: string; readonly postgresUrl?: string },
+  options: ServerDatabase,
   run: (lane: Lane) => Promise<void>
 ): Promise<void> {
   const previousDatabaseUrl = process.env.PDPP_DATABASE_URL;
@@ -331,27 +336,45 @@ async function withServerLane(
 
 let databaseCounter = 0;
 
+/** Run on a database of its own; without a template it is built cold. */
+async function withPostgresDatabase(
+  templateName: string | null,
+  run: (postgresUrl: string) => Promise<void>
+): Promise<void> {
+  assert.ok(POSTGRES_URL, "the Postgres lane requires PDPP_TEST_POSTGRES_URL");
+  databaseCounter += 1;
+  await withTemporaryPostgresDatabase(
+    {
+      closeConnections: closePostgresStorage,
+      connectionString: POSTGRES_URL,
+      databaseName: `pdpp_revision_atomicity_${process.pid}_${databaseCounter}`,
+      templateName,
+    },
+    run
+  );
+}
+
 async function withLane(
   backend: Backend,
   run: (lane: Lane) => Promise<void>,
-  templateName: string | null = process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null
+  /** Changes the database before the server starts on it, as an older version left it. The database is then built cold. */
+  prepare?: (database: ServerDatabase) => Promise<void>
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "pdpp-revision-atomicity-"));
   try {
     if (backend === "sqlite") {
-      await withServerLane(backend, { dbPath: join(dir, "pdpp.sqlite") }, run);
+      const database = { dbPath: join(dir, "pdpp.sqlite") };
+      await prepare?.(database);
+      await withServerLane(backend, database, run);
       return;
     }
-    assert.ok(POSTGRES_URL, "the Postgres lane requires PDPP_TEST_POSTGRES_URL");
-    databaseCounter += 1;
-    await withTemporaryPostgresDatabase(
-      {
-        closeConnections: closePostgresStorage,
-        connectionString: POSTGRES_URL,
-        databaseName: `pdpp_revision_atomicity_${process.pid}_${databaseCounter}`,
-        templateName,
-      },
-      (url) => withServerLane(backend, { dbPath: ":memory:", postgresUrl: url }, run)
+    await withPostgresDatabase(
+      prepare ? null : (process.env.PDPP_TEST_POSTGRES_TEMPLATE ?? null),
+      async (postgresUrl) => {
+        const database = { dbPath: ":memory:", postgresUrl };
+        await prepare?.(database);
+        await withServerLane(backend, database, run);
+      }
     );
   } finally {
     await rm(dir, { force: true, recursive: true });
@@ -745,11 +768,11 @@ function gate(): { readonly open: () => void; readonly wait: Promise<void> } {
 function laneTest(
   name: string,
   body: (lane: Lane, context: TestContext) => Promise<void>,
-  { coldPostgres = false }: { coldPostgres?: boolean } = {}
+  prepare?: (database: ServerDatabase) => Promise<void>
 ): void {
   for (const backend of BACKENDS) {
     test(testName(backend, name), { skip: backend === "postgres" ? POSTGRES_SKIP : false }, (context) =>
-      withLane(backend, (lane) => body(lane, context), backend === "postgres" && coldPostgres ? null : undefined)
+      withLane(backend, (lane) => body(lane, context), prepare)
     );
   }
 }
@@ -2688,28 +2711,49 @@ test("a record transaction and a terminal commit for one connection serialize wi
 
 /**
  * Give `run_history.scheduler_managed` the default a database that predates
- * the column carries (`DEFAULT true` / `DEFAULT 1`), then boot again as the
- * server does. SQLite cannot change a default in place, so the table is
- * rebuilt; it is empty at this point.
+ * the column carries (`DEFAULT true` / `DEFAULT 1`). The server starts on the
+ * database afterwards: a change of the table beside a running server can
+ * deadlock with its own work. SQLite cannot change a default in place, so the
+ * table is rebuilt; it is empty at this point.
  */
-async function restoreLegacySchedulerManagedDefault(lane: Lane): Promise<void> {
-  if (lane.backend === "postgres") {
-    await postgresQuery("ALTER TABLE run_history ALTER COLUMN scheduler_managed SET DEFAULT true");
-    await bootstrapPostgresSchema();
+async function restoreLegacySchedulerManagedDefault({ dbPath, postgresUrl }: ServerDatabase): Promise<void> {
+  if (postgresUrl) {
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: postgresUrl });
+      await postgresQuery("ALTER TABLE run_history ALTER COLUMN scheduler_managed SET DEFAULT true");
+    } finally {
+      await closePostgresStorage();
+    }
     return;
   }
-  const db = getDb();
-  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM run_history").get() as { n: number }).n, 0);
-  const definitions = db
-    .prepare("SELECT type, sql FROM sqlite_master WHERE tbl_name = 'run_history' AND sql IS NOT NULL")
-    .all() as { sql: string; type: string }[];
-  const table = definitions.find((row) => row.type === "table")?.sql ?? "";
-  assert.match(table, /scheduler_managed\s+INTEGER NOT NULL DEFAULT 0/);
-  db.exec("DROP TABLE run_history");
-  db.exec(table.replace(/(scheduler_managed\s+INTEGER NOT NULL DEFAULT )0/, "$11"));
-  for (const index of definitions.filter((row) => row.type === "index")) {
-    db.exec(index.sql);
+  initDb(dbPath);
+  try {
+    const db = getDb();
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM run_history").get() as { n: number }).n, 0);
+    const definitions = db
+      .prepare("SELECT type, sql FROM sqlite_master WHERE tbl_name = 'run_history' AND sql IS NOT NULL")
+      .all() as { sql: string; type: string }[];
+    const table = definitions.find((row) => row.type === "table")?.sql ?? "";
+    assert.match(table, /scheduler_managed\s+INTEGER NOT NULL DEFAULT 0/);
+    db.exec("DROP TABLE run_history");
+    db.exec(table.replace(/(scheduler_managed\s+INTEGER NOT NULL DEFAULT )0/, "$11"));
+    for (const index of definitions.filter((row) => row.type === "index")) {
+      db.exec(index.sql);
+    }
+  } finally {
+    closeDb();
   }
+}
+
+/** What `run_history.scheduler_managed` gets in a row that names no value for it. */
+async function schedulerManagedDefault(lane: Lane): Promise<string> {
+  const [row] = await sql(
+    lane,
+    "SELECT dflt_value AS value FROM pragma_table_info('run_history') WHERE name = ?",
+    "SELECT column_default AS value FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'run_history' AND column_name = $1",
+    ["scheduler_managed"]
+  );
+  return String(row?.value);
 }
 
 async function schedulerManagedFlag(lane: Lane, runId: string): Promise<boolean> {
@@ -2724,7 +2768,7 @@ async function schedulerManagedFlag(lane: Lane, runId: string): Promise<boolean>
 }
 
 laneTest("legacy column default: a device proof stays covered when the flag defaulted to true", async (lane) => {
-  await restoreLegacySchedulerManagedDefault(lane);
+  assert.match(await schedulerManagedDefault(lane), /^(1|true)$/, "the server runs on the legacy default");
   await commitProof(lane, "run-legacy-default");
   assert.equal(
     await schedulerManagedFlag(lane, "run-legacy-default"),
@@ -2732,7 +2776,7 @@ laneTest("legacy column default: a device proof stays covered when the flag defa
     "the run-history writer records a device run as not scheduler-managed whatever the column default"
   );
   await assertCovered(lane, "run-legacy-default", "the device proof is eligible on a legacy-default table");
-}, { coldPostgres: true });
+}, restoreLegacySchedulerManagedDefault);
 
 laneTest("legacy column default: a device run stamped scheduler-managed is not scheduler history", async (lane) => {
   await commitProof(lane, "run-stamped");
@@ -2824,19 +2868,35 @@ test("upgrade: rows from before the collection revision fail closed, and the nex
 test("upgrade [real PostgreSQL]: rows from before the collection revision fail closed, and the next proof is current", {
   skip: POSTGRES_SKIP,
 }, async () => {
-  await withLane("postgres", async (lane) => {
-    await commitProof(lane, "run-before-upgrade");
-    await assertCovered(lane, "run-before-upgrade", "the proof is current before the downgrade");
-    await dropRevisionColumns(lane, "");
-    await bootstrapPostgresSchema();
-    const [row] = await postgresQuery<{ event: string | null; revision: string }>(
-      `SELECT collection_revision::text AS revision, collection_revision_event AS event
-         FROM connector_instances WHERE connector_instance_id = $1`,
-      [lane.enrolled.connector_instance_id]
-    ).then((result) => result.rows);
-    assert.deepEqual({ ...row }, { event: null, revision: "0" }, "the migration invents no event");
-    await assertRetired(lane, "a proof without a revision is unknown after the upgrade");
-    await commitProof(lane, "run-after-upgrade");
-    await assertCovered(lane, "run-after-upgrade", "the first proof after the upgrade is current");
-  }, null);
+  await withPostgresDatabase(null, async (postgresUrl) => {
+    const config = { backend: "postgres" as const, databaseUrl: postgresUrl };
+    let enrolled: Enrolled | null = null;
+    await withServerLane("postgres", { dbPath: ":memory:", postgresUrl }, async (lane) => {
+      await commitProof(lane, "run-before-upgrade");
+      await assertCovered(lane, "run-before-upgrade", "the proof is current before the downgrade");
+      enrolled = lane.enrolled;
+    });
+    // No server runs while the tables change: its own work could deadlock with the change.
+    await initPostgresStorage(config);
+    await dropRevisionColumns({ backend: "postgres" }, "");
+    await closePostgresStorage();
+    initDb(":memory:");
+    try {
+      await initPostgresStorage(config);
+      const lane = { asUrl: "", backend: "postgres" as const, enrolled: enrolled as unknown as Enrolled };
+      const [row] = await postgresQuery<{ event: string | null; revision: string }>(
+        `SELECT collection_revision::text AS revision, collection_revision_event AS event
+           FROM connector_instances WHERE connector_instance_id = $1`,
+        [lane.enrolled.connector_instance_id]
+      ).then((result) => result.rows);
+      assert.deepEqual({ ...row }, { event: null, revision: "0" }, "the migration invents no event");
+      __setLocalCollectorReleaseForTest(CONNECTOR_ID, SERVER_RELEASE);
+      await assertRetired(lane, "a proof without a revision is unknown after the upgrade");
+      await commitProof(lane, "run-after-upgrade");
+      await assertCovered(lane, "run-after-upgrade", "the first proof after the upgrade is current");
+    } finally {
+      __setLocalCollectorReleaseForTest(CONNECTOR_ID, null);
+      closeDb();
+    }
+  });
 });
