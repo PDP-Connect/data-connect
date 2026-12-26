@@ -35,6 +35,7 @@ import type {
 import {
   executeRecordsIngest,
   parseLines,
+  RecordsIngestConnectionEndedError,
   RecordsIngestInvalidRequestError,
   RecordsIngestNotFoundError,
   RecordsIngestResourceLimitError,
@@ -854,6 +855,30 @@ test("rs.records.ingest hosted mode treats rejection receipt persistence failure
     }
   );
 });
+
+for (const code of ["connector_instance_not_found", "connector_instance_not_writable"] as const) {
+  test(`a connection that ends during a batch fails the request and refuses no record (${code})`, async () => {
+    let receipts = 0;
+    await assert.rejects(
+      executeRecordsIngest(
+        defaultInput(),
+        defaultDeps({
+          ingestRecord: (record) => {
+            if ((record as { id?: string }).id === "r2") {
+              throw Object.assign(new Error("ended"), { code, retryable: false });
+            }
+          },
+          insertOrReplayRejection: () => {
+            receipts += 1;
+            throw new Error("no receipt is written");
+          },
+        } as Partial<RecordsIngestDependencies>)
+      ),
+      (error: unknown) => error instanceof RecordsIngestConnectionEndedError && error.code === code
+    );
+    assert.equal(receipts, 0, "no receipt says that a good record was refused for good");
+  });
+}
 
 test("rs.records.ingest leaves legacy callers on the count-only response shape", async () => {
   const out = await executeRecordsIngest(

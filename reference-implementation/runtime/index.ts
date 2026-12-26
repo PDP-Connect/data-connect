@@ -173,6 +173,8 @@ import { createStderrTailBuffer } from "./stderr-tail.ts";
 import { deriveTerminalReason } from "./terminal-reason.ts";
 import {
   createUnstorableRecordGaps,
+  MAX_REFUSED_RECORD_GAPS,
+  refusedRecordGapKey,
   UNSTORABLE_RECORD_LOCATOR_KIND,
   type UnstorableRecordGapStore,
 } from "./unstorable-record-gaps.ts";
@@ -4030,6 +4032,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     connectorInstanceId: normalizedConnectorInstanceId,
     store: detailGapStore,
   });
+  // Set with the message handlers, before the first record can arrive.
+  let reportRefusedRecord: ((stream: string, recordKey: string, cause: string) => Promise<void>) | null = null;
   // The key and data, digits as written, of each record that holds a whole number JavaScript cannot keep.
   const exactRecords = new WeakMap<object, { data: unknown; key: unknown }>();
   const BATCH_SIZE = Number(process.env.PDPP_RUNTIME_BATCH_SIZE) || 500;
@@ -5278,6 +5282,43 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       type: "ingest",
     });
     recordBatch[stream] = [];
+    // A stopped run commits no position, so the next one asks for these records again.
+    if (!terminalStopRequested()) {
+      await reportRefusedRecords(stream, batch, result.rejections);
+    }
+  }
+
+  /**
+   * The server will never store these records, and the position moves past them: a permanent gap for each says that
+   * something is missing. A refused delete lost nothing, a later copy in the batch may be stored, and a record that
+   * was known to be unstorable has its gap.
+   */
+  async function reportRefusedRecords(
+    stream: string,
+    batch: readonly BufferedRecord[],
+    rejections: IngestResult["rejections"]
+  ): Promise<void> {
+    const refused = new Map(rejections.map((rejection) => [rejection.input_index, rejection.code]));
+    if (refused.size === 0) {
+      return;
+    }
+    const lastStored = new Map<string, number>();
+    for (const [index, record] of batch.entries()) {
+      if (!(refused.has(index) || record.incomplete)) {
+        lastStored.set(encodeKey(record.key), index);
+      }
+    }
+    for (const [index, cause] of refused) {
+      const record = batch[index];
+      if (!record || record.unstorable || record.op === "delete") {
+        continue;
+      }
+      const recordKey = encodeKey(record.key);
+      if ((lastStored.get(recordKey) ?? -1) < index) {
+        // biome-ignore lint/performance/noAwaitInLoops: rare, and the run's events keep their order.
+        await reportRefusedRecord?.(stream, recordKey, cause);
+      }
+    }
   }
 
   /** Saves what is buffered once a record has waited long enough, so a slow source can be searched while it syncs. */
@@ -6064,7 +6105,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         assertStreamEvidenceGappedMatchesDurableGaps(
           evidenceStream,
           evidenceGapped,
-          durableDetailGaps.filter((gap) => !countedAsEmitted.has(gap.gap_id))
+          durableDetailGaps.filter(
+            (gap) => !(countedAsEmitted.has(gap.gap_id) || unstorableRecordGaps.refusedGapIds().has(gap.gap_id))
+          )
         );
       }
 
@@ -6919,10 +6962,22 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (recordBatch[stream]?.some((record) => encodeKey(record.key) === recordKey)) {
         await flushBatch(stream);
       }
+      const gapId = await openPermanentRecordGap(stream, recordKey, detailLocator);
+      if (gapId) {
+        unstorableRecordGaps.report(stream, recordKey, gapId);
+      }
+    }
+
+    /** Opens, or meets again, the permanent gap of one record of this stream. Returns its id. */
+    async function openPermanentRecordGap(
+      stream: string,
+      gapKey: string,
+      detailLocator: Record<string, unknown>
+    ): Promise<string | null> {
       await handleDetailGapMessage({
         detail_locator: { ...detailLocator, kind: UNSTORABLE_RECORD_LOCATOR_KIND },
         reason: PERMANENT_DETAIL_GAP_REASON,
-        record_key: recordKey,
+        record_key: gapKey,
         retryable: false,
         status: "pending",
         stream,
@@ -6930,10 +6985,19 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       });
       // The handler ends with the stored row as the last of the run's durable gaps.
       const gap = durableDetailGaps.at(-1);
-      if (gap?.record_key === recordKey) {
-        unstorableRecordGaps.report(stream, recordKey, gap.gap_id);
-      }
+      return gap?.record_key === gapKey ? gap.gap_id : null;
     }
+
+    reportRefusedRecord = async (stream, recordKey, cause) => {
+      if (unstorableRecordGaps.refusedGapIds().size >= MAX_REFUSED_RECORD_GAPS) {
+        return;
+      }
+      const gapKey = refusedRecordGapKey(recordKey);
+      const gapId = await openPermanentRecordGap(stream, gapKey, { cause });
+      if (gapId) {
+        unstorableRecordGaps.reportRefused(stream, gapKey, gapId);
+      }
+    };
 
     async function handleSkipResultMessage(msg: ConnectorMessage): Promise<void> {
       validateSkipResultMessage(msg, scopeByStream);
