@@ -31,6 +31,7 @@ import { delimiter, join } from "node:path";
 import type { EmittedMessage, RunCoverageVerdict, StartMessage, StreamScope } from "@pdpp/connector-protocol";
 import {
   COLLECTION_PROFILE_VERSIONS,
+  CONDITIONAL_RECORDS_CAPABILITY,
   collectionProfileDeclarationError,
   JsonlLineReader,
   OBSERVATION_CAPABILITY,
@@ -56,6 +57,7 @@ import type {
   HeartbeatLastError,
   HeartbeatOutboxDiagnostics,
   IngestBatchReceipt,
+  SourceInstanceStateResponse,
   TerminalCollectionFact,
   TerminalCoverageFact,
   TerminalRunCommitRequest,
@@ -73,6 +75,8 @@ import {
   buildLocalDeviceRecordEnvelope,
   canonicalRecordKey,
   hashCanonicalJson,
+  isConditionalRecord,
+  recordConditions,
   recordDeliveryDigests,
 } from "./local-device-envelope.ts";
 import { migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
@@ -1094,6 +1098,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       policy,
       priorState,
       runId,
+      storesConditionalRecords: priorStateProjection.storesConditionalRecords,
       trustDeliveredRecords: destination !== "unverified",
     });
     const { done, bufferedState } = streamResult;
@@ -1491,6 +1496,12 @@ async function checkDestinationOfWaitingPosition(input: {
   return await bindRunToDestination({ ...input, connectorInstanceId });
 }
 
+/** Whether the server applies `only_if_absent`, `missing_fields` and `replaced_by` to what this device sends. */
+function storesConditionalRecords(state: Pick<SourceInstanceStateResponse, "protocol_capabilities">): boolean {
+  const { protocol_capabilities: listed } = state;
+  return Array.isArray(listed) && listed.includes(CONDITIONAL_RECORDS_CAPABILITY);
+}
+
 async function readPriorStateOrBlock(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "heartbeat">;
   config: CollectorRunConfig;
@@ -1499,6 +1510,7 @@ async function readPriorStateOrBlock(input: {
 }): Promise<{
   connectorInstanceId: string;
   state: Readonly<Record<string, unknown>>;
+  storesConditionalRecords: boolean;
 }> {
   try {
     throwIfAborted(input.config.abortSignal);
@@ -1511,6 +1523,7 @@ async function readPriorStateOrBlock(input: {
         projection.state && typeof projection.state === "object"
           ? Object.freeze({ ...projection.state })
           : Object.freeze({}),
+      storesConditionalRecords: storesConditionalRecords(projection),
     };
   } catch (error) {
     await safeHeartbeat(input.client, {
@@ -1546,6 +1559,8 @@ interface StreamConnectorIntoOutboxInput {
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
   runId: string;
+  /** The server lists CONDITIONAL_RECORDS, so the connector is told that it may send conditions. */
+  storesConditionalRecords: boolean;
   /** Whether a record the outbox lists as delivered may be passed by. */
   trustDeliveredRecords: boolean;
 }
@@ -1785,8 +1800,12 @@ async function streamConnectorIntoOutbox(
     collectorScopeFingerprint(input.config.connector.scope),
     connectorRequestsRunCoverage(input.config.connector) ? 1 : undefined
   );
-  if (input.observation) {
-    startMessage.protocol_capabilities = [OBSERVATION_CAPABILITY];
+  const capabilities = [
+    ...(input.observation ? [OBSERVATION_CAPABILITY] : []),
+    ...(input.storesConditionalRecords ? [CONDITIONAL_RECORDS_CAPABILITY] : []),
+  ];
+  if (capabilities.length > 0) {
+    startMessage.protocol_capabilities = capabilities;
   }
   const child = spawnConnector(
     input.config.connector,
@@ -1935,6 +1954,7 @@ async function streamConnectorIntoOutbox(
     const digests = recordDeliveryDigests({
       data: message.data,
       ...(message.op === "delete" ? { op: message.op } : {}),
+      ...recordConditions(message),
       record_key: canonicalRecordKey(message.key),
       stream: message.stream,
     });
@@ -1946,7 +1966,13 @@ async function streamConnectorIntoOutbox(
     }
     const heldDelete = heldDeletes.get(recordId);
     heldDeletes.delete(recordId);
-    if (delivery === "same" && input.trustDeliveredRecords && !pendingRecordIds.has(recordId)) {
+    // The server may have kept a record whose delete names replacements it did not have yet, so that delete is asked again.
+    if (
+      delivery === "same" &&
+      input.trustDeliveredRecords &&
+      !pendingRecordIds.has(recordId) &&
+      message.replaced_by === undefined
+    ) {
       return;
     }
     // A full new-record budget is not itself an incomplete scan. Already
@@ -2010,7 +2036,7 @@ async function streamConnectorIntoOutbox(
       recordsObserved += 1;
       input.onRecordObserved?.();
       recordsObservedByStream.set(message.stream, (recordsObservedByStream.get(message.stream) ?? 0) + 1);
-      queueRecord(message);
+      queueRecord(input.storesConditionalRecords ? message : withoutConditions(message));
       return;
     }
     if (message.type === "STATE") {
@@ -2237,6 +2263,16 @@ async function streamConnectorIntoOutbox(
     skipCountByStream,
     streamEvidenceByStream,
   };
+}
+
+const RECORD_CONDITION_FIELDS: ReadonlySet<string> = new Set(["missing_fields", "only_if_absent", "replaced_by"]);
+
+/** A connector that was not told of CONDITIONAL_RECORDS sends no conditions. A host without it drops them. */
+function withoutConditions(
+  message: Extract<EmittedMessage, { type: "RECORD" }>
+): Extract<EmittedMessage, { type: "RECORD" }> {
+  const plain = Object.entries(message).filter(([field]) => !RECORD_CONDITION_FIELDS.has(field));
+  return Object.fromEntries(plain) as typeof message;
 }
 
 function readCollectorProtocolLine(
@@ -3036,7 +3072,7 @@ export interface DrainCollectorOutboxInput {
    */
   blobUpload?: DrainBlobUploadFn;
   client: Pick<LocalDeviceClient, "ackLocalCollectorGap" | "ingestBatch" | "putSourceInstanceState"> &
-    Partial<Pick<LocalDeviceClient, "commitTerminalRun">>;
+    Partial<Pick<LocalDeviceClient, "commitTerminalRun" | "getSourceInstanceState">>;
   connectorId: string;
   holderId: string;
   outbox: LocalDeviceOutbox;
@@ -3167,7 +3203,42 @@ async function reclaimDrainedBlobSpool(input: DrainCollectorOutboxInput): Promis
   }
 }
 
-async function runCollectorOutboxDrain(input: DrainCollectorOutboxInput): Promise<DrainCollectorOutboxResult> {
+/** One drain, with what it has learned about the server. */
+interface DrainRun extends DrainCollectorOutboxInput {
+  /** Sources whose server said in this drain that it applies conditions. */
+  conditionsStoredFor: Set<string>;
+}
+
+/**
+ * A queued batch with conditions goes only to a server that applies them. The server can have been taken back to an
+ * older version since the scan. That one drops the conditions: it would delete the only copy of a record, or store an
+ * incomplete one over the whole one. The batch then waits in the queue.
+ */
+async function assertServerStoresConditions(input: DrainRun, item: LocalDeviceOutboxItem): Promise<void> {
+  const { records } = isRecord(item.payload) ? item.payload : { records: null };
+  if (item.kind !== "record_batch" || !Array.isArray(records) || !records.some(isConditionalRecord)) {
+    return;
+  }
+  const sourceInstanceId = item.source_instance_id;
+  if (input.conditionsStoredFor.has(sourceInstanceId)) {
+    return;
+  }
+  const state = await input.client.getSourceInstanceState?.({ sourceInstanceId });
+  if (!(state && storesConditionalRecords(state))) {
+    throw new ServerLacksConditionsError();
+  }
+  input.conditionsStoredFor.add(sourceInstanceId);
+}
+
+class ServerLacksConditionsError extends Error {
+  constructor() {
+    super("These entries need a newer version of the DataConnect server. They wait until the server is updated.");
+    this.name = "ServerLacksConditionsError";
+  }
+}
+
+async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promise<DrainCollectorOutboxResult> {
+  const input: DrainRun = { ...given, conditionsStoredFor: new Set() };
   const sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>> = {};
   const result: DrainCollectorOutboxResult = {
     deadLettered: 0,
@@ -3337,7 +3408,7 @@ function hasCheckpointPredecessorBlockingWork(outbox: LocalDeviceOutbox, checkpo
  * Returns true in that case, so that the drain ends.
  */
 async function sendClaimedUntilInactive(
-  input: DrainCollectorOutboxInput,
+  input: DrainRun,
   claimed: readonly LocalDeviceOutboxItem[],
   result: DrainCollectorOutboxResult,
   sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>
@@ -3356,7 +3427,7 @@ async function sendClaimedUntilInactive(
 
 /** Sends one claimed row. Returns the refusal when it came because the source is not active. */
 async function drainClaimedOutboxItem(
-  input: DrainCollectorOutboxInput,
+  input: DrainRun,
   item: LocalDeviceOutboxItem,
   result: DrainCollectorOutboxResult,
   sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>
@@ -3369,6 +3440,7 @@ async function drainClaimedOutboxItem(
       leaseEpoch: item.lease_epoch,
       leaseMs: input.policy.leaseMs,
     });
+    await assertServerStoresConditions(input, current);
     const { recordsRefused = 0, terminalAck } = await sendOutboxItem(input.client, current, {
       ...(input.blobUpload ? { blobUpload: input.blobUpload } : {}),
       ...(input.spool ? { spool: input.spool } : {}),
@@ -3404,7 +3476,7 @@ function failOutboxItem(
   // regardless of which error reached this path.
   const message = sanitizeCollectorGapDetails(error instanceof Error ? error.message : String(error));
   try {
-    if (isInactiveSourceRefusal(error)) {
+    if (isInactiveSourceRefusal(error) || error instanceof ServerLacksConditionsError) {
       input.outbox.failRetryable({
         countsAttempt: false,
         error: message,
@@ -3874,6 +3946,7 @@ function buildOutboxBatchId(input: {
       emitted_at: record.emitted_at,
       key: String(record.key),
       ...(record.op === "delete" ? { op: record.op } : {}),
+      ...recordConditions(record),
       stream: record.stream,
     })),
     source_instance_id: input.sourceInstanceId,

@@ -5,7 +5,7 @@ import { statfs } from "node:fs/promises";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
 import type { SystemScope } from "./person-scope.ts";
-import { POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK } from "./postgres-storage.ts";
+import { POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK, renameOtherTablesPostgresIndex } from "./postgres-storage.ts";
 import { CHILD_KEY_INDEX_DDL, CHILD_KEY_INDEX_NAME, POSTGRES_CHILD_KEY_EXPRESSION, postgresChildKeyIndexDdl } from "./records-child-key-index.ts";
 import {
 	type DeclaredRelationKeyIndex,
@@ -34,7 +34,7 @@ const { Client } = pg;
  *     from the row count, a sample of key widths and the share of rows that carry the field, plus the sort's spill),
  *     and skips with the reason when it is short, cannot be measured, or has no usable statistics to estimate from;
  *   - judges an index by its definition (`pg_get_indexdef`), not its name, and drops and rebuilds one that is invalid
- *     (an interrupted build) or defined differently;
+ *     (an interrupted build) or defined differently; an index of that name on another table is renamed instead;
  *   - on cancel or failure drops the partial index it started.
  */
 
@@ -596,6 +596,8 @@ export type RelationKeyIndexState = "ok" | "missing" | "invalid" | "different";
 
 export interface RelationKeyIndexStatus {
 	readonly index: DeclaredRelationKeyIndex;
+	/** The schema of an index that has the name but belongs to another table, such as a backup of `records`. */
+	readonly otherTableSchema?: string;
 	readonly state: RelationKeyIndexState;
 }
 
@@ -665,8 +667,9 @@ export async function readRelationKeyIndexStatuses(
 		indisvalid: boolean;
 		name: string;
 		on_records: boolean;
+		schema: string;
 	}>(
-		`SELECT c.relname AS name, i.indisvalid, i.indisready, i.indisunique,
+		`SELECT c.relname AS name, n.nspname AS schema, i.indisvalid, i.indisready, i.indisunique,
             i.indrelid = to_regclass('records') AS on_records,
             pg_get_indexdef(i.indexrelid) AS definition
        FROM pg_class c
@@ -704,12 +707,14 @@ export async function readRelationKeyIndexStatuses(
 		if (!row) {
 			return { index, state: "missing" };
 		}
+		if (!row.on_records) {
+			return { index, otherTableSchema: row.schema, state: "different" };
+		}
 		if (!(row.indisvalid && row.indisready)) {
 			return { index, state: "invalid" };
 		}
 		// The declared indexes are plain; a unique index of the same name and columns enforces something else.
 		const same =
-			row.on_records &&
 			!row.indisunique &&
 			definitionTail(row.definition) === expected.get(index.name);
 		return { index, state: same ? "ok" : "different" };
@@ -1411,7 +1416,10 @@ export async function buildPostgresRelationKeyIndexes(
 				);
 				continue;
 			}
-			const replacing = status.state === "invalid" || status.state === "different";
+			// Another table's index keeps its place under another name; only an index of `records` itself is dropped.
+			const replacing =
+				status.otherTableSchema === undefined &&
+				(status.state === "invalid" || status.state === "different");
 			// The index this one replaces is dropped first, so what it takes is free by the time the build needs it.
 			const replacedBytes = replacing
 				? await readIndexBytes(session, status.index.name)
@@ -1429,6 +1437,17 @@ export async function buildPostgresRelationKeyIndexes(
 					? (options.deadlinesMs?.get(status.index.name) ??
 						defaultRelationKeyIndexDeadlineMs(sizes))
 					: options.deadlineMs;
+			if (
+				status.otherTableSchema !== undefined &&
+				!(await renameOtherTablesPostgresIndex(client, status.otherTableSchema, status.index.name, log))
+			) {
+				skip(
+					status.index.field,
+					`the name ${status.index.name} is taken by an index of another table that this server may not rename`,
+					false,
+				);
+				continue;
+			}
 			if (replacing) {
 				log(
 					`dropping ${status.index.name}: ${status.state === "invalid" ? "an earlier build was interrupted and left it invalid" : "it is defined differently from the declaration"}.`,

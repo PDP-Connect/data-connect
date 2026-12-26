@@ -9,7 +9,14 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresT
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
 import { __setPostgresAdmissionLockedPhaseHookForTest, postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
-import { deleteConnectionRecordRowsPostgres, deleteConnectionRecordRowsSqlite, ingestRecord, takeDeleteTurnPostgres } from "../server/records.ts";
+import {
+  deleteAllRecordsForConnector,
+  deleteConnectionRecordRowsPostgres,
+  deleteConnectionRecordRowsSqlite,
+  deleteRecord,
+  ingestRecord,
+  takeDeleteTurnPostgres,
+} from "../server/records.ts";
 import { mountRefDatasetSummary } from "../server/routes/ref-dataset.ts";
 import {
   applyRetainedSizeBlobDelta,
@@ -1091,6 +1098,116 @@ async function sharerJoinsWhileDeleteLocks() {
   await assertHeldBy("cin_c");
 }
 
+/** B stored the file and no longer uses it; one record of A still does. Erasing that record takes the file off B's figure. */
+async function seedFileOnlyAnErasedRecordUses(): Promise<void> {
+  await seedSharedFile(["cin_a", "cin_b"], "cin_b", ["cin_a"]);
+  await postgresQuery(
+    `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
+     VALUES($1, 'cin_a', 'items', 'k', '{"id":"k"}'::jsonb, $2, 1, FALSE, 'k')`,
+    [CONNECTOR_ID, NOW]
+  );
+}
+
+const eraseInA = () => deleteRecord({ connector_id: CONNECTOR_ID, connector_instance_id: "cin_a" }, "items", "k");
+/** What a changed connector definition does; it clears every connection of the connector, here only A has something. */
+const clearA = () => deleteAllRecordsForConnector(CONNECTOR_ID);
+
+/** B's delete has begun, and holds B's row, when A erases the only record that uses a file B stored. */
+async function eraseDuringDelete() {
+  await seedFileOnlyAnErasedRecordUses();
+  let erased: Promise<unknown> = Promise.resolve();
+  await assertBothFinish(
+    removeSource("cin_b", async () => {
+      let ended = false;
+      erased = Promise.resolve(eraseInA()).finally(() => {
+        ended = true;
+      });
+      erased.catch(() => undefined);
+      await until(async () => ended || (await lockWaiters()) > 0, "the erase neither ended nor waited");
+    })
+  );
+  await assertBothFinish(erased);
+  assert.deepEqual((await postgresQuery("SELECT blob_id FROM blobs")).rows, [], "nothing uses the file any more");
+}
+
+/** A sync of B holds B's row and is about to store the file that A's erase is removing. */
+const eraseDuringUpload = (erase: () => Promise<unknown>) => async () => {
+  await seedFileOnlyAnErasedRecordUses();
+  const admitted = gate();
+  const goOn = gate();
+  __setPostgresAdmissionLockedPhaseHookForTest(async () => {
+    admitted.open();
+    await goOn.opened;
+  });
+  try {
+    const upload = uploadShared("cin_b");
+    await admitted.opened;
+    const erased = Promise.resolve(erase());
+    erased.catch(() => undefined);
+    await until(async () => (await lockWaiters()) > 0, "the erase waits for the source that uploads");
+    goOn.open();
+    await assertBothFinish(upload, erased);
+  } finally {
+    goOn.open();
+    __setPostgresAdmissionLockedPhaseHookForTest(null);
+  }
+  await assertHeldBy("cin_b");
+};
+
+/** B still uses the file, so A's erase changes nothing of B: it ends while B's long delete goes on. */
+async function eraseOfASharedFileDoesNotWait() {
+  await seedFileOnlyAnErasedRecordUses();
+  await postgresQuery(
+    "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES($1, $2, 'cin_b', 'items', 'k')",
+    [SHARED_ID, CONNECTOR_ID]
+  );
+  await assertBothFinish(removeSource("cin_b", () => eraseInA()));
+  assert.deepEqual((await postgresQuery("SELECT blob_id FROM blobs")).rows, []);
+}
+
+/** Another source starts to use A's file each time A's delete locks what it found, `joins` times. */
+async function deleteWhileSourcesJoin(joins: number): Promise<void> {
+  const joiners = Array.from({ length: joins }, (_, index) => `cin_join_${index}`);
+  await seedSharedFile(["cin_a", ...joiners], "cin_a", ["cin_a"]);
+  await postgresQuery(
+    "INSERT INTO version_counter(connector_id, connector_instance_id, stream, max_version) VALUES($1, 'cin_a', 'items', 7)",
+    [CONNECTOR_ID]
+  );
+  const waiting = [...joiners];
+  await withPostgresTransaction(async (client) => {
+    const target = client as unknown as { query: (sql: string, values?: unknown[]) => Promise<unknown> };
+    const observed = {
+      query: async (sql: string, values?: unknown[]) => {
+        const joiner = sql.includes("SELECT COUNT(*) FROM locked") ? waiting.shift() : undefined;
+        if (joiner) {
+          await postgresQuery(
+            "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES($1, $2, $3, 'items', 'k')",
+            [SHARED_ID, CONNECTOR_ID, joiner]
+          );
+        }
+        return await target.query(sql, values);
+      },
+    };
+    await deleteConnectionRecordRowsPostgres(observed as never, "cin_a");
+  });
+}
+
+/** Four sources join in turn: the fifth look finds all of them locked, and one of them becomes the file's holder. */
+async function deleteOutlastsJoiningSources() {
+  await deleteWhileSourcesJoin(4);
+  await assertHeldBy("cin_join_0");
+}
+
+/** A fifth one joins: the delete gives up, erases nothing, and the person can try again. */
+async function deleteGivesUpWhileSourcesKeepJoining() {
+  await assert.rejects(deleteWhileSourcesJoin(5), { code: "storage_lock_timeout" });
+  const { rows } = await postgresQuery(
+    "SELECT max_version::int AS version FROM version_counter WHERE connector_instance_id = 'cin_a'"
+  );
+  assert.deepEqual(rows, [{ version: 7 }], "what the delete had erased first is back");
+  await assertHeldBy("cin_a");
+}
+
 /** The delete cannot get its locks: it is undone whole, and the person reads what to do. */
 async function deleteThatCannotLockIsUndone() {
   await seedSharedFile(["cin_a", "cin_b"], "cin_a", ["cin_a", "cin_b"]);
@@ -1277,6 +1394,12 @@ for (const [name, body] of [
   ["a delete that meets an upload of a shared file waits for it, and both finish", deleteDuringUpload],
   ["a source that begins to use a file while the other source's delete locks it becomes its holder", sharerJoinsWhileDeleteLocks],
   ["a delete that cannot get its locks is undone whole and says to try again", deleteThatCannotLockIsUndone],
+  ["the erase of a record during the delete of the source that stored its file: both finish", eraseDuringDelete],
+  ["the erase of a record during an upload of its file by the source that stored it: both finish", eraseDuringUpload(eraseInA)],
+  ["the clearing of a connector during an upload of a file by the source that stored it: both finish", eraseDuringUpload(clearA)],
+  ["the erase of a record whose file another source uses does not wait for that source's delete", eraseOfASharedFileDoesNotWait],
+  ["a delete goes on when other sources begin to use its file, up to four in turn", deleteOutlastsJoiningSources],
+  ["a delete that other sources keep joining gives up whole", deleteGivesUpWhileSourcesKeepJoining],
   ["an import that starts during a source's delete is refused", importDuringDeleteIsRefused],
   ["a removal whose hand-on credit fails leaves the server's total unknown until the recount", failedCreditTotalWaits],
 ] as const) {

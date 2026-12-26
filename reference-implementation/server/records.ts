@@ -6772,8 +6772,31 @@ export function deleteRecord(
   );
 }
 
-/** Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. */
+/**
+ * Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. The rows of the
+ * connections that hold the files are locked first, then the files: the order of a save, which holds its connection's
+ * row when it stores a file. The caller took its turn with `takeEraseTurnPostgres` before its first row lock.
+ */
 export async function reclaimUnboundBlobsPostgres(client: PostgresClient, blobIds: string[]): Promise<void> {
+  if (blobIds.length === 0) {
+    return;
+  }
+  await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `SELECT DISTINCT bl.connector_instance_id FROM blobs bl
+       JOIN connector_instances ci ON ci.connector_instance_id = bl.connector_instance_id
+      WHERE bl.blob_id = ANY($1::text[]) AND ci.owner_subject_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM blob_bindings b WHERE b.blob_id = bl.blob_id)`,
+    [blobIds]
+  );
+  try {
+    for (const id of rows.map((row) => row.connector_instance_id).sort()) {
+      // biome-ignore lint/performance/noAwaitInLoops: one order for every delete.
+      await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], id);
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
   await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, blobIds));
 }
 
@@ -6800,7 +6823,8 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       storageTarget,
       stream,
       recordId,
-      postgresOwnerErasure(connectorInstance, stream, recordId)
+      postgresOwnerErasure(connectorInstance, stream, recordId),
+      (client) => takeEraseTurnPostgres(client, { connectorInstanceId: connectorInstance, recordKey: recordId, stream })
     );
     if (outcome.changed) {
       const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -7240,6 +7264,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
+            await takeEraseTurnPostgres(client, { connectorInstanceId, stream });
             const unbound = await client.query<{ blob_id: string }>(
               "DELETE FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2 RETURNING blob_id",
               [connectorInstanceId, stream]
@@ -7260,12 +7285,9 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
             // THIS delete unbound (above), not to rows this instance uploaded:
             // content addressing means the last connection to release a shared
             // row is often not the one that created it.
-            await applyStoredByDeltasPostgres(
+            await reclaimUnboundBlobsPostgres(
               client,
-              await deleteUnreferencedBlobsPostgres(
-                client,
-                unbound.rows.map((row) => row.blob_id)
-              )
+              unbound.rows.map((row) => row.blob_id)
             );
           },
           { lockConnectorInstanceId: connectorInstanceId }
@@ -7599,14 +7621,43 @@ async function listFileSharersPostgres(client: PostgresClient, connectorInstance
  * Let one delete at a time work on connections that share files. Each delete holds its own connection's row from its
  * start (its record deletes write that row through a trigger) and later needs the rows of the others, so two such
  * deletes could each wait for the other. Only deletes take these locks: a sync of a sharing connection never waits here.
+ * The erase of a record or a stream joins with `takeEraseTurnPostgres`.
  *
  * The caller holds this connection's write lock, so this connection can start to share a file only before this read. A
  * connection that joins later has not begun its own delete, and that delete then finds this connection in its list.
  */
 export async function takeDeleteTurnPostgres(client: PostgresClient, connectorInstanceId: string): Promise<void> {
-  const ids = [connectorInstanceId, ...(await listFileSharersPostgres(client, connectorInstanceId))].sort();
+  await takeTurnsPostgres(client, [connectorInstanceId, ...(await listFileSharersPostgres(client, connectorInstanceId))]);
+}
+
+/**
+ * The same turn for a delete that keeps its connection: the erase of one record (`recordKey`), or of a stream's files.
+ * It changes another connection's row only when that connection holds a file that nothing but the erased records uses:
+ * the file goes, and leaves that connection's figure. Any other erase takes no turn and does not wait for a long delete.
+ * Call it before the first row lock of the transaction.
+ */
+export async function takeEraseTurnPostgres(
+  client: PostgresClient,
+  { connectorInstanceId, recordKey = null, stream }: { connectorInstanceId: string; recordKey?: string | null; stream: string }
+): Promise<void> {
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `SELECT DISTINCT bl.connector_instance_id FROM blob_bindings b JOIN blobs bl ON bl.blob_id = b.blob_id
+      WHERE b.connector_instance_id = $1 AND b.stream = $2 AND ($3::text IS NULL OR b.record_key = $3)
+        AND bl.connector_instance_id <> $1
+        AND NOT EXISTS (
+          SELECT 1 FROM blob_bindings other WHERE other.blob_id = b.blob_id
+            AND NOT (other.connector_instance_id = $1 AND other.stream = $2 AND ($3::text IS NULL OR other.record_key = $3))
+        )`,
+    [connectorInstanceId, stream, recordKey]
+  );
+  if (rows.length > 0) {
+    await takeTurnsPostgres(client, [connectorInstanceId, ...rows.map((row) => row.connector_instance_id)]);
+  }
+}
+
+async function takeTurnsPostgres(client: PostgresClient, connectorInstanceIds: readonly string[]): Promise<void> {
   try {
-    for (const id of ids) {
+    for (const id of [...connectorInstanceIds].sort()) {
       // biome-ignore lint/performance/noAwaitInLoops: one order for every delete.
       await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [connectorInstanceAdvisoryLockKey(`delete:${id}`)]);
     }

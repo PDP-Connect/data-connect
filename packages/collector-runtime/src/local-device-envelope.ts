@@ -9,7 +9,13 @@ import type { EmittedMessage, RecordData } from "@pdpp/connector-protocol";
 import type { TerminalRunCommitEnvelopeInput as TerminalRunCommitEnvelopeV1Input } from "./terminal-run-commit.ts";
 import { canonicalTerminalRunCommitEnvelope as canonicalV1Envelope } from "./terminal-run-commit.ts";
 
-export interface LocalDeviceRecordEnvelope {
+/** What a connector asks the server to check before it applies a record. Only a server that lists CONDITIONAL_RECORDS does. */
+export type RecordConditions = Pick<
+  Extract<EmittedMessage, { type: "RECORD" }>,
+  "missing_fields" | "only_if_absent" | "replaced_by"
+>;
+
+export interface LocalDeviceRecordEnvelope extends RecordConditions {
   batch_id: string;
   batch_seq: number;
   body_hash: string;
@@ -47,8 +53,22 @@ export interface LocalDeviceIngestBatchRequest {
   body_hash: string;
   connector_id: string;
   device_id: string;
-  records: Pick<LocalDeviceRecordEnvelope, "data" | "emitted_at" | "op" | "record_key" | "stream">[];
+  records: (Pick<LocalDeviceRecordEnvelope, "data" | "emitted_at" | "op" | "record_key" | "stream"> &
+    RecordConditions)[];
   source_instance_id: string;
+}
+
+/** The conditions of a record that has any. Nothing is added to another one, so its hashes and digests stay as they were. */
+export function recordConditions(record: RecordConditions): RecordConditions {
+  return {
+    ...(record.missing_fields === undefined ? {} : { missing_fields: record.missing_fields }),
+    ...(record.only_if_absent === undefined ? {} : { only_if_absent: record.only_if_absent }),
+    ...(record.replaced_by === undefined ? {} : { replaced_by: record.replaced_by }),
+  };
+}
+
+export function isConditionalRecord(record: RecordConditions): boolean {
+  return Object.keys(recordConditions(record)).length > 0;
 }
 
 export function canonicalJson(value: unknown): string {
@@ -137,10 +157,14 @@ export interface RecordDeliveryDigests {
  * that did not change.
  */
 export function recordDeliveryDigests(
-  record: Pick<LocalDeviceRecordEnvelope, "data" | "op" | "record_key" | "stream">
+  record: Pick<LocalDeviceRecordEnvelope, "data" | "op" | "record_key" | "stream"> & RecordConditions
 ): RecordDeliveryDigests {
   return {
-    content: shortDigest([record.op === "delete" ? "delete" : "upsert", record.data]),
+    content: shortDigest([
+      record.op === "delete" ? "delete" : "upsert",
+      record.data,
+      ...(isConditionalRecord(record) ? [recordConditions(record)] : []),
+    ]),
     record: shortDigest([record.stream, record.record_key]),
   };
 }
@@ -163,6 +187,7 @@ export function buildLocalDeviceRecordEnvelope(input: BuildLocalDeviceRecordEnve
     data: toNormalizedRecordData(input.record.data),
     emitted_at: input.record.emitted_at,
     ...(input.record.op === "delete" ? { op: "delete" as const } : {}),
+    ...recordConditions(input.record),
     record_key: canonicalRecordKey(input.record.key),
     stream: input.record.stream,
   };
@@ -208,15 +233,18 @@ export function buildLocalDeviceIngestBatchRequest(
     data: record.data,
     emitted_at: record.emitted_at,
     ...(record.op === "delete" ? { op: record.op } : {}),
+    ...recordConditions(record),
     record_key: record.record_key,
     stream: record.stream,
   }));
   return {
     batch_id: input.batchId,
     batch_seq: input.batchSeq,
-    // The server rebuilds the envelope hash from the fields it knows, and `op` is not one of them. It also takes the hash of
-    // the records as sent, so a batch with a delete uses that one.
-    body_hash: hashCanonicalJson(records.some((record) => record.op === "delete") ? records : input.records),
+    // The server rebuilds the envelope hash from the fields it knows, and neither `op` nor a condition is one of them. It
+    // also takes the hash of the records as sent, so a batch with one of these uses that one.
+    body_hash: hashCanonicalJson(
+      records.some((record) => record.op === "delete" || isConditionalRecord(record)) ? records : input.records
+    ),
     connector_id: input.connectorId,
     device_id: input.deviceId,
     records,

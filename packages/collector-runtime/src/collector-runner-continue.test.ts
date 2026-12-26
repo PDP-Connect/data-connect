@@ -31,13 +31,17 @@ const POLICY = {
 const EXECUTION_ROOT = join(import.meta.dirname, "..");
 
 interface SourceRecord {
+  /** Emitted, as a real connector does, only when START lists CONDITIONAL_RECORDS. */
+  conditions?: { only_if_absent?: true; replaced_by?: string[] };
   data?: Record<string, unknown>;
   key: string;
   op?: "delete";
 }
 
 interface SentRecord extends SourceRecord {
+  only_if_absent?: true;
   record_key: string;
+  replaced_by?: string[];
   stream: string;
 }
 
@@ -56,15 +60,17 @@ const killDriver = () => {
   if (driver > 1 && process.ppid === driver) process.kill(driver, "SIGKILL");
 };
 const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-process.stdin.once("data", () => {
-  const records = JSON.parse(readFileSync(sourcePath, "utf8"));
+process.stdin.once("data", (chunk) => {
+  const start = JSON.parse(String(chunk).split("\\n")[0]);
+  const conditional = start.protocol_capabilities?.includes("CONDITIONAL_RECORDS");
+  const records = JSON.parse(readFileSync(sourcePath, "utf8")).filter((record) => conditional || !record.conditions);
   records.forEach((record, index) => {
     if (String(index) === killAfter) killDriver();
     const data = { ...record.data };
     if (data.read_at === "$now") data.read_at = process.hrtime.bigint().toString();
     write({
       type: "RECORD", stream: "messages", key: record.key, data,
-      ...(record.op ? { op: record.op } : {}), emitted_at: new Date().toISOString(),
+      ...(record.op ? { op: record.op } : {}), ...record.conditions, emitted_at: new Date().toISOString(),
     });
   });
   write({ type: "STATE", stream: "messages", cursor: "end-of-history" });
@@ -130,6 +136,8 @@ async function startFixture(t: TestContext) {
   const server = {
     beforeIngest: null as ((apply: () => void) => void) | null,
     beforeCommit: null as ((apply: () => void) => void) | null,
+    /** What the server lists with the state. An older server lists nothing, and drops the conditions of a record. */
+    capabilities: null as string[] | null,
     commits: [] as Record<string, unknown>[],
     connectorInstanceId: "cin-1",
     gaps: new Set<string>(),
@@ -196,7 +204,11 @@ async function startFixture(t: TestContext) {
         }
         takePosition(body.state);
       }
-      answer(200, { connector_instance_id: server.connectorInstanceId, state: server.state });
+      answer(200, {
+        connector_instance_id: server.connectorInstanceId,
+        ...(server.capabilities ? { protocol_capabilities: server.capabilities } : {}),
+        state: server.state,
+      });
     } else if (url.endsWith("/heartbeat")) {
       server.heartbeats.push(body as unknown as (typeof server.heartbeats)[number]);
       answer(200, { status: "accepted" });
@@ -223,6 +235,13 @@ async function startFixture(t: TestContext) {
       const apply = () => {
         for (const record of records) {
           server.sent.push(record);
+          const kept =
+            server.capabilities !== null &&
+            ((record.replaced_by?.some((key) => !server.records.has(key)) ?? false) ||
+              (record.only_if_absent === true && server.records.has(record.record_key)));
+          if (kept) {
+            continue;
+          }
           if (record.op === "delete") {
             server.records.delete(record.record_key);
           } else {
@@ -978,3 +997,84 @@ for (const [reason, refusal] of [
     assert.ok(new LocalDeviceOutbox({ path: queuePath }).summary({ sourceInstanceId: SOURCE_ID }).deadLetter > 0);
   });
 }
+
+const CONDITIONAL = ["CONDITIONAL_RECORDS"];
+const OLD_PHOTO: SourceRecord = { data: { text: "old form" }, key: "old" };
+const NEW_PHOTO: SourceRecord = { data: { text: "new form" }, key: "new" };
+const OLD_IS_REPLACED: SourceRecord = { conditions: { replaced_by: ["new"] }, key: "old", op: "delete" };
+const PARTIAL_COPY: SourceRecord = { conditions: { only_if_absent: true }, data: { text: "part" }, key: "whole" };
+
+test("a server that applies conditions gets them as the connector sent them", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  server.capabilities = CONDITIONAL;
+  server.records = sourceContent([OLD_PHOTO, { data: { text: "whole" }, key: "whole" }]);
+  await setSource([NEW_PHOTO, OLD_IS_REPLACED, PARTIAL_COPY]);
+
+  await run();
+
+  assert.deepEqual(
+    server.sent.map(({ only_if_absent, op, record_key, replaced_by }) => ({
+      only_if_absent,
+      op,
+      record_key,
+      replaced_by,
+    })),
+    [
+      { only_if_absent: undefined, op: undefined, record_key: "new", replaced_by: undefined },
+      { only_if_absent: undefined, op: "delete", record_key: "old", replaced_by: ["new"] },
+      { only_if_absent: true, op: undefined, record_key: "whole", replaced_by: undefined },
+    ]
+  );
+  assert.deepEqual(server.records, sourceContent([{ data: { text: "whole" }, key: "whole" }, NEW_PHOTO]));
+});
+
+test("with an older server the connector is not told of conditions, and both photos stay", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  server.records = sourceContent([OLD_PHOTO, { data: { text: "whole" }, key: "whole" }]);
+  await setSource([NEW_PHOTO, OLD_IS_REPLACED, PARTIAL_COPY]);
+
+  await run();
+
+  assert.deepEqual(keysOf(server.sent), ["new"]);
+  assert.deepEqual(server.records, sourceContent([OLD_PHOTO, { data: { text: "whole" }, key: "whole" }, NEW_PHOTO]));
+});
+
+test("entries with conditions wait while the server is taken back to an older version", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  server.capabilities = CONDITIONAL;
+  server.records = sourceContent([OLD_PHOTO]);
+  await setSource([NEW_PHOTO, OLD_IS_REPLACED]);
+  server.ingestStatus = 503;
+  await run({ outboxPolicy: { ...POLICY, maxDrainDurationMs: 20 } });
+  assert.deepEqual(server.sent, []);
+
+  server.ingestStatus = 201;
+  server.capabilities = null;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+    const waiting = await run({ outboxPolicy: { ...POLICY, maxDrainDurationMs: 50 } });
+    assert.equal(waiting.outboxSummary.deadLetter, 0, "waiting uses up no attempt");
+  }
+  assert.ok(server.records.has("old"), "the older server never got the delete it would have applied at once");
+  assert.ok(server.records.has("new"), "other entries go on");
+
+  server.capabilities = CONDITIONAL;
+  await run();
+  assert.deepEqual(server.records, sourceContent([NEW_PHOTO]), "the updated server gets it");
+});
+
+test("a delete that the server did not apply yet is asked again by the next scan", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  server.capabilities = CONDITIONAL;
+  server.records = sourceContent([OLD_PHOTO]);
+  // The scan stops at its limit, so no position is committed and the next one reads the same entries again.
+  const rest = history(LIMIT + 1);
+  await setSource([OLD_IS_REPLACED, ...rest]);
+  await run();
+  assert.ok(server.records.has("old"), "its replacement is not stored yet");
+
+  await setSource([NEW_PHOTO, OLD_IS_REPLACED, ...rest]);
+  await run();
+  assert.equal(server.records.has("old"), false);
+  assert.ok(server.records.has("new"));
+});
