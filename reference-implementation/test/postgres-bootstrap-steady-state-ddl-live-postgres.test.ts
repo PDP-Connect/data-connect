@@ -1190,6 +1190,43 @@ if (POSTGRES_URL) {
     );
   });
 
+  test("a start finishes the connection of old gaps that a crash left without one", async () => {
+    await withTemporaryPostgresDatabase(
+      { connectionString: POSTGRES_URL, databaseName: "boot_steady_gap_connection", closeConnections: closePostgresStorage },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery("INSERT INTO connectors (connector_id, manifest) VALUES ('gap-connector', '{}'::jsonb)");
+        await postgresQuery(
+          `INSERT INTO connector_instances
+             (connector_instance_id, owner_subject_id, connector_id, display_name,
+              source_kind, source_binding_key, created_at, updated_at)
+           VALUES ('cin-gap', 'owner-gap', 'gap-connector', 'Gap',
+                   'account', 'gap-binding', '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z')`
+        );
+        // What the crash left: the column is there, some rows are filled. One gap was saved again since then.
+        await postgresQuery("ALTER TABLE connector_detail_gaps ALTER COLUMN connector_instance_id DROP NOT NULL");
+        await postgresQuery(
+          `INSERT INTO connector_detail_gaps
+             (gap_id, connector_id, connector_instance_id, source_json, stream, record_key, status, created_at, updated_at)
+           VALUES ('filled', 'gap-connector', 'cin-gap', '{}', 's', 'a', 'pending', '2026-12-18', '2026-12-18'),
+                  ('empty', 'gap-connector', NULL, '{}', 's', 'b', 'pending', '2026-12-18', '2026-12-18'),
+                  ('empty-old', 'gap-connector', NULL, '{}', 's', 'c', 'pending', '2026-12-18', '2026-12-18'),
+                  ('saved-again', 'gap-connector', 'cin-gap', '{}', 's', 'c', 'recovered', '2026-12-19', '2026-12-19')`
+        );
+        await closePostgresStorage();
+
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        const gaps = await postgresQuery("SELECT gap_id, connector_instance_id FROM connector_detail_gaps ORDER BY gap_id");
+        assert.deepEqual(
+          gaps.rows,
+          ["empty", "filled", "saved-again"].map((gap) => ({ connector_instance_id: "cin-gap", gap_id: gap }))
+        );
+        await assert.rejects(postgresQuery("UPDATE connector_detail_gaps SET connector_instance_id = NULL"), { code: "23502" });
+        assert.deepEqual(await captureBootstrapDdl(databaseUrl), [], "the next start changes nothing");
+      }
+    );
+  });
+
   test("an older database whose upgrade keeps getting stopped still ends at the current schema, with its data filled in", async () => {
     await withTemporaryPostgresDatabase(
       {
@@ -1202,6 +1239,7 @@ if (POSTGRES_URL) {
         // transaction, some in the steps after it that commit on their own.
         const addedLater = [
           ["connectors", "definition_incarnation"],
+          ["connector_detail_gaps", "connector_instance_id"],
           ["connector_instances", "records_renamed_at"],
           ["grants", "grant_digest"],
           ["people", "known_browser_revision"],

@@ -8454,26 +8454,37 @@ async function migratePostgresConnectorDetailGapInstanceColumns(scope: SystemSco
     WHERE status = 'in_progress'
       AND lease_run_id IS NULL AND lease_id IS NULL AND lease_expires_at IS NULL
   `);
-  const hasInstance = await hasPostgresColumn(client, "connector_detail_gaps", "connector_instance_id");
-  if (!hasInstance) {
-    await ensurePostgresColumns(client, "connector_detail_gaps", [
-      { definition: "TEXT", name: "connector_instance_id" },
-    ]);
-    const rows = await client.query("SELECT gap_id, connector_id FROM connector_detail_gaps ORDER BY gap_id");
-    const instanceIds = new Map();
-    const resolveInstanceId = async (connectorId: string): Promise<string> => {
-      if (!instanceIds.has(connectorId)) {
-        instanceIds.set(connectorId, await defaultConnectorInstanceIdForBackfill(scope, client, connectorId));
-      }
-      return instanceIds.get(connectorId);
-    };
-    await sequentially(rows.rows, async (row) => {
-      await client.query("UPDATE connector_detail_gaps SET connector_instance_id = $1 WHERE gap_id = $2", [
-        await resolveInstanceId(row.connector_id),
-        row.gap_id,
+  // The column is nullable only until every row has its connection. An older start added it and filled the rows in
+  // separate commits, so a crash could leave it present, nullable and partly empty: the missing NOT NULL is what says
+  // that the filling is not finished, not the missing column.
+  const instanceColumn = await client.query<{ filled: boolean }>(
+    `SELECT attnotnull AS filled FROM pg_attribute
+      WHERE attrelid = to_regclass('connector_detail_gaps') AND attname = 'connector_instance_id' AND NOT attisdropped`
+  );
+  if (instanceColumn.rows[0]?.filled !== true) {
+    await client.query("BEGIN");
+    try {
+      await ensurePostgresColumns(client, "connector_detail_gaps", [
+        { definition: "TEXT", name: "connector_instance_id" },
       ]);
-    });
-    await client.query("ALTER TABLE connector_detail_gaps ALTER COLUMN connector_instance_id SET NOT NULL");
+      // A gap may have been saved again, with its connection, since the crash. The index would refuse the filled row;
+      // the step below removes the duplicate and builds the index again.
+      await dropPostgresIndexesIfPresent(client, "connector_detail_gaps", ["uniq_pg_connector_detail_gaps_identity"]);
+      const connectors = await client.query<{ connector_id: string }>(
+        "SELECT DISTINCT connector_id FROM connector_detail_gaps WHERE connector_instance_id IS NULL ORDER BY connector_id"
+      );
+      await sequentially(connectors.rows, async ({ connector_id: connectorId }) => {
+        await client.query(
+          "UPDATE connector_detail_gaps SET connector_instance_id = $1 WHERE connector_id = $2 AND connector_instance_id IS NULL",
+          [await defaultConnectorInstanceIdForBackfill(scope, client, connectorId), connectorId]
+        );
+      });
+      await client.query("ALTER TABLE connector_detail_gaps ALTER COLUMN connector_instance_id SET NOT NULL");
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
   }
 
   // Drop the identity index BEFORE reconciling duplicates so the DELETE can
