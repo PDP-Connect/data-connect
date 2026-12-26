@@ -197,7 +197,7 @@ function CollectorPage({
   return (
     <ListPage
       intro="A collector runs on a phone or computer that holds data DataConnect can’t reach from here, and sends it to DataConnect. Setting one up needs a terminal on that device."
-      title={<>Collectors on your devices <span className="text-muted-foreground">Early</span></>}
+      title="Collectors on your devices"
       trail={developersTrail({ label: "Collectors on your devices" })}
 
     >

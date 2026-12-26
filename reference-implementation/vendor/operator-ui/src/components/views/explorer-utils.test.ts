@@ -38,8 +38,13 @@ test("buildBlobAffordance links only granted declared blob fields", () => {
     { fieldName: "blob_ref", href: "/v1/blobs/blob_1", sizeBytes: null, state: "available" }
   );
   assert.deepEqual(
+    buildBlobAffordance({ blob_ref: { blob_id: "blob 2" } }, [{ granted: true, name: "blob_ref", type: "blob" }], "cin_a&b"),
+    { fieldName: "blob_ref", href: "/v1/blobs/blob%202?instance_id=cin_a%26b", sizeBytes: null, state: "available" }
+  );
+  // The server refuses a file request that names no account, so no such link is shown.
+  assert.equal(
     buildBlobAffordance({ blob_ref: { blob_id: "blob_2" } }, [{ granted: true, name: "blob_ref", type: "blob" }]),
-    { fieldName: "blob_ref", href: "/v1/blobs/blob_2", sizeBytes: null, state: "available" }
+    null
   );
 
   assert.deepEqual(

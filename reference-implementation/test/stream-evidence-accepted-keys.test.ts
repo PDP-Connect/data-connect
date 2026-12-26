@@ -415,7 +415,7 @@ test("STREAM_EVIDENCE: intra-run duplicate keys claimed honestly (emitted:1) pas
   }
 });
 
-test("STREAM_EVIDENCE: a permanently-rejected record cannot be claimed as emitted (fail before / pass after)", async () => {
+test("STREAM_EVIDENCE: a run that claims fewer records than it sent is rejected, also when the RS refused the rest", async () => {
   const { server, asUrl, rsUrl, ownerToken } = await setupServer();
   try {
     const m = manifest("stream-evidence-rejected-record");
@@ -423,8 +423,8 @@ test("STREAM_EVIDENCE: a permanently-rejected record cannot be claimed as emitte
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-stream-evidence-rejected-"));
     // m-bad's data.id ("wrong-id") does not match its key ("m-bad") --
     // assertRecordIdentity (server/record-expand-helpers.ts) permanently
-    // rejects it at ingest as invalid_record_identity. Only m-good is
-    // durably accepted, so claiming emitted:2 must fail.
+    // rejects it at ingest as invalid_record_identity. The runtime moves it
+    // from emitted to gapped itself, so claiming emitted:1 leaves out a record.
     const connectorPath = writeConnectorStub(
       tmpDir,
       `
@@ -432,7 +432,7 @@ test("STREAM_EVIDENCE: a permanently-rejected record cannot be claimed as emitte
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-good', data: { id: 'm-good' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-bad', data: { id: 'wrong-id' }, emitted_at: new Date().toISOString() }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 2, unchanged: 0, gapped: 0, unaccounted: 0 } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 1, unchanged: 0, gapped: 0, unaccounted: 1 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 3 }) + '\\n');
   rl.close();
   process.exit(0);
@@ -456,7 +456,7 @@ test("STREAM_EVIDENCE: a permanently-rejected record cannot be claimed as emitte
       } catch (err) {
         rejection = err as RuntimeRejectionError;
       }
-      assert.ok(rejection, "claiming emitted:2 when the RS permanently rejected one record must be rejected");
+      assert.ok(rejection, "claiming emitted:1 for two sent records must be rejected");
       assert.match(rejection?.message || "", EMITTED_MISMATCH_PATTERN);
       assert.equal(rejection?.failure_reason, "connector_protocol_violation");
     } finally {
@@ -467,7 +467,7 @@ test("STREAM_EVIDENCE: a permanently-rejected record cannot be claimed as emitte
   }
 });
 
-test("STREAM_EVIDENCE: a run that honestly claims only the accepted record (emitted:1) passes despite a sibling rejection", async () => {
+test("STREAM_EVIDENCE: a run that claims both records it sent passes when the RS refused one, which then counts as gapped", async () => {
   const { server, asUrl, rsUrl, ownerToken } = await setupServer();
   try {
     const m = manifest("stream-evidence-rejected-record-honest");
@@ -480,7 +480,7 @@ test("STREAM_EVIDENCE: a run that honestly claims only the accepted record (emit
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-good', data: { id: 'm-good' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-bad', data: { id: 'wrong-id' }, emitted_at: new Date().toISOString() }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 1, unchanged: 0, gapped: 0, unaccounted: 1 } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 2, unchanged: 0, gapped: 0, unaccounted: 0 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 3 }) + '\\n');
   rl.close();
   process.exit(0);
@@ -500,6 +500,11 @@ test("STREAM_EVIDENCE: a run that honestly claims only the accepted record (emit
         state: null,
       })) as RuntimeRunConnectorResult;
       assert.equal(result.status, "succeeded");
+      assert.deepEqual(
+        result.known_gaps?.map((gap) => [gap.kind, gap.stream]),
+        [["detail_gap", "message_bodies"]],
+        "the refused record is missing"
+      );
     } finally {
       rmSync(tmpDir, { force: true, recursive: true });
     }

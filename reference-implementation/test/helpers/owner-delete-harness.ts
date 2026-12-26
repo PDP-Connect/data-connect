@@ -244,7 +244,7 @@ async function runHarness(
 							grant_version: "0.2.0",
 							access_mode: "continuous",
 							purpose_code: "https://pdpp.dev/purpose/personalization",
-							source: native.source_declaration.source,
+							source: { id: native.source_declaration.source.id },
 							streams: [
 								{
 									fields: FIELDS,

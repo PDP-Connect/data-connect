@@ -24,8 +24,8 @@ import { writeLauncher } from "./ensure-console-stack.js"
 import { writeLaunchScript } from "./ensure-reference-stack.js"
 
 const SERVER_SOURCE = `
-require("node:fs").writeFileSync(process.env.TEST_PID_FILE, String(process.pid))
 require("node:fs").writeFileSync(process.env.TEST_PID_FILE + ".launcher", process.env.PDPP_LAUNCHER_PID ?? "")
+require("node:fs").writeFileSync(process.env.TEST_PID_FILE, String(process.pid))
 setInterval(() => {}, 1000)
 `
 

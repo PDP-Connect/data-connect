@@ -89,7 +89,7 @@ const ENDING_DISPOSITION_REQUIRED = "Say whether the app may keep the data or mu
 
 // Token-level inactive reasons: the bearer string itself is bad (not just the
 // grant state). These always yield 401 regardless of grant_id match.
-const TOKEN_LEVEL_INACTIVE = new Set(["token_revoked", "token_expired"]);
+const TOKEN_LEVEL_INACTIVE = new Set(["token_revoked", "token_expired", "fresh_consent_required"]);
 
 type RevokeAuthDecision = { allow: true } | { allow: false; status: number; code: string; message: string };
 

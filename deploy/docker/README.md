@@ -332,9 +332,6 @@ own Compose file. For a quickstart container, make a network with
 4. When the page says that the import or the first sync is complete, choose **Open
    records**. If you see your records, the server works.
 
-Data sources that copy from your own computer or phone are hidden at first. An admin turns
-them on under Settings > Early features.
-
 Next, [connect an assistant](../../README.md#connect-an-assistant).
 
 ## Logs

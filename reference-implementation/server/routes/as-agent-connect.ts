@@ -23,7 +23,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { exec, getMany, getOne, referenceQueries } from "../../lib/db.ts";
-import { parsePendingConsentRequestUri, pendingRowNamesPerson } from "../auth.ts";
+import { introspect, parsePendingConsentRequestUri, pendingRowNamesPerson } from "../auth.ts";
 import { normalizeAbsentOnlyExpiry } from "../core-source-authorization.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -311,6 +311,11 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       new Date().toISOString(),
     ]);
     return Boolean(row?.ok);
+  };
+  /** When the token ends, so that the app can tell the person before it asks again. */
+  const tokenEnd = async (accessToken: string): Promise<string | null> => {
+    const { exp } = await introspect(accessToken);
+    return typeof exp === "number" ? new Date(exp * 1000).toISOString() : null;
   };
   const revokeTokenIfNoLiveSibling = async (
     tokenId: string | undefined,
@@ -853,7 +858,13 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
         const reply = await replayStoredResponse(id, attempt.responseJson);
         return { body: withToken(reply), outcome: "approved", replay: true };
       }
-      const reply = { grant: attempt.grant, grant_id: attempt.grantId, token_type: "Bearer" };
+      const expiresAt = await tokenEnd(accessToken);
+      const reply = {
+        ...(expiresAt ? { expires_at: expiresAt } : {}),
+        grant: attempt.grant,
+        grant_id: attempt.grantId,
+        token_type: "Bearer",
+      };
       const body = withToken(reply);
       const responseJson = JSON.stringify(reply);
       if (isPostgresStorageBackend()) {

@@ -19,10 +19,6 @@ function asString(value: FormDataEntryValue | null): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function asSourceKind(value: FormDataEntryValue | null): "connector" | "provider_native" {
-  return asString(value) === "provider_native" ? "provider_native" : "connector";
-}
-
 function asRetentionOnExpiry(value: FormDataEntryValue | null): "delete" | "anonymize" | "" {
   const action = asString(value);
   if (action === "" || action === "delete" || action === "anonymize") {
@@ -45,7 +41,6 @@ function readDraft(formData: FormData) {
     retention: asString(formData.get("retention")),
     retentionOnExpiry: asRetentionOnExpiry(formData.get("retention_on_expiry")),
     sourceId: asString(formData.get("source_id")),
-    sourceKind: asSourceKind(formData.get("source_kind")),
     streamName: asString(formData.get("stream_name")),
     view: asString(formData.get("view")),
   };

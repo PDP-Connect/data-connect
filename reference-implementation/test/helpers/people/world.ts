@@ -425,7 +425,7 @@ async function seedPerson(
 				access_mode: "continuous",
 				purpose_code: "https://pdpp.dev/purpose/personalization",
 				purpose_description: purpose,
-				source: { id: manifest.source.id, kind: "connector" },
+				source: { id: manifest.source.id },
 				streams: [
 					{
 						fields: ["id", "received_at", "subject"],

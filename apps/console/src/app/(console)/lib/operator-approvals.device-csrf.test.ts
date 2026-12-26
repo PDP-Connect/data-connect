@@ -27,7 +27,7 @@ let approvePendingApproval: Approvals["approvePendingApproval"];
 let denyPendingApproval: Approvals["denyPendingApproval"];
 let listPendingApprovals: RefClient["listPendingApprovals"];
 
-const CLIENT_ID = "dataconnect-console";
+const CLIENT_ID = "pdpp_cli";
 const seenApprovals = new Set<string>();
 
 test.before(async () => {

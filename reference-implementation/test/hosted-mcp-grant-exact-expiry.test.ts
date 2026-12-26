@@ -88,7 +88,7 @@ test("the owner's end is on the review, the grant and nothing later", async (t) 
           access_mode: accessMode,
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Owner chosen end",
-          source: { id: manifest.connector_id, kind: "connector" },
+          source: { id: manifest.connector_id },
           streams: [{ name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",
         },

@@ -233,13 +233,9 @@ test("PDPP CLI smoke", async (t) => {
       await seedNorthstar(nativeManifest);
       const approved = await issueNorthstarClientGrant(asUrl, nativeManifest);
 
-      getDb()
-        .prepare(`
-        UPDATE tokens
-        SET expires_at = ?
-        WHERE token_id = ?
-      `)
-        .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
+      const end = new Date(Date.now() - 60_000).toISOString();
+      getDb().prepare("UPDATE grants SET expires_at = ? WHERE grant_id = ?").run(end, approved.grant.grant_id);
+      getDb().prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?").run(end, accessTokenIdOf(approved.token));
 
       const result = await runCli([
         "auth",

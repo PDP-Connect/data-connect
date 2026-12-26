@@ -1305,10 +1305,10 @@ test("POST /oauth/authorize/mcp-package narrows every child grant to single_use 
     });
     assert.equal(status, 200);
     assert.equal(body.refresh_token, undefined, "a package containing single_use grants never issues refresh tokens");
-    assert.equal(body.expires_in, undefined, "the response omits expires_in when the package bearer has no expiry");
+    assert.ok(Number(body.expires_in) > 0 && Number(body.expires_in) <= 86_400, "the token ends with its 24-hour grants");
     const introspection = await introspectAccessToken(asUrl, stringField(body, "access_token"));
     assert.equal(introspection.active, true);
-    assert.equal(Object.hasOwn(introspection, "exp"), false, "introspection omits exp when storage has no expiry");
+    assert.equal(typeof introspection.exp, "number");
     const access = mustExist(
       await getGrantPackageAccess(body.grant_package_id),
       "package access must exist"

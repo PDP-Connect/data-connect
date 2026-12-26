@@ -47,8 +47,10 @@ import {
   executeExploreUpcoming,
   InvalidCompositeCursorError,
 } from "../../operations/rs-explore-timeline/index.ts";
+import { executeExploreWordSearch, executeWordSearchUpcoming } from "../../operations/rs-explore-word-search/index.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
 import { buildExploreRecordBucketsDeps, buildExploreTimelineDeps } from "../explore-timeline-substrate.ts";
+import { buildWordSearchDeps } from "../explore-word-search.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -779,12 +781,39 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // The first cursor of the Upcoming trail this page's Upcoming head is shown with: its ordering must match.
         const upcomingTrailHead = parseQueryCursor(req.query, "upcoming_trail_head");
 
+        // Only the records that contain these words, newest first. `rewind` returns the cursor's screen as it was shown;
+        // `fill` goes on searching for the rest of that screen; a cursor alone starts the next screen.
+        const words = typeof req.query.q === "string" ? req.query.q.trim() : "";
+        const wordSearch = words ? await buildWordSearchDeps(ctx.ownerPersonScope(req), words) : null;
+        if (wordSearch && !upcomingCursor) {
+          const unfilled = req.query.fill === "1" ? "fill" : "next";
+          res.json(
+            await executeExploreWordSearch(
+              {
+                connectionIds,
+                cursor,
+                excludeConnectionIds,
+                excludeStreams,
+                limit,
+                read: rewindToFirstPage ? "again" : unfilled,
+                streams,
+                upcomingLimit,
+              },
+              wordSearch
+            )
+          );
+          return;
+        }
+
         const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req), req.headers?.[BROWSE_TEXT_HEADER] === "1");
 
         if (upcomingCursor) {
           // Page the rest of the bounded future set with the upcoming limit so one
           // "Load more upcoming" reveals everything remaining (not 32 at a time).
-          const upcomingPage = await executeExploreUpcoming({ limit: upcomingLimit ?? limit, upcomingCursor }, deps);
+          const upcomingInput = { limit: upcomingLimit ?? limit, upcomingCursor };
+          const upcomingPage = wordSearch
+            ? await executeWordSearchUpcoming(upcomingInput, wordSearch)
+            : await executeExploreUpcoming(upcomingInput, deps);
           // Shape to the same response contract: the feed fields are empty (this is
           // an upcoming-only page), and the client carries upcoming_total from page 1.
           res.json({

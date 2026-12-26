@@ -62,6 +62,8 @@ const EXPECTED_CODE_TO_STATUS = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
+  // Other content under an accepted version, by registration or by install.
+  declaration_equivocation: 409,
   connector_version_not_current: 403,
   // A person who is not an admin asked to replace an installed package (only an admin may).
   connector_replace_needs_admin: 403,

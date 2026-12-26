@@ -86,6 +86,8 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
   device_source_instances: "connector_instance_id",
   grant_connector_state: "connector_instance_id",
   lexical_search_index: "connector_instance_id",
+  // The rows of the SQLite word index as FTS5 keeps them: c1 is its second column, connector_instance_id.
+  lexical_search_index_content: "c1",
   lexical_search_meta: "connector_instance_id",
   manifest_write_violations: "connector_instance_id",
   provider_invalidation_proofs: "connection_id",
@@ -126,7 +128,6 @@ export const BY_OTHER_KEY: Readonly<Record<string, string>> = {
     "a random handle; the blob holds connection ids and positions, and every read through it applies the person filter again (explore-timeline-substrate.ts)",
   grant_package_members: "package_id -> grant_packages.subject_id",
   lexical_search_index_config: "SQLite FTS5 shadow table of lexical_search_index",
-  lexical_search_index_content: "SQLite FTS5 shadow table of lexical_search_index",
   lexical_search_index_data: "SQLite FTS5 shadow table of lexical_search_index",
   lexical_search_index_docsize: "SQLite FTS5 shadow table of lexical_search_index",
   lexical_search_index_idx: "SQLite FTS5 shadow table of lexical_search_index",

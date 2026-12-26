@@ -570,7 +570,7 @@ test("a pushed authorization request that names a person's connection is link-on
 	const parBody = (instanceId: string, purpose: string) => ({
 		authorization_details: [{
 			access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", purpose_description: purpose,
-			source: { id: gmailManifest().source.id, kind: "connector" },
+			source: { id: gmailManifest().source.id },
 			streams: [{ fields: ["id"], instance_ids: [instanceId], name: "messages" }],
 			type: "https://pdpp.dev/data-access",
 		}],
@@ -1848,7 +1848,7 @@ peopleTest(
 		const ownReads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
-			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/blobs/${a.blobId}?connector_id=gmail&instance_id=${a.connectionId}`,
 		];
 		for (const path of ownReads) {
 			const own = await aToken.rs(path);
@@ -1861,7 +1861,7 @@ peopleTest(
 		const reads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&instance_id=${a.connectionId}`,
-			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/blobs/${a.blobId}?connector_id=gmail&instance_id=${a.connectionId}`,
 		];
 		for (const path of reads) {
 			const response = await bToken.rs(path);

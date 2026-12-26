@@ -35,7 +35,12 @@ test("two reads of facts in a row are identical", { skip: !consoleBuildId(repoRo
           const owner = await browser.newContext()
           await signIn(owner, stack)
           const seeded = await seedScene(scene, stack, owner)
-          const first = await worldFacts(stack, owner.request, seeded.connections)
+          // The search index finishes by itself after the data came in, and the facts say so: two reads around that moment differ rightly.
+          let first = await worldFacts(stack, owner.request, seeded.connections)
+          for (const end = Date.now() + 30_000; JSON.stringify(first.storage).includes("building") && Date.now() < end; ) {
+            await new Promise(done => setTimeout(done, 250))
+            first = await worldFacts(stack, owner.request, seeded.connections)
+          }
           const second = await worldFacts(stack, owner.request, seeded.connections)
           type ComparableFacts = Omit<typeof first, "sceneTime"> & { sceneTime?: typeof first.sceneTime }
           const one: ComparableFacts = { ...first }

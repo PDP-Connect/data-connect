@@ -236,7 +236,7 @@ async function startPendingConsent(asUrl: string): Promise<string> {
           access_mode: "single_use",
           purpose_code: "https://pdpp.dev/purpose/test",
           purpose_description: "test",
-          source: { id: SPOTIFY_MANIFEST.connector_id, kind: "connector" },
+          source: { id: SPOTIFY_MANIFEST.connector_id },
           streams: [{ fields: ["*"], name: "top_artists" }],
           type: "https://pdpp.dev/data-access",
         },
@@ -941,7 +941,7 @@ test("BFF device flow: JSON-encoded /device/approve with owner session succeeds 
     assert.ok(session.sessionCookie);
 
     const deviceRes = await fetch(`${asUrl}/oauth/device_authorization`, {
-      body: JSON.stringify({ client_id: "dataconnect-console" }),
+      body: JSON.stringify({ client_id: "pdpp_cli" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
@@ -963,7 +963,7 @@ test("BFF device flow: JSON-encoded /device/approve with owner session succeeds 
 
     const tokenRes = await fetch(`${asUrl}/oauth/token`, {
       body: JSON.stringify({
-        client_id: "dataconnect-console",
+        client_id: "pdpp_cli",
         device_code: device.device_code,
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       }),
@@ -983,7 +983,7 @@ test("BFF device flow: form-encoded /device/approve without CSRF token still 403
     const session = await login(asUrl, TEST_PASSWORD);
     assert.ok(session.sessionCookie);
     const deviceRes = await fetch(`${asUrl}/oauth/device_authorization`, {
-      body: JSON.stringify({ client_id: "dataconnect-console" }),
+      body: JSON.stringify({ client_id: "pdpp_cli" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });
@@ -1004,7 +1004,7 @@ test("BFF device flow: form-encoded /device/approve without CSRF token still 403
 test("BFF device flow: /device/approve without owner session is rejected with 401", async () => {
   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
     const deviceRes = await fetch(`${asUrl}/oauth/device_authorization`, {
-      body: JSON.stringify({ client_id: "dataconnect-console" }),
+      body: JSON.stringify({ client_id: "pdpp_cli" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });

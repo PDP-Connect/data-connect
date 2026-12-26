@@ -65,7 +65,6 @@ Options shared by most subcommands:
   --format json|table    Output format (default: json when piped, table when TTY)
 
 Grant request options (pdpp agent request):
-  --source-kind <kind>   connector | provider_native
   --source-id <id>       Source identifier from /v1/connectors
   --streams <s1,s2,...>  Comma-separated stream names
   --purpose <text>       Owner-readable one-sentence purpose description
@@ -151,21 +150,12 @@ function flagString(value: string | true | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-interface SourceFromFlags {
-  id: string;
-  kind: "connector" | "provider_native";
-}
-
-function requireSourceFromFlags(flags: CliFlags): SourceFromFlags {
-  const kind = flags["source-kind"] || null;
-  const id = flags["source-id"] || null;
-  if (!(kind && id)) {
-    throw new PdppUsageError("Both --source-kind <connector|provider_native> and --source-id <id> are required.");
+function requireSourceFromFlags(flags: CliFlags): { id: string } {
+  const id = flagString(flags["source-id"]);
+  if (!id) {
+    throw new PdppUsageError("--source-id <id> is required.");
   }
-  if (kind !== "connector" && kind !== "provider_native") {
-    throw new PdppUsageError("--source-kind must be connector or provider_native.");
-  }
-  return { id: String(id), kind };
+  return { id };
 }
 
 // ─── bootstrap ───────────────────────────────────────────────────────────────
@@ -373,7 +363,7 @@ async function runRequest(flags: CliFlags, cacheRoot: CacheRoot): Promise<void> 
   process.stderr.write("PDPP Agent Grant Request — owner approval needed\n");
   process.stderr.write("═══════════════════════════════════════════════════════\n");
   process.stderr.write(`Client:   ${clientName}\n`);
-  process.stderr.write(`Source:   ${source.kind}:${source.id}\n`);
+  process.stderr.write(`Source:   ${source.id}\n`);
   process.stderr.write(`Streams:  ${streamNames.join(", ")}\n`);
   process.stderr.write(`Purpose:  ${purposeText}\n`);
   process.stderr.write(`Mode:     ${accessMode}\n`);
@@ -469,7 +459,7 @@ interface IntrospectionResult {
   exp?: number;
   grant_id?: string;
   grant_json?: {
-    source?: SourceFromFlags;
+    source?: { id: string; kind: "connector" | "provider_native" };
     streams?: import("../lib/cache.ts").StreamRef[];
     purpose_description?: string;
     purpose_code?: string;
@@ -478,7 +468,7 @@ interface IntrospectionResult {
   };
   iat?: number;
   pdpp_token_kind?: string;
-  source?: SourceFromFlags;
+  source?: { id: string; kind: "connector" | "provider_native" };
 }
 
 function requireRawToken(flags: CliFlags): string {

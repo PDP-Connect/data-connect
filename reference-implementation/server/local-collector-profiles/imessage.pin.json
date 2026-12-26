@@ -1,6 +1,6 @@
 {
   "connector_key": "imessage",
-  "version": "0.1.36",
-  "digest": "sha256:9a47d67ace586f9927c247d771ec263dfd46a31bdaf6b6c276c5c8e7ab7682e8",
-  "profile_sha256": "sha256:3b063a4de8187942ac8946609e0a592d03036849cfbe4c6a9da95ed74b89d1cb"
+  "version": "0.1.41",
+  "digest": "sha256:5428be57280a01e509f6594ebb0b65ca9fdfd0d29e94047c3921571c622b4ac0",
+  "profile_sha256": "sha256:17ff385b59f65fc018630d6ea01bbfd0108ed188e210c1c5bb7d25d5fabf85cc"
 }

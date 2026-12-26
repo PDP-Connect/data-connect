@@ -794,7 +794,7 @@ for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
           purpose_description: "Use my data in an app.",
-          source: { id: `https://registry.pdpp.dev/connectors/${encodeURIComponent(String(manifest.connector_id))}`, kind: "connector" },
+          source: { id: `https://registry.pdpp.dev/connectors/${encodeURIComponent(String(manifest.connector_id))}` },
           streams: [{ fields: ["*"], name: "*" }],
           type: "https://pdpp.dev/data-access",
         }]),

@@ -111,7 +111,7 @@ for (const [label, catalogLoader] of [
               purpose_code: "https://pdpp.dev/purpose/personalization",
               purpose_description: "Offline name check",
               retention: { max_duration: "P30D", on_expiry: "delete" },
-              source: { id: SOURCE_ID, kind: "connector" },
+              source: { id: SOURCE_ID },
               streams: [{ fields: ["id", "name"], instance_ids: [INSTANCE_ID], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },

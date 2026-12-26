@@ -137,11 +137,45 @@ for (const [name, params, unsearched] of [
   });
 }
 
-test("an old address that asks for the newest results first opens the normal search", async () => {
-  const answer: Answer = () => Promise.resolve(page([hit("ynab"), hit("chase")]));
-  const old = searching({ hybrid: answer, words: answer });
-  const params: Record<string, string> = { q: "coffee", search_sort: "recent" };
-  const data = await assembleExplorerData(params, old.ds, "https://rs.test");
-  assert.deepEqual(data.feed.map((entry) => entry.recordId), ["ynab_1", "chase_1"]);
-  assert.deepEqual(old.scopes, [{ kind: "hybrid", scope: EVERYTHING }]);
+test("an address that asks for the newest results first gets the matches by date, and reads them again without a new search", async () => {
+  const asked: NonNullable<Parameters<DashboardDataSource["listExploreTimeline"]>[0]>[] = [];
+  const record = (key: string, semantic_time: string) => ({
+    connector_id: "ynab",
+    connector_instance_id: "cin_ynab",
+    data: { id: key },
+    emitted_at: "2026-01-01T00:00:00Z",
+    object: "timeline_record" as const,
+    record_key: key,
+    semantic_time,
+    snippet: { text: "a <mark>coffee</mark> at noon" },
+    stream: "items",
+  });
+  const none: Answer = () => Promise.reject(new Error("a search by date asks for no best match"));
+  const { ds } = searching({ hybrid: none, words: none });
+  ds.listExploreTimeline = (opts) => {
+    asked.push(opts ?? {});
+    return Promise.resolve({
+      data: [record("new", "2025-03-02T00:00:00Z"), record("old", "2024-03-02T00:00:00Z")],
+      has_more: true,
+      new_since_snapshot: 0,
+      next_cursor: "screen1",
+      object: "list",
+      page_cursor: "screen1",
+      searched_back_to: "2024-03-01T00:00:00Z",
+      snapshot_at: "2026-01-01T00:00:00Z",
+      words_incomplete: true,
+    });
+  };
+  const address: Record<string, string> = { connection: "cin_ynab", q: "coffee", search_sort: "recent" };
+  const first = await assembleExplorerData(address, ds, "https://rs.test");
+  assert.deepEqual(first.feed.map((entry) => [entry.recordId, entry.snippet]), [["new", "a coffee at noon"], ["old", "a coffee at noon"]]);
+  assert.deepEqual([first.wordSearch?.hasMore, first.wordSearch?.searchedBackTo], [true, "2024-03-01T00:00:00Z"]);
+  assert.deepEqual(codes(first), ["search_coverage_reduced"]);
+  assert.deepEqual(first.cursorTrail, ["screen1"]);
+
+  await assembleExplorerData({ ...address, cursors: "screen1,screen2" }, ds, "https://rs.test");
+  assert.deepEqual(
+    asked.map(({ connectionIds, cursor, rewindToFirstPage, words }) => ({ connectionIds, cursor, rewindToFirstPage: Boolean(rewindToFirstPage), words })),
+    [null, "screen1", "screen2"].map((cursor) => ({ connectionIds: ["cin_ynab"], cursor, rewindToFirstPage: cursor !== null, words: "coffee" }))
+  );
 });

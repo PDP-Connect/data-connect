@@ -201,7 +201,7 @@ test("the same record on every sync keeps one receipt, and a full store of recei
   assert.equal(last.records_permanently_rejected, 2);
   assert.deepEqual(
     last.known_gaps?.map((gap) => [gap.kind, gap.stream, gap.reason]),
-    [["detail_gap", PAGES, "source_unrepresentable"]]
+    [PAGES, ITEMS.name].map((stream) => ["detail_gap", stream, "source_unrepresentable"])
   );
   assert.equal(receipts().length, 250);
 });

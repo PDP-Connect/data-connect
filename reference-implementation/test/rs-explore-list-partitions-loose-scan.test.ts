@@ -37,6 +37,7 @@ import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQue
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import Database from "./helpers/sqlite-driver.ts";
 
 // The install's one owner: what the explore reads see on an install with one person.
 const INSTALL_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
@@ -270,6 +271,32 @@ test("listPartitions (sqlite): special string values round-trip exactly", async 
       "sqlite special values"
     );
   } finally {
+    closeDb();
+  }
+});
+
+test("listPartitions (sqlite): the list steps through an index and never reads every record", async () => {
+  initDb(":memory:");
+  const prepare = Database.prototype.prepare;
+  const sent: string[] = [];
+  try {
+    Database.prototype.prepare = function observed(this: InstanceType<typeof Database>, ...args: Parameters<typeof prepare>): ReturnType<typeof prepare> {
+      sent.push(args[0]);
+      return prepare.apply(this, args);
+    } as typeof prepare;
+    await buildSqliteExploreTimelineDeps(INSTALL_OWNER, true).listPartitions();
+    Database.prototype.prepare = prepare;
+    const [sql = ""] = sent;
+    const plan = getDb()
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all<{ detail: string }>(...Array.from({ length: (sql.match(/\?/g) ?? []).length }, () => null))
+      .map((step) => step.detail)
+      // "r" is the records table inside the walk; the first connection is the index's first entry.
+      .filter((step) => /^(?:SCAN|SEARCH) (?:r|records)\b/.test(step) && /INDEX|TABLE/.test(step));
+    assert.ok(plan.length >= 5, plan.join("; "));
+    for (const step of plan) assert.match(step, /^SEARCH /, "a step reads every record");
+  } finally {
+    Database.prototype.prepare = prepare;
     closeDb();
   }
 });

@@ -9,13 +9,24 @@
  * The runtime does: when a record with the same stream and key is accepted,
  * the source has sent a copy that can be stored, and the gap closes. A
  * permanent gap that a connector reported is left alone.
+ *
+ * A record that the server refused for good gets such a gap too. What it holds
+ * is shown only with its receipt, so its gap names a digest of its key.
  */
 
+import { createHash } from "node:crypto";
 import { PERMANENT_DETAIL_GAP_REASON } from "@pdpp/connector-protocol/connector-runtime-protocol";
 
 /** `detail_locator.kind` of a gap the runtime made for a record that cannot be stored. */
 export const UNSTORABLE_RECORD_LOCATOR_KIND = "unstorable_record";
 const PAGE_ROWS = 500;
+/** The most gaps one run makes for records that the server refused: as many as a connection has receipts by default. */
+export const MAX_REFUSED_RECORD_GAPS = 250;
+
+/** The `record_key` of the gap of a refused record. */
+export function refusedRecordGapKey(recordKey: string): string {
+  return `sha256:${createHash("sha256").update(recordKey).digest("hex")}`;
+}
 
 interface StoredGap {
   created_at?: string;
@@ -57,6 +68,8 @@ export function createUnstorableRecordGaps<Gap extends StoredGap>({
   // stream -> record key -> ids. A key can have one gap per grant.
   const openByStream = new Map<string, Map<string, Set<string>>>();
   const reportedByStream = new Map<string, Set<string>>();
+  const madeGapIds = new Set<string>();
+  let refusedCount = 0;
   let earlierRunsRead = false;
 
   function open(stream: string, recordKey: string, gapId: string): void {
@@ -101,7 +114,8 @@ export function createUnstorableRecordGaps<Gap extends StoredGap>({
       if (!byKey?.size) {
         return closed;
       }
-      for (const recordKey of recordKeys) {
+      const holdsRefused = [...byKey.keys()].some((key) => key.startsWith("sha256:"));
+      for (const recordKey of [...recordKeys].flatMap((key) => (holdsRefused ? [key, refusedRecordGapKey(key)] : [key]))) {
         for (const gapId of byKey.get(recordKey) ?? []) {
           // The store keeps a gap closed for the rest of the run it names. This run can still meet a copy that cannot
           // be stored, and that must open the gap again, so no run is named; the run's own event says which it was.
@@ -115,12 +129,20 @@ export function createUnstorableRecordGaps<Gap extends StoredGap>({
       }
       return closed;
     },
-    /** The open gaps of one record. */
-    openGapIds: (stream: string, recordKey: string): ReadonlySet<string> =>
-      openByStream.get(stream)?.get(recordKey) ?? new Set(),
+    /** The gaps this run made itself. The connector knows nothing of them, so its own count of gaps leaves them out. */
+    madeGapIds: (): ReadonlySet<string> => madeGapIds,
+    /** How many gaps this run made for refused records. */
+    refusedCount: (): number => refusedCount,
+    /** Notes a gap this run made for a refused record. */
+    reportRefused(stream: string, gapKey: string, gapId: string): void {
+      open(stream, gapKey, gapId);
+      madeGapIds.add(gapId);
+      refusedCount += 1;
+    },
     /** Notes a gap this run made. */
     report(stream: string, recordKey: string, gapId: string): void {
       open(stream, recordKey, gapId);
+      madeGapIds.add(gapId);
       reportedByStream.set(stream, (reportedByStream.get(stream) ?? new Set<string>()).add(recordKey));
     },
     /** The keys this run reported on `stream`, closed since or not. */

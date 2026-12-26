@@ -272,7 +272,7 @@ test("grant-scoped device codes require server provenance and atomic redemption"
 
   await t.test("genuine device authorization redeems once, including concurrent exchanges", async () => {
     const input = {
-      authorization_details: [{ ...recordValue(params.selection), source: params.source_binding }],
+      authorization_details: [{ ...recordValue(params.selection), source: { id: recordValue(params.source_binding).id } }],
       client_id: client,
     };
     // The provenance option is supplied by the server's device-authorization

@@ -64,7 +64,6 @@ function draft(overrides: Partial<ConnectionPinDraft> = {}): ConnectionPinDraft 
     connectionId: "",
     fields: "",
     sourceId: "gmail",
-    sourceKind: "connector",
     streamName: "messages",
     view: "",
     ...overrides,
@@ -74,7 +73,7 @@ function draft(overrides: Partial<ConnectionPinDraft> = {}): ConnectionPinDraft 
 // ── Behavioral: connection enumeration with owner-meaningful labels ──────────
 
 test("buildConnectionPinOptions shows owner-set names verbatim and excludes other connectors", () => {
-  const options = buildConnectionPinOptions({ id: "gmail", kind: "connector" }, [
+  const options = buildConnectionPinOptions({ id: "gmail" }, [
     { connection_id: "cin_a", connector_id: "gmail", display_name: "Work Gmail", streams: ["messages"] },
     { connection_id: "cin_b", connector_id: "gmail", display_name: "Personal Gmail", streams: ["messages"] },
     { connection_id: "cin_s", connector_id: "slack", display_name: "Team Slack", streams: ["messages"] },
@@ -86,7 +85,7 @@ test("buildConnectionPinOptions shows owner-set names verbatim and excludes othe
 });
 
 test("buildConnectionPinOptions filters to connections that expose the addressed stream", () => {
-  const options = buildConnectionPinOptions({ id: "gmail", kind: "connector", streamName: "messages" }, [
+  const options = buildConnectionPinOptions({ id: "gmail", streamName: "messages" }, [
     { connection_id: "cin_messages", connector_id: "gmail", display_name: "Messages Gmail", streams: ["messages"] },
     { connection_id: "cin_contacts", connector_id: "gmail", display_name: "Contacts Gmail", streams: ["contacts"] },
   ]);
@@ -96,7 +95,7 @@ test("buildConnectionPinOptions filters to connections that expose the addressed
 test("buildConnectionPinOptions derives an owner-meaningful default for never-renamed connections", () => {
   // A blank label and a bare-connector-type label are both fallbacks; they get
   // a stable `· account N` disambiguator instead of a placeholder/URL/id.
-  const options = buildConnectionPinOptions({ id: "gmail", kind: "connector" }, [
+  const options = buildConnectionPinOptions({ id: "gmail" }, [
     { connection_id: "cin_a", connector_id: "gmail", connector_display_name: "Gmail", display_name: null, streams: ["messages"] },
     { connection_id: "cin_b", connector_id: "gmail", connector_display_name: "Gmail", display_name: "gmail", streams: ["messages"] },
   ]);
@@ -112,7 +111,7 @@ test("buildConnectionPinOptions derives an owner-meaningful default for never-re
 });
 
 test("buildConnectionPinOptions uses a generic label when no connector name is available", () => {
-  const options = buildConnectionPinOptions({ id: "new_source", kind: "connector" }, [
+  const options = buildConnectionPinOptions({ id: "new_source" }, [
     { connection_id: "cin_a", connector_id: "new_source", display_name: "NEW_SOURCE", streams: ["messages"] },
   ]);
 
@@ -120,18 +119,18 @@ test("buildConnectionPinOptions uses a generic label when no connector name is a
 });
 
 test("buildConnectionPinOptions keeps a lone connection's label undisambiguated", () => {
-  const options = buildConnectionPinOptions({ id: "gmail", kind: "connector" }, [
+  const options = buildConnectionPinOptions({ id: "gmail" }, [
     { connection_id: "cin_a", connector_id: "gmail", display_name: "Work Gmail", streams: ["messages"] },
   ]);
   assert.deepEqual(options, [{ label: "Work Gmail", value: "cin_a" }]);
 });
 
-test("buildConnectionPinOptions returns [] for provider-native and empty sources (no connection dimension)", () => {
+test("buildConnectionPinOptions returns [] for an empty source and for one without connections", () => {
   const summaries = [
     { connection_id: "cin_a", connector_id: "gmail", display_name: "Work Gmail", streams: ["messages"] },
   ];
-  assert.deepEqual(buildConnectionPinOptions({ id: "gmail", kind: "provider_native" }, summaries), []);
-  assert.deepEqual(buildConnectionPinOptions({ id: "", kind: "connector" }, summaries), []);
+  assert.deepEqual(buildConnectionPinOptions({ id: "https://native.example/source" }, summaries), []);
+  assert.deepEqual(buildConnectionPinOptions({ id: "" }, summaries), []);
 });
 
 // ── Behavioral: the selected instance_id lands in the staged stream ─────────

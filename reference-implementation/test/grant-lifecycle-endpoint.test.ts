@@ -88,7 +88,7 @@ async function issueGrant(asUrl: string): Promise<{ grantId: string; token: stri
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/assist_export",
           purpose_description: "grant lifecycle test",
-          source: { id: CONNECTOR_ID, kind: "connector" },
+          source: { id: CONNECTOR_ID },
           streams: [{ fields: ["id", "name"], name: STREAM }],
           type: "https://pdpp.dev/data-access",
         },

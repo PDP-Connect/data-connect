@@ -110,6 +110,7 @@ test("hosted MCP grant.issued spine event carries a non-null review_digest bindi
       /^sha256:/,
       "review_digest must be a sha256 digest binding the resolved decision"
     );
+    assert.equal(issuedEventData.purpose_set_by, "server", "the assistant stated no purpose; the record says who wrote it");
     assert.equal(Object.hasOwn(issuedEventData, "display_values"), false, "unproven detail must not be added to a legacy approval");
   } finally {
     await closeServer(server);

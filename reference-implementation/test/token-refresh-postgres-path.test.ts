@@ -224,7 +224,7 @@ async function prepareOauthCodeFlow({
       access_mode: accessMode,
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "token-refresh postgres-path proof",
-      source: { id: manifest.connector_id, kind: "connector" },
+      source: { id: manifest.connector_id },
       streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
@@ -840,18 +840,15 @@ if (POSTGRES_URL) {
     const noRefreshClient = await registerAuthCodeClient(asUrl, { refreshToken: false });
     const indefinite = await completeOauthCodeFlow({ asUrl, client: noRefreshClient, manifest: spotify });
     assert.equal(indefinite.refreshToken, null, "client without refresh capability receives no refresh token");
-    assert.equal(indefinite.expiresIn, undefined, "token response omits expires_in when storage has no expiry");
+    const year = 365 * 86_400;
+    assert.ok(Number(indefinite.expiresIn) > year - 600 && Number(indefinite.expiresIn) <= year, "a token that cannot be renewed ends after a year at the latest");
     const indefiniteIntrospection = await fetchJson<{ active: boolean; exp?: number }>(`${asUrl}/introspect`, {
       body: new URLSearchParams({ token: indefinite.accessToken }).toString(),
       headers: INTROSPECTION_HEADERS,
       method: "POST",
     });
     assert.equal(indefiniteIntrospection.body.active, true);
-    assert.equal(
-      Object.hasOwn(indefiniteIntrospection.body, "exp"),
-      false,
-      "RFC 7662 response omits exp when the token has no expiration"
-    );
+    assert.equal(typeof indefiniteIntrospection.body.exp, "number");
 
     const singleUse = await completeOauthCodeFlow({ accessMode: "single_use", asUrl, client, manifest: spotify });
     assert.equal(singleUse.refreshToken, null, "single_use grant receives no refresh token");

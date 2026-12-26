@@ -24,6 +24,7 @@
 
 import { allowUnboundedReadAcknowledged, exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
+import type { SystemScope } from "../person-scope.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { assertCurrentStorageGeneration } from "../storage-generation.ts";
@@ -54,6 +55,11 @@ export interface DirtySearchIndexScope extends SearchIndexScopeKey {
    * it only ever increases by exactly 1 per mark.
    */
   readonly revision: number;
+  /**
+   * The words were proven right at this revision; the meanings may still be to do. Equal to `revision`: nothing was
+   * marked since, so a later try leaves the words alone and does not read the whole list again.
+   */
+  readonly wordsCheckedRevision?: number | null;
 }
 
 /** Call from inside the SAME SQLite `writeTransaction` as the record mutation. */
@@ -141,6 +147,30 @@ export function clearSearchIndexDirtySync(key: SearchIndexScopeKey, expectedRevi
     expectedRevision,
   ]);
   return result.changes > 0;
+}
+
+/** Remembers that the words of this scope were proven right at `revision`. Does nothing when a newer mark came meanwhile. */
+export async function recordSearchIndexWordsChecked(
+  _scope: SystemScope,
+  key: SearchIndexScopeKey,
+  revision: number
+): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(
+      "UPDATE search_index_dirty SET words_checked_revision = $3 WHERE connector_instance_id = $1 AND stream = $2 AND revision = $3",
+      [key.connectorInstanceId, key.stream, revision]
+    );
+    return;
+  }
+  exec(referenceQueries.searchIndexDirtyRecordWordsChecked, [revision, key.connectorInstanceId, key.stream, revision]);
+}
+
+/**
+ * Call from inside the SAME SQLite transaction that deletes a whole list, which raises no mark. Its words go after that
+ * transaction; if that fails, an open mark must still repair it. PostgreSQL deletes the words in the same transaction.
+ */
+export function forgetSearchIndexWordsCheckedSqlite(_scope: SystemScope, key: SearchIndexScopeKey): void {
+  exec(referenceQueries.searchIndexDirtyForgetWordsChecked, [key.connectorInstanceId, key.stream]);
 }
 
 // Starvation-avoidance backoff schedule (I5/review): each successive
@@ -323,9 +353,10 @@ export async function listDirtySearchIndexScopes(
       marked_at: string;
       revision: string | number;
       needs_full_check: number;
+      words_checked_revision: string | number | null;
       stream: string;
     }>(
-      `SELECT connector_instance_id, connector_id, stream, marked_at, revision, needs_full_check
+      `SELECT connector_instance_id, connector_id, stream, marked_at, revision, needs_full_check, words_checked_revision
        FROM search_index_dirty
        WHERE dirty <> 0
          AND operator_parked = 0
@@ -343,6 +374,7 @@ export async function listDirtySearchIndexScopes(
       needsFullCheck: Boolean(row.needs_full_check),
       revision: Number(row.revision),
       stream: row.stream,
+      wordsCheckedRevision: row.words_checked_revision === null ? null : Number(row.words_checked_revision),
     }));
   }
   const scopes: DirtySearchIndexScope[] = [];
@@ -352,6 +384,7 @@ export async function listDirtySearchIndexScopes(
     marked_at: string;
     revision: number;
     needs_full_check: number;
+    words_checked_revision: number | null;
     stream: string;
   }>(referenceQueries.searchIndexDirtyListDirty, [new Date().toISOString()])) {
     if (filter.connectorId !== undefined && row.connector_id !== filter.connectorId) {
@@ -367,6 +400,7 @@ export async function listDirtySearchIndexScopes(
       needsFullCheck: Boolean(row.needs_full_check),
       revision: Number(row.revision),
       stream: row.stream,
+      wordsCheckedRevision: row.words_checked_revision === null ? null : Number(row.words_checked_revision),
     });
     if (scopes.length >= limit) {
       break;

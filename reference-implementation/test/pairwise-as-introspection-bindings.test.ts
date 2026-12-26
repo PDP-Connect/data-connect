@@ -124,7 +124,7 @@ async function approveClientGrant(asUrl: string, sourceId: string): Promise<{ ap
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/pairwise-as-bindings-test",
           purpose_description: "Use this data for pairwise as bindings test.",
-          source: { id: sourceId, kind: "provider_native" },
+          source: { id: sourceId },
           streams: [{ fields: ["id", "title"], name: "notes" }],
           type: "https://pdpp.dev/data-access",
         },

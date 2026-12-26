@@ -119,6 +119,8 @@ export type Turn =
 	| "fail"
 	| "fail-stretch"
 	| "hang"
+	| "note-rest"
+	| "note-rest-and-say-so"
 	| "slow-down"
 	| "stuck"
 	| "tell"
@@ -129,6 +131,8 @@ export type Turn =
  * `hang`: sends its records and then nothing. `fail-stretch`: could not read the last item, and reports that.
  * `stuck`: says there is more without getting further. `crash`: exits before it did anything.
  * `fail`: reports a failure that trying again at once cannot help, so one sync is one failure.
+ * `note-rest`: saves its place past the whole list and notes every item it did not open as a DETAIL_GAP; a later run opens
+ * the noted ones. `note-rest-and-say-so`: also says that there is more, as long as something is noted.
  * `slow-down`: reads its part, and says the source limited how fast it could read another stream.
  * `ask-and-hang`, `ask-elsewhere-and-hang`: asks for a code or an approval in another app, and nobody gives it. `ask-code`: asks for a code, and reads its part whatever the
  * answer. `ask-elsewhere`: asks for an approval in another app, sees it given, and reads its part. `tell`: says it is
@@ -155,12 +159,45 @@ let answered;
 const markOf = (nth) => ${JSON.stringify(hungPath)} + "/" + nth;
 // Hangs until the test takes this run's mark away, and then ends by itself: nothing here signals a process by its number.
 const hang = (nth) => setInterval(() => existsSync(markOf(nth)) || process.exit(1), 20);
+const noteRest = (start, turn) => {
+  const key = (n) => "item-" + n;
+  const noted = start.detail_gaps ?? [];
+  const first = !start.state?.items;
+  const owed = first
+    ? Array.from({ length: ${TOTAL} }, (_, n) => n)
+    : noted.map((gap) => gap.detail_locator.n).sort((a, b) => a - b);
+  const read = owed.slice(0, ${PER_RUN});
+  const rest = owed.slice(${PER_RUN});
+  appendFileSync(reads, JSON.stringify(read) + "\\n");
+  for (const n of read) {
+    send({ type: "RECORD", stream: "items", key: key(n), data: { id: key(n) }, emitted_at: "2026-01-01T00:00:00.000Z" });
+    const gap = noted.find((one) => one.detail_locator.n === n);
+    if (gap) send({ type: "DETAIL_GAP_RECOVERED", reference_only: true, gap_id: gap.gap_id, stream: "items", record_key: key(n) });
+  }
+  if (first) {
+    for (const n of rest) {
+      send({ type: "DETAIL_GAP", reference_only: true, stream: "items", record_key: key(n), status: "pending", reason: "retry_exhausted", retryable: true, detail_locator: { kind: "item", n } });
+    }
+    send({ type: "DETAIL_COVERAGE", reference_only: true, stream: "items", state_stream: "items", required_keys: owed.map(key), hydrated_keys: read.map(key), gap_keys: rest.map(key), considered: owed.length, covered: read.length });
+  }
+  send({ type: "STATE", stream: "items", cursor: { newest: 0, recorded_at: Date.now() } });
+  if (turn === "note-rest-and-say-so" && rest.length > 0 && !start.recovery_only) {
+    send({
+      type: "SKIP_RESULT", stream: "items", reason: "details_deferred", message: "The rest comes next time.",
+      recovery_hint: { action: "retry_by_runtime", retryable: true },
+      continuation: { boundary: "details", considered: read.length, covered: read.length, slice_start: 0, slice_end: read.length, owner: "runtime", remaining: true },
+    });
+  }
+  send({ type: "DONE", status: "succeeded", records_emitted: read.length });
+  process.exit(0);
+};
 createInterface({ input: process.stdin }).on("line", async (line) => {
   const start = JSON.parse(line);
   if (start.type === "INTERACTION_RESPONSE") return answered(start);
   if (start.type !== "START") return;
   const nth = existsSync(reads) ? readFileSync(reads, "utf8").trim().split("\\n").length + 1 : 1;
   const turn = ${JSON.stringify(turns)}[nth] ?? ${JSON.stringify(always ?? null)};
+  if (turn?.startsWith("note-rest")) return noteRest(start, turn);
   const from = start.state?.items?.next ?? 0;
   const to = Math.min(${TOTAL}, from + ${PER_RUN});
   const read = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);

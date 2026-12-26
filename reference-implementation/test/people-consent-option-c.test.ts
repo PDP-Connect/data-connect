@@ -187,7 +187,7 @@ test("the waiting policy preserves unnamed requests when the caller mode allows 
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "A consent fixture without an explicit connection",
-        source: { id: source.id, kind: "connector" },
+        source: { id: source.id },
         streams: [{ fields: ["id"], name: "messages" }],
         type: "https://pdpp.dev/data-access",
       }],
@@ -301,7 +301,7 @@ test("a batch naming two people's connections is shown to neither of them", asyn
     const entry = (connectionId: string) => ({
       access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "mixed-owner batch marker",
-      source: { id: gmailManifest().source.id, kind: "connector" },
+      source: { id: gmailManifest().source.id },
       streams: [{ fields: ["id"], instance_ids: [connectionId], name: "messages" }],
       type: "https://pdpp.dev/data-access",
     });
@@ -330,7 +330,7 @@ test("a request that requires one person's data and names another's as optional 
       authorization_details: [{
         access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "required of one person",
-        source: { id: gmailManifest().source.id, kind: "connector" },
+        source: { id: gmailManifest().source.id },
         streams: [stream("messages", world.people.A.connectionId, "required"), stream("attachments", world.people.B.connectionId, "optional")],
         type: "https://pdpp.dev/data-access",
       }],
@@ -351,7 +351,7 @@ test("a request for one person's account and one they do not have opens for that
         authorization_details: [{
           access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "one account of two",
-          source: { id: gmailManifest().source.id, kind: "connector" },
+          source: { id: gmailManifest().source.id },
           streams: [stream("messages", world.people.A.connectionId), stream("attachments", other)],
           type: "https://pdpp.dev/data-access",
         }],
@@ -377,7 +377,7 @@ test("a request for a source this server does not have says so in plain words an
     const { request_uri } = await initiateGrant({
       authorization_details: [{
         access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: { id: source, kind: "connector" },
+        source: { id: source },
         streams: [{ fields: ["id"], name: "messages" }],
         type: "https://pdpp.dev/data-access",
       }],
@@ -396,7 +396,7 @@ test("a request for several sources this server does not have names them all, on
     const missing = ["https://registry.pdpp.dev/connectors/zebra", "https://registry.pdpp.dev/connectors/aardvark"];
     const detail = (id: string) => ({
       access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
-      source: { id, kind: "connector" },
+      source: { id },
       streams: [{ fields: ["id"], name: "messages" }],
       type: "https://pdpp.dev/data-access",
     });
@@ -438,7 +438,7 @@ test("optional data from an account the person does not have is left out, and th
       authorization_details: [{
         access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "one optional account",
-        source: { id: gmailManifest().source.id, kind: "connector" },
+        source: { id: gmailManifest().source.id },
         streams,
         type: "https://pdpp.dev/data-access",
       }],

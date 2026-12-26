@@ -162,7 +162,7 @@ function SingleArtifactFacts({ artifact, connectorIcons, nameSource }: { artifac
           <dt className="text-muted-foreground">Selection preset</dt>
           <dd>{artifact.selection_preset ?? "None"}</dd>
           <dt className="text-muted-foreground">Purpose</dt>
-          <dd>{artifact.purpose_description ?? artifact.purpose_code}</dd>
+          <dd>{artifact.purpose_description ?? artifact.purpose_code}{artifact.purpose_set_by === "server" ? " (set by DataConnect; the app did not state one)" : ""}</dd>
           <dt className="text-muted-foreground">Access mode</dt>
           <dd>{artifact.access_mode}</dd>
           <dt className="text-muted-foreground">Retention</dt>

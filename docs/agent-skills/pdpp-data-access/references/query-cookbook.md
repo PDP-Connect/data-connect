@@ -146,7 +146,7 @@ Use aggregations before you reach for paginated record scans. "Total transaction
        "mime_type": "application/pdf",
        "size_bytes": 184320,
        "sha256": "a1b2c3...",
-       "fetch_url": "/v1/blobs/b_456"
+       "fetch_url": "/v1/blobs/b_456?instance_id=inst_v1_abc"
      }
    }
    ```
@@ -154,7 +154,7 @@ Use aggregations before you reach for paginated record scans. "Total transaction
 3. Fetch the bytes by following `fetch_url` exactly as returned. Treat it as opaque: it may be relative (prepend `$RS_URL`) or absolute, and a future RS may return a 302 to a short-lived signed URL — your code should `--location` follow but not parse.
 
    ```bash
-   curl -fsSL "$RS_URL/v1/blobs/b_456" -H "Authorization: Bearer $TOKEN" -o lease.pdf
+   curl -fsSL "$RS_URL/v1/blobs/b_456?instance_id=inst_v1_abc" -H "Authorization: Bearer $TOKEN" -o lease.pdf
    ```
 
 **Common mistakes to avoid:**

@@ -6,6 +6,7 @@ import "./helpers/configured-console-origin.ts";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import test from "node:test";
 import { getGrantPackageAccess } from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
 import { encodeHostedMcpSelection, encodeHostedMcpStreamSelection } from "../server/hosted-mcp-selection.ts";
 import { startServer } from "../server/index.ts";
 import { ingestRecord, queryRecordsAcrossBindings, resolveReadRequestBindings } from "../server/records.ts";
@@ -587,6 +588,11 @@ test("GET /oauth/authorize?connector_id=<URL> stages pending consent with canoni
     const authorization = `Bearer ${ownerToken}`;
     const reviewRevision = await reviewConsent(asUrl, requestUri, "owner_local", authorization);
 
+    // The app named a source and no purpose: the page says that the server wrote the one in the grant.
+    const page = await (await fetch(consentUrl, { headers: { Accept: "text/html", Authorization: authorization } })).text();
+    assert.match(page, /This app did not say what it wants your data for\. DataConnect recorded this purpose: /);
+    assert.doesNotMatch(page, /This app says: “|This app says it wants your data/);
+
     // POST /consent/approve
     const approveParams = new URLSearchParams();
     approveParams.set("approval_review_revision", reviewRevision);
@@ -628,6 +634,10 @@ test("GET /oauth/authorize?connector_id=<URL> stages pending consent with canoni
     assert.equal(tokenStatus, 200, "token exchange must succeed");
     const grantId = tokenBody.grant_id;
     assert.ok(grantId, "token response must carry grant_id");
+    const [issued] = getDb()
+      .prepare("SELECT data_json FROM spine_events WHERE event_type = 'grant.issued' AND grant_id = ?")
+      .all(grantId) as { data_json: string }[];
+    assert.equal(JSON.parse(mustExist(issued, "grant.issued event").data_json).purpose_set_by, "server");
 
     // Inspect the issued grant source identity — must be canonical key, not URL.
     const grantResp = await fetchJson(`${asUrl}/_ref/grants/${grantId}`, {

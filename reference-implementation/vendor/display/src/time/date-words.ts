@@ -244,6 +244,12 @@ export function formatReadDate(read: ReadTime, zone: PersonZone, language: strin
     : TIME_NOT_AVAILABLE;
 }
 
+/** The month of a date with its year, e.g. “March 2024”. */
+export function personMonth(at: PersonTimeValue, zone: PersonZone, language: string): string {
+  const day = dayOfReadTime(readStoredTime(at), zone);
+  return day ? writeGrouped(dateFormatter(language, "UTC", { month: "long", year: "numeric" }), Date.parse(day)) : TIME_NOT_AVAILABLE;
+}
+
 /** A civil date with the year forced on or off, so both ends of a range can read alike. */
 export function personDateWithYear(day: string, language: string, withYear: boolean): string {
   const read = readStoredTime(day);

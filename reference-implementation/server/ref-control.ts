@@ -1423,6 +1423,7 @@ interface ConsentRequestEnvelope {
     client_display?: { name?: string | null } | null;
     client_id?: string;
     registration_mode?: string;
+    cannot_renew?: true;
     set_up_on_server?: true;
   };
   entries?: unknown[];
@@ -1487,6 +1488,7 @@ type Approval = ConsentApproval | OwnerDeviceApproval;
 type PendingConsentApproval = ConsentApproval & {
   /** The client the server validated and stored with this request; see `requestBoundClientFacts`. */
   readonly requestClient: RequestClientFacts | null;
+  readonly cannotRenew?: true;
   readonly setUpOnServer?: true;
   readonly requestReturnHost: string | null;
 };
@@ -10444,6 +10446,7 @@ async function buildConsentApproval(row: PendingConsentRow): Promise<PendingCons
     batch: request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries),
     client: null,
     client_id: request.client?.client_id || null,
+    ...(request.client?.cannot_renew === true ? { cannotRenew: true as const } : {}),
     ...(request.client?.set_up_on_server === true ? { setUpOnServer: true as const } : {}),
     requestClient: requestClientFacts(request.client),
     requestReturnHost: requestReturnHost ?? null,
@@ -10588,7 +10591,7 @@ export async function listPendingApprovals(
   return approvals.map((approval) => {
     const registered = registeredByClient.get(approval.client_id ?? "") ?? null;
     if (approval.kind !== "consent") return { ...approval, client: registered ? projectRefApprovalClient(registered) : null };
-    const { requestClient, requestReturnHost, setUpOnServer, ...row } = approval;
+    const { cannotRenew, requestClient, requestReturnHost, setUpOnServer, ...row } = approval;
     const facts = requestBoundClientFacts(requestClient, registered);
     if (!facts) return { ...row, client: null };
     const client = projectRefApprovalClient(facts);
@@ -10597,6 +10600,7 @@ export async function listPendingApprovals(
       client: {
         ...client,
         return_host: requestReturnHost,
+        ...(cannotRenew ? { cannot_renew: cannotRenew } : {}),
         ...(client.verified_domain && setUpOnServer ? { set_up_on_server: setUpOnServer } : {}),
       },
     };

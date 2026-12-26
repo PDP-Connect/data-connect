@@ -519,7 +519,7 @@ test(
 );
 
 test(
-  "local-open upgrade preserves a pre-session Console bearer",
+  "local-open upgrade ends a Console bearer the server did not make for itself",
   withDataDir(async (dataDir) => {
     const dbPath = join(dataDir, "pdpp.sqlite");
     const original = await start(dbPath, undefined, "");
@@ -537,7 +537,7 @@ test(
 
     const upgraded = await start(dbPath, undefined, "");
     try {
-      assert.equal((await introspectFromServer(upgraded.asUrl, oldConsole)).active, true);
+      assert.equal((await introspectFromServer(upgraded.asUrl, oldConsole)).active, false);
     } finally {
       await stop(upgraded.server);
     }
@@ -995,7 +995,7 @@ if (POSTGRES_URL) {
   );
 
   test(
-    "Postgres: local-open upgrade preserves a pre-session Console bearer",
+    "Postgres: local-open upgrade ends a Console bearer the server did not make for itself",
     withDataDir(async (dataDir) => {
       await withTemporaryPostgresDatabase(
         {
@@ -1017,7 +1017,7 @@ if (POSTGRES_URL) {
 
           const upgraded = await start(join(dataDir, "pdpp.sqlite"), databaseUrl, "");
           try {
-            assert.equal((await introspectFromServer(upgraded.asUrl, oldConsole)).active, true);
+            assert.equal((await introspectFromServer(upgraded.asUrl, oldConsole)).active, false);
           } finally {
             await stop(upgraded.server);
           }
@@ -1042,6 +1042,10 @@ if (POSTGRES_URL) {
           try {
             oldConsole = await issueOwnerToken(SUBJECT, { clientId: CONSOLE_CLIENT });
             runtimeBearer = await issueOwnerToken(SUBJECT, { clientId: RUNTIME_CLIENT });
+            // As the runtime's own mint marks it; a bearer without the mark ends at the start.
+            await postgresQuery("UPDATE tokens SET internal_owner_bearer = TRUE WHERE token_id = $1", [
+              accessTokenIdOf(runtimeBearer),
+            ]);
             await postgresQuery("DROP INDEX idx_pg_tokens_live_owner_session");
             await postgresQuery("ALTER TABLE tokens DROP COLUMN owner_session_id_hash");
           } finally {

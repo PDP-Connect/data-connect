@@ -14,7 +14,7 @@ import { startDesktopReachability } from "../server/reachability/desktop-host.ts
 import { projectHostSettings } from "../server/reachability/host-settings.ts";
 import { settleDesktopGozarHome } from "../server/reachability/socket-home.ts";
 import { parseDesktopLanPauseReason, readPausedSameWifiAddress } from "../server/reachability/lan-pause.ts";
-import { CHOSEN_WAY_FILE } from "../server/reachability/host.ts";
+import { CHOSEN_WAY_FILE } from "../server/reachability/socket-home.ts";
 import { ownerPasswordOwnerSetMarkerPath } from "../server/owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../server/remote-access-config.ts";
 import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
@@ -79,7 +79,7 @@ async function supervisedConsole(t: TestContext) {
 }
 
 test("a program on this computer is told the port the server sees its own console on, signed, and nothing else", async (t) => {
-  const { address, dataDir, identity, reference } = await supervisedConsole(t);
+  const { address, identity, reference } = await supervisedConsole(t);
   await reference(process.ppid);
   const { startServer } = await import("../server/index.ts");
   const startup = await startServer({ asPort: 0, rsPort: 0, dbPath: ":memory:", bindHost: "127.0.0.1", quiet: true, ownerAuthPassword: "" });
@@ -110,7 +110,7 @@ test("a program on this computer is told the port the server sees its own consol
     assert.equal(first.body.port, address.port);
     const answered = (port: number, question: string) => `dataconnect-this-computer-v1\n127.0.0.1:${port}\n${first.body.console}\n${question}`;
     assert.ok(signs(first.body, answered(address.port, first.question)));
-    assert.equal(first.body.offered, false, "the switch is off until the person turns it on");
+    assert.deepEqual(Object.keys(first.body).sort(), ["console", "port", "public_key", "signature"]);
     // From elsewhere nobody can leave a question here. The gate in front of DataConnect's own ways gives this computer's
     // address, and the visitor chooses the host name: nothing in the request tells.
     const { createGate } = await import(new URL("gate.mjs", import.meta.resolve("@tnunamak/gozar")).href) as {
@@ -122,7 +122,7 @@ test("a program on this computer is told the port the server sees its own consol
       for (const [headers, port] of [[{}, gate.port], [{ host: "127.0.0.1:7664" }, gate.port], [{ host: "data.example" }, gate.port], [{}, startup.asPort]] as const) {
         const answer = await send(old, headers, port);
         assert.equal(answer.status, 404, JSON.stringify(headers));
-        assert.doesNotMatch(JSON.stringify(answer.body), /signature|public_key|offered/u);
+        assert.doesNotMatch(JSON.stringify(answer.body), /signature|public_key/u);
       }
       // This account's own program is answered on every way: it is on this computer.
       assert.equal((await ask({}, {}, gate.port)).status, 200);
@@ -147,8 +147,6 @@ test("a program on this computer is told the port the server sees its own consol
     }
     // Neither of the server's two proofs can pass for the other.
     assert.notEqual(THIS_COMPUTER_PROOF_DOMAIN, INSTANCE_PROOF_DOMAIN);
-    await writeFile(join(dataDir, "early-features.json"), JSON.stringify({ claudeDesktop: true }));
-    assert.equal((await ask()).body.offered, true);
     // Another program holds the port: the server signs nothing.
     identity.proven = false;
     const refused = await ask();

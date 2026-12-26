@@ -43,7 +43,7 @@ const APP_VIEWS = [
     title: "What is new",
   },
   {
-    alt: "DataConnect’s Explore page: Sam’s day on one timeline: a group message, a game, two emails, a ChatGPT chat and two purchases from today, then a film, a message and an email from yesterday, with a search box and the list of nine services beside it.",
+    alt: "DataConnect’s Explore page: Sam’s day on one timeline: a group message, a game, two emails, a ChatGPT chat and two purchases from today, then a film, a message and an email from yesterday, with a search box and the list of services beside it.",
     body: "Emails, messages, orders and chats from every service on one timeline you can search.",
     key: "explore",
     title: "Everything, searchable",

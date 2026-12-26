@@ -115,9 +115,13 @@ Default pre-registered public clients seeded at startup are the product
 clients `pdpp_cli` (the published CLI), `pdpp-web-dashboard` (the console's
 operator bootstrap), `dataconnect-console` (the console's owner bearer) and
 `dataconnect-connector-runtime` (the connector runtime's owner bearer). The
-console and the connector runtime hold one owner bearer per subject: an owner
-device approval for either client returns the live bearer that client already
-has while it has at least half its lifetime left, and the runtime keeps that
+last two names are for the server's own pages and runtime. Its metadata does not
+list them, and a device sign-in or a grant request under one of them is refused
+with `invalid_client`. A script that needs an owner bearer signs in as
+`pdpp_cli`. At each start the server ends the keys, grants, waiting requests and
+event subscriptions under these two names, except its own keys. The
+console and the connector runtime hold one owner bearer per subject, used again
+while it has at least half its lifetime left, and the runtime keeps that
 bearer in memory between runs. The
 runtime keeps the bearer in its own process: connector child processes never
 receive it. Each admitted run gets a random run-scoped credential

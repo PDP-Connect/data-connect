@@ -425,7 +425,6 @@ export async function mintClientGrant(
 					purpose_description: "Use this data for legacy profile test.",
 					source: {
 						id: "https://registry.pdpp.dev/connectors/slack",
-						kind: "connector",
 					},
 					streams: [{ fields, name: stream }],
 					type: "https://pdpp.dev/data-access",

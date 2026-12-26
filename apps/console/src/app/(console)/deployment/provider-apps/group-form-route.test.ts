@@ -39,12 +39,16 @@ type Handler = (req: { query?: Record<string, string> }, res: unknown) => Promis
 /** GET /_ref/provider-app-config (the list) with one group whose keys in `stored` are saved. */
 async function listFromRoute(
   stored: readonly string[],
-  { group = GROUP, unreadable = [] }: { group?: typeof GROUP; unreadable?: readonly string[] } = {}
+  {
+    encryptionKeyMissing = false,
+    group = GROUP,
+    unreadable = [],
+  }: { encryptionKeyMissing?: boolean; group?: typeof GROUP; unreadable?: readonly string[] } = {}
 ): Promise<ProviderAppConfigListResponse> {
   const passThrough = (_req: unknown, _res: unknown, next?: unknown) => (typeof next === "function" ? next() : undefined);
   const ctx: MountRefProviderAppConfigContext = {
     createRequestProviderAppConfigStore: () => ({
-      readKeys: () => Promise.resolve({ configured: [...stored], unreadable }),
+      readKeys: () => Promise.resolve({ configured: [...stored], encryptionKeyMissing, unreadable }),
       setMany: () => Promise.resolve(),
     }),
     handleError: (_res, err) => {
@@ -121,4 +125,11 @@ test("a saved value that cannot be read any more is not called configured", asyn
   const html = draw(await listFromRoute(["client_id"], { unreadable: ["client_secret"] }));
   assert.match(html, /The saved value can’t be read any more\. Enter it again\./);
   assert.match(html, />Save</);
+});
+
+test("without the server's encryption key, the form names the key and does not ask for the values again", async () => {
+  const html = draw(await listFromRoute([], { encryptionKeyMissing: true, unreadable: ["client_secret"] }));
+  assert.match(html, /The saved value can’t be read without the encryption key\./);
+  assert.match(html, /the server has no encryption key\. Set PDPP_CREDENTIAL_ENCRYPTION_KEY/);
+  assert.doesNotMatch(html, /Enter it again/);
 });

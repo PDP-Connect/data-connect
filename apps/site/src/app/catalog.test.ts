@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { AmbiguousKeyError, byOffered, type Catalog, collapseConnectors, countsAt, fillStep, isNewer, newerWall, readCatalog, serviceName, type Setup, setupOf, trimCatalog, wallState } from "./catalog.ts";
 import { classifyConnectorSetupModality } from "../../../../reference-implementation/server/connection-setup-plan.ts";
-import { isSourceOfferedInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
+import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
 import { wallAreas } from "./built-catalog.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
 
@@ -118,7 +118,7 @@ test("the wall counts a service when the app can add it, released or in preview,
   for (const tier of ["supported", "preview", "development"] as const) {
     for (const setup of ["computer", "file", "account"] as const) {
       const state = wallState({ ...BUILT, connectors: [{ key: "alpha", name: "Alpha", setup, tier }] }, area, {});
-      if (tier !== "development") assert.ok(isSourceOfferedInAdd({ onThisComputer: setup === "computer", tier }, { deviceSources: true, earlyFeatures: true }), `the app can add ${tier}, ${setup}`);
+      if (tier !== "development") assert.ok(isConnectorTierShownInAdd(tier, false), `the app can add ${tier}, ${setup}`);
       if (state.tiers.alpha === "offered") offered.push(`${tier}, ${setup}`);
       assert.deepEqual(state.files, tier !== "development" && setup === "file" ? ["alpha"] : [], `${tier}, ${setup}`);
     }

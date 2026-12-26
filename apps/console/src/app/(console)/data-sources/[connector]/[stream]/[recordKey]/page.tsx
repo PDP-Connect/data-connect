@@ -326,7 +326,7 @@ export default async function RecordDetailPage({
     connectorId,
     emittedAt: record.emitted_at,
     error: null,
-    fields: buildPeekFields(record.data, fieldCapabilities.filter((field) => field.granted)),
+    fields: buildPeekFields(record.data, fieldCapabilities.filter((field) => field.granted), connectionId),
     readUrl: recordReadUrl,
     recordId: record.id,
     recordSizeBytes: typeof record.record_json_bytes === "number" ? record.record_json_bytes : null,

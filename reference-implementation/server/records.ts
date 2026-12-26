@@ -83,6 +83,7 @@ import {
 } from "./connection-identity.ts";
 import {
   StorageLockTimeoutError,
+  connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
@@ -236,7 +237,7 @@ import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-st
 import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
-import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
+import { forgetSearchIndexWordsCheckedSqlite, markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
 
@@ -296,7 +297,11 @@ interface AttemptStreamFacts {
 interface AttemptContext {
   streams?: Record<string, AttemptStreamFacts>;
 }
-type DeviceReservation = Record<string, unknown> & { inputIndex: number };
+type DeviceReservation = Record<string, unknown> & {
+  inputIndex: number;
+  /** Records of this batch that were saved before it restarted. When such a record is gone, its owner cleared it. */
+  savedInputIndexes?: ReadonlySet<number>;
+};
 interface RecordIngestOptions {
   attemptContext?: AttemptContext;
   coordinatorOwnership?: ConnectorInstanceWriteOwnership;
@@ -960,6 +965,9 @@ export class RecordIndexAdmissionError extends Error {
  * record and never retried). Misclassifying a genuine permanent failure as
  * "systemic" only costs a harmless retry that fails again identically — safe
  * by construction, not a correctness bug.
+ *
+ * The two connection codes say that the connection ended, not that the record is bad: a retry cannot help, and the
+ * operation then fails the whole request (`RecordsIngestConnectionEndedError`), so no record is refused for them.
  */
 const PERMANENT_INGEST_FAILURE_CODES: ReadonlySet<string> = new Set([
   "connector_instance_not_found",
@@ -2684,6 +2692,9 @@ async function ingestSqliteRecord(
       throw identityError;
     }
     if (op === "delete" && (!current || current.deleted)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (!current && options.deviceReservation?.savedInputIndexes?.has(options.deviceReservation.inputIndex)) {
       return finishDurableOutcome({ kind: "noop" });
     }
 
@@ -4444,7 +4455,7 @@ function appendSqliteGrantTimeConstraint(
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
   // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
   const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
-  whereParts.push(`json_type(record_json, '${path}') IN ('text', 'integer', 'real')`);
+  whereParts.push(`json_type(record_json, '${path}') = 'text'`);
   whereParts.push(`${instantExpr} IS NOT NULL`);
   // Only a bound with digits below a millisecond needs them compared: `(key, digits)` against its own pair.
   const compare = (operator: ">=" | "<", bound: string) => {
@@ -6761,8 +6772,31 @@ export function deleteRecord(
   );
 }
 
-/** Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. */
+/**
+ * Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. The rows of the
+ * connections that hold the files are locked first, then the files: the order of a save, which holds its connection's
+ * row when it stores a file. The caller took its turn with `takeEraseTurnPostgres` before its first row lock.
+ */
 export async function reclaimUnboundBlobsPostgres(client: PostgresClient, blobIds: string[]): Promise<void> {
+  if (blobIds.length === 0) {
+    return;
+  }
+  await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `SELECT DISTINCT bl.connector_instance_id FROM blobs bl
+       JOIN connector_instances ci ON ci.connector_instance_id = bl.connector_instance_id
+      WHERE bl.blob_id = ANY($1::text[]) AND ci.owner_subject_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM blob_bindings b WHERE b.blob_id = bl.blob_id)`,
+    [blobIds]
+  );
+  try {
+    for (const id of rows.map((row) => row.connector_instance_id).sort()) {
+      // biome-ignore lint/performance/noAwaitInLoops: one order for every delete.
+      await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], id);
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
   await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, blobIds));
 }
 
@@ -6789,7 +6823,8 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       storageTarget,
       stream,
       recordId,
-      postgresOwnerErasure(connectorInstance, stream, recordId)
+      postgresOwnerErasure(connectorInstance, stream, recordId),
+      (client) => takeEraseTurnPostgres(client, { connectorInstanceId: connectorInstance, recordKey: recordId, stream })
     );
     if (outcome.changed) {
       const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -7066,6 +7101,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+    forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
   });
   // The rows of records the owner deleted stay.
   const deletedRecordCount = rowsBefore - rowCount();
@@ -7137,6 +7173,7 @@ export async function deleteAllRecordsForConnector(connectorId: string) {
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
           deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
+          forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
         }
         crashPoint("connector-teardown:before-commit");
       });
@@ -7227,6 +7264,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
+            await takeEraseTurnPostgres(client, { connectorInstanceId, stream });
             const unbound = await client.query<{ blob_id: string }>(
               "DELETE FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2 RETURNING blob_id",
               [connectorInstanceId, stream]
@@ -7247,12 +7285,9 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
             // THIS delete unbound (above), not to rows this instance uploaded:
             // content addressing means the last connection to release a shared
             // row is often not the one that created it.
-            await applyStoredByDeltasPostgres(
+            await reclaimUnboundBlobsPostgres(
               client,
-              await deleteUnreferencedBlobsPostgres(
-                client,
-                unbound.rows.map((row) => row.blob_id)
-              )
+              unbound.rows.map((row) => row.blob_id)
             );
           },
           { lockConnectorInstanceId: connectorInstanceId }
@@ -7413,9 +7448,8 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
  * the unbound set reclaims exactly the bytes this delete stranded, whoever
  * uploaded them.
  *
- * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), so one ordered
- * pass locks every blob the delete touches before the hand-on chooses heirs (see `deleteConnectionRecordRowsPostgres`).
- * Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
+ * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), which
+ * it has locked already (see `lockSharersAndFilesPostgres`). Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
  *
  * A reclaimed blob leaves the stored-by figure (`blob_owned_bytes`) of the connection that holds it. The debit is
  * returned, and the caller applies it in this same transaction with `applyStoredByDeltasPostgres`: that connection may still be live (it stopped binding the blob earlier), and the server total and
@@ -7560,13 +7594,140 @@ const SHARED_BLOB_HAND_ON_POSTGRES_SQL = `WITH held AS (
     WHERE ci.owner_subject_id IS NOT NULL
     GROUP BY moved.connector_instance_id, moved.connector_id`;
 
+/** The other persons' connections that use or stored one of this connection's files, in the order their rows are locked. */
+async function listFileSharersPostgres(client: PostgresClient, connectorInstanceId: string): Promise<string[]> {
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `WITH own AS (
+       SELECT connector_instance_id FROM connector_instances
+        WHERE connector_instance_id = $1 AND owner_subject_id IS NOT NULL
+     ), own_files AS (
+       SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+       UNION
+       SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+     )
+     SELECT ci.connector_instance_id FROM connector_instances ci
+      WHERE ci.owner_subject_id IS NOT NULL AND ci.connector_instance_id <> $1
+        AND ci.connector_instance_id IN (
+          SELECT b.connector_instance_id FROM blob_bindings b JOIN own_files USING (blob_id)
+          UNION
+          SELECT bl.connector_instance_id FROM blobs bl JOIN own_files USING (blob_id)
+        )`,
+    [connectorInstanceId]
+  );
+  return rows.map((row) => row.connector_instance_id).sort();
+}
+
+/**
+ * Let one delete at a time work on connections that share files. Each delete holds its own connection's row from its
+ * start (its record deletes write that row through a trigger) and later needs the rows of the others, so two such
+ * deletes could each wait for the other. Only deletes take these locks: a sync of a sharing connection never waits here.
+ * The erase of a record or a stream joins with `takeEraseTurnPostgres`.
+ *
+ * The caller holds this connection's write lock, so this connection can start to share a file only before this read. A
+ * connection that joins later has not begun its own delete, and that delete then finds this connection in its list.
+ */
+export async function takeDeleteTurnPostgres(client: PostgresClient, connectorInstanceId: string): Promise<void> {
+  await takeTurnsPostgres(client, [connectorInstanceId, ...(await listFileSharersPostgres(client, connectorInstanceId))]);
+}
+
+/**
+ * The same turn for a delete that keeps its connection: the erase of one record (`recordKey`), or of a stream's files.
+ * It changes another connection's row only when that connection holds a file that nothing but the erased records uses:
+ * the file goes, and leaves that connection's figure. Any other erase takes no turn and does not wait for a long delete.
+ * Call it before the first row lock of the transaction.
+ */
+export async function takeEraseTurnPostgres(
+  client: PostgresClient,
+  { connectorInstanceId, recordKey = null, stream }: { connectorInstanceId: string; recordKey?: string | null; stream: string }
+): Promise<void> {
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `SELECT DISTINCT bl.connector_instance_id FROM blob_bindings b JOIN blobs bl ON bl.blob_id = b.blob_id
+      WHERE b.connector_instance_id = $1 AND b.stream = $2 AND ($3::text IS NULL OR b.record_key = $3)
+        AND bl.connector_instance_id <> $1
+        AND NOT EXISTS (
+          SELECT 1 FROM blob_bindings other WHERE other.blob_id = b.blob_id
+            AND NOT (other.connector_instance_id = $1 AND other.stream = $2 AND ($3::text IS NULL OR other.record_key = $3))
+        )`,
+    [connectorInstanceId, stream, recordKey]
+  );
+  if (rows.length > 0) {
+    await takeTurnsPostgres(client, [connectorInstanceId, ...rows.map((row) => row.connector_instance_id)]);
+  }
+}
+
+async function takeTurnsPostgres(client: PostgresClient, connectorInstanceIds: readonly string[]): Promise<void> {
+  try {
+    for (const id of [...connectorInstanceIds].sort()) {
+      // biome-ignore lint/performance/noAwaitInLoops: one order for every delete.
+      await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [connectorInstanceAdvisoryLockKey(`delete:${id}`)]);
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
+}
+
+/** How often a delete looks again when another connection starts to use one of its files while it takes its locks. */
+const FILE_LOCK_ATTEMPTS = 5;
+
+/**
+ * Lock the rows of the connections that share a file, then the files: the order of a save, which holds its connection's
+ * row when it stores a file. A connection that began to share while these locks were taken is not locked yet; then all
+ * of them are given back and taken again with it. Once the files are locked, no other connection can begin to use one.
+ */
+async function lockSharersAndFilesPostgres(client: PostgresClient, connectorInstanceId: string): Promise<void> {
+  try {
+    for (let attempt = 1; attempt <= FILE_LOCK_ATTEMPTS; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: an attempt follows the one before it.
+      await client.query("SAVEPOINT file_locks");
+      const locked = await listFileSharersPostgres(client, connectorInstanceId);
+      for (const id of locked) {
+        await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], id);
+      }
+      await client.query(
+        `WITH own AS (
+           SELECT connector_instance_id FROM connector_instances
+            WHERE connector_instance_id = $1 AND owner_subject_id IS NOT NULL
+         ), own_files AS (
+           SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+           UNION
+           SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+         ), locked AS (
+           SELECT bl.blob_id FROM blobs bl
+            WHERE bl.blob_id IN (SELECT blob_id FROM own_files)
+            ORDER BY bl.blob_id FOR UPDATE
+         )
+         SELECT COUNT(*) FROM locked`,
+        [connectorInstanceId]
+      );
+      const sharers = await listFileSharersPostgres(client, connectorInstanceId);
+      if (sharers.every((id) => locked.includes(id))) {
+        await client.query("RELEASE SAVEPOINT file_locks");
+        return;
+      }
+      await client.query("ROLLBACK TO SAVEPOINT file_locks");
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
+  throw new StorageLockTimeoutError();
+}
+
 /**
  * Phase 2 (Postgres): same as the SQLite arm, but binds against the explicit
  * transaction `client` the store opened, so the record-family deletes run in
  * the SAME BEGIN/COMMIT as the store's schedule / device / row deletes. Returns
  * the deleted record count.
+ *
+ * The long part comes first and touches this connection only. None of its
+ * statements locks or changes a file or another connection's row: no foreign
+ * key leads from these tables to a file, and the triggers of `records` and
+ * `version_counter` write only this connection's row. The file bindings are
+ * therefore deleted after the locks. A sync of a connection that shares a file
+ * waits only from the locks to the commit.
  */
 export async function deleteConnectionRecordRowsPostgres(client: PostgresClient, connectorInstanceId: string) {
+  // For every lock below, also when the caller's transaction set no limit. Ends with the transaction.
+  await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
   const countResult = await client.query<CountRow>(
     "SELECT COUNT(*)::int AS count FROM records WHERE connector_instance_id = $1",
     [connectorInstanceId]
@@ -7574,10 +7735,14 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   const count = Number(countResult.rows[0]?.count || 0);
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
+
+  await lockSharersAndFilesPostgres(client, connectorInstanceId);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed
   // on that set, not on `blobs.connector_instance_id` — see
   // `deleteUnreferencedBlobsPostgres`. The blobs this connection stored join it,
-  // so the reclaim locks every blob the hand-on below may move in one ordered pass.
+  // so the reclaim covers every blob the hand-on below may move.
   const touched = await client.query<{ blob_id: string }>(
     `WITH unbound AS (DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id)
      SELECT blob_id FROM unbound
@@ -7590,10 +7755,8 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     touched.rows.map((row) => row.blob_id)
   );
   // A shared blob this connection stored is handed on, as in the SQLite arm (SQLite's single writer cannot interleave
-  // its statements). The reclaim above locked it; this fresh statement chooses each heir once, so the heir is a
-  // connection that still binds the file once every delete it waited for has committed, and the source credited with
-  // a file's bytes is the one that becomes its holder. The reclaim's debits and these credits are applied together,
-  // in connector_instance_id order, after every blob lock is held.
+  // its statements). This fresh statement chooses each heir once, so the source credited with a file's bytes is the one
+  // that becomes its holder. The reclaim's debits and these credits are applied together, to rows locked already.
   const credits = await client.query<{ bytes: string; connector_id: string; connector_instance_id: string }>(
     SHARED_BLOB_HAND_ON_POSTGRES_SQL,
     [connectorInstanceId]
@@ -7602,8 +7765,6 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     addStoredByDelta(storedBy, credit.connector_instance_id, credit.connector_id, Number(credit.bytes));
   }
   await applyStoredByDeltasPostgres(client, storedBy);
-  await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
-  await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;
 }
 

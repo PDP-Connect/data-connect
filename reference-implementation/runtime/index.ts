@@ -173,6 +173,8 @@ import { createStderrTailBuffer } from "./stderr-tail.ts";
 import { deriveTerminalReason } from "./terminal-reason.ts";
 import {
   createUnstorableRecordGaps,
+  MAX_REFUSED_RECORD_GAPS,
+  refusedRecordGapKey,
   UNSTORABLE_RECORD_LOCATOR_KIND,
   type UnstorableRecordGapStore,
 } from "./unstorable-record-gaps.ts";
@@ -1078,6 +1080,8 @@ interface AcceptedKeysStore {
   distinctCount: (stream: string) => number;
   /** Whether this run's flush proved a record with this key accepted. */
   has: (stream: string, key: string) => boolean;
+  /** Distinct keys of `stream` that the RS rejected and never accepted in this run. */
+  rejectedCount: (stream: string) => number;
   /**
    * Of `keys` for the (`stream`, `parentStream`) coverage boundary: the keys
    * a record the RS rejected and never accepted answers for.
@@ -1114,6 +1118,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
   let hasStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let insertRefStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let rejectedStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
+  let rejectedCountStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
 
   function ensureOpen(): void {
     if (db) {
@@ -1158,6 +1163,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
     );
     const refsFor = "FROM record_refs r WHERE r.stream = ? AND r.ref = ? AND r.parent IN (?, ?)";
     rejectedStmt = db.prepare(`SELECT 1 AS hit ${refsFor} AND r.accepted = 0 LIMIT 1`);
+    rejectedCountStmt = db.prepare("SELECT COUNT(*) AS c FROM record_refs WHERE stream = ? AND parent = ? AND accepted = 0");
   }
 
   return {
@@ -1185,6 +1191,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       hasStmt = null;
       insertRefStmt = null;
       rejectedStmt = null;
+      rejectedCountStmt = null;
       if (dir) {
         try {
           rmSync(dir, { force: true, recursive: true });
@@ -1199,6 +1206,10 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
         return 0;
       }
       const row = countStmt.get(stream) as { c: number } | undefined;
+      return row?.c ?? 0;
+    },
+    rejectedCount(stream: string): number {
+      const row = rejectedCountStmt?.get(stream, OWN_KEY_PARENT) as { c: number } | undefined;
       return row?.c ?? 0;
     },
     has(stream: string, key: string): boolean {
@@ -3002,9 +3013,9 @@ export function createJsonlLineDispatcher(): {
  * have that many DISTINCT (stream, key) tuples this run's own flush proved
  * durably accepted. Emitting the same key N times and claiming `emitted: N`
  * fails here because `acceptedKeysDb` collapses repeats via `INSERT OR
- * IGNORE`. Rejected records never entered the set, so this also closes
- * claiming coverage over records the RS permanently rejected — no separate
- * subtraction term is needed.
+ * IGNORE`. A connector also counts the records the RS permanently rejected:
+ * it cannot know of them. The caller moves those from `emitted` to `gapped`
+ * first, so they never pass as covered.
  */
 function assertStreamEvidenceEmittedMatchesAcceptedKeys(
   stream: string,
@@ -4030,6 +4041,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     connectorInstanceId: normalizedConnectorInstanceId,
     store: detailGapStore,
   });
+  // Set with the message handlers, before the first record can arrive.
+  let reportRefusedRecord: ((stream: string, recordKey: string, cause: string) => Promise<void>) | null = null;
   // The key and data, digits as written, of each record that holds a whole number JavaScript cannot keep.
   const exactRecords = new WeakMap<object, { data: unknown; key: unknown }>();
   const BATCH_SIZE = Number(process.env.PDPP_RUNTIME_BATCH_SIZE) || 500;
@@ -5278,6 +5291,43 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       type: "ingest",
     });
     recordBatch[stream] = [];
+    // A stopped run commits no position, so the next one asks for these records again.
+    if (!terminalStopRequested()) {
+      await reportRefusedRecords(stream, batch, result.rejections);
+    }
+  }
+
+  /**
+   * The server will never store these records, and the position moves past them: a permanent gap for each says that
+   * something is missing. A refused delete lost nothing, a later copy in the batch may be stored, and a record that
+   * was known to be unstorable has its gap.
+   */
+  async function reportRefusedRecords(
+    stream: string,
+    batch: readonly BufferedRecord[],
+    rejections: IngestResult["rejections"]
+  ): Promise<void> {
+    const refused = new Map(rejections.map((rejection) => [rejection.input_index, rejection.code]));
+    if (refused.size === 0) {
+      return;
+    }
+    const lastStored = new Map<string, number>();
+    for (const [index, record] of batch.entries()) {
+      if (!(refused.has(index) || record.incomplete)) {
+        lastStored.set(encodeKey(record.key), index);
+      }
+    }
+    for (const [index, cause] of refused) {
+      const record = batch[index];
+      if (!record || record.unstorable || record.op === "delete") {
+        continue;
+      }
+      const recordKey = encodeKey(record.key);
+      if ((lastStored.get(recordKey) ?? -1) < index) {
+        // biome-ignore lint/performance/noAwaitInLoops: rare, and the run's events keep their order.
+        await reportRefusedRecord?.(stream, recordKey, cause);
+      }
+    }
   }
 
   /** Saves what is buffered once a record has waited long enough, so a slow source can be searched while it syncs. */
@@ -6000,15 +6050,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const evidenceStream = msg.stream as string;
       const evidenceConsidered = msg.considered as number;
       const outcomes = msg.outcomes as StreamEvidenceOutcomes;
-      // The connector emitted these records, but the run holds a gap for each instead. One that this run also stored
-      // in an earlier copy counts once, as emitted; its gap stays open for the copy that is missing.
+      // The connector counts every record it sent as emitted; it is not told which ones were not stored. Those move to
+      // `gapped`: the ones that cannot be stored, and the ones the server refused, with or without a gap of their own.
+      // One that this run also stored in another copy counts once, as emitted.
       const unstorable = [...unstorableRecordGaps.reportedKeys(evidenceStream)];
-      const notStored = unstorable.filter((key) => !acceptedKeysDb.has(evidenceStream, key)).length;
-      const countedAsEmitted = new Set(
-        unstorable
-          .filter((key) => acceptedKeysDb.has(evidenceStream, key))
-          .flatMap((key) => [...unstorableRecordGaps.openGapIds(evidenceStream, key)])
-      );
+      const alsoRejected = acceptedKeysDb.rejectedKeys(evidenceStream, OWN_KEY_PARENT, unstorable);
+      const notStored =
+        unstorable.filter((key) => !(acceptedKeysDb.has(evidenceStream, key) || alsoRejected.has(key))).length +
+        acceptedKeysDb.rejectedCount(evidenceStream);
       const evidenceEmitted = outcomes.emitted - notStored;
       const evidenceGapped = outcomes.gapped + notStored;
       const normalizedEvidencePayload = {
@@ -6063,8 +6112,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         assertStreamEvidenceEmittedMatchesAcceptedKeys(evidenceStream, evidenceEmitted, acceptedKeysDb);
         assertStreamEvidenceGappedMatchesDurableGaps(
           evidenceStream,
-          evidenceGapped,
-          durableDetailGaps.filter((gap) => !countedAsEmitted.has(gap.gap_id))
+          outcomes.gapped,
+          durableDetailGaps.filter((gap) => !unstorableRecordGaps.madeGapIds().has(gap.gap_id))
         );
       }
 
@@ -6919,10 +6968,22 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (recordBatch[stream]?.some((record) => encodeKey(record.key) === recordKey)) {
         await flushBatch(stream);
       }
+      const gapId = await openPermanentRecordGap(stream, recordKey, detailLocator);
+      if (gapId) {
+        unstorableRecordGaps.report(stream, recordKey, gapId);
+      }
+    }
+
+    /** Opens, or meets again, the permanent gap of one record of this stream. Returns its id. */
+    async function openPermanentRecordGap(
+      stream: string,
+      gapKey: string,
+      detailLocator: Record<string, unknown>
+    ): Promise<string | null> {
       await handleDetailGapMessage({
         detail_locator: { ...detailLocator, kind: UNSTORABLE_RECORD_LOCATOR_KIND },
         reason: PERMANENT_DETAIL_GAP_REASON,
-        record_key: recordKey,
+        record_key: gapKey,
         retryable: false,
         status: "pending",
         stream,
@@ -6930,10 +6991,19 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       });
       // The handler ends with the stored row as the last of the run's durable gaps.
       const gap = durableDetailGaps.at(-1);
-      if (gap?.record_key === recordKey) {
-        unstorableRecordGaps.report(stream, recordKey, gap.gap_id);
-      }
+      return gap?.record_key === gapKey ? gap.gap_id : null;
     }
+
+    reportRefusedRecord = async (stream, recordKey, cause) => {
+      if (unstorableRecordGaps.refusedCount() >= MAX_REFUSED_RECORD_GAPS) {
+        return;
+      }
+      const gapKey = refusedRecordGapKey(recordKey);
+      const gapId = await openPermanentRecordGap(stream, gapKey, { cause });
+      if (gapId) {
+        unstorableRecordGaps.reportRefused(stream, gapKey, gapId);
+      }
+    };
 
     async function handleSkipResultMessage(msg: ConnectorMessage): Promise<void> {
       validateSkipResultMessage(msg, scopeByStream);

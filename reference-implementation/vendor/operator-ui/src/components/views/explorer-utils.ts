@@ -325,6 +325,18 @@ export interface ExploreBucketRequest {
   until: string;
 }
 
+/** Where a search by words, newest first, stands. A screen of results can take several requests to fill. */
+export interface ExplorerWordSearch {
+  /** The cursor of the last screen shown. */
+  cursor: string;
+  /** Older records are left to look at. */
+  hasMore: boolean;
+  /** The date the search got to, while the last screen is not full; null when it is full or everything was looked at. */
+  searchedBackTo: string | null;
+  /** How long the request for this page took. */
+  tookMs: number;
+}
+
 export interface RecordsExplorerData {
   /** Honest caption for activity/corpus summaries. Never synthesized as full-corpus from a bounded sample. */
   activitySummary: ExplorerActivitySummary | null;
@@ -459,6 +471,8 @@ export interface RecordsExplorerData {
    * back as `cursor` in the URL to advance the lexical result set.
    */
   searchNextCursor: string | null;
+  /** Only for a search by words, newest first. */
+  wordSearch?: ExplorerWordSearch;
   /** Connection ids currently selected (INCLUDE). */
   selectedConnectionIds: string[];
   /** Stream names currently selected (INCLUDE). */
@@ -710,7 +724,8 @@ function prettyFieldValue(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function parseBlobRef(value: unknown): { href: string | null; sizeBytes: number | null } | null {
+/** The file link of a record: the server's own, or one built from the file's id and the source account it belongs to. */
+function parseBlobRef(value: unknown, instanceId: string | null | undefined): { href: string | null; sizeBytes: number | null } | null {
   if (!(value && typeof value === "object") || Array.isArray(value)) {
     return null;
   }
@@ -720,15 +735,16 @@ function parseBlobRef(value: unknown): { href: string | null; sizeBytes: number 
   if (typeof record.fetch_url === "string" && record.fetch_url.length > 0) {
     return { href: record.fetch_url, sizeBytes };
   }
-  if (typeof record.blob_id === "string" && record.blob_id.length > 0) {
-    return { href: `/v1/blobs/${encodeURIComponent(record.blob_id)}`, sizeBytes };
+  if (typeof record.blob_id === "string" && record.blob_id.length > 0 && instanceId) {
+    return { href: `/v1/blobs/${encodeURIComponent(record.blob_id)}?instance_id=${encodeURIComponent(instanceId)}`, sizeBytes };
   }
   return null;
 }
 
 export function buildBlobAffordance(
   data: Record<string, unknown>,
-  capabilities: readonly ExplorerFieldCapability[]
+  capabilities: readonly ExplorerFieldCapability[],
+  instanceId?: string | null
 ): ExplorerBlobAffordance | null {
   const blobField = capabilities.find((cap) => cap.type?.toLowerCase() === "blob");
   if (!blobField) {
@@ -741,7 +757,7 @@ export function buildBlobAffordance(
       state: "unavailable",
     };
   }
-  const parsed = parseBlobRef(data[blobField.name]);
+  const parsed = parseBlobRef(data[blobField.name], instanceId);
   if (!parsed?.href) {
     return null;
   }
@@ -807,10 +823,11 @@ export function omitWithheldFields(
 
 export function buildPeekFields(
   data: Record<string, unknown>,
-  capabilities: readonly ExplorerFieldCapability[]
+  capabilities: readonly ExplorerFieldCapability[],
+  instanceId?: string | null
 ): ExplorerPeekField[] {
   const caps = capabilityByName(capabilities);
-  const blob = buildBlobAffordance(data, capabilities);
+  const blob = buildBlobAffordance(data, capabilities, instanceId);
   const fields: ExplorerPeekField[] = [];
   for (const name of stableFieldNames(data, capabilities)) {
     const cap = caps.get(name);

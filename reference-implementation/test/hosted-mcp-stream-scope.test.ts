@@ -345,3 +345,21 @@ test("a parsed submission resolves against the declaration end to end", () => {
   assert.deepEqual(result.selection.fields, ["content", "conversation_id", "id"]);
   assert.deepEqual(result.selection.timeRange, { since: "2026-03-01T00:00:00.000Z" });
 });
+
+test("capability says what a date limit leaves out and lets through, only for a type that can be limited by date", () => {
+  const open = resolveStreamScopeCapability(messagesStream({ consent_time_content_may_exceed: true }));
+  assert.equal(open.undatedPossible, true, "create_time is not required");
+  assert.equal(open.timeContentMayExceed, true);
+
+  const dated = messagesStream();
+  const always = resolveStreamScopeCapability({
+    ...dated,
+    schema: { ...dated.schema, required: ["id", "conversation_id", "create_time"] },
+  });
+  assert.equal(always.undatedPossible, false);
+  assert.equal(always.timeContentMayExceed, false);
+
+  const undated = resolveStreamScopeCapability(messagesStream({ consent_time_content_may_exceed: true, consent_time_field: null }));
+  assert.equal(undated.undatedPossible, false);
+  assert.equal(undated.timeContentMayExceed, false);
+});

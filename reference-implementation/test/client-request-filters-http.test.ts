@@ -136,7 +136,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
               ...(version ? { grant_version: version } : {}),
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
-              source: native.source_declaration.source,
+              source: { id: native.source_declaration.source.id },
               streams: [
                 {
                   fields: ["id", "status", "amount", "time", "opaque", "fetched_at"],

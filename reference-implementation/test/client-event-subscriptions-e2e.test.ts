@@ -110,7 +110,7 @@ async function approveClientGrant(
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/analytics",
             purpose_description: "e2e subscription test",
-            source: { id: connectorId, kind: "connector" },
+            source: { id: connectorId },
             streams: [{ fields: ["id", "name"], name: streamName, ...limits }],
             type: "https://pdpp.dev/data-access",
           },

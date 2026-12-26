@@ -106,7 +106,7 @@ test("AI training purpose remains visible but uses ordinary approval and owner e
 						purpose_code: PURPOSE,
 						purpose_description: "Suggest recipes.",
 						access_mode: "continuous",
-						source: { id: SOURCE, kind: "connector" },
+						source: { id: SOURCE },
 						streams: [{ fields: ["id", "name"], name: "repositories" }],
 					},
 				],

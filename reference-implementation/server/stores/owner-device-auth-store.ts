@@ -30,6 +30,7 @@ import {
   reserveOwnerDeviceCodeGuess,
 } from "../auth.ts";
 import type { PersonScope } from "../person-scope.ts";
+import { isReservedClientId } from "../reference-local-defaults.ts";
 
 /**
  * Construct the storage-backed `OwnerDeviceAuthStore`.
@@ -159,7 +160,7 @@ export function createOwnerDeviceAuthStore({
       return getOwnerDeviceAuthorizationByUserCode(userCode, scope);
     },
     /**
-     * Initiate an owner device-authorization request and return the
+     * Initiate an owner device-authorization request from outside and return the
      * RFC 8628-shaped envelope (device_code, user_code, verification_uri,
      * verification_uri_complete, interval, expires_in, trace_context).
      *
@@ -172,6 +173,9 @@ export function createOwnerDeviceAuthStore({
       clientId: string,
       opts?: { baseUrl?: string; expiresIn?: number; interval?: number; scenarioId?: string; subjectId?: string | null }
     ): Promise<unknown> {
+      if (isReservedClientId(clientId)) {
+        throw Object.assign(new Error("This name is reserved. Sign in as pdpp_cli."), { code: "invalid_client" });
+      }
       return initiateOwnerDeviceAuthorization(clientId, opts);
     },
   };

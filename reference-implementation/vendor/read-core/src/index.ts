@@ -512,22 +512,18 @@ function blobRefMetadata(value: unknown) {
   };
 }
 
+// Same grammar as the MCP server's result ids: the record id is everything after the first `:`, so it may hold `/` and
+// `:` itself. Only a `/` before that `:` ends a connection id.
 function parseRecordResultId(id: string) {
-  const slash = id.indexOf("/");
-  const colon = id.indexOf(":", slash + 1);
-  if (colon <= 0) {
+  const colon = id.indexOf(":");
+  if (colon <= 0 || id.startsWith("://", colon)) {
     return null;
   }
-  if (slash > 0) {
-    return {
-      connectionId: id.slice(0, slash),
-      stream: id.slice(slash + 1, colon),
-      recordId: id.slice(colon + 1),
-    };
-  }
+  const scope = id.slice(0, colon);
+  const slash = scope.indexOf("/");
   return {
-    connectionId: null,
-    stream: id.slice(0, colon),
+    connectionId: slash > 0 ? scope.slice(0, slash) : null,
+    stream: scope.slice(slash + 1),
     recordId: id.slice(colon + 1),
   };
 }

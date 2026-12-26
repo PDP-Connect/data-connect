@@ -591,7 +591,8 @@ CREATE TABLE IF NOT EXISTS connector_definition_origins (
 
 -- Content digest of the manifest first accepted under each (connector, version),
 -- kept independent of which revision is current so a superseded version's
--- accepted content is still protected from equivocation.
+-- accepted content is still protected from equivocation. The same table holds the
+-- digest of each accepted source declaration, with its source.id as connector_id.
 CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
   connector_id        TEXT NOT NULL,
   declaration_version TEXT NOT NULL,
@@ -1589,6 +1590,7 @@ CREATE TABLE IF NOT EXISTS device_ingest_batch_outcomes (
   durable_prefix_count INTEGER NOT NULL DEFAULT 0,
   manifest_fingerprint TEXT NOT NULL DEFAULT '',
   semantic_capability_identity TEXT NOT NULL DEFAULT '',
+  record_positions_json TEXT,
   created_at      TEXT NOT NULL,
   accepted_at     TEXT,
   CHECK (status IN ('processing', 'accepted')),
@@ -3413,6 +3415,7 @@ function migrateDeviceIngestBatchOutcomes(raw: SqliteDatabase): void {
   if (!needsRebuild) {
     addColumnIfMissing(raw, "device_ingest_batch_outcomes", "manifest_fingerprint", "TEXT NOT NULL DEFAULT ''");
     addColumnIfMissing(raw, "device_ingest_batch_outcomes", "semantic_capability_identity", "TEXT NOT NULL DEFAULT ''");
+    addColumnIfMissing(raw, "device_ingest_batch_outcomes", "record_positions_json", "TEXT");
     return;
   }
   raw.exec(`
@@ -3432,6 +3435,7 @@ function migrateDeviceIngestBatchOutcomes(raw: SqliteDatabase): void {
       durable_prefix_count INTEGER NOT NULL DEFAULT 0,
       manifest_fingerprint TEXT NOT NULL DEFAULT '',
       semantic_capability_identity TEXT NOT NULL DEFAULT '',
+      record_positions_json TEXT,
       created_at TEXT NOT NULL,
       accepted_at TEXT,
       CHECK (durable_prefix_count >= 0 AND durable_prefix_count <= record_count),
@@ -7550,6 +7554,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
   // Marks after the newest one that asked for a full check (see the PostgreSQL schema).
   addColumnIfMissing(raw, "search_index_dirty", "marks_since_full_check", "INTEGER NOT NULL DEFAULT 0");
+  // The revision at which the words were last proven right (see DirtySearchIndexScope).
+  addColumnIfMissing(raw, "search_index_dirty", "words_checked_revision", "INTEGER");
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
       raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
@@ -7980,6 +7986,22 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
   // migrations above, one of which rebuilds that table; the setting is stored in the database.
   raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
+  ensureLexicalRowIndex(raw);
+}
+
+/**
+ * Lets the server find a record's words without reading the whole word index. SQLite's full-text index cannot look its
+ * rows up by connection or record, but it keeps them in an ordinary table whose columns are documented
+ * (https://sqlite.org/fts5.html, "The Table Contents"): c1 connection, c2 stream, c3 record. Every write still goes
+ * through the full-text index; SQLite keeps this index right with it. SQLite counts that table as its own, so a
+ * version that refuses the index must not stop the server: the same statements then read every row, as before.
+ */
+function ensureLexicalRowIndex(raw: SqliteDatabase): void {
+  try {
+    raw.exec("CREATE INDEX IF NOT EXISTS idx_lexical_search_rows ON lexical_search_index_content(c1, c2, c3)");
+  } catch (error) {
+    console.warn(`[db] Search checks and syncs stay slow: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /**
@@ -8091,23 +8113,11 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
-    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own
-    // ISO text or a numeric epoch (seconds or milliseconds). A type that is not NULL, `date` or `date-time` reads
-    // nothing. The key is clamped to SQLite's int64 range: a nanosecond-scale epoch's key exceeds it and
-    // better-sqlite3 throws on an out-of-range BigInt, failing the whole query; clamping preserves every
-    // comparison against a four-digit-year bound.
-    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) => {
-      if (!((typeof at === "string" || typeof at === "number") && (type === null || type === "date" || type === "date-time"))) {
-        return null;
-      }
-      const key = parseRecordInstantKeyBigInt(at, type ?? undefined);
-      if (key === null) {
-        return null;
-      }
-      const int64Max = BigInt("9223372036854775807");
-      const int64Min = BigInt("-9223372036854775808");
-      return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
-    });
+    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own. A type that is
+    // not NULL, `date` or `date-time` reads nothing.
+    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) =>
+      type === null || type === "date" || type === "date-time" ? parseRecordInstantKeyBigInt(at, type ?? undefined) : null
+    );
     // What decides between two values with one key: the digits of a second below the millisecond.
     raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
     // The order of a stream sorted by a date or date-time: the instant the value names, not its text.

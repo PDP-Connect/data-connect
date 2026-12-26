@@ -12,6 +12,7 @@
 // See openspec/changes/add-mcp-cimd-client-identity/design.md §Client metadata
 // document service at /oauth/client-metadata/:id.
 
+import { HOSTED_CLIENT_GRANT_TYPES } from "../cimd.ts";
 import { ownPersonScope, type PersonScope } from "../person-scope.ts";
 import type { ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler } from "./_route-contract.ts";
@@ -75,7 +76,7 @@ export function mountClientMetadata(app: AppLike, ctx: MountClientMetadataContex
     const document = {
       client_id: clientId,
       client_name: doc.client_name || undefined,
-      grant_types: ["authorization_code"],
+      grant_types: HOSTED_CLIENT_GRANT_TYPES,
       logo_uri: doc.logo_uri || undefined,
       redirect_uris: doc.redirect_uris,
       response_types: ["code"],

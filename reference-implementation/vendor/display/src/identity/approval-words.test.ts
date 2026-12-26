@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalFoot, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
+import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalFoot, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalRenewalNote, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
 
 test("approval section order is identity, duration, after, read, independent of insertion order", () => {
   assert.deepEqual(APPROVAL_SECTION_ORDER, ["identity", "duration", "after", "read"]);
@@ -79,4 +79,14 @@ test("the headline names a data source only when there is one; two of the same s
   assert.equal(approvalHeadline(null, ["Steam"]), "An app wants to read Steam");
   assert.equal(approvalHeadline(null, ["Steam", "Steam"]), "An app wants to read data from 2 data sources");
   assert.equal(approvalHeadline("Scene Assistant", ["Steam", "Amazon", "YNAB"]), "Scene Assistant wants to read data from 3 data sources");
+});
+
+test("the owner reads that an app without renewal must ask again, only when the access would last longer", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  const note = "This app cannot renew its access by itself. After a year at the latest, it must ask you again.";
+  assert.equal(approvalRenewalNote({ cannotRenew: true, expiresAt: null, mode: "continuous", now }), note);
+  assert.equal(approvalRenewalNote({ cannotRenew: true, expiresAt: "2028-01-01T00:00:00Z", mode: "continuous", now }), note);
+  assert.equal(approvalRenewalNote({ cannotRenew: true, expiresAt: "2026-06-01T00:00:00Z", mode: "continuous", now }), "");
+  assert.equal(approvalRenewalNote({ cannotRenew: true, expiresAt: null, mode: "single_use", now }), "");
+  assert.equal(approvalRenewalNote({ expiresAt: null, mode: "continuous", now }), "");
 });

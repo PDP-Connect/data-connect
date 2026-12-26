@@ -138,6 +138,6 @@ test("For developers lists every page for someone who runs a server, with one li
   }
   assert.equal((developers.match(/<Row href=/g) ?? []).length, 5);
   assert.equal((developers.match(/second="/g) ?? []).length, 5);
-  assert.match(developers, /flags\?\.deviceSources/);
+  assert.match(developers, /^ *<Row href="\/device-exporters" name="Collectors on your devices" /m, "always listed");
   assert.ok(developers.includes('href="/settings#early-features"'));
 });

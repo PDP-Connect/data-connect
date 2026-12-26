@@ -134,7 +134,7 @@ async function initiate(
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Consent risk disclosure regression",
-        source: { id: spotifyManifest.connector_id, kind: "connector" },
+        source: { id: spotifyManifest.connector_id },
         streams: [{ fields: ["*"], name: "top_artists" }],
         type: "https://pdpp.dev/data-access",
         ...overrides,

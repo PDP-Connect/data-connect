@@ -10,14 +10,12 @@ import { startDesktopReachability } from "./desktop-host.ts";
 import { createRemoteAccessRoute } from "./factory.ts";
 import { loadHostIdentity } from "./identity.ts";
 import type { DesktopLanPauseReason } from "./lan-pause.ts";
-import { HOME_RECORD, REACHABILITY_HOME_ENV } from "./socket-home.ts";
+import { CHOSEN_WAY_FILE, HOME_RECORD, REACHABILITY_HOME_ENV } from "./socket-home.ts";
 import { createHostSecretBackend } from "./secret-backend.ts";
 import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
 
 /** Earlier releases kept a journal of route starts here. A folder with entries means a route may have been opened. */
 export const OPERATIONS_FOLDER = "reachability-operations";
-/** The file that holds the way the owner chose, inside the host's own reachability folder. */
-export const CHOSEN_WAY_FILE = "remote-access-way.json";
 
 /**
  * What the process that hosts remote access injects into the server. It has a route, or says why it has none:

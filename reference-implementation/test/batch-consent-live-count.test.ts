@@ -82,7 +82,7 @@ async function withBatchPage(fn: (page: BatchPage) => Promise<void>): Promise<vo
       details.push({
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: { id: manifest.connector_id, kind: "connector" },
+        source: { id: manifest.connector_id },
         streams: [{ fields: ["*"], name: "*" }],
         type: "https://pdpp.dev/data-access",
       });

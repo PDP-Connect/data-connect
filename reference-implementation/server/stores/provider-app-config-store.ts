@@ -6,7 +6,7 @@ import { exclusiveProviderDefinition, lockConnectorDefinitionOwnership } from ".
 import { getDb } from "../db.ts";
 import { type PostgresTransactionClient, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { createConfigPrecedenceResolver } from "./config-precedence-resolver.ts";
-import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
+import { CredentialEncryptionError, createCredentialCipherFromEnv } from "./credential-encryption.ts";
 
 interface ProviderAppConfigRow {
   identity_group: string;
@@ -49,6 +49,8 @@ export interface ProviderAppConfigSetManyEntry {
 }
 
 export interface SavedProviderAppConfig {
+  /** The server has no encryption key: nothing saved can be read, and nothing new can be saved. */
+  readonly encryptionKeyMissing: boolean;
   readonly unreadable: readonly string[];
   readonly values: ReadonlyMap<string, string>;
 }
@@ -173,6 +175,15 @@ function buildStore({
     return cipherFactory();
   }
 
+  function encryptionKeyMissing(): boolean {
+    try {
+      cipher();
+      return false;
+    } catch (err) {
+      return err instanceof CredentialEncryptionError && err.code === "credential_encryption_key_missing";
+    }
+  }
+
   return {
     async getOrCreate({ identityGroup, logicalKey, create }) {
       assertKeyArgs({ identityGroup, logicalKey });
@@ -219,7 +230,7 @@ function buildStore({
       await readHook?.({ identityGroup, logicalKey: null });
       if (rows.length === 0) {
         // Like `get`: nothing saved needs no key, so environment-only settings work without one.
-        return { unreadable: [], values: new Map() };
+        return { encryptionKeyMissing: encryptionKeyMissing(), unreadable: [], values: new Map() };
       }
       const unreadable: string[] = [];
       const values = new Map<string, string>();
@@ -230,7 +241,7 @@ function buildStore({
           unreadable.push(row.logical_key);
         }
       }
-      return { unreadable, values };
+      return { encryptionKeyMissing: encryptionKeyMissing(), unreadable, values };
     },
 
     async set({

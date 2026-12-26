@@ -34,7 +34,7 @@ export async function addApps(context: BrowserContext, reads: (name: string) => 
       authorization_details: [{
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personalization",
-        source: { id: `https://registry.pdpp.dev/sources/${CONNECTIONS[place]?.connector}`, kind: "connector" },
+        source: { id: `https://registry.pdpp.dev/sources/${CONNECTIONS[place]?.connector}` },
         streams: [{ fields: ["*"], instance_ids: [connectionId(place)], name: app.stream }],
         type: "https://pdpp.dev/data-access",
       }],

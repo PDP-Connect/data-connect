@@ -101,6 +101,7 @@ test("identity_group is present exactly once, as the hidden form input's value",
     connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
+    encryption_key_missing: false,
     provider_identity_label: "Google account access",
   };
   const html = renderGroup(group);
@@ -115,6 +116,7 @@ test("identity_group never appears as free-standing visible text outside the hid
     connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
+    encryption_key_missing: false,
     provider_identity_label: "Google account access",
   };
   const html = renderGroup(group);
@@ -129,6 +131,7 @@ test("provider_identity_label IS rendered as visible text", () => {
     connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
+    encryption_key_missing: false,
     provider_identity_label: "Google account access",
   };
   const html = renderGroup(group);
@@ -148,6 +151,7 @@ test("counterweight: a label that CONTAINS the identity_group token as a substri
     connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
+    encryption_key_missing: false,
     provider_identity_label: "shared-google-oauth-app (Google account access)",
   };
   const html = renderGroup(group);
@@ -179,6 +183,7 @@ test("counterweight: a label built by aliasing/concatenating identity_group does
     connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
+    encryption_key_missing: false,
     provider_identity_label: aliasedLabel,
   };
   const html = renderGroup(group);
@@ -200,6 +205,7 @@ test("multiple groups each carry their own distinct identity_group only in their
     connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
+    encryption_key_missing: false,
     provider_identity_label: "Google account access",
   };
   const groupB: ProviderAppConfigGroup = {
@@ -208,6 +214,7 @@ test("multiple groups each carry their own distinct identity_group only in their
     connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
+    encryption_key_missing: false,
     provider_identity_label: "Microsoft account access",
   };
   const htmlA = renderGroup(groupA);

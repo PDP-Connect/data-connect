@@ -279,6 +279,30 @@ export class RecordsIngestSystemicFailureError extends Error {
   }
 }
 
+/** What the store answers when the connection itself was removed, or its owner's access ended, during the request. */
+const CONNECTION_ENDED_CODES = ["connector_instance_not_found", "connector_instance_not_writable"] as const;
+
+/**
+ * The connection ended while this batch was being saved. That says nothing against any record, so none is refused and
+ * the whole request fails: the run ends without moving its position, and the next sync after a reconnect asks again.
+ */
+export class RecordsIngestConnectionEndedError extends Error {
+  readonly code: (typeof CONNECTION_ENDED_CODES)[number];
+
+  constructor(code: (typeof CONNECTION_ENDED_CODES)[number]) {
+    super("This connection was removed, or its access ended, while records were being saved. Nothing more was saved.");
+    this.name = "RecordsIngestConnectionEndedError";
+    this.code = code;
+  }
+}
+
+function assertConnectionStillOpen(lineErrors: readonly (IngestLineFailure | null)[]): void {
+  const code = CONNECTION_ENDED_CODES.find((ended) => lineErrors.some((error) => error?.code === ended));
+  if (code) {
+    throw new RecordsIngestConnectionEndedError(code);
+  }
+}
+
 /**
  * Split a raw NDJSON body into non-empty lines. The matching split rule is
  * exposed so hosts can compute `submitted_record_count` for the
@@ -789,6 +813,7 @@ export async function executeRecordsIngest(
     input.runId ?? null
   );
   applyIngestErrors(parsed.lineErrors, parsed.parsedInputs, ingestResults);
+  assertConnectionStillOpen(parsed.lineErrors);
 
   // Commit every permanent rejection receipt before deciding whether a
   // systemic sibling makes the overall request retryable. A later systemic
