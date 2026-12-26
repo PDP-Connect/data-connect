@@ -207,3 +207,38 @@ test("a scope whose stream does NOT declare semantic_fields clears normally with
     closeDb();
   }
 });
+
+test("a newly ready configured model converges on the first ordinary round after two days", async (t) => {
+  const { getDb } = await import("../server/db.ts");
+  initDb(":memory:");
+  const started = Date.parse("2026-12-20T00:00:00.000Z");
+  t.mock.timers.enable({ apis: ["Date"], now: started });
+  try {
+    let ready = false;
+    configureSemanticBackend({ ...makeStubBackend({dimensions: 8}), available: () => ready, supportsDeviceAttemptDeadline: () => true, deviceIngestMayDeferSemantic: () => !ready });
+    const connectorId = "synthetic-semantic-backoff";
+    const connectorInstanceId = "cin_synthetic_semantic_backoff";
+    await registerConnector(manifestWithSemanticFields(connectorId));
+    await ingestRecord(target(connectorId, connectorInstanceId), record("items", "k1", "synthetic history"));
+    const row = () => getDb().prepare("SELECT attempts, next_attempt_at FROM search_index_dirty WHERE connector_instance_id = ? AND stream = ?").get(connectorInstanceId, "items") as {attempts:number;next_attempt_at:string};
+    let next = started;
+    const twoDaysLater = started + 48 * 3600 * 1000;
+    while (next <= twoDaysLater) {
+      t.mock.timers.setTime(next);
+      const round = await runSearchIndexDirtyReconcileRound({ maxDurationMs: 2000, pageSize: 10 });
+      assert.equal(round.failed, 1);
+      next = Date.parse(row().next_attempt_at);
+      assert.ok(Number.isFinite(next));
+    }
+    t.mock.timers.setTime(twoDaysLater);
+    ready = true;
+    const immediately = await runSearchIndexDirtyReconcileRound({ maxDurationMs: 2000, pageSize: 10 });
+    assert.equal(immediately.attempted, 1);
+    assert.equal(immediately.succeeded, 1);
+    assert.equal(await isSearchIndexScopeDirty({ connectorInstanceId, stream: "items" }), false);
+  } finally {
+    configureSemanticBackend(null);
+    t.mock.timers.reset();
+    closeDb();
+  }
+});
