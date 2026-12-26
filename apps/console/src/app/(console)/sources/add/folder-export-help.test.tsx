@@ -15,6 +15,7 @@ test("a folder source says what to export, each step on its own line, and links 
       help={{
         acquisitionMethods: [
           { detail: "Open Photos. Choose File > Export.", helpUrl: "https://example.com/export", label: "Export from Photos", platform: "device", posture: "primary" },
+          { detail: null, helpUrl: "https://example.com/export", label: "Same page", platform: null, posture: "secondary" },
           { detail: "Another way.", helpUrl: "javascript:alert(1)", label: "Unsafe", platform: null, posture: "secondary" },
         ],
         description: "Put the exported files in the import folder.",

@@ -1092,17 +1092,15 @@ export function ConnectorPageView({
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection historyHref={syncHistoryHref} language={language} name={serviceName} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
+          {archived || neverConnected ? null : <FolderExportHelp help={folderExportHelpFromManifest(manifest)} />}
           {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
           {configuration && !neverConnected ? (
-            <>
-              {!archived ? <FolderExportHelp help={folderExportHelpFromManifest(manifest)} /> : null}
-              <ConnectionConfiguration
-                config={configuration}
-                connectionId={connectorInstanceId ?? connectionId}
-                connectorId={connectorId}
-                revisions={configRevisions}
-              />
-            </>
+            <ConnectionConfiguration
+              config={configuration}
+              connectionId={connectorInstanceId ?? connectionId}
+              connectorId={connectorId}
+              revisions={configRevisions}
+            />
           ) : null}
           <SourceManage neverConnected={neverConnected}>
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} overdueStatedAbove={stateSentence.overdueScheduleStated === true} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}

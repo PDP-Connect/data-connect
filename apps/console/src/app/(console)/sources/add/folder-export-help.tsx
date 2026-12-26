@@ -14,7 +14,9 @@ export function FolderExportHelp({ help }: { help?: FileExportInstructions | nul
     help.acquisitionMethods.map(({ helpUrl, ...method }) => ({ ...method, help_url: secureLink(helpUrl) }))
   );
   const helpUrl = secureLink(help.helpUrl);
-  const allLinks = helpUrl && !links.some((link) => link.href === helpUrl) ? [...links, { href: helpUrl, label: "Export instructions" }] : links;
+  const general = helpUrl ? [{ href: helpUrl, label: "Export instructions" }] : [];
+  // Two ways to export may name the same page: it is linked once, by its first name.
+  const allLinks = [...links, ...general].filter((link, index, all) => all.findIndex(({ href }) => href === link.href) === index);
   return (
     <div className="rr-g-stack" data-testid="folder-export-help">
       {help.label ? <p>{help.label}</p> : null}
