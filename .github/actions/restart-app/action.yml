@@ -17,7 +17,9 @@ runs:
     - name: End the app (macOS)
       if: runner.os == 'macOS'
       shell: bash
-      run: osascript -e 'tell application "DataConnect" to quit'
+      run: |
+        pgrep -x dataconnect >/dev/null || { echo "::error::The app had already ended by itself."; exit 1; }
+        osascript -e 'tell application "DataConnect" to quit'
 
     # A window that is closed leaves the app in the tray, so end its processes,
     # as switching the computer off does.
@@ -26,7 +28,9 @@ runs:
       shell: pwsh
       run: |
         $folder = Split-Path $env:APP_PROGRAM
-        Get-Process | Where-Object { $_.Path -like "$folder\*" } | Stop-Process -Force
+        $running = Get-Process | Where-Object { $_.Path -like "$folder\*" }
+        if ($env:APP_PROGRAM -notin $running.Path) { throw 'The app had already ended by itself.' }
+        $running | Stop-Process -Force
 
     - name: Wait until the app is gone
       shell: bash
