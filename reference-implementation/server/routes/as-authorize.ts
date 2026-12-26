@@ -75,6 +75,7 @@ import {
   requireAuthorizeString,
   requireRegisteredRedirectUri,
   type HostedMcpPickerDisplayValue,
+  type HostedMcpPickerTimeTerms,
   resolveHostedMcpPickerSnapshot,
   resolveHostedMcpSourceDescriptor,
   validateAuthorizePkce,
@@ -1015,7 +1016,7 @@ async function verifyHostedMcpPickerReview(
   owner: PersonScope,
   client: OAuthClient,
   ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">
-): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
+): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[]; timeTerms: HostedMcpPickerTimeTerms }> {
   const carriedDigest = typeof body.review_digest === "string" ? body.review_digest : null;
   if (!carriedDigest) {
     await renderHostedMcpPickerValidationPage(
@@ -1052,7 +1053,7 @@ async function verifyHostedMcpPickerReview(
     );
     return { stale: true };
   }
-  return { stale: false, displayValues: fresh.displayValues };
+  return { stale: false, displayValues: fresh.displayValues, timeTerms: fresh.timeTerms };
 }
 
 async function renderHostedMcpChallengePicker(
@@ -1121,7 +1122,7 @@ async function renderNativeMcpConfirmation(
   ctx: Pick<MountAsAuthorizeContext, "consentUi" | "ensureCsrfToken" | "oauthError" | "providerName">,
   client: OAuthClient,
   acc: SourceEntryAccumulator,
-  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; grantExpiryZone: string | null; redirectUri: string },
+  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; grantExpiryZone: string | null; redirectUri: string; timeTerms: HostedMcpPickerTimeTerms },
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
@@ -1151,6 +1152,7 @@ async function renderNativeMcpConfirmation(
     const meta = acc.sourceMetadata[index]!;
     const service = meta.connector_display_name;
     const archived = acc.archivedWords[index];
+    const terms = decision.timeTerms.get(source.sourceKey) ?? {};
     return {
       // A chosen archived entry reads as it did on the chooser: its name, with its line under it.
       ...(archived ? { line: archived.line, name: archived.name } : { name: meta.display_name ? `${service} · ${meta.display_name}` : service }),
@@ -1158,8 +1160,12 @@ async function renderNativeMcpConfirmation(
       streams: source.streams.map(stream => ({
         name: stream.name,
         fields: stream.fields ? [...stream.fields] : null,
-        time_range: stream.timeRange ?? null,
+        ...(stream.timeRange && terms[stream.name]
+          ? { time_constraint: { field: terms[stream.name]?.field ?? null, ...stream.timeRange } }
+          : { time_range: stream.timeRange ?? null }),
       })),
+      continuous: decision.accessMode === "continuous",
+      display: { allStreamsCount: null, sourceName: null, streamLabels: {}, timeTerms: terms },
     };
   });
   return res.send(renderHostedMcpDecisionReview({
@@ -1188,9 +1194,10 @@ async function buildPackageAndRedirect(
     body: Record<string, unknown>;
     packageAccessMode: string;
     displayValues: readonly HostedMcpPickerDisplayValue[];
+    timeTerms: HostedMcpPickerTimeTerms;
   }
 ): Promise<unknown> {
-  const { body, packageAccessMode, displayValues } = approval;
+  const { body, packageAccessMode, displayValues, timeTerms } = approval;
   if (acc.sourcesWithEmptyStreams.length > 0) {
     // A checked source without checked streams is ambiguous owner intent. Re-render
     // the picker instead of silently dropping it or returning a raw JSON error.
@@ -1278,6 +1285,7 @@ async function buildPackageAndRedirect(
       grantExpiry,
       grantExpiryZone: expiryResult.zone ?? null,
       redirectUri: pkce.redirectUri,
+      timeTerms,
     }, approval.saveNativeReview);
   }
   if (submittedDecisionDigest !== resolvedDecisionDigest) {
@@ -1478,7 +1486,7 @@ async function handleHostedMcpPackageApproval(
     ownerSubjectId,
     ctx,
     client,
-    { ...approval, body, packageAccessMode, displayValues: pickerReview.displayValues }
+    { ...approval, body, packageAccessMode, displayValues: pickerReview.displayValues, timeTerms: pickerReview.timeTerms }
   );
 }
 

@@ -30,6 +30,7 @@ export {
   approvalBrowserZone,
   approvalChooseEndDate,
   approvalCustomEndLine,
+  approvalDateFacts,
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
   approvalEndDayBounds,

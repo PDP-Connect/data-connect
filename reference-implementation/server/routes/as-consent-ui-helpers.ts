@@ -74,6 +74,7 @@ import {
   approvalReviewHeadline,
   approvalReviewNote,
   approvalSelectionLimits,
+  approvalDateFacts,
   approvalTimeLimits,
   type ApprovalTimeTerms,
   approvalSummaryLine,
@@ -226,7 +227,11 @@ export interface ConsentPickerManifest {
   readonly source_declaration?: {
     readonly display?: { readonly default_language?: string; readonly name?: unknown } | null;
     readonly source?: { readonly id?: string | null; readonly kind?: string | null } | null;
-    readonly streams?: ReadonlyArray<{ readonly display?: DeclaredStreamDisplay | null; readonly name: string }>;
+    readonly streams?: ReadonlyArray<{
+      readonly consent_time_content_may_exceed?: boolean | null;
+      readonly display?: DeclaredStreamDisplay | null;
+      readonly name: string;
+    }>;
   } | null;
   // Widened from `{ name, description }` to carry the per-stream capability
   // signals the scope controls need: `selection.fields` gates field narrowing
@@ -235,6 +240,7 @@ export interface ConsentPickerManifest {
   // which is why the picker could only offer all-fields-no-dates.
   readonly streams?: Array<{
     name: string;
+    consent_time_content_may_exceed?: boolean | null;
     consent_time_field?: string | null;
     description?: string | null;
     display?: DeclaredStreamDisplay | null;
@@ -785,6 +791,9 @@ function computeHostedMcpPickerSnapshotDigest(
           timeField: stream.scope.timeField,
           // Keep existing date-time snapshots valid. A switch to or from plain dates changes the review terms.
           ...(stream.scope.timeFieldFormat === "date" ? { timeFieldFormat: "date" } : {}),
+          // The page states these beside the date controls, so they are part of what was reviewed.
+          ...(stream.scope.timeContentMayExceed ? { timeContentMayExceed: true } : {}),
+          ...(stream.scope.undatedPossible ? { undatedPossible: true } : {}),
         })),
     }));
   const snapshot = {
@@ -818,10 +827,33 @@ export async function resolveHostedMcpPickerSnapshot(
   owner: PersonScope,
   client: HostedMcpPickerSnapshotClientFacts | null,
   uiLocales?: unknown
-): Promise<{ digest: string; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
+): Promise<{
+  digest: string;
+  displayValues: readonly HostedMcpPickerDisplayValue[];
+  timeTerms: HostedMcpPickerTimeTerms;
+}> {
   const rows = await listHostedMcpPickerRows(caps, owner.personId, uiLocales);
   const displayValues = hostedMcpPickerDisplayValues(rows);
-  return { digest: computeHostedMcpPickerSnapshotDigest(rows, client, displayValues), displayValues };
+  return {
+    digest: computeHostedMcpPickerSnapshotDigest(rows, client, displayValues),
+    displayValues,
+    timeTerms: new Map(rows.map((row) => [
+      row.sourceKey,
+      Object.fromEntries(row.streams.flatMap((stream) => stream.scope.timeField
+        ? [[stream.name, { ...pickerTimeTerms(stream.scope), field: stream.scope.timeField, meaning: consentFieldText(stream, stream.scope.timeField).description }]]
+        : [])),
+    ])),
+  };
+}
+
+/** What each source's declaration says about the date of each type, by source key and type name. */
+export type HostedMcpPickerTimeTerms = ReadonlyMap<string, Readonly<Record<string, ApprovalTimeTerms & { field: string }>>>;
+
+function pickerTimeTerms(scope: StreamScopeCapability): Pick<ApprovalTimeTerms, "contentMayExceed" | "undatedPossible"> {
+  return {
+    ...(scope.timeContentMayExceed ? { contentMayExceed: true } : {}),
+    ...(scope.undatedPossible ? { undatedPossible: true } : {}),
+  };
 }
 
 /**
@@ -928,6 +960,8 @@ export interface HostedMcpConsentChallengeModel {
       /** Present only when the stream declares `consent_time_field`; absent suppresses the date control. */
       readonly timePhrase?: string;
       readonly timeMeaning?: string;
+      /** What the declaration says about the dates of this type; the console words it with `approvalDateFacts`. */
+      readonly timeTerms?: Pick<ApprovalTimeTerms, "contentMayExceed" | "undatedPossible">;
     }>;
   }>;
 }
@@ -1069,7 +1103,7 @@ export async function buildHostedMcpConsentChallengeModel(
         sentence: stream.detail,
         // Same phrasing the HTML picker's date controls use, from the same
         // helper, so the two surfaces describe the same field identically.
-        ...(stream.scope.timeField ? { timePhrase: describeTimeField(stream.scope.timeField), timeMeaning: consentFieldText(stream, stream.scope.timeField).description } : {}),
+        ...(stream.scope.timeField ? { timePhrase: describeTimeField(stream.scope.timeField), timeMeaning: consentFieldText(stream, stream.scope.timeField).description, timeTerms: pickerTimeTerms(stream.scope) } : {}),
       })),
     })),
   };
@@ -1096,7 +1130,7 @@ async function buildConnectorPickerRows(
   const connectorLabel = consentPickerServiceName(manifest, connectorId, caps, languages);
   // The retained declaration keeps every language version; the manifest's own streams hold only the default one.
   const defaultLanguage = displayDefaultLanguage(manifest.source_declaration);
-  const declared = new Map((manifest.source_declaration?.streams ?? []).map((stream) => [stream.name, stream.display]));
+  const declared = new Map((manifest.source_declaration?.streams ?? []).map((stream) => [stream.name, stream]));
   const archivedLabel = archivedSourceName(manifest);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
   const { icon } = await resolveManifestDisplayMark(
@@ -1110,7 +1144,7 @@ async function buildConnectorPickerRows(
   // this offered list, on both approval pages.
   const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
   const streamSummaries = manifestStreams.map((stream) => {
-    const declaredDisplay = declared.get(stream.name) ?? stream.display;
+    const declaredDisplay = declared.get(stream.name)?.display ?? stream.display;
     const display = displayInLanguage(declaredDisplay, languages, defaultLanguage);
     const detail = lookupDisplayText(declaredDisplay?.detail, languages, defaultLanguage);
     return ({
@@ -1126,7 +1160,10 @@ async function buildConnectorPickerRows(
     // Resolved here rather than at render time so the capability check happens
     // once per row, and so no surface can offer a control the declaration does
     // not support (which would 400 at issuance, after the owner chose).
-    scope: resolveStreamScopeCapability(stream),
+    scope: resolveStreamScopeCapability({
+      ...stream,
+      consent_time_content_may_exceed: (declared.get(stream.name) ?? stream).consent_time_content_may_exceed ?? null,
+    }),
     });
   });
   let connections: ConsentPickerBinding[];
@@ -3896,6 +3933,11 @@ function renderStreamScopeControls(
   // spec-core.md:545 — temporal consent is rendered in the stream's own terms
   // ("messages created on or after ..."), never as `time_range`.
   const dateMeaning = scope.timeField ? renderPickerFieldDescription(stream, scope.timeField, ui) : "";
+  // Beside the dates and before Allow. The lines about an app that keeps reading go away with the 24-hour choice.
+  const always = approvalDateFacts(pickerTimeTerms(scope));
+  const dateFacts = approvalDateFacts({ ...pickerTimeTerms(scope), continuous: true, endOpen: true })
+    .map((fact) => `<p class="hosted-ui-scope-hint" data-approval-date-fact${always.includes(fact) ? "" : "=\"ongoing\""}>${ui.escapeHtml(fact)}</p>`)
+    .join("");
   const dateControls = scope.timeField
     ? `<fieldset class="hosted-ui-scope-dates">
         <legend class="hosted-ui-scope-legend">Dates</legend>
@@ -3909,6 +3951,7 @@ function renderStreamScopeControls(
         <label class="hosted-ui-scope-date">and on or before <input type="date" name="${ui.escapeHtml(
           scopeUntilInputName(sourceKey, streamName)
         )}" /></label>
+        ${dateFacts}
       </fieldset>`
     : "";
 
@@ -4466,6 +4509,9 @@ export async function renderHostedMcpSourceSelection(
   cursor: pointer;
 }
 .hosted-ui-scope-summary::-webkit-details-marker {
+  display: none;
+}
+body:has(input[data-access-mode="single_use"]:checked) [data-approval-date-fact="ongoing"] {
   display: none;
 }
 .hosted-ui-option-summary > .hosted-ui-option-mark {

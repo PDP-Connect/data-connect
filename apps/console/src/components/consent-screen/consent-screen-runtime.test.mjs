@@ -2642,3 +2642,13 @@ test("a grouped removed data source shows its account name with its archive note
   const checkbox = view.getByRole("checkbox", { name: `scene-account, ${SAVED("3 records")}` });
   assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
 });
+
+test("a date limit shows its facts as soon as the person sets it", async () => {
+  const { panel } = await journey();
+  assert.equal(within(panel).queryByText(/because its own date changed/), null);
+  fireEvent.change(within(panel).getByLabelText("added since"), { target: { value: "2026-03-01" } });
+  assert.ok(within(panel).getByText("The app can see when a record leaves these dates because its own date changed."));
+  assert.ok(within(panel).getByText("Without an end date, new records are included as they arrive."));
+  fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
+  assert.equal(within(panel).queryByText("Without an end date, new records are included as they arrive."), null);
+});

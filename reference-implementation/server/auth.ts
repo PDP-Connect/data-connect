@@ -120,6 +120,7 @@ import {
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
 import { HostedMcpPackageCommitUnknown } from "./hosted-mcp-package-error.ts";
+import { canLackValue } from "./hosted-mcp-stream-scope.ts";
 import { requestedInstanceHandleSql, resolveRequestedInstanceHandles } from "./pairwise-identity.ts";
 import { fillPostgresGrantDigests, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
@@ -5592,12 +5593,6 @@ function buildApprovalReviewArtifact(input: {
   return { artifactJson, digest, revision: `reference.approval-review.v1:${digest}` };
 }
 
-/** True when a record of this stream can come without a value in `field`: the schema leaves it out of `required` or allows null. */
-function canLackValue(schema: { properties?: Record<string, unknown>; required?: unknown } | undefined, field: string): boolean {
-  const property = schema?.properties?.[field];
-  const type = isRecord(property) ? property.type : undefined;
-  return !(Array.isArray(schema?.required) && schema.required.includes(field)) || type === "null" || (Array.isArray(type) && type.includes("null"));
-}
 
 function buildConsentDeclarationDisplay(
   request: Partial<PendingRequest>,

@@ -58,6 +58,7 @@ import {
   approvalDurationChoiceLength,
   approvalChooseEndDate,
   approvalCustomEndLine,
+  approvalDateFacts,
   approvalDurationChoiceLabels,
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
@@ -252,6 +253,7 @@ function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenMode
 }
 
 function StreamRow({
+  continuous,
   formId,
   source,
   stream,
@@ -266,6 +268,8 @@ function StreamRow({
   ranges,
   setRange,
 }: {
+  /** The app keeps reading for as long as it is allowed, not only once. */
+  continuous: boolean;
   /** The plain form this kind's tick belongs to, so a browser without scripts can still send it. */
   formId?: string;
   onRemoveLimits: () => void;
@@ -412,6 +416,11 @@ function StreamRow({
                 <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this type of data.</p>
               )}
               {range.since && range.until && range.until < range.since ? <p role="alert">To must be on or after From.</p> : null}
+              {stream.timePhrase && (range.since || range.until) ? (
+                <div data-approval-date-facts>
+                  {approvalDateFacts({ ...stream.timeTerms, continuous, endOpen: !range.until }).map((fact) => <p key={fact}>{fact}</p>)}
+                </div>
+              ) : null}
               {stream.fields.length > 0 ? (
                 <fieldset className={styles.fieldList}>
                   <legend className={`pdpp-caption ${styles.fieldPanelLegend}`}>
@@ -477,6 +486,7 @@ function ApprovalSourceMark({ source }: { source: ConsentSourceModel }) {
 }
 
 function SourceRow({
+  continuous,
   formId,
   source,
   grouped = false,
@@ -497,6 +507,8 @@ function SourceRow({
   onSelectNone,
   setRange,
 }: {
+  /** The app keeps reading for as long as it is allowed, not only once. */
+  continuous: boolean;
   /** The plain form this source's tick belongs to, so a browser without scripts can still send it. */
   formId?: string;
   grouped?: boolean;
@@ -600,6 +612,7 @@ function SourceRow({
       <div className={styles.streamList} data-approval-streams id={`types-${source.id}`} hidden={!expanded && !showAllTypes}>
         {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
+            continuous={continuous}
             formId={formId}
             key={stream.name}
             onRemoveLimits={() => onRemoveLimits(stream.id)}
@@ -1410,6 +1423,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
               const visibleIndex = visibleSources.indexOf(source);
               return (
                 <SourceRow
+                  continuous={accessMode === "continuous"}
                   formId={plainForm ? PICK_FORM_ID : undefined}
                   grouped={accounts.length > 1}
                   shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
@@ -1442,6 +1456,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
                 <p className="rr-g-second"><bdi>{source.name}</bdi>{accountLabels.get(source.connectionId || source.id) ? <> · <bdi>{accountLabels.get(source.connectionId || source.id)}</bdi></> : null}</p>
                 {review ? <ReviewStreamRow stream={stream} limit={review.facts.limits[stream.id]} /> : (
                   <StreamRow
+                    continuous={accessMode === "continuous"}
                     formId={plainForm ? PICK_FORM_ID : undefined}
                     onRemoveLimits={() => removeLimits([stream])}
                     onSelectAll={() => selectFields(stream.id, true)}

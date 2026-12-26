@@ -1796,3 +1796,32 @@ test("the page script keeps each row's count and the search words in step with w
     window.close();
   }
 });
+
+test("the date controls say what a date limit leaves out and lets through, before Allow", async () => {
+  const caps = makeCaps({
+    getConnectorManifest: () => Promise.resolve({
+      display_name: "Notes",
+      source_declaration: {
+        source: { id: SPOTIFY_ID, kind: "connector" },
+        streams: [{ consent_time_content_may_exceed: true, name: "notes" }, { name: "links" }],
+      },
+      streams: [
+        { consent_time_field: "written_at", name: "notes", schema: { properties: { id: {}, written_at: { format: "date-time", type: "string" } }, required: ["id"] }, selection: { fields: true } },
+        { name: "links", schema: { properties: { id: {} }, required: ["id"] }, selection: { fields: true } },
+      ],
+    }),
+    listActiveBindingsForGrant: () => Promise.resolve(BINDINGS[SPOTIFY_ID] ?? []),
+    listRegisteredConnectorIds: () => Promise.resolve([SPOTIFY_ID]),
+  });
+  const html = await renderPicker(caps);
+  const lines = [...html.matchAll(/data-approval-date-fact(="ongoing")?>([^<]+)</g)].map(([, ongoing, text]) => [text, Boolean(ongoing)]);
+  // Once, for the one type that has a date. The page hides the last two for the 24-hour choice.
+  assert.deepEqual(lines, [
+    ["Records without a date are not included.", false],
+    ["Some of these records can contain data from outside these dates.", false],
+    ["Without an end date, new records are included as they arrive.", true],
+    ["The app can see when a record leaves these dates because its own date changed.", true],
+  ]);
+  assert.ok(html.lastIndexOf("data-approval-date-fact") < html.indexOf('name="decision" value="allow"'));
+  assert.match(html, /body:has\(input\[data-access-mode="single_use"\]:checked\) \[data-approval-date-fact="ongoing"\]/);
+});

@@ -12,7 +12,7 @@ import {
   renderHostedMcpPickerReason,
   type ConsentUiRenderer,
 } from "../server/routes/as-consent-ui-helpers.ts";
-import { APPROVAL_SECTION_ORDER, approvalCopies, approvalLabels, approvalPickerNeedsSource, approvalSummaryLine } from "../vendor/display/src/identity/approval-words.ts";
+import { APPROVAL_SECTION_ORDER, approvalCopies, approvalDateFacts, approvalLabels, approvalPickerNeedsSource, approvalSummaryLine } from "../vendor/display/src/identity/approval-words.ts";
 
 const escapeHtml = (input: unknown): string => String(input ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const ui: ConsentUiRenderer = {
@@ -50,6 +50,34 @@ test("hosted review of a shipped manifest shows the shared section order before 
   assert.ok(bar, "the foot is one bar that starts in flow, with the script that measures it right after it");
   assert.match(bar[1] ?? "", /function approvalBarPinned\(/);
   assert.match(bar[1] ?? "", /dataset\.approvalBar = approvalBarPinned\(/);
+});
+
+test("the confirmation page of an assistant states the date facts, who wrote the purpose, and when it must ask again", () => {
+  const app = "Example App";
+  const page = (over: { cannotRenew?: boolean; renewal?: string }) => renderHostedMcpDecisionReview({
+    client: { displayName: app, titleName: app, selfDescribedName: null, domainLabel: null, verifiedDomain: null,
+      isUnverified: true, monogram: "EA", clientFacts: [], protocolFacts: [], policyLinks: [] },
+    duration: "Until you remove it",
+    keep: approvalCopies(app),
+    ...(over.renewal ? { renewal: over.renewal } : {}),
+    sources: [{
+      continuous: true,
+      display: { allStreamsCount: null, sourceName: null, streamLabels: {}, timeTerms: { messages: { contentMayExceed: true, undatedPossible: true } } },
+      name: "Mail",
+      streams: [{ name: "messages", time_constraint: { field: "sent_at", since: "2026-01-05T00:00:00Z" } }],
+    }],
+    hidden: [],
+    returnTo: "https://app.example",
+  }, "Example", ui);
+  const html = page({ renewal: "It must ask you again." });
+  for (const fact of approvalDateFacts({ contentMayExceed: true, continuous: true, undatedPossible: true })) {
+    assert.ok(html.includes(fact), fact);
+  }
+  assert.match(html, /onward, with new records as they arrive\./);
+  assert.match(html, /did not say what it wants your data for\. DataConnect recorded this purpose: /);
+  assert.doesNotMatch(html, /says: “|says it wants your data/);
+  assert.match(html, /<p data-approval-renewal>It must ask you again\.<\/p>/);
+  assert.doesNotMatch(page({}), /data-approval-renewal/);
 });
 
 test("the request page of an unreviewed batch shows the shared section order and offers no approve-all", async () => {

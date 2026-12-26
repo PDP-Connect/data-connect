@@ -59,6 +59,8 @@ export interface ConsentStreamModel {
    */
   readonly timePhrase?: string;
   readonly timeMeaning?: string;
+  /** What the source says about the dates of this type: a record can hold data from outside its date, or have no date. */
+  readonly timeTerms?: { readonly contentMayExceed?: boolean; readonly undatedPossible?: boolean };
 }
 
 export interface ConsentSourceModel {
