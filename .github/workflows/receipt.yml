@@ -1,0 +1,69 @@
+name: receipt and restart, throw-away check
+on:
+  push:
+    branches: [check/restart-macos-x64]
+permissions:
+  contents: read
+  actions: read
+env:
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+jobs:
+  restart:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-15-intel, key: macos-x64 }
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 40
+    env:
+      EVIDENCE_DIR: ${{ github.workspace }}/evidence
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24.24.0", package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manual-install-${{ matrix.key }}
+          path: installer
+          run-id: 51995913169
+          github-token: ${{ github.token }}
+      - name: Make an owner password
+        shell: bash
+        run: |
+          mkdir -p "$EVIDENCE_DIR"
+          password="$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')"
+          echo "::add-mask::$password"
+          echo "DATACONNECT_OWNER_PASSWORD=$password" >> "$GITHUB_ENV"
+
+      - name: Install and launch
+        uses: ./.github/actions/install-and-launch-app
+        with:
+          installer-directory: installer
+          evidence-directory: ${{ env.EVIDENCE_DIR }}
+
+      - name: Assert fresh-install sidecars are serving
+        shell: bash
+        run: node scripts/clean-install-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --log-file "$APP_LOG_DIR/DataConnect.log" --timeout-ms 300000
+
+      - name: Add a source and read its record
+        shell: bash
+        run: node scripts/add-source-acceptance.mjs --app-data-dir "$APP_DATA_DIR"
+
+      - name: End the app and start it again
+        uses: ./.github/actions/restart-app
+
+      - name: Find the source and its record after the restart
+        shell: bash
+        run: |
+          node scripts/clean-install-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --log-file "$APP_LOG_DIR/DataConnect.log" --timeout-ms 300000
+          node scripts/add-source-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --after-restart
+
+      # The app answers some faults with only "could not complete the request".
+      # Its log has the place in the code.
+      - name: Show the errors in the app's log
+        if: failure()
+        shell: bash
+        run: grep -h '"level":[56]0' "${APP_LOG_DIR:-.}/DataConnect.log" | tail -n 5 || true
+
