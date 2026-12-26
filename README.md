@@ -208,6 +208,30 @@ If your proxy runs in its own container, connect it to the new network. The upda
 server's volumes stay until you delete them. Here too, app access and data that you
 removed after the backup come back: remove them again.
 
+#### Move a PostgreSQL 16 server to 18
+
+New Compose installations explicitly choose PostgreSQL 18. Existing installations
+without a PostgreSQL image setting stay on 16, which receives repairs through
+November 2028. You do not need to move just to update DataConnect.
+
+Do not point PostgreSQL 18 at a PostgreSQL 16 data volume. Stop Core and take
+the backup above. Keep the old project and all its volumes. You need space for
+the old data, the restored copy and the backup.
+
+Follow the restore block above with a new project name and the current Core
+version. Instead of copying the old `docker-compose.yml` from the backup,
+use the current Compose file, which names the data path explicitly. Add
+`PDPP_POSTGRES_IMAGE=pgvector/pgvector:pg18` to the new project's `.env`
+before starting Postgres. Check the
+restored server before sending new work to it. Run `mark-storage-restored` as
+in the restore block. Keep the old project stopped while using the new one.
+
+To go back soon after the move, stop the new project and start the untouched old
+project with its original Compose file and settings. Run `mark-storage-restored`
+there before starting Core. Records collected only on the new project are not
+in the old one. If you need to take new records back, see the
+[PostgreSQL migration notes](deploy/docker/README.md#moving-from-postgresql-16-to-18).
+
 For what your server needs, your first data source, access over HTTPS or a PostgreSQL
 setup, see the
 [Docker deployment guide](deploy/docker/README.md).
