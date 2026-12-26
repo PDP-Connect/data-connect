@@ -167,10 +167,6 @@ pub(crate) fn process_start_ticks(_pid: i32) -> Option<u64> {
     None
 }
 
-/// Is `pid` alive AND the same incarnation the lease recorded?
-///
-/// Both halves matter. Liveness alone would let a recycled PID look like our
-/// child; identity alone cannot be checked on a process that is gone.
 /// The identity of the running boot. macOS start times are absolute and Windows
 /// writes no lease, so only Linux needs it.
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -194,6 +190,10 @@ pub(crate) fn is_from_another_boot(lease: &RunLease) -> bool {
     }
 }
 
+/// Is `pid` alive AND the same incarnation the lease recorded?
+///
+/// Both halves matter. Liveness alone would let a recycled PID look like our
+/// child; identity alone cannot be checked on a process that is gone.
 pub(crate) fn is_same_process(pid: i32, started_at_ticks: u64) -> bool {
     process_start_ticks(pid).is_some_and(|ticks| ticks == started_at_ticks)
 }
