@@ -24,6 +24,7 @@ mock.module("../deployment/tokens/actions.ts", {
   namedExports: {
     renameOwnerTokenAction: async () => {},
     revokeOwnerClientTokenAction: async () => {},
+    revokeOwnerClientTokenResultAction: async () => ({ ok: true }),
     revokeOwnerTokenAction: async () => {},
   },
 })
