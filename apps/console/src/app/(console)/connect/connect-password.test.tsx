@@ -33,6 +33,12 @@ test("desktop password branches control the command", () => {
   const local = renderToStaticMarkup(<ConnectView apps={[]} appId="claude-code" serverAddress={{ kind: "this-computer", address: "http://localhost:7664", mcpUrl: "http://localhost:7664/mcp" }} passwordGate={{ status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
   assert.doesNotMatch(local, /aria-label="Command"/);
 });
+test("an assistant on the internet asks for the password once, and offers an address only after it", () => {
+  const page = (status: "missing" | "set") => renderToStaticMarkup(<ConnectView apps={[]} appId="claude" remoteAccess={<p>THE WAYS</p>} serverAddress={{ kind: "this-computer", address: "http://127.0.0.1:7664", mcpUrl: "http://127.0.0.1:7664/mcp" }} passwordGate={{ status, returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
+  assert.doesNotMatch(page("missing"), /THE WAYS/, "remote access has its own password question");
+  assert.match(page("missing"), /You choose how to get it once step 1 is done\./);
+  assert.match(page("set"), /THE WAYS/);
+});
 test("password window returns to the selected Connect page", () => {
   assert.equal(passwordReturnUrl("/connect-an-app", "?app=claude-code", CONNECT_PASSWORD_SET_FRAGMENT), "/connect-an-app?app=claude-code#connect-password-set");
 });

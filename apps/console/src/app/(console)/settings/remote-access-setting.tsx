@@ -69,6 +69,9 @@ import { technicalCapabilityLabel, technicalPasswordState } from "./technical/te
 /** Operating systems the host can run remote access on. The server reports its own as `host.platform`. */
 const REMOTE_ACCESS_PLATFORMS: ReadonlySet<string> = new Set(["linux", "darwin"]);
 
+/** Looking for the ways can take this long when a program on this computer does not answer; only then is the page stuck. */
+const WAYS_LOADING_DELAY_MS = 45_000;
+
 const gotNoAnswer = (code: string) => code === "service_unreachable";
 
 type Capabilities = Record<string, { known: boolean; value?: boolean | string; reason?: string }>;
@@ -650,7 +653,7 @@ export function RemoteAccessSetting({
                     <Button onClick={checkAgain} tone="outlined">{CHECK_AGAIN}</Button>
                   </div>
                 ) : ways === null ? (
-                  assistantName ? null : <BoundedLoading>
+                  <BoundedLoading delayMs={WAYS_LOADING_DELAY_MS}>
                     <p className="rr-g-text-body text-muted-foreground" role="status">
                       Checking this computer…
                     </p>

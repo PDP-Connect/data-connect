@@ -461,6 +461,12 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   return { blocked, kind: "rows", rows };
 }
 
+/** The data sources Add offers to everyone, with no Early features switch on. */
+export function offeredToEveryone(model: AddSourceListModel): readonly AddSourceRow[] {
+  const result = searchAddSourceList(model, "");
+  return result.kind === "rows" ? result.rows : [];
+}
+
 export const ADD_SOURCE_COPY = {
   accountsUnavailable: "Couldn’t check your existing accounts.",
   backToSources: { href: "/data-sources", label: "Back to Data sources" },
