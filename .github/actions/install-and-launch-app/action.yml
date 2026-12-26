@@ -3,7 +3,8 @@ description: >-
   Install the one DataConnect installer found under a directory on a machine
   that never had the app, and start the app with no person at the screen. An
   owner password in DATACONNECT_OWNER_PASSWORD reaches the app. Sets
-  APP_DATA_DIR and APP_LOG_DIR for later steps.
+  APP_DATA_DIR, APP_LOG_DIR and, on Linux and Windows, APP_PROGRAM for later
+  steps.
 inputs:
   installer-directory:
     description: Directory that holds exactly one installer for this system
@@ -42,6 +43,7 @@ runs:
         nohup xvfb-run --auto-servernum dbus-run-session -- "$program" >"$EVIDENCE_DIR/app-output.log" 2>&1 &
         echo "APP_DATA_DIR=$app_data" >> "$GITHUB_ENV"
         echo "APP_LOG_DIR=$app_data/logs" >> "$GITHUB_ENV"
+        echo "APP_PROGRAM=$program" >> "$GITHUB_ENV"
 
     - name: Install and launch (macOS)
       if: runner.os == 'macOS'
@@ -111,6 +113,7 @@ runs:
         Get-ChildItem $installDir | Out-File -Append "$env:EVIDENCE_DIR/install.log"
         Start-Process -FilePath $exe.FullName
         "APP_DATA_DIR=$appData" >> $env:GITHUB_ENV
+        "APP_PROGRAM=$($exe.FullName)" >> $env:GITHUB_ENV
         # Tauri app_log_dir() on Windows is the local, not roaming, app-data
         # folder (tauri 2.11.6 src/path/desktop.rs:285-287).
         "APP_LOG_DIR=$(Join-Path $env:LOCALAPPDATA 'dev.dataconnect\logs')" >> $env:GITHUB_ENV

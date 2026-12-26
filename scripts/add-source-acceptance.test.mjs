@@ -7,6 +7,7 @@ import {
   StepError,
   addSourceAndReadRecord,
   describeAnswer,
+  findSourceAfterRestart,
   pickRelease,
 } from "./add-source-acceptance.mjs"
 
@@ -41,7 +42,7 @@ afterEach(() => server?.close())
 
 // An app that adds the source. A route given as a list answers in order and
 // then repeats its last answer.
-async function run(routes = {}, limits = {}) {
+async function run(routes = {}, limits = {}, check = addSourceAndReadRecord) {
   const answers = {
     "GET /owner/login": {
       cookie: "pdpp_owner_csrf=token; Path=/",
@@ -94,7 +95,7 @@ async function run(routes = {}, limits = {}) {
   const lines = []
   let error
   try {
-    await addSourceAndReadRecord({
+    await check({
       origin: `http://127.0.0.1:${server.address().port}`,
       password: PASSWORD,
       limits: { ...FAST, ...limits },
@@ -207,6 +208,36 @@ test("no record, two records or another record is a failure", async () => {
     assert.match(error.message, /^Could not read the record back: expected/)
     server.close()
   }
+})
+
+test("after a restart it finds the one source and its record, and adds nothing", async () => {
+  const listed = (...sources) => ({
+    "GET /v1/owner/connections": { body: { data: sources } },
+  })
+  const source = { connection_id: "cin_1", status: "active" }
+  const { error, seen } = await run(listed(source), {}, findSourceAfterRestart)
+  assert.equal(error, undefined)
+  assert.ok(!seen.some(({ route }) => route === INSTALL))
+  server.close()
+
+  for (const sources of [
+    [],
+    [source, source],
+    [{ ...source, status: "draft" }],
+  ]) {
+    const lost = await run(listed(...sources), {}, findSourceAfterRestart)
+    assert.match(lost.error.message, /^Could not find the source after/)
+    server.close()
+  }
+  const emptied = await run(
+    {
+      ...listed(source),
+      "GET /v1/streams/messages/records": { body: { data: [] } },
+    },
+    {},
+    findSourceAfterRestart
+  )
+  assert.match(emptied.error.message, /^Could not read the record back/)
 })
 
 test("picks only a release the Add page offers", () => {

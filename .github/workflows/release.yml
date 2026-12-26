@@ -238,8 +238,13 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
 
+    # The commit the installers come from; add-a-source takes its check from it.
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
+
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -671,9 +676,10 @@ jobs:
           retention-days: 1
 
   # The packaged app itself, on a machine that never had it: install, start,
-  # add one data source and read one record back. Nothing is published before
-  # every system passed. Tests of the source tree cannot stand in for this: an
-  # installer can miss a file that the workspace has.
+  # add one data source, read one record back, and find both again after a
+  # restart. Nothing is published before every system passed. Tests of the
+  # source tree cannot stand in for this: an installer can miss a file that the
+  # workspace has. On Linux this starts the .deb; no job starts the AppImage.
   add-a-source:
     if: inputs.publish_tag != '' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '')
     needs: build
@@ -692,14 +698,14 @@ jobs:
           - platform: windows-latest
             artifact_key: windows-x64
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       EVIDENCE_DIR: ${{ github.workspace }}/clean-install-evidence
     steps:
       - name: Checkout acceptance scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.build_sha }}
+          ref: ${{ needs.build.outputs.commit }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -735,6 +741,15 @@ jobs:
       - name: Add a source and read its record
         shell: bash
         run: node scripts/add-source-acceptance.mjs --app-data-dir "$APP_DATA_DIR"
+
+      - name: End the app and start it again
+        uses: ./.github/actions/restart-app
+
+      - name: Find the source and its record after the restart
+        shell: bash
+        run: |
+          node scripts/clean-install-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --log-file "$APP_LOG_DIR/DataConnect.log" --timeout-ms 300000
+          node scripts/add-source-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --after-restart
 
       # The app answers some faults with only "could not complete the request".
       # Its log has the place in the code.

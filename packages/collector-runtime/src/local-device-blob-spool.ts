@@ -200,9 +200,14 @@ function isOlderThan(mtimeMs: number, ageMs: number, now: number): boolean {
  * Content `fsync` makes the bytes survive; it does not make the link that
  * reaches them survive. Both are needed for power-loss durability. A failure
  * here is surfaced by the caller rather than swallowed: an unsyncable
- * directory means the commit cannot be claimed as durable.
+ * directory means the commit cannot be claimed as durable. Windows has no
+ * directory flush (it refuses with EPERM), and its file system journals the
+ * entry itself, so there, and only there, this does nothing.
  */
 function syncDir(path: string): void {
+  if (process.platform === "win32") {
+    return;
+  }
   const fd = openSync(path, "r");
   try {
     fsyncSync(fd);
