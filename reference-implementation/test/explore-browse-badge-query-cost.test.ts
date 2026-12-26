@@ -58,6 +58,12 @@ test("browse badge batches declarations and counts once across many partitions",
     assert.equal(sql.filter((query) => /SELECT COUNT\(\*\) AS cnt/.test(query)).length, 1, "one count, not one per partition");
     assert.equal(sql.filter((query) => /WITH recent AS/.test(query)).length, 0, "no declaration batch before the count");
     assert.equal(sql.length, 2, "a request is the listing plus the count");
+    const count = sql[1] ?? "";
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${count}`).all(...Array.from(count.matchAll(/\?/gu), () => "[]")) as { detail: string }[])
+      .map((step) => step.detail);
+    sql.length = 2;
+    assert.ok(plan.some((step) => /^SEARCH records USING INTEGER PRIMARY KEY \(rowid>\?\)$/u.test(step)),
+      `the count reads only what is newer than the snapshot:\n${plan.join("\n")}`);
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0, streams: ["part"] }), 1,
       "selecting the part stream explicitly keeps its nonblank record");
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 9999 }), 0);
