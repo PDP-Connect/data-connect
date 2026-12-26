@@ -356,9 +356,12 @@ interface IngestRecord {
   stream: string;
 }
 
+type DeviceReservation = Record<string, unknown> & { inputIndex: number; savedInputIndexes?: ReadonlySet<number> };
+
 interface IngestOptions {
   attemptContext?: DeviceAttemptContext | null;
-  deviceReservation?: JsonObject & { inputIndex: number };
+  /** See DeviceReservation in server/records.ts. */
+  deviceReservation?: DeviceReservation;
   /** Set only by the owner's delete: erase the record's content in the same transaction. */
   eraseContent?: PostgresContentErasure;
   /** The key was read back from storage (delete by id); skip the producer identity guard. */
@@ -2529,6 +2532,9 @@ export async function postgresIngestRecord(
       if (op === "delete" && (!current || current.deleted)) {
         return finishDurableOutcome({ kind: "noop" });
       }
+      if (!current && options.deviceReservation?.savedInputIndexes?.has(options.deviceReservation.inputIndex)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
       if (
         op !== "delete" &&
         record.only_if_absent &&
@@ -2731,7 +2737,7 @@ export async function postgresPrepareDeviceRecordGroup(
 export async function postgresIngestDeviceRecordGroup(
   storageTarget: StorageTarget,
   group: readonly PreparedIngest[],
-  options: IngestOptions & { deviceReservation: JsonObject & { inputIndex: number } }
+  options: IngestOptions & { deviceReservation: DeviceReservation }
 ): Promise<IngestOutcome[]> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
@@ -2804,7 +2810,8 @@ async function writePostgresIngestGroup(
   for (const [position, entry] of group.entries()) {
     const current = stored.get(position) ?? null;
     const unchanged = current && !current.deleted && current.is_identical;
-    if (ownerDeleteHoldsKey(current)) {
+    const { inputIndex = 0, savedInputIndexes } = options.deviceReservation ?? {};
+    if (ownerDeleteHoldsKey(current) || (!current && savedInputIndexes?.has(inputIndex + position))) {
       outcomes.push({ accepted: true, changed: false });
       continue;
     }

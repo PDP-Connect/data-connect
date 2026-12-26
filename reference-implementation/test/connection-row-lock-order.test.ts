@@ -212,6 +212,7 @@ const reservation = {
   httpStatus: 201,
   manifestFingerprint: "another manifest",
   recordCount: 0,
+  refusedPositions: [],
   response: {},
   semanticCapabilityIdentity: "none",
   sourceInstanceId: "source",

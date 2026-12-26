@@ -32,6 +32,7 @@ import {
   createPostgresDeviceExporterStore,
   createSqliteDeviceExporterStore,
 } from "../server/stores/device-exporter-store.ts";
+import { createRecordRejectionStore } from "../server/stores/record-rejection-store.ts";
 import { fingerprintDeviceAttemptManifest } from "../server/device-ingest-attempt-context.ts";
 import { getDefaultClientEventSubscriptionStore } from "../server/stores/client-event-subscription-store.ts";
 import {
@@ -4468,6 +4469,35 @@ async function runRefusedRecordOracle(driver: Driver): Promise<void> {
   );
 }
 
+/** A record without a key, or without data, is refused alone and kept as it came. */
+async function runIncompleteRecordOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "incomplete-record");
+  const { record_key: _key, ...withoutKey } = deviceRecord("no-key", "without a key");
+  const { data: _data, ...withoutData } = deviceRecord("no-data", "");
+  const damaged = [
+    withoutKey,
+    { ...deviceRecord("null-key", "null key"), record_key: null },
+    withoutData,
+    { ...deviceRecord("null-data", ""), data: null },
+    { ...deviceRecord("null-data-delete", ""), data: null, op: "delete" },
+  ];
+  const sent = [deviceRecord("good-before", "before"), ...damaged, deviceRecord("good-after", "after")];
+  const response = await driver.ingest(device, batch(device, nextId("incomplete"), sent));
+  assert.equal(response.status, 201, JSON.stringify(response.body));
+  assert.deepEqual(
+    [bodyOf(response).accepted_record_count, bodyOf(response).rejected_record_count],
+    [2, damaged.length]
+  );
+  const id = device.connector_instance_id;
+  assert.ok(await driver.record(id, "good-before"));
+  assert.ok(await driver.record(id, "good-after"));
+  assert.equal(await driver.versions(id), 2, "nothing else is stored");
+  const { items } = await createRecordRejectionStore().list({ connectorInstanceId: id, limit: 100, ownerSubjectId: "owner_local" });
+  assert.equal(items.length, damaged.length, "each one has a receipt");
+  const { source } = await driver.diagnosticsSnapshot(device, device.source_instance_id);
+  assert.deepEqual([source.accepted_record_count, source.rejected_record_count], [2, damaged.length], "the source shows both counts");
+}
+
 /**
  * A connector update changes the key field of `messages` while a batch is half saved. The usable records are then
  * others than the ones the saved prefix counted, so the next attempt starts again.
@@ -4476,7 +4506,16 @@ async function resendAfterKeyChange(
   driver: Driver,
   name: string,
   records: DeviceRecord[],
-  { between = async () => undefined, stopAfter }: { between?: (device: EnrolledDevice) => Promise<void>; stopAfter: number }
+  {
+    between = async () => undefined,
+    stopAfter,
+    stopAgainAfter,
+  }: {
+    between?: (device: EnrolledDevice) => Promise<void>;
+    stopAfter: number;
+    /** Stop the restarted attempt too, after this many saves. */
+    stopAgainAfter?: number;
+  }
 ): Promise<{ answer: Record<string, unknown>; device: EnrolledDevice; savesOfRestart: number; told: number[] }> {
   const declareThread: ManifestMutation = (messages) => {
     messages.schema.properties.thread = { type: "string" };
@@ -4503,6 +4542,10 @@ async function resendAfterKeyChange(
     declareThread(messages, manifest);
     messages.primary_key = ["thread"];
   });
+  if (stopAgainAfter !== undefined) {
+    saved = stopAfter - stopAgainAfter;
+    assert.equal((await driver.ingest(device, request)).status, 503);
+  }
   const response = await driver.ingest(device, request);
   __setDeviceIngestPhaseFaultHookForTest(null);
   assert.equal(response.status, 201, JSON.stringify(response.body));
@@ -4531,6 +4574,36 @@ async function runMoreRecordsUsableAfterUpdateOracle(driver: Driver): Promise<vo
   assert.ok(await driver.record(id, "late"));
   assert.ok(await driver.record(id, "last"));
   assert.deepEqual(told, [1, 2, 4, 5], "each save is announced once; version 3 is the owner's delete");
+}
+
+/** The owner clears the stream while a batch is half saved: what was saved and cleared does not come back. */
+async function runClearedStreamStaysClearedOracle(driver: Driver): Promise<void> {
+  const both = (key: string) => recordKeyedBy(key, { id: key, thread: key });
+  const early = Array.from({ length: 20 }, (_, index) => `saved-${index}`);
+  const rest = Array.from({ length: 100 }, (_, index) => `later-${index}`);
+  const grouped = driver.kind === "postgres";
+  const saved = grouped ? [...early, ...rest.slice(0, 80)] : early;
+  const { answer, device } = await resendAfterKeyChange(
+    driver,
+    "cleared-stream",
+    [recordKeyedBy("late", { thread: "late" }), ...early.map(both), ...rest.map(both)],
+    {
+      between: async (target) => {
+        await deleteAllRecords(driver.target(target.connector_instance_id), "messages");
+      },
+      stopAfter: grouped ? 1 : saved.length,
+      stopAgainAfter: 1,
+    }
+  );
+  const id = device.connector_instance_id;
+  assert.deepEqual([answer.accepted_record_count, answer.rejected_record_count], [121, 0]);
+  const stored = await Promise.all([...early, ...rest].map(async (key) => ((await driver.record(id, key)) ? key : null)));
+  assert.deepEqual(
+    stored.filter((key) => key !== null),
+    rest.filter((key) => !saved.includes(key)),
+    "only the records that were not saved before the clear are stored"
+  );
+  assert.ok(await driver.record(id, "late"), "a record that was refused before is saved, not lost");
 }
 
 /** Without a refused record the list stays the same: the retry goes on, and a newer copy of a saved record stays. */
@@ -4811,6 +4884,7 @@ async function runLateSaveAfterRestartOracle(driver: Driver): Promise<void> {
       deviceId: device.device_id,
       manifestFingerprint: fingerprintDeviceAttemptManifest(await driver.manifest()),
       recordCount: records.length,
+      refusedPositions: [],
       semanticCapabilityIdentity: row.semantic_capability_identity,
       sourceInstanceId: device.source_instance_id,
       submittedCount: records.length,
@@ -4866,6 +4940,8 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["one refused record does not stop its neighbours", runRefusedRecordOracle],
   ["an update makes more records of a half saved batch usable", runMoreRecordsUsableAfterUpdateOracle],
   ["an update makes more records of a half saved long batch usable", runMoreRecordsUsableInGroupsOracle],
+  ["a cleared stream stays cleared when a half saved batch starts again", runClearedStreamStaysClearedOracle],
+  ["a record without a key or data does not stop its neighbours", runIncompleteRecordOracle],
   ["an update leaves the same records of a half saved batch usable", runSameRecordsUsableAfterUpdateOracle],
   ["a long batch is announced with one read of the subscriptions", runGroupAnnouncementOracle],
   ["an app hears of a long batch only what its grant shows", runGroupAppNoticeOracle],
