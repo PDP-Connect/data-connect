@@ -12,7 +12,7 @@ import { type Catalog, wallState } from "./catalog.ts";
 import { LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf } from "./life.ts";
 import { catalogShowing } from "./made-up-catalogs.ts";
 import { stageMoments } from "./moments.ts";
-import { cardShowing, cardsOnWall, inDevelopment, servicesIn, stageNow, tabColumns } from "./stage-live.ts";
+import { cardShowing, cardsOnWall, servicesIn, stageNow, tabColumns } from "./stage-live.ts";
 
 const tiersOf = (catalog: Catalog) => wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers;
 
@@ -81,15 +81,6 @@ test("the browser applies the build's own rule: the cards it keeps are the ones 
 test("a catalog's services: every one on the wall, those offered, and of those the ones a person signs in to and the ones that work from a file", () => {
   const services = servicesIn({ files: ["b"], tiers: { a: "offered", b: "offered", c: "development" } });
   assert.deepEqual([[...services.onWall], [...services.offered], [...services.signIn], [...services.files]], [["a", "b", "c"], ["a", "b"], ["a"], ["b"]]);
-});
-
-test("a service is in development by the newer catalog when there is one, else as it was built", () => {
-  const live = servicesIn({ files: [], tiers: { a: "offered", b: "development" } });
-  for (const offered of [true, false]) {
-    assert.equal(inDevelopment({ id: "a", offered }, null), !offered);
-    assert.equal(inDevelopment({ id: "a", offered }, live), false);
-    assert.equal(inDevelopment({ id: "b", offered }, live), true);
-  }
 });
 
 test("few cards left: two, one, or none", () => {

@@ -1,6 +1,6 @@
 # DataConnect
 
-DataConnect copies data from supported services to your own computer or
+DataConnect copies your data from the services you use to your own computer or
 server and asks your approval before an assistant such as ChatGPT or Claude
 can read it.
 
@@ -11,25 +11,18 @@ Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnec
 You need:
 
 - A Mac with macOS 13.5 or later, a Windows computer (x64), or a Linux computer (x86-64).
-  On a Mac, search by meaning may need macOS 14. On a Mac with an Intel chip it does
-  not work; search by words does.
-- Room for the download: about 290 MB for Windows, 430 to 460 MB for Linux and
-  580 MB for a Mac.
-- An assistant that can connect to it. [Which plans work](#connect-an-assistant)
-  is worth a look first if you use ChatGPT or Claude.
+- An AI assistant that can add an MCP server, such as ChatGPT, Claude, Claude Code or Codex.
 
 Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).
 
 - On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
-  (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Both are signed, and
-  notarized by Apple. Move DataConnect to Applications.
-- On Windows, run the `x64-setup.exe` installer. It is not signed yet, so Windows
-  may warn you when you open it.
+  (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Move DataConnect to Applications.
+- On Windows, run the `x64-setup.exe` installer. Windows warns about it because it is not
+  signed yet: choose **More info**, then **Run anyway**.
 - On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
 If macOS blocks the app, you have a file without `_signed` in its name. Delete
 that app and use the `_signed.dmg` file.
-The signed files are added a little after a new version comes out.
 
 Download a new installer when you want to update the app.
 
@@ -220,18 +213,8 @@ setup, see the
 
 ## Connect an assistant
 
-Check first that your assistant can add a server of your own:
-
-- **Claude:** Free, Pro, Max, Ultra, Team and Enterprise plans. Free allows one.
-  On Team and Enterprise an owner may have to add it
-  ([Claude's help page](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)).
-- **ChatGPT:** Business, Enterprise and Edu plans, on the web. An admin or owner
-  may have to add it. OpenAI's help page does not name Free, Go, Plus or Pro
-  ([OpenAI's help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)).
-- **Claude Code and Codex:** on the same computer as DataConnect. No public
-  address is needed.
-
-We have not yet tested the full setup with ChatGPT.
+DataConnect works with assistants that can add an MCP server, such as ChatGPT, Claude,
+Claude Code and Codex. In a team workspace, an admin may have to add it.
 
 1. On Home, choose **Add a data source** and follow its steps to bring in your data.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps

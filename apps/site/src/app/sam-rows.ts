@@ -29,9 +29,6 @@ export interface SamRow {
   readonly day: string;
 }
 
-/** The services in the practice account the app's pictures show, for the page to say which of them are in development. */
-export const SAM_SERVICES: readonly { readonly id: string; readonly name: string }[] = SAM_SOURCES.map((source) => ({ id: source.connector, name: source.displayName }));
-
 type Data = Record<string, unknown>;
 export type Manifest = { connector_id: string; connector_key?: string; streams?: { name: string; schema?: { properties?: Record<string, unknown> } }[] };
 

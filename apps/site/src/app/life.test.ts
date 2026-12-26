@@ -10,10 +10,9 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { asBuilt, BUILT_CATALOG, BUILT_SERVICES, BUILT_WALL, Count, STAGE_SERVICES, stageServices } from "./built-catalog.tsx";
+import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES, stageServices } from "./built-catalog.tsx";
 import { type Catalog, readCatalog, wallState } from "./catalog.ts";
-import { DevelopmentLine } from "./development-line.tsx";
-import { DESIGN_MOMENTS, LIFE_AREAS, MARK_REPLACEMENTS, momentsOnWall, offeredFirst, OPENING_KINDS, openingMarks, SAME_SERVICE, servicesOf, sourcesOf, STAGE_TILES, STAGE_TILES_LEFT_OUT, WALL_KINDS } from "./life.ts";
+import { DESIGN_MOMENTS, LIFE_AREAS, MARK_REPLACEMENTS, momentsOnWall, OPENING_KINDS, openingMarks, SAME_SERVICE, servicesOf, STAGE_TILES, STAGE_TILES_LEFT_OUT, WALL_KINDS } from "./life.ts";
 import { catalogOffering, catalogShowing } from "./made-up-catalogs.ts";
 import { stageMoments } from "./moments.ts";
 
@@ -60,9 +59,9 @@ test("the numbers in the page's copy are the catalog's", () => {
   // The page writes no service count by hand: every one is a <Count>.
   const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
   assert.deepEqual(page.match(/\b\d+\s+(?:services|sources)\b/g), null);
-  // The opening paragraph and the legend count the offered; the legend counts the in development too.
-  assert.equal(page.match(/<Count counts=\{counts\} tier="offered" \/>/g)?.length, 2);
-  assert.equal(page.match(/<Count counts=\{counts\} tier="development" \/>/g)?.length, 1);
+  // One number on the page: the services a person can add.
+  assert.equal(page.match(/<Count counts=\{counts\} tier="offered" \/>/g)?.length, 1);
+  assert.equal(page.match(/tier="development"/g), null);
 });
 
 test("every shipped connector is on the wall, or is a second way to collect a source that is", () => {
@@ -156,36 +155,12 @@ test("with no card the opening draws no stage and keeps Star on GitHub among the
   assert.match(page, /data-stage=\{moments\.length === 0 \? "none" : undefined\}/);
   assert.match(page, /\{moments\.length > 0 \? \(\s*<>\s*<figure className="site-open__picture/);
   assert.match(readFileSync(join(HERE, "../styles/site.css"), "utf8"), /\.site-open\[data-stage="none"\] \[data-star="row"\] \{\s*display: inline-flex;/);
-  // The words "in development" are written once: the page, the live catalog and the stylesheet take them from IN_DEVELOPMENT.
-  assert.deepEqual(page.match(/in development/g), null);
-  assert.deepEqual(readFileSync(join(HERE, "live-catalog.tsx"), "utf8").match(/, in development/g), null);
 });
 
 test("every kind a sentence can name is held by services that have a place on the wall, and the page writes each sentence from its own list", () => {
   for (const kind of [...OPENING_KINDS, ...WALL_KINDS]) assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
-  assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["ChatGPT", "Amazon", "WhatsApp", "Reddit", "Uber"]);
-  assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["emails", "messages", "orders", "games", "chats"]);
+  assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["messages", "health", "money", "music", "code"]);
+  assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["email", "message", "order", "game", "chat"]);
   const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
-  for (const which of ["opening", "wall", "files"]) assert.ok(page.includes(`<KindsSentence kinds={builtKinds("${which}")} which="${which}" />`), which);
-});
-
-test("cards a person can get today come first, and the rest keep their order", async () => {
-  const cards = await stageMoments();
-  const tabs = (offered: readonly string[]) => offeredFirst(cards, new Set(offered)).map((card) => card.tab);
-  assert.deepEqual(tabs([]), SIX);
-  assert.deepEqual(tabs(CARD_SERVICES), SIX);
-  assert.deepEqual(tabs(["claude_code", "github", "ynab", "amazon"]), ["Money", "Work", "Friends", "Health", "Memory", "Your year"]);
-});
-
-test("a card with a service in development says which, by name; a card with none says nothing", async () => {
-  const line = (services: Parameters<typeof DevelopmentLine>[0]["services"]) => renderToStaticMarkup(createElement(DevelopmentLine, { services }));
-  assert.equal(line([{ id: "a", name: "Alpha", offered: false }, { id: "b", name: "Beta", offered: true }]), "<p>Alpha is in development.</p>");
-  assert.equal(line([{ id: "a", name: "Alpha", offered: false }, { id: "c", name: "Gamma", offered: false }]), "<p>Alpha and Gamma are in development.</p>");
-  assert.equal(line([{ id: "b", name: "Beta", offered: true }]), "");
-  for (const card of await stageMoments()) {
-    const names = sourcesOf(card).filter((source) => !BUILT_SERVICES.offered.has(source.id)).map((source) => source.name);
-    const said = line(asBuilt(sourcesOf(card)));
-    assert.equal(said === "", names.length === 0, card.tab);
-    for (const name of names) assert.ok(said.includes(name), `${card.tab}: ${name}`);
-  }
+  for (const which of ["opening", "wall"]) assert.ok(page.includes(`<KindsSentence kinds={builtKinds("${which}")} which="${which}" />`), which);
 });

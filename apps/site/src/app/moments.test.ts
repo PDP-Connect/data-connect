@@ -17,7 +17,7 @@ const sceneMessage = (key: string): string | undefined => messages.find((moment)
 test("the six cards are Friends, Health, Money, Memory, Your year, Work, each with its own assistant and ask", async () => {
   const cards = await stageMoments();
   assert.deepEqual(cards.map((card) => [card.tab, card.who, card.ask]), [
-    ["Friends", "Sam asked Claude", "What should I know before dinner tonight?"],
+    ["Friends", "Claude, an hour before dinner", undefined],
     ["Health", "Sam asked ChatGPT", "Why am I so tired lately?"],
     ["Money", "Sam asked ChatGPT", "What was that $412.89 Amazon charge?"],
     ["Memory", "Sam asked Claude", "Which apartment did I pick, and why?"],

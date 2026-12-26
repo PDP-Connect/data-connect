@@ -49,7 +49,7 @@ test("no page source carries a line saying the page is a preview: a pinned build
   const pinnedCounts = wallState(readCatalog(JSON.parse(read("pinned/catalog.json"))), LIFE_AREAS, SAME_SERVICE).counts;
   const paragraph = renderToStaticMarkup(createElement(OpeningParagraph, { counts: pinnedCounts }));
   const visible = paragraph.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ ([.,])/g, "$1").trim();
-  assert.match(visible, new RegExp(` ${pinnedCounts.offered} data sources work today\\.`));
+  assert.match(visible, new RegExp(` from ${pinnedCounts.offered} services `));
   assert.doesNotMatch(paragraph, /site-preview|Preview|It works with/);
   if (isPinnedBuild(process.env.SITE_PINNED_CATALOG)) assert.deepEqual(BUILT_WALL.counts, pinnedCounts);
   const page = read("src/app/(site)/page.tsx");

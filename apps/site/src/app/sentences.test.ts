@@ -35,38 +35,20 @@ const NEWER = "2027-01-01T00:00:00.000Z";
 const FIVE = ["chatgpt", "amazon", "whatsapp", "reddit", "uber"];
 const paragraphFor = (catalog: Catalog): string => openingParagraph(servicesOf(catalog), stateOf(catalog).counts.offered);
 
-test("the opening paragraph names services a person can add today, how many there are, and says the rest are in development", () => {
-  assert.equal(
-    paragraphFor(catalogOffering(FIVE)),
-    "DataConnect copies your own records from services like ChatGPT, Amazon, WhatsApp, Reddit and Uber onto your own computer, so the AI you choose can answer from them. 5 data sources work today. More are in development.",
-  );
-  // A service in development is never named, and never counted.
-  assert.equal(
-    paragraphFor(catalogShowing(["amazon", "steam"], ["uber"])),
-    "DataConnect copies your own records from services like Amazon onto your own computer, so the AI you choose can answer from them. 2 data sources work today. More are in development.",
-  );
-  assert.equal(paragraphFor(catalogOffering([])), "DataConnect copies your own records onto your own computer, so the AI you choose can answer from them. More are in development.");
-  // The page's own: the built catalog's number, and only names it offers.
+test("the opening paragraph names the kinds of data a person can add, and how many services there are", () => {
+  assert.equal(paragraphFor(catalogOffering(["gmail", "oura", "ynab", "spotify", "github"])), "DataConnect gathers your messages, health, money, music and code from 5 services onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.");
+  // A kind with no service to add is not named, and a service still being built is not counted.
+  assert.equal(paragraphFor(catalogShowing(["gmail", "steam"], ["ynab"])), "DataConnect gathers your messages from 2 services onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.");
+  assert.equal(paragraphFor(catalogOffering([])), "DataConnect gathers your records onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.");
+  // The page's own: the built catalog's number.
   const { offered } = BUILT_WALL.counts;
-  assert.ok(openingParagraph(BUILT_SERVICES, offered).includes(` ${offered} data sources work today. `));
-  for (const kind of kindsFor("opening", BUILT_SERVICES)) assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] === "offered"), kind.words);
-});
-
-test("the sentence about exported files names those offered from a file, and is empty with none", () => {
-  const files = ["whatsapp", "strava", "google_maps"];
-  const all = catalogOffering([...files, "reddit"]);
-  assert.equal(built("files", all), "");
-  assert.equal(built("files", setUp(all, "file", files)), "WhatsApp, Strava and Google Maps work from a file you export.");
-  assert.equal(built("files", setUp(all, "file", files.slice(0, 1))), "WhatsApp works from a file you export.");
-  assert.equal(built("files", setUp(catalogShowing(["reddit"], files), "file", files)), "");
-  // Every service the page offers from a file is one the sentence names.
-  assert.deepEqual(kindsFor("files", BUILT_SERVICES).flatMap((kind) => kind.services).sort(), [...BUILT_SERVICES.files].sort());
+  assert.ok(openingParagraph(BUILT_SERVICES, offered).includes(` from ${offered} services `));
 });
 
 test("a service that works from a file is not promised a sign-in or a schedule", () => {
   const catalog = catalogOffering(["whatsapp", "amazon"]);
-  assert.match(wallFor(catalog), /, such as messages and orders\. /);
-  assert.match(wallFor(setUp(catalog, "file", ["whatsapp"])), /, such as orders\. /);
+  assert.match(wallFor(catalog), /: every message and order\.$/);
+  assert.match(wallFor(setUp(catalog, "file", ["whatsapp"])), /: every order\.$/);
 });
 
 test("listOf writes none, one, two and three", () => {
@@ -74,7 +56,7 @@ test("listOf writes none, one, two and three", () => {
 });
 
 test("built with the nine, the wall's sentence reads exactly as promised", () => {
-  assert.equal(wallFor(catalogOffering(NINE)), "Sign in to a service and DataConnect keeps your own copy of what is yours, such as emails, messages, orders, games and chats. Some services update on a schedule. Others update when you choose Sync now.");
+  assert.equal(wallFor(catalogOffering(NINE)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every email, message, order, game and chat.");
 });
 
 test("built with the committed catalog, the wall's sentence names exactly the kinds that have a service a person signs in to, in the list's order", () => {
@@ -84,20 +66,20 @@ test("built with the committed catalog, the wall's sentence names exactly the ki
 });
 
 test("with nothing offered, the wall's sentence drops its list", () => {
-  assert.equal(wallFor(catalogOffering([])), "Sign in to a service and DataConnect keeps your own copy of what is yours. Some services update on a schedule. Others update when you choose Sync now.");
+  assert.equal(wallFor(catalogOffering([])), "Sign in to a service once and DataConnect keeps your own copy of what is yours.");
   // A service in development is not offered: it does not hold a kind for the wall's sentence.
-  assert.equal(wallFor(catalogShowing([], ["gmail", "steam"])), "Sign in to a service and DataConnect keeps your own copy of what is yours. Some services update on a schedule. Others update when you choose Sync now.");
+  assert.equal(wallFor(catalogShowing([], ["gmail", "steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours.");
 });
 
 test("one kind, and every kind: lists of one, and the list's order is kept", () => {
-  assert.equal(wallFor(catalogOffering(["steam"])), "Sign in to a service and DataConnect keeps your own copy of what is yours, such as games. Some services update on a schedule. Others update when you choose Sync now.");
-  assert.equal(wallFor(catalogOffering(["whatsapp", "uber"])), "Sign in to a service and DataConnect keeps your own copy of what is yours, such as messages and orders. Some services update on a schedule. Others update when you choose Sync now.");
+  assert.equal(wallFor(catalogOffering(["steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every game.");
+  assert.equal(wallFor(catalogOffering(["whatsapp", "uber"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message and order.");
 });
 
-test("a newer catalog that drops Gmail takes emails out of the wall's sentence, and nothing else", () => {
+test("a newer catalog that drops Gmail takes email out of the wall's sentence, and nothing else", () => {
   assert.equal(
     wallAfterNewer(catalogOffering(NINE), catalogOffering(NINE.filter((key) => key !== "gmail"), NEWER)),
-    "Sign in to a service and DataConnect keeps your own copy of what is yours, such as messages, orders, games and chats. Some services update on a schedule. Others update when you choose Sync now.",
+    "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order, game and chat.",
   );
 });
 
@@ -105,15 +87,15 @@ test("a newer catalog that adds a service changes nothing, and never brings back
   const nine = wallFor(catalogOffering(NINE));
   assert.equal(wallAfterNewer(catalogOffering(NINE), catalogOffering([...NINE, "whatsapp", "uber", "perplexity", "doordash"], NEWER)), nine);
   assert.equal(wallAfterNewer(catalogOffering(NINE), catalogOffering(NINE, NEWER)), nine);
-  // Built without Steam and Gmail, the page has no "games" or "emails"; a newer catalog that offers both leaves them out.
+  // Built without Steam and Gmail, the page has no "game" or "email"; a newer catalog that offers both leaves them out.
   const without = NINE.filter((key) => key !== "steam" && key !== "gmail");
   assert.equal(wallAfterNewer(catalogOffering(without), catalogOffering(NINE, NEWER)), wallFor(catalogOffering(without)));
-  assert.equal(wallFor(catalogOffering(without)), "Sign in to a service and DataConnect keeps your own copy of what is yours, such as messages, orders and chats. Some services update on a schedule. Others update when you choose Sync now.");
+  assert.equal(wallFor(catalogOffering(without)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order and chat.");
 });
 
 test("the description a search result or a pasted link shows is the opening paragraph from the build, not a second one typed beside it", async () => {
   const { readFileSync } = await import("node:fs");
   const layout = readFileSync(new URL("./(site)/layout.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(layout, /DataConnect copies your/u, "layout.tsx types its own list of services");
+  assert.doesNotMatch(layout, /DataConnect gathers your/u, "layout.tsx types its own list of services");
   assert.match(layout, /description: `\$\{openingParagraph\(BUILT_SERVICES, BUILT_WALL\.counts\.offered\)\} Free and open source\.`/u);
 });

@@ -55,12 +55,3 @@ test("the tabs carry how many sit in a row where they wrap, written into the pag
     assert.match(stageOf(tabs), new RegExp(`class="site-stage__tabs"[^>]*style="--site-tab-columns:${columns}"`), `${tabs.length} tabs`);
   }
 });
-
-test("a mark of a service in development is told apart, and a key says what its edge means; with none, there is no key", () => {
-  const all = stageOf(["One", "Two"]);
-  assert.doesNotMatch(all, /data-tier="development"|in development/);
-  const some = stageOf(["One", "Two"], [{ id: "ynab", mark: "Y", offered: true }, { id: "oura", mark: "O", offered: false }]);
-  assert.match(some, /data-tier="offered" data-tile="ynab"/);
-  assert.match(some, /data-tier="development" data-tile="oura"/);
-  assert.match(some, /<p class="site-legend site-stage__key">.*data-tier="development".*in development/);
-});

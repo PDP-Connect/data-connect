@@ -112,24 +112,24 @@ test("two connectors for one new service make one extra, at the better tier", ()
   assert.deepEqual(wallState(catalog, LIFE_AREAS, SAME_SERVICE).extras, [{ key: "bluesky", name: "Bluesky", tier: "offered" }]);
 });
 
-test("the wall offers a service exactly when the app's Add page does, for every tier and way to set it up", () => {
+test("the wall counts a service when the app can add it, released or in preview, whichever way it is set up", () => {
   const area = [{ sources: [{ id: "alpha", name: "Alpha" }] }];
   const offered: string[] = [];
   for (const tier of ["supported", "preview", "development"] as const) {
     for (const setup of ["computer", "file", "account"] as const) {
       const state = wallState({ ...BUILT, connectors: [{ key: "alpha", name: "Alpha", setup, tier }] }, area, {});
-      assert.equal(state.tiers.alpha === "offered", isSourceOfferedInAdd({ onThisComputer: setup === "computer", tier }, { deviceSources: false, earlyFeatures: false }), `${tier}, ${setup}`);
+      if (tier !== "development") assert.ok(isSourceOfferedInAdd({ onThisComputer: setup === "computer", tier }, { deviceSources: true, earlyFeatures: true }), `the app can add ${tier}, ${setup}`);
       if (state.tiers.alpha === "offered") offered.push(`${tier}, ${setup}`);
-      assert.deepEqual(state.files, tier === "supported" && setup === "file" ? ["alpha"] : [], `${tier}, ${setup}`);
+      assert.deepEqual(state.files, tier !== "development" && setup === "file" ? ["alpha"] : [], `${tier}, ${setup}`);
     }
   }
-  assert.deepEqual(offered, ["supported, file", "supported, account"]);
+  assert.deepEqual(offered, ["supported, computer", "supported, file", "supported, account", "preview, computer", "preview, file", "preview, account"]);
 });
 
-test("a service with a supported connector the app does not offer takes its tier from the one it does, and is in development with neither", () => {
+test("a service with two connectors takes the better one, and is still being built with neither", () => {
   const area = [{ sources: [{ id: "alpha", name: "Alpha" }] }];
   const tierWith = (...connectors: Catalog["connectors"]) => wallState({ ...BUILT, connectors }, area, { alpha_file: "alpha" });
-  const onComputer = { key: "alpha", name: "Alpha", setup: "computer", tier: "supported" } as const;
+  const onComputer = { key: "alpha", name: "Alpha", setup: "computer", tier: "development" } as const;
   assert.deepEqual(tierWith(onComputer).tiers, { alpha: "development" });
   assert.deepEqual(tierWith(onComputer, { key: "alpha_file", name: "Alpha (Export)", setup: "file", tier: "development" }).tiers, { alpha: "development" });
   const both = tierWith(onComputer, { key: "alpha_file", name: "Alpha (Export)", setup: "file", tier: "supported" });
@@ -199,7 +199,7 @@ test("a bad newer catalog can never empty the wall: future-dated, empty, and one
   assert.equal(newerWall(listing("2026-11-01T00:00:00Z", listsAlpha), BUILT_AT, AREAS, {}, NOW), null);
   assert.equal(newerWall(listing("not a date", listsAlpha), BUILT_AT, AREAS, {}, NOW), null);
   // A catalog that lists a service only under another way of collecting it (sameService) still draws the wall's chip, so it is taken.
-  assert.deepEqual(newerWall(listing(yesterday, [{ key: "alpha_browser", name: "Alpha (Browser)", setup: "account" as const, tier: "preview" }]), BUILT_AT, AREAS, { alpha_browser: "alpha" }, NOW)?.tiers, { alpha: "development" });
+  assert.deepEqual(newerWall(listing(yesterday, [{ key: "alpha_browser", name: "Alpha (Browser)", setup: "account" as const, tier: "preview" }]), BUILT_AT, AREAS, { alpha_browser: "alpha" }, NOW)?.tiers, { alpha: "offered" });
 });
 
 test("a catalog that lists the same key twice gives one extra, with the best tier, not two", () => {
