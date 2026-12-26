@@ -191,6 +191,16 @@ test("an expired or unreadable proof never supplies a copyable address", () => {
   assert.equal(remoteAccessView(input({ state: stateOf(valid), now })).screen, "on");
 });
 
+test("an address that waits for its first check after a restart is not On and is given to nobody", () => {
+  const address = "https://maple.example.test";
+  const returning = stateOf(onAt(address), { stayOn: { state: "returning", since: null, routeId: null } });
+  assert.equal(provenAddress(returning), null);
+  const view = remoteAccessView(input({ state: returning }));
+  assert.equal(view.screen, "down");
+  assert.equal(JSON.stringify(view).includes(address), false);
+  assert.equal(provenAddress(stateOf(onAt(address), { stayOn: { state: "on", address, changedFrom: null, routeId: null } }))?.url, address);
+});
+
 test("an address that changed since apps were given one says so, from the stay-on status", () => {
   const stayOn = { state: "on", address: "https://new.example.test", changedFrom: "https://old.example.test", routeId: null } as const;
   const view = remoteAccessView(input({ state: stateOf(onAt("https://new.example.test"), { stayOn }) }));

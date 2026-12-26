@@ -597,6 +597,29 @@ test("with a setup before it, the way's own question is asked: the press in the 
   });
 });
 
+test("a setup step that appears after the press ends it: the way's own question is asked later", async () => {
+  const confirm = { title: "Turn on a public address?", body: "DataConnect will get a public web address." };
+  const facts = changedDisclosures();
+  // Listed as ready, so the press alone would answer the question.
+  const listed = way("lasting:durable", "Lasting address", { steps: 1, disclosures: facts, words: { ...way("x", "Lasting address").words, confirm } });
+  let route: unknown = null;
+  await withScreen({
+    "/state": () => stateOf(route),
+    "/ways": waysOf(listed),
+    "/start": () => { route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link: "https://login.example.test/" }); return ok(route); },
+    "/answer": () => { route = needsYou({ kind: "approve", reason: "first-time", disclosures: facts, words: { ...confirm, help: null } }, 3); return ok(route); },
+  }, async ({ container, count, has, press, settle, text }) => {
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label='Turn on Lasting address']")!.click());
+    assert.match(text(), /Sign in/u);
+    await press("Done");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    await settle();
+    assert.equal(count("/answer"), 1, "only Done was sent");
+    assert.match(text(), /Turn on a public address\?/u);
+    assert.ok(has("Cancel"));
+  });
+});
+
 test("a wait step shows its words and takes no input", async () => {
   const route = needsYou({ kind: "wait", words: { title: "Checking", body: "Checking whether the last step finished.", help: null } });
   await withScreen({ "/state": stateOf(route) }, async ({ text, container, has }) => {

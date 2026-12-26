@@ -19,7 +19,7 @@ import { enumLabel } from "../lib/enum-labels.ts";
 import type { LocalTimeOptions } from "./plain-text.ts";
 import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
 import { CLEANUP_UNCONFIRMED_SENTENCE } from "./route-display.ts";
-import { CHECKING_WHAT_WAS_LEFT_ON, NEW_ADDRESS_LEAD, stayOnForDisplay, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
+import { CHECKING_WHAT_WAS_LEFT_ON, NEW_ADDRESS_LEAD, stayOnForDisplay, stayOnOf, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
 import { changedWaySentences, newAddressNote, stableAddressNeeded, WAY_SETUP_CHANGED } from "./way-words.ts";
 
 export type NeedReach = "internet" | "tailnet" | "lan";
@@ -314,9 +314,11 @@ function startError(error: NonNullable<RouteSnapshot["error"]>): string {
   return publicError(error.code, error.message, "turn-on").message;
 }
 
-/** The address other programs may be given: what GET /state names while the route is on, and only inside its proof's validity. Null otherwise. */
+/** The address other programs may be given: what GET /state names while the route is on, and only inside its proof's validity.
+ * Null otherwise, also while the same answer says that the address is still returning: after a restart it waits for its first check. */
 export function provenAddress(data: unknown, now = Date.now()): NonNullable<RouteSnapshot["address"]> | null {
   const route = (data as { route?: RouteSnapshot | null } | null)?.route;
+  if (stayOnOf(data)?.state === "returning") return null;
   return route?.status === "on" && route.address && Date.parse(route.address.validUntil) > now ? route.address : null;
 }
 

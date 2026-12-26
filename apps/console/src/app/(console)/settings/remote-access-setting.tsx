@@ -533,6 +533,8 @@ export function RemoteAccessSetting({
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
   const alreadyAnswered = pressedWay !== null && pressAnswers(pressedWay, answer?.route);
+  // Any other step ends what the press said yes to: a question that comes after it is asked.
+  if (pressedWay && step && !alreadyAnswered) setPressedWay(null);
   // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
   const answerFromPress = useEffectEvent(() => {
     // Compared again at the moment of sending: the step may have been replaced since the page was drawn.
