@@ -60,7 +60,8 @@
  */
 
 import type { AttentionRecord } from "../../runtime/attention.ts";
-import { createAttention } from "../../runtime/attention.ts";
+import { createAttention, transition } from "../../runtime/attention.ts";
+import { deriveSourceReadingStop } from "../../runtime/source-reading-health.ts";
 import { getDefaultConnectorAttentionStore } from "./connector-attention-store.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
 import { getDefaultDeviceExporterStore, type SilentSourceInstance } from "./device-exporter-store.ts";
@@ -87,6 +88,7 @@ const DEFAULT_MAX_INSTANCES_PER_TICK = 200;
 
 /** Reason code carried on the attention record; stable, matched by consumers. */
 export const DEVICE_SILENCE_REASON_CODE = "device_collector_silent";
+export const DEVICE_READING_STOP_REASON_CODE = "device_collector_reading_stopped";
 
 export interface DeviceSilenceRoundResult {
   /** Unreported silent instances found this tick. */
@@ -128,27 +130,32 @@ function buildSilenceAttention(
   { connectorInstanceId, now }: { connectorInstanceId: string; now: string }
 ): AttentionRecord {
   const connectionId = connectorInstanceId;
+  const reading = instance.readingStop;
+  const reasonCode = reading ? DEVICE_READING_STOP_REASON_CODE : DEVICE_SILENCE_REASON_CODE;
+  const id = reading ? `att_device_reading_${instance.sourceInstanceId}_${reading.since.replace(/[^0-9A-Za-z]/g, "")}` : deviceSilenceAttentionId(instance.sourceInstanceId, instance.lastHeartbeatAt ?? "");
   return createAttention({
     auto_detect: true,
     connection_id: connectionId,
-    dedupe_key: `${instance.connectorId}:${connectionId}:device:${DEVICE_SILENCE_REASON_CODE}:global`,
-    id: deviceSilenceAttentionId(instance.sourceInstanceId, instance.lastHeartbeatAt ?? ""),
+    dedupe_key: `${instance.connectorId}:${connectionId}:device:${reasonCode}:global`,
+    id,
     metadata: {
       device_id: instance.deviceId,
       last_heartbeat_at: instance.lastHeartbeatAt,
       last_heartbeat_status: instance.lastHeartbeatStatus,
       records_pending: instance.recordsPending,
       source_instance_id: instance.sourceInstanceId,
+      ...(reading ? { reading_since: reading.since, reading_reason: reading.reason } : {}),
     },
     now,
     // The owner has to go to the machine and restart the collector; there is
     // nothing to type into the console, so the action is elsewhere and no
     // structured response is expected.
     owner_action: "act_elsewhere",
-    owner_copy:
-      "This collector has not checked in for over a day. Data from it is not being collected, and anything it has already gathered is waiting on the device. Check that the collector is still running on that machine.",
+    owner_copy: reading
+      ? "No recent history has been read on this computer for over a day. Check that the app that reads this history is running on that computer."
+      : "This collector has not checked in for over a day. Data from it is not being collected, and anything it has already gathered is waiting on the device. Check that the collector is still running on that machine.",
     progress_posture: "blocked",
-    reason_code: DEVICE_SILENCE_REASON_CODE,
+    reason_code: reasonCode,
     response_contract: "none",
     // Ids and timestamps only — not secret, but host-identifying.
     sensitivity: "non_secret",
@@ -181,6 +188,20 @@ export function createDeviceSilenceStage(
           instance.ownerSubjectId,
           instance.connectorId
         );
+        if (instance.resolveAttentionId) {
+          const previous = await attentionStore.getAttentionById(instance.resolveAttentionId);
+          if (previous?.lifecycle === "open" && previous.reason_code === DEVICE_READING_STOP_REASON_CODE &&
+              previous.connection_id === connectorInstanceId && previous.metadata?.source_instance_id === instance.sourceInstanceId) {
+            await attentionStore.upsertAttention({ connectorId: instance.connectorId, connectorInstanceId,
+              onlyIfLifecycleIn: ["open"], record: transition(previous, { to: "resolved", now }) });
+          }
+          continue;
+        }
+        // SQL finds bounded candidates. The same source-specific decision used
+        // by the console must confirm a reading stop before it can notify.
+        if (instance.readingStop && !deriveSourceReadingStop({ reading: instance.readingEvidence?.reading,
+          lastHeartbeatAt: instance.lastHeartbeatAt, lastHeartbeatStatus: instance.lastHeartbeatStatus,
+          lastIngestAt: instance.readingEvidence?.lastIngestAt ?? null }, now)) continue;
         const record = buildSilenceAttention(instance, { connectorInstanceId, now });
 
         // Conditional on the stored lifecycle, evaluated by the database in the

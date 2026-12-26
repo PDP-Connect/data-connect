@@ -503,6 +503,7 @@ export interface RefSchedule {
  * `reference-implementation/server/ref-control.ts`.
  */
 export interface RefLocalDeviceProgress {
+  reading_stopped?: { since: string; reason: "limited" | "skipped" | "incomplete" | "blocked"; device_name: string | null };
   device_name?: string | null;
   source_instance_id?: string | null;
   last_heartbeat_at: string | null;

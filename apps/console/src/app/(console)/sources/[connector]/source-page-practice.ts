@@ -18,7 +18,7 @@ export const SOURCE_PRACTICE_STATES = [
   "unmeasured-completeness",
 	"unknown-count", "uncounted-kind",
   "atlas",
-	...Array.from({ length: 24 }, (_, i) => `status-${i + 1}`),
+	...Array.from({ length: 25 }, (_, i) => `status-${i + 1}`),
 	"status-8-stored-credential",
 	"status-8-provider-interaction",
 	"status-8-owner-device",

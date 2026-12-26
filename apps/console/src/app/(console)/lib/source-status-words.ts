@@ -36,7 +36,7 @@ export const ARCHIVED_SENTENCE = ARCHIVED_SOURCE_SENTENCE;
 
 export type SourceStatusRow =
   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
-  | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24;
+  | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25;
 export type SourceStatusTone = "plain" | "attention" | "accent" | "faint";
 export type SourceStatusActionKind =
   | "continue_setup"
@@ -1028,9 +1028,23 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   const name = serviceNameOf(source, options);
   const projection = projectSourceActionability(source);
   const lifecycle = lifecycleRow(source, projection, options);
-  if (lifecycle) {
-    return lifecycle;
+  // A problem that is already named has its own step. A removed, disconnected or paused source is not expected to read.
+  if (lifecycle && (lifecycle.problem || [1, 3, 4, 10].includes(lifecycle.row))) return lifecycle;
+  const reading = source.local_device_progress?.reading_stopped;
+  // A failed sync that names what the person must do has a better step than "look there".
+  const failure = reading && source.last_run?.status === "failed" ? failedRunAnswer(source, options, name) : null;
+  if (failure?.needsOwner) return failure;
+  if (reading && source.source_kind === "local_device" && source.owner_state?.resolver !== "owner_paused") {
+    const machine = reading.device_name ?? source.local_device_progress?.device_name ?? "the computer that holds this data";
+    const when = formatWhen(reading.since, options);
+    const text = `DataConnect isn’t reading new history from ${name} on ${machine}.${when ? ` It stopped ${when}.` : ""}`;
+    const step = reading.reason === "skipped" || reading.reason === "blocked"
+      ? "Earlier uploads from it are stuck. Open the device for the steps."
+      : `Open DataConnect on ${machine} and look for a message about ${name}.`;
+    return { row: 25, words: when ? `Not reading new history · stopped ${when}` : "Not reading new history", tone: "attention", problem: true, needsOwner: true,
+      action: action("view_device", "View this device", false), sentence: { text: `${text} ${step}`, slot: null } };
   }
+  if (lifecycle) return lifecycle;
 
   const resolver = source.owner_state?.resolver;
   const code = verdictCode(source);
