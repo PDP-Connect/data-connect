@@ -10,7 +10,7 @@ import { classifyKnownGaps, normalizeKnownGaps, SET_ASIDE_GAP_REASON, type Known
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -767,6 +767,15 @@ function crashedAnswer(source: RefConnectorSummary, name: string, options: Sourc
   return { needsOwner: waits, row: waits ? 16 : 12, words: text, tone: waits ? "attention" : "plain", action: canStartSync(source) ? action("sync_now", syncAgainLabel(), waits) : null, genericStart: true, sentence: { text, slot: null }, problem: waits };
 }
 
+/** The source opens a browser and this computer has no private display for it. A good sync that the person started does not change that. */
+function displayMissingAnswer(source: RefConnectorSummary): MatchedStatus | null {
+  const run = source.last_run;
+  const refused = (run?.failure_reason ?? run?.terminal_reason) === PRIVATE_DISPLAY_UNAVAILABLE;
+  if (!(refused || source.schedule?.hold?.reason === "display_missing")) return null;
+  const text = PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE;
+  return { needsOwner: true, row: 16, words: text, tone: "attention", action: canStartSync(source) ? action("sync_now", "Sync now", true) : null, sentence: { text, slot: null }, problem: true };
+}
+
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */
 function endedRunAnswer(source: RefConnectorSummary, name: string, options: SourceStatusOptions): MatchedStatus | null {
   const run = source.last_run;
@@ -1060,7 +1069,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     const text = `${MANUAL_SCHEDULE_WORDS}.${when ? ` Last synced ${when}.` : ""}`;
     return { row: 20, words: withWhen(MANUAL_SCHEDULE_WORDS), tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
   }
-  const ended = crashedAnswer(source, name, options) ?? endedRunAnswer(source, name, options);
+  const ended = crashedAnswer(source, name, options) ?? displayMissingAnswer(source) ?? endedRunAnswer(source, name, options);
   if (ended) {
     return ended;
   }

@@ -339,7 +339,7 @@ export async function installSources(
 		string,
 		{ always?: Turn | undefined; turns?: Record<number, Turn> }
 	>,
-	{ managedBrowser = false, posture = "none", savedKey = false } = {},
+	{ appBrowser = false, managedBrowser = false, posture = "none", savedKey = false } = {},
 ) {
 	if (savedKey) {
 		process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "synthetic-key-for-this-test-only";
@@ -386,6 +386,14 @@ export async function installSources(
 						Object.keys(sources)[0] as string,
 						() => closes > nth,
 					)
+				: {}),
+			// The browser that the desktop app starts, which the caller plays through the environment.
+			...(appBrowser
+				? {
+						browserSurfaceReadinessProbe: {
+							probe: () => Promise.resolve({ ok: true, pageTargetCount: 1 } as const),
+						},
+					}
 				: {}),
 			onInteractionPending: ({
 				interaction_id,

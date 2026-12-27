@@ -1094,7 +1094,7 @@ test("T3c: run_already_active controller contention starts nothing and leaves no
 
 // Surface startup failure is actionable, unlike ordinary capacity waits.
 
-for (const details of [false, true]) {
+for (const details of [false, true, "display"] as const) {
   test(`surface_failed preserves terminal identity (details=${details})`, async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-"));
     try {
@@ -1130,7 +1130,10 @@ for (const details of [false, true]) {
         runManagedConnectorViaController: () => {
           controllerCalls += 1;
           return {
-            ...(details
+            ...(details === "display"
+              ? { browser_surface_failure: { code: "private_display_unavailable", message: "Install Xvfb" } }
+              : {}),
+            ...(details === true
               ? {
                   browser_surface_failure: { code: "allocator_unavailable", message: "Surface allocation rejected" },
                   connector_error: { message: "Surface allocation rejected" },
@@ -1155,14 +1158,19 @@ for (const details of [false, true]) {
         assert.equal(record.status, "failed");
         assert.equal(record.runId, "run_surface_start_failure");
         assert.equal(record.traceId, "trace-probe");
-        assert.equal(record.failureReason, details ? "allocator_failure" : "surface_start_failed");
-        assert.equal(record.terminalReason, details ? "authentication_error" : null);
-        assert.deepEqual(record.connectorError, details ? { message: "Surface allocation rejected" } : null);
+        assert.equal(
+          record.failureReason,
+          { display: "private_display_unavailable", false: "surface_start_failed", true: "allocator_failure" }[`${details}`]
+        );
+        assert.equal(record.terminalReason, details === true ? "authentication_error" : null);
+        assert.deepEqual(record.connectorError, details === true ? { message: "Surface allocation rejected" } : null);
         assert.equal(
           record.error,
-          details
-            ? "browser_surface_failed: allocator_unavailable: Surface allocation rejected"
-            : "browser_surface_failed: surface_failed"
+          {
+            display: "browser_surface_failed: private_display_unavailable: Install Xvfb",
+            false: "browser_surface_failed: surface_failed",
+            true: "browser_surface_failed: allocator_unavailable: Surface allocation rejected",
+          }[`${details}`]
         );
         assert.equal(controllerCalls, 1, "surface failures must not retry");
         assert.notEqual(holdOfRecords(completedRuns).start, "person", "surface failures must not ask for a new sign-in");

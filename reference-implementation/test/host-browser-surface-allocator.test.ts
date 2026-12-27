@@ -2415,3 +2415,56 @@ test("a start whose retry was refused is released before the next run starts, so
 	await allocator.stopSurface({ reason: "surface_failed", runId: "run-b", surfaceId: "surface_1" });
 	assert.equal(host.live.size, 0, "stopping run B leaves no browser behind");
 });
+
+test("private display requires versioned positive capability before a lease POST", async () => {
+	for (const [status, capability] of [
+		[404, {}],
+		[200, { private_display: true }],
+		[200, { protocol_version: 1, private_display: false }],
+		[200, { protocol_version: 2, private_display: true }],
+	] as const) {
+		const calls: string[] = [];
+		const allocator = hostAllocator((async (_input, init) => {
+			calls.push(init?.method ?? "");
+			return new Response(JSON.stringify(capability), {status});
+		}) as typeof fetch);
+		allocator.bindRunToSurface({runId:"private",surfaceId:"surface_1",privateDisplay:true});
+		await assert.rejects(allocator.ensureSurface(sentinelRequest), /Install Xvfb/);
+		assert.deepEqual(calls, ["GET"]);
+		assert.equal(allocator.lastStartFailure("private")?.code,"private_display_unavailable");
+	}
+});
+
+test("positive capability allows private headed lease and host refusal retains cleanup", async () => {
+	const calls: {method:string;body:unknown}[] = [];
+	const allocator = hostAllocator((async (_input, init) => {
+		const method=init?.method??"";
+		calls.push({method,body:init?.body ? JSON.parse(String(init.body)) : undefined});
+		if(method==="GET") return Response.json({protocol_version:1,private_display:true});
+		if(method==="POST") return Response.json({error:"private_display_unavailable",message:"untrusted details"},{status:500});
+		return new Response(null,{status:204});
+	}) as typeof fetch);
+	allocator.bindRunToSurface({runId:"private",surfaceId:"surface_1",privateDisplay:true});
+	await assert.rejects(allocator.ensureSurface(sentinelRequest), /Install Xvfb/);
+	assert.deepEqual(calls.map(c=>c.method),["GET","POST"]);
+	assert.deepEqual(calls[1]?.body,{run_id:"private",connector_id:"chase",connection_id:"cin_chase",headless:false,private_display:true});
+	assert.equal(allocator.lastStartFailure("private")?.code,"private_display_unavailable");
+	await allocator.releaseRun("private");
+	assert.equal(calls.at(-1)?.method,"DELETE");
+});
+
+test("a private acquisition rechecks binding after the read-only preflight", async () => {
+	const calls:string[]=[];
+	let answer!: (response:Response)=>void;
+	const allocator=hostAllocator((async (_input,init)=>{
+		calls.push(init?.method??"");
+		return await new Promise<Response>(resolve=>{answer=resolve;});
+	}) as typeof fetch);
+	allocator.bindRunToSurface({runId:"private",surfaceId:"surface_1",privateDisplay:true});
+	const pending=allocator.ensureSurface(sentinelRequest);
+	await Promise.resolve();
+	allocator.bindRunToSurface({runId:"manual",surfaceId:"surface_1"});
+	answer(Response.json({protocol_version:1,private_display:true}));
+	await assert.rejects(pending,{code:"host_browser_surface_stale_start"});
+	assert.deepEqual(calls,["GET"]);
+});

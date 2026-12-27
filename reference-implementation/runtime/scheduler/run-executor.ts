@@ -29,7 +29,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
-import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
+import { isSignInPageUnexpected, PRIVATE_DISPLAY_UNAVAILABLE, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import { shouldFanoutAssistanceProgress } from "../../server/web-push-notifications.ts";
@@ -1683,7 +1683,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           error: failure
             ? `browser_surface_failed: ${failure.code}: ${failure.message}`
             : "browser_surface_failed: surface_failed",
-          failureReason: runNowResult.failure_reason ?? "surface_start_failed",
+          failureReason:
+            runNowResult.failure_reason ??
+            (failure?.code === PRIVATE_DISPLAY_UNAVAILABLE ? failure.code : "surface_start_failed"),
         });
       }
 

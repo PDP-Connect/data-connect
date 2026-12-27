@@ -1700,6 +1700,23 @@ test("a source whose syncs took DataConnect down says when it tries again, and a
   assert.equal(held("asked_cut", "person", null).needsYou, true);
 });
 
+test("a source without a private display says what to install, also after a good sync the person started", () => {
+  const sentence = "This source opens a browser. Install Xvfb to sync it in the background, or choose Sync now.";
+  const schedule = (reason: string | null) => ({ effective_mode: "automatic", enabled: true, hold: reason && { crashes: 0, reason, start: "person" }, human_attention_needed: reason !== null, interval_seconds: 3600, next_due_at: null }) as never;
+  const healthy = { ...healthyState, resolver: "healthy" } as never;
+  const refused = failedRun(null, "private_display_unavailable");
+  const good = { ...(refused as object), failure_reason: null, status: "succeeded", terminal_reason: null } as never;
+  for (const [last_run, hold] of [[refused, "display_missing"], [refused, null], [good, "display_missing"]] as const) {
+    const answer = sourceAnswer(source({ ...fixture(13), last_run, owner_state: healthy, schedule: schedule(hold) }), { now: NOW });
+    assert.equal(answer.sentence.text, sentence);
+    assert.equal(answer.action?.kind, "sync_now");
+    assert.equal(answer.action?.label, "Sync now");
+    assert.equal(answer.needsYou, true);
+  }
+  const without = sourceAnswer(source({ ...fixture(13), last_run: good, owner_state: healthy, schedule: schedule(null) }), { now: NOW });
+  assert.notEqual(without.sentence.text, sentence);
+});
+
 // The three recovery hints with their own words. {Source} is the source's own display name, passed in, never in code.
 const NAME = "Example source";
 function stoppedWithHint(recovery_hint: string, run: Record<string, unknown> = {}, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {

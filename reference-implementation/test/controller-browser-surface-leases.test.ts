@@ -398,6 +398,7 @@ function createBlockedAllocator(): { allocator: BrowserSurfaceAllocator; unblock
 interface SetupOptions {
   initialActiveRuns?: readonly ActiveRunRecord[];
   beforeBrowserSurfaceLeaseEnsure?: (args: {
+    readonly priorityClass: string;
     readonly runId: string;
     readonly surfaceId: string;
   }) => Promise<void> | void;
@@ -680,6 +681,36 @@ test("host endpoint 500 with a structured sandbox-unavailable body surfaces brow
     result.browser_surface_failure?.message ?? "",
     /This Linux distribution blocks the bundled browser's sandbox/
   );
+});
+
+test("background priority reaches the host preflight; legacy host never receives a start", { timeout: 30_000 }, async (t) => {
+  const methods:string[]=[];
+  const hostAllocator=createHostBrowserSurfaceAllocator({
+    endpoint:"http://127.0.0.1:9916/agent",headless:false,token:"shared-secret",
+    fetchImpl:(async (_input,init)=>{
+      methods.push(init?.method??"");
+      return init?.method==="GET"? new Response(null,{status:404}) : new Response(null,{status:204});
+    }) as typeof fetch,
+  });
+  const { calls,controller,manager }=setup(t,{
+    beforeBrowserSurfaceLeaseEnsure:binding=>hostAllocator.bindRunToSurface({...binding,privateDisplay:binding.priorityClass==="background"}),
+    browserSurfaceAllocator:hostAllocator,
+    describeBrowserSurfaceStartFailure:args=>hostAllocator.lastStartFailure(args.runId),
+    manager:createDynamicManager(),
+  });
+  const result=await controller.runNow("managed",{
+    manifest:MANIFEST,connectorInstanceId:"cin_managed",ownerToken:"owner-token",
+    runId:"run_background_private",priorityClass:"background",
+  });
+  assert.equal(result.status,"surface_failed");
+  assert.equal(calls.runConnector,0);
+  assert.equal(manager.getLease("lease_1")?.priority_class,"background");
+  assert.equal(result.browser_surface_failure?.code,"private_display_unavailable");
+  assert.match(result.browser_surface_failure?.message??"",/Install Xvfb/);
+  assert.deepEqual(getDb().prepare("SELECT status, terminal_reason FROM run_history WHERE run_id = ?").all("run_background_private"),
+    [{ status: "surface_failed", terminal_reason: "private_display_unavailable" }]);
+  assert.equal(methods[0],"GET");
+  assert.ok(!methods.includes("POST"));
 });
 
 test("a sandbox failure whose cleanup also failed leaves no child of the run on the host", async (t) => {

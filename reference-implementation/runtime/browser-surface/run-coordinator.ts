@@ -23,6 +23,7 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
+import { PRIVATE_DISPLAY_UNAVAILABLE } from "../../lib/sync-cause.ts";
 import type { BrowserSurfaceLeaseStore } from "../../server/stores/browser-surface-lease-store.ts";
 import {
   type BrowserSurfacePersistenceUnitOfWork,
@@ -168,6 +169,7 @@ export interface BrowserSurfaceManagerDeps {
   readonly beforeBrowserSurfaceLeaseEnsure?: (args: {
     /** The connection the run collects for (the lease's surface subject). */
     readonly connectionId: string | null;
+    readonly priorityClass: NonNullable<RunNowOptions["priorityClass"]>;
     readonly runId: string;
     readonly surfaceId: string;
   }) => Promise<void> | void;
@@ -911,6 +913,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (lease.surface_id) {
       await beforeBrowserSurfaceLeaseEnsure?.({
         connectionId: lease.surface_subject_id ?? null,
+        priorityClass: lease.priority_class,
         runId: lease.run_id,
         surfaceId: lease.surface_id,
       });
@@ -1416,7 +1419,13 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
         runId,
         traceContext,
         readyResult.lease,
-        browserSurfaceFailure ? { browser_surface_failure: browserSurfaceFailure } : undefined
+        browserSurfaceFailure
+          ? {
+              browser_surface_failure: browserSurfaceFailure,
+              // The stored run keeps this one as its reason: the source then waits for the person.
+              ...(browserSurfaceFailure.code === PRIVATE_DISPLAY_UNAVAILABLE ? { reason: browserSurfaceFailure.code } : {}),
+            }
+          : undefined
       );
       return {
         kind: "early_return",

@@ -8,7 +8,8 @@
  * only the sources its own read returned: the caller asks for those ids.
  */
 
-import { type SourceCredential, type SourceHold, sourceHold } from "../lib/source-hold.ts";
+import { refusedForDisplay, type SourceCredential, type SourceHold, sourceHold } from "../lib/source-hold.ts";
+import { privateDisplayMissing } from "../runtime/host-private-display.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { type SystemScope, systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
@@ -39,7 +40,8 @@ const savedCredentials = () =>
 
 export function createSourceHolds(
   schedulerStore: Pick<SchedulerStore, "listActiveRuns" | "listHistoryImportRuns">,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  displayMissing: () => Promise<boolean> = privateDisplayMissing
 ): SourceHolds {
   async function read(sources: readonly HeldSource[]): Promise<ReadonlyMap<string, SourceHold>> {
     if (sources.length === 0) {
@@ -62,11 +64,14 @@ export function createSourceHolds(
     }
 
     const at = now();
+    // Asked only when it decides something, so that installing the display program ends the wait at once.
+    const noDisplay = rows.some(refusedForDisplay) && (await displayMissing());
     return new Map(
       await Promise.all(
         sources.map(async (source): Promise<[string, SourceHold]> => {
           const id = source.connectorInstanceId;
-          return [id, sourceHold(rows.filter((row) => row.connectorInstanceId === id), await credentialOf(source), at)];
+          const runs = rows.filter((row) => row.connectorInstanceId === id);
+          return [id, sourceHold(runs, await credentialOf(source), at, noDisplay)];
         })
       )
     );
