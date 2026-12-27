@@ -186,6 +186,7 @@ export type HostStopBrowserSurfaceRequest = StopBrowserSurfaceRequest & {
 };
 
 interface OutstandingStart {
+	readonly connectionId: string;
 	readonly surface: BrowserSurface;
 	readonly surfaceId: string;
 	/**
@@ -200,6 +201,8 @@ interface OutstandingStart {
 }
 
 interface HostLeaseRecord {
+	/** The host keeps one browser per connection. */
+	readonly connectionId: string;
 	/** Null while a lease POST for the run has had no answer. */
 	readonly hostSurfaceId: string | null;
 	readonly runId: string;
@@ -392,7 +395,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		// that run stays outstanding. Each wait can end with the surface handed to
 		// a third run, so the binding is checked again after every release and
 		// right before the request.
-		for (const otherRunId of this.#otherRunsHolding(request.surfaceId, runId)) {
+		for (const otherRunId of this.#otherRunsHolding(request, runId)) {
 			try {
 				await this.#releaseRunOnHost(otherRunId);
 			} catch (error) {
@@ -431,6 +434,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		}
 		if (!this.#outstandingStartsByRunId.has(runId)) {
 			this.#outstandingStartsByRunId.set(runId, {
+				connectionId,
 				ambiguous: false,
 				failedReleases: 0,
 				quarantined: false,
@@ -507,11 +511,16 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		return surface;
 	}
 
-	/** Every run but `runId` that still holds `surfaceId`: outstanding, or with a lease record. */
-	#otherRunsHolding(surfaceId: string, runId: string): string[] {
+	/**
+	 * Every run but `runId` that still holds this surface, outstanding or with a lease record, or that holds the same
+	 * connection under an earlier surface id: the host keeps one browser per connection and refuses a second.
+	 */
+	#otherRunsHolding(request: EnsureBrowserSurfaceRequest, runId: string): string[] {
+		const { surfaceId } = request;
 		const holders = new Set<string>();
 		for (const [otherRunId, outstanding] of this.#outstandingStartsByRunId) {
-			if (outstanding.surfaceId === surfaceId) {
+			const sameConnection = outstanding.connectionId === request.surfaceSubjectId?.trim();
+			if (outstanding.surfaceId === surfaceId || sameConnection) {
 				holders.add(otherRunId);
 			}
 		}
@@ -630,6 +639,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return undefined;
 		}
 		const watched: OutstandingStart = {
+			connectionId: record.connectionId,
 			ambiguous: true,
 			failedReleases: 0,
 			quarantined: false,
@@ -757,6 +767,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return surface;
 		}
 		this.#leasesBySurfaceId.set(request.surfaceId, {
+			connectionId: request.surfaceSubjectId?.trim() ?? "",
 			hostSurfaceId: hostLease?.surface_id ?? null,
 			runId,
 			surface,

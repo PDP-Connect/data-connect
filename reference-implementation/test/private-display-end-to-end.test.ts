@@ -103,3 +103,12 @@ test("an Xvfb that does not start ends the tries after the second, and never ope
   assert.deepEqual(synced(source), ["failed", "failed"]);
   assert.ok(app.starts.length >= 2 && app.starts.every((start) => start.private_display === true));
 });
+
+test("a source whose newer connector opens no browser goes on without a private display", onLinux, async (t) => {
+  await desktopApp(t, "no-longer", "missing");
+  const source = await install(t, "no-longer", {}, undefined, { appBrowser: true });
+  await source.connect();
+  assert.equal((await source.schedule()).hold?.reason, "display_missing");
+  await source.opensNoBrowser();
+  assert.equal((await source.schedule()).hold, null);
+});

@@ -144,7 +144,7 @@ function keyRefused(runs: readonly SourceRun[], credential: SourceCredential | n
     );
 }
 
-/** `displayMissing`: this computer has no private display now. It counts for a source that was refused for want of one. */
+/** `displayMissing`: the source opens a browser and this computer has no private display now. It counts after one refusal. */
 export function sourceHold(
   runs: readonly SourceRun[],
   credential: SourceCredential | null,

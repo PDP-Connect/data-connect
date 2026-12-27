@@ -11,6 +11,7 @@
 import { refusedForDisplay, type SourceCredential, type SourceHold, sourceHold } from "../lib/source-hold.ts";
 import { privateDisplayMissing } from "../runtime/host-private-display.ts";
 import { getConnectorManifest } from "./auth.ts";
+import { classifyConnectorIntentModality } from "./connection-setup-plan.ts";
 import { type SystemScope, systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
 import {
@@ -31,6 +32,12 @@ export interface SourceHolds {
   /** Whether another source that crashed DataConnect last time is syncing now, whoever started it. */
   readonly markedRunInProgress: (exceptConnectorInstanceId: string) => Promise<boolean>;
   readonly read: (sources: readonly HeldSource[]) => Promise<ReadonlyMap<string, SourceHold>>;
+}
+
+/** A newer version of a connector may need no browser any more. An unknown manifest counts as one that does. */
+async function opensBrowser(connectorId: string): Promise<boolean> {
+  const manifest = await getConnectorManifest(connectorId);
+  return !manifest || classifyConnectorIntentModality(manifest) === "browser_bound";
 }
 
 const savedCredentials = () =>
@@ -71,7 +78,8 @@ export function createSourceHolds(
         sources.map(async (source): Promise<[string, SourceHold]> => {
           const id = source.connectorInstanceId;
           const runs = rows.filter((row) => row.connectorInstanceId === id);
-          return [id, sourceHold(runs, await credentialOf(source), at, noDisplay)];
+          const displayMissing = noDisplay && (await opensBrowser(source.connectorId));
+          return [id, sourceHold(runs, await credentialOf(source), at, displayMissing)];
         })
       )
     );

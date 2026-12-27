@@ -863,6 +863,64 @@ test("host lease CDP URL reaches readiness and release uses the owning run ident
   assert.equal((hostBodies[0] as { connection_id?: string }).connection_id, "cin_managed");
 });
 
+test("a background sync never takes over a window that the host did not confirm closing", async (t) => {
+  const requests: string[] = [];
+  let hostCloses = false;
+  const answer = (status: number, body: unknown = {}) =>
+    ({ json: async () => body, ok: status < 400, status }) as unknown as Response;
+  const hostFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    if (method === "GET") {
+      return answer(200, { private_display: true, protocol_version: 1 });
+    }
+    if (method === "DELETE") {
+      requests.push(`close ${String(input).split("/").at(-1)} ${hostCloses}`);
+      return answer(hostCloses ? 204 : 500);
+    }
+    requests.push(`open ${body.run_id} ${body.private_display === true ? "private" : "visible"}`);
+    return answer(200, { cdp_url: `http://127.0.0.1:9222/${body.run_id}`, surface_id: `host_${body.run_id}` });
+  }) as typeof fetch;
+  const hostAllocator = createHostBrowserSurfaceAllocator({
+    endpoint: "http://127.0.0.1:9916/agent",
+    fetchImpl: hostFetch,
+    headless: false,
+    token: "shared-secret",
+  });
+  const { calls, controller } = setup(t, {
+    beforeBrowserSurfaceLeaseEnsure: (binding) =>
+      hostAllocator.bindRunToSurface({ ...binding, privateDisplay: binding.priorityClass === "background" }),
+    beforeBrowserSurfaceLeaseRelease: (binding) => hostAllocator.releaseRun(binding.runId),
+    browserSurfaceAllocator: hostAllocator,
+    // The window is still open, so it answers.
+    browserSurfaceReadinessProbe: { probe: async () => ({ ok: true, pageTargetCount: 1 }) },
+    manager: createDynamicManager(),
+  });
+  const sync = async (runId: string, priorityClass: "background" | "interactive") => {
+    const result = await controller.runNow("managed", {
+      connectorInstanceId: "cin_managed",
+      manifest: MANIFEST,
+      ownerToken: "owner-token",
+      priorityClass,
+      runId,
+    });
+    await controller.drainActiveRuns(1000);
+    return result.status;
+  };
+
+  assert.equal(await sync("run_person", "interactive"), "started");
+  hostCloses = true;
+  assert.equal(await sync("run_background", "background"), "started");
+
+  const opened = requests.indexOf("open run_background private");
+  assert.ok(opened > requests.indexOf("close run_person true"), requests.join(", "));
+  assert.ok(requests.includes("close run_person true"), requests.join(", "));
+  assert.equal(
+    calls.runConnectorOpts[1]?.browserSurfaceEnv?.PDPP_BROWSER_SURFACE_REMOTE_CDP_URL,
+    "http://127.0.0.1:9222/run_background"
+  );
+});
+
 test("watchdog cleanup keeps a managed lease unavailable until the presentation terminalizer settles", async (t) => {
   let releasePresentation: () => void = () => undefined;
   let terminalizerStarted = false;

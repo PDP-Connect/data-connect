@@ -65,6 +65,7 @@ export const manifestOf = (
 	connector: string,
 	posture: string,
 	savedKey = false,
+	browser = false,
 ) =>
 	withFixtureSourceDeclaration(
 		{
@@ -86,7 +87,7 @@ export const manifestOf = (
 			display_name: "Long history",
 			manifest_uri: `https://registry.pdpp.dev/connectors/${connector}`,
 			protocol_version: "0.1.0",
-			runtime_requirements: { bindings: { network: { required: true } } },
+			runtime_requirements: { bindings: { network: { required: true }, ...(browser ? { browser: { required: true } } : {}) } },
 			...(savedKey ? SAVED_KEY_SETUP : {}),
 			streams: [
 				...["items", "extras"].map((name) => ({
@@ -482,7 +483,7 @@ export async function installSources(
 	};
 	for (const connector of standIns.keys()) {
 		await api("/connectors", {
-			body: manifestOf(connector, posture, savedKey),
+			body: manifestOf(connector, posture, savedKey, appBrowser),
 			method: "POST",
 		});
 		const at = new Date().toISOString();
@@ -541,6 +542,8 @@ export async function installSources(
 				return found;
 			},
 			reads: standIn.reads,
+			/** A newer version of its connector opens no browser. */
+			opensNoBrowser: () => api("/connectors", { body: { ...manifestOf(connector, posture, savedKey), version: "1.1.0" }, method: "POST" }),
 			/** Saves a key, also in place of one that is no longer good. */
 			saveKey: () =>
 				createSqliteConnectorInstanceCredentialStore().capture({

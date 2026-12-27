@@ -3855,6 +3855,20 @@ export function createController(opts: ControllerOptions = {}): Controller {
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           log.warn?.(`[controller] browser-surface host release failed for ${input.runId}: ${message}`);
+          // That browser may still be open, on the person's screen or on a private display. The next run needs a
+          // start of its own: it closes this browser first and says which display it wants.
+          await browserSurface
+            .recycleManagedSurfaceAfterRun({
+              connectorId: input.connectorId,
+              lease: input.browserSurfaceLease,
+              probeCode: "host_release_unconfirmed",
+              probeDetail: "the browser host did not confirm closing the browser of the run that ended",
+              runId: input.runId,
+              traceContext: input.traceContext,
+            })
+            .catch((recycleErr: unknown) => {
+              log.warn?.(`[controller] could not retire the browser of ${input.runId}: ${String(recycleErr)}`);
+            });
         }
         await browserSurface.releaseLease(input.browserSurfaceLease, input.connectorId, input.runId, input.traceContext);
       }
@@ -5226,7 +5240,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         // (`browser_surface_attach_exhausted`), carried through DONE.error
         // untouched. Consume ONLY that typed code here — never re-parse
         // connector_error.message. No-op for a static/operator-owned
-        // surface (see recycleAttachExhaustedManagedSurfaceAfterRun's guard).
+        // surface (see recycleManagedSurfaceAfterRun's guard).
         if (
           browserSurfaceLease &&
           result?.status === "failed" &&
@@ -5238,7 +5252,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           // persisted, bounded, once on the run's own terminal event
           // (connector_error_message); it must not be duplicated
           // unbounded into this event too.
-          await browserSurface.recycleAttachExhaustedManagedSurfaceAfterRun({
+          await browserSurface.recycleManagedSurfaceAfterRun({
             connectorId,
             lease: browserSurfaceLease,
             probeCode: BROWSER_SURFACE_ATTACH_EXHAUSTED_CODE,

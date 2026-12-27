@@ -250,10 +250,11 @@ export interface BrowserSurfaceManager {
    * passed, then the surface wedged before any record/progress, and the
    * connector-runtime source boundary exhausted its bounded attach-race
    * retry budget). No-op for a static/operator-owned surface or a lease
-   * with no surface. Call before releaseLease so the next acquire cannot
+   * with no surface. Also used when the host did not confirm that it closed
+   * the run's browser. Call before releaseLease so the next acquire cannot
    * re-lease the same surface.
    */
-  recycleAttachExhaustedManagedSurfaceAfterRun: (input: {
+  recycleManagedSurfaceAfterRun: (input: {
     readonly connectorId: string;
     readonly lease: BrowserSurfaceLease | null;
     readonly probeCode: string;
@@ -803,7 +804,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
    * `retry_by_runtime` classification and retry budget, but the surface
    * itself is left alone so it fails safely rather than destructively.
    */
-  async function recycleAttachExhaustedManagedSurfaceAfterRun(input: {
+  async function recycleManagedSurfaceAfterRun(input: {
     readonly connectorId: string;
     readonly lease: BrowserSurfaceLease | null;
     readonly probeCode: string;
@@ -2111,7 +2112,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     expireBrowserSurfaceWaits,
     promoteBrowserSurfaceLeasesAfterBoot,
     reconcileBrowserSurfaceLeasesAfterBoot,
-    recycleAttachExhaustedManagedSurfaceAfterRun,
+    recycleManagedSurfaceAfterRun,
     releaseLease,
     sweepBrowserSurfaceLeases,
     wrapInteractionHandlerWithSurfaceLossDetection,
