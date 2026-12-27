@@ -1151,6 +1151,8 @@ function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase
   switch (cause) {
     case "dead_letter_backlog":
       return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This page cannot fix that from here. ${commandAdvice}`;
+    case "saved_place_refused":
+      return `DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large. Update DataConnect on ${hostPhrase}. If a proxy stands in front of this server, let it accept messages of up to 50 MB. ${commandAdvice}`;
     case "run_ended_without_records":
       return `The last run of DataConnect on ${hostPhrase} stopped before it read anything new. No records are waiting to be sent. DataConnect shows the reason on that computer when you run it. ${commandAdvice}`;
     case "state_read_failed":

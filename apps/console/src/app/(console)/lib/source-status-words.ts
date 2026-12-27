@@ -501,7 +501,8 @@ function lifecycleRow(
     // A collector on another computer owns this data: its answer is the
     // device sentence and next step even when the server names no owner step.
     const isDevice = surface === "local_device" || source.source_kind === "local_device";
-    if (isDevice && source.local_device_progress?.records_pending === 0) {
+    const devicePlaceRefused = requiredAction?.remediation?.cause === "saved_place_refused";
+    if (isDevice && !devicePlaceRefused && source.local_device_progress?.records_pending === 0) {
       return { row: 20, words: "No records are waiting to be sent", tone: "plain", action: null , sentence: { text: "No records are waiting to be sent.", slot: null }, problem: false };
     }
     const unknownStep = !waitingForCode && !waitingForStep && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
@@ -511,7 +512,9 @@ function lifecycleRow(
       (!requiredAction?.remediation && summarizeOutboxStallRemediation(source.connection_health, source.local_device_progress) !== null);
     // The one thing waiting there is the note about the failed run, so this never counts unsent records.
     const deviceReadNothing = requiredAction?.remediation?.cause === "run_ended_without_records";
-    const deviceText = deviceReadNothing
+    const deviceText = devicePlaceRefused
+      ? `DataConnect cannot save how far it has read ${name}, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large. Update DataConnect on ${deviceName ?? "the computer that holds this data"}. If a proxy stands in front of this server, let it accept messages of up to 50 MB.`
+      : deviceReadNothing
       ? `The last run on ${deviceName ?? "the computer that holds this data"} stopped before it read anything new from ${name}. Run it there again to see the reason.`
       : deviceHasSteps && typeof devicePending === "number" && devicePending > 0
       ? `The computer that holds this data${deviceName ? ` (${deviceName})` : ""} could not send ${countWords(devicePending, { one: "record", other: "records" }, options.language ?? DEFAULT_LANGUAGE)}.`
@@ -523,7 +526,7 @@ function lifecycleRow(
       words = sentence;
     } else if (isDevice) {
       sentence = deviceText;
-      words = deviceReadNothing || (typeof devicePending === "number" && devicePending > 0)
+      words = devicePlaceRefused || deviceReadNothing || (typeof devicePending === "number" && devicePending > 0)
         ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device";
     } else if (unknownStep || !requiredAction) {
       sentence = unknownSyncStop();

@@ -4512,7 +4512,8 @@ async function runReplacedRecordOracle(driver: Driver): Promise<void> {
     `${driver.asUrl}/_ref/device-exporters/${device.device_id}/source-instances/${device.source_instance_id}/state`,
     { headers: authHeaders(device.device_token) }
   );
-  assert.deepEqual(((await state.json()) as Record<string, unknown>).protocol_capabilities, ["CONDITIONAL_RECORDS"]);
+  const { protocol_capabilities: abilities } = (await state.json()) as { protocol_capabilities: string[] };
+  assert.ok(abilities.includes("CONDITIONAL_RECORDS"));
 
   await send("before", [deviceRecord("old", "old form"), deviceRecord("whole", "whole copy")], 1);
   const oldIsReplaced = { ...deviceRecord("old", null, { op: "delete" }), replaced_by: ["new"] };

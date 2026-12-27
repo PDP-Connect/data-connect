@@ -293,6 +293,7 @@ const KNOWN_CONDITION_REASONS = new Set([
   "local_exporter_idle",
   "local_exporter_not_applicable",
   "local_exporter_run_ended_without_records",
+  "local_exporter_saved_place_refused",
   "local_exporter_stale_heartbeat",
   "local_exporter_stale_pending",
   "local_exporter_stalled",
@@ -307,6 +308,7 @@ const KNOWN_CONDITION_REASONS = new Set([
   "outbox_idle",
   "outbox_not_applicable",
   "outbox_run_ended_without_records",
+  "outbox_saved_place_refused",
   "outbox_stale_heartbeat",
   "outbox_stale_pending",
   "outbox_stalled",
@@ -407,6 +409,7 @@ const KNOWN_REMEDIATION_KINDS = new Set(["local_collector_recovery"]);
 const KNOWN_REMEDIATION_CAUSES = new Set([
   "dead_letter_backlog",
   "run_ended_without_records",
+  "saved_place_refused",
   "stale_heartbeat",
   "stale_pending",
   "state_read_failed",

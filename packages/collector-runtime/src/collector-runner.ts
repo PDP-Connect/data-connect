@@ -95,6 +95,13 @@ import { LocalObservationStoreError } from "./observation-store.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
 import type { ConnectorPlacementInput, RuntimeBindingName } from "./runtime-capabilities.ts";
 import { assertPlacementOrThrow, COLLECTOR_RUNTIME_CAPABILITIES } from "./runtime-capabilities.ts";
+import type { StateChangesPart } from "./state-changes.ts";
+import {
+  canSendAsOperations,
+  packStateOperations,
+  STATE_CHANGES_CAPABILITY,
+  stateDifference,
+} from "./state-changes.ts";
 
 /**
  * Build-derived agent version reported on every heartbeat this runner emits,
@@ -1103,6 +1110,8 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       recordsPending: pendingOutboxWorkCount(postDrainSummary),
     });
     const priorState = priorStateProjection.state;
+    // This run makes its change from the state just read. A part that the server has not accepted is not in it.
+    outbox.deleteUnsentStateChanges({ sourceInstanceId: config.sourceInstanceId });
     const destination =
       checkedDestination ??
       (await bindRunToDestination({
@@ -1224,6 +1233,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
           ? { ...policy, maxDrainDurationMs: 0 }
           : policy,
       runId,
+      stateBase: priorStateProjection.stateBase,
       terminalEvidence,
       terminalRunBoundary: collectorScopeFingerprint(declaredScope),
       terminalRunConnectorInstanceId: priorStateProjection.connectorInstanceId,
@@ -1599,6 +1609,17 @@ function storesConditionalRecords(state: Pick<SourceInstanceStateResponse, "prot
   return Array.isArray(listed) && listed.includes(CONDITIONAL_RECORDS_CAPABILITY);
 }
 
+/** The state a run read, when the server takes the run's state as the changes to it. */
+interface StateBase {
+  state: Readonly<Record<string, unknown>>;
+  version: string;
+}
+
+function storesStateChanges(state: Pick<SourceInstanceStateResponse, "protocol_capabilities">): boolean {
+  const { protocol_capabilities: listed } = state;
+  return Array.isArray(listed) && listed.includes(STATE_CHANGES_CAPABILITY);
+}
+
 async function readPriorStateOrBlock(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "heartbeat">;
   config: CollectorRunConfig;
@@ -1607,6 +1628,7 @@ async function readPriorStateOrBlock(input: {
 }): Promise<{
   connectorInstanceId: string;
   state: Readonly<Record<string, unknown>>;
+  stateBase: StateBase | null;
   storesConditionalRecords: boolean;
 }> {
   try {
@@ -1614,12 +1636,15 @@ async function readPriorStateOrBlock(input: {
     const projection = await input.client.getSourceInstanceState({
       sourceInstanceId: input.config.sourceInstanceId,
     });
+    const state: Readonly<Record<string, unknown>> =
+      projection.state && typeof projection.state === "object"
+        ? Object.freeze({ ...projection.state })
+        : Object.freeze({});
+    const { state_version: version } = projection;
     return {
       connectorInstanceId: projection.connector_instance_id,
-      state:
-        projection.state && typeof projection.state === "object"
-          ? Object.freeze({ ...projection.state })
-          : Object.freeze({}),
+      state,
+      stateBase: storesStateChanges(projection) && typeof version === "string" ? { state, version } : null,
       storesConditionalRecords: storesConditionalRecords(projection),
     };
   } catch (error) {
@@ -2590,6 +2615,58 @@ function enqueuePlainCheckpoint(
   });
 }
 
+/** A part of a state change is one message; the server's limit for a message is far above this. */
+const MAX_STATE_CHANGES_PART_BYTES = 4_000_000;
+
+/**
+ * A run's state as what changed since it was read, in parts. A stream with a key that no operation path may name
+ * stays whole.
+ */
+function stateChangesSince(
+  state: Readonly<Record<string, unknown>>,
+  base: StateBase,
+  { maxStateMessageBytes = MAX_STATE_CHANGES_PART_BYTES }: CollectorOutboxPolicy
+): { parts: ReturnType<typeof packStateOperations>; whole: Readonly<Record<string, unknown>> } {
+  const compared: [string, unknown][] = [];
+  const whole: [string, unknown][] = [];
+  // A STATE message without a cursor saves nothing.
+  for (const [stream, cursor] of Object.entries(state).filter(([, value]) => value !== undefined)) {
+    (canSendAsOperations(stream, base.state[stream], cursor) ? compared : whole).push([stream, cursor]);
+  }
+  return {
+    parts: packStateOperations(
+      stateDifference(base.state, Object.fromEntries(compared)),
+      Math.min(maxStateMessageBytes, MAX_STATE_CHANGES_PART_BYTES)
+    ),
+    whole: Object.fromEntries(whole),
+  };
+}
+
+/** Each part is a checkpoint row of its own, so it goes out behind the run's batches and in order. */
+function enqueueStateChanges(
+  input: { config: CollectorRunConfig; outbox: LocalDeviceOutbox },
+  parts: ReturnType<typeof packStateOperations>,
+  baseVersion: string
+): string[] {
+  const { connector, sourceInstanceId } = input.config;
+  const id = randomUUID();
+  return parts.map((operations, index) => {
+    const changes = { base_version: baseVersion, id, operations, part: index + 1, parts: parts.length };
+    return input.outbox.enqueue({
+      id: buildLocalDeviceOutboxId({ kind: "checkpoint", parts: ["changes-v1", id, String(index)], sourceInstanceId }),
+      kind: "checkpoint",
+      // The empty state is all that an older collector, after a downgrade, would send of this row.
+      payload: {
+        changes,
+        connectorId: connector.connector_id,
+        sourceInstanceId,
+        state: {},
+      } satisfies CheckpointPayload,
+      sourceInstanceId,
+    }).id;
+  });
+}
+
 function enqueueTerminalRecord(
   input: {
     bufferedState: Readonly<Record<string, unknown>>;
@@ -2623,19 +2700,48 @@ function enqueueTerminalRecord(
   });
 }
 
+/**
+ * Queue the messages that save a run's state: the ones that go ahead, and the last one, which is the terminal record
+ * or the plain checkpoint of a run without one.
+ */
+function queueRunPosition(
+  input: Parameters<typeof maybeCommitCheckpoint>[0],
+  state: Readonly<Record<string, unknown>>
+): { aheadIds: string[]; last: LocalDeviceOutboxItem | null } {
+  // To a server that takes changes, only what changed goes out. A stream that no path can name goes whole.
+  const changes = input.stateBase ? stateChangesSince(state, input.stateBase, input.policy) : null;
+  const changeIds =
+    changes && input.stateBase ? enqueueStateChanges(input, changes.parts, input.stateBase.version) : [];
+  const parts = splitStateByStream(
+    changes?.whole ?? state,
+    input.policy.maxStateMessageBytes ?? Number.POSITIVE_INFINITY
+  );
+  // The last message carries the state itself when that fits; a terminal record goes without it when it must not
+  // carry it or when it is too large.
+  const inLast = input.withheldState || (input.terminalEvidence && parts.length > 1) ? {} : (parts.pop() ?? {});
+  const aheadIds = [...changeIds, ...parts.map((part, index) => enqueuePlainCheckpoint(input, part, index + 1).id)];
+  if (input.terminalEvidence) {
+    return { aheadIds, last: enqueueTerminalRecord({ ...input, bufferedState: inLast }, input.terminalEvidence) };
+  }
+  const needsLast = !changes || Object.keys(inLast).length > 0;
+  return { aheadIds, last: needsLast ? enqueuePlainCheckpoint(input, inLast) : null };
+}
+
 async function maybeCommitCheckpoint(input: {
   afterRecordsSummary: LocalDeviceOutboxSummary;
   bufferedState: Readonly<Record<string, unknown>>;
   client: Pick<
     LocalDeviceClient,
     "ackLocalCollectorGap" | "commitTerminalRun" | "heartbeat" | "ingestBatch" | "putSourceInstanceState"
-  >;
+  > &
+    Partial<Pick<LocalDeviceClient, "getSourceInstanceState" | "putSourceInstanceStateChanges">>;
   config: CollectorRunConfig;
   holderId: string;
   outbox: LocalDeviceOutbox;
   pacing: DrainPacing;
   policy: CollectorOutboxPolicy;
   runId: string;
+  stateBase: StateBase | null;
   terminalEvidence: TerminalEvidence | null;
   terminalRunBoundary: string;
   terminalRunConnectorInstanceId: string;
@@ -2653,17 +2759,13 @@ async function maybeCommitCheckpoint(input: {
   // Like the terminal record, it is sent only after every earlier batch and
   // gap is acknowledged, in whichever run that happens.
   const state = input.withheldState ?? input.bufferedState;
-  const parts = splitStateByStream(state, input.policy.maxStateMessageBytes ?? Number.POSITIVE_INFINITY);
-  // The last message is the terminal record, or the plain checkpoint of a run without one. It carries the state itself
-  // when that fits; a terminal record goes without it when it must not carry it or when it is too large.
-  const inLast = input.withheldState || (input.terminalEvidence && parts.length > 1) ? {} : (parts.pop() ?? {});
-  const aheadIds = parts.map((part, index) => enqueuePlainCheckpoint(input, part, index + 1).id);
-  const queuedCheckpoint = input.terminalEvidence
-    ? enqueueTerminalRecord({ ...input, bufferedState: inLast }, input.terminalEvidence)
-    : enqueuePlainCheckpoint(input, inLast);
-  const { id: checkpointId, kind } = queuedCheckpoint;
-  if (kind === "checkpoint" && queuedCheckpoint.status === "succeeded") {
+  const { aheadIds, last: queuedCheckpoint } = queueRunPosition(input, state);
+  if (queuedCheckpoint?.kind === "checkpoint" && queuedCheckpoint.status === "succeeded") {
     return { flushedState: null, statePutFailed: false };
+  }
+  // Nothing changed and no record to commit: the server already has this state.
+  if (!queuedCheckpoint && aheadIds.length === 0) {
+    return { flushedState: Object.freeze({ ...state }), statePutFailed: false };
   }
 
   const checkpointDrain = await drainCollectorOutbox({
@@ -2676,13 +2778,14 @@ async function maybeCommitCheckpoint(input: {
     policy: input.policy,
     sourceInstanceId: input.config.sourceInstanceId,
   });
-  const checkpointAfter = input.outbox.get(checkpointId);
+  const checkpointAfter = queuedCheckpoint ? input.outbox.get(queuedCheckpoint.id) : null;
   // The terminal record can be acknowledged while the server refused a
-  // position in its own row. The run is committed only when all are.
+  // position in its own row. The run is committed only when all are. A part of a change that the server refused is
+  // no longer in the queue.
   const openAhead = aheadIds.map((id) => input.outbox.get(id)).filter((item) => item?.status !== "succeeded");
-  const accepted = checkpointAfter?.status === "succeeded";
+  const accepted = !queuedCheckpoint || checkpointAfter?.status === "succeeded";
   if (accepted) {
-    if (kind === "terminal_run_commit") {
+    if (queuedCheckpoint?.kind === "terminal_run_commit") {
       // Retirement is deliberately downstream of the acknowledged replacement:
       // a failed or unacknowledged rebuild leaves the old terminal evidence
       // active and inspectable.
@@ -2690,7 +2793,7 @@ async function maybeCommitCheckpoint(input: {
         collectionBoundary: input.terminalRunBoundary,
         connectorId: input.config.connector.connector_id,
         connectorInstanceId: input.terminalRunConnectorInstanceId,
-        replacementId: checkpointId,
+        replacementId: queuedCheckpoint.id,
         sourceInstanceId: input.config.sourceInstanceId,
       });
     }
@@ -2698,23 +2801,26 @@ async function maybeCommitCheckpoint(input: {
       return { flushedState: Object.freeze({ ...state }), statePutFailed: false };
     }
   }
-  if (checkpointAfter && hasCheckpointPredecessorBlockingWork(input.outbox, checkpointAfter)) {
+  const waiting = checkpointAfter ?? openAhead[0];
+  if (waiting && hasCheckpointPredecessorBlockingWork(input.outbox, waiting)) {
     return { flushedState: null, statePutFailed: false };
   }
-  await reportUncommittedCheckpoint(input, checkpointDrain.sent, accepted ? (openAhead[0] ?? null) : checkpointAfter);
+  await reportUncommittedCheckpoint(input, checkpointDrain, accepted ? (openAhead[0] ?? null) : checkpointAfter);
   return { flushedState: null, statePutFailed: true };
 }
 
 /** Say, to the server and in the log, that a checkpoint this run queued was not accepted. */
 async function reportUncommittedCheckpoint(
   input: { client: Pick<LocalDeviceClient, "heartbeat">; config: CollectorRunConfig; outbox: LocalDeviceOutbox },
-  drained: number,
+  drain: DrainCollectorOutboxResult,
   item: LocalDeviceOutboxItem | null
 ): Promise<void> {
   const { connector, sourceInstanceId } = input.config;
   const summary = input.outbox.summary({ sourceInstanceId });
-  // Only a refused place leaves the queue without being accepted.
-  const reason = item ? null : "saved_place_refused";
+  // Only a refused place leaves the queue without being accepted. A place that changed meanwhile is refused too, but the
+  // next run settles that by itself: the size alone needs a person.
+  const reason = !item && drain.placeTooLarge ? "saved_place_refused" : null;
+  const refusal = drain.placeTooLarge ? "refused as too large" : "refused; the next run reads it again";
   const kind = item?.kind === "terminal_run_commit" ? "terminal_run_commit_unacknowledged" : reason;
   await safeHeartbeat(input.client, {
     connector_id: connector.connector_id,
@@ -2728,7 +2834,7 @@ async function reportUncommittedCheckpoint(
     status: "retrying",
   });
   process.stderr.write(
-    `${connector.connector_id} ${item?.kind ?? "checkpoint"} not yet committed (drained ${drained} this pass; ${item ? (item.last_error ?? "no error") : "refused as too large"})\n`
+    `${connector.connector_id} ${item?.kind ?? "checkpoint"} not yet committed (drained ${drain.sent} this pass; ${item ? (item.last_error ?? "no error") : refusal})\n`
   );
 }
 
@@ -3013,6 +3119,8 @@ export interface RecordBatchPayload {
  * `checkpoint` outbox payload shape. Validated narrowly before sending.
  */
 export interface CheckpointPayload {
+  /** A part of a change to the state, sent instead of `state`, which is then empty. */
+  changes?: StateChangesPart;
   connectorId: string;
   sourceInstanceId: string;
   state: Record<string, unknown>;
@@ -3205,7 +3313,7 @@ export interface DrainCollectorOutboxInput {
    */
   blobUpload?: DrainBlobUploadFn;
   client: Pick<LocalDeviceClient, "ackLocalCollectorGap" | "ingestBatch" | "putSourceInstanceState"> &
-    Partial<Pick<LocalDeviceClient, "commitTerminalRun" | "getSourceInstanceState">>;
+    Partial<Pick<LocalDeviceClient, "commitTerminalRun" | "getSourceInstanceState" | "putSourceInstanceStateChanges">>;
   connectorId: string;
   holderId: string;
   outbox: LocalDeviceOutbox;
@@ -3262,6 +3370,8 @@ export interface DrainCollectorOutboxResult {
   durationBudgetExceeded: boolean;
   failed: number;
   iterations: number;
+  /** The server, or something in front of it, refused a saved place because the message was too large. */
+  placeTooLarge: boolean;
   /** Records in the acknowledged batches that the server kept as refused instead of storing. */
   recordsRefused: number;
   sent: number;
@@ -3274,6 +3384,7 @@ const NOTHING_DRAINED: DrainCollectorOutboxResult = Object.freeze({
   durationBudgetExceeded: false,
   failed: 0,
   iterations: 0,
+  placeTooLarge: false,
   recordsRefused: 0,
   sent: 0,
   sentByKind: Object.freeze({}),
@@ -3348,6 +3459,54 @@ interface DrainRun extends DrainCollectorOutboxInput {
   /** Sources whose server said in this drain that it applies conditions. */
   conditionsStoredFor: Set<string>;
   pacing: DrainPacing;
+  /** What each source's server answered in this drain when asked whether it takes state changes. */
+  stateChangesStoredFor: Map<string, boolean>;
+}
+
+/** The part of a state change that a queued row holds, or null for every other row. */
+function queuedStateChanges(item: LocalDeviceOutboxItem): StateChangesPart | null {
+  if (item.kind !== "checkpoint" || !isRecord(item.payload)) {
+    return null;
+  }
+  const { changes } = item.payload;
+  return isRecord(changes) && typeof changes.id === "string" ? (changes as unknown as StateChangesPart) : null;
+}
+
+/** Like {@link assertServerStoresConditions}: parts wait while the server is one that does not take them. */
+async function assertServerStoresStateChanges(input: DrainRun, item: LocalDeviceOutboxItem): Promise<void> {
+  if (!queuedStateChanges(item)) {
+    return;
+  }
+  const sourceInstanceId = item.source_instance_id;
+  let stores = input.stateChangesStoredFor.get(sourceInstanceId);
+  if (stores === undefined) {
+    const state = await input.client.getSourceInstanceState?.({ sourceInstanceId });
+    stores = Boolean(state && storesStateChanges(state));
+    input.stateChangesStoredFor.set(sourceInstanceId, stores);
+  }
+  // Asked once: the answer carries the whole state, and every waiting part would fetch it again.
+  if (!stores) {
+    throw new ServerTooOldError(
+      "The saved place needs a newer version of the DataConnect server. It waits until the server is updated."
+    );
+  }
+}
+
+/** The server answers this way about a part it will never take. */
+const REFUSED_STATE_CHANGE_STATUSES = new Set([400, 409, 413, 422]);
+
+/** Removes the unaccepted parts of a change and says so. No dead letter stays: it would stop all later reads. */
+function dropStateChange(
+  input: DrainCollectorOutboxInput,
+  item: LocalDeviceOutboxItem,
+  changeId: string,
+  reason: string
+): void {
+  input.outbox.discardRefused({ holder: input.holderId, id: item.id, leaseEpoch: item.lease_epoch });
+  input.outbox.deleteUnsentStateChanges({ changeId, sourceInstanceId: item.source_instance_id });
+  process.stderr.write(
+    `${input.connectorId} the server did not save the place (${reason}); the next run reads it again\n`
+  );
 }
 
 /**
@@ -3366,15 +3525,18 @@ async function assertServerStoresConditions(input: DrainRun, item: LocalDeviceOu
   }
   const state = await input.client.getSourceInstanceState?.({ sourceInstanceId });
   if (!(state && storesConditionalRecords(state))) {
-    throw new ServerLacksConditionsError();
+    throw new ServerTooOldError(
+      "These entries need a newer version of the DataConnect server. They wait until the server is updated."
+    );
   }
   input.conditionsStoredFor.add(sourceInstanceId);
 }
 
-class ServerLacksConditionsError extends Error {
-  constructor() {
-    super("These entries need a newer version of the DataConnect server. They wait until the server is updated.");
-    this.name = "ServerLacksConditionsError";
+/** The server has lost an ability that a queued row needs. The row waits. */
+class ServerTooOldError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ServerTooOldError";
   }
 }
 
@@ -3383,6 +3545,7 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
     ...given,
     conditionsStoredFor: new Set(),
     pacing: given.pacing ?? { resumeAtMs: 0 },
+    stateChangesStoredFor: new Map(),
   };
   const sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>> = {};
   const result: DrainCollectorOutboxResult = {
@@ -3390,6 +3553,7 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
     durationBudgetExceeded: false,
     failed: 0,
     iterations: 0,
+    placeTooLarge: false,
     recordsRefused: 0,
     sent: 0,
     sentByKind,
@@ -3667,10 +3831,30 @@ async function drainClaimedOutboxItem(
       leaseMs: input.policy.leaseMs,
     });
     await assertServerStoresConditions(input, current);
-    const { recordsRefused = 0, terminalAck } = await sendOutboxItem(input.client, current, {
+    await assertServerStoresStateChanges(input, current);
+    const {
+      recordsRefused = 0,
+      stateApplied,
+      terminalAck,
+    } = await sendOutboxItem(input.client, current, {
       ...(input.blobUpload ? { blobUpload: input.blobUpload } : {}),
       ...(input.spool ? { spool: input.spool } : {}),
     });
+    const changes = queuedStateChanges(current);
+    if (
+      changes &&
+      stateApplied === false &&
+      !input.outbox.hasUnsentStateChanges({
+        changeId: changes.id,
+        exceptId: current.id,
+        sourceInstanceId: current.source_instance_id,
+      })
+    ) {
+      // Every part is accepted and the server still waits: it removed the earlier ones, as a reset does.
+      dropStateChange(input, current, changes.id, "it no longer holds all parts");
+      result.failed += 1;
+      return null;
+    }
     input.outbox.acknowledge({
       holder: input.holderId,
       id: current.id,
@@ -3681,14 +3865,43 @@ async function drainClaimedOutboxItem(
     result.sent += 1;
     sentByKind[current.kind] = (sentByKind[current.kind] ?? 0) + 1;
   } catch (error) {
-    failOutboxItem(input, item, error, result);
+    const retryInMs = failOutboxItem(input, item, error, result);
     if (isSlowDownRefusal(error)) {
       input.pacing.resumeAtMs = Date.now() + slowDownPauseMs(input, item, error);
       return error;
     }
+    if (retryInMs !== null && queuedStateChanges(item)) {
+      // It was claimed alone. The final run record must not overtake it: the run would lose its proof of what was read.
+      input.pacing.resumeAtMs = Math.max(input.pacing.resumeAtMs, Date.now() + retryInMs);
+    }
     return isInactiveSourceRefusal(error) ? error : null;
   }
   return null;
+}
+
+function isRefusedStateChange(item: LocalDeviceOutboxItem, error: unknown): boolean {
+  return (
+    error instanceof LocalDeviceHttpError &&
+    REFUSED_STATE_CHANGE_STATUSES.has(error.status) &&
+    queuedStateChanges(item) !== null
+  );
+}
+
+/** A row that will not be tried again becomes a dead letter. A part of a state change is removed instead. */
+function giveUpOutboxItem(
+  input: DrainCollectorOutboxInput,
+  item: LocalDeviceOutboxItem,
+  message: string,
+  result: DrainCollectorOutboxResult
+): void {
+  const changes = queuedStateChanges(item);
+  if (changes) {
+    dropStateChange(input, item, changes.id, message);
+    result.failed += 1;
+    return;
+  }
+  input.outbox.deadLetter({ error: message, holder: input.holderId, id: item.id, leaseEpoch: item.lease_epoch });
+  result.deadLettered += 1;
 }
 
 function isTerminalCommitRejection(item: LocalDeviceOutboxItem, error: unknown): boolean {
@@ -3703,12 +3916,17 @@ function isTerminalCommitRejection(item: LocalDeviceOutboxItem, error: unknown):
   );
 }
 
+function isPlaceTooLarge(item: LocalDeviceOutboxItem, error: unknown): boolean {
+  return item.kind === "checkpoint" && error instanceof LocalDeviceHttpError && error.status === 413;
+}
+
+/** Returns in how many milliseconds the row is tried again after an ordinary failure; otherwise null. */
 function failOutboxItem(
   input: DrainCollectorOutboxInput,
   item: LocalDeviceOutboxItem,
   error: unknown,
   result: DrainCollectorOutboxResult
-): void {
+): number | null {
   // Redact and bound the error before it is persisted in `last_error`.
   // `LocalDeviceHttpError` already exposes only a sanitized envelope detail
   // (code/param/message), but `failOutboxItem` is the generic persistence
@@ -3717,8 +3935,10 @@ function failOutboxItem(
   // cookies, OTPs, opaque credentials, or unbounded request/response bodies
   // regardless of which error reached this path.
   const message = sanitizeCollectorGapDetails(error instanceof Error ? error.message : String(error));
+  const placeTooLarge = isPlaceTooLarge(item, error);
+  result.placeTooLarge ||= placeTooLarge;
   try {
-    if (isInactiveSourceRefusal(error) || error instanceof ServerLacksConditionsError) {
+    if (isInactiveSourceRefusal(error) || error instanceof ServerTooOldError) {
       input.outbox.failRetryable({
         countsAttempt: false,
         error: message,
@@ -3728,9 +3948,10 @@ function failOutboxItem(
         retryBackoffMs: input.policy.maxRetryAfterMs,
       });
       result.failed += 1;
-      return;
+      return null;
     }
-    if (item.kind === "checkpoint" && error instanceof LocalDeviceHttpError && error.status === 413) {
+    // A part of a state change is left to `giveUpOutboxItem`, which removes the other parts too.
+    if (placeTooLarge && !queuedStateChanges(item)) {
       // Sent again it would be refused again, and a checkpoint left in the queue stops every later read. Without it the
       // server keeps the earlier place, so the next run reads that part again and nothing is lost.
       input.outbox.discardRefused({ holder: input.holderId, id: item.id, leaseEpoch: item.lease_epoch });
@@ -3738,10 +3959,11 @@ function failOutboxItem(
         `The server refused a saved place as too large; the next run reads that part again. ${message}\n`
       );
       result.failed += 1;
-      return;
+      return null;
     }
     const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
     const isTerminal =
+      isRefusedStateChange(item, error) ||
       error instanceof OutboxPayloadShapeError ||
       // The spooled bytes are gone. No retry can reproduce them, so fail fast
       // to a dead-letter where the loss is visible and attributable rather
@@ -3750,14 +3972,8 @@ function failOutboxItem(
       isTerminalCommitRejection(item, error) ||
       (!isExplicitTransient && item.attempt_count + 1 >= input.policy.maxAttempts);
     if (isTerminal) {
-      input.outbox.deadLetter({
-        error: message,
-        holder: input.holderId,
-        id: item.id,
-        leaseEpoch: item.lease_epoch,
-      });
-      result.deadLettered += 1;
-      return;
+      giveUpOutboxItem(input, item, message, result);
+      return null;
     }
     const serverRetryAfterMs = error instanceof LocalDeviceHttpError ? error.retryAfterMs : null;
     const serverPause = isSlowDownRefusal(error) && serverRetryAfterMs !== null;
@@ -3773,10 +3989,11 @@ function failOutboxItem(
       retryBackoffMs,
     });
     result.failed += 1;
+    return retryBackoffMs;
   } catch (transitionError) {
     if (isLeaseNotCurrentError(transitionError)) {
       result.failed += 1;
-      return;
+      return null;
     }
     throw transitionError;
   }
@@ -3823,12 +4040,33 @@ function terminalRunAck(response: Awaited<ReturnType<LocalDeviceClient["commitTe
 
 interface SentOutboxItem {
   recordsRefused?: number;
+  /** For a part of a state change: whether the server has applied the change. */
+  stateApplied?: boolean;
   terminalAck?: TerminalRunAck;
+}
+
+/** A checkpoint row holds either streams to save whole or one part of a change. */
+async function sendCheckpointItem(
+  client: Pick<LocalDeviceClient, "putSourceInstanceState"> &
+    Partial<Pick<LocalDeviceClient, "putSourceInstanceStateChanges">>,
+  item: LocalDeviceOutboxItem
+): Promise<SentOutboxItem> {
+  const { sourceInstanceId, state } = assertCheckpointPayload(item.payload, item.id);
+  const changes = queuedStateChanges(item);
+  if (!changes) {
+    await client.putSourceInstanceState({ sourceInstanceId, state });
+    return {};
+  }
+  if (!client.putSourceInstanceStateChanges) {
+    throw new OutboxPayloadShapeError("collector client does not send state changes; upgrade required");
+  }
+  const { applied } = await client.putSourceInstanceStateChanges({ changes, sourceInstanceId });
+  return { stateApplied: applied === true };
 }
 
 async function sendOutboxItem(
   client: Pick<LocalDeviceClient, "ackLocalCollectorGap" | "ingestBatch" | "putSourceInstanceState"> &
-    Partial<Pick<LocalDeviceClient, "commitTerminalRun">>,
+    Partial<Pick<LocalDeviceClient, "commitTerminalRun" | "putSourceInstanceStateChanges">>,
   item: LocalDeviceOutboxItem,
   deps: SendOutboxItemDeps = {}
 ): Promise<SentOutboxItem> {
@@ -3850,12 +4088,7 @@ async function sendOutboxItem(
     return { recordsRefused: receipt.rejected_record_count };
   }
   if (item.kind === "checkpoint") {
-    const payload = assertCheckpointPayload(item.payload, item.id);
-    await client.putSourceInstanceState({
-      sourceInstanceId: payload.sourceInstanceId,
-      state: payload.state,
-    });
-    return {};
+    return await sendCheckpointItem(client, item);
   }
   if (item.kind === "terminal_run_commit") {
     if (!client.commitTerminalRun) {
@@ -4206,6 +4439,8 @@ function hasScanBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: 
   return (
     outbox.hasNonSucceededWork({
       excludeKinds: ["gap", "terminal_run_commit"],
+      // The next run makes its state change anew, so one that still waits does not stop the reading.
+      excludeStateChanges: true,
       sourceInstanceId,
     }) ||
     outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })

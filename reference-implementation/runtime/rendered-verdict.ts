@@ -206,6 +206,7 @@ export type ActionRemediationKind = "local_collector_recovery";
 export type ActionRemediationCause =
   | "dead_letter_backlog"
   | "run_ended_without_records"
+  | "saved_place_refused"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -1767,10 +1768,14 @@ function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediati
   ) {
     return "dead_letter_backlog";
   }
-  if (
+  const savedPlaceRefused =
+    reasons.has(CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_SAVED_PLACE_REFUSED) ||
+    reasons.has(CONNECTION_CONDITION_REASONS.OUTBOX_SAVED_PLACE_REFUSED);
+  const transientUploadFailure =
     reasons.has(CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_TRANSIENT_UPLOAD_FAILURE) ||
-    reasons.has(CONNECTION_CONDITION_REASONS.OUTBOX_TRANSIENT_UPLOAD_FAILURE)
-  ) {
+    reasons.has(CONNECTION_CONDITION_REASONS.OUTBOX_TRANSIENT_UPLOAD_FAILURE);
+  // Keep the existing projection order unless the new explicit refusal is present.
+  if (transientUploadFailure && !savedPlaceRefused) {
     return "transient_upload_failure";
   }
   if (
@@ -1797,12 +1802,24 @@ function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediati
   ) {
     return "stale_heartbeat";
   }
+  if (savedPlaceRefused) {
+    return "saved_place_refused";
+  }
   return "stalled_unknown";
 }
 
 function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRemediation {
   const cause = stalledOutboxCause(snapshot);
   switch (cause) {
+    case "saved_place_refused":
+      return {
+        cause,
+        commands: [localCollectorRunCommand()],
+        kind: "local_collector_recovery",
+        label: "Update DataConnect on the computer that holds this data",
+        summary: "DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large. Update DataConnect on that computer. If a proxy stands in front of this server, let it accept messages of up to 50 MB.",
+        target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
+      };
     case "run_ended_without_records":
       return {
         cause,

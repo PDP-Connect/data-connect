@@ -162,6 +162,7 @@ export const CONNECTION_CONDITION_REASONS = Object.freeze({
   LOCAL_EXPORTER_STALE_PENDING: "local_exporter_stale_pending",
   LOCAL_EXPORTER_STALLED: "local_exporter_stalled",
   LOCAL_EXPORTER_RUN_ENDED_WITHOUT_RECORDS: "local_exporter_run_ended_without_records",
+  LOCAL_EXPORTER_SAVED_PLACE_REFUSED: "local_exporter_saved_place_refused",
   LOCAL_EXPORTER_STATE_READ_FAILED: "local_exporter_state_read_failed",
   LOCAL_EXPORTER_TRANSIENT_UPLOAD_FAILURE: "local_exporter_transient_upload_failure",
   LOCAL_EXPORTER_UNKNOWN: "local_exporter_unknown",
@@ -176,6 +177,7 @@ export const CONNECTION_CONDITION_REASONS = Object.freeze({
   OUTBOX_STALE_PENDING: "outbox_stale_pending",
   OUTBOX_STALLED: "outbox_stalled",
   OUTBOX_RUN_ENDED_WITHOUT_RECORDS: "outbox_run_ended_without_records",
+  OUTBOX_SAVED_PLACE_REFUSED: "outbox_saved_place_refused",
   OUTBOX_STATE_READ_FAILED: "outbox_state_read_failed",
   OUTBOX_TRANSIENT_UPLOAD_FAILURE: "outbox_transient_upload_failure",
   OUTBOX_UNKNOWN: "outbox_unknown",
@@ -414,6 +416,7 @@ export type OutboxAxis = "active" | "idle" | "stalled" | "unknown";
 export type OutboxStalledCause =
   | "dead_letter_backlog"
   | "run_ended_without_records"
+  | "saved_place_refused"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -2997,6 +3000,16 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
         remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
+    case "saved_place_refused":
+      return {
+        action: "clear_backlog",
+        backlogMessage: "DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large.",
+        backlogReason: CONDITION_REASON.OUTBOX_SAVED_PLACE_REFUSED,
+        exporterMessage: "DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large. Update DataConnect on that computer. If a proxy stands in front of this server, let it accept messages of up to 50 MB.",
+        exporterReason: CONDITION_REASON.LOCAL_EXPORTER_SAVED_PLACE_REFUSED,
+        remediationLabel: "Update DataConnect on the computer that holds this data",
+        severity: "error",
+      };
     case "run_ended_without_records":
       return {
         action: "clear_backlog",
@@ -4237,6 +4250,8 @@ export interface HeartbeatOutboxEvidence {
   readonly recordsPending: number | null;
   /** The device reported that its last run ended with no record read and only the failure note waiting. */
   readonly runEndedWithoutRecords?: boolean;
+  /** The device reported that the server refused its saved place because the message was too large. */
+  readonly savedPlaceRefused?: boolean;
 }
 
 /**
@@ -4349,6 +4364,12 @@ export function deriveOutboxAxisFromHeartbeat(
   const heartbeatAgeMs = ageMs(evidence.lastHeartbeatAt, options.nowIso);
   const pending = evidence.recordsPending;
   const heartbeatStale = heartbeatAgeMs !== null && heartbeatAgeMs > options.staleHeartbeatThresholdMs;
+
+  // The device said that its place was refused, in a "retrying" check-in: it reads again, and is refused again. Only a
+  // later check-in without it takes this back, not its age. Records that need a retry by hand come first.
+  if (evidence.savedPlaceRefused && !evidence.deadLetterCount) {
+    return { axis: "stalled", cause: "saved_place_refused", unreliable: false };
+  }
 
   if (evidence.lastHeartbeatStatus === "blocked") {
     return classifyBlockedHeartbeat(evidence, { heartbeatStale, pending });

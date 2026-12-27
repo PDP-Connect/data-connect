@@ -327,7 +327,7 @@ async function runOnce(
     deviceId: journey.enrolled.device_id,
     deviceToken: options.deviceToken ?? journey.enrolled.device_token,
     executionRoot: dirname(journey.childPath),
-    outboxPolicy: { maxDrainIterations: 1, retryBackoffMs: 1 },
+    outboxPolicy: { maxDrainIterations: 2, retryBackoffMs: 1 },
     queuePath: journey.queuePath,
     runId: tag,
     sourceInstanceId: journey.enrolled.source_instance_id,
@@ -822,8 +822,6 @@ const { runCollectorConnector } = await import(pathToFileURL(config.runnerPath).
 await runCollectorConnector(config.run);
 `;
 
-const BATCH_OBSERVATION = /^batch_(record|accepted)$/;
-
 async function waitForFile(path: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -873,7 +871,7 @@ test("J6: a runner killed after its records are admitted, before its terminal re
             deviceId: journey.enrolled.device_id,
             deviceToken: journey.enrolled.device_token,
             executionRoot: dirname(journey.childPath),
-            outboxPolicy: { maxDrainIterations: 1, retryBackoffMs: 1 },
+            outboxPolicy: { maxDrainIterations: 2, retryBackoffMs: 1 },
             queuePath: join(journey.dir, "outbox-killed.sqlite"),
             runId: "b-killed",
             sourceInstanceId: journey.enrolled.source_instance_id,
@@ -906,7 +904,8 @@ test("J6: a runner killed after its records are admitted, before its terminal re
     assert.equal(serverRunStreams("b-killed"), null, "no terminal record for run B");
     assert.ok(serverRunSequence("b-killed") !== null, "run B registered its start");
     assert.ok(serverRecordCount(journey, "sessions") >= recordsBefore, "run B's records were admitted");
-    assert.match(String(lastCollectionEvent(journey)), BATCH_OBSERVATION, "the newest observation is run B's ingest");
+    // Its changed state is saved in a message of its own, ahead of the terminal record.
+    assert.equal(lastCollectionEvent(journey), "state_commit", "the newest observation is run B's state save");
 
     // Run B's admitted records are an observed attempt of a later run, so run A's positive is unknown.
     const owner = await ownerConnectionRow(journey);
@@ -1242,7 +1241,7 @@ async function runInstalled(
     deviceId: lane.enrolled.device_id,
     deviceToken: lane.enrolled.device_token,
     executionRoot: resolveExecutionRoot({ args: [release.entrypoint] }),
-    outboxPolicy: { maxDrainIterations: 1, retryBackoffMs: 1 },
+    outboxPolicy: { maxDrainIterations: 2, retryBackoffMs: 1 },
     queuePath: lane.queuePath,
     runId: tag,
     sourceInstanceId: lane.enrolled.source_instance_id,

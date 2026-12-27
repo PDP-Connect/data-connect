@@ -5,6 +5,7 @@ import { retryAfterMsFromHeaders } from "@pdpp/connector-protocol/http-retry";
 import { COLLECTOR_PROTOCOL_HEADER, COLLECTOR_PROTOCOL_VERSION } from "./collector-protocol.ts";
 import type { LocalDeviceIngestBatchRequest } from "./local-device-envelope.ts";
 import { canonicalTerminalRunCommitEnvelope, hashCanonicalJson } from "./local-device-envelope.ts";
+import type { StateChangesPart } from "./state-changes.ts";
 
 export const LOCAL_DEVICE_ENDPOINTS = {
   exchangeEnrollment: "/_ref/device-exporters/enroll",
@@ -270,6 +271,22 @@ export interface PutSourceInstanceStateRequest {
   state: Record<string, unknown>;
 }
 
+export interface PutSourceInstanceStateChangesRequest {
+  changes: StateChangesPart;
+  sourceInstanceId: string;
+}
+
+export interface SourceInstanceStateChangesResponse {
+  /** False while the server waits for further parts. */
+  applied: boolean;
+  connector_instance_id: string;
+  device_id: string;
+  object: "device_source_instance_state";
+  source_instance_id: string;
+  state_version: string;
+  updated_at: string | null;
+}
+
 export interface SourceInstanceStateResponse {
   connector_instance_id: string;
   device_id: string;
@@ -278,6 +295,8 @@ export interface SourceInstanceStateResponse {
   protocol_capabilities?: readonly string[];
   source_instance_id: string;
   state: Record<string, unknown>;
+  /** What a state change made from this read names as its base. An older server sends none. */
+  state_version?: string;
   updated_at: string | null;
 }
 
@@ -595,6 +614,13 @@ export class LocalDeviceClient {
       body: { state: request.state },
       method: "PUT",
     });
+  }
+
+  putSourceInstanceStateChanges(
+    request: PutSourceInstanceStateChangesRequest
+  ): Promise<SourceInstanceStateChangesResponse> {
+    const path = LOCAL_DEVICE_ENDPOINTS.sourceInstanceState(this.#requireDeviceId(), request.sourceInstanceId);
+    return this.#request(path, { authenticate: true, body: { changes: request.changes }, method: "PUT" });
   }
 
   ackLocalCollectorGap(request: AckLocalCollectorGapRequest): Promise<AckLocalCollectorGapResponse> {

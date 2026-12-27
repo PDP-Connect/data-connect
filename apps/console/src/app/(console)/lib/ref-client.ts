@@ -1185,6 +1185,7 @@ export type RefActionUrgency = "now" | "overdue" | "soon" | "verifying";
 export type RefActionRemediationCause =
   | "dead_letter_backlog"
   | "run_ended_without_records"
+  | "saved_place_refused"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"

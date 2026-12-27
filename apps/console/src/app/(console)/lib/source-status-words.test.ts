@@ -2484,3 +2484,25 @@ test("an ordinary blocked schedule describes daily checks and the seven-slot sto
   const switchedOff = sourceAnswer({ ...base, schedule: { ...schedule, enabled: false } }, { now: NOW });
   assert.doesNotMatch(switchedOff.sentence.text, /once a day/);
 });
+
+test("saved progress refusal says what happens and what helps, even when no records are waiting", () => {
+  const value = source({
+    source_kind: "local_device",
+    owner_state: { ...healthyState, resolver: "needs_owner" },
+    rendered_verdict: verdict("Can’t collect", [requiredAction({
+      kind: "add_info", surface: { kind: "local_device" },
+      remediation: {
+        kind: "local_collector_recovery", cause: "saved_place_refused",
+        label: "Update DataConnect on the computer that holds this data",
+        summary: "DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large.",
+        target: { kind: "local_device", identity_source: "source_instance_bindings" },
+        commands: [{ kind: "local_collector_run", command_template: "collector run", label: "Run DataConnect on that computer" }],
+      },
+    })]),
+    local_device_progress: { device_name: "Den PC", records_pending: 0 } as RefConnectorSummary["local_device_progress"],
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.match(answer.sentence.text, /reads the same part again.*proxy.*too large/i);
+  assert.match(answer.sentence.text, /Update DataConnect on Den PC.*50 MB/);
+  assert.equal(answer.action?.label, "What to do");
+});

@@ -30,6 +30,7 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   stopped: "Stopped",
   unknown: "Unknown",
   run_ended_without_records: "The last run stopped before it read anything new",
+  saved_place_refused: "The server, or a proxy in front of it, refused a message that was too large",
   // Schedule mode
   automatic: "Automatic",
   manual: "Manual",

@@ -468,6 +468,7 @@ import {
   maintainDeviceRecordIndexes,
   prepareDeviceFinalRecords,
   putSyncState,
+  putSyncStateChanges,
   queryRecordsAcrossBindings,
   resolveReadRequestBindings,
   setClientEventEnqueueHook,
@@ -7881,6 +7882,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     prepareDeviceFinalRecords,
     putSyncState,
+    putSyncStateChanges,
     readCollectorProtocolHeader,
     readReferenceLocalConnectorCatalogManifestResult: readPinnedLocalCollectorManifest,
     logInvalidPinnedLocalConnectorProfile: (diagnostic: {

@@ -190,3 +190,23 @@ test("an untrusted (revoked-device) stalled-looking row contributes no cause and
   assert.equal(r.unreliable, true, "the untrusted row still marks the rollup unreliable");
   assert.equal(r.hasEvidence, true);
 });
+
+test("saved progress refusal remains explicit after an old check-in but clears on a later healthy one", () => {
+  const row = hbRow({ lastError: { kind: "saved_place_refused" }, lastHeartbeatStatus: "retrying",
+    outboxDiagnostics: { backlog_open: 1, dead_letter: 0 }, recordsPending: 0 });
+  const project = (rows: HeartbeatRow[]) => projectConnectorOutboxAxisFromHeartbeats(rows, { nowIso: NOW });
+  assert.equal(project([row]).cause, "saved_place_refused");
+  assert.equal(project([{ ...row, lastHeartbeatAt: STALE }]).cause, "saved_place_refused");
+  assert.equal(project([{ ...row, lastHeartbeatStatus: "blocked" }]).cause, "saved_place_refused");
+  assert.equal(project([hbRow({ lastError: null })]).cause, null);
+  const waiting = deadLetterRow({ lastError: { kind: "dead_letter_backlog", top_dead_letter_classes: [
+    { count: 4, error_class: "request timed out" },
+  ] } });
+  assert.equal(project([waiting]).cause, "transient_upload_failure");
+  assert.equal(project([row, waiting]).cause, "saved_place_refused");
+  assert.equal(project([waiting, row]).cause, "saved_place_refused");
+  for (const other of [deadLetterRow(), stateReadFailedRow(), stalePendingRow(), hbRow({ lastHeartbeatAt: STALE })]) {
+    assert.equal(project([row, other]).cause, project([other]).cause);
+    assert.equal(project([other, row]).cause, project([other]).cause);
+  }
+});

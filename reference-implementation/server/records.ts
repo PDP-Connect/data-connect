@@ -242,6 +242,8 @@ import {
 } from "./stores/connector-instance-store.ts";
 import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
+import type { StateChangesPart } from "@pdpp/collector-runtime/state-changes";
+import type { StateChangesConnection } from "./stores/connector-state-changes.ts";
 import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
@@ -734,6 +736,8 @@ interface ReadRequestBinding {
 interface SyncStateOptions {
   allowedStreams?: Iterable<string> | null;
   grantId?: string | null;
+  /** Also answer `state_version`; see `ConnectorStateReadOptions`. */
+  withVersion?: boolean;
   /** Whose connection it is; a write that moves its start date back needs it. */
   person?: PersonScope;
   /** What must be won for the write to count; see `StateWriteClaim`. */
@@ -9806,8 +9810,25 @@ export async function resolveReadRequestBindings({
 export function getSyncState(storageTarget: RecordStorageTarget, opts: SyncStateOptions = {}) {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const { grantId = null, allowedStreams = null } = opts;
-  return getDefaultConnectorStateStore().getState({ connectorId, connectorInstanceId, grantId }, { allowedStreams });
+  const { grantId = null, allowedStreams = null, withVersion = false } = opts;
+  return getDefaultConnectorStateStore().getState(
+    { connectorId, connectorInstanceId, grantId },
+    { allowedStreams, withVersion }
+  );
+}
+
+/** One part of a change to the owner-scoped state of the connection that the caller authorized. */
+export function putSyncStateChanges(
+  storageTarget: RecordStorageTarget,
+  connection: Pick<StateChangesConnection, "ownerSubjectId">,
+  change: StateChangesPart
+) {
+  const connectorId = connectorIdForStorageTarget(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+  return getDefaultConnectorStateStore().putStateChanges(
+    { connectorId, connectorInstanceId, ownerSubjectId: connection.ownerSubjectId },
+    change
+  );
 }
 
 export async function putSyncState(

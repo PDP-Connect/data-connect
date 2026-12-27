@@ -26,6 +26,12 @@
 // directly.
 
 import { createHash } from "node:crypto";
+import {
+  assertStateOperations,
+  STATE_CHANGES_CAPABILITY,
+  StateOperationError,
+  type StateChangesPart,
+} from "@pdpp/collector-runtime/state-changes";
 import { CONDITIONAL_RECORDS_CAPABILITY } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import type { CollectionScope } from "@pdpp/reference-contract/evidence";
 import { storableRecord } from "../../lib/storable-text.ts";
@@ -44,6 +50,7 @@ import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
+import { StateChangedError, type StateChangesAnswer } from "../stores/connector-state-changes.ts";
 import { type StateWriteClaim, StateWriteNotClaimedError } from "../stores/connector-state-store.ts";
 import { normalizePrimaryKey, recordIdentityError } from "../record-expand-helpers.ts";
 import {
@@ -273,6 +280,7 @@ interface StorageTarget {
 
 interface SyncStateProjection {
   readonly state?: Record<string, unknown> | null;
+  readonly state_version?: string;
   readonly updated_at?: string | null;
 }
 
@@ -574,7 +582,10 @@ export interface MountRefDeviceExportersContext {
   /** The person signed in on this request, or null when it carries no sign-in (a device presenting only its code). */
   readSignedInPerson: (req: unknown) => Promise<string | null>;
   getSemanticCapabilityIdentity: () => string;
-  getSyncState: (storageTarget: StorageTarget, options: { grantId: null }) => Promise<SyncStateProjection>;
+  getSyncState: (
+    storageTarget: StorageTarget,
+    options: { grantId: null; withVersion?: boolean }
+  ) => Promise<SyncStateProjection>;
   handleError: (res: unknown, err: unknown) => void;
 
   // Hashing and sanitization
@@ -607,6 +618,11 @@ export interface MountRefDeviceExportersContext {
     stateMap: Record<string, unknown>,
     options: { claim?: StateWriteClaim; grantId: null; person?: PersonScope }
   ) => Promise<SyncStateProjection>;
+  putSyncStateChanges: (
+    storageTarget: StorageTarget,
+    connection: { readonly ownerSubjectId: string },
+    change: StateChangesPart
+  ) => Promise<StateChangesAnswer>;
   readCollectorProtocolHeader: (headers: unknown) => string | null;
   // Resolves a local-collector catalog manifest (claude-code, codex) by key, or
   // `null` for connectors not in the local-collector catalog. Mirrors the
@@ -3045,15 +3061,16 @@ export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: 
           sourceInstance.connectorId,
           connectorInstance.connectorInstanceId
         );
-        const projection = await ctx.getSyncState(storageTarget, { grantId: null });
+        const projection = await ctx.getSyncState(storageTarget, { grantId: null, withVersion: true });
         res.json({
           connector_instance_id: connectorInstance.connectorInstanceId,
           device_id: deviceId,
           object: "device_source_instance_state",
-          // Read before each scan: a collector sends conditions only to a server that lists this.
-          protocol_capabilities: [CONDITIONAL_RECORDS_CAPABILITY],
+          // Read before each scan: a collector sends conditions and state changes only to a server that lists them.
+          protocol_capabilities: [CONDITIONAL_RECORDS_CAPABILITY, STATE_CHANGES_CAPABILITY],
           source_instance_id: sourceInstanceId,
           state: projection.state ?? {},
+          state_version: projection.state_version,
           updated_at: projection.updated_at ?? null,
         });
       } catch (err) {
@@ -3061,6 +3078,76 @@ export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: 
       }
     }
   );
+}
+
+function isPartNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** The part of a state change in a request body, or null when the body is not one. */
+function parseStateChangesPart(body: Record<string, unknown>): StateChangesPart | null {
+  const changes = optionalObject(body.changes);
+  if (!changes || body.state !== undefined) {
+    return null;
+  }
+  const { base_version, id, operations, part, parts } = changes;
+  const named = typeof id === "string" && id.length > 0 && typeof base_version === "string";
+  const counted = isPartNumber(part) && isPartNumber(parts) && part <= parts;
+  return named && counted && Array.isArray(operations)
+    ? ({ base_version, id, operations, part, parts } as StateChangesPart)
+    : null;
+}
+
+async function putDeviceStateChanges(
+  ctx: MountRefDeviceExportersContext,
+  res: RouteResponse,
+  input: {
+    body: Record<string, unknown>;
+    connectorInstance: ConnectorInstanceRow;
+    deviceId: string;
+    sourceInstance: SourceInstanceRow;
+    sourceInstanceId: string;
+  }
+): Promise<void> {
+  const { connectorInstance, deviceId, sourceInstance, sourceInstanceId } = input;
+  const change = parseStateChangesPart(input.body);
+  if (!change) {
+    ctx.pdppError(
+      res,
+      400,
+      "invalid_request",
+      "changes must hold id, base_version, part, parts and operations, without state",
+      "changes"
+    );
+    return;
+  }
+  try {
+    // A part that could never apply is not stored.
+    assertStateOperations(change.operations);
+    const storageTarget = referenceLocalDeviceStorageTarget(
+      ctx,
+      sourceInstance.connectorId,
+      connectorInstance.connectorInstanceId
+    );
+    const answer = await ctx.putSyncStateChanges(storageTarget, connectorInstance, change);
+    res.json({
+      connector_instance_id: connectorInstance.connectorInstanceId,
+      device_id: deviceId,
+      object: "device_source_instance_state",
+      source_instance_id: sourceInstanceId,
+      ...answer,
+    });
+  } catch (error) {
+    if (error instanceof StateChangedError) {
+      ctx.pdppError(res, 409, error.code, error.message, "base_version");
+      return;
+    }
+    if (error instanceof StateOperationError) {
+      ctx.pdppError(res, 400, "invalid_request", error.message, "operations");
+      return;
+    }
+    throw error;
+  }
 }
 
 // PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state
@@ -3084,7 +3171,12 @@ export function mountRefDeviceExporterSourceInstanceStatePut(app: AppLike, ctx: 
           return;
         }
         const { sourceInstance, connectorInstance } = authorized;
-        const stateMap = optionalObject((req.body as Record<string, unknown> | null)?.state);
+        const body = req.body as Record<string, unknown> | null;
+        if (body?.changes !== undefined) {
+          await putDeviceStateChanges(ctx, res, { body, deviceId, ...authorized, sourceInstanceId });
+          return;
+        }
+        const stateMap = optionalObject(body?.state);
         if (!stateMap) {
           ctx.pdppError(res, 400, "invalid_request", "state body must be an object map of streams to cursors", "state");
           return;

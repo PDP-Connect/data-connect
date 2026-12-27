@@ -29,6 +29,10 @@
     "./local-device-envelope": {
       "types": "./dist/local-device-envelope.d.ts",
       "import": "./dist/local-device-envelope.js"
+    },
+    "./state-changes": {
+      "types": "./dist/state-changes.d.ts",
+      "import": "./dist/state-changes.js"
     }
   },
   "files": [
@@ -82,6 +86,10 @@
       "./local-device-envelope": {
         "types": "./dist/local-device-envelope.d.ts",
         "import": "./dist/local-device-envelope.js"
+      },
+      "./state-changes": {
+        "types": "./dist/state-changes.d.ts",
+        "import": "./dist/state-changes.js"
       }
     },
     "provenance": true,
