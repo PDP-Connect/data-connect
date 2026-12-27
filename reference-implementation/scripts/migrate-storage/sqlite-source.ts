@@ -176,9 +176,13 @@ export function checkSqliteNotLocked(filepath: string): { locked: boolean; reaso
  * @returns
  */
 export function countRows(handle: DatabaseHandle, tableName: string): number {
-  const stmt = handle.prepare(`SELECT COUNT(*) as cnt FROM \`${tableName}\``);
+  const identifier = `"${tableName.replaceAll('"', '""')}"`;
+  const stmt = handle.prepare(`SELECT COUNT(*) as cnt FROM ${identifier}`);
   const result = stmt.get() as { cnt?: number } | undefined;
-  return result?.cnt ?? 0;
+  if (typeof result?.cnt !== "number" || !Number.isSafeInteger(result.cnt) || result.cnt < 0) {
+    throw new Error("Unknown source table row count");
+  }
+  return result.cnt;
 }
 
 /**
@@ -238,6 +242,12 @@ export function listSourceTables(handle: DatabaseHandle): Set<string> {
   const stmt = handle.prepare("SELECT name FROM sqlite_master WHERE type='table'");
   const rows = stmt.all() as Array<{ name: string }>;
   return new Set(rows.map((r) => r.name));
+}
+
+/** SQLite's own table-kind catalog, including real virtual-table shadows. */
+export function listSourceTableKinds(handle: DatabaseHandle): Map<string, string> {
+  const rows = handle.prepare("PRAGMA main.table_list").all() as Array<{ name: string; type: string }>;
+  return new Map(rows.map((row) => [row.name, row.type]));
 }
 
 /**

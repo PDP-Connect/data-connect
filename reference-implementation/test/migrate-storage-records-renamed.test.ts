@@ -56,6 +56,11 @@ async function moved(source: "current" | "older"): Promise<unknown> {
 				"ALTER TABLE connector_instances DROP COLUMN record_identity_generation; ALTER TABLE connector_instances DROP COLUMN records_renamed_at",
 			);
 		}
+		// The command refuses a database that holds rows it would leave behind, as every server in use does.
+		// This is about the columns it copies, so the fixture keeps none of those rows.
+		getDb().exec(
+			"DELETE FROM connector_accepted_declarations; DELETE FROM connector_definition_origins; DELETE FROM storage_migration_ledger",
+		);
 		closeDb();
 
 		let row: unknown;

@@ -142,7 +142,7 @@ on every redeploy, and the server then refuses to start (see `deploy/server-iden
 A Railway service takes one volume, so that one volume holds the identity file and, with
 SQLite, the database:
 
-- **Postgres (recommended):** attach a volume at `/var/lib/pdpp`.
+- **Postgres (recommended for new installations):** attach a volume at `/var/lib/pdpp`. Existing SQLite-backed servers should keep their SQLite backend and database file; this version cannot move an installed server to Postgres.
 - **SQLite:** attach the volume at `/var/lib/pdpp` and set
   `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`. A service that already keeps its SQLite file on a
   volume at another path, such as `/data`, keeps that volume and sets `PDPP_DATA_DIR` to the

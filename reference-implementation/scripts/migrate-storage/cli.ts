@@ -33,6 +33,7 @@ import {
   checkSqliteNotLocked,
   describeSourceColumns,
   listSourceTables,
+  listSourceTableKinds,
   openSqliteSource,
   streamRows,
   tryQueryRowCount,
@@ -449,6 +450,53 @@ function buildExtractionSink({ ledgerPath, dryRun }: Pick<CliOptions, "ledgerPat
 // plan command
 // ─────────────────────────────────────────────────────────────────────────
 
+// The logical migration subset is not a whole-server move. Every command must
+// establish that no unhandled source data would be left behind before opening
+// (or even bootstrapping) a target. Never sample data in omitted tables.
+function openMigrationSource(from: string): ReturnType<typeof openSqliteSource> & { lock: ReturnType<typeof checkSqliteNotLocked> } {
+  const sqlite = openSqliteSource(from);
+  // Ask before the first read: reading makes the side files that mean "in use" here.
+  const lock = checkSqliteNotLocked(sqlite.filepath);
+  const moved = new Set(TABLES.filter((table) => !table.skipMigration).map((table) => table.name));
+  const refusal = "This version cannot move a server in use. Nothing was changed. Keep the SQLite file.";
+  try {
+    let sourceTables: Set<string>;
+    let kinds: Map<string, string>;
+    try {
+      sourceTables = listSourceTables(sqlite.handle);
+      kinds = listSourceTableKinds(sqlite.handle);
+    } catch {
+      throw new Error(`${refusal} Source table inventory is unreadable.`);
+    }
+    const blockers: string[] = [];
+    for (const name of [...sourceTables].sort()) {
+      // Do not infer that an unknown table is rebuildable from a prefix or
+      // an apparent shadow name. A real virtual table's auxiliaries are tagged
+      // as shadow by SQLite; their source table itself is checked separately.
+      const kind = kinds.get(name);
+      const sqliteCatalog = name === "sqlite_sequence" || name === "sqlite_stat1" || name === "sqlite_stat4";
+      const legacyIndex = name === "semantic_search_rowid" ||
+        (kind === "virtual" && (name === "ref_record_search" || name === "semantic_search_vec"));
+      if (moved.has(name) || DERIVED_TABLES.has(name) || kind === "shadow" || sqliteCatalog || legacyIndex) {
+        continue;
+      }
+      const result = tryQueryRowCount(sqlite.handle, name);
+      if (!result.ok || !Number.isSafeInteger(result.count) || result.count < 0) {
+        blockers.push(`${JSON.stringify(name)}: unknown row count`);
+      } else if (result.count > 0) {
+        blockers.push(`${JSON.stringify(name)}: ${result.count} rows`);
+      }
+    }
+    if (blockers.length > 0) {
+      throw new Error(`${refusal} Unmoved source tables: ${blockers.join("; ")}.`);
+    }
+    return { ...sqlite, lock };
+  } catch (error) {
+    sqlite.close();
+    throw error;
+  }
+}
+
 // plan is source-only and ignores `to` / `batchSize` / `allowNonEmpty`; we
 // accept the full opts shape so the dispatcher can call every command with
 // the same parsed-arg bag.
@@ -456,7 +504,7 @@ async function planCommand({ from, json, quiet, jsonbNulPolicy }: SourceCommandO
   // Plan doesn't touch JSONB, but validate the flag value early so a
   // typo surfaces before `execute`.
   setJsonbNulPolicy(jsonbNulPolicy);
-  const sqlite = await openSqliteSource(from);
+  const sqlite = openMigrationSource(from);
 
   try {
     if (!sqlite.vecLoaded) {
@@ -467,7 +515,7 @@ async function planCommand({ from, json, quiet, jsonbNulPolicy }: SourceCommandO
       );
     }
 
-    const { locked, reason } = checkSqliteNotLocked(sqlite.filepath);
+    const { locked, reason } = sqlite.lock;
     if (locked) {
       emit("plan-warning", { message: `WARNING: SQLite locked (${reason})` }, { json, quiet });
     }
@@ -531,7 +579,7 @@ async function planCommand({ from, json, quiet, jsonbNulPolicy }: SourceCommandO
 // when there is drift, so we leave it on.
 async function diffCommand({ from, to, json, jsonbNulPolicy }: DiffCommandOptions): Promise<void> {
   setJsonbNulPolicy(jsonbNulPolicy);
-  const sqlite = await openSqliteSource(from);
+  const sqlite = openMigrationSource(from);
 
   try {
     await bootstrapTargetSchema(to);
@@ -632,22 +680,19 @@ async function executeCommand({
   resetMigrationStats();
   setJsonbNulPolicy(jsonbNulPolicy);
 
-  // When the policy is "migrate-to-blobs", wire up the extraction sink
-  // so binary leaves get persisted to blobs + blob_bindings and logged
-  // to the ledger. Otherwise the sink stays null (transformer will throw
-  // on forbidden codepoints under "strict").
+  const sqlite = openMigrationSource(from);
   let extractionSinkHelper: ExtractionSink | null = null;
-  if (jsonbNulPolicy === "migrate-to-blobs") {
-    extractionSinkHelper = buildExtractionSink({ dryRun, ledgerPath });
-    setExtractionSink(extractionSinkHelper.sink);
-  } else {
-    setExtractionSink(null);
-  }
-
-  const sqlite = await openSqliteSource(from);
 
   try {
-    const { locked, reason } = checkSqliteNotLocked(sqlite.filepath);
+    // Set up optional extraction only after the source-only preflight, and
+    // inside the cleanup scope. No local ledger exists until an extraction.
+    if (jsonbNulPolicy === "migrate-to-blobs") {
+      extractionSinkHelper = buildExtractionSink({ dryRun, ledgerPath });
+      setExtractionSink(extractionSinkHelper.sink);
+    } else {
+      setExtractionSink(null);
+    }
+    const { locked, reason } = sqlite.lock;
     if (locked) {
       emitError(`SQLite locked (${reason}). Abort.`, { json, quiet });
       process.exit(1);
@@ -891,7 +936,7 @@ async function executeCommand({
 // verify is read-only on both sides and ignores execute-only flags.
 async function verifyCommand({ from, to, json, quiet, jsonbNulPolicy }: VerifyCommandOptions): Promise<void> {
   setJsonbNulPolicy(jsonbNulPolicy);
-  const sqlite = await openSqliteSource(from);
+  const sqlite = openMigrationSource(from);
 
   try {
     await bootstrapTargetSchema(to);
@@ -1286,6 +1331,9 @@ async function main() {
   if (!command) {
     console.log(`
 Usage: cli.ts <command> --from <url> --to <url> [options]
+
+This version cannot move a server in use. Every command checks for unmoved
+source tables before touching the target. Keep your SQLite file.
 
 Commands:
   plan              Print table-by-table migration plan
