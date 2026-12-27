@@ -279,7 +279,8 @@ for (const { at, name, tunnel } of [
 
       // The stuck state could not be turned off either.
       assert.equal((await next.service.stop()).exposure, "none");
-      assert.deepEqual(await tunnelProcesses(dirs.home), []);
+      // The library answers first and ends its process just after, so the exit is waited for, not read at once.
+      for (const pid of await tunnelProcesses(dirs.home)) await processExit(pid, t.signal);
     }
   );
 }
