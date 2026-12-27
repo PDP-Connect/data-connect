@@ -1451,8 +1451,15 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           throw new RecordsIngestInvalidRequestError("connector_id must be a single non-empty string");
         }
         if (connectorInstanceId) {
-          // For the event only. A refusal is raised again by the operation below, in its own order.
-          await resolveAdmittedNamespace(connectorId, connectorInstanceId).catch(() => null);
+          // For the event only: this look creates no connection, and a refusal is raised again by the operation below.
+          const own = await ctx
+            .resolveOwnerConnectorNamespace(req, connectorId, {
+              ...explicitIngestAdmission(connectorInstanceId),
+              allowDefaultAccount: false,
+              connectorInstanceId,
+            })
+            .catch(() => null);
+          mutationContext.connectorInstanceId = own?.connectorInstanceId ?? null;
         }
         ctx.setReferenceTraceId(res, mutationContext.traceId);
         await ctx.emitMutationRequested(req, mutationContext);

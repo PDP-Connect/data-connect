@@ -140,6 +140,21 @@ test("agent, upload: a refused upload is recorded under the person who asked", a
   }
 });
 
+test("agent, upload: a refused upload adds no connection", async () => {
+  const { A, B } = world.people;
+  const agent = actAs(world, credentialActor("B", B.subject, "owner_token"));
+  const count = async () => (await sqlAll<{ n: number | string }>("SELECT count(*) AS n FROM connector_instances", []))[0]?.n;
+  const [source] = await sqlAll<{ connector_id: string }>("SELECT connector_id FROM connector_instances WHERE connector_instance_id = ?", [A.connectionId]);
+  assert.ok(source);
+  // A type that B has no connection of: the id of the type also stands for its default connection.
+  await sqlAll("INSERT INTO connectors(connector_id, manifest, created_at) SELECT 'nobody-has-it', manifest, created_at FROM connectors WHERE connector_id = ? RETURNING connector_id", [source.connector_id]);
+  const before = await count();
+  const { init, path } = upload("nobody-has-it", "nobody-has-it");
+  const response = await agent.rs(path.replace("/items?", "/no_such_stream?"), init);
+  assert.ok(response.status >= 400 && response.status < 500, response.text);
+  assert.equal(await count(), before);
+});
+
 test("agent, upload: an upload to the person's own connection stays recorded under it", async () => {
   const { A } = world.people;
   const agent = actAs(world, credentialActor("A", A.subject, "owner_token"));
