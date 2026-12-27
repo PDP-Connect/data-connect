@@ -532,7 +532,13 @@ export class LocalDeviceOutbox {
     return isRecord(row) && typeof row.ends_at === "string" ? row.ends_at : null;
   }
 
-  acknowledge(input: LocalDeviceOutboxLeaseInput & { readonly terminalAck?: TerminalRunAck }): void {
+  acknowledge(
+    input: LocalDeviceOutboxLeaseInput & {
+      /** Records of this batch that the server kept as refused instead of storing. */
+      readonly recordsRefused?: number;
+      readonly terminalAck?: TerminalRunAck;
+    }
+  ): void {
     const now = this.#now();
     this.#db.exec("BEGIN IMMEDIATE");
     try {
@@ -561,6 +567,7 @@ export class LocalDeviceOutbox {
       }
       if (isRecord(row) && row.kind === "record_batch" && typeof row.source_instance_id === "string") {
         this.#rememberDeliveredContent(row.source_instance_id, input.id, parseJsonOrNull(row.payload_json));
+        this.#countRefusedRecords(row.source_instance_id, input.recordsRefused ?? 0);
       }
       this.#db.exec("COMMIT");
     } catch (error) {
@@ -679,6 +686,32 @@ export class LocalDeviceOutbox {
     this.#db
       .prepare("DELETE FROM local_device_delivered_record WHERE source_instance_id = ? AND waiting_batch_id IS NULL")
       .run(input.sourceInstanceId);
+    this.#db
+      .prepare("DELETE FROM local_device_refused_record_count WHERE source_instance_id = ?")
+      .run(input.sourceInstanceId);
+  }
+
+  /**
+   * How many records the server refused since the source's last committed position. An import can take several runs, and
+   * a later one does not send the refused records again: its final record still has to count them.
+   */
+  refusedRecordCount(sourceInstanceId: string): number {
+    const row = this.#db
+      .prepare("SELECT refused FROM local_device_refused_record_count WHERE source_instance_id = ?")
+      .get(sourceInstanceId);
+    return isRecord(row) ? Number(row.refused) : 0;
+  }
+
+  #countRefusedRecords(sourceInstanceId: string, refused: number): void {
+    if (refused === 0) {
+      return;
+    }
+    this.#db
+      .prepare(
+        `INSERT INTO local_device_refused_record_count (source_instance_id, refused) VALUES (?, ?)
+         ON CONFLICT(source_instance_id) DO UPDATE SET refused = refused + excluded.refused`
+      )
+      .run(sourceInstanceId, refused);
   }
 
   #rememberDeliveredContent(sourceInstanceId: string, batchId: string, payload: unknown): void {
@@ -1857,6 +1890,9 @@ export class LocalDeviceOutbox {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS local_device_reading_state (
       source_instance_id TEXT PRIMARY KEY, state TEXT NOT NULL,
       last_complete_read_at TEXT, last_progress_at TEXT, state_since TEXT NOT NULL
+    )`);
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS local_device_refused_record_count (
+      source_instance_id TEXT PRIMARY KEY, refused INTEGER NOT NULL
     )`);
     // Not a version of its own: a v7 collector that does not know these columns leaves them as they are.
     this.#addMissingColumns("local_device_delivery_destination", [
