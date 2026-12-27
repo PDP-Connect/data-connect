@@ -413,6 +413,8 @@ async function emitCaptureAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    // What the request named, before anybody knows whose it is. It only says what was asked for.
+    askedConnectionId?: string;
     connectionId?: string | null;
     connectorId?: string | null;
     credentialKind?: string | null;
@@ -445,7 +447,7 @@ async function emitCaptureAudit(
         : {}),
     },
     event_type: "owner.connection.static_secret_credential.capture",
-    object_id: args.connectionId ?? "unknown_connection",
+    object_id: args.connectionId ?? args.askedConnectionId ?? "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -1324,7 +1326,7 @@ async function runStaticSecretCredentialCapture(
   const capture = parseCaptureBody(ctx, res, req.body);
   if (!capture) {
     await emitCaptureAudit(ctx, req, res, {
-      connectionId: connectorInstanceId,
+      askedConnectionId: connectorInstanceId,
       credentialKind: state.credentialKind,
       error: errWithCode("invalid_request"),
       outcome: "failed",
@@ -1475,7 +1477,8 @@ async function handleStaticSecretCredentialCapture(
   } catch (err) {
     const auditNamespace = state.namespace;
     await emitCaptureAudit(ctx, req, res, {
-      connectionId: auditNamespace ? auditNamespace.connectorInstanceId : connectorInstanceId,
+      askedConnectionId: connectorInstanceId,
+      connectionId: auditNamespace ? auditNamespace.connectorInstanceId : null,
       connectorId: auditNamespace ? auditNamespace.connectorId : null,
       credentialKind: state.credentialKind,
       error: err,

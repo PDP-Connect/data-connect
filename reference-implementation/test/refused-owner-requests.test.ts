@@ -47,6 +47,12 @@ const PAGE_ROUTES: Record<string, Shape> = {
   resume: { method: "POST", path: (id) => `/_ref/connections/${id}/resume` },
   revoke: { method: "POST", path: (id) => `/_ref/connections/${id}/revoke` },
   run: { method: "POST", path: (id) => `/_ref/connections/${id}/run` },
+  "save a sign-in": {
+    body: { credential_kind: "personal_access_token", secret: "invented" },
+    method: "POST",
+    path: (id) => `/_ref/connections/${id}/static-secret-credential`,
+  },
+  "save a sign-in without one": { body: {}, method: "POST", path: (id) => `/_ref/connections/${id}/static-secret-credential` },
 };
 
 interface StoredEvent { connector_instance_id: string | null; data_json: unknown; object_id: string; status: string; subject_id: string | null }
@@ -96,11 +102,54 @@ for (const [name, route] of Object.entries(PAGE_ROUTES)) {
     const page = actAs(world, personActor(world, "B"));
     for (const asked of [A.connectionId, "cin_nobody_has"]) {
       const response = await page.as(route.path(asked), route);
-      assert.equal(response.status, 404, response.text);
+      assert.equal(response.status, name === "save a sign-in without one" ? 400 : 404, response.text);
       await assertFiledUnderNoConnection(response, asked, B.subject);
     }
   });
 }
+
+/** The events of one upload: what was asked, and how it ended. */
+async function uploadEvents(response: ActorResponse): Promise<StoredEvent[]> {
+  const requestId = response.headers.get("Request-Id");
+  assert.ok(requestId, "an answer names its request");
+  const events = await sqlAll<StoredEvent>("SELECT * FROM spine_events WHERE request_id = ? AND object_type = 'mutation_request'", [requestId]);
+  assert.equal(events.length, 2, `two events: ${response.status} ${response.text}`);
+  return events;
+}
+const upload = (connection: string, connector: string | null, run = "run_somebody") => {
+  const query = new URLSearchParams({ connector_instance_id: connection, run_id: run, ...(connector ? { connector_id: connector } : {}) });
+  return { init: { body: {}, method: "POST" }, path: `/v1/ingest/items?${query}` };
+};
+
+test("agent, upload: a refused upload is recorded under the person who asked", async () => {
+  const { A, B } = world.people;
+  const agent = actAs(world, credentialActor("B", B.subject, "owner_token"));
+  const [connection] = await sqlAll<{ connector_id: string }>("SELECT connector_id FROM connector_instances WHERE connector_instance_id = ?", [A.connectionId]);
+  assert.ok(connection);
+  for (const asked of [A.connectionId, "cin_nobody_has"]) {
+    for (const connector of [connection.connector_id, null]) {
+      const { init, path } = upload(asked, connector);
+      const response = await agent.rs(path, init);
+      assert.ok(response.status >= 400 && response.status < 500, response.text);
+      for (const event of await uploadEvents(response)) {
+        assert.equal(event.connector_instance_id, null, "the event is under no connection");
+        assert.equal(event.subject_id, B.subject);
+        assert.ok(!JSON.stringify(event.data_json).includes("connector_instance_id"));
+      }
+    }
+  }
+});
+
+test("agent, upload: an upload to the person's own connection stays recorded under it", async () => {
+  const { A } = world.people;
+  const agent = actAs(world, credentialActor("A", A.subject, "owner_token"));
+  const [connection] = await sqlAll<{ connector_id: string }>("SELECT connector_id FROM connector_instances WHERE connector_instance_id = ?", [A.connectionId]);
+  assert.ok(connection);
+  const { init, path } = upload(A.connectionId, connection.connector_id);
+  for (const event of await uploadEvents(await agent.rs(path, init))) {
+    assert.equal(event.connector_instance_id, A.connectionId);
+  }
+});
 
 test("a request about the person's own connection stays recorded under that connection", async () => {
   const { A } = world.people;

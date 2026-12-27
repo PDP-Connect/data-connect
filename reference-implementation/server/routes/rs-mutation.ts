@@ -1310,7 +1310,8 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
     const lineCount = parseIngestLines(rawBody, { maxLineBytes: HOSTED_INGEST_MAX_LINE_BYTES }).length;
     const mutationContext = ctx.buildMutationContext(req, res, {
       connectorId,
-      connectorInstanceId,
+      // Named only once it is known to be the caller's (resolveAdmittedNamespace).
+      connectorInstanceId: null,
       operation: "ingest_records",
       // Correlation describes the claimed request; the independent run/client
       // admission fences still own whether the request can write records.
@@ -1342,6 +1343,9 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         });
         if (!storageNamespace.connectorInstanceId) {
           throw new Error("connector instance is required for hosted ingest");
+        }
+        if (requestedConnectorInstanceId) {
+          mutationContext.connectorInstanceId = storageNamespace.connectorInstanceId;
         }
         return storageNamespace;
       };
@@ -1445,6 +1449,10 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
       try {
         if (!connectorId) {
           throw new RecordsIngestInvalidRequestError("connector_id must be a single non-empty string");
+        }
+        if (connectorInstanceId) {
+          // For the event only. A refusal is raised again by the operation below, in its own order.
+          await resolveAdmittedNamespace(connectorId, connectorInstanceId).catch(() => null);
         }
         ctx.setReferenceTraceId(res, mutationContext.traceId);
         await ctx.emitMutationRequested(req, mutationContext);

@@ -169,6 +169,8 @@ async function emitShellAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    // What the request named, before anybody knows whose it is. It only says what was asked for.
+    askedConnectionId?: string;
     connectionId?: string | null;
     connectorId?: string | null;
     error?: unknown;
@@ -192,7 +194,7 @@ async function emitShellAudit(
       ...(args.error ? { error: { code: typeof code === "string" ? code : "api_error" } } : {}),
     },
     event_type: `owner.connection.browser_enrollment_shell.${args.operation}`,
-    object_id: args.connectionId ?? "unknown_connection",
+    object_id: args.connectionId ?? args.askedConnectionId ?? "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -390,6 +392,7 @@ export function mountRefBrowserEnrollmentShell(app: AppLike, ctx: MountRefBrowse
     ctx.requireOwnerSession,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
+      let ownConnectionId: string | null = null;
       let ownerSubjectId: string | null = null;
       try {
         ownerSubjectId = ctx.getOwnerSubjectId(req);
@@ -405,6 +408,7 @@ export function mountRefBrowserEnrollmentShell(app: AppLike, ctx: MountRefBrowse
           );
           return;
         }
+        ownConnectionId = connectorInstanceId;
 
         const binding = instance.sourceBinding as Partial<BrowserEnrollmentShellSourceBinding> | null;
         if (binding?.kind !== "browser_enrollment_shell") {
@@ -483,7 +487,8 @@ export function mountRefBrowserEnrollmentShell(app: AppLike, ctx: MountRefBrowse
         });
       } catch (err) {
         await emitShellAudit(ctx, req, res, {
-          connectionId: connectorInstanceId,
+          askedConnectionId: connectorInstanceId,
+          connectionId: ownConnectionId,
           connectorId: null,
           error: err,
           operation: "abandon",
