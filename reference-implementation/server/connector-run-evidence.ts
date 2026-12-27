@@ -204,12 +204,13 @@ async function latestEndedRunBefore(
   read: ReadStreamScope,
   readPage: RunPageReader
 ): Promise<{ last_at: string; status: string } | null | undefined> {
-  let seen = 0;
   for (const limit of ENDED_RUN_WINDOWS) {
     // biome-ignore lint/performance/noAwaitInLoops: the next window is read only when this one has no answer.
     const ended = await readPage.ended?.(person, { connectorInstanceId, sourceId, sourceKind: "connector", status }, limit);
     if (!ended) return undefined;
-    for (const { last_at, last_seq, run_scope, status: how } of ended.runs.slice(seen)) {
+    // The table is in the order the runs ended; the answer is the newest event, and an event can follow the end.
+    const newestFirst = [...ended.runs].sort((a, b) => (b.last_at ? Date.parse(b.last_at) : Number.MAX_VALUE) - (a.last_at ? Date.parse(a.last_at) : Number.MAX_VALUE));
+    for (const { last_at, last_seq, run_scope, status: how } of newestFirst) {
       if (!last_at) return null;
       // From here on a run can be missing that ended later than this one.
       if (ended.missingUpTo && last_seq <= ended.missingUpTo) return undefined;
@@ -219,7 +220,6 @@ async function latestEndedRunBefore(
       if (touches) return { last_at, status: how };
     }
     if (ended.runs.length < limit) return ended.missingUpTo ? undefined : null;
-    seen = ended.runs.length;
   }
   return null;
 }

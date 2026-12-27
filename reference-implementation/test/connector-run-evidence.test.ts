@@ -338,6 +338,9 @@ test("the newest finished sync comes from the table of finished syncs, and from 
   assert.deepEqual(await read(Date.UTC(2026, 0, 8)), answer(7), "an app's open interval is skipped");
   assert.equal(logReads, 0);
 
+  runs = [run(7, "messages"), run(8, "messages")];
+  assert.deepEqual(await read(), answer(8), "the one with the newest event, though it ended first");
+
   runs = [run(9), run(8, "messages")];
   assert.equal(await read(), null, "a sync that does not say its streams is never passed over");
   runs = [run(9, null), run(8, "messages")];

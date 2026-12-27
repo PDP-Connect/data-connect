@@ -1329,10 +1329,14 @@ export async function postgresOwnerFreshnessRuns(
   if (!statuses?.length) return null;
   const person = postgresPersonConnectionFilter(scope, 5, "run_history.connector_instance_id");
   // Of each run only its newest time and the events `findRunScope` reads, so a long run costs no more than a short one.
+  // As in the event log's own list, the time is that of the source's last own event (closing a run after a restart is not
+  // one), and a run whose browser never came up is passed over: its row says failed, but it never started.
+  // That is asked with a LIMIT 1 for each run: as EXISTS it became a join that read every event of the source.
   const selected = await postgresQuery<{ events: string | null; last_at: string | null; last_seq: string | null; run_id: string; status: string }>(
     `SELECT h.run_id, h.status,
             (SELECT MAX(e.occurred_at) FROM spine_events e
-              WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}) AS last_at,
+              WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}
+                AND e.source_kind = 'connector' AND e.source_id = $2) AS last_at,
             (SELECT MAX(e.event_seq) FROM spine_events e
               WHERE e.run_id = h.run_id AND e.connector_instance_id = $1)::text AS last_seq,
             (SELECT json_agg(json_build_object('event_type', e.event_type, 'data', e.data_json) ORDER BY e.event_seq)::text
@@ -1344,6 +1348,8 @@ export async function postgresOwnerFreshnessRuns(
        WHERE connector_instance_id = $1 AND connector_id = $2 AND completed_at IS NOT NULL
          AND run_id IS NOT NULL AND status = ANY($3::text[]) AND status <> 'skipped'
          AND ${person.sql}
+         AND (SELECT 1 FROM spine_events e
+           WHERE e.run_id = run_history.run_id AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[]) LIMIT 1) IS NOT NULL
        ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT $4
      ) h
      ORDER BY h.completed_at DESC, h.id DESC`,

@@ -464,12 +464,17 @@ test("one connection's runs are found by status without reading its whole histor
           await insertEvents(`SELECT * FROM (VALUES
             ('${source}','gap_missing',1,'run.started','started',10), ('${source}','gap_missing',2,'run.completed','succeeded',11),
             ('${source}','gap_done',1,'run.started','started',20), ('${source}','gap_done',2,'run.completed','succeeded',21),
-            ('${source}','gap_failed',1,'run.started','started',30), ('${source}','gap_failed',2,'run.failed','failed',31),
+            ('${source}','gap_failed',1,'run.started','started',30), ('${source}','gap_failed',2,'run.progress_reported','in_progress',31),
+            ('${source}','gap_failed',3,'run.abandoned','abandoned',50),
+            ('${source}','gap_no_browser',1,'run.browser_surface_requested','starting_surface',60),
+            ('${source}','gap_no_browser',2,'run.browser_surface_failed','surface_failed',61),
             ('${source}','gap_open',1,'run.started','started',70), ('${source}','gap_open',2,'run.completed','succeeded',71)
           ) AS e(connection, run, step, type, status, minute)`, []);
+          // The server closed this one after a restart: that event names no source.
+          await postgresQuery("UPDATE spine_events SET source_kind = NULL, source_id = NULL WHERE run_id = 'gap_failed' AND event_type = 'run.abandoned'");
           await postgresQuery(`INSERT INTO run_history(run_id,connector_instance_id,connector_id,source_json,status,started_at,completed_at,actor_type)
             SELECT run, $1, $2, '{}'::jsonb, status, ${at("ended - 1")}, ${at("ended")}, 'runtime'
-            FROM (VALUES ('gap_done','succeeded',21), ('gap_failed','failed',31), ('gap_open','succeeded',71)) AS h(run, status, ended)`, [source, CONNECTOR]);
+            FROM (VALUES ('gap_done','succeeded',21), ('gap_failed','abandoned',50), ('gap_no_browser','failed',61), ('gap_open','succeeded',71)) AS h(run, status, ended)`, [source, CONNECTOR]);
           const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
           const read = (audience: "client" | "owner", name: string) =>
             readRsFreshness({ audience, connectorId: CONNECTOR, instanceIds: [source], now: Date.parse("2026-01-01T01:30:00.000Z"), person, stream: { name } });
