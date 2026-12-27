@@ -768,6 +768,42 @@ for (const [label, connectorInstanceId, plainWrites] of [
   });
 }
 
+test("a stream too large for any message leaves the whole place in the terminal record, which stops no later read", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        await new Promise((r) => process.stdin.once("data", r));
+        for (const [stream, size] of [["sessions", 90], ["messages", 10]]) {
+          process.stdout.write(JSON.stringify({ type: "STATE", stream, cursor: "s".repeat(size) }) + "\\n");
+        }
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 0 }) + "\\n");
+      `,
+    });
+    await runCollectorConnector({
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        command: "node",
+        connector_id: "fixture-oversized-state",
+        protocol_capabilities: [],
+        runtime_requirements: { bindings: {} },
+        streams: ["sessions", "messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      outboxPolicy: { maxStateMessageBytes: 40, maxStreamStateBytes: 80 },
+      queuePath: await tempQueuePath(),
+      sourceInstanceId: "src-1",
+    });
+    assert.equal(harness.stateOps.filter((op) => op.method === "PUT").length, 0);
+    assert.deepEqual(Object.keys(harness.terminalCommits[0]?.state_delta ?? {}), ["sessions", "messages"]);
+  } finally {
+    await harness.close();
+  }
+});
+
 for (const [label, scope, expectedScope] of [
   [
     "bounded",

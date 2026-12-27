@@ -290,6 +290,8 @@ export interface CollectorOutboxPolicy {
   maxRunDurationMs?: number;
   /** Above this size, the saved place of the streams goes out in messages of its own. The server takes 50 MB at most. */
   maxStateMessageBytes?: number;
+  /** A stream's saved place above this size is never sent alone: the server would refuse it, and that stops later reads. */
+  maxStreamStateBytes?: number;
   retryBackoffMs: number;
 }
 
@@ -317,6 +319,7 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
   maxRetryAfterMs: 60_000,
   maxRunDurationMs: 600_000,
   maxStateMessageBytes: 32_000_000,
+  maxStreamStateBytes: 52_000_000,
   retryBackoffMs: 30_000,
 });
 
@@ -2545,18 +2548,26 @@ function hasCheckpointWork(
 }
 
 /**
- * The state in messages of at most `maxBytes`: a stream is never divided, so one that is larger goes alone.
+ * The state in messages of at most `maxStateMessageBytes`: a stream is never divided, so one that is larger goes alone.
  * The server stores each stream's state in its own row, so the streams can arrive one after the other.
+ * With a stream that no server takes, the state stays whole: a refused checkpoint stops all later reads, a refused
+ * terminal record does not.
  */
 function splitStateByStream(
   state: Readonly<Record<string, unknown>>,
-  maxBytes: number
+  {
+    maxStateMessageBytes: maxBytes = Number.POSITIVE_INFINITY,
+    maxStreamStateBytes = Number.POSITIVE_INFINITY,
+  }: CollectorOutboxPolicy
 ): Readonly<Record<string, unknown>>[] {
   const parts: Record<string, unknown>[] = [];
-  let size = Number.POSITIVE_INFINITY;
+  let size = 0;
   for (const [stream, cursor] of Object.entries(state)) {
     const bytes = Buffer.byteLength(JSON.stringify(cursor) ?? "") + stream.length;
-    if (size + bytes > maxBytes) {
+    if (bytes > maxStreamStateBytes) {
+      return [state];
+    }
+    if (parts.length === 0 || size + bytes > maxBytes) {
       parts.push({});
       size = 0;
     }
@@ -2653,7 +2664,7 @@ async function maybeCommitCheckpoint(input: {
   // Like the terminal record, it is sent only after every earlier batch and
   // gap is acknowledged, in whichever run that happens.
   const state = input.withheldState ?? input.bufferedState;
-  const parts = splitStateByStream(state, input.policy.maxStateMessageBytes ?? Number.POSITIVE_INFINITY);
+  const parts = splitStateByStream(state, input.policy);
   // The last message is the terminal record, or the plain checkpoint of a run without one. It carries the state itself
   // when that fits; a terminal record goes without it when it must not carry it or when it is too large.
   const inLast = input.withheldState || (input.terminalEvidence && parts.length > 1) ? {} : (parts.pop() ?? {});
