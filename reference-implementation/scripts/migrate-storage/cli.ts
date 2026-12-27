@@ -40,6 +40,7 @@ import {
   listSourceTables,
   listSourceTableKinds,
   openSqliteSource,
+  readGivenOutIds,
   streamRows,
   tryQueryRowCount,
 } from "./sqlite-source.ts";
@@ -900,7 +901,7 @@ async function executeCommand({
         return;
       }
       await putBack();
-      await alignCopiedIdCounters(client, names);
+      await alignCopiedIdCounters(client, names, readGivenOutIds(sqlite.handle));
       for (const move of moves) {
         await compareTable(client, sqlite, move, { batchSize, json, jsonbNulPolicy, quiet });
       }

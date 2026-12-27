@@ -157,6 +157,9 @@ function fill(path: string, types: { int4: Set<string>; json: Set<string> }): Ma
         "INSERT INTO records(id, connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES (?, 'connector_1', 'inst_1', 's', ?, ?, ?)"
       ).run(i, `key_${i}`, cycle(JSONS, 4), AT);
     }
+    // The newest record was number 9 and is deleted since: a reader's saved position can be past it.
+    db.prepare("INSERT INTO records(id, connector_id, connector_instance_id, stream, record_key, record_json, emitted_at) VALUES (9, 'connector_1', 'inst_1', 's', 'gone', '{}', ?)").run(AT);
+    db.prepare("DELETE FROM records WHERE id = 9").run();
     // The columns a later version added with ALTER TABLE, which the CREATE TABLE text does not name. Last, because SQLite's own triggers
     // count the rows above as changes of their source.
     db.prepare("UPDATE connector_instances SET run_sequence_issued = 41, storage_epoch = 7, source_revision = 12").run();
@@ -263,7 +266,7 @@ test("the 22 tables arrive whole and equal, and the target goes on counting", op
     assert.deepEqual(
       await one(`INSERT INTO records(connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at)
                  VALUES ('connector_1', 'inst_1', 's', 'new', 'new', '{}', '${AT}') RETURNING id::int AS n`),
-      { n: 4 }
+      { n: 10 }, "a number the source gave out is not given out again"
     );
   });
 });

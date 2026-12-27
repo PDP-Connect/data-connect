@@ -262,6 +262,18 @@ export function listSourceTables(handle: DatabaseHandle): Set<string> {
   return new Set(rows.map((r) => r.name));
 }
 
+/** The highest number SQLite has given out in each AUTOINCREMENT table, also when that row is deleted since. */
+export function readGivenOutIds(handle: DatabaseHandle): Map<string, bigint> {
+  if (!listSourceTables(handle).has("sqlite_sequence")) {
+    return new Map();
+  }
+  const rows = handle.prepare("SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence").all() as {
+    name: string;
+    seq: string | null;
+  }[];
+  return new Map(rows.map(({ name, seq }) => [name, BigInt(seq ?? 0)]));
+}
+
 /** SQLite's own table-kind catalog, including real virtual-table shadows. */
 export function listSourceTableKinds(handle: DatabaseHandle): Map<string, string> {
   const rows = handle.prepare("PRAGMA main.table_list").all() as Array<{ name: string; type: string }>;
