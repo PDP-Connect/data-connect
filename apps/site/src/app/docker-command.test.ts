@@ -22,7 +22,10 @@ test("the README section the page links to for a server elsewhere brings the sam
   const page = readFileSync(new URL("(site)/page.tsx", import.meta.url), "utf8");
   assert.match(page, /README\.md#run-on-your-own-server`/);
   const section = read("README.md").split(/^## /m).find((part) => part.startsWith("Run on your own server\n"));
-  assert.match(section ?? "", /^ssh -L 7662:localhost:7662 /m);
+  const port = /-p 127\.0\.0\.1:(\d+):/.exec(DOCKER_LINES.join("\n"))?.[1];
+  assert.ok(port, "the command says on which port the server listens");
+  assert.ok(section?.includes(`\nssh -L ${port}:localhost:${port} `), "the SSH command brings that port");
+  assert.ok(page.includes(`localhost:${port}/setup`), "the page opens that port");
 });
 
 test("the copy button gives the same words on one line", () => {
