@@ -18,6 +18,8 @@ const WAITING = ["waiting_for_input", "needs_input", "waiting_for_owner"] as con
 const FAILED = ["failed", "error"] as const;
 const CANCELLED = ["cancelled", "canceled"] as const;
 const DETAIL_STOPPED = [...CANCELLED, "rejected"] as const;
+/** A run that began and ended without success. A skipped run never began. */
+const UNSUCCESSFUL_TIMELINE = ["failed", "cancelled", "abandoned"] as const;
 
 export const RUN_STATUS_VALUES: readonly string[] = [
   ...new Set([
@@ -42,6 +44,7 @@ export const WAITING_FOR_PERSON_RUN_STATUSES: ReadonlySet<string> = new Set(WAIT
 export const FAILED_RUN_STATUSES: ReadonlySet<string> = new Set(FAILED);
 export const CANCELLED_RUN_STATUSES: ReadonlySet<string> = new Set(CANCELLED);
 export const DETAIL_STOPPED_RUN_STATUSES: ReadonlySet<string> = new Set(DETAIL_STOPPED);
+export const UNSUCCESSFUL_SYNC_TIMELINE_STATUSES: readonly string[] = UNSUCCESSFUL_TIMELINE;
 
 type Value = string | null | undefined;
 
@@ -49,9 +52,9 @@ type Value = string | null | undefined;
 export type SyncDetailTerminalStatus = "succeeded" | "succeeded_with_gaps" | "failed" | "cancelled" | "deferred" | null;
 
 /** The timeline cannot report pre-launch browser-surface endings. */
-type UnsuccessfulSyncTimelineStatus = "failed" | "cancelled" | "abandoned";
+type UnsuccessfulSyncTimelineStatus = (typeof UNSUCCESSFUL_TIMELINE)[number];
 export function isUnsuccessfulSyncTimelineStatus(value: Value): value is UnsuccessfulSyncTimelineStatus {
-  return value === "failed" || value === "cancelled" || value === "abandoned";
+  return typeof value === "string" && UNSUCCESSFUL_SYNC_TIMELINE_STATUSES.includes(value);
 }
 
 /** The run handle also covers browser-surface setup, even before a run starts. */

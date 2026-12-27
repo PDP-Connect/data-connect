@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { UNSUCCESSFUL_SYNC_TIMELINE_STATUSES } from "@pdpp/display/run-status";
 import { getLatestConnectorRunSummaryBefore, type ReadStreamScope, type RunPageReader, sharedRunPages } from "./connector-run-evidence.ts";
 import { RS_FRESHNESS_GRANULARITY_SECONDS } from "./metadata.ts";
 import type { PersonScope } from "./person-scope.ts";
@@ -113,7 +114,7 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
       // never the time of an older run that ended another way.
       const [success, failure] = await Promise.all([
         orUnknown(latest("succeeded")),
-        orUnknown(latest(["failed", "cancelled", "abandoned"])),
+        orUnknown(latest(UNSUCCESSFUL_SYNC_TIMELINE_STATUSES)),
       ]);
       return {
         instance_id: instanceId,
