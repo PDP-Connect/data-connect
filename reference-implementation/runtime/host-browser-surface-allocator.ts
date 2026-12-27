@@ -351,7 +351,8 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		request: EnsureBrowserSurfaceRequest,
 		runId: string | undefined,
 	): Promise<BrowserSurface> {
-		const privateDisplay = this.#privateDisplaySurfaceIds.has(request.surfaceId);
+		// A headless browser has no window to keep off the person's screen.
+		const privateDisplay = !this.#headless && this.#privateDisplaySurfaceIds.has(request.surfaceId);
 		const existing = this.#leasesBySurfaceId.get(request.surfaceId);
 		// The binding is consumed when a start succeeds, so an unbound surface
 		// with a ready lease is that run's surface. A newly bound run never
@@ -446,7 +447,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				connector_id:
 					canonicalConnectorKey(request.connectorId) ?? request.connectorId,
 				connection_id: connectionId,
-				headless: privateDisplay ? false : this.#headless,
+				headless: this.#headless,
 				...(privateDisplay ? { private_display: true } : {}),
 			}, privateDisplay ? Math.max(this.#requestTimeoutMs, PRIVATE_DISPLAY_ACQUIRE_TIMEOUT_MS) : this.#requestTimeoutMs);
 			hostLease = parseHostSurfaceLeaseResponse(response);

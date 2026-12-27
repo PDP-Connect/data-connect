@@ -51,7 +51,7 @@ Authorization: Bearer <shared-secret>
 
 Only this answer counts as a yes. For any other answer, or none, RI sends no acquire request and the run fails with `private_display_unavailable`. After a yes, the acquire body also has `"private_display": true` and `"headless": false`. The host then starts Xvfb, waits until it is ready, and starts the browser on it. If the display cannot start, the host answers with the error `private_display_unavailable` and starts no browser. It must never use the person's own display instead.
 
-A run that a person starts, a sign-in, and every run on another platform do not ask and do not send the field.
+A run that a person starts, a sign-in, every run on another platform, and every run with `PDPP_BROWSER_HEADLESS=1` do not ask and do not send the field.
 
 ### Lifetime and release
 

@@ -64,6 +64,7 @@ test("a display is missing only on Linux under a desktop app that has none", asy
   assert.equal(await privateDisplayMissing(env(old.endpoint), "linux"), true);
   assert.equal(await privateDisplayMissing(env(able.endpoint), "linux"), false);
   assert.equal(await privateDisplayMissing({}, "linux"), false, "the Docker server");
+  assert.equal(await privateDisplayMissing({ ...env(old.endpoint), PDPP_BROWSER_HEADLESS: "1" }, "linux"), false, "no window at all");
   old.asked.length = 0;
   assert.equal(await privateDisplayMissing(env(old.endpoint), "darwin"), false);
   assert.deepEqual(old.asked, []);

@@ -53,5 +53,5 @@ export async function privateDisplayMissing(
     return false;
   }
   const { host } = parseNekoBrowserSurfaceRuntimeConfig(env);
-  return host ? !(await hostHasPrivateDisplay(host)) : false;
+  return host && !host.headless ? !(await hostHasPrivateDisplay(host)) : false;
 }

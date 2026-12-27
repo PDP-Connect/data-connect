@@ -2468,3 +2468,21 @@ test("a private acquisition rechecks binding after the read-only preflight", asy
 	await assert.rejects(pending,{code:"host_browser_surface_stale_start"});
 	assert.deepEqual(calls,["GET"]);
 });
+
+test("a host that never opens a window needs no private display", async () => {
+	const calls: { method: string; body: unknown }[] = [];
+	const allocator = createHostBrowserSurfaceAllocator({
+		endpoint: "http://127.0.0.1:7711",
+		fetchImpl: (async (_input, init) => {
+			calls.push({ method: init?.method ?? "", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+			return Response.json({ surface_id: "host-surface-1", cdp_url: "http://127.0.0.1:9333" });
+		}) as typeof fetch,
+		headless: true,
+		token: "secret",
+	});
+	allocator.bindRunToSurface({ runId: "private", surfaceId: "surface_1", privateDisplay: true });
+	await allocator.ensureSurface(sentinelRequest);
+	assert.deepEqual(calls, [
+		{ method: "POST", body: { run_id: "private", connector_id: "chase", connection_id: "cin_chase", headless: true } },
+	]);
+});
