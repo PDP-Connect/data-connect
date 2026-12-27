@@ -237,10 +237,10 @@ export class RemoteAccessRoute {
   }
 
   /** Nobody may be at this computer to press Turn on again, so one failed try after a restart is not the last. */
-  private tryAgainLater(route: ManagedRoute): void {
+  private tryAgainLater(route: ManagedRoute, code: string | null): void {
     const comingBack = this.comingBack;
     if (!comingBack || comingBack.timer) return;
-    comingBack.conflicts = route.snapshot().error?.code === "route_conflict" ? comingBack.conflicts + 1 : 0;
+    comingBack.conflicts = code === "route_conflict" ? comingBack.conflicts + 1 : 0;
     const { firstMs, mostMs } = this.options.returnPause ?? { firstMs: 2000, mostMs: 60_000 };
     const current = () => this.comingBack === comingBack && this.route === route && !this.released;
     comingBack.timer = setTimeout(() => {
@@ -254,7 +254,7 @@ export class RemoteAccessRoute {
         } catch (error) {
           if (!current()) return;
           if (REFUSALS.has(codeOf(error) ?? "")) await this.stopRoute();
-          else this.tryAgainLater(route);
+          else this.tryAgainLater(route, codeOf(error));
         }
       }).catch(() => undefined);
     }, Math.min(mostMs, firstMs * 2 ** Math.min(comingBack.failures++, 30)));
@@ -353,7 +353,7 @@ export class RemoteAccessRoute {
         this.memory.seenAt = new Date().toISOString();
       }
       if (snapshot.status === "on" || snapshot.status === "needs-you") this.endComingBack();
-      else if (endedForNow(snapshot, this.comingBack?.conflicts ?? 0)) this.tryAgainLater(route);
+      else if (endedForNow(snapshot, this.comingBack?.conflicts ?? 0)) this.tryAgainLater(route, codeOf(snapshot.error));
       const url = provenOn(snapshot, Date.now(), this.upMs()) ? httpsOrigin(snapshot.address?.url) : null;
       if (!url) return;
       // The proven address is the one the server answers for from now on.

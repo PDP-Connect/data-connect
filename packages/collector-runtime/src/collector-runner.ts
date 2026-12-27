@@ -3739,15 +3739,10 @@ function hasCheckpointPredecessorBlockingWork(outbox: LocalDeviceOutbox, checkpo
   });
 }
 
-/** A part of a state change failed and is tried again: the rows after it wait for it. */
-const STATE_CHANGE_WAITS = "state_change_waits";
-
 /**
  * Sends the claimed rows in order. After a refusal because the source is not
  * active, or a 429 or 503, the rest go back to the queue without asking the
- * server again. So do the rows after a part of a state change that failed: a
- * final run record that overtakes it loses its proof of what was read. And so
- * do the rows that are left when the drain's time is over.
+ * server again. So do the rows that are left when the drain's time is over.
  * Returns true when the source is not active, so that the drain ends.
  */
 async function sendClaimedUntilRefused(
@@ -3757,16 +3752,14 @@ async function sendClaimedUntilRefused(
   sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>,
   endsAtMs: number
 ): Promise<boolean> {
-  let refusal: LocalDeviceHttpError | typeof STATE_CHANGE_WAITS | null = null;
+  let refusal: LocalDeviceHttpError | null = null;
   for (const [index, item] of claimed.entries()) {
-    const serverNamedPause = refusal !== null && refusal !== STATE_CHANGE_WAITS && refusal.retryAfterMs !== null;
+    const serverNamedPause = refusal !== null && refusal.retryAfterMs !== null;
     if (!refusal && index > 0 && Date.now() >= endsAtMs) {
       putBackUnsent(input, item, "not sent yet: the time for sending was over");
     } else if (!refusal) {
       // biome-ignore lint/performance/noAwaitInLoops: rows go out one after the other, in queue order.
       refusal = await drainClaimedOutboxItem(input, item, result, sentByKind);
-    } else if (refusal === STATE_CHANGE_WAITS) {
-      putBackUnsent(input, item, "not sent yet: the saved place before it is tried again");
     } else if (isInactiveSourceRefusal(refusal)) {
       failOutboxItem(input, item, refusal, result);
     } else {
@@ -3822,7 +3815,7 @@ async function drainClaimedOutboxItem(
   item: LocalDeviceOutboxItem,
   result: DrainCollectorOutboxResult,
   sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>
-): Promise<LocalDeviceHttpError | typeof STATE_CHANGE_WAITS | null> {
+): Promise<LocalDeviceHttpError | null> {
   throwIfAborted(input.abortSignal);
   try {
     const current = input.outbox.renewLease({
@@ -3872,8 +3865,8 @@ async function drainClaimedOutboxItem(
       return error;
     }
     if (retryInMs !== null && queuedStateChanges(item)) {
+      // It was claimed alone. The final run record must not overtake it: the run would lose its proof of what was read.
       input.pacing.resumeAtMs = Math.max(input.pacing.resumeAtMs, Date.now() + retryInMs);
-      return STATE_CHANGE_WAITS;
     }
     return isInactiveSourceRefusal(error) ? error : null;
   }
