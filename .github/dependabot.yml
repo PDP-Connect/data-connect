@@ -77,9 +77,9 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # Keep soup3 on the 0.5 line that webkit2gtk links; see the soup3 pin in src-tauri/Cargo.toml.
+      # Keep soup3 on the 0.9 line that webkit2gtk 3.1 links; soup3 moves only together with webkit2gtk and tauri. See src-tauri/Cargo.toml.
       - dependency-name: soup3
-        versions: [">= 0.6.0"]
+        versions: [">= 0.10.0"]
     groups:
       cargo:
         applies-to: version-updates

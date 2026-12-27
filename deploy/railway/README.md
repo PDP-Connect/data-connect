@@ -137,7 +137,8 @@ as the supervisor's recorded start deadline, which grows with the database file.
 The `reference` image (`reference.Dockerfile`) keeps the server's identity file,
 `instance-identity.json`, in `PDPP_DATA_DIR` (`/var/lib/pdpp` unless you set it). Attached
 desktops depend on that file, so it must sit on a volume: in the container's own folder it is lost
-on every redeploy, and the server then refuses to start (see `deploy/server-identity.md`). The Core image already keeps it on its own volume.
+on every redeploy, and the server then refuses to start (see `deploy/server-identity.md`). The same
+holds for the `core` image on Railway: attach a volume at `/var/lib/pdpp` to the `core` service too.
 
 A Railway service takes one volume, so that one volume holds the identity file and, with
 SQLite, the database:
@@ -250,8 +251,17 @@ ready for user-facing placement after the 2026-06-06 live gate:
 
 ## Rollback and cleanup
 
-- Roll back a bad deploy from Railway's Deployments tab by redeploying the prior
-  known-good image tag. Stored data lives in Postgres, not the app container.
+- Back up before every update: in the **Backups** tab of the Postgres service and
+  of every other service that has a volume, make a backup by hand. The records are in
+  Postgres. The folder `/var/lib/pdpp` of the server holds its identity, browser
+  profiles and installed connectors, so it needs a volume of its own to survive a
+  redeploy. Check in the same tab that a schedule is on: depending on your plan and
+  on the service, Railway starts with none
+  ([Railway's page](https://docs.railway.com/volumes/backups)).
+- To go back, restore those backups first, and then redeploy the version they belong
+  to from the Deployments tab. An older version cannot safely use data that a newer
+  one has opened ([why](../docker/README.md#storage-and-upgrades)). After that, follow
+  [After you restore a backup](../docker/README.md#after-you-restore-a-backup).
 - Tear down by deleting the `core` service and Postgres plugin. Removing
   Postgres removes stored data.
 

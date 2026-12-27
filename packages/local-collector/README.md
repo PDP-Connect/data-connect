@@ -67,7 +67,7 @@ Every published version from `1.3.0` through `1.5.4` is unrunnable. Those
 tarballs contain a compiled `import ... from "@pdpp/reference-contract"` that
 is not declared as a dependency and does not exist on the npm registry. The
 import resolved for developers through the workspace link and failed closed on
-every real install, so any invocation — including `--version` — exits with:
+every real install, so any invocation — including `--help` — exits with:
 
 ```
 Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@pdpp/reference-contract'
@@ -156,7 +156,7 @@ is consumed, so nothing is lost on a failed retry.
 
 The one-time `--code` above comes from the owner-authenticated
 `POST /v1/owner/connections/intents` call that mints it (see
-[`docs/reference/local-collector.md`](../../docs/local-collector.md)). That
+[`docs/local-collector.md`](docs/local-collector.md)). That
 same call accepts an optional `collection_scope` — `{ since, source_roots }`
 — declaring the boundary the collector should run within: recent history
 (e.g. `since` 30 days ago), a specific project (`source_roots`), or the
@@ -241,7 +241,7 @@ support transcripts.
 
 For a full operator runbook, including Docker move guidance and troubleshooting
 for `403` after source migration and `409 collector_protocol_mismatch`, see
-[`docs/reference/local-collector.md`](../../docs/local-collector.md).
+[`docs/local-collector.md`](docs/local-collector.md).
 
 ## Connector child-process authority (current state, per D-29)
 

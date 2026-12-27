@@ -252,6 +252,25 @@ installed connectors. Back up both together, and keep the file with
 `PDPP_CREDENTIAL_ENCRYPTION_KEY` beside the backup: without that key nobody can
 open the stored sign-ins.
 
+**Back up before every update.** Stop the server, so that both copies are from
+the same moment, then take a snapshot of its volume and of the one your Postgres
+app uses:
+
+```sh
+fly machine list --app "$APP"
+fly machine stop <machine-id> --app "$APP"
+fly volumes list --app "$APP"
+fly volumes list --app <postgres-app>
+fly volumes snapshots create <volume-id>   # once for each of the two volumes
+fly volumes snapshots list <volume-id>     # wait until both are there
+```
+
+The update starts the server again; without one, use `fly machine start`. Fly also
+takes a snapshot of every volume each day and keeps it for five days
+([Fly's page](https://docs.fly.io/volumes/snapshots)). If your database is a Managed
+Postgres or runs elsewhere, use that provider's backup instead. Snapshots stay with
+Fly: for a copy of your own, save a `pg_dump` and the folder as well.
+
 Run one machine. A Fly volume belongs to one machine, so a second one would
 start with an empty folder and refuse to run (see
 [`server-identity.md`](../server-identity.md)). The machine also stays on
@@ -276,11 +295,16 @@ The Fly commands on this page are not run by any test.
 
 ## Rollback and Teardown
 
-Rollback:
+Rollback: an older version cannot safely use data that a newer one has opened
+([why](../docker/README.md#storage-and-upgrades)), so deploying the prior image
+alone is not enough. Restore the snapshots you took before the update, Postgres and
+`pdpp_data`, into new volumes, and then deploy the version they belong to:
 
 ```sh
 fly deploy --config deploy/flyio/fly.toml --app "$APP" --image <prior-image>
 ```
+
+After that, follow [After you restore a backup](../docker/README.md#after-you-restore-a-backup).
 
 Teardown:
 
