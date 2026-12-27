@@ -637,26 +637,44 @@ const OWNER_AGENT_CONTROL_ACTION_CATALOG: readonly OwnerAgentControlActionDescri
     // placeholder; the per-connection projection substitutes the concrete id.
     urlTemplate: (rs) => `${rs}/v1/owner/connections/{connection_id}/run`,
   },
-  // Owner-mediated in this build: a trusted owner agent can discover that
-  // single-run cancellation exists, but it is served only over the owner-session
-  // reference control plane (`POST /_ref/runs/{run_id}/cancel`), not yet over the
-  // owner-agent bearer surface — so the catalog names it without advertising a
-  // bearer method/URL it does not serve (honesty rule; the owner-agent bearer
-  // route is the deferred R.2 slice). `cancel_run` is run-scoped (keyed on the
-  // active `run_id`, not `connection_id`) and is non-destructive: it stops one
-  // in-flight run and preserves that connection's already-collected records,
-  // schedule, grants, and configuration. It is deliberately distinct from
-  // `run_connection` (start), `revoke_connection` (stop future collection), and
-  // `delete_connection` (erase the past). See
-  // openspec/changes/add-owner-run-cancellation-control.
+  // Supported in this build: a trusted owner agent reads how one sync went, by
+  // the run_id that `run_connection` or `list_runs` gave it. The answer comes
+  // from the function behind the signed-in sync page.
+  {
+    family: "inspect_run",
+    method: "GET",
+    reason:
+      "Read how one sync went by its run_id: status, start and end time, number of records, streams it could not copy, and for a sync that stopped the cause as a sentence, a reason code and whether the person must do something. While a sync waits for the person (for example for a sign-in code), waiting_for_person says since when and names the page where the person answers; the question itself is not included and cannot be answered here. Take the run_id from run_connection or list_runs. An unknown run_id and another person's run_id both return a typed not_found (404); a run_id that more than one connection has returns run_ambiguous (409).",
+    scope: "surface",
+    status: "supported",
+    // `{run_id}` stays a placeholder: a run is not one of a connection's fixed parts.
+    urlTemplate: (rs) => `${rs}/v1/owner/runs/{run_id}`,
+  },
+  {
+    family: "list_runs",
+    method: "GET",
+    reason:
+      "List the syncs of a connection by connection_id, newest first: run_id, status, start and end time, records, trigger and cause. Query: limit (1 to 100, default 50) and cursor (the next_cursor of the page before). A paused or revoked connection keeps its list. Use a connection_id from list_connections.",
+    scope: "instance",
+    status: "supported",
+    // Templated path: the surface catalog carries the literal `{connection_id}`
+    // placeholder; the per-connection projection substitutes the concrete id.
+    urlTemplate: (rs) => `${rs}/v1/owner/connections/{connection_id}/runs`,
+  },
+  // Supported in this build: a trusted owner agent stops one running sync by its
+  // run_id, with the stop the signed-in page uses, so it also reaches a sync the
+  // schedule started. It is run-scoped (keyed on `run_id`, not `connection_id`)
+  // and non-destructive, and deliberately distinct from `run_connection` (start),
+  // `revoke_connection` (stop future collection), and `delete_connection` (erase
+  // the past). See openspec/changes/add-owner-run-cancellation-control.
   {
     family: "cancel_run",
-    method: null,
+    method: "POST",
     reason:
-      "Cancel a single active run by its run_id. Non-destructive and run-scoped: it stops only that one in-flight run and preserves the connection's already-collected records, schedule, grants, and configuration — distinct from run_connection (start), revoke_connection (stop future collection), and delete_connection (erase the past). Served today only over the owner-session reference control plane (`POST /_ref/runs/{run_id}/cancel`, owner cookie); no owner-agent bearer route is offered yet, so no method/URL is advertised here. The run terminals as run.cancelled (owner_cancelled, or owner_cancel_forced if the connector child had to be force-terminated), never as a generic connector-exit failure.",
-    scope: "instance",
-    status: "owner_mediated",
-    urlTemplate: null,
+      "Cancel a single active run by its run_id. POST this URL; the stop is asked for (202 run_cancel_ack) and the run ends a moment later, so read inspect_run to see the end. Non-destructive and run-scoped: it stops only that one in-flight run, whether a person or the schedule started it, and preserves the connection's already-collected records, schedule, grants, and configuration — distinct from run_connection (start), revoke_connection (stop future collection), and delete_connection (erase the past). A run that has already ended returns a typed run_already_terminal (409); an unknown run_id and another person's run_id both return a typed no_active_run (404). The run terminals as run.cancelled (owner_cancelled, or owner_cancel_forced if the connector child had to be force-terminated), never as a generic connector-exit failure.",
+    scope: "surface",
+    status: "supported",
+    urlTemplate: (rs) => `${rs}/v1/owner/runs/{run_id}/cancel`,
   },
   // Supported in this build: a trusted owner agent pauses, resumes, or deletes a
   // connection's schedule by connection_id. The representative URL is the pause

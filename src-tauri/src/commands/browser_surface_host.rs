@@ -109,10 +109,6 @@ impl BrowserLaunchError {
             message: BROWSER_PROFILE_IN_USE_MESSAGE.into(),
         }
     }
-
-    pub(crate) fn is_sandbox_unavailable(&self) -> bool {
-        self.code == BROWSER_SANDBOX_UNAVAILABLE
-    }
 }
 
 impl From<String> for BrowserLaunchError {
@@ -859,7 +855,8 @@ fn stable_segment(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
 }
 
-pub(crate) fn launch_browser(
+#[cfg(test)]
+fn launch_browser(
     browser: &Path,
     profile_dir: &Path,
     headless: bool,
@@ -891,8 +888,7 @@ fn launch_browser_with_cleanup(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    // The browser may be a Chromium that `download_chromium_rust` just
-    // extracted.
+    // The browser may be a Chromium that was just extracted.
     let mut child = crate::spawn_retry::spawn_retrying_while_busy(&mut command)
         .map_err(|error| format!("Failed to launch host browser: {error}"))?;
     on_spawn(&child);
@@ -1027,6 +1023,7 @@ fn wait_for_devtools_endpoint(
     ))
 }
 
+#[cfg(test)]
 fn terminate_failed_launch(child: &mut Child, mut error: BrowserLaunchError) -> BrowserLaunchError {
     if !super::pdpp_browser::terminate_browser(child) {
         error.message.push_str("; termination failed");

@@ -53,6 +53,8 @@ import {
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+const TEST_SCOPE = systemScope("test");
+
 const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 const INSTANCES = ["cin_gmail_primary", "cin_gmail_work"] as const;
@@ -1239,7 +1241,7 @@ test("late bulk-delete failure restores records, history, counter and reset gene
     const instance = "cin_gap_delete";
     await seedGmail({ instances: [instance], recordsPerStream: 1 });
     const target = { connector_id: CONNECTOR_ID, connector_instance_id: instance };
-    await postgresIngestRecord(target, {
+    await postgresIngestRecord(TEST_SCOPE, target, {
       key: "gap-delete",
       stream: "messages",
       op: "upsert",
@@ -1267,13 +1269,13 @@ test("late bulk-delete failure restores records, history, counter and reset gene
       "CREATE TRIGGER gap_delete_abort BEFORE DELETE ON version_counter FOR EACH ROW EXECUTE FUNCTION gap_delete_abort()"
     );
     try {
-      await assert.rejects(postgresDeleteAllRecords(target, "messages"), /gap late delete abort/);
+      await assert.rejects(postgresDeleteAllRecords(TEST_SCOPE, target, "messages"), /gap late delete abort/);
       assert.deepEqual(await snapshot(), before, "earlier DELETEs and reset generation must roll back");
     } finally {
       await postgresQuery("DROP TRIGGER gap_delete_abort ON version_counter");
       await postgresQuery("DROP FUNCTION gap_delete_abort()");
     }
-    assert.equal(await postgresDeleteAllRecords(target, "messages"), 2);
+    assert.equal(await postgresDeleteAllRecords(TEST_SCOPE, target, "messages"), 2);
     const after = await snapshot();
     assert.deepEqual(after.records, before.records.filter((row) => row.stream !== "messages"));
     assert.deepEqual(after.changes, before.changes.filter((row) => row.stream !== "messages"));
@@ -1307,7 +1309,7 @@ test("identical attempt-context replay repairs derived facts without a new versi
       emitted_at: "2026-01-03T00:00:00.000Z",
       data: { id: "gap-noop", received_at: "2026-01-02T00:00:00.000Z", subject: "same" },
     };
-    const first = await postgresIngestRecord(target, record, options);
+    const first = await postgresIngestRecord(TEST_SCOPE, target, record, options);
     assert.equal(first.changed, true);
     const read = async () =>
       (
@@ -1336,6 +1338,7 @@ test("identical attempt-context replay repairs derived facts without a new versi
       [instance]
     );
     const replay = await postgresIngestRecord(
+      TEST_SCOPE,
       target,
       {
         ...record,

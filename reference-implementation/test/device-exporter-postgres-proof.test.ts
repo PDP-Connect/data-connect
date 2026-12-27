@@ -774,6 +774,13 @@ if (DEDICATED_POSTGRES_URL) {
       const backend = deterministicBackend();
       await withServer(url, { semanticRetrievalBackend: backend }, async ({ asUrl }) => {
         const device = await enrollDevice(asUrl, `pg-duplicate-${Date.now()}`);
+        // A deletion that names a stored record as its new form applies at once; any other waits for the end of the sync.
+        const newForm = await postJson(
+          `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+          batchFor(device, "pg-duplicate-new-form", [recordFor("new-key", "new form")]),
+          authHeaders(device.device_token)
+        );
+        assert.equal(newForm.status, 201, JSON.stringify(newForm.body));
         const records = [
           { ...recordFor("same-key", "before-delete"), op: "upsert" },
           {
@@ -781,6 +788,7 @@ if (DEDICATED_POSTGRES_URL) {
             emitted_at: "2026-07-16T00:00:01.000Z",
             op: "delete",
             record_key: "same-key",
+            replaced_by: ["new-key"],
             stream: "messages",
           },
         ];
@@ -839,7 +847,7 @@ if (DEDICATED_POSTGRES_URL) {
             deleted: requiredFirstRow(durable.rows, "durable record").deleted,
             version: Number(requiredFirstRow(durable.rows, "durable record").version),
           },
-          { deleted: true, version: 2 }
+          { deleted: true, version: 3 }
         );
         const changes = await postgresQuery(
           "SELECT COUNT(*)::integer AS count FROM record_changes WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3",

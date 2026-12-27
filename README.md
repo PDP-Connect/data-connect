@@ -17,6 +17,7 @@ Choose an installer from the [latest release](https://github.com/PDP-Connect/dat
 
 - On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
   (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Move DataConnect to Applications.
+  On an Intel Mac you can search by words, but not by meaning.
 - On Windows, run the `x64-setup.exe` installer. Windows warns about it because it is not
   signed yet: choose **More info**, then **Run anyway**.
 - On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
@@ -207,6 +208,30 @@ If your proxy runs in its own container, connect it to the new network. The upda
 server's volumes stay until you delete them. Here too, app access and data that you
 removed after the backup come back: remove them again.
 
+#### Move a PostgreSQL 16 server to 18
+
+New Compose installations explicitly choose PostgreSQL 18. Existing installations
+without a PostgreSQL image setting stay on 16, which receives repairs through
+November 2028. You do not need to move just to update DataConnect.
+
+Do not point PostgreSQL 18 at a PostgreSQL 16 data volume. Stop Core and take
+the backup above. Keep the old project and all its volumes. You need space for
+the old data, the restored copy and the backup.
+
+Follow the restore block above with a new project name and the current Core
+version. Instead of copying the old `docker-compose.yml` from the backup,
+use the current Compose file, which names the data path explicitly. Add
+`PDPP_POSTGRES_IMAGE=pgvector/pgvector:pg18` to the new project's `.env`
+before starting Postgres. Check the
+restored server before sending new work to it. Run `mark-storage-restored` as
+in the restore block. Keep the old project stopped while using the new one.
+
+To go back soon after the move, stop the new project and start the untouched old
+project with its original Compose file and settings. Run `mark-storage-restored`
+there before starting Core. Records collected only on the new project are not
+in the old one. If you need to take new records back, see the
+[PostgreSQL migration notes](deploy/docker/README.md#moving-from-postgresql-16-to-18).
+
 For what your server needs, your first data source, access over HTTPS or a PostgreSQL
 setup, see the
 [Docker deployment guide](deploy/docker/README.md).
@@ -244,8 +269,7 @@ Use this path if a binary is not available for your platform.
 
 - Node.js 24.15.0 or later. Desktop release CI uses 24.24.0.
 - Rust stable and the Tauri build prerequisites for your operating system.
-- Internet access during setup to install dependencies and resolve bundled
-  connectors when they are absent.
+- Internet access during setup to install dependencies.
 
 ### Run the development application
 
@@ -257,9 +281,7 @@ pnpm install
 pnpm run tauri:dev
 ```
 
-`pnpm run tauri:dev` builds required local helper programs when needed. It also
-resolves the bundled connectors from the signed connector index when they are
-not already present.
+`pnpm run tauri:dev` builds required local helper programs when needed.
 
 ### Create a package
 
@@ -291,21 +313,6 @@ follow the steps for the one you pick. The connectors come from the
 
 For a service that needs a browser, DataConnect uses Chrome or Edge if you have one of
 them, and otherwise the Chromium that comes with the installer.
-
-## Connector management
-
-Connector versions use two pinned files: `connectors/connector-dependencies.json`
-and `connectors/lock.json`.
-
-```bash
-pnpm run connectors:resolve
-pnpm run connectors:check
-```
-
-`connectors:resolve` resolves the pinned versions from the signed connector
-index and updates the bundled connector tree. `connectors:check` verifies the
-lockfile and the integrity of each recorded profile, entrypoint, and provenance
-file without changing them.
 
 ## Releasing
 

@@ -245,6 +245,14 @@ import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-st
 import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
+import {
+  askDeletionSqlite,
+  forgetAllDeletionsPostgres,
+  forgetAllDeletionsSqlite,
+  forgetDeletionSqlite,
+  isDeletionApprovedSqlite,
+  isDeletionToDecide,
+} from "./stores/requested-deletion-store.ts";
 import { forgetSearchIndexWordsCheckedSqlite, markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
@@ -306,9 +314,11 @@ interface AttemptContext {
   streams?: Record<string, AttemptStreamFacts>;
 }
 type DeviceReservation = Record<string, unknown> & {
+  deviceId?: string;
   inputIndex: number;
   /** Records of this batch that were saved before it restarted. When such a record is gone, its owner cleared it. */
   savedInputIndexes?: ReadonlySet<number>;
+  sourceInstanceId?: string;
 };
 interface RecordIngestOptions {
   attemptContext?: AttemptContext;
@@ -316,6 +326,8 @@ interface RecordIngestOptions {
   deferIndexes?: boolean;
   deviceFinalInputIndex?: number;
   deviceReservation?: DeviceReservation;
+  /** Carries out a deletion that was approved (server/requested-deletions.ts); nothing if it no longer is. */
+  approvedDeletion?: boolean;
   /**
    * Opt-in re-check, inside the SAME `withConnectorInstanceWrite` fence this
    * call already acquires, that the `connector_instances` row still exists
@@ -1955,7 +1967,7 @@ async function ingestPostgresDeviceRecordGroup(
         await assertConnectorInstanceWritable(connectorInstanceId);
         await maybeAfterAdmissionPreCheckPhase("after-admission-pre-check", { connectorInstanceId });
       }
-      return postgresIngestDeviceRecordGroup(storageTarget, group, ingestOptions);
+      return postgresIngestDeviceRecordGroup(DERIVED_DELETE_SCOPE, storageTarget, group, ingestOptions);
     },
     undefined,
     { phase: "ingest-record-group", purpose: "record_save" }
@@ -2074,7 +2086,7 @@ export async function ingestRecords(
 }
 
 // Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
-const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+const DERIVED_DELETE_SCOPE = systemScope("delete the search rows and requests that belong to a connection's deleted records");
 
 /**
  * Runs each changed record's derived index maintenance. A failure is
@@ -2414,6 +2426,7 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
 function toPostgresIngestOptions(options: RecordIngestOptions) {
   const attemptContext = toPostgresAttemptContext(options.attemptContext);
   return {
+    ...(options.approvedDeletion ? { approvedDeletion: true } : {}),
     ...(attemptContext ? { attemptContext } : {}),
     ...(options.deviceReservation ? { deviceReservation: options.deviceReservation } : {}),
     ...(options.requireConnectionAdmission ? { requireConnectionAdmission: options.requireConnectionAdmission } : {}),
@@ -2464,6 +2477,7 @@ async function ingestPostgresRecord(
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const stored = await postgresIngestRecord(
+    DERIVED_DELETE_SCOPE,
     storageTarget,
     toPostgresRecordInput(record),
     toPostgresIngestOptions(options)
@@ -2693,13 +2707,33 @@ async function ingestSqliteRecord(
       recordKey,
     ]);
 
+    const requestedKey = { connectorInstanceId, recordKey, stream };
+    if (options.approvedDeletion && !isDeletionApprovedSqlite(DERIVED_DELETE_SCOPE, requestedKey)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (options.approvedDeletion || (op !== "delete" && current)) {
+      forgetDeletionSqlite(DERIVED_DELETE_SCOPE, requestedKey);
+    }
     if (op !== "delete" && ownerDeleteHoldsKey(current)) {
       return finishDurableOutcome({ kind: "noop" });
     }
-    if (identityError) {
+    if (identityError && !options.approvedDeletion) {
       throw identityError;
     }
     if (op === "delete" && (!current || current.deleted)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (isDeletionToDecide(record, options)) {
+      askDeletionSqlite(
+        DERIVED_DELETE_SCOPE,
+        {
+          ...requestedKey,
+          device: options.deviceReservation,
+          emittedAt: effectiveEmittedAt,
+          runId: options.runId ?? null,
+        },
+        nowIso()
+      );
       return finishDurableOutcome({ kind: "noop" });
     }
     if (!current && options.deviceReservation?.savedInputIndexes?.has(options.deviceReservation.inputIndex)) {
@@ -6887,6 +6921,7 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
   if (isPostgresStorageBackend()) {
     const connectorInstance = resolveStorageConnectorInstanceId(storageTarget, connectorIdForStorageTarget(storageTarget));
     const outcome = await postgresDeleteRecord(
+      DERIVED_DELETE_SCOPE,
       storageTarget,
       stream,
       recordId,
@@ -7141,7 +7176,7 @@ function advanceSqliteRecordResetGenerationForStreams(connectorInstanceId: strin
 
 async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTarget, stream: string) {
   if (isPostgresStorageBackend()) {
-    const deletedRecordCount = await postgresDeleteAllRecords(storageTarget, stream);
+    const deletedRecordCount = await postgresDeleteAllRecords(DERIVED_DELETE_SCOPE, storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
     const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
     // Not only when a live record was removed: history goes too, also for a stream left with none.
@@ -7166,6 +7201,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
   writeTransaction(() => {
     advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, [stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
+    forgetAllDeletionsSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId, stream);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
     forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
@@ -7237,6 +7273,7 @@ export async function deleteAllRecordsForConnector(connectorId: string) {
         advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, instanceStreams);
         for (const stream of instanceStreams) {
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
+          forgetAllDeletionsSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId, stream);
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
           deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
@@ -7327,7 +7364,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
         return;
       }
       await mapWithConcurrency(instanceStreams, 1, async (stream) => {
-        await postgresDeleteAllRecords(storageTarget, stream);
+        await postgresDeleteAllRecords(DERIVED_DELETE_SCOPE, storageTarget, stream);
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
           async (client) => {
@@ -7410,6 +7447,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
  *   - records, record_changes, version_counter   (the record + history spine)
  *   - blob_bindings, blobs                        (this connection's blobs)
  *   - connector_attention_records                 (open attention for it)
+ *   - connector_requested_deletions               (what its syncs asked to delete)
  *
  * What these helpers do NOT touch: connector_instances row, connector_schedules,
  * controller_active_runs, device_source_instances, spine_events, grants. The
@@ -7498,6 +7536,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   exec(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
+  forgetAllDeletionsSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId);
   return count;
 }
 
@@ -7804,6 +7843,7 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await forgetAllDeletionsPostgres(DERIVED_DELETE_SCOPE, client, connectorInstanceId);
 
   await lockSharersAndFilesPostgres(client, connectorInstanceId);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed

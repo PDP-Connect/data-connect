@@ -20,7 +20,6 @@ mod main_thread_watchdog;
 mod owner_credential;
 #[cfg(desktop)]
 mod private_data_dir;
-mod processors;
 #[cfg(desktop)]
 mod profile;
 #[cfg(desktop)]
@@ -57,28 +56,11 @@ pub use commands::browser_surface_host_env_pairs;
 pub use commands::test_support;
 
 use commands::{
-    add_developer_connector_source, check_browser_available, check_connected_platforms,
-    check_connector_updates, cleanup_browser_surface_host, cleanup_installed_pdpp_connector_runs,
-    cleanup_reference_server,
-    clear_browser_session, close_reference_server_view,
-    debug_connector_paths, delete_exported_run, download_browser, download_chromium_rust,
-    download_connector, get_app_config, get_log_path,
-    get_platforms,
-    get_reference_server_status, get_run_files, get_user_data_path,
-    handle_download, hide_reference_server_view, is_installed_pdpp_browser_setup_complete,
-    list_browser_sessions, list_developer_connector_sources, load_latest_source_export_full,
-    load_latest_source_export_preview, load_run_export_data, load_runs,
-    load_source_export_full_from_path, load_source_export_preview_from_path,
-    login_reference_server, mark_export_synced, open_folder, open_personal_server_scope_folder,
-    open_platform_export_folder, open_reference_server_view, prepare_installed_pdpp_import,
-    reference_server_has_connection,
-    reload_developer_connector_source, remove_developer_connector_source,
-    reset_installed_pdpp_browser_profile, resize_reference_server_view,
-    select_developer_connector_source, set_app_config,
-    start_installed_pdpp_connector_run, start_reference_server,
-    stop_installed_pdpp_connector_run,
-    stop_reference_server, submit_installed_pdpp_interaction_response, test_nodejs,
-    write_export_data, BrowserSurfaceHost,
+    cleanup_browser_surface_host, cleanup_reference_server, close_reference_server_view,
+    get_app_config, get_log_path, get_reference_server_status, hide_reference_server_view,
+    login_reference_server, open_folder, open_reference_server_view,
+    reference_server_has_connection, resize_reference_server_view, set_app_config,
+    start_reference_server, stop_reference_server, BrowserSurfaceHost,
 };
 #[cfg(desktop)]
 use commands::{get_autostart_enabled, set_autostart_enabled};
@@ -86,7 +68,7 @@ use commands::{get_autostart_enabled, set_autostart_enabled};
 use commands::export_database_encryption_recovery_code;
 #[cfg(desktop)]
 use unified::{import_database_encryption_recovery_code, show_startup_recovery_log};
-use tauri::{ipc::Invoke, Listener, Manager, Runtime};
+use tauri::{ipc::Invoke, Manager, Runtime};
 
 /// Size at which the app log rotates. The plugin default (40 KB) held only
 /// minutes of sidecar output.
@@ -162,13 +144,10 @@ pub fn run() {
             #[cfg(desktop)]
             unified::focus_or_bootstrap(_app.clone());
         }))
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 // Restore only size/position. VISIBLE would fight the console
@@ -260,21 +239,6 @@ pub fn run() {
                 unified::setup(app)?;
             }
 
-            // Listen for close window events from connectors
-            let app_handle = app.handle().clone();
-            app.listen("connector-close-window", move |event| {
-                let payload_str = event.payload();
-                if let Ok(payload) = serde_json::from_str::<serde_json::Value>(payload_str) {
-                    if let Some(run_id) = payload.get("runId").and_then(|v| v.as_str()) {
-                        let window_label = format!("connector-{}", run_id);
-                        if let Some(window) = app_handle.get_webview_window(&window_label) {
-                            log::info!("Closing connector window: {}", window_label);
-                            let _ = window.close();
-                        }
-                    }
-                }
-            });
-
             Ok(())
         })
         .invoke_handler(app_invoke_handler())
@@ -305,7 +269,6 @@ pub fn run() {
                 unified::assert_stack_released_at_exit(app);
                 cleanup_browser_surface_host(app);
                 cleanup_reference_server();
-                cleanup_installed_pdpp_connector_runs();
                 // Last: an attach or detach asked for a new process, and
                 // everything this one ran has stopped.
                 #[cfg(desktop)]
@@ -326,52 +289,10 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         unified::startup_window_status,
         unified::startup_retry,
         unified::startup_show_logs,
-        get_platforms,
-        add_developer_connector_source,
-        list_developer_connector_sources,
-        reload_developer_connector_source,
-        remove_developer_connector_source,
-        select_developer_connector_source,
-        start_installed_pdpp_connector_run,
-        prepare_installed_pdpp_import,
-        stop_installed_pdpp_connector_run,
-        reset_installed_pdpp_browser_profile,
-        commands::pdpp_collection_state::clear_pdpp_collection_state,
-        commands::pdpp_collection_state::clear_pdpp_collection_connection_state,
-        commands::pdpp_connections::ensure_pdpp_connection,
-        commands::pdpp_connections::create_pdpp_connection,
-        commands::pdpp_connections::set_pdpp_connection_label,
-        commands::pdpp_connections::remove_pdpp_connection,
-        is_installed_pdpp_browser_setup_complete,
-        submit_installed_pdpp_interaction_response,
-        check_connected_platforms,
-        check_browser_available,
-        download_browser,
-        download_chromium_rust,
-        test_nodejs,
-        debug_connector_paths,
-        get_user_data_path,
-        handle_download,
         open_folder,
-        get_run_files,
-        write_export_data,
-        open_platform_export_folder,
-        open_personal_server_scope_folder,
-        load_runs,
-        load_run_export_data,
-        load_latest_source_export_preview,
-        load_latest_source_export_full,
-        load_source_export_preview_from_path,
-        load_source_export_full_from_path,
-        delete_exported_run,
-        check_connector_updates,
-        download_connector,
         get_app_config,
         set_app_config,
         get_log_path,
-        list_browser_sessions,
-        clear_browser_session,
-        mark_export_synced,
         start_reference_server,
         stop_reference_server,
         get_reference_server_status,

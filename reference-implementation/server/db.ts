@@ -2465,6 +2465,26 @@ CREATE TABLE IF NOT EXISTS connector_checkpoint_withholds (
   PRIMARY KEY (connector_id, connector_instance_id, grant_id, state_stream)
 );
 
+-- Records a connector asked to delete and that are still stored
+-- (server/stores/requested-deletion-store.ts). Keys only, never content. A
+-- sync that ends completely decides about its rows; no foreign key, because a
+-- rebuild of connector_instances would lose them.
+CREATE TABLE IF NOT EXISTS connector_requested_deletions (
+  connector_instance_id TEXT NOT NULL,
+  stream                TEXT NOT NULL,
+  record_key            TEXT NOT NULL,
+  state                 TEXT NOT NULL CHECK(state IN ('waiting', 'held', 'approved', 'kept')),
+  asked_run_id          TEXT,
+  asked_run_sequence    INTEGER,
+  emitted_at            TEXT NOT NULL,
+  asked_at              TEXT NOT NULL,
+  decided_at            TEXT,
+  PRIMARY KEY (connector_instance_id, stream, record_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_connector_requested_deletions_approved
+  ON connector_requested_deletions(connector_instance_id, stream, record_key) WHERE state = 'approved';
+
 -- changes_floor: the oldest changes_since watermark whose delta can still be
 -- reconstructed. History pruning advances it; see pruneRecordChangeHistory.
 -- Lives on the counter row so a bulk reset (which deletes the row) clears it.

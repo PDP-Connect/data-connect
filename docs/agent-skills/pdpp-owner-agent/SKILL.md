@@ -220,6 +220,12 @@ full reference. The shape:
    operator's local collector (never print it); `unsupported` names the missing primitive
    and is the honest stopping point (this is the Amazon second-account case today). You
    never perform the provider login, upload, or device enrollment step yourself.
+5. **Follow a sync to its end.** `run_connection` only starts one. Read how it went with
+   `GET /v1/owner/runs/{run_id}` and list earlier ones with
+   `GET /v1/owner/connections/{connection_id}/runs`. A sync that stopped says why in
+   `cause`. When `waiting_for_person` is set, send the operator to its `answer_at` page;
+   never ask them for the code or the password. Stop a running sync, when the operator asks
+   for it, with `POST /v1/owner/runs/{run_id}/cancel`.
 
 Every control mutation is audited server-side by actor kind, client id/name, target
 `connection_id`, and outcome — without logging the bearer. Keep your output non-secret to

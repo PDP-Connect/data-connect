@@ -221,6 +221,11 @@
       "evidence": "A receives 403 for B's connection and 404 for an unknown connection with the same valid body."
     },
     {
+      "key": "AS POST /_ref/connections/:connectorInstanceId/requested-deletions",
+      "kind": "existence",
+      "evidence": "A receives 403 for B's connection and 404 for an unknown connection with the same valid body."
+    },
+    {
       "key": "AS POST /_ref/connections/:connectorInstanceId/pause",
       "kind": "existence",
       "evidence": "A receives an owner mismatch for B's connection and not-found for an unknown connection."
@@ -316,9 +321,19 @@
       "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
     },
     {
+      "key": "RS GET /v1/owner/connections/:connectionId/runs",
+      "kind": "content",
+      "evidence": "The caller's owner bearer lists the runs of their own connection; the other person's connection gets the reply of an unknown one."
+    },
+    {
       "key": "RS GET /v1/owner/connectors/:connectorId/diagnostics",
       "kind": "content",
       "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/owner/runs/:runId",
+      "kind": "content",
+      "evidence": "The caller's owner bearer reads their own run; the other person's run gets the reply of an unknown run."
     },
     {
       "key": "RS GET /v1/owner/show-on-today",
@@ -369,6 +384,11 @@
       "key": "RS POST /v1/owner/connectors/:connectorId/revoke",
       "kind": "content",
       "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/owner/runs/:runId/cancel",
+      "kind": "existence",
+      "evidence": "The reply says the caller's own run is terminal. The other person's run gets the reply of an unknown run."
     },
     {
       "key": "RS POST /v1/owner/show-on-today",

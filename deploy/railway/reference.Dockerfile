@@ -55,12 +55,9 @@ COPY reference-implementation/vendor/read-core/package.json reference-implementa
 # pnpm resolves and unpacks these tarballs during install, so they must be
 # present before the manifest-only install below runs.
 COPY reference-implementation/vendor/*.tgz reference-implementation/vendor/
-# The root devDependency data-connectors-legacy-installer is a vendored
-# tarball (see vendor/data-connectors-legacy-installer.md); the full install
-# below resolves it, so it must be present too.
-COPY vendor/data-connectors-legacy-installer-*.tgz vendor/
-# @opendatalabs/data-connectors-tools is vendored the same way
-# (see vendor/data-connectors-tools.md).
+# The root devDependency @opendatalabs/data-connectors-tools is a vendored
+# tarball (see vendor/data-connectors-tools.md); the full install below
+# resolves it, so it must be present too.
 COPY vendor/data-connectors-tools-*.tgz vendor/
 COPY vendor/data-connectors-tools-tar-8.patch vendor/
 

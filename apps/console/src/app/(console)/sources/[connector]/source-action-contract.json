@@ -40,6 +40,9 @@
     ],
     "removeConnectionInPlaceAction": [
       "removeConnectionInPlaceAction(formData)"
+    ],
+    "submit": [
+      "name=\"connection_id\" value={connectionId};name=\"shown_until\" value={shownUntil}"
     ]
   },
   "actions": {
@@ -47,6 +50,7 @@
     "confirmation-actions.ts": "c2cf2e7d790da8635e9adfbec8ab72891251834649370a0b8cdefcaf48b52224",
     "config-actions.ts": "e2a3e71457e8a8df5d4e32b7d1557c0436f4370c2c28b9c7d39141adf109d125",
     "install-connector-action.ts": "8761adff386b215601dd2fedeb9369bc12dfeb23bcd4d70bf8016cc755ff4d2a",
+    "requested-deletions-action.ts": "f920c782bdcc6d1deac968e164a2985ae478c33ce93d19f77cef090fbac64e22",
     "../actions.ts": "043d677e8c34ee20026da2065cd49c6b0060660a8b04fd5341d7e730223b2c34",
     "../add/connector-install-actions.ts": "67b667a3819fbecee32698ccd8097e95a9853565e77d2f75e23fda5fde62f33e"
   }
