@@ -1315,6 +1315,12 @@ export interface EndedRun {
   readonly status: string;
 }
 
+/**
+ * What `run_history` holds for a started run that the event log reads as failed: its browser was lost, or its
+ * completion named no status. A row filled in later says "failed" for the same run.
+ */
+const FAILED_UNDER_ANOTHER_WORD = ["surface_failed", "unknown"];
+
 /** One source's newest finished runs from `run_history`, newest end first. Null when the event log must answer. */
 export async function postgresOwnerFreshnessRuns(
   scope: PersonScope,
@@ -1333,7 +1339,7 @@ export async function postgresOwnerFreshnessRuns(
   // one), and a run whose browser never came up is passed over: its row says failed, but it never started.
   // That is asked with a LIMIT 1 for each run: as EXISTS it became a join that read every event of the source.
   const selected = await postgresQueryWithoutJit<{ events: string | null; last_at: string | null; last_seq: string | null; run_id: string; status: string }>(
-    `SELECT h.run_id, h.status,
+    `SELECT h.run_id, CASE WHEN h.status = ANY($7::text[]) THEN 'failed' ELSE h.status END AS status,
             (SELECT MAX(e.occurred_at) FROM spine_events e
               WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}
                 AND e.source_kind = 'connector' AND e.source_id = $2) AS last_at,
@@ -1350,10 +1356,20 @@ export async function postgresOwnerFreshnessRuns(
          AND ${person.sql}
          AND (SELECT 1 FROM spine_events e
            WHERE e.run_id = run_history.run_id AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[]) LIMIT 1) IS NOT NULL
+         AND (status <> ALL($7::text[]) OR (SELECT 1 FROM spine_events e
+           WHERE e.run_id = run_history.run_id AND e.connector_instance_id = $1 AND e.event_type = 'run.started' LIMIT 1) IS NOT NULL)
        ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT $4
      ) h
      ORDER BY h.completed_at DESC, h.id DESC`,
-    [filters.connectorInstanceId, filters.sourceId, [...statuses], limit, person.param, ["run.started", ...RUN_TERMINAL_EVENT_TYPE_LIST]],
+    [
+      filters.connectorInstanceId,
+      filters.sourceId,
+      statuses.includes("failed") ? [...statuses, ...FAILED_UNDER_ANOTHER_WORD] : [...statuses],
+      limit,
+      person.param,
+      ["run.started", ...RUN_TERMINAL_EVENT_TYPE_LIST],
+      FAILED_UNDER_ANOTHER_WORD,
+    ],
     scan.timeoutMs
   );
   return selected.rows.map(({ events, last_at, last_seq, run_id, status }) => {
