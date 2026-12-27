@@ -44,6 +44,11 @@
     "mergeGroup": {}
   },
   {
+    "name": "core-latest",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
     "name": "DataConnect conformance",
     "pullRequest": {
       "paths": [

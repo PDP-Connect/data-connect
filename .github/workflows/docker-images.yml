@@ -12,7 +12,7 @@ name: docker-images
 # not ghcr.io/pdp-connect/pdpp).
 #
 # There is no `tags: ["v*"]` trigger. This repo's own release workflow
-# (release.yml / npm-release.yml) owns the release channel end to end,
+# (release.yml / npm-release.yml / core-latest.yml) owns the release channel end to end,
 # mirroring pdpp's own single-owner-for-latest rationale: a v* trigger here
 # would make this workflow a second, independent publisher of `latest` racing
 # that promotion, and because it rebuilds from source, the winner could be
