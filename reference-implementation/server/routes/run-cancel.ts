@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // HTTP adapter for the reference-only owner run-cancellation control surface.
+// A person's own agent stops a run through `owner-runs.ts`, with the same stop
+// (`server/run-access.ts` `stopRun`) and the same answers (`respondToCancelOutcome`).
 //
 // One route:
 //   POST /_ref/runs/:runId/cancel — owner-only, requests cooperative
@@ -56,24 +58,27 @@ export interface MountRefRunCancelContext {
   requireReadAuthority: MiddlewareHandler;
 }
 
+/** Why a run was not stopped, or null when the stop was asked for. */
+export function cancelRefusal(runId: string, result: RunCancelResult): { code: string; message: string; status: number } | null {
+  if (result.status === "no_active_run") {
+    return { code: "no_active_run", message: `No active run with id: ${runId}`, status: 404 };
+  }
+  if (result.status === "already_terminal") {
+    return { code: "run_already_terminal", message: `Run ${runId} has already reached a terminal state`, status: 409 };
+  }
+  return null;
+}
+
 // Maps a controller cancel-run outcome onto the route's HTTP response.
-function respondToCancelOutcome(
+export function respondToCancelOutcome(
   res: RouteResponse,
   ctx: Pick<MountRefRunCancelContext, "pdppError">,
   runId: string,
   result: RunCancelResult
 ): unknown {
-  if (result.status === "no_active_run") {
-    return ctx.pdppError(res, 404, "no_active_run", `No active run with id: ${runId}`, "run_id");
-  }
-  if (result.status === "already_terminal") {
-    return ctx.pdppError(
-      res,
-      409,
-      "run_already_terminal",
-      `Run ${runId} has already reached a terminal state`,
-      "run_id"
-    );
+  const refusal = cancelRefusal(runId, result);
+  if (refusal) {
+    return ctx.pdppError(res, refusal.status, refusal.code, refusal.message, "run_id");
   }
   return res.status(202).json({
     object: "run_cancel_ack",

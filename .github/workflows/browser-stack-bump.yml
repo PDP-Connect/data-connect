@@ -1,9 +1,9 @@
 name: Browser stack bump
 
 # Dependabot cannot open one pull request that moves patchright, patchright-core
-# and playwright-core in all three folders (see .github/dependabot.yml), and CI,
+# and playwright-core in both folders (see .github/dependabot.yml), and CI,
 # the Docker image and the desktop app must launch one Chromium. This workflow
-# moves the three folders together and opens a single pull request.
+# moves the two folders together and opens a single pull request.
 #
 # Pull requests opened with GITHUB_TOKEN do not start pull_request workflows,
 # so the version check runs here before the pull request is opened.
@@ -45,7 +45,7 @@ jobs:
           VERSION: ${{ steps.latest.outputs.version }}
         run: |
           node scripts/bump-browser-stack.mjs "$VERSION"
-          for dir in . pdpp-runtime playwright-runner; do
+          for dir in . playwright-runner; do
             pnpm --dir "$dir" install --lockfile-only --ignore-scripts
           done
 

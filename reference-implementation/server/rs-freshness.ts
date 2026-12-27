@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { getLatestConnectorRunSummaryBefore, type ReadStreamScope } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummaryBefore, type ReadStreamScope, type RunPageReader, sharedRunPages } from "./connector-run-evidence.ts";
 import { RS_FRESHNESS_GRANULARITY_SECONDS } from "./metadata.ts";
 import type { PersonScope } from "./person-scope.ts";
 import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
@@ -50,6 +50,8 @@ export interface ReadRsFreshnessInput {
   now?: number;
   /** Whose runs count. Null (no person resolved) shows no run evidence at all. */
   person: PersonScope | null;
+  /** Reads the pages of runs. An answer about several streams gives all of them the same `sharedRunPages()`. */
+  runs?: RunPageReader;
   /** The stream the entries are for, with the bounds of the app's grant on it. */
   stream: ReadStreamScope;
 }
@@ -89,6 +91,7 @@ async function orUnknown<T>(read: Promise<T>): Promise<T | null> {
 export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFreshnessEntry[]> {
   const nowMs = input.now ?? Date.now();
   const ids = [...new Set(input.instanceIds)];
+  const runs = input.runs ?? sharedRunPages();
   return Promise.all(
     ids.map(async (instanceId): Promise<RsFreshnessEntry> => {
       if (!(input.person && input.connectorId)) {
@@ -104,14 +107,15 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
             "succeeded",
             instanceId,
             openIntervalStartMs(nowMs),
-            input.stream
+            input.stream,
+            runs
           )
         );
         return { instance_id: instanceId, last_success_at: success ? truncateToGranularity(success.last_at) : null };
       }
       const { connectorId, person } = input;
       const latest = (status: string) =>
-        getLatestConnectorRunSummaryBefore(connectorId, person, status, instanceId, Number.POSITIVE_INFINITY, input.stream);
+        getLatestConnectorRunSummaryBefore(connectorId, person, status, instanceId, Number.POSITIVE_INFINITY, input.stream, runs);
       // Core "Freshness metadata": "A failed operation is one that ended without success." A run that failed, was
       // cancelled, or was closed unfinished (abandoned) ended without success (the same three the sync timeline calls
       // unsuccessful, run-status.ts); a skipped run never started, so it is not a failure.

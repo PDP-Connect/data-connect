@@ -7,8 +7,8 @@ describe("isMainModule", () => {
   it("matches a POSIX entrypoint", () => {
     expect(
       isMainModule(
-        "file:///home/runner/work/data-connect/scripts/resolve-connectors.js",
-        "/home/runner/work/data-connect/scripts/resolve-connectors.js",
+        "file:///home/runner/work/data-connect/scripts/sync-skills.js",
+        "/home/runner/work/data-connect/scripts/sync-skills.js",
         "linux"
       )
     ).toBe(true)
@@ -76,7 +76,7 @@ describe("isMainModule", () => {
     expect(
       isMainModule(
         "file:///D:/a/data-connect/scripts/verify-release-ref.mjs",
-        "D:\\a\\data-connect\\scripts\\resolve-connectors.js",
+        "D:\\a\\data-connect\\scripts\\sync-skills.js",
         "win32"
       )
     ).toBe(false)

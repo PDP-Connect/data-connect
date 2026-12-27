@@ -46,6 +46,7 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	connector_instance_tombstones: "written when a connection is deleted (connector-instance-store.ts); the world deletes none",
 	connector_summary_evidence: ENGINE,
 	connector_summary_evidence_repair_chunk: ENGINE,
+	connector_requested_deletions: "written when a sync asks to delete a stored record (requested-deletion-store.ts); no seeded run does",
 	consent_exchange_codes: "written by the authorization-code flow (auth.ts); the world approves grants without a browser round trip",
 	controller_active_runs: SCHEDULER,
 	device_ingest_batch_outcomes: "written when a collector sends a batch (device-exporter-store.ts); the world's collector registers and stores state but sends none",

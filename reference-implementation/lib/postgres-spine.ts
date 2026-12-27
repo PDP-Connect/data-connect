@@ -1513,7 +1513,8 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
  * a connection rarely or never had summarizes its whole history, window by window, to find nothing.
  *
  * It only narrows: a run with no end event, an unknown end status or several ends of which one matches stays in, and
- * its summary decides (projectSummaryStatus).
+ * its summary decides (projectSummaryStatus). A run whose browser never came up has `run.browser_surface_failed` as its
+ * only end. It is left out when nothing else in it can decide: no start, no other end, no event with the wanted status.
  */
 function endedOtherwisePredicate(runId: string, instanceParam: string, statusParam: string): string {
   // NOT EXISTS, not NOT IN: PostgreSQL reads a NOT IN list too long for its memory again for every run.
@@ -1525,7 +1526,16 @@ function endedOtherwisePredicate(runId: string, instanceParam: string, statusPar
       AND NOT EXISTS (
         SELECT 1 FROM spine_events other
         WHERE other.run_id = ended.run_id AND other.status = ${statusParam}
-          AND other.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])))`;
+          AND other.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])))
+    AND NOT EXISTS (
+    SELECT 1 FROM spine_events ended
+    WHERE ended.run_id = ${runId} AND ended.connector_instance_id = ${instanceParam}
+      AND ended.event_type = 'run.browser_surface_failed' AND ended.status NOT IN ('', 'unknown', ${statusParam})
+      AND NOT EXISTS (
+        SELECT 1 FROM spine_events other
+        WHERE other.run_id = ended.run_id
+          AND (other.status = ${statusParam} OR other.event_type = ANY (
+            ARRAY['run.started', 'run.completed', 'run.failed', 'run.cancelled', 'run.abandoned']))))`;
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (

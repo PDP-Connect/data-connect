@@ -276,13 +276,34 @@ mod tests {
 
     const SEGMENT: &str = "0123abcd";
 
+    #[cfg(target_os = "linux")]
+    fn shows_argument(pid: u32, expected: &str) -> bool {
+        std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| {
+            line.split(|byte| *byte == 0).any(|argument| argument == expected.as_bytes())
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn shows_argument(pid: u32, expected: &str) -> bool {
+        sysinfo::System::new_all().is_ok_and(|system| {
+            system
+                .process(sysinfo::Pid::from_u32(pid))
+                .is_some_and(|process| process.cmd().iter().any(|argument| argument == expected))
+        })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn shows_argument(_pid: u32, _expected: &str) -> bool {
+        true
+    }
+
     /// A real process, in its own group as the host starts browsers.
     struct TestBrowser(Child);
 
     impl TestBrowser {
         /// Like Chromium on Linux: all of its command line is one argument.
         fn start_joined(command_line: &str) -> Self {
-            Self(
+            Self::running(
                 Command::new("sh")
                     .arg0(command_line)
                     // Without arguments, `sh` reads this pipe, and waits.
@@ -292,21 +313,37 @@ mod tests {
                     .process_group(0)
                     .spawn()
                     .expect("start a test browser"),
+                command_line,
             )
         }
 
         fn start(profile_dir: &Path) -> Self {
-            Self(
+            let profile_argument = format!("--user-data-dir={}", profile_dir.display());
+            Self::running(
                 Command::new("python3")
                     .args(["-c", "import time; time.sleep(60)", "browser"])
-                    .arg(format!("--user-data-dir={}", profile_dir.display()))
+                    .arg(&profile_argument)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .process_group(0)
                     .spawn()
                     .expect("start a test browser"),
+                &profile_argument,
             )
+        }
+
+        /// For a moment after its start a process still shows the command line
+        /// of the process that started it, and then none at all. Until it shows
+        /// its own, nobody can tell which profile it uses.
+        fn running(child: Child, own_argument: &str) -> Self {
+            let browser = Self(child);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !shows_argument(browser.0.id(), own_argument) {
+                assert!(Instant::now() < deadline, "the test browser does not show its own command line");
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            browser
         }
 
         fn is_running(&mut self) -> bool {

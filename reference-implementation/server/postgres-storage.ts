@@ -4833,6 +4833,23 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         PRIMARY KEY (connector_id, connector_instance_id, grant_id, state_stream)
       );
 
+      -- See the SQLite DDL comment in server/db.ts (connector_requested_deletions).
+      CREATE TABLE IF NOT EXISTS connector_requested_deletions (
+        connector_instance_id TEXT NOT NULL,
+        stream                TEXT NOT NULL,
+        record_key            TEXT NOT NULL,
+        state                 TEXT NOT NULL CHECK(state IN ('waiting', 'held', 'approved', 'kept')),
+        asked_run_id          TEXT,
+        asked_run_sequence    BIGINT,
+        emitted_at            TEXT NOT NULL,
+        asked_at              TEXT NOT NULL,
+        decided_at            TEXT,
+        PRIMARY KEY (connector_instance_id, stream, record_key)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_pg_connector_requested_deletions_approved
+        ON connector_requested_deletions(connector_instance_id, stream, record_key) WHERE state = 'approved';
+
       CREATE TABLE IF NOT EXISTS connector_attention_records (
         attention_id TEXT PRIMARY KEY,
         dedupe_key TEXT NOT NULL,

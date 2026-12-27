@@ -66,6 +66,7 @@ import {
   type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
+import { openPersonWait, RUN_WAIT_EVENT_WINDOW } from "../lib/run-person-wait.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload, newEventId } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
@@ -375,6 +376,7 @@ import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, readOpenPersonRole, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
+import { personCanAccessRun, type RunReader, type RunStopSources, stopRun } from "./run-access.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
@@ -405,6 +407,8 @@ import {
 import { createPackageRsClient, createRsClient } from "./package-rs-client.ts";
 import { reconcilePolyfillManifests } from "./polyfill-manifest-reconcile.ts";
 import { markAllRenamedRecords } from "./records-renamed-notice.ts";
+import { startApplyingDeletions } from "./requested-deletions.ts";
+import { answerHeldDeletions } from "./stores/requested-deletion-store.ts";
 import { postgresPersistContentAddressedBlob } from "./postgres-records.ts";
 import { ownerDeleteHoldsKey } from "./record-erasure.ts";
 import {
@@ -558,6 +562,7 @@ import { REMOTE_ACCESS_RELEASE_DEADLINE_MS } from "./reachability/remote-access-
 import { mountOwnerReachability } from "./routes/owner-reachability.ts";
 import { mountOwnerAppConfig } from "./routes/owner-app-config.ts";
 import { createOwnerShowOnTodayStore } from "./stores/owner-show-on-today-store.ts";
+import { mountOwnerRuns } from "./routes/owner-runs.ts";
 import { mountOwnerShowOnToday } from "./routes/owner-show-on-today.ts";
 import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
@@ -583,6 +588,7 @@ import {
   promoteBrowserEnrollmentShellBinding,
 } from "./routes/ref-browser-enrollment-shell.ts";
 import { mountRefConnectionAcknowledgeLoss } from "./routes/ref-connection-acknowledge-loss.ts";
+import { mountRefConnectionRequestedDeletions } from "./routes/ref-connection-requested-deletions.ts";
 import { mountRefConnectionConfirmCoverageHorizon } from "./routes/ref-connection-confirm-coverage-horizon.ts";
 import { mountRefConnectionPause } from "./routes/ref-connection-pause.ts";
 import { HISTORICAL_ARCHIVE_SOURCE_BINDING_KIND, mountRefConnectionResume } from "./routes/ref-connection-resume.ts";
@@ -685,7 +691,7 @@ import {
 } from "./routes/ref-provider-auth.ts";
 import { mountRefRecordRejections } from "./routes/ref-record-rejections.ts";
 import { mountRefRunObservations } from "./routes/ref-run-observations.ts";
-import { mountRefRunStatus } from "./routes/ref-run-status.ts";
+import { mountRefRunStatus, type RunStatusSources } from "./routes/ref-run-status.ts";
 import { mountRefGrants, mountRefRuns, mountRefTraces } from "./routes/ref-spine-correlations.ts";
 import { mountRefAppHistory } from "./routes/ref-app-history.ts";
 import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
@@ -716,7 +722,7 @@ import { FRESH_CONSENT_MESSAGE } from "./auth-middleware.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
-import { mountRsBlobRead, mountRsReadQueries } from "./routes/rs-read.ts";
+import { mountRsBlobRead, mountRsReadQueries, ownerTokenScope } from "./routes/rs-read.ts";
 import { mountRefRunCancel } from "./routes/run-cancel.ts";
 import { mountRefDevPlaygroundSession, mountRefRunInteraction } from "./routes/run-interaction.ts";
 import { mountRefSourceWebhooks } from "./routes/source-webhooks.ts";
@@ -5276,6 +5282,34 @@ function requestIsFromThisDevice(req: unknown): boolean {
   return getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal === true;
 }
 
+/** Where an answer about one sync is read from: the same places for the signed-in page and for a person's own agent. */
+function runStatusSources(controller: Controller | null | undefined, canAccessRun: RunStatusSources["canAccessRun"]) {
+  return {
+    canAccessRun,
+    controller,
+    getActiveRunOwner: (runId: string) => controller?.getActiveRunOwnerSubjectId?.(runId),
+    getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
+      getLatestRunEvent(runId, connectionId, scope),
+    getPersonWait: async (runId: string, scope: PersonScope) =>
+      openPersonWait((await listSpineEventsPage("run", runId, { limit: RUN_WAIT_EVENT_WINDOW, newest: true, subjectId: scope.personId })).events),
+    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
+    getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
+      getRunStartedEvent(runId, scope.personId, connectionId),
+    getRunTerminalEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
+      getRunTerminalEvent(runId, scope.personId, connectionId),
+    listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
+  };
+}
+
+/** What stops a sync, for the signed-in page and for a person's own agent: the controller, then the scheduler. */
+function runStopSources(controller: Controller | null | undefined, cancelScheduledRun: ServerOpts["cancelScheduledRun"]): RunStopSources {
+  return {
+    activeRunOwner: (runId) => controller?.getActiveRunOwnerSubjectId?.(runId),
+    controller,
+    stopScheduledRun: (runId, reader) => cancelScheduledRun?.(runId, reader.personId),
+  };
+}
+
 export function buildAsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
@@ -5518,16 +5552,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
   });
 
-  async function canAccessRun(runId: string, subjectId: string): Promise<boolean> {
-    if (isLocalPlaygroundRunId(runId)) return await localPlayground?.canAccessLocalRun(runId, subjectId) ?? false;
-    const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
-    if (activeOwner) {
-      const person = await readAuthorityPeople.findBySubject(subjectId);
-      return Boolean(person && person.removedAt === null && activeOwner === person.subjectId);
-    }
-    const page = await listSpineEventsPage("run", runId, { limit: 1, subjectId });
-    return page.events.length > 0;
-  }
+  const readerCanAccessRun = async (runId: string, reader: RunReader): Promise<boolean> =>
+    isLocalPlaygroundRunId(runId)
+      ? await localPlayground?.canAccessLocalRun(runId, reader.personId) ?? false
+      : await personCanAccessRun({ activeRunOwner: (id) => controller?.getActiveRunOwnerSubjectId?.(id), people: readAuthorityPeople }, runId, reader);
+  const canAccessRun = (runId: string, subjectId: string): Promise<boolean> => readerCanAccessRun(runId, { personId: subjectId });
 
   async function requireRunAccess(req: ReqLike, res: ResLike, next: () => void) {
     try {
@@ -6563,18 +6592,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // a typed `not_found` envelope.
   // See openspec/changes/surface-run-handle-resolvability.
   mountRefRunStatus(app, {
-    canAccessRun,
-    controller,
-    getActiveRunOwner: (runId: string) => controller?.getActiveRunOwnerSubjectId?.(runId),
-    getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
-      getLatestRunEvent(runId, connectionId, scope),
-    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
-    getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
-      getRunStartedEvent(runId, scope.personId, connectionId),
-    getRunTerminalEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
-      getRunTerminalEvent(runId, scope.personId, connectionId),
+    ...runStatusSources(controller, readerCanAccessRun),
     handleError,
-    listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
     ownerPersonScope,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -6998,20 +7017,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/add-owner-run-cancellation-control.
   mountRefRunCancel(app, {
     canAccessRun,
-    cancelRun: async (runId: string, requestingOwnerSubjectId: string) => {
-      const owner = controller?.getActiveRunOwnerSubjectId?.(runId);
-      if (owner === requestingOwnerSubjectId && controller) {
-        return controller.cancelRun(runId, requestingOwnerSubjectId);
-      }
-      const scheduled = await opts.cancelScheduledRun?.(runId, requestingOwnerSubjectId);
-      if (scheduled && (scheduled as { status?: string }).status !== "no_active_run") {
-        return scheduled;
-      }
-
-      const terminal = await getRunTerminalStatus(runId, requestingOwnerSubjectId);
-      return { run_id: runId, status: terminal ? "already_terminal" : "no_active_run" };
-
-    },
+    cancelRun: (runId: string, requestingOwnerSubjectId: string) =>
+      stopRun(runStopSources(controller, opts.cancelScheduledRun), runId, { personId: requestingOwnerSubjectId }),
     controller,
     handleError,
     pdppError,
@@ -7556,6 +7563,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
         options as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["updateSourceBindingPatch"]>[1]
       ),
   } as unknown as Parameters<typeof mountRefConnectionAcknowledgeLoss>[1]);
+
+  // POST /_ref/connections/:connectorInstanceId/requested-deletions takes the
+  // owner's answer when a sync asked to delete most of what is stored.
+  mountRefConnectionRequestedDeletions(app, {
+    answerHeldDeletions: (req: Parameters<typeof ownerPersonScope>[0], answer: Parameters<typeof answerHeldDeletions>[1]) =>
+      answerHeldDeletions(ownerPersonScope(req), answer, new Date().toISOString()),
+    createTraceContext,
+    emitSpineEvent,
+    ensureRequestId,
+    handleError,
+    pdppError,
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    resolveOwnerConnectorNamespace,
+    setReferenceTraceId,
+  } as unknown as Parameters<typeof mountRefConnectionRequestedDeletions>[1]);
 
   mountRefConnectionConfirmCoverageHorizon(app, {
     canonicalConnectorKey,
@@ -9558,7 +9581,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     store: opts.appConfigStore ?? createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
 
-  const requireShowOnTodayReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+  // A person's own data behind their own full-access token: refuses a person who was removed or paused.
+  const requireOwnerDataReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
     { people: createPeopleStore(), readSession: async () => null },
     { purpose: "person_data", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
   );
@@ -9567,10 +9591,30 @@ function buildRsApp(opts: ServerOpts = {}) {
     pdppError,
     requireOwner,
     // The HTTP adapter supplies headers; retain the original marked middleware.
-    requireReadAuthority: requireShowOnTodayReadAuthority as unknown as (req: ReqLike, res: ResLike, next: () => void) => Promise<void>,
+    requireReadAuthority: requireOwnerDataReadAuthority as unknown as (req: ReqLike, res: ResLike, next: () => void) => Promise<void>,
     requireToken,
     store: createOwnerShowOnTodayStore(),
   });
+
+  // A person's own agent asks how a sync went, lists the syncs of a connection and stops a running one: the
+  // answers of the signed-in pages, behind the owner bearer. The playground's made-up runs belong to a signed-in admin's
+  // page and are nobody's here.
+  mountOwnerRuns(app, {
+    ...runStatusSources(opts.controller, async (runId, reader) => !isLocalPlaygroundRunId(runId) &&
+      personCanAccessRun({ activeRunOwner: (id) => opts.controller?.getActiveRunOwnerSubjectId?.(id), people: createPeopleStore() }, runId, reader)),
+    consoleOrigin: opts.agentDiscoveryOrigin || null,
+    createTraceContext,
+    emitSpineEvent,
+    ensureRequestId,
+    handleError,
+    ownerTokenScope,
+    pdppError,
+    requireReadAuthority: requireOwnerDataReadAuthority,
+    requireToken,
+    resolveOwnerConnectorNamespace,
+    setReferenceTraceId,
+    stopRun: (runId: string, reader: RunReader) => stopRun(runStopSources(opts.controller, opts.cancelScheduledRun), runId, reader),
+  } as unknown as Parameters<typeof mountOwnerRuns>[1]);
 
   // Owner-authenticated HTTP routes for launch-at-login. Unlike app-config,
   // autostart is an imperative OS action only the Tauri/Rust process can
@@ -10661,6 +10705,7 @@ async function startServerOwned(
     stop: () => void;
     tellAboutCrashes: (crashed: ReconcileResult["crashed"]) => Promise<void>;
   } | null = null;
+  const cancelScheduledRun = (runId: string, ownerSubjectId: string) => schedulerManager?.cancelRun(runId, ownerSubjectId) ?? null;
 
   // Client event subscriptions: install the post-commit hook from
   // records.js and start the delivery worker. The hook synchronously
@@ -10951,7 +10996,7 @@ async function startServerOwned(
     webPushSubscriptionStore: webPushStore,
     ...(browserSurfaceControllerOptions as Record<string, unknown>),
 
-    cancelScheduledRun: (runId: string, ownerSubjectId: string) => schedulerManager?.cancelRun(runId, ownerSubjectId) ?? null,
+    cancelScheduledRun,
     onPersonAccessChanged: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => {
       if (action === "restore") {
         schedulerManager?.refresh().catch((err) => logger.error({ err }, "could not resume schedules after restoring access"));
@@ -11100,6 +11145,7 @@ async function startServerOwned(
     asPort,
     asPublicUrl,
     blobUploadCredentials,
+    cancelScheduledRun,
     configuredProviderAuthConnectorKeys,
     controller,
     ownerLive: resolveOwnerLive(opts),
@@ -11204,8 +11250,9 @@ async function startServerOwned(
   // reachable from no surface at all. Every start reports it, so a restart can
   // never leave the system silently inconsistent (P1). It only writes a log
   // line, so nothing waits for it.
+  const recordUpkeepScope = systemScope("look after every connection's records: find those without one, carry out approved deletions");
   const orphanedRecordCheckDone = pairwiseShutdown.track(
-    checkOrphanedRecords(systemScope("boot check for records that belong to no connection"), logger, {
+    checkOrphanedRecords(recordUpkeepScope, logger, {
       signal: pairwiseShutdown.signal,
     })
   );
@@ -11570,6 +11617,7 @@ async function startServerOwned(
       void lease.release();
     }
   }
+  const stopApplyingDeletions = startApplyingDeletions(recordUpkeepScope);
   const manualImportCleanup = setInterval(
     () => {
       Promise.all([
@@ -11584,6 +11632,7 @@ async function startServerOwned(
   manualImportCleanup.unref();
   asServer.once("close", () => {
     clearInterval(manualImportCleanup);
+    stopApplyingDeletions().catch((err) => logger.warn({ err }, "stopping the approved deletions failed"));
     releaseDeliveryWorkerLease(0);
   });
   rsServer.once("close", () => {

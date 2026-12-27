@@ -37,9 +37,11 @@
 //
 // See openspec/changes/surface-run-handle-resolvability.
 
+import type { RunPersonWait } from "../../lib/run-person-wait.ts";
 import { type DisplayRecoveryHint, displayRecoveryHint } from "../../lib/sync-cause.ts";
 import type { PersonScope } from "../person-scope.ts";
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import type { ReadAuthority } from "../read-authority.ts";
+import type { RunReader } from "../run-access.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface RouteRequest {
@@ -107,7 +109,8 @@ export interface RunStatusRunKey {
   readonly runId: string;
 }
 
-export interface MountRefRunStatusContext {
+/** What an answer about one run is read from. Every read is for one person. */
+export interface RunStatusSources {
   readonly controller: RunStatusController | null | undefined;
   /** Whole-run batch/evidence sums over every event of one run, read for one person (never a timeline page). */
   getRunRecordOutcomes: (key: RunStatusRunKey, scope: PersonScope) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
@@ -136,12 +139,18 @@ export interface MountRefRunStatusContext {
    * (`lib/spine.ts` `listRunLifecycleConnectionIds`).
    */
   listRunConnectionIds: (runId: string, scope: PersonScope) => Promise<readonly string[]> | readonly string[];
+  /** Whether the run is this reader's (`server/run-access.ts`). */
+  canAccessRun: (runId: string, reader: RunReader) => Promise<boolean>;
+  getActiveRunOwner: (runId: string) => string | null | undefined;
+  /** The step a running sync waits for the person to do (`lib/run-person-wait.ts`). */
+  getPersonWait?: (runId: string, scope: PersonScope) => Promise<RunPersonWait | null>;
+}
+
+export interface MountRefRunStatusContext extends RunStatusSources {
   /** The person the request signed in as; the lookups above that take a scope read only that person's connections. */
   ownerPersonScope: (req: RouteRequest) => PersonScope;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
-  canAccessRun: (runId: string, subjectId: string) => Promise<boolean>;
-  getActiveRunOwner: (runId: string) => string | null | undefined;
   requireOwnerSession: MiddlewareHandler;
   requireReadAuthority: MiddlewareHandler;
 }
@@ -181,7 +190,24 @@ export interface RunStatusBody {
   readonly status: "active" | "completed" | "failed" | "cancelled" | "abandoned" | "unknown" | BrowserSurfaceRunStatus;
   readonly terminal_reason: string | null;
   readonly trace_id: string | null;
+  /** Present only while a running sync waits for the person. It never carries the question's text. */
+  readonly waiting_for_person?: RunPersonWait;
 }
+
+/** The answer about one run: its status, or why there is none. A run of someone else is `not_found`, like one nobody has. */
+export type RunStatusAnswer =
+  | {
+      readonly ok: true;
+      readonly body: RunStatusBody;
+      /** The connection the answer was read for. `body` names it only while the server is running the sync. */
+      readonly connectionId: string | null;
+    }
+  | {
+      readonly ok: false;
+      readonly code: "not_found" | "run_ambiguous";
+      readonly message: string;
+      readonly status: 404 | 409;
+    };
 
 /**
  * Whole-run record outcomes, correct for active and finished runs and
@@ -219,7 +245,7 @@ export function buildRecordOutcomes(
 const UNKNOWN_BATCH_OUTCOMES: RunStatusBatchOutcomes = { rejected_in_batches: null, unaccounted_by_stream: {} };
 
 async function loadRecordOutcomes(
-  ctx: MountRefRunStatusContext,
+  ctx: RunStatusSources,
   runId: string,
   scope: PersonScope,
   connectionId: string | null,
@@ -448,88 +474,102 @@ function buildBrowserSurfaceRunStatusBody(runId: string, event: RunStatusLifecyc
   };
 }
 
-function findPersonalActiveRun(ctx: MountRefRunStatusContext, runId: string, subjectId: string) {
-  if (ctx.getActiveRunOwner(runId) !== subjectId) {
+function findPersonalActiveRun(ctx: RunStatusSources, runId: string, scope: PersonScope): RunStatusActiveRun | null {
+  if (ctx.getActiveRunOwner(runId) !== scope.personId) {
     return null;
   }
   return ctx.controller?.findActiveRunByRunId(runId) ?? null;
+}
+
+function runNotFound(runId: string): RunStatusAnswer {
+  return { code: "not_found", message: `Run not found: ${runId}`, ok: false, status: 404 };
+}
+
+/**
+ * The one answer to "how did this sync go?". The signed-in page and a person's own agent both get
+ * it from here; the routes differ only in how they learn who asks.
+ */
+export async function answerRunStatus(
+  ctx: RunStatusSources,
+  { runId, scope }: { readonly runId: string; readonly scope: PersonScope }
+): Promise<RunStatusAnswer> {
+  if (!(await ctx.canAccessRun(runId, scope))) {
+    return runNotFound(runId);
+  }
+
+  // A run is its id plus its owning connection. Pick that pair once, from the run's
+  // own lifecycle records and the controller's flight state, before any lifecycle or
+  // outcome read, so every part of the answer is about the same run. More than one
+  // connection under the bare id is ambiguous and is reported, never guessed.
+  // Flight state counts only for the person who owns the active run.
+  const active = findPersonalActiveRun(ctx, runId, scope);
+  const connections = new Set(await ctx.listRunConnectionIds(runId, scope));
+  if (active?.connector_instance_id) {
+    connections.add(active.connector_instance_id);
+  }
+  if (connections.size > 1) {
+    return {
+      code: "run_ambiguous",
+      message: `Run id ${runId} belongs to more than one connection; it cannot be resolved by id alone`,
+      ok: false,
+      status: 409,
+    };
+  }
+  // With no connection on record (older runs), lifecycle reads are by id (still for this
+  // person) and the batch outcomes are unknown rather than a guess.
+  const connectionId = [...connections][0] ?? null;
+
+  // Durable truth first: once a terminal event exists it wins over any
+  // not-yet-finalized in-memory flight state.
+  const terminal = await ctx.getRunTerminalEvent(runId, scope, connectionId);
+  if (terminal) {
+    const browserSurfaceStatus = buildBrowserSurfaceRunStatusBody(runId, terminal);
+    if (browserSurfaceStatus) {
+      return { body: browserSurfaceStatus, connectionId, ok: true };
+    }
+    const started = await ctx.getRunStartedEvent(runId, scope, connectionId);
+    const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, terminal);
+    return { body: buildTerminalRunStatusBody(runId, terminal, started, recordOutcomes), connectionId, ok: true };
+  }
+
+  // A terminal event exists for this run id that the pair cannot claim: it names no
+  // connection and has no unique trace link to this connection's start (older runs).
+  // The run is neither finished nor known to be running, so say that. Never borrow it.
+  if (connectionId) {
+    if (await ctx.getRunTerminalEvent(runId, scope, null)) {
+      const started = await ctx.getRunStartedEvent(runId, scope, connectionId);
+      const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, null);
+      return { body: buildUnknownRunStatusBody(runId, started, active, recordOutcomes), connectionId, ok: true };
+    }
+  }
+
+  if (active) {
+    const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, null);
+    return { body: await withPersonWait(ctx, scope, buildActiveRunStatusBody(active, recordOutcomes)), connectionId, ok: true };
+  }
+
+  const started = await ctx.getRunStartedEvent(runId, scope, connectionId);
+  if (started) {
+    const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, null);
+    return { body: await withPersonWait(ctx, scope, buildStartedOnlyRunStatusBody(runId, started, recordOutcomes)), connectionId, ok: true };
+  }
+
+  const latest = (await ctx.getLatestRunEvent?.(runId, connectionId, scope)) ?? null;
+  const browserSurfaceStatus = latest ? buildBrowserSurfaceRunStatusBody(runId, latest) : null;
+  return browserSurfaceStatus ? { body: browserSurfaceStatus, connectionId, ok: true } : runNotFound(runId);
+}
+
+async function withPersonWait(ctx: RunStatusSources, scope: PersonScope, body: RunStatusBody): Promise<RunStatusBody> {
+  const wait = (await ctx.getPersonWait?.(body.run_id, scope)) ?? null;
+  return wait ? { ...body, waiting_for_person: wait } : body;
 }
 
 export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): void {
   app.get("/_ref/runs/:runId", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const runId = decodeURIComponent(req.params.runId as string);
-      const subjectId = ownDataOwner(req);
-      if (!(await ctx.canAccessRun(runId, subjectId))) {
-        return ctx.pdppError(res, 404, "not_found", `Run not found: ${runId}`, "run_id");
-      }
-      const scope = ctx.ownerPersonScope(req);
-
-      // A run is its id plus its owning connection. Pick that pair once, from the run's
-      // own lifecycle records and the controller's flight state, before any lifecycle or
-      // outcome read, so every part of the answer is about the same run. More than one
-      // connection under the bare id is ambiguous and is reported, never guessed.
-      // Flight state counts only for the person who owns the active run.
-      const active = findPersonalActiveRun(ctx, runId, subjectId);
-      const connections = new Set(await ctx.listRunConnectionIds(runId, scope));
-      if (active?.connector_instance_id) {
-        connections.add(active.connector_instance_id);
-      }
-      if (connections.size > 1) {
-        return ctx.pdppError(
-          res,
-          409,
-          "run_ambiguous",
-          `Run id ${runId} belongs to more than one connection; it cannot be resolved by id alone`,
-          "run_id"
-        );
-      }
-      // With no connection on record (older runs), lifecycle reads are by id (still for this
-      // person) and the batch outcomes are unknown rather than a guess.
-      const connectionId = [...connections][0] ?? null;
-
-      // Durable truth first: once a terminal event exists it wins over any
-      // not-yet-finalized in-memory flight state.
-      const terminal = await ctx.getRunTerminalEvent(runId, scope, connectionId);
-      if (terminal) {
-        const browserSurfaceStatus = buildBrowserSurfaceRunStatusBody(runId, terminal);
-        if (browserSurfaceStatus) {
-          return res.json(browserSurfaceStatus);
-        }
-        const started = await ctx.getRunStartedEvent(runId, scope, connectionId);
-        const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, terminal);
-        return res.json(buildTerminalRunStatusBody(runId, terminal, started, recordOutcomes));
-      }
-
-      // A terminal event exists for this run id that the pair cannot claim: it names no
-      // connection and has no unique trace link to this connection's start (older runs).
-      // The run is neither finished nor known to be running, so say that. Never borrow it.
-      if (connectionId) {
-        if (await ctx.getRunTerminalEvent(runId, scope, null)) {
-          const started = await ctx.getRunStartedEvent(runId, scope, connectionId);
-          const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, null);
-          return res.json(buildUnknownRunStatusBody(runId, started, active, recordOutcomes));
-        }
-      }
-
-      if (active) {
-        const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, null);
-        return res.json(buildActiveRunStatusBody(active, recordOutcomes));
-      }
-
-      const started = await ctx.getRunStartedEvent(runId, scope, connectionId);
-      if (started) {
-        const recordOutcomes = await loadRecordOutcomes(ctx, runId, scope, connectionId, null);
-        return res.json(buildStartedOnlyRunStatusBody(runId, started, recordOutcomes));
-      }
-
-      const latest = (await ctx.getLatestRunEvent?.(runId, connectionId, scope)) ?? null;
-      const browserSurfaceStatus = latest ? buildBrowserSurfaceRunStatusBody(runId, latest) : null;
-      if (browserSurfaceStatus) {
-        return res.json(browserSurfaceStatus);
-      }
-
-      return ctx.pdppError(res, 404, "not_found", `Run not found: ${runId}`, "run_id");
+      const answer = await answerRunStatus(ctx, { runId, scope: ctx.ownerPersonScope(req) });
+      return answer.ok ? res.json(answer.body) : ctx.pdppError(res, answer.status, answer.code, answer.message, "run_id");
     } catch (err) {
       return ctx.handleError(res, err);
     }
