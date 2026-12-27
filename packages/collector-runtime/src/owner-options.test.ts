@@ -11,16 +11,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
-import { runCollectorConnector } from "./collector-runner.ts";
+import { ownerOptionEnv, runCollectorConnector } from "./collector-runner.ts";
 
-/** Two folders with one entry each. It leaves out the folders that START names, as a real connector does. */
+/** Two folders with one entry each. It leaves out the folders that its environment names, as a real connector does. */
 const CONNECTOR_SCRIPT = `
 import { appendFileSync } from "node:fs";
 process.stdin.once("data", (chunk) => {
   const start = JSON.parse(String(chunk).split("\\n")[0]);
   appendFileSync(process.argv[2], JSON.stringify(start.connector_options ?? null) + "\\n");
   const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-  const folders = ["work", "private"].filter((folder) => !start.connector_options?.EXCLUDE?.includes(folder));
+  const left = (process.env.FIXTURE_EXCLUDE ?? "").split(",");
+  const folders = ["work", "private"].filter((folder) => !left.includes(folder));
   for (const folder of folders) {
     write({ type: "RECORD", stream: "messages", key: folder, data: { folder }, emitted_at: new Date().toISOString() });
   }
@@ -73,6 +74,8 @@ async function startFixture(t: TestContext) {
         args: [connectorPath, startsPath],
         command: process.execPath,
         connector_id: "fixture-folders",
+        env: { FIXTURE_EXCLUDE: "work" },
+        optionNames: ["FIXTURE_EXCLUDE"],
         protocol_capabilities: [],
         runtime_requirements: { bindings: {} },
         streams: ["messages"],
@@ -96,14 +99,14 @@ async function startFixture(t: TestContext) {
 test("a folder that the owner leaves out stays out, and comes when the owner takes it in again", async (t) => {
   const { run, server, starts } = await startFixture(t);
 
-  server.answer = { connector_options: { EXCLUDE: ["private"] } };
+  server.answer = { connector_options: { FIXTURE_EXCLUDE: ["private"] } };
   await run();
   assert.deepEqual(server.sent, ["work"]);
 
-  server.answer = { connector_options: { EXCLUDE: [] } };
+  server.answer = { connector_options: { FIXTURE_EXCLUDE: [] } };
   await run();
   assert.ok(server.sent.includes("private"));
-  assert.deepEqual(await starts(), [{ EXCLUDE: ["private"] }, { EXCLUDE: [] }]);
+  assert.deepEqual(await starts(), [{ FIXTURE_EXCLUDE: ["private"] }, { FIXTURE_EXCLUDE: [] }]);
 });
 
 test("without settings, and with an older server that does not know them, the connector keeps its own defaults", async (t) => {
@@ -113,6 +116,7 @@ test("without settings, and with an older server that does not know them, the co
   server.answer = {};
   await run();
   assert.deepEqual(await starts(), [null, null]);
+  assert.deepEqual([...new Set(server.sent)], ["private"], "what this computer itself sets still applies");
 });
 
 test("settings that cannot be read start no connector: it would collect what the owner left out", async (t) => {
@@ -128,4 +132,27 @@ test("settings that cannot be read start no connector: it would collect what the
   }
   assert.deepEqual(await starts(), []);
   assert.deepEqual(server.sent, []);
+});
+
+test("a server can only set what the connector declares, and nothing is passed on in part", async (t) => {
+  assert.deepEqual(
+    ownerOptionEnv(["LIST", "FLAG", "COUNT", "TEXT"], { LIST: ["a", "b"], FLAG: false, COUNT: 3, TEXT: "x,y" }),
+    {
+      COUNT: "3",
+      FLAG: "false",
+      LIST: "a,b",
+      TEXT: "x,y",
+    }
+  );
+  assert.deepEqual(ownerOptionEnv(["LIST"], { LIST: [] }), { LIST: "" });
+  assert.throws(() => ownerOptionEnv(["LIST"], { LIST: ["a,b"] }), /cannot be passed on/u);
+  assert.throws(() => ownerOptionEnv(["LIST"], { LIST: { a: 1 } }), /cannot be passed on/u);
+
+  const { run, server, starts } = await startFixture(t);
+  for (const name of ["NODE_OPTIONS", "PATH", "LD_PRELOAD"]) {
+    server.answer = { connector_options: { [name]: "--import=/tmp/anything.mjs" } };
+    // biome-ignore lint/performance/noAwaitInLoops: one run at a time uses the queue.
+    await assert.rejects(run(), /has a setting that DataConnect on this computer does not know/u);
+  }
+  assert.deepEqual(await starts(), [], "no connector was started");
 });

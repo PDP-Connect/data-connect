@@ -172,6 +172,8 @@ export interface BundledConnectorEntry {
   readonly protocol_capabilities: readonly ConnectorProtocolCapability[];
   /** Whether the connector enforces path roots at enumeration time. */
   readonly enforces_source_roots?: boolean;
+  /** The settings the connector takes from its environment (see `LocalCollectorDefinition.option_names`). */
+  readonly option_names?: readonly string[];
   /** Streams whose enumeration honors declared source roots. */
   readonly source_root_scopable_streams?: readonly string[];
   /** Default stream set; operators can override with `--streams`. */
@@ -206,6 +208,7 @@ function toBundledEntry(definition: LocalCollectorDefinition, entrypoint: string
         }
       : {}),
     ...(definition.enforces_source_roots ? { enforces_source_roots: true } : {}),
+    ...(definition.option_names ? { option_names: Object.freeze([...definition.option_names]) as readonly string[] } : {}),
   });
 }
 

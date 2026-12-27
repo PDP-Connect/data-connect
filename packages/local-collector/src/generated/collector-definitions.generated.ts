@@ -41,6 +41,7 @@ export const LOCAL_COLLECTOR_DEFINITIONS: readonly LocalCollectorDefinition[] = 
     time_scopable_streams: ["sessions", "messages", "attachments"],
     source_root_scopable_streams: ["sessions", "messages", "attachments"],
     enforces_source_roots: true,
+    option_names: ["CLAUDE_CODE_PROJECT_INCLUDE", "CLAUDE_CODE_PROJECT_EXCLUDE"],
   },
   {
     connector_id: "codex",

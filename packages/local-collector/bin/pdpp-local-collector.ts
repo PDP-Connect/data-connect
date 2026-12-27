@@ -3869,6 +3869,7 @@ export function buildConnectorSpec(options: CliOptions): CollectorConnectorSpec 
     // Only a connector that declared it prunes by root may have a roots
     // boundary honoured; otherwise it is declassified, never falsely claimed.
     ...(bundled?.enforces_source_roots ? { enforcesSourceRoots: true } : {}),
+    ...(bundled?.option_names ? { optionNames: bundled.option_names } : {}),
     // Every bundled connector declares protocol_capabilities explicitly
     // (even as []). `options.entrypointCommand` set means the executable
     // actually being launched is the `--command <bin>` override, not the

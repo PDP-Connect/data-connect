@@ -710,6 +710,8 @@ interface CollectorConnectorSpecExtra {
   readonly env?: NodeJS.ProcessEnv;
   /** Fingerprint of the verified manifest used for this run. */
   readonly manifestFingerprint?: string;
+  /** The settings the connector takes from its environment (see `LocalCollectorDefinition.option_names`). */
+  readonly optionNames?: readonly string[];
   /** Optional stream resources for scoped connector runs. */
   readonly resources?: Readonly<Record<string, readonly string[]>>;
   /** Set only when an accepted base profile inventories every requested stream. */
@@ -1951,7 +1953,13 @@ async function streamConnectorIntoOutbox(
     startMessage.connector_options = input.connectorOptions;
   }
   const child = spawnConnector(
-    input.config.connector,
+    {
+      ...input.config.connector,
+      env: {
+        ...input.config.connector.env,
+        ...ownerOptionEnv(input.config.connector.optionNames, input.connectorOptions),
+      },
+    },
     {
       baseUrl: input.config.baseUrl,
       deviceToken: input.config.deviceToken,
@@ -4707,6 +4715,37 @@ class BoundedStderrBuffer {
     }
     return `[truncated ${this.#dropped} stderr bytes]\n${body}`;
   }
+}
+
+/**
+ * The owner's settings as the connector reads them: a list joined with commas, an empty list as empty text, so that a value
+ * in the collector's own environment does not take its place. A setting that cannot be passed on whole stops the run
+ * before it starts: the connector would collect what the owner left out.
+ */
+export function ownerOptionEnv(
+  optionNames: readonly string[] = [],
+  options: Readonly<Record<string, unknown>> = {}
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options)) {
+    if (!optionNames.includes(name)) {
+      throw new Error(
+        "This source has a setting that DataConnect on this computer does not know, so nothing was collected. Update DataConnect on this computer."
+      );
+    }
+    const parts = Array.isArray(value) ? (value as unknown[]) : [value];
+    const readable = parts.every(
+      (part) =>
+        typeof part === "boolean" ||
+        typeof part === "number" ||
+        (typeof part === "string" && !(Array.isArray(value) && part.includes(",")))
+    );
+    if (!readable) {
+      throw new Error("A setting of this source cannot be passed on to the connector, so nothing was collected.");
+    }
+    env[name] = parts.map(String).join(",");
+  }
+  return env;
 }
 
 function spawnConnector(
