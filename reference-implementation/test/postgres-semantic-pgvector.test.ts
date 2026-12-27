@@ -715,7 +715,7 @@ if (POSTGRES_URL) {
   });
 
   // Same starvation shape, but after this connection's own HNSW index exists, so the
-  // candidate window is actually permitted. The truncation probe must still
+  // candidate window is actually permitted. A short window must still
   // fall back to the exact scoped scan rather than trusting a starved window.
   test("a rare authorized scope survives the candidate window once HNSW is built", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;

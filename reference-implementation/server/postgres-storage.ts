@@ -281,6 +281,14 @@ let lexicalPgSearchAvailability = "unavailable";
 const SEMANTIC_VECTOR_INDEXED_DIMENSIONS = 384;
 const SEMANTIC_HNSW_INDEX_NAME = "idx_pg_semantic_search_embedding_hnsw";
 const SEMANTIC_HOT_HNSW_INDEX_PREFIX = "idx_pg_semantic_hnsw_hot_";
+/** Up to this many entries a search compares each one, without an index: about 45 ms for 50,000. */
+export const SEMANTIC_EXACT_MAX_ROWS_DEFAULT = 50_000;
+/**
+ * How densely the index links its entries. Where many texts repeat, a search for an entry's own text
+ * missed it 1 time in 17 with pgvector's own values (16, 64), and 1 time in 400 with these. Measured with
+ * 170,000 entries, 13 % of them repeated. The index is 30 % larger, the build takes about 5 times as long.
+ */
+const SEMANTIC_HNSW_BUILD_OPTIONS = { m: 48, ef_construction: 128 } as const;
 
 /**
  * The catalog shape a semantic HNSW index must have to accelerate the
@@ -298,6 +306,8 @@ const SEMANTIC_HOT_HNSW_INDEX_PREFIX = "idx_pg_semantic_hnsw_hot_";
  */
 interface SemanticHnswIndexShape {
   accessMethod: string;
+  /** Built at least as densely as `SEMANTIC_HNSW_BUILD_OPTIONS`. An index that is not still answers searches. */
+  dense: boolean;
   indexExpression: string | null;
   indexPredicate: string | null;
   keyColumnCount: number;
@@ -317,6 +327,7 @@ const SEMANTIC_HNSW_INDEX_SHAPE_SELECT = `
          ix.indisvalid AS valid,
          ix.indisready AS ready,
          am.amname AS access_method,
+         idx.reloptions AS options,
          tbl.relname AS table_name,
          ix.indnkeyatts AS key_column_count,
          ix.indnatts AS total_column_count,
@@ -346,6 +357,12 @@ function readSemanticHnswIndexShape(row: Record<string, unknown> | undefined): S
   }
   return {
     accessMethod: String(row.access_method ?? ""),
+    dense: Object.entries(SEMANTIC_HNSW_BUILD_OPTIONS).every(([name, least]) =>
+      (Array.isArray(row.options) ? row.options : []).some((option) => {
+        const [key, value] = String(option).split("=");
+        return key === name && Number(value) >= least;
+      })
+    ),
     indexExpression: nullableCatalogText(row.index_expression),
     indexPredicate: nullableCatalogText(row.index_predicate),
     keyColumnCount: Number(row.key_column_count ?? 0),
@@ -720,7 +737,8 @@ function semanticVectorMigrationBatchSize() {
 
 function semanticHotHnswMinRows() {
   const parsed = Number.parseInt(process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS || "", 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : 10_000;
+  // A search below this size never asks the index.
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : SEMANTIC_EXACT_MAX_ROWS_DEFAULT;
 }
 
 
@@ -7290,8 +7308,8 @@ function semanticHotWorkMemKiB(rows: number): number {
   const configured = match ? Number(match[1]) * unit : 1024 * 1024;
   // PostgreSQL caps maintenance_work_mem at 2147483647 kB.
   const ceiling = configured > 2_147_483_647 ? 2_147_483_647 : configured > 0 ? configured : 1024 * 1024;
-  // Budget 1.7 kB per vector plus 20%, rounding to KiB. Aim for at least 256 MiB without exceeding the explicit ceiling.
-  const estimate = Math.ceil((rows * 2040) / 1024);
+  // Budget 3.1 kB per vector plus 20%, rounding to KiB. Aim for at least 256 MiB without exceeding the explicit ceiling.
+  const estimate = Math.ceil((rows * 3720) / 1024);
   return Math.min(Math.max(estimate, 256 * 1024), ceiling);
 }
 
@@ -7305,7 +7323,8 @@ export function semanticHnswCandidateBudgetMs(rows: number, measured: number | n
  * build path for both callers: the candidate loop, which sizes candidates
  * from the retention estimate, and the global-index retirer, which sizes the
  * connections its exact inventory found missing from that exact count.
- * Returns the updated measured build rate.
+ * A usable index that is not dense keeps answering searches until its dense
+ * successor is ready. Returns the updated measured build rate.
  */
 async function ensureSemanticHotHnswIndex(
   client: PoolClient,
@@ -7331,7 +7350,21 @@ async function ensureSemanticHotHnswIndex(
   await setSemanticHnswStatementTimeout(client, deadline);
   const readMatching = () => client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
   const candidates = await readMatching();
-  if (candidates.rows.some((r) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(r), predicate))) {
+  const usable = candidates.rows.flatMap((row) => {
+    const shape = readSemanticHnswIndexShape(row);
+    return isSemanticHnswIndexUsable(shape, predicate) ? [{ dense: shape?.dense === true, name: String(row.index_name) }] : [];
+  });
+  const thin = usable.filter((index) => !index.dense).map((index) => index.name);
+  const dropAll = (names: readonly string[], why: string) =>
+    names.reduce(async (preceding, name) => {
+      await preceding;
+      await setSemanticHnswStatementTimeout(client, deadline);
+      log(`[PDPP] Semantic index maintenance: dropping ${why.replace("%", `hot-source index ${name}`)}`);
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(name)}`);
+    }, Promise.resolve());
+  const replaced = "%, a denser one replaces it";
+  if (usable.length > thin.length) {
+    await dropAll(thin, replaced); // Left when the server stopped between a build and this drop.
     return rowsPerSecond; // A verified old name is already enough.
   }
   if (nameCollision) {
@@ -7343,24 +7376,18 @@ async function ensureSemanticHotHnswIndex(
     throw new Error(`index name ${indexName} is already used by another table; it was not dropped`);
   }
   const leftovers = new Set<string>();
-  if (existing) leftovers.add(indexName);
+  if (existing && !thin.includes(indexName)) leftovers.add(indexName);
   for (const item of candidates.rows) {
     const shape = readSemanticHnswIndexShape(item);
     const name = item.index_name;
-    if (shape?.tableName === "semantic_search_blob" && typeof name === "string" && name.startsWith(SEMANTIC_HOT_HNSW_INDEX_PREFIX)) {
+    if (shape?.tableName === "semantic_search_blob" && typeof name === "string" && name.startsWith(SEMANTIC_HOT_HNSW_INDEX_PREFIX) && !thin.includes(name)) {
       leftovers.add(name);
     }
   }
-  if (leftovers.size) {
-    await [...leftovers].reduce(async (preceding, name) => {
-      await preceding;
-      await setSemanticHnswStatementTimeout(client, deadline);
-      log(`[PDPP] Semantic index maintenance: dropping unusable hot-source index ${name} (shape or predicate mismatch)`);
-      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(name)}`);
-    }, Promise.resolve());
-  }
+  await dropAll([...leftovers], "unusable % (shape or predicate mismatch)");
+  const buildName = thin.includes(indexName) ? `${indexName}_dense` : indexName;
   const workMem = semanticHotWorkMemKiB(estimated);
-  log(`[PDPP] Semantic index maintenance: building hot-source index ${indexName} (${estimatedRows} rows, maintenance_work_mem=${workMem}kB)`);
+  log(`[PDPP] Semantic index maintenance: building hot-source index ${buildName} (${estimatedRows} rows, maintenance_work_mem=${workMem}kB)`);
   let buildError: unknown;
   let buildElapsed = 0;
   try {
@@ -7369,9 +7396,10 @@ async function ensureSemanticHotHnswIndex(
     const buildStarted = Date.now();
     await setSemanticHnswStatementTimeout(client, buildStarted + (configuredPostgresSemanticHnswBuildTimeoutMs() ?? semanticHnswCandidateBudgetMs(estimated, rowsPerSecond, metadataBudgetMs)));
     await client.query(
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(indexName)}
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(buildName)}
          ON semantic_search_blob
          USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
+         WITH (m = ${SEMANTIC_HNSW_BUILD_OPTIONS.m}, ef_construction = ${SEMANTIC_HNSW_BUILD_OPTIONS.ef_construction})
          WHERE connector_instance_id = ${sqlLiteral(instance)}
            AND vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
     );
@@ -7388,21 +7416,23 @@ async function ensureSemanticHotHnswIndex(
   deadline = Date.now() + metadataBudgetMs;
   await setSemanticHnswStatementTimeout(client, deadline);
   const built = await readMatching();
-  if (!built.rows.some((r) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(r), predicate))) {
-    const unusable = built.rows.some((r) => r.index_name === indexName && r.table_name === "semantic_search_blob");
-    if (unusable) {
+  const result = built.rows.find((r) => r.index_name === buildName && r.table_name === "semantic_search_blob");
+  const builtShape = readSemanticHnswIndexShape(result);
+  if (!(isSemanticHnswIndexUsable(builtShape, predicate) && builtShape?.dense)) {
+    if (result) {
       await setSemanticHnswStatementTimeout(client, deadline);
-      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(indexName)}`);
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(buildName)}`);
     }
-    throw buildError ?? new Error(`hot-source index ${indexName} did not pass the read gate after build`);
+    throw buildError ?? new Error(`hot-source index ${buildName} did not pass the read gate after build`);
   }
+  await dropAll(thin, replaced);
   if (buildElapsed > 0 && estimated > 0 && Number.isFinite(estimated)) {
     const measured = estimated / (buildElapsed / 1_000);
     // Keep the slower observed rate; a tiny build must not reset the
     // budget for a candidate large enough to spill to disk.
     const updatedRowsPerSecond = rowsPerSecond === null ? measured : Math.min(rowsPerSecond, measured);
     await client.query("UPDATE semantic_hnsw_index_build SET build_rows_per_second = $1 WHERE build_key = 'semantic_hnsw'", [updatedRowsPerSecond]);
-    log(`[PDPP] Semantic index maintenance: completed ${indexName}: ~${estimated} rows in ${(buildElapsed / 1_000).toFixed(1)}s (~${measured.toFixed(1)} rows/s)`);
+    log(`[PDPP] Semantic index maintenance: completed ${buildName}: ~${estimated} rows in ${(buildElapsed / 1_000).toFixed(1)}s (~${measured.toFixed(1)} rows/s)`);
     return updatedRowsPerSecond;
   }
   return rowsPerSecond;

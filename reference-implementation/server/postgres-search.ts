@@ -20,6 +20,7 @@ import {
   isPostgresSemanticVectorEmbedding,
   postgresBulkQuery,
   postgresQuery,
+  SEMANTIC_EXACT_MAX_ROWS_DEFAULT,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
 import { sumCountRows } from "./search-index-counts.ts";
@@ -44,19 +45,12 @@ export const POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL = `WITH ann AS MATERIALIZED 
               AND vector_dims(embedding) = 384
             ORDER BY embedding::vector(384) <=> $3::vector(384)
             LIMIT $4
-         ), scoped AS (
-           SELECT connector_id, connector_instance_id, scope_key, record_key, distance
-             FROM ann
-            WHERE scope_key COLLATE "C" = ANY($2::text[])
-            ORDER BY distance ASC, connector_id ASC, scope_key ASC, record_key ASC
-            LIMIT $5
          )
-         SELECT FALSE AS is_probe, connector_id, connector_instance_id, scope_key, record_key, distance,
-                NULL::bigint AS candidates_scanned
-           FROM scoped
-          UNION ALL
-         SELECT TRUE AS is_probe, NULL, NULL, NULL, NULL, NULL,
-                (SELECT COUNT(*) FROM ann)::bigint`;
+         SELECT connector_id, connector_instance_id, scope_key, record_key, distance
+           FROM ann
+          WHERE scope_key COLLATE "C" = ANY($2::text[])
+          ORDER BY distance ASC, connector_id ASC, scope_key ASC, record_key ASC
+          LIMIT $5`;
 
 type SearchEnvironment = NodeJS.ProcessEnv;
 
@@ -1937,7 +1931,38 @@ function postgresSemanticCandidateLimit(limit: number, { env = process.env }: En
 
 function postgresSemanticExactMaxRows({ env = process.env }: EnvironmentOptions = {}): number {
   const parsed = Number.parseInt(env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_EXACT_MAX_ROWS || "", 10);
-  return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 100_000) : 10_000;
+  return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 100_000) : SEMANTIC_EXACT_MAX_ROWS_DEFAULT;
+}
+
+/** When the index gives too few, every entry is compared up to this size: about 80 ms for 170,000. */
+const POSTGRES_SEMANTIC_SHORT_WINDOW_EXACT_MAX_ROWS = 200_000;
+
+/**
+ * The nearest entries of the requested scopes, by comparing each one. Through an HNSW index PostgreSQL
+ * can miss entries, and it takes that index whenever it may order by the distance directly. `OFFSET 0`
+ * makes it compute every distance first.
+ */
+export function postgresSemanticScopedSql({
+  dims,
+  mayUseIndex = false,
+  recordClause = "",
+}: {
+  dims: number;
+  mayUseIndex?: boolean;
+  recordClause?: string;
+}): string {
+  return `SELECT * FROM (
+         SELECT connector_id, connector_instance_id, scope_key, record_key,
+                (embedding::vector(${dims}) <=> $3::vector(${dims}))::float8 AS distance
+           FROM semantic_search_blob
+          WHERE connector_instance_id = $1
+            AND scope_key COLLATE "C" = ANY($2::text[])
+            AND vector_dims(embedding) = ${dims}
+            ${recordClause}
+          ${mayUseIndex ? "" : "OFFSET 0"}
+       ) AS entry
+       ORDER BY distance
+       LIMIT $4`;
 }
 
 function semanticStreamsFromScopeKeys(scopeKeys: readonly string[] | null | undefined): string[] {
@@ -2022,35 +2047,26 @@ async function postgresSemanticSearchVector({
     : null;
   // The candidate window takes a connector-wide ANN `LIMIT` before the grant
   // scope filter, so it approximates the scoped ranking. Completeness is
-  // guaranteed downstream by the truncation probe, which falls back to the
-  // exact scoped scan whenever the pre-scope cut could have discarded an
-  // authorized row — that probe, not this condition, is what makes the path
-  // safe.
+  // guaranteed downstream: a window that gives fewer rows than requested is
+  // never taken as the answer. That check, not this condition, is what makes
+  // the path safe.
   //
-  // This condition is the cost guard. The window is only worth attempting
-  // over a verified-canonical HNSW index; while that index is absent, still
-  // building, failed, or wrong-shaped, the windowed query degrades to a full
-  // sequential scan whose result the probe would then discard, so the search
-  // would pay for two scans to answer with the second. Go exact directly.
+  // This condition is the cost guard. Without a known size (a sync is running)
+  // the source may be large, so an index is used if there is one. The window is
+  // only worth attempting over a verified-canonical HNSW index; while that index
+  // is absent, still building, failed, or wrong-shaped, the windowed query
+  // degrades to a full sequential scan, so the search would pay for two scans to
+  // answer with the second. Go exact directly.
   const useCandidateWindow =
     broadProductionSearch &&
-    retainedEstimate !== null &&
-    retainedEstimate > postgresSemanticExactMaxRows() &&
+    (retainedEstimate === null || retainedEstimate > postgresSemanticExactMaxRows()) &&
     (await isPostgresSemanticInstanceHnswUsable(connectorInstanceId));
   const candidateLimit = useCandidateWindow ? postgresSemanticCandidateLimit(boundedLimit) : boundedLimit;
   // The HNSW default ef_search (40) would silently cap a larger overscan;
   // clamp to pgvector's [1, 1000] GUC range. Integer-validated above via
   // candidateLimit/boundedLimit (Number(...) || 200, Math.max 1).
   const efSearch = Math.min(Math.max(Math.trunc(candidateLimit), 40), 1000);
-  const exactScopedQuery = `SELECT connector_id, connector_instance_id, scope_key, record_key,
-              (embedding::vector(${dims}) <=> $3::vector(${dims}))::float8 AS distance
-       FROM semantic_search_blob
-       WHERE connector_instance_id = $1
-         AND scope_key COLLATE "C" = ANY($2::text[])
-         AND vector_dims(embedding) = ${dims}
-         ${recordClause}
-       ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
-       LIMIT $4`;
+  const exactScopedQuery = postgresSemanticScopedSql({ dims, recordClause });
   const result = await withPostgresTransaction(async (client) => {
     await client.query(`SET LOCAL hnsw.ef_search = ${efSearch}`);
     if (isPostgresSemanticIterativeScanSupported()) {
@@ -2064,32 +2080,28 @@ async function postgresSemanticSearchVector({
       // scans. Keep the ANN boundary at the connector, then apply the grant
       // scope filter to that bounded candidate set. Scope keys are still
       // enforced before rows leave the database.
-      // `candidates_scanned` rides on a UNION-ed probe row rather than on the
-      // result rows: the case that matters most is the one where scope
-      // filtering leaves NO rows at all, and a per-row column would then have
-      // nowhere to live and would read as "nothing was truncated" — exactly
-      // backwards. The probe row is tagged and stripped below.
       // Bind the concrete instance while PostgreSQL is proving the partial predicate.
       await client.query("SET LOCAL plan_cache_mode = force_custom_plan");
       const windowed = await client.query(
         POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL,
         [connectorInstanceId, scopeKeys, params[2], candidateLimit, boundedLimit]
       );
-      const probeRow = windowed.rows.find((row) => row.is_probe === true);
-      const scopedRows = windowed.rows.filter((row) => row.is_probe !== true);
-      // The window answers the request only when it did not have to truncate,
-      // or when it still filled the requested limit after scope filtering.
-      // Otherwise the caller's scope is rare enough inside this connector that
-      // the pre-scope cut discarded authorized rows, so re-run exactly.
-      const candidatesScanned = Number(probeRow?.candidates_scanned ?? 0);
-      const truncated = candidatesScanned >= candidateLimit;
-      if (!truncated || scopedRows.length >= boundedLimit) {
-        return { ...windowed, rowCount: scopedRows.length, rows: scopedRows };
+      // The window answers the request only when it filled the requested limit
+      // after scope filtering. Otherwise the caller's scope is rare enough
+      // inside this connector that the pre-scope cut discarded authorized rows,
+      // or the index gave out early, which it does without a sign: the source
+      // is known to hold more than the window.
+      if (windowed.rows.length >= boundedLimit) {
+        return windowed;
+      }
+      if (retainedEstimate === null || retainedEstimate > POSTGRES_SEMANTIC_SHORT_WINDOW_EXACT_MAX_ROWS) {
+        // Too many to compare each one: PostgreSQL chooses the way, and the longer answer counts.
+        const planned = await client.query(postgresSemanticScopedSql({ dims, mayUseIndex: true }), params);
+        return planned.rows.length >= windowed.rows.length ? planned : windowed;
       }
     }
-    // Secondary tie-break keys stay out of ORDER BY (they would disqualify
-    // the ANN index); the <= LIMIT rows are re-sorted below under the same
-    // total order the JSONB brute-force path used.
+    // The <= LIMIT rows are re-sorted below under the same total order the
+    // JSONB brute-force path used.
     return client.query(exactScopedQuery, params);
   });
   return result.rows
