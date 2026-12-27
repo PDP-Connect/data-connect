@@ -604,7 +604,16 @@ test("a kind of data the owner left out is in no report and holds nothing back; 
     streams: TWO_STREAM_MANIFEST.streams.map((stream) => ({ ...stream, coverage_strategy: "full_inventory" })),
   };
   const { ownerToken, connectorId } = await setupConnector(asUrl, manifest);
-  const { connectorPath, cleanup } = createTestConnector([
+  // It sends both kinds in every run, asked or not.
+  const connectorSending = (otherKey: string) => createTestConnector([
+    {
+      data: { id: otherKey, value: "b" },
+      emitted_at: "2026-05-19T00:00:00.000Z",
+      key: otherKey,
+      stream: "other_items",
+      type: "RECORD",
+    },
+    { cursor: { last: otherKey }, stream: "other_items", type: "STATE" },
     {
       data: { id: "i1", value: "a" },
       emitted_at: "2026-05-19T00:00:00.000Z",
@@ -623,13 +632,14 @@ test("a kind of data the owner left out is in no report and holds nothing back; 
       type: "DETAIL_COVERAGE",
     } as ConnectorTestMessage,
     { cursor: { last: "i1" }, stream: "items", type: "STATE" },
-    { records_emitted: 1, status: "succeeded", type: "DONE" },
+    { records_emitted: 2, status: "succeeded", type: "DONE" },
   ]);
   interface Detail extends ConnectorDetailBody {
     connection_health?: { axes?: { coverage?: string } };
     left_out_streams?: string[];
   }
-  const sync = async () => {
+  const sync = async (otherKey: string) => {
+    const { connectorPath, cleanup } = connectorSending(otherKey);
     const result = await runConnector({
       admitRunConnection: fakeAdmitRunConnection(),
       collectionMode: "full_refresh",
@@ -641,7 +651,7 @@ test("a kind of data the owner left out is in no report and holds nothing back; 
       persistState: true,
       rsUrl: `http://localhost:${server.rsPort}`,
       state: null,
-    });
+    }).finally(cleanup);
     assert.equal(result.status, "succeeded");
     // A page claims "complete" only from evidence that maintenance has brought up to date.
     const system = systemScope("bring the evidence up to date in a test");
@@ -650,7 +660,7 @@ test("a kind of data the owner left out is in no report and holds nothing back; 
     return (await fetchJson<Detail>(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}`)).body;
   };
   try {
-    const kept = await sync();
+    const kept = await sync("o1");
     assert.deepEqual(Object.keys(indexEntries(kept.collection_report)).sort(), ["items", "other_items"]);
     assert.equal(kept.connection_health?.axes?.coverage, "unknown", "nothing says that other_items was read");
     assert.equal(kept.left_out_streams, undefined);
@@ -671,12 +681,16 @@ test("a kind of data the owner left out is in no report and holds nothing back; 
       connectorInstanceId,
       revision,
     });
-    const leftOut = await sync();
+    const leftOut = await sync("o2");
     assert.deepEqual(Object.keys(indexEntries(leftOut.collection_report)), ["items"]);
     assert.deepEqual(leftOut.left_out_streams, ["other_items"]);
     assert.equal(leftOut.connection_health?.axes?.coverage, "complete");
+    const stored = await fetchJson<{ data: { id: string }[] }>(
+      `http://localhost:${server.rsPort}/v1/streams/other_items/records?connector_id=${encodeURIComponent(connectorId)}`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    assert.deepEqual(stored.body.data.map((record) => record.id), ["o1"], "what was stored stays, and nothing is added");
   } finally {
-    cleanup();
     await closeServer(server);
   }
 });

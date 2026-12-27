@@ -753,3 +753,19 @@ test(
     }
   })
 );
+
+test(
+  "settings that cannot be read are never replaced without the owner: what they limited is not known",
+  withDb(async () => {
+    seedConnectorInstance("cin_slack_1");
+    const store = createSqliteConnectorInstanceConfigStore();
+    const tuning = { baseEpoch: 1, connectorInstanceId: "cin_slack_1", provenance: OWNER_PROVENANCE };
+    const active = await store.propose({ ...tuning, baseRevision: 0, config: { SKIP_FILES: true } });
+    assert.equal(active.status, "active");
+    getDb()
+      .prepare("UPDATE connector_instance_config_revisions SET config_json = '[' WHERE revision = ?")
+      .run(active.revision);
+    const replacement = await store.propose({ ...tuning, baseRevision: active.revision, config: { SKIP_FILES: false } });
+    assert.equal(replacement.status, "proposed");
+  })
+);

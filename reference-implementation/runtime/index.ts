@@ -2223,6 +2223,7 @@ function validateDetailCoverageAgainstManifest(
 function validateDetailCoverageMessage(
   msg: ConnectorMessage,
   scopeByStream: ScopeByStream,
+  leftOut: ReadonlySet<string>,
   manifestStateStreamByStream: Map<string, string>,
   manifestDetailParentStreamsByStream: Map<string, Set<string>>
 ): void {
@@ -2233,7 +2234,10 @@ function validateDetailCoverageMessage(
   if (!msg.state_stream) {
     throw new Error("Connector emitted invalid DETAIL_COVERAGE.state_stream: expected non-empty string");
   }
-  validateOptionalScopedStream(msg.state_stream, "DETAIL_COVERAGE", scopeByStream);
+  // A kept stream may be counted against a parent that the owner left out: the count is still about the kept one.
+  if (!leftOut.has(msg.state_stream as string)) {
+    validateOptionalScopedStream(msg.state_stream, "DETAIL_COVERAGE", scopeByStream);
+  }
   requireOptionalNonEmptyString(msg.stream, "DETAIL_COVERAGE.stream");
   if (!msg.stream) {
     throw new Error("Connector emitted invalid DETAIL_COVERAGE.stream: expected non-empty string");
@@ -6004,6 +6008,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       validateDetailCoverageMessage(
         msg,
         scopeByStream,
+        leftOut,
         manifestStateStreamByStream,
         manifestDetailParentStreamsByStream
       );
@@ -7577,6 +7582,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         enforceHostBlobDecision(hostBlobAcceptance.decide({ kind: "message", type: msg.type }));
       }
       const handler = msg.type ? protocolHandlers[msg.type] : undefined;
+      if (handler && typeof msg.stream === "string" && leftOut.has(msg.stream)) {
+        // Not asked for, sent anyway: nothing of it is stored, and the kinds the owner keeps still arrive.
+        // DONE counts what the connector sent, stored or not.
+        totalEmitted += msg.type === "RECORD" ? 1 : 0;
+        return;
+      }
       if (handler) {
         await handler(msg);
         return;

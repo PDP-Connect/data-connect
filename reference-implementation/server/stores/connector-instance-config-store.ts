@@ -159,15 +159,15 @@ function deriveOptionKind(connectorId: string, config: Record<string, unknown>):
 
 /**
  * What a proposal changes against the settings in force, as key and new value (`null`: taken away). A setting the owner
- * confirmed before and that stays as it is needs no second answer. Unreadable settings confirm nothing, so then
- * everything counts as changed.
+ * confirmed before and that stays as it is needs no second answer. What unreadable settings limited is not known, so
+ * nothing is reported and replacing them always waits for the owner.
  */
 function changesAgainst(active: RevisionRow | undefined, config: Record<string, unknown>): Record<string, unknown> {
   let before: Record<string, unknown> = {};
   try {
     before = active ? mapRevisionRow(active).config : {};
   } catch {
-    return config;
+    return {};
   }
   return Object.fromEntries(
     [...new Set([...Object.keys(before), ...Object.keys(config)])]

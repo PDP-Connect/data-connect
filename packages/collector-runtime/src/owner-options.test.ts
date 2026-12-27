@@ -23,10 +23,14 @@ process.stdin.once("data", (chunk) => {
   const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
   const left = (process.env.FIXTURE_EXCLUDE ?? "").split(",");
   const folders = ["work", "private"].filter((folder) => !left.includes(folder));
+  if (process.env.FIXTURE_UNASKED) {
+    write({ type: "RECORD", stream: "tool_calls", key: "unasked", data: { folder: "x" }, emitted_at: new Date().toISOString() });
+    write({ type: "STATE", stream: "tool_calls", cursor: { at: 1 } });
+  }
   for (const folder of folders) {
     write({ type: "RECORD", stream: "messages", key: folder, data: { folder }, emitted_at: new Date().toISOString() });
   }
-  write({ type: "DONE", status: "succeeded", records_emitted: folders.length });
+  write({ type: "DONE", status: "succeeded", records_emitted: folders.length + (process.env.FIXTURE_UNASKED ? 1 : 0) });
 });
 `;
 
@@ -71,14 +75,14 @@ async function startFixture(t: TestContext) {
     http.close();
     await rm(root, { force: true, recursive: true });
   });
-  const run = (streams: readonly string[] = ["messages"]) =>
+  const run = (streams: readonly string[] = ["messages"], env: Record<string, string> = {}) =>
     runCollectorConnector({
       baseUrl: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
       connector: {
         args: [connectorPath, startsPath],
         command: process.execPath,
         connector_id: "fixture-folders",
-        env: { FIXTURE_EXCLUDE: "work" },
+        env: { FIXTURE_EXCLUDE: "work", ...env },
         optionNames: ["FIXTURE_EXCLUDE"],
         protocol_capabilities: [],
         runtime_requirements: { bindings: {} },
@@ -162,6 +166,16 @@ test("a server can only set what the connector declares, and nothing is passed o
     await assert.rejects(run(), /has a setting that DataConnect on this computer does not know/u);
   }
   assert.deepEqual(await starts(), [], "no connector was started");
+});
+
+test("a kind that the owner left out is not stored either when the connector sends it unasked", async (t) => {
+  const { run, server } = await startFixture(t);
+  server.answer = { connector_options: null, left_out_streams: ["tool_calls"] };
+  await run(["messages", "tool_calls"], { FIXTURE_UNASKED: "1" });
+  assert.deepEqual(server.sent, ["private"], "what the owner keeps still arrives");
+  server.answer = { connector_options: null, left_out_streams: [] };
+  await run(["messages", "tool_calls"], { FIXTURE_UNASKED: "1" });
+  assert.ok(server.sent.includes("unasked"));
 });
 
 test("a kind of data that the owner left out is not asked for, and comes back when the owner keeps it again", async (t) => {

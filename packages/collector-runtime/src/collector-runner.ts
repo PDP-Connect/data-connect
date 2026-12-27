@@ -724,6 +724,8 @@ interface CollectorConnectorSpecExtra {
   readonly scope?: CollectionScope | null;
   /** Streams whose enumeration honors source roots. */
   readonly sourceRootScopableStreams?: readonly string[];
+  /** Streams the owner left out of this source. A record of one is not stored, also when the connector sends it. */
+  readonly leftOutStreams?: readonly string[];
   /** Streams the collector should request from the connector. */
   readonly streams: readonly string[];
   /** Optional explicit stream backfills requested from the connector. */
@@ -1140,7 +1142,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     const declaredScope = readCollectionScopeFromState(priorState) ?? config.connector.scope ?? null;
     const scopedConfig: CollectorRunConfig = {
       ...config,
-      connector: { ...config.connector, scope: declaredScope, streams: priorStateProjection.streams },
+      connector: { ...config.connector, leftOutStreams: priorStateProjection.leftOutStreams, scope: declaredScope, streams: priorStateProjection.streams },
     };
     const streamResult = await streamConnectorIntoOutbox({
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
@@ -1663,6 +1665,7 @@ async function readPriorStateOrBlock(input: {
   state: Readonly<Record<string, unknown>>;
   stateBase: StateBase | null;
   storesConditionalRecords: boolean;
+  leftOutStreams: readonly string[];
   streams: readonly string[];
 }> {
   try {
@@ -1681,6 +1684,7 @@ async function readPriorStateOrBlock(input: {
       state,
       stateBase: storesStateChanges(projection) && typeof version === "string" ? { state, version } : null,
       storesConditionalRecords: storesConditionalRecords(projection),
+      leftOutStreams: projection.left_out_streams ?? [],
       streams: keptStreams(input.config.connector.streams, projection),
     };
   } catch (error) {
@@ -2203,6 +2207,11 @@ async function streamConnectorIntoOutbox(
     notifyOnMessage(message);
     if (done !== null) {
       throw new Error(`${input.config.connector.connector_id} emitted ${message.type} after terminal DONE`);
+    }
+    if ("stream" in message && message.stream && input.config.connector.leftOutStreams?.includes(message.stream)) {
+      // Not asked for, sent anyway. DONE counts what the connector sent, stored or not.
+      recordsObserved += message.type === "RECORD" ? 1 : 0;
+      return;
     }
     if (message.type === "RECORD") {
       recordsObserved += 1;
