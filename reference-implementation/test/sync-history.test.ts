@@ -275,7 +275,17 @@ async function checkDaysCarryTheirSyncs(backend: "sqlite" | "postgres", write: W
   for (const [connection, count] of [["a", 51], ["b", 50]] as const) {
     for (let index = 0; index < count; index += 1) await add(`full-${connection}-${index}`, connection, "succeeded", new Date(Date.parse("2026-06-10T00:00:00.000Z") + index * 60_000).toISOString());
   }
+  // Ended in the same moment, and named against the order in which they were written.
+  for (const id of ["tie-z", "tie-m", "tie-b"]) await add(id, "a", "succeeded", "2026-06-11T12:00:00.000Z");
   const scope = personScopeFromCheckedSubject("owner_local", "owner_session");
+  const tied: (string | null)[] = [];
+  for (let cursor: string | null | undefined; cursor !== null; ) {
+    const page = await readSyncHistory({ day: "2026-06-11", first: "2026-06-11", last: "2026-06-11", offset: 0, connection_id: "a", limit: 1, scope, ...(cursor ? { cursor } : {}) }, backend);
+    assert.ok(page.mode === "syncs");
+    tied.push(...page.data.map((row) => row.id));
+    cursor = page.next_cursor;
+  }
+  assert.deepEqual(tied, ["tie-b", "tie-m", "tie-z"], "page by page, every sync of one moment comes once");
   let compared = 0;
   for (const zone of [{ offset: 0 }, { offset: -330 }, { offset: 0, time_zone: "America/Chicago" }, { offset: 0, time_zone: "Europe/Berlin" }]) {
     for (const [first, last] of [["2026-03-05", "2026-03-13"], ["2026-03-26", "2026-04-02"], ["2026-10-22", "2026-10-29"], ["2026-10-30", "2026-11-05"], ["2026-06-09", "2026-06-11"]] as const) {
@@ -292,14 +302,15 @@ async function checkDaysCarryTheirSyncs(backend: "sqlite" | "postgres", write: W
           assert.notEqual(row.connection_id, "theirs");
           compared += row.syncs?.length ?? 0;
         }
-        if (first === "2026-06-09" && zone.offset === 0 && !zone.time_zone) assert.equal(together.data.find((row) => row.connection_id === "a")?.more_syncs, true);
+        if (first === "2026-06-09" && zone.offset === 0 && !zone.time_zone) assert.equal(together.data.find((row) => row.connection_id === "a" && row.day === "2026-06-10")?.more_syncs, true);
       }
     }
   }
   assert.ok(compared > 500, `compared ${compared} syncs`);
-  for (const wrong of [{ day: "2026-06-10", connection_id: "a" }, { run_id: "full-a-1" }, { each_sync: true, connection_id: "a" }]) {
-    await assert.rejects(() => readSyncHistory({ first: "2026-06-10", last: "2026-06-10", offset: 0, scope, with_syncs: true, ...wrong }, backend), RangeError);
+  for (const wrong of [{ day: "2026-06-10", connection_id: "a" }, { run_id: "full-a-1" }, { each_sync: true, connection_id: "a" }, { days: 32 }]) {
+    await assert.rejects(() => readSyncHistory({ first: "2026-06-10", last: "2026-06-10", offset: 0, scope, days: 7, with_syncs: true, ...wrong }, backend), RangeError);
   }
+  await assert.rejects(() => readSyncHistory({ first: "2026-06-10", last: "2026-06-10", offset: 0, scope, with_syncs: true }, backend), RangeError, "without a number of days");
 }
 
 test("SQLite: days that carry their syncs hold what one request for each day and connection gives", async () => {

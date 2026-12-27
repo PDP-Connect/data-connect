@@ -67,7 +67,7 @@ function syncEntry({ raw_error, typed_reason, connector_error, gaps, owns_run, .
 export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<SyncHistory> {
   const { personId } = requirePersonScope(input.scope);
   historyBounds(input);
-  if (input.with_syncs && (input.day || input.run_id || input.each_sync || input.cursor)) throw new HistoryInputError("Only a list of days carries its syncs");
+  if (input.with_syncs && (input.day || input.run_id || input.each_sync || input.cursor || !input.days || input.days > 31)) throw new HistoryInputError("Only a list of at most 31 days carries its syncs");
   const cursor = input.cursor ? decodeHistoryPageCursor(input.cursor, /^\d{1,19}$/) : null;
   if (cursor && BigInt(cursor[1]) > BigInt("9223372036854775807")) throw new HistoryInputError("Invalid cursor");
   const page = !input.day && !input.run_id && input.days ? await historyDates(input, backend, query, "FROM run_history", time,
@@ -90,7 +90,7 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     values.push(personId);
     const rows = await historyRows<EntryRow>(`SELECT ${entryColumns} FROM run_history
       WHERE ${where} AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
-      ORDER BY ${time} DESC, id DESC LIMIT ?`, [personId, ...values, limit + 1], backend, query);
+      ORDER BY ${time} DESC, run_history.id DESC LIMIT ?`, [personId, ...values, limit + 1], backend, query);
     const entries = rows.map(syncEntry);
     return historyPage(entries, limit, "syncs", (row) => Buffer.from(JSON.stringify([row.at, row.history_id])).toString("base64url"));
   }
