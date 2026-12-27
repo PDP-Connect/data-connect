@@ -22,17 +22,18 @@ export async function loadSyncHistory(params: Record<string,string | undefined>)
       model.history.data=model.history.data.filter(row=>shown.includes(row.day));
     }
     if (params.connection_id) { model.now = []; }
-    const {days, ...shownRuns} = await loadHistoryRuns(model.history.mode === "days" ? model.history.data : [],offset,params.demo,offset,onlyProblems);
+    const {days, ...shownRuns} = loadHistoryRuns(model.history.mode === "days" ? model.history.data : [],offset,params.demo,onlyProblems);
     if(model.history.mode==="days") { model.history.data=days; }
     return { ...model, nowUnread: false, offset, zone: offset, dateNow, language, ...shownRuns };
   }
-  const [history,sources] = await Promise.all([
-    listSyncHistory({ ...historyRange(offset, dateNow, zone), days: 7, ...(params.before ? {before:params.before} : {}), ...(params.date ? {last:params.date} : {}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
-    loadHistorySources(true,offset),
+  const sourcesRead = loadHistorySources(true,offset);
+  const [history,sources,current] = await Promise.all([
+    listSyncHistory({ ...historyRange(offset, dateNow, zone), days: 7, with_syncs: true, ...(params.before ? {before:params.before} : {}), ...(params.date ? {last:params.date} : {}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
+    sourcesRead,
+    sourcesRead.then(currentRunsOrUnread),
   ]);
   if(history.mode === "days") { history.data=withCurrentSourceState(history.data,sources).filter(row=>!onlyProblems || syncDayProblem(row)); }
-  const current = await currentRunsOrUnread(sources);
-  const {days, ...shownRuns} = await loadHistoryRuns(history.mode === "days" ? history.data : [],offset,undefined,zone,onlyProblems);
+  const {days, ...shownRuns} = loadHistoryRuns(history.mode === "days" ? history.data : [],offset,undefined,onlyProblems);
   if(history.mode === "days") { history.data=days; }
   return { history, sources, now: (current ?? []).filter(row => !params.connection_id || row.connection === params.connection_id), nowUnread: current === null, offset, zone, dateNow, language, ...shownRuns };
 }

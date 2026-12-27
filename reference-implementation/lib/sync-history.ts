@@ -4,7 +4,7 @@ import { type PersonScope, requirePersonScope } from "../server/person-scope.ts"
 import { decodeHistoryPageCursor, HistoryInputError, historyDates, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export type SyncOutcome = "finished" | "failed" | "stopped" | "interrupted" | "could_not_start" | "syncing";
 /** What a client asks for. */
-export interface SyncHistoryQuery extends HistoryInput { only_problems?: boolean; run_id?: string }
+export interface SyncHistoryQuery extends HistoryInput { only_problems?: boolean; run_id?: string; /** Each day of a list of days also carries its newest single syncs. */ with_syncs?: boolean }
 /** `scope` is the person reading: history lists only runs of connections that person owns. */
 export interface SyncHistoryInput extends SyncHistoryQuery { scope: PersonScope; /** List single syncs, newest first, over the whole range. Like a single day, it needs a connection. */ each_sync?: boolean }
 export interface SyncEvidence { reason: string | null; error: string | null; connector_error: unknown }
@@ -15,6 +15,8 @@ export interface SyncDay {
   could_not_start: number; records: number; last_at: string | null;
   last_outcome: SyncOutcome | null; last_trigger?: string | null; last_run_id?: string | null; manual: number; cause: string | null;
   evidence?: SyncEvidence; missing?: SyncMissing[];
+  /** With `with_syncs`: the syncs a request for this one day and connection lists on its first page, and whether it has more. */
+  syncs?: SyncEntry[]; more_syncs?: boolean;
 }
 export interface SyncEntry {
   id: string | null; history_id: string; connection_id: string; connector_id: string;
@@ -49,9 +51,23 @@ const time = "coalesce(completed_at, started_at)";
 const ownedConnection = "connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)";
 const ran = "status IN ('succeeded','failed','cancelled','abandoned')";
 const outcome = `CASE status WHEN 'succeeded' THEN 'finished' WHEN 'cancelled' THEN 'stopped' WHEN 'abandoned' THEN 'interrupted' WHEN 'skipped' THEN 'could_not_start' WHEN 'surface_failed' THEN 'could_not_start' WHEN 'running' THEN 'syncing' ELSE 'failed' END`;
+/** One sync as the lists show it. The first value to bind is the person reading. */
+const entryColumns = `run_id AS id, CAST(id AS TEXT) AS history_id,
+      connector_instance_id AS connection_id, connector_id, ${time} AS at, started_at, completed_at,
+      ${outcome} AS outcome, records_emitted AS records, trigger_kind AS trigger,
+      coalesce(failure_reason, terminal_reason, error) AS cause,
+      coalesce(failure_reason, terminal_reason) AS typed_reason, error AS raw_error, connector_error_json AS connector_error, known_gaps_json AS gaps,
+      CASE WHEN (SELECT owner_subject_id FROM connector_instances WHERE connector_instances.connector_instance_id = run_history.connector_instance_id) = ? THEN 1 ELSE 0 END AS owns_run`;
+type EntryRow = Omit<SyncEntry, "viewer_is_run_owner"> & { raw_error: string | null; typed_reason: string | null; connector_error: unknown; gaps: unknown; owns_run: number | string };
+function syncEntry({ raw_error, typed_reason, connector_error, gaps, owns_run, ...row }: EntryRow): SyncEntry {
+  return { ...row, viewer_is_run_owner: Number(owns_run) === 1,
+    // The typed slot holds only the structured reason columns. A legacy row with neither keeps its text in `error`.
+    evidence: { reason: typed_reason, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) };
+}
 export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<SyncHistory> {
   const { personId } = requirePersonScope(input.scope);
   historyBounds(input);
+  if (input.with_syncs && (input.day || input.run_id || input.each_sync || input.cursor)) throw new HistoryInputError("Only a list of days carries its syncs");
   const cursor = input.cursor ? decodeHistoryPageCursor(input.cursor, /^\d{1,19}$/) : null;
   if (cursor && BigInt(cursor[1]) > BigInt("9223372036854775807")) throw new HistoryInputError("Invalid cursor");
   const page = !input.day && !input.run_id && input.days ? await historyDates(input, backend, query, "FROM run_history", time,
@@ -72,17 +88,10 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
       values.push(cursor[0], cursor[0], cursor[1]);
     }
     values.push(personId);
-    const rows = await historyRows<Omit<SyncEntry, "viewer_is_run_owner"> & { raw_error: string | null; typed_reason: string | null; connector_error: unknown; gaps: unknown; owns_run: number | string }>(`SELECT run_id AS id, CAST(id AS TEXT) AS history_id,
-      connector_instance_id AS connection_id, connector_id, ${time} AS at, started_at, completed_at,
-      ${outcome} AS outcome, records_emitted AS records, trigger_kind AS trigger,
-      coalesce(failure_reason, terminal_reason, error) AS cause,
-      coalesce(failure_reason, terminal_reason) AS typed_reason, error AS raw_error, connector_error_json AS connector_error, known_gaps_json AS gaps,
-      CASE WHEN (SELECT owner_subject_id FROM connector_instances WHERE connector_instances.connector_instance_id = run_history.connector_instance_id) = ? THEN 1 ELSE 0 END AS owns_run FROM run_history
+    const rows = await historyRows<EntryRow>(`SELECT ${entryColumns} FROM run_history
       WHERE ${where} AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
       ORDER BY ${time} DESC, id DESC LIMIT ?`, [personId, ...values, limit + 1], backend, query);
-    const entries = rows.map(({ raw_error, typed_reason, connector_error, gaps, owns_run, ...row }) => ({ ...row, viewer_is_run_owner: Number(owns_run) === 1,
-      // The typed slot holds only the structured reason columns. A legacy row with neither keeps its text in `error`.
-      evidence: { reason: typed_reason, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) }));
+    const entries = rows.map(syncEntry);
     return historyPage(entries, limit, "syncs", (row) => Buffer.from(JSON.stringify([row.at, row.history_id])).toString("base64url"));
   }
   values.push(personId);
@@ -118,6 +127,24 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     // The typed slot holds only the structured reason columns; see the per-run query above.
     return { ...fields, evidence: { reason: typed_reason, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) } as unknown as SyncDay;
   }).filter((row) => !input.only_problems || row.failed + row.stopped + row.interrupted > 0 || Boolean(row.missing?.length));
+  if (input.with_syncs) {
+    // One statement for the whole range, so a page of many days and connections is not one request for each of them.
+    const limit = historyLimit(input);
+    const entries = await historyRows<EntryRow & { day: string; newest: number | string }>(`SELECT * FROM (SELECT ${day} AS day, ${entryColumns},
+        ROW_NUMBER() OVER (PARTITION BY ${day}, connector_instance_id ORDER BY ${time} DESC, id DESC) AS newest
+      FROM run_history WHERE ${where} AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)) AS ranked WHERE newest <= ? ORDER BY newest`, [personId, ...values, limit + 1], backend, query);
+    const lists = new Map<string, SyncEntry[]>();
+    for (const { day: entryDay, newest: _newest, ...entry } of entries) {
+      const key = `${entryDay} ${entry.connection_id}`;
+      const list = lists.get(key);
+      if (list) list.push(syncEntry(entry)); else lists.set(key, [syncEntry(entry)]);
+    }
+    for (const row of data) {
+      const list = lists.get(`${row.day} ${row.connection_id}`) ?? [];
+      row.syncs = list.slice(0, limit);
+      row.more_syncs = list.length > limit;
+    }
+  }
   return { mode: "days", data, has_more: Boolean(page?.dates.before_day), next_cursor: null, ...page?.dates };
 }
 /** One connection's syncs, newest first, over its whole history: what a day of the page lists, without naming a day. */

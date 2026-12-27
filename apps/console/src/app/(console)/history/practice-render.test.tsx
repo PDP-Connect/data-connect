@@ -37,7 +37,7 @@ for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain
   assert.equal(model.history.mode, "days");
   const days = visibleDays(model.history.data, historyDayCount());
   const rows = model.history.data.filter((row) => days.includes(row.day));
-  const { runs, moreRuns } = await loadHistoryRuns(rows, 120, state);
+  const { runs, moreRuns } = loadHistoryRuns(rows, 120, state);
   const document = assertPlain(
     <DailySyncsView language="en-US"
       current={model.now}
@@ -69,8 +69,8 @@ test("only problems keeps the syncs that failed, and no day without one", async 
   const { loadHistoryRuns } = await import("../syncs/load-history-runs.ts");
   const { history } = syncPractice("mixed", 120);
   if (history.mode !== "days") throw new Error("mode");
-  const all = await loadHistoryRuns(history.data, 120, "mixed");
-  const problems = await loadHistoryRuns(history.data, 120, "mixed", 120, true);
+  const all = loadHistoryRuns(history.data, 120, "mixed");
+  const problems = loadHistoryRuns(history.data, 120, "mixed", true);
   assert.ok(all.runs.some((run) => run.outcome === "finished" && !run.missing?.length));
   assert.ok(problems.runs.some((run) => run.outcome === "failed"));
   assert.equal(problems.runs.some((run) => run.outcome === "finished" && !run.missing?.length), false);

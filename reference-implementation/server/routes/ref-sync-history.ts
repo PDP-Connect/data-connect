@@ -49,7 +49,7 @@ export function mountRefSyncHistory(app: HistoryRouteApp, ctx: SyncHistoryRouteC
   app.get("/_ref/sync-history", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: HistoryRequest, res: HistoryResponse) => {
     try {
       const input = parseHistoryInput(req.query ?? {});
-      return res.json(await readSyncHistory({ ...input, scope: ownPersonScope(req), only_problems: req.query?.only_problems === "true", ...(req.query?.run_id ? { run_id: String(req.query.run_id) } : {}) }));
+      return res.json(await readSyncHistory({ ...input, scope: ownPersonScope(req), only_problems: req.query?.only_problems === "true", with_syncs: req.query?.with_syncs === "true", ...(req.query?.run_id ? { run_id: String(req.query.run_id) } : {}) }));
     } catch (error) {
       if (error instanceof HistoryInputError) return ctx.pdppError(res, 400, "invalid_request", error.message);
       return ctx.handleError(res, error);
