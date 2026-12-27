@@ -25,6 +25,7 @@
 // is the persistence seam only.
 
 import { randomUUID } from "node:crypto";
+import { readLatestProductHistory, readScheduledFailureStreaks } from "./sqlite-scheduler-history.ts";
 import { historyCountParameter } from "../../runtime/scheduler/history-count.ts";
 
 import {
@@ -35,6 +36,7 @@ import {
   getOne,
   iterateDynamicSqlAcknowledged,
   referenceQueries,
+  transaction,
   writeTransaction,
 } from "../../lib/db.ts";
 import { HISTORY_IMPORT_ROWS, readHistoryContinuation } from "../../lib/history-import.ts";
@@ -1156,42 +1158,14 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     },
 
     listLatestRunHistoryForProductByConnectionIds(connectorInstanceIds, status = null) {
-      const chunks = connectionIdChunks(connectorInstanceIds);
-      if (chunks.length === 0) {
-        return [];
-      }
-      const rows: ProductRunHistoryRecord[] = [];
-      for (const ids of chunks) {
-        // REVIEWED-DYNAMIC: SQLite has no bound array type; this ranks one
-        // history row per bound page connection id, EVERY run kind (no
-        // scheduler_managed filter). `status = null` includes `running`
-        // rows so the caller can compose the live-lease overlay; a
-        // non-null status (e.g. "succeeded") filters same as the
-        // scheduler-scoped reader — a `running` row never matches a
-        // non-null status filter, so the overlay is only reachable
-        // through the unfiltered call.
-        rows.push(
-          ...[
-            ...iterateDynamicSqlAcknowledged<SchedulerRunHistoryRow>(
-              `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
-             FROM (
-               SELECT ${PRODUCT_RUN_HISTORY_COLUMNS},
-                 ROW_NUMBER() OVER (
-                   PARTITION BY connector_instance_id
-                   ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
-                 ) AS row_rank
-               FROM run_history
-               WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
-                 AND (? IS NULL OR status = ?)
-            ) ranked
-             WHERE row_rank = 1
-             ORDER BY connector_id ASC, connector_instance_id ASC`,
-              [...ids, status, status]
-            ),
-          ].map(rowToProductRunHistoryRecord)
-        );
-      }
-      return rows.sort(
+      // REVIEWED-DYNAMIC: the helper takes the same already-bound page ids and
+      // optional status as the previous ranking query, using one index seek
+      // per id instead of reading every historical row.
+      return connectionIdChunks(connectorInstanceIds).flatMap((ids) =>
+        transaction(() => readLatestProductHistory<SchedulerRunHistoryRow>(
+          iterateDynamicSqlAcknowledged, ids, PRODUCT_RUN_HISTORY_COLUMNS, status, false
+        ))
+      ).map(rowToProductRunHistoryRecord).sort(
         (left, right) =>
           left.connectorId.localeCompare(right.connectorId) ||
           (left.connectorInstanceId ?? left.connectorId).localeCompare(right.connectorInstanceId ?? right.connectorId)
@@ -1199,38 +1173,13 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     },
 
     listLatestSettledRunHistoryForProductByConnectionIds(connectorInstanceIds) {
-      const chunks = connectionIdChunks(connectorInstanceIds);
-      if (chunks.length === 0) {
-        return [];
-      }
-      const rows: ProductRunHistoryRecord[] = [];
-      for (const ids of chunks) {
-        // REVIEWED-DYNAMIC: SQLite has no bound array type; ranks one
-        // TERMINAL/settled history row per bound page connection id, every
-        // run kind (no scheduler_managed filter). `status <> 'running'`
-        // excludes only the live in-progress placeholder.
-        rows.push(
-          ...[
-            ...iterateDynamicSqlAcknowledged<SchedulerRunHistoryRow>(
-              `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
-             FROM (
-               SELECT ${PRODUCT_RUN_HISTORY_COLUMNS},
-                 ROW_NUMBER() OVER (
-                   PARTITION BY connector_instance_id
-                   ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
-                 ) AS row_rank
-               FROM run_history
-               WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
-                 AND status <> 'running'
-            ) ranked
-             WHERE row_rank = 1
-             ORDER BY connector_id ASC, connector_instance_id ASC`,
-              ids
-            ),
-          ].map(rowToProductRunHistoryRecord)
-        );
-      }
-      return rows.sort(
+      // The exact settled predicate is unchanged: every run kind other than
+      // the live-running placeholder.
+      return connectionIdChunks(connectorInstanceIds).flatMap((ids) =>
+        transaction(() => readLatestProductHistory<SchedulerRunHistoryRow>(
+          iterateDynamicSqlAcknowledged, ids, PRODUCT_RUN_HISTORY_COLUMNS, null, true
+        ))
+      ).map(rowToProductRunHistoryRecord).sort(
         (left, right) =>
           left.connectorId.localeCompare(right.connectorId) ||
           (left.connectorInstanceId ?? left.connectorId).localeCompare(right.connectorInstanceId ?? right.connectorId)
@@ -1252,32 +1201,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     listScheduledFailureStreaks(connectorInstanceIds) {
       const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunks(connectorInstanceIds)) {
-        // REVIEWED-DYNAMIC: bound connection IDs scope this history query to the page.
-        // Newest first with an undated settled run ahead of every dated one, the order PostgreSQL's DESC gives and the
-        // PostgreSQL streak query spells out, so both engines read the same streak from the same history.
-        // `since`: the start of the streak's earliest-completing failure (same order as the streak, so the last
-        // position), never earlier than the last scheduled success completed. MIN(started_at) was wrong for
-        // overlapping runs: a failure that began before the success and completed after it dated the streak back
-        // to before the success, and a longer-running later failure could date it before the first one finished.
-        const result = iterateDynamicSqlAcknowledged<{ connector_instance_id: string; failures: number; since: string | null; latest_run_id: string | null }>(`WITH ranked AS (
-              SELECT connector_instance_id, status, started_at, run_id,
-                ROW_NUMBER() OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC) AS position,
-                SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC ROWS UNBOUNDED PRECEDING) AS successes
-              FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running'
-                AND json_extract(facts_json, '$.recovery_only') IS NOT 1
-            ), streak AS (SELECT * FROM ranked WHERE successes = 0 AND status = 'failed'),
-            summary AS (
-              SELECT connector_instance_id, COUNT(*) AS failures,
-                (SELECT oldest.started_at FROM streak AS oldest WHERE oldest.connector_instance_id = streak.connector_instance_id ORDER BY oldest.position DESC LIMIT 1) AS first_started_at,
-                (SELECT success.completed_at FROM run_history AS success WHERE success.connector_instance_id = streak.connector_instance_id AND success.scheduler_managed AND success.status = 'succeeded' AND json_extract(success.facts_json, '$.recovery_only') IS NOT 1 ORDER BY success.completed_at DESC NULLS FIRST, success.id DESC LIMIT 1) AS success_completed_at,
-                (SELECT newest.run_id FROM streak AS newest WHERE newest.connector_instance_id = streak.connector_instance_id ORDER BY newest.position LIMIT 1) AS latest_run_id
-              FROM streak GROUP BY connector_instance_id
-            )
-            SELECT connector_instance_id, failures,
-              CASE WHEN success_completed_at IS NOT NULL AND first_started_at < success_completed_at THEN success_completed_at ELSE first_started_at END AS since,
-              latest_run_id
-            FROM summary`, ids);
-        for (const row of result) rows.push({ connectionId: row.connector_instance_id, failures: row.failures, since: row.since ?? null, latestRunId: row.latest_run_id ?? null });
+        // REVIEWED-DYNAMIC: same bound page ids, scheduler provenance and
+        // recovery-only exclusion, with disjoint ranges after the last success.
+        rows.push(...transaction(() => readScheduledFailureStreaks(iterateDynamicSqlAcknowledged, ids)));
       }
       return rows;
     },

@@ -7877,6 +7877,13 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   migrateSchedulerInstanceColumns(scope, raw);
   migrateRunHistoryRename(scope, raw);
   migrateRunHistoryCompletedAtNullable(raw);
+  // Build after both legacy run_history rebuilds, which create the old indexes.
+  // No JSON expression in this index: it changes no admission or write semantics.
+  notePendingIndexBuild(raw, opts, "idx_run_history_scheduled_status_completed", "run_history");
+  raw.exec(`
+CREATE INDEX IF NOT EXISTS idx_run_history_scheduled_status_completed
+  ON run_history(connector_instance_id, status, completed_at DESC, id DESC) WHERE scheduler_managed;
+`);
   // After both run_history rebuilds above: they copy an explicit column list
   // and would drop a column added earlier. Additive and nullable; rows that
   // predate it read NULL until the startup actor backfill reaches them.
