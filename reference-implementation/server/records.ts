@@ -7113,7 +7113,7 @@ export function listAllStreams(storageTarget: RecordStorageTarget) {
   // the registry's @max_rows=256 cap on the records table read.
   const rows = allowUnboundedReadAcknowledged<StreamSummaryRow>(
     referenceQueries.recordsAggregateStreamsByConnectorInstance,
-    [connectorId, connectorInstanceId]
+    [connectorInstanceId]
   );
 
   return rows.map((row) => ({
@@ -7911,13 +7911,27 @@ export async function listStreams(
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const result: StreamListEntry[] = [];
+  const entries = declaredGrant.streams.map((sg) => ({ effective: buildEffectiveReadScope(sg, {}), sg }));
+  // Only unrestricted entries can use the connection-wide summary.
+  const whole = entries.some(({ effective }) => !(effective.resources || effective.timeConstraint))
+    ? new Map((await listAllStreams(storageTarget)).map((row) => [row.name, row]))
+    : null;
 
-  for (const sg of declaredGrant.streams) {
+  for (const { effective, sg } of entries) {
+    if (whole && !effective.resources && !effective.timeConstraint) {
+      const row = whole.get(sg.name);
+      result.push({
+        last_updated: row?.last_updated || null,
+        name: sg.name,
+        object: "stream",
+        record_count: Number(row?.record_count || 0),
+      });
+      continue;
+    }
     const rows = iterate<StreamVisibleRow>(referenceQueries.recordsListStreamVisibleCandidates, [
       connectorInstanceId,
       sg.name,
     ]);
-    const effective = buildEffectiveReadScope(sg, {});
     let visibleCount = 0;
     let lastUpdated: string | null = null;
 

@@ -26,8 +26,8 @@
  * `test/record-live-counts.test.ts` exercise writers and seeds in every order.
  *
  * Counting is install-wide maintenance keyed by connection, so every entry
- * point takes a `SystemScope`. Phase 1 only maintains and seeds the counts;
- * nothing displays them yet.
+ * point takes a `SystemScope`. The Sources summary page and the list of a
+ * connection's streams show them.
  */
 
 import type { Pool, PoolClient } from "pg";

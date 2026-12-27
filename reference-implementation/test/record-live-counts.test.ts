@@ -32,6 +32,7 @@ import {
   seedPostgresRecordLiveCounts,
   seedSqliteRecordLiveCounts,
 } from "../server/record-live-counts.ts";
+import { listAllStreams } from "../server/records.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -126,6 +127,22 @@ const TRANSITIONS: Array<{ name: string; sql: string; params: unknown[] }> = [
   },
 ];
 
+let emitted = 0;
+/** Different for each record, and not in the order of the writes: the newest one is not always the last one written. */
+function nextEmittedAt(): string {
+  emitted += 1;
+  return new Date(Date.parse(NOW) + ((emitted * 7) % 23) * 1000).toISOString();
+}
+
+/** The streams of one connection as a person's app sees them. */
+async function listedStreams(id: string) {
+  const rows = await listAllStreams({ connector_id: "probe", connector_instance_id: id });
+  return rows.map(({ last_updated, name, record_count }) => ({ last_updated, name, record_count }));
+}
+
+const GROUPED_SUMMARIES = `SELECT MAX(emitted_at) AS last_updated, stream AS name, COUNT(*) AS record_count
+  FROM records WHERE connector_instance_id = ? AND deleted = FALSE GROUP BY stream ORDER BY stream`;
+
 /**
  * Resolves INSERT_LIVE / INSERT_TOMBSTONE / UPSERT_LIVE and the boolean
  * literals for one engine. UPSERT_LIVE has the conflict shape of the ingest
@@ -140,7 +157,7 @@ function engineSql(engine: "sqlite" | "postgres", sql: string): string {
     const pkColumn = engine === "postgres" ? ", primary_key_text" : "";
     const pkValue = engine === "postgres" ? ", 'pk'" : "";
     text = `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, deleted${pkColumn})
-            VALUES ('probe', ?, ?, ?, '{}', '${NOW}', ${deleted}${pkValue})`;
+            VALUES ('probe', ?, ?, ?, '{}', '${nextEmittedAt()}', ${deleted}${pkValue})`;
     if (sql === "UPSERT_LIVE") {
       text += ` ON CONFLICT (connector_instance_id, stream, record_key)
                   DO UPDATE SET record_json = excluded.record_json, deleted = ${no}`;
@@ -169,17 +186,22 @@ function sqliteRun(sql: string, params: unknown[]): void {
     .run(...params);
 }
 
-function assertSqliteExact(label: string, ids = [SOURCE, OTHER]): void {
+async function assertSqliteExact(label: string, ids = [SOURCE, OTHER]): Promise<void> {
   for (const id of ids) {
     assert.deepEqual(
       readSqliteRecordLiveCounts(SCOPE, sqlite(), id),
       countSqliteLiveRecords(SCOPE, sqlite(), id),
       `${label}: ${id}`
     );
+    assert.deepEqual(
+      await listedStreams(id),
+      sqlite().prepare(engineSql("sqlite", GROUPED_SUMMARIES)).all(id),
+      `${label}: streams of ${id}`
+    );
   }
 }
 
-test("SQLite: every kind of write keeps seeded counts exact; a rolled-back write changes nothing", () => {
+test("SQLite: every kind of write keeps seeded counts exact; a rolled-back write changes nothing", async () => {
   initDb(":memory:");
   try {
     assert.equal(
@@ -191,7 +213,8 @@ test("SQLite: every kind of write keeps seeded counts exact; a rolled-back write
     seedSqlite(OTHER);
     for (const step of TRANSITIONS) {
       sqliteRun(step.sql, step.params);
-      assertSqliteExact(step.name);
+      // biome-ignore lint/performance/noAwaitInLoops: each write is checked before the next.
+      await assertSqliteExact(step.name);
     }
     const db = getDb();
     assert.throws(() =>
@@ -200,14 +223,14 @@ test("SQLite: every kind of write keeps seeded counts exact; a rolled-back write
         throw new Error("abort");
       })()
     );
-    assertSqliteExact("rolled-back insert");
+    await assertSqliteExact("rolled-back insert");
     assert.deepEqual(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), [{ liveCount: 1, stream: "threads" }]);
   } finally {
     closeDb();
   }
 });
 
-test("SQLite: writes made while the triggers were missing or changed drop every seed until reseeded", () => {
+test("SQLite: writes made while the triggers were missing or changed drop every seed until reseeded", async () => {
   initDb(":memory:");
   try {
     assert.throws(
@@ -223,6 +246,7 @@ test("SQLite: writes made while the triggers were missing or changed drop every 
     sqliteRun("INSERT_LIVE", [SOURCE, "messages", "unseen"]);
     installSqliteRecordLiveCounts(SCOPE, sqlite());
     assert.equal(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), null, "a missing trigger drops seeds");
+    assert.equal((await listedStreams(SOURCE))[0]?.record_count, 1, "without a trusted count the records are counted");
 
     seedSqlite(SOURCE);
     sqlite().exec(`DROP TRIGGER pdpp_record_live_counts_delete;
@@ -233,7 +257,7 @@ test("SQLite: writes made while the triggers were missing or changed drop every 
 
     sqliteRun("INSERT_LIVE", [SOURCE, "messages", "seen"]);
     seedSqlite(SOURCE);
-    assertSqliteExact("reseeded", [SOURCE]);
+    await assertSqliteExact("reseeded", [SOURCE]);
     assert.deepEqual(readSqliteRecordLiveCounts(SCOPE, sqlite(), SOURCE), [{ liveCount: 1, stream: "messages" }]);
   } finally {
     closeDb();
@@ -278,7 +302,7 @@ test("SQLite: the maintenance round seeds every connection without a trusted cou
 
     assert.deepEqual(await runRecordLiveCountSeedRound({ limit: 1 }), { incomplete: true, raced: 0, seeded: 1 });
     assert.deepEqual(await runRecordLiveCountSeedRound(), { incomplete: false, raced: 0, seeded: 1 });
-    assertSqliteExact("after seeding rounds");
+    await assertSqliteExact("after seeding rounds");
     assert.equal(
       readSqliteRecordLiveCounts(SCOPE, sqlite(), "orphan"),
       null,
@@ -336,6 +360,12 @@ async function assertPostgresExact(client: pg.Client, label: string, ids = [SOUR
       await readPostgresRecordLiveCounts(SCOPE, client, id),
       await countPostgresLiveRecords(SCOPE, client, id),
       `${label}: ${id}`
+    );
+    const grouped = await client.query(engineSql("postgres", GROUPED_SUMMARIES), [id]);
+    assert.deepEqual(
+      await listedStreams(id),
+      grouped.rows.map((row) => ({ ...row, record_count: Number(row.record_count) })),
+      `${label}: streams of ${id}`
     );
   }
 }
