@@ -289,6 +289,10 @@ export interface SourceInstanceStateChangesResponse {
 
 export interface SourceInstanceStateResponse {
   connector_instance_id: string;
+  /** The owner's confirmed settings for this source, null when there are none. An older server sends no field. */
+  connector_options?: Record<string, unknown> | null;
+  /** Why the server cannot say which settings apply. Nothing may be collected then. */
+  connector_options_blocked?: string;
   device_id: string;
   object: "device_source_instance_state";
   /** What the server applies for this device beyond the base protocol. An older server sends no list. */

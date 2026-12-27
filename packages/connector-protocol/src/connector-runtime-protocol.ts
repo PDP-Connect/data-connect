@@ -380,6 +380,8 @@ export interface StartMessage {
   collection_mode?: "full_refresh" | "incremental";
   /** Canonical boundary fingerprint that a terminal coverage verdict must echo. */
   collection_scope?: string;
+  /** The owner's confirmed settings for this source. Absent: none, so the connector's own defaults apply. */
+  connector_options?: Readonly<Record<string, unknown>>;
   /** The DETAIL_GAP reasons this host keeps. Absent: an older host, which keeps the ones it knew before this field. */
   detail_gap_reasons?: readonly string[];
   detail_gaps?: readonly DetailGapStartEntry[];

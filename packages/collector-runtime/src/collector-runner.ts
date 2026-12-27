@@ -1151,6 +1151,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       },
       outbox,
       policy,
+      ...(priorStateProjection.connectorOptions ? { connectorOptions: priorStateProjection.connectorOptions } : {}),
       priorState,
       runId,
       storesConditionalRecords: priorStateProjection.storesConditionalRecords,
@@ -1616,6 +1617,20 @@ function storesStateChanges(state: Pick<SourceInstanceStateResponse, "protocol_c
   return Array.isArray(listed) && listed.includes(STATE_CHANGES_CAPABILITY);
 }
 
+/**
+ * The owner's confirmed settings for this source. An older server sends none, as before.
+ * Settings that cannot be read are never taken for "no settings": the run would collect what the owner left out.
+ */
+function readOwnerOptions(
+  projection: Pick<SourceInstanceStateResponse, "connector_options" | "connector_options_blocked">
+): Readonly<Record<string, unknown>> | null {
+  const { connector_options: options, connector_options_blocked: blocked } = projection;
+  if (blocked !== undefined || !(options === undefined || options === null || isRecord(options))) {
+    throw new Error("the settings of this source could not be read on the server, so nothing was collected");
+  }
+  return options ?? null;
+}
+
 async function readPriorStateOrBlock(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "heartbeat">;
   config: CollectorRunConfig;
@@ -1623,6 +1638,7 @@ async function readPriorStateOrBlock(input: {
   recordsPending: number;
 }): Promise<{
   connectorInstanceId: string;
+  connectorOptions: Readonly<Record<string, unknown>> | null;
   state: Readonly<Record<string, unknown>>;
   stateBase: StateBase | null;
   storesConditionalRecords: boolean;
@@ -1639,6 +1655,7 @@ async function readPriorStateOrBlock(input: {
     const { state_version: version } = projection;
     return {
       connectorInstanceId: projection.connector_instance_id,
+      connectorOptions: readOwnerOptions(projection),
       state,
       stateBase: storesStateChanges(projection) && typeof version === "string" ? { state, version } : null,
       storesConditionalRecords: storesConditionalRecords(projection),
@@ -1668,6 +1685,8 @@ interface StreamConnectorIntoOutboxInput {
   abortSignal?: AbortSignal;
   batchSize: number;
   config: CollectorRunConfig;
+  /** The owner's confirmed settings for this source, as the server sent them with the state. */
+  connectorOptions?: Readonly<Record<string, unknown>>;
   /** Send what is queued, within one drain budget. */
   drainOutbox: () => Promise<DrainCollectorOutboxResult>;
   observation?: CollectorObservation;
@@ -1927,6 +1946,9 @@ async function streamConnectorIntoOutbox(
   ];
   if (capabilities.length > 0) {
     startMessage.protocol_capabilities = capabilities;
+  }
+  if (input.connectorOptions) {
+    startMessage.connector_options = input.connectorOptions;
   }
   const child = spawnConnector(
     input.config.connector,
