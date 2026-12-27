@@ -27,12 +27,20 @@ primary_region = "iad"  # Replace with your preferred region
   # Public origin and durable database URL are set as variables. The optional
   # owner-password override remains a secret, not a value baked into fly.toml.
 
+# Files that Postgres does not hold: the server's identity, the key for saved
+# sign-ins, browser profiles and installed connectors. Without this volume the
+# next deploy loses them and the server refuses to start.
+[mounts]
+  source = "pdpp_data"
+  destination = "/var/lib/pdpp"
+  initial_size = "10gb"
+
 [http_service]
   internal_port = 3000
   force_https = true
-  auto_stop_machines = "stop"
+  # The server syncs on a schedule, so its machine stays on without visitors.
+  auto_stop_machines = "off"
   auto_start_machines = true
-  min_machines_running = 0
 
   [http_service.concurrency]
     type = "connections"

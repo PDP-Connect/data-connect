@@ -152,6 +152,23 @@ test("root Dockerfile plain reference/reference-browser stages do NOT bake the r
   assert.doesNotMatch(referenceBrowserStage, new RegExp(`${RESTART_FLAG}=1`));
 });
 
+test("Fly.io keeps the server's data folder on a volume and its machine on, in both launch paths", async () => {
+  const flyToml = await read("deploy/flyio/fly.toml");
+  assert.match(flyToml, /\[mounts\]\n\s*source = "pdpp_data"\n\s*destination = "\/var\/lib\/pdpp"/);
+  assert.match(flyToml, /auto_stop_machines = "off"/);
+
+  const guide = await read("deploy/flyio/README.md");
+  const launches = guide.match(/^fly launch \\\n(?:.*\\\n)*.*$/gm) ?? [];
+  const fromImage = launches.find((command) => command.includes("--image "));
+  assert.ok(fromImage, "the guide launches the published image");
+  assert.match(fromImage, /--volume pdpp_data:\/var\/lib\/pdpp /);
+  assert.match(fromImage, /--auto-stop off /);
+  for (const command of launches) {
+    // A volume belongs to one machine; a second one would start with an empty folder.
+    assert.match(command, /--ha=false /);
+  }
+});
+
 test("Fly.io Core deploy has no explicit restart override that would contradict the baked flag", async () => {
   const flyToml = await read("deploy/flyio/fly.toml");
   // fly.toml intentionally carries no [[restart]] block, so Fly's platform

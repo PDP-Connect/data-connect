@@ -13,9 +13,9 @@ Scope of this first slice:
 - In scope: one public Core app, Fly Postgres, owner gating, an authenticated MCP
   query against a small hand-imported record set, and restart-survival proof.
 - The public `core` image includes browser-backed collection and semantic
-  retrieval with its model cache under `/var/lib/pdpp`; that cache is durable
-  only when the operator mounts persistent storage there. n.eko remains an
-  optional separate headed/X11/WebRTC backend.
+  retrieval with its model cache under `/var/lib/pdpp`, on the volume that both
+  launch paths create. n.eko remains an optional separate headed/X11/WebRTC
+  backend.
 
 The bundled browser is full Patchright Chromium. Core starts managed Xvfb and
 defaults every local browser session to headed mode while preserving direct-CDP
@@ -59,6 +59,10 @@ fly launch \
   --name "$APP" \
   --region iad \
   --internal-port 3000 \
+  --volume pdpp_data:/var/lib/pdpp \
+  --volume-initial-size 10 \
+  --ha=false \
+  --auto-stop off \
   --db \
   --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" \
   --no-github-workflow \
@@ -95,6 +99,7 @@ fly launch \
   --region iad \
   --copy-config \
   --build-target core \
+  --ha=false \
   --db \
   --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" \
   --no-github-workflow \
@@ -227,6 +232,35 @@ backups, failover posture, and version upgrades. For a Core query test this is
 acceptable; for production use, evaluate the current Fly Managed Postgres option
 or an external managed Postgres provider.
 
+### The volume at `/var/lib/pdpp`
+
+Postgres holds the records. The volume `pdpp_data` holds the files the server
+needs beside them: its identity (`instance-identity.json`), the key for saved
+sign-ins, browser profiles and installed connectors. Back up both together: a
+copy of Postgres alone cannot open the saved sign-ins.
+
+Run one machine. A Fly volume belongs to one machine, so a second one would
+start with an empty folder and refuse to run (see
+[`server-identity.md`](../server-identity.md)). The machine also stays on
+without visitors, because syncs run on a schedule.
+
+**An app launched without the volume** loses these files at its next deploy.
+Give it one before you deploy again:
+
+```sh
+fly scale count 1 --app "$APP"
+fly volumes create pdpp_data --app "$APP" --region <the machine's region> --size 10
+```
+
+Add the `[mounts]` section of [`fly.toml`](./fly.toml) to your own `fly.toml`,
+set `auto_stop_machines = "off"`, and deploy. The volume is empty, so the server
+refuses to start once and the log names the fingerprint the database expects.
+[Accept the new identity](../server-identity.md#accepting-a-new-identity-on-purpose)
+with `fly secrets set`. Then attach your desktops again, and sign in again to the
+sources that used a saved sign-in. Your records stay in Postgres.
+
+The Fly commands on this page are not run by any test.
+
 ## Rollback and Teardown
 
 Rollback:
@@ -243,8 +277,8 @@ fly postgres list
 fly postgres destroy <postgres-app>
 ```
 
-Destroying Postgres deletes stored data. Back up first if the node contains data
-you need to keep.
+Destroying the app deletes its volume, and destroying Postgres deletes the
+records. Back up both first if the node contains data you need to keep.
 
 ## Related
 
