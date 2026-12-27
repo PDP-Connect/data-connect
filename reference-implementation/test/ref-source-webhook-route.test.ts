@@ -14,6 +14,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { getDefaultConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -419,6 +420,47 @@ test("source webhook route ingests signed records and dedupes event id", async (
     const duplicate = await postWebhook(rsUrl, sourceId, secret, "evt_ingest_1", body);
     assert.equal(duplicate.status, 202);
     assert.equal(duplicate.body.duplicate, true);
+  });
+});
+
+test("source webhook route refuses a stream the owner left out, and takes the same event once it is kept again", async () => {
+  await withHarness(async ({ connectorInstanceId, rsUrl, secret, sourceId }) => {
+    const store = getDefaultConnectorInstanceConfigStore();
+    const at = new Date().toISOString();
+    const choose = async (baseRevision: number, kept: boolean) => {
+      const { revision } = await store.propose({
+        baseEpoch: 1,
+        baseRevision,
+        config: { $streams: { top_artists: kept } },
+        connectorInstanceId,
+        provenance: { isExplicit: true, origin: "owner", setAt: at, setBy: "owner", sourceOfChange: "test" },
+      });
+      await store.confirm({
+        authenticatedOwnerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+        confirmedAt: at,
+        connectorInstanceId,
+        revision,
+      });
+      return revision;
+    };
+    const records = [{ data: { id: "a1", name: "Artist" }, emitted_at: at, key: "a1" }];
+    const body = JSON.stringify({ action: "ingest_records", records, stream: "top_artists" });
+    const send = () => postWebhook(rsUrl, sourceId, secret, "evt_left_out", body);
+
+    const leftOut = await choose(0, false);
+    const refused = await send();
+    assert.equal(refused.status, 409);
+    assert.equal(objectField(refused.body, "error").code, "stream_not_kept");
+
+    const breakSettings = getDb().prepare("UPDATE connector_instance_config_revisions SET config_json = ? WHERE revision = ?");
+    breakSettings.run("[]", leftOut);
+    const unreadable = await send();
+    assert.equal(unreadable.status, 503, "settings that cannot be read are never taken for: keep everything");
+
+    await choose(leftOut, true);
+    const accepted = await send();
+    assert.equal(accepted.status, 200);
+    assert.equal(objectField(accepted.body, "ingest").records_accepted, 1);
   });
 });
 

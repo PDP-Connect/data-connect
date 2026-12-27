@@ -44,6 +44,8 @@ export interface SourceWebhookDependencies {
     readonly records_rejected: number;
     readonly errors: readonly string[];
   }>;
+  /** True when the owner chose not to keep this stream. Asked before the event is claimed, so it can be sent again. */
+  readonly isStreamLeftOut?: (input: { connectorInstanceId: string; streamName: string }) => Promise<boolean>;
   readonly nowMs: () => number;
   readonly projectAutomationPolicy?: (input: { connectorId: string; triggerKind: "webhook" }) =>
     | Promise<{
@@ -219,6 +221,14 @@ export async function executeSourceWebhook(
   const bodyHash = createHmac("sha256", secret).update(input.body).digest("hex");
   const receivedAt = new Date(deps.nowMs()).toISOString();
   const claimEvent = async (): Promise<boolean> => await deps.claimEvent({ bodyHash, eventId, receivedAt, sourceId });
+
+  if (
+    payload.action === "ingest_records" &&
+    typeof payload.stream === "string" &&
+    (await deps.isStreamLeftOut?.({ connectorInstanceId, streamName: payload.stream }))
+  ) {
+    throw new SourceWebhookError("stream_not_kept", "the owner of this source does not keep this stream", 409);
+  }
 
   // A controller-backed schedule_run reserves the generic event key together
   // with its receipt in one store transaction. Claiming it here would discard
