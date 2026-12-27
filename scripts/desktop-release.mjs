@@ -42,7 +42,7 @@ export function nextVersion(base, messages) {
       : `${major}.${minor}.${patch + 1}`
 }
 
-// A release loses its unsigned Mac files once the signed ones are there.
+// Historical full releases may contain unsigned or signed Mac files.
 const DESKTOP_INSTALLERS = [
   /_(?:arm64|aarch64)(?:_signed)?\.dmg$/,
   /_x86_64(?:_signed)?\.dmg$/,
@@ -51,20 +51,48 @@ const DESKTOP_INSTALLERS = [
   /-setup\.exe$/,
 ]
 
-// One definition of "a desktop release": published, stable, vX.Y.Z, with all
-// five installers. Both the baseline and the already-released check use it.
-export function isCompleteDesktopRelease(r) {
-  return (
-    !r.draft &&
-    !r.prerelease &&
-    /^v\d+\.\d+\.\d+$/.test(r.tag_name) &&
-    DESKTOP_INSTALLERS.every(pattern => r.assets.some(a => pattern.test(a.name)))
+export const WAITING_MARKER = "<!-- dataconnect:waiting-for-signed-macos -->"
+export const hasWaitingMarker = r =>
+  (r.body ?? "").split(/\r?\n/).includes(WAITING_MARKER)
+const withWaitingMarker = body =>
+  [withoutWaitingMarker(body), WAITING_MARKER].filter(Boolean).join("\n\n")
+export const withoutWaitingMarker = body =>
+  (body ?? "")
+    .split(/\r?\n/)
+    .filter(line => line !== WAITING_MARKER)
+    .join("\n")
+    .trimEnd()
+const hasInstallers = r =>
+  r.tag_name?.startsWith("v") &&
+  VERSION.test(r.tag_name.slice(1)) &&
+  DESKTOP_INSTALLERS.every(pattern => r.assets.some(a => pattern.test(a.name)))
+export const isWaitingDesktopRelease = r =>
+  !r.draft && r.prerelease && hasWaitingMarker(r) && hasInstallers(r)
+export const isSignedDesktopRelease = r =>
+  isCompleteDesktopRelease(r) &&
+  [/_(?:arm64|aarch64)_signed\.dmg$/, /_x86_64_signed\.dmg$/].every(pattern =>
+    r.assets.some(
+      a =>
+        a.state === "uploaded" &&
+        a.name.startsWith(`DataConnect_${r.tag_name.slice(1)}_`) &&
+        pattern.test(a.name)
+    )
   )
+export function highestSignedRelease(releases) {
+  return releases
+    .filter(isSignedDesktopRelease)
+    .sort((a, b) =>
+      compareVersions(b.tag_name.slice(1), a.tag_name.slice(1))
+    )[0]?.tag_name
+}
+// One definition of a historical/full desktop release: published stable vX.Y.Z with five installers.
+export function isCompleteDesktopRelease(r) {
+  return !r.draft && !r.prerelease && hasInstallers(r)
 }
 
-export function desktopBase(releases, reachableTags) {
+export function desktopBase(releases, reachableTags, includeWaiting = true) {
   const candidates = releases.filter(
-    r => isCompleteDesktopRelease(r) && reachableTags.includes(r.tag_name)
+    r => (isCompleteDesktopRelease(r) || (includeWaiting && isWaitingDesktopRelease(r))) && reachableTags.includes(r.tag_name)
   )
   candidates.sort((a, b) =>
     compareVersions(b.tag_name.slice(1), a.tag_name.slice(1))
@@ -99,12 +127,13 @@ function releasePlan(repo, ref, sha) {
   ).flat()
   const reachable = git(["tag", "--merged", ref]).split("\n")
   const base = desktopBase(releases, reachable)
+  const notesBase = desktopBase(releases, reachable, false)
   const messages = git(["log", "--format=%B%x00", `${base}..${ref}`])
     .split("\0")
     .map(s => s.trim())
     .filter(Boolean)
   let version = nextVersion(base.slice(1), messages)
-  const summary = { base, commitCount: messages.length }
+  const summary = { base, notesBase, commitCount: messages.length }
   if (!version) return { ...summary, reason: `No releasable changes since ${base}` }
   // A shared local checkout can contain tags from other repositories. Reserve
   // only names present on origin; prefer peeled SHAs for annotated tags.
@@ -116,6 +145,13 @@ function releasePlan(repo, ref, sha) {
     if (!remoteTags.has(tag) || refName.endsWith("^{}")) remoteTags.set(tag, tagSha)
   }
   const tags = new Set(remoteTags.keys())
+  // A complete or waiting build at this exact commit is never built twice.
+  // Restrict to reachable actual origin tags; the waiting version might not
+  // equal the next version computed from that very build.
+  if (releases.some(r => reachable.includes(r.tag_name) &&
+      remoteTags.get(r.tag_name) === sha &&
+      (isWaitingDesktopRelease(r) || isCompleteDesktopRelease(r))))
+    return { ...summary, reason: "This commit is already released or waiting for signing" }
   // Legacy npm tags and abandoned drafts must never be moved or overwritten.
   while (tags.has(`v${version}`)) {
     const tagSha = remoteTags.get(`v${version}`)
@@ -167,7 +203,7 @@ function prepare() {
     console.log(sha === main ? "Only the website changed; nothing to release" : "Superseded by a newer main commit; skipping")
     return
   }
-  const { base, version, releases, tags, reason } = releasePlan(repo, "HEAD", sha)
+  const { base, notesBase, version, releases, tags, reason } = releasePlan(repo, "HEAD", sha)
   if (reason) {
     console.log(reason)
     return
@@ -198,15 +234,15 @@ function prepare() {
       `DataConnect ${tag}`,
       "--generate-notes",
       "--notes-start-tag",
-      base,
+      notesBase,
     ])
   }
   appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nsha=${sha}\n`)
   console.log(`Release ${tag} from ${sha}; desktop baseline ${base}`)
 }
 
-// Re-read published desktop releases at publication time, not when the
-// draft was reserved: an older build may be rerun after a newer publication.
+// Publish the completed build where the signer can fetch it, but do not
+// make it Latest. An already-published waiting or full release stays as-is.
 function publish(tag) {
   if (!tag?.startsWith("v") || !VERSION.test(tag.slice(1)))
     throw new Error("Expected vX.Y.Z")
@@ -215,12 +251,12 @@ function publish(tag) {
   const releases = JSON.parse(
     gh(["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`])
   ).flat()
-  const latest = !releases.some(
-    r => isCompleteDesktopRelease(r) &&
-      compareVersions(r.tag_name.slice(1), tag.slice(1)) > 0
-  )
+  const release = releases.find(r => r.tag_name === tag)
+  if (!release) throw new Error(`No reserved release ${tag}`)
+  if (isWaitingDesktopRelease(release) || isCompleteDesktopRelease(release)) return
+  if (!release.draft || !hasInstallers(release)) throw new Error(`Incomplete or unmarked release ${tag}`)
   gh(["release", "edit", tag, "--repo", repo, "--draft=false",
-    "--prerelease=false", `--latest=${latest}`])
+    "--prerelease=true", "--latest=false", "--notes", withWaitingMarker(release.body)])
 }
 
 if (

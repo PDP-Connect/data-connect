@@ -37,13 +37,12 @@ test("the README states no number of services and no size of a download", () => 
   assert.deepEqual(typedIn(readFileSync(new URL("README.md", ROOT), "utf8")), []);
 });
 
-test("a desktop release starts the website's build, and no timer does", () => {
+test("a desktop release starts the website's build once it is Latest, and no timer does", () => {
   const release = readFileSync(new URL(".github/workflows/desktop-release.yml", ROOT), "utf8");
+  const finalize = readFileSync(new URL("scripts/publish-signed-macos.mjs", ROOT), "utf8");
   const site = readFileSync(new URL(".github/workflows/site-follow.yml", ROOT), "utf8");
-  const job = release.slice(release.indexOf("\n  update-site:"), release.indexOf("\n  dispatch-macos-signer:"));
-  assert.match(job, /needs: \[prepare, publish-release\]/u);
-  assert.match(job, /gh workflow run site-follow\.yml .*--ref main -f dry_run=false/u);
-  assert.match(job, /actions: write/u);
+  assert.doesNotMatch(release, /site-follow\.yml/u, "a version that waits for its signed Mac files is not on the site yet");
+  assert.match(finalize, /"workflow",\s*"run",\s*"site-follow\.yml",[^)]*"--ref",\s*"main",\s*"-f",\s*"dry_run=false"/u);
   assert.doesNotMatch(site, /^\s*(?:schedule|- cron):/mu);
   assert.match(site, /^ {2}workflow_dispatch:/mu);
 });
