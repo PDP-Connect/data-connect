@@ -82,7 +82,10 @@ export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, s
 }
 export async function readAppHistory(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppHistory> {
   const cursor = input.cursor ? decodeHistoryPageCursor(input.cursor, /^\S+$/) : null;
-  const { client, source, sourceKind, connection, shape, reason, records, values, where, from } = appHistorySql(input, backend, subjectId);
+  const { client, source, sourceKind, connection, shape, reason, records, values, where: range, from } = appHistorySql(input, backend, subjectId);
+  // Every statement below asks for some of these types. Naming them all as well leaves out nothing, and SQLite uses the
+  // index of this page's events (SQLITE_APP_HISTORY_INDEX) only for a statement that repeats the index's own list.
+  const where = backend === "sqlite" ? `${range} AND e.event_type IN (${historyTypes})` : range;
   if (input.day) {
     if (!input.client_ids?.length) throw new HistoryInputError("A single day requires an app");
     const discoveryOnly = `${shape} IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})`;

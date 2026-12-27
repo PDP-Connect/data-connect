@@ -31,6 +31,40 @@ export function registerSqliteFunctions(raw: SqliteFunctionHost): void {
   raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
   // The order of a stream sorted by a date or date-time: the instant the value names, not its text.
   raw.function(SORT_INSTANT_FUNCTION, { deterministic: true }, (at: unknown) => sortInstant(at) ?? null);
+  const historyDay = rememberedHistoryDay();
   raw.function("pdpp_history_day", { deterministic: true }, (at: unknown, zone: unknown) =>
-    typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
+    typeof at === "string" && typeof zone === "string" ? historyDay(at, zone) : null);
+}
+
+/** What strftime('%Y-%m-%dT%H:%M:%fZ') writes for a four-digit year. In this form the order of the text is the order of time. */
+const UTC_MILLISECOND_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const REMEMBERED_DAYS = 4000;
+
+/**
+ * The local day of an instant, as `personDayWindow` decides it. The history pages ask for the day of every event they
+ * read, and each answer costs a run of the calendar library. A day's answer holds for the whole day, from its exact
+ * start to its exact end (`bounds`, so a day of 23 or 25 hours keeps its own length), so each day is worked out once.
+ */
+export function rememberedHistoryDay(): (at: string, zone: string) => string | null {
+  const windows = new Map<string, { day: string; end: string; start: string }[]>();
+  let count = 0;
+  // Events are mostly read in the order of time, so the next one usually falls into the same day as the last one.
+  let last = { day: "", end: "", start: "", zone: "" };
+  return (at, zone) => {
+    if (at >= last.start && at < last.end && zone === last.zone && at.length === 24 && at[10] === "T" && at[23] === "Z") return last.day;
+    if (!UTC_MILLISECOND_TIME.test(at)) return personDayWindow(at, zone)?.day ?? null;
+    // One UTC date touches at most a few local days: they are looked through in turn.
+    const key = `${at.slice(0, 10)} ${zone}`;
+    const known = windows.get(key)?.find(window => at >= window.start && at < window.end);
+    if (known) { last = { ...known, zone }; return known.day; }
+    const window = personDayWindow(at, zone);
+    if (!window) return null;
+    const [start, end] = window.bounds().map(ms => (Number.isFinite(ms) ? new Date(ms).toISOString() : ""));
+    if (!start || !end) return window.day;
+    if (count >= REMEMBERED_DAYS) { windows.clear(); count = 0; }
+    windows.set(key, [...(windows.get(key) ?? []), { day: window.day, end, start }]);
+    count++;
+    last = { day: window.day, end, start, zone };
+    return window.day;
+  };
 }
