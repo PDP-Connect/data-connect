@@ -931,6 +931,17 @@ export class LocalDeviceOutbox {
     assertOneChange(Number(result.changes), `local outbox lease not current for dead-letter: ${input.id}`);
   }
 
+  /** Remove a leased row the server will never take and that nothing needs any more. */
+  discardRefused(input: { holder: string; id: string; leaseEpoch: number }): void {
+    const result = this.#db
+      .prepare(
+        `DELETE FROM local_device_outbox
+          WHERE id = ? AND status = 'leased' AND lease_holder = ? AND lease_epoch = ? AND lease_until > ?`
+      )
+      .run(input.id, input.holder, input.leaseEpoch, this.#now());
+    assertOneChange(Number(result.changes), `local outbox lease not current for discard: ${input.id}`);
+  }
+
   renewLease(input: LocalDeviceOutboxRenewInput): LocalDeviceOutboxItem {
     const now = this.#now();
     const leaseUntil = new Date(this.#clock().getTime() + input.leaseMs).toISOString();

@@ -290,8 +290,6 @@ export interface CollectorOutboxPolicy {
   maxRunDurationMs?: number;
   /** Above this size, the saved place of the streams goes out in messages of its own. The server takes 50 MB at most. */
   maxStateMessageBytes?: number;
-  /** A stream's saved place above this size is never sent alone: the server would refuse it, and that stops later reads. */
-  maxStreamStateBytes?: number;
   retryBackoffMs: number;
 }
 
@@ -319,7 +317,6 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
   maxRetryAfterMs: 60_000,
   maxRunDurationMs: 600_000,
   maxStateMessageBytes: 32_000_000,
-  maxStreamStateBytes: 52_000_000,
   retryBackoffMs: 30_000,
 });
 
@@ -2548,25 +2545,17 @@ function hasCheckpointWork(
 }
 
 /**
- * The state in messages of at most `maxStateMessageBytes`: a stream is never divided, so one that is larger goes alone.
+ * The state in messages of at most `maxBytes`: a stream is never divided, so one that is larger goes alone.
  * The server stores each stream's state in its own row, so the streams can arrive one after the other.
- * With a stream that no server takes, the state stays whole: a refused checkpoint stops all later reads, a refused
- * terminal record does not.
  */
 function splitStateByStream(
   state: Readonly<Record<string, unknown>>,
-  {
-    maxStateMessageBytes: maxBytes = Number.POSITIVE_INFINITY,
-    maxStreamStateBytes = Number.POSITIVE_INFINITY,
-  }: CollectorOutboxPolicy
+  maxBytes: number
 ): Readonly<Record<string, unknown>>[] {
   const parts: Record<string, unknown>[] = [];
   let size = 0;
   for (const [stream, cursor] of Object.entries(state)) {
     const bytes = Buffer.byteLength(JSON.stringify(cursor) ?? "") + stream.length;
-    if (bytes > maxStreamStateBytes) {
-      return [state];
-    }
     if (parts.length === 0 || size + bytes > maxBytes) {
       parts.push({});
       size = 0;
@@ -2664,7 +2653,7 @@ async function maybeCommitCheckpoint(input: {
   // Like the terminal record, it is sent only after every earlier batch and
   // gap is acknowledged, in whichever run that happens.
   const state = input.withheldState ?? input.bufferedState;
-  const parts = splitStateByStream(state, input.policy);
+  const parts = splitStateByStream(state, input.policy.maxStateMessageBytes ?? Number.POSITIVE_INFINITY);
   // The last message is the terminal record, or the plain checkpoint of a run without one. It carries the state itself
   // when that fits; a terminal record goes without it when it must not carry it or when it is too large.
   const inLast = input.withheldState || (input.terminalEvidence && parts.length > 1) ? {} : (parts.pop() ?? {});
@@ -2690,7 +2679,7 @@ async function maybeCommitCheckpoint(input: {
   const checkpointAfter = input.outbox.get(checkpointId);
   // The terminal record can be acknowledged while the server refused a
   // position in its own row. The run is committed only when all are.
-  const refusedAhead = aheadIds.map((id) => input.outbox.get(id)).find((item) => item?.status !== "succeeded");
+  const openAhead = aheadIds.map((id) => input.outbox.get(id)).filter((item) => item?.status !== "succeeded");
   const accepted = checkpointAfter?.status === "succeeded";
   if (accepted) {
     if (kind === "terminal_run_commit") {
@@ -2705,14 +2694,14 @@ async function maybeCommitCheckpoint(input: {
         sourceInstanceId: input.config.sourceInstanceId,
       });
     }
-    if (!refusedAhead) {
+    if (openAhead.length === 0) {
       return { flushedState: Object.freeze({ ...state }), statePutFailed: false };
     }
   }
   if (checkpointAfter && hasCheckpointPredecessorBlockingWork(input.outbox, checkpointAfter)) {
     return { flushedState: null, statePutFailed: false };
   }
-  await reportUncommittedCheckpoint(input, checkpointDrain.sent, accepted ? (refusedAhead ?? null) : checkpointAfter);
+  await reportUncommittedCheckpoint(input, checkpointDrain.sent, accepted ? (openAhead[0] ?? null) : checkpointAfter);
   return { flushedState: null, statePutFailed: true };
 }
 
@@ -3701,6 +3690,18 @@ async function drainClaimedOutboxItem(
   return null;
 }
 
+function isTerminalCommitRejection(item: LocalDeviceOutboxItem, error: unknown): boolean {
+  return (
+    item.kind === "terminal_run_commit" &&
+    ((error instanceof LocalDeviceHttpError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.status !== 408 &&
+      error.status !== 429) ||
+      error instanceof LocalDeviceReceiptValidationError)
+  );
+}
+
 function failOutboxItem(
   input: DrainCollectorOutboxInput,
   item: LocalDeviceOutboxItem,
@@ -3728,22 +3729,24 @@ function failOutboxItem(
       result.failed += 1;
       return;
     }
+    if (item.kind === "checkpoint" && error instanceof LocalDeviceHttpError && error.status === 413) {
+      // Sent again it would be refused again, and a checkpoint left in the queue stops every later read. Without it the
+      // server keeps the earlier place, so the next run reads that part again and nothing is lost.
+      input.outbox.discardRefused({ holder: input.holderId, id: item.id, leaseEpoch: item.lease_epoch });
+      process.stderr.write(
+        `The server refused a saved place as too large; the next run reads that part again. ${message}\n`
+      );
+      result.failed += 1;
+      return;
+    }
     const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
-    const isTerminalCommitRejection =
-      item.kind === "terminal_run_commit" &&
-      ((error instanceof LocalDeviceHttpError &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 408 &&
-        error.status !== 429) ||
-        error instanceof LocalDeviceReceiptValidationError);
     const isTerminal =
       error instanceof OutboxPayloadShapeError ||
       // The spooled bytes are gone. No retry can reproduce them, so fail fast
       // to a dead-letter where the loss is visible and attributable rather
       // than burning attempts against an absent path.
       error instanceof LocalDeviceBlobSpoolMissingError ||
-      isTerminalCommitRejection ||
+      isTerminalCommitRejection(item, error) ||
       (!isExplicitTransient && item.attempt_count + 1 >= input.policy.maxAttempts);
     if (isTerminal) {
       input.outbox.deadLetter({
