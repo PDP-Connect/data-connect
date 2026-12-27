@@ -102,7 +102,9 @@ export async function discoverCopiedIdCounters(
 }
 
 /**
- * Move each lagging serial/identity counter behind the highest copied ID.
+ * Move each lagging serial/identity counter behind the highest copied ID, or
+ * behind the highest ID the source ever gave out where that is higher: the
+ * newest row may be deleted, and a reader's saved position can already be past it.
  *
  * This is an offline migration step: the caller must exclude concurrent writes,
  * nextval/setval calls (including other sessions' cached sequence allocations),
@@ -113,6 +115,7 @@ export async function discoverCopiedIdCounters(
 export async function alignCopiedIdCounters(
   client: Client,
   tables: readonly string[],
+  givenOut: ReadonlyMap<string, bigint> = new Map(),
 ): Promise<IdCounterAdjustment[]> {
   const counters = await discoverCopiedIdCounters(client, tables);
   // Validate all generators and calculate all changes before any setval.
@@ -125,7 +128,8 @@ export async function alignCopiedIdCounters(
       `SELECT max(${column})::text AS max_id FROM ${table}`,
     );
     const max = copied.rows[0]?.max_id;
-    if (max == null) continue; // Empty table: do not even read or change its sequence.
+    const given = givenOut.get(counter.table_name) ?? 0n;
+    if (max == null && given === 0n) continue; // Never used: do not even read or change its sequence.
     if (counter.increment_by !== "1" || counter.cycles) {
       throw new Error(`Expected an ascending, non-cycling unit sequence for ${table}.${column}`);
     }
@@ -134,10 +138,11 @@ export async function alignCopiedIdCounters(
     );
     const row = state.rows[0];
     if (!row) throw new Error(`Cannot read sequence ${sequence}`);
-    const highest = BigInt(max);
+    const copiedMax = BigInt(max ?? 0);
+    const highest = given > copiedMax ? given : copiedMax;
     const last = BigInt(row.last_value);
     if (highest >= BigInt(counter.max_value)) {
-      throw new Error(`No unused number remains above the copied maximum for ${table}.${column}`);
+      throw new Error(`No unused number remains above the highest one in use for ${table}.${column}`);
     }
     // is_called=false means the next nextval returns last_value itself.
     if (last > highest || (last === highest && row.is_called)) continue;

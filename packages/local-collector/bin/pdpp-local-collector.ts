@@ -63,6 +63,7 @@ import {
   resolveCollectorQueuePath,
 } from "../src/durable-state.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV, CollectorCustomCommandRefusedError, CollectorUsageError } from "../src/errors.ts";
+import { ANOTHER_RUN_NOTE, MORE_HISTORY_NOTE, sampleRunNote } from "../src/sample-run-note.ts";
 import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 import { LOCAL_COLLECTOR_DEFINITIONS } from "../src/generated/collector-definitions.generated.ts";
 import {
@@ -926,6 +927,8 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
   };
 
   let anotherRunActive = false;
+  let skippedScanForBacklog = false;
+  let stoppedAtRunLimit = false;
   try {
     const result = await runCollectorConnector({
       abortSignal: controller.signal,
@@ -940,8 +943,8 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
       sourceInstanceId: options.sourceInstanceId,
     });
     anotherRunActive = result.anotherRunActive === true;
-    // The connector finished (or drained a small backlog) before the sample
-    // cap was ever reached — an honest full pass, just a small source.
+    skippedScanForBacklog = result.skippedScanForBacklog;
+    stoppedAtRunLimit = result.scanBudgetExceeded;
   } catch (error) {
     if (!(controller.signal.aborted && controller.signal.reason instanceof SampleLimitReachedAbort)) {
       throw error;
@@ -949,15 +952,9 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
   }
 
   const status = inspectLocalOutboxStatus(resolveInspectionOptions(options));
-  const finishedNote = anotherRunActive
-    ? ANOTHER_RUN_NOTE
-    : `The connector finished on its own after ${recordsSeen} record(s), under the ${sampleLimit} sample limit — this was a complete pass, not a truncated one.`;
   return {
     connector: spec.connector_id,
-    note:
-      recordsSeen >= sampleLimit
-        ? `Sample stopped after ${recordsSeen} record(s) (limit ${sampleLimit}). These records are durably queued but this is NOT a complete collection — the connector was stopped before finishing its scan, so no coverage checkpoint was recorded. Run \`run\` (without --sample) to collect the full source, or \`recover --apply\` to drain what was already queued.`
-        : finishedNote,
+    note: sampleRunNote({ recordsSeen, sampleLimit, anotherRunActive, skippedScanForBacklog, stoppedAtRunLimit }),
     object: "local_collector_sample",
     records_seen: recordsSeen,
     sample_limit: sampleLimit,
@@ -1616,12 +1613,6 @@ export function summarizeRunResultForCli(result: CollectorRunResult): LocalColle
   };
 }
 
-const ANOTHER_RUN_NOTE =
-  "Another run of this source is still at work, so this one did nothing.";
-
-/** Said wherever a run stopped at the per-run limit, whether or not anything still waits to be sent. */
-const MORE_HISTORY_NOTE =
-  "More history is still to come: this run stopped at the most it reads at one time. The next run continues from there.";
 
 /**
  * One honest line about the drain outcome. A connector pass can succeed on the

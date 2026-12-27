@@ -23,6 +23,7 @@ interface DatabaseHandle {
     get: () => unknown;
     iterate: () => IterableIterator<Record<string, RawValue>>;
     run: (...values: unknown[]) => { changes: number | bigint };
+    safeIntegers: (enabled: boolean) => { iterate: () => IterableIterator<Record<string, RawValue>> };
   };
 }
 type DatabaseConstructor = new (path: string, options: { fileMustExist: boolean; readonly: boolean }) => DatabaseHandle;
@@ -204,8 +205,22 @@ export function tryQueryRowCount(
   }
 }
 
+/** A batch ends early at this many bytes of text and binary values, so that large values do not add up in memory. */
+const MAX_BATCH_BYTES = 8 * 1024 * 1024;
+
+function rowBytes(row: Record<string, RawValue>): number {
+  let bytes = 0;
+  for (const value of Object.values(row)) {
+    if (typeof value === "string" || Buffer.isBuffer(value)) {
+      bytes += value.length;
+    }
+  }
+  return bytes;
+}
+
 /**
- * Generator that yields successive arrays of row objects from a table.
+ * Generator that yields successive arrays of row objects from a table. Whole numbers arrive as BigInt: as JavaScript
+ * numbers those above 2^53 would be rounded.
  * @param handle - Database handle
  * @param tableName - Table name
  * @param batchSize - Rows per yielded array (default 500)
@@ -217,14 +232,17 @@ export function* streamRows(
   batchSize = 500
 ): Generator<Record<string, RawValue>[]> {
   const stmt = handle.prepare(`SELECT * FROM \`${tableName}\``);
-  const iterator = stmt.iterate() as IterableIterator<Record<string, RawValue>>;
+  const iterator = stmt.safeIntegers(true).iterate();
 
   let batch: Record<string, RawValue>[] = [];
+  let bytes = 0;
   for (const row of iterator) {
     batch.push(row);
-    if (batch.length === batchSize) {
+    bytes += rowBytes(row);
+    if (batch.length >= batchSize || bytes >= MAX_BATCH_BYTES) {
       yield batch;
       batch = [];
+      bytes = 0;
     }
   }
 
@@ -242,6 +260,18 @@ export function listSourceTables(handle: DatabaseHandle): Set<string> {
   const stmt = handle.prepare("SELECT name FROM sqlite_master WHERE type='table'");
   const rows = stmt.all() as Array<{ name: string }>;
   return new Set(rows.map((r) => r.name));
+}
+
+/** The highest number SQLite has given out in each AUTOINCREMENT table, also when that row is deleted since. */
+export function readGivenOutIds(handle: DatabaseHandle): Map<string, bigint> {
+  if (!listSourceTables(handle).has("sqlite_sequence")) {
+    return new Map();
+  }
+  const rows = handle.prepare("SELECT name, CAST(seq AS TEXT) AS seq FROM sqlite_sequence").all() as {
+    name: string;
+    seq: string | null;
+  }[];
+  return new Map(rows.map(({ name, seq }) => [name, BigInt(seq ?? 0)]));
 }
 
 /** SQLite's own table-kind catalog, including real virtual-table shadows. */

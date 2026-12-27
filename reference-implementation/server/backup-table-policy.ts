@@ -610,6 +610,12 @@ const POSTGRES_LAZY_APPLICATION_TABLES = [
   "explore_cursor_store",
 ] as const;
 const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
+/** Still created so that an older build can run against the same database. No code reads or writes them. */
+export const RETIRED_STORAGE_TABLES = Object.freeze([
+  "dataset_summary_projection",
+  "dataset_summary_stream_projection",
+  "retained_size_global",
+] as const);
 // pgvector/HNSW has no SQLite counterpart; the build-progress row only ever exists
 // under the Postgres backend, so it is the Postgres-side mirror of the
 // SQLite-only exception above rather than part of the shared storage seam.

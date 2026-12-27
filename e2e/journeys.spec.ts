@@ -97,6 +97,11 @@ for (const it of journeys) {
     const answer = answerOf(it.id, me, error)
     await mkdir(info.project.outputDir, { recursive: true })
     await writeFile(join(info.project.outputDir, `${it.id}.answer.json`), `${JSON.stringify(answer, null, 2)}\n`)
+    // What the server itself knows of the last syncs: a page may only say that it could not tell why one stopped.
+    if (answer.verdict !== "works") {
+      const runs = await context.request.get(`${stack.asUrl}/_ref/runs?limit=5`).then(response => response.text()).catch(String)
+      await writeFile(join(info.project.outputDir, `${it.id}.syncs.json`), runs)
+    }
     await context.close()
     if (answer.verdict !== "works") throw new Error(`${answer.verdict}: ${answer.why}`)
   })

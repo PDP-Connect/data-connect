@@ -32,6 +32,7 @@ test("counter math is exact above 2^53; untouched counters are not written", asy
     ["empty", { last_value: "1", is_called: false }],
   ]);
   const written: string[][] = [];
+  let mayTouchEmpty = false;
   const query = async (sql: string, values?: readonly string[]) => {
     if (sql.includes("pg_catalog.pg_get_serial_sequence")) return { rows: counters };
     if (sql.includes("pg_catalog.pg_class")) return { rows: counters.map(c => ({ table_name: c.table_name })) };
@@ -43,7 +44,7 @@ test("counter math is exact above 2^53; untouched counters are not written", asy
     }
     if (sql.includes("SELECT last_value")) {
       const name = counters.find(c => sql.includes(ident(c.sequence_name)))!.table_name;
-      assert.notEqual(name, "empty", "do not touch an empty counter");
+      assert.ok(mayTouchEmpty || name !== "empty", "do not touch an empty counter");
       return { rows: [current.get(name)!] };
     }
     assert.match(sql, /setval\(\$1::pg_catalog\.regclass, \$2::bigint, true\)/);
@@ -61,6 +62,12 @@ test("counter math is exact above 2^53; untouched counters are not written", asy
   assert.deepEqual(written.map(w => w[1]), ["9007199254740993", "9007199254740993"]);
   assert.deepEqual(await alignCopiedIdCounters(client, counters.map(c => c.table_name)), []);
   assert.equal(written.length, 2);
+
+  // The source gave out higher numbers than the rows it still has: they are not given out again.
+  const givenOut = new Map([["behind", 9007199254740999n], ["ahead", 3n], ["empty", 8n]]);
+  mayTouchEmpty = true;
+  await alignCopiedIdCounters(client, counters.map(c => c.table_name), givenOut);
+  assert.deepEqual(written.slice(2).map(w => w[1]), ["9007199254740999", "8"]);
 });
 
 test("an unowned nextval generator fails before any sequence is modified", async () => {

@@ -1049,15 +1049,14 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     const recoveredLeases = outbox.recoverExpiredLeases({
       sourceInstanceId: config.sourceInstanceId,
     });
-    let recordsRefused = 0;
     // Shared by every drain of this run, so that a pause the server asked for
     // in one of them also holds in the next.
     // A pause that an earlier run was asked for holds in this one too.
     const pacing: DrainPacing = {
       resumeAtMs: Date.parse(outbox.serverPauseEndsAt(config.sourceInstanceId) ?? "") || 0,
     };
-    const drainOutbox = async () => {
-      const drain = await drainCollectorOutbox({
+    const drainOutbox = () =>
+      drainCollectorOutbox({
         ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
         client,
         connectorId: config.connector.connector_id,
@@ -1068,9 +1067,6 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         sendUntilMs: startedAtMs + (policy.maxRunDurationMs ?? 0),
         sourceInstanceId: config.sourceInstanceId,
       });
-      recordsRefused += drain.recordsRefused;
-      return drain;
-    };
     // The run id the server orders this run by, and the one its terminal
     // record names. Registered before the scan, so every record the scan
     // admits is ordered after any earlier run's proof.
@@ -1189,7 +1185,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       done,
       durableAdmission,
       durableDebt,
-      recordsRefused,
+      recordsRefused: outbox.refusedRecordCount(config.sourceInstanceId),
       streamResult,
     });
     const hasTypedTerminalEvidence = typedTerminalFacts !== null;
@@ -1759,7 +1755,10 @@ function buildTypedTerminalCoverageFacts(input: {
   done: Extract<EmittedMessage, { type: "DONE" }> | null;
   durableAdmission: boolean;
   durableDebt: number;
-  /** Records the server kept as refused. A receipt names no stream, so they hold back every stream's claim. */
+  /**
+   * Records of this import that the server kept as refused, in any of its runs. A receipt names no stream, so they hold
+   * back every stream's claim.
+   */
   recordsRefused: number;
   streamResult: StreamConnectorIntoOutboxResult;
 }): readonly TerminalCoverageFact[] | null {
@@ -3372,8 +3371,6 @@ export interface DrainCollectorOutboxResult {
   iterations: number;
   /** The server, or something in front of it, refused a saved place because the message was too large. */
   placeTooLarge: boolean;
-  /** Records in the acknowledged batches that the server kept as refused instead of storing. */
-  recordsRefused: number;
   sent: number;
   /** Acknowledged-this-pass counts broken down by outbox row kind. */
   sentByKind: Readonly<Partial<Record<LocalDeviceOutboxItem["kind"], number>>>;
@@ -3385,7 +3382,6 @@ const NOTHING_DRAINED: DrainCollectorOutboxResult = Object.freeze({
   failed: 0,
   iterations: 0,
   placeTooLarge: false,
-  recordsRefused: 0,
   sent: 0,
   sentByKind: Object.freeze({}),
 });
@@ -3554,7 +3550,6 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
     failed: 0,
     iterations: 0,
     placeTooLarge: false,
-    recordsRefused: 0,
     sent: 0,
     sentByKind,
   };
@@ -3859,9 +3854,9 @@ async function drainClaimedOutboxItem(
       holder: input.holderId,
       id: current.id,
       leaseEpoch: current.lease_epoch,
+      recordsRefused,
       ...(terminalAck ? { terminalAck } : {}),
     });
-    result.recordsRefused += recordsRefused;
     result.sent += 1;
     sentByKind[current.kind] = (sentByKind[current.kind] ?? 0) + 1;
   } catch (error) {

@@ -13,7 +13,7 @@
  * install service runs, and only its registry calls are answered locally.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { startSceneServer } from "../../reference-implementation/test/helpers/world-seams.ts"
@@ -46,7 +46,13 @@ function sceneConnectorPath(connectorId: string): string | null {
   // A scene's `uninstall` step: answer as an uninstalled connector does.
   if (existsSync(join(queue, "uninstalled"))) return null
   const wrapper = join(queueRoot, `${key}.mjs`)
-  writeFileSync(wrapper, sceneProgram(key))
+  // The server asks for this path at other times than a start too. A sync that starts just then must not read a half-written
+  // program: an empty one ends at once and says nothing.
+  const program = sceneProgram(key)
+  if (!existsSync(wrapper) || readFileSync(wrapper, "utf8") !== program) {
+    writeFileSync(`${wrapper}.new`, program)
+    renameSync(`${wrapper}.new`, wrapper)
+  }
   return wrapper
 }
 

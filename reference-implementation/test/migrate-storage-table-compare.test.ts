@@ -300,7 +300,7 @@ const fixtureColumns: ColumnMeta[] = [
 		timestamp: false,
 	},
 ];
-function sqliteFixture(): RawValue[] {
+function sqliteFixture(): (ReturnType<typeof jsonbText> | RawValue)[] {
 	const db = new DatabaseSync(":memory:");
 	try {
 		const stmt = db.prepare(
@@ -322,7 +322,10 @@ function sqliteFixture(): RawValue[] {
 			primaryKey: null,
 			skipMigration: false,
 		};
-		return buildRowTransformer(table)(source);
+		// The transform hands JSONB on as text, which the command wraps for the comparison (`move-check.ts`).
+		return buildRowTransformer(table)(source).map((value, index) =>
+			table.columns[index]?.jsonb && typeof value === "string" ? jsonbText(value) : value,
+		);
 	} finally {
 		db.close();
 	}
