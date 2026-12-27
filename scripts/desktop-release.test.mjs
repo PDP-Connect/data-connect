@@ -189,7 +189,7 @@ if (tool === 'git') {
   if (args[0] === 'rev-parse') result = ['HEAD', 'origin/main^{commit}'].includes(args[1]) ? f.sha : f.refs[args[1]];
   if (args[0] === 'fetch') result = '';
   if (args[0] === 'rev-list') result = f.app ?? f.main;
-  if (args[0] === 'tag') result = f.tags.join('\\n');
+  if (args[0] === 'tag') result = (args[1] === '--contains' ? f.containing ?? [] : f.tags).join('\\n');
   if (args[0] === 'log') result = f.messages.join('\\0');
   if (args[0] === 'ls-remote') result = (f.remoteTags || f.tags).map(tag => (f.refs[tag + '^{commit}'] || (tag==='v0.7.63' ? '0'.repeat(40) : f.sha)) + '\\trefs/tags/' + tag).join('\\n');
 } else if (tool === 'gh') {
@@ -395,6 +395,25 @@ test("after a merge that changes only the website, the app's commit is released 
   assert.match(website.stdout, /Only the website changed/)
   const asked = prepareFixture(t, { app, main: site, sha: site }, ["prepare"], "workflow_dispatch")
   assert.match(asked.output, new RegExp(`sha=${site}`), "a person can still release it")
+})
+
+test("a commit that a later release already contains is not released again", t => {
+  const app = "a".repeat(40)
+  const site = "b".repeat(40)
+  for (const later of [release("v0.7.64"), release("v0.7.64", { draft: true, assets: [] })]) {
+    const r = prepareFixture(t, {
+      app,
+      main: site,
+      sha: app,
+      containing: ["v0.7.64"],
+      refs: { "v0.7.64^{commit}": site },
+      releases: [release("v0.7.63"), later],
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.output, "")
+    assert.match(r.stdout, /already part of v0\.7\.64/)
+    assert.ok(!r.calls.some(c => c.includes("--method") || c[1] === "release"))
+  }
 })
 
 test("plan reads all release pages, pins origin/main and never writes", t => {
