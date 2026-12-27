@@ -297,33 +297,75 @@ test("a read of one stream gets its turns while a long list of streams is still 
   assert.equal(most, RUN_PAGE_READS_AT_ONCE);
 });
 
-test("owner freshness uses ended-run choice only for unbounded owner read and preserves fallback", async () => {
+test("the newest finished sync comes from the table of finished syncs, and from the event log where that table has gaps", async () => {
   const { getLatestConnectorRunSummaryBefore } = await import("../server/connector-run-evidence.ts");
   const person = { personId: "fixture-owner" } as Parameters<typeof getLatestConnectorRunSummaryBefore>[1];
   type Reader = NonNullable<Parameters<typeof getLatestConnectorRunSummaryBefore>[6]>;
-  type Candidates = NonNullable<Awaited<ReturnType<NonNullable<Reader["ownerFirst"]>>>>;
-  const summary = (last_at: string, name?: string) => ({last_at,status:"succeeded",...(name ? {run_scope:[{name}]} : {})}) satisfies Candidates[number];
-  const old = summary("2026-01-01T00:00:00Z","messages");
-  const newerEnd = summary("2026-01-02T00:00:00Z","messages");
-  const newerEvent = summary("2026-01-03T00:00:00Z","messages");
-  let calls=0,fastCalls=0;
-  const reader: Reader = async () => {calls++;return {summaries:[old as unknown as SpineCorrelationPage["summaries"][number]],hasMore:false,nextCursor:null};};
-  let candidates: Candidates | null = [newerEnd,newerEvent];
-  reader.ownerFirst=async (_person,filters,limit)=>{fastCalls++;assert.equal(filters.connectorInstanceId,"fixture-connection");assert.equal(limit,5);return candidates;};
-  const read=(before=Infinity)=>getLatestConnectorRunSummaryBefore("fixture",person,"succeeded","fixture-connection",before,{name:"messages"},reader);
-  assert.deepEqual(await read(),{last_at:newerEnd.last_at,status:"succeeded"});
-  assert.equal(calls,0);
-  candidates=[summary("2026-01-02T00:00:00Z"),old];
-  assert.equal(await read(),null,"unknown selected scope must not choose older evidence");
-  candidates=[];
-  assert.equal(await read(),null,"no ended candidates avoids old full scan");
-  assert.equal(calls,0);
-  candidates=[summary("2026-01-02T00:00:00Z","other")];
-  assert.deepEqual(await read(),{last_at:old.last_at,status:"succeeded"});
-  candidates=null;
-  assert.deepEqual(await read(),{last_at:old.last_at,status:"succeeded"});
-  assert.equal(calls,2);
-  const priorFast=fastCalls;
-  assert.deepEqual(await read(Date.parse("2026-01-04T00:00:00Z")),{last_at:old.last_at,status:"succeeded"});
-  assert.equal(fastCalls,priorFast,"closed interval uses the old reader");
+  type Ended = NonNullable<Awaited<ReturnType<NonNullable<Reader["ended"]>>>>;
+  const run = (day: number, name?: string | null): Ended["runs"][number] => ({
+    last_at: name === null ? null : new Date(Date.UTC(2026, 0, day)).toISOString(),
+    last_seq: day,
+    status: "succeeded",
+    ...(name ? { run_scope: [{ name }] } : {}),
+  });
+  const answer = (day: number) => ({ last_at: new Date(Date.UTC(2026, 0, day)).toISOString(), status: "succeeded" });
+  const fromLog = { last_at: "2025-12-01T00:00:00.000Z", status: "succeeded" };
+  let logReads = 0;
+  const windows: number[] = [];
+  let runs: Ended["runs"] | null = [];
+  let missingUpTo = 0;
+  const reader: Reader = async () => {
+    logReads += 1;
+    return {
+      hasMore: false,
+      nextCursor: null,
+      summaries: [{ ...fromLog, run_scope: [{ name: "messages" }] } as unknown as SpineCorrelationPage["summaries"][number]],
+    };
+  };
+  reader.ended = async (_person, filters, limit) => {
+    assert.equal(filters.connectorInstanceId, "fixture-connection");
+    windows.push(limit);
+    return runs && { missingUpTo, runs: runs.slice(0, limit) };
+  };
+  const read = (before = Number.POSITIVE_INFINITY) => {
+    logReads = 0;
+    windows.length = 0;
+    return getLatestConnectorRunSummaryBefore("fixture", person, "succeeded", "fixture-connection", before, { name: "messages" }, reader);
+  };
+
+  runs = [run(9, "other"), run(8, "messages"), run(7, "messages")];
+  assert.deepEqual(await read(), answer(8));
+  assert.deepEqual(await read(Date.UTC(2026, 0, 8)), answer(7), "an app's open interval is skipped");
+  assert.equal(logReads, 0);
+
+  runs = [run(7, "messages"), run(8, "messages")];
+  assert.deepEqual(await read(), answer(8), "the one with the newest event, though it ended first");
+
+  runs = [run(9), run(8, "messages")];
+  assert.equal(await read(), null, "a sync that does not say its streams is never passed over");
+  runs = [run(9, null), run(8, "messages")];
+  assert.equal(await read(), null, "nor is one without any event");
+  runs = [];
+  assert.equal(await read(), null, "no finished sync, none missing");
+  assert.equal(logReads, 0);
+
+  runs = [...Array.from({ length: 60 }, () => run(20, "other")), run(5, "messages")];
+  assert.deepEqual(await read(), answer(5), "a stream that rarely changes is found further back");
+  assert.deepEqual(windows, [5, 50, 500]);
+  runs = Array.from({ length: 700 }, () => run(20, "other"));
+  assert.equal(await read(), null, "500 syncs are the most it reads");
+  assert.equal(logReads, 0);
+
+  missingUpTo = 6;
+  runs = [run(9, "other"), run(8, "messages")];
+  assert.deepEqual(await read(), answer(8), "newer than every missing sync");
+  assert.equal(logReads, 0);
+  runs = [run(9, "other"), run(6, "messages")];
+  assert.deepEqual(await read(), fromLog, "a missing sync could be newer than this one");
+  runs = [run(9, "other")];
+  assert.deepEqual(await read(), fromLog, "the answer can be a missing sync");
+  runs = [];
+  assert.deepEqual(await read(), fromLog);
+  runs = null;
+  assert.deepEqual(await read(), fromLog, "the table cannot be used yet");
 });

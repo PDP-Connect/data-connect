@@ -11,7 +11,7 @@
  * Invariant: no import from index.js; this leaf imports spine reads directly.
  */
 
-import { listOwnerFreshnessRuns, listSpineCorrelations, type SpineCorrelationPage, type SpineSummary } from "../lib/spine.ts";
+import { listEndedRuns, listSpineCorrelations, type SpineCorrelationPage, type SpineSummary } from "../lib/spine.ts";
 import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 import { createTurns } from "./concurrency.ts";
@@ -121,7 +121,7 @@ const FIRST_RUN_PAGE_SIZE = 5;
  */
 export const CLOSED_INTERVAL_MAX_PAGES = 10;
 
-export type RunPageReader = typeof listSpineCorrelations & { ownerFirst?: typeof listOwnerFreshnessRuns };
+export type RunPageReader = typeof listSpineCorrelations & { ended?: typeof listEndedRuns };
 
 /**
  * How many pages of runs are read at once for all answers together. The app's pages and sign-ins share the same eight
@@ -147,12 +147,12 @@ export function sharedRunPages(readPage: RunPageReader = listSpineCorrelations):
     return page;
   };
   if (readPage === listSpineCorrelations) {
-    const first = new Map<string, ReturnType<typeof listOwnerFreshnessRuns>>();
-    reader.ownerFirst = (person, filters, limit) => {
+    const first = new Map<string, ReturnType<typeof listEndedRuns>>();
+    reader.ended = (person, filters, limit) => {
       const key = JSON.stringify([person.personId, filters, limit]);
       const existing = first.get(key);
       if (existing) return existing;
-      const reply = inTurn(() => listOwnerFreshnessRuns(person, filters, limit));
+      const reply = inTurn(() => listEndedRuns(person, filters, limit));
       first.set(key, reply);
       return reply;
     };
@@ -179,7 +179,7 @@ function rangesApart(a: Pick<ReadStreamScope, "since" | "until">, b: Pick<ReadSt
  * Whether a run could write, change or confirm a record this reader sees (Core "Freshness metadata", Scope), or
  * undefined when the run's records do not say which streams it had.
  */
-export function runCouldTouch(run: Pick<SpineSummary, "run_scope">, read: ReadStreamScope): boolean | undefined {
+export function runCouldTouch(run: { readonly run_scope?: SpineSummary["run_scope"] | undefined }, read: ReadStreamScope): boolean | undefined {
   if (!run.run_scope) {
     return undefined;
   }
@@ -189,6 +189,39 @@ export function runCouldTouch(run: Pick<SpineSummary, "run_scope">, read: ReadSt
       !(scope.resources && read.resources && !scope.resources.some((id) => read.resources?.includes(id))) &&
       !rangesApart(scope, read)
   );
+}
+
+/** How many finished runs are read at a time: most answers are in the first few, a stream that rarely changes further back. */
+const ENDED_RUN_WINDOWS = [FIRST_RUN_PAGE_SIZE, RUN_PAGE_SIZE, CLOSED_INTERVAL_MAX_PAGES * RUN_PAGE_SIZE] as const;
+
+/** The answer of `getLatestConnectorRunSummaryBefore` from the table of finished runs, or undefined when that table cannot tell. */
+async function latestEndedRunBefore(
+  sourceId: string,
+  person: PersonScope,
+  status: string | readonly string[],
+  connectorInstanceId: string,
+  beforeMs: number,
+  read: ReadStreamScope,
+  readPage: RunPageReader
+): Promise<{ last_at: string; status: string } | null | undefined> {
+  for (const limit of ENDED_RUN_WINDOWS) {
+    // biome-ignore lint/performance/noAwaitInLoops: the next window is read only when this one has no answer.
+    const ended = await readPage.ended?.(person, { connectorInstanceId, sourceId, sourceKind: "connector", status }, limit);
+    if (!ended) return undefined;
+    // The table is in the order the runs ended; the answer is the newest event, and an event can follow the end.
+    const newestFirst = [...ended.runs].sort((a, b) => (b.last_at ? Date.parse(b.last_at) : Number.MAX_VALUE) - (a.last_at ? Date.parse(a.last_at) : Number.MAX_VALUE));
+    for (const { last_at, last_seq, run_scope, status: how } of newestFirst) {
+      if (!last_at) return null;
+      // From here on a run can be missing that ended later than this one.
+      if (ended.missingUpTo && last_seq <= ended.missingUpTo) return undefined;
+      if (Date.parse(last_at) >= beforeMs) continue;
+      const touches = runCouldTouch({ run_scope }, read);
+      if (touches === undefined) return null;
+      if (touches) return { last_at, status: how };
+    }
+    if (ended.runs.length < limit) return ended.missingUpTo ? undefined : null;
+  }
+  return null;
 }
 
 /**
@@ -211,19 +244,8 @@ export async function getLatestConnectorRunSummaryBefore(
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
-  if (beforeMs === Number.POSITIVE_INFINITY && readPage.ownerFirst) {
-    const recent = await readPage.ownerFirst(person, { connectorInstanceId, sourceId: connectorId,
-      sourceKind: "connector", status }, FIRST_RUN_PAGE_SIZE);
-    if (recent) {
-      for (const run of recent) {
-        const touches = runCouldTouch(run, read);
-        if (touches === undefined) return null;
-        if (touches) return { last_at: run.last_at, status: run.status };
-      }
-      if (!recent.length) return null;
-      // Out-of-recent-scope lookup keeps the existing paginated reader.
-    }
-  }
+  const known = await latestEndedRunBefore(connectorId, person, status, connectorInstanceId, beforeMs, read, readPage);
+  if (known !== undefined) return known;
   let cursor: string | null = null;
   for (let pageNumber = 0; pageNumber <= CLOSED_INTERVAL_MAX_PAGES; pageNumber += 1) {
     const page: SpineCorrelationPage = await readPage("run", {

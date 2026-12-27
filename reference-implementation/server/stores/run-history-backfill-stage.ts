@@ -26,7 +26,7 @@
 // row it inserts also carries `run_history.actor_type` (the run's provenance),
 // taken from the first terminal event in the window it already fetched.
 
-import { proveRunHistoryFreshnessComplete } from "./run-history-freshness-ready.ts";
+import { learnRunHistoryMissing } from "./run-history-freshness-ready.ts";
 import { exec, iterateDynamicSqlAcknowledged, referenceQueries } from "../../lib/db.ts";
 import {
   postgresLoadRunEventsForBackfill,
@@ -136,7 +136,7 @@ function sqliteFindCandidateRuns(afterSeq: number, limit: number): CandidateRun[
     .filter((row): row is CandidateRun => row !== null);
 }
 
-async function postgresFindCandidateRuns(afterSeq: number, limit: number, strict = false): Promise<CandidateRun[]> {
+async function postgresFindCandidateRuns(afterSeq: number, limit: number): Promise<CandidateRun[]> {
   const result = await postgresQuery<{ connector_instance_id: string | null; run_id: string; max_seq: string }>(
     `SELECT run_id, connector_instance_id, MAX(event_seq)::text AS max_seq
      FROM spine_events
@@ -153,7 +153,7 @@ async function postgresFindCandidateRuns(afterSeq: number, limit: number, strict
      LIMIT $3`,
     [afterSeq, [...RUN_LIFECYCLE_EVENT_TYPES], limit]
   );
-  const candidates = result.rows
+  return result.rows
     .map((row) => {
       const maxEventSeq = toFiniteEventSeq(row.max_seq);
       return maxEventSeq === null
@@ -161,8 +161,17 @@ async function postgresFindCandidateRuns(afterSeq: number, limit: number, strict
         : { connectorInstanceId: row.connector_instance_id, maxEventSeq, runId: row.run_id };
     })
     .filter((row): row is CandidateRun => row !== null);
-  if (strict && candidates.length !== result.rows.length) throw new Error("Run-history completeness is unverified");
-  return candidates;
+}
+
+/** Far above any real number of syncs without a row; reaching it leaves the event log in charge. */
+const MISSING_RUNS_READ_LIMIT = 1_000_000;
+
+/** The newest sync of each source that has no row in `run_history`, as its place in the event log. */
+async function newestMissingRuns(): Promise<ReadonlyMap<string, number>> {
+  const missing = await postgresFindCandidateRuns(0, MISSING_RUNS_READ_LIMIT);
+  if (missing.length >= MISSING_RUNS_READ_LIMIT) throw new Error("Too many syncs without a row to tell which sources are complete");
+  // Oldest first, so the last one of a source stays. A sync without a source is in no source's list either.
+  return new Map(missing.flatMap(({ connectorInstanceId, maxEventSeq }) => (connectorInstanceId ? [[connectorInstanceId, maxEventSeq] as const] : [])));
 }
 
 // A run whose fold never resolved a connection identity (legacy
@@ -683,10 +692,8 @@ export function createResumableRunHistoryBackfillStage(
           return null;
         }
         if (isPostgresStorageBackend() && !result.attempted && !result.incomplete && result.resumeAfterSeq === null) {
-          // A resumed cursor may have passed candidates that could not be
-          // attributed. Only absence from the whole candidate set is proof.
-          await proveRunHistoryFreshnessComplete(async () =>
-            (await postgresFindCandidateRuns(0, 1, true)).length === 0);
+          // This walk never comes back to a sync it could not attribute, so some can stay without a row.
+          await learnRunHistoryMissing(newestMissingRuns);
         }
         return result;
       } finally {

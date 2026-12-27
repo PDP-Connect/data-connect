@@ -4453,12 +4453,28 @@ export async function postgresGetRecordFieldWindow(
 export async function postgresListAllStreams(storageTarget: StorageTarget): Promise<PgRow[]> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
+  // The kept counts (record-live-counts.ts) and one index entry per stream. Only a connection whose counts are not
+  // trusted yet, as right after an update, is counted from its records; otherwise that half reads nothing.
   const result = await postgresQuery(
-    `SELECT stream AS name, COUNT(*)::int AS record_count, MAX(emitted_at) AS last_updated
+    `SELECT t.stream AS name, t.live_count::int AS record_count,
+            (SELECT r.emitted_at FROM records r
+              WHERE r.connector_instance_id = $1 AND r.stream = t.stream AND r.deleted = FALSE
+              ORDER BY r.emitted_at DESC, r.primary_key_text DESC LIMIT 1) AS last_updated
+     FROM (
+       SELECT stream, SUM(n) AS live_count FROM (
+         SELECT stream, live_count AS n FROM record_live_counts WHERE connector_instance_id = $1
+         UNION ALL
+         SELECT stream, delta FROM record_live_count_offsets WHERE connector_instance_id = $1
+       ) u GROUP BY stream HAVING SUM(n) <> 0
+     ) t
+     WHERE EXISTS (SELECT 1 FROM record_live_count_seeds WHERE connector_instance_id = $1 AND seeded_at IS NOT NULL)
+     UNION ALL
+     SELECT stream, COUNT(*)::int, MAX(emitted_at)
      FROM records
      WHERE connector_instance_id = $1 AND deleted = FALSE
+       AND NOT EXISTS (SELECT 1 FROM record_live_count_seeds WHERE connector_instance_id = $1 AND seeded_at IS NOT NULL)
      GROUP BY stream
-     ORDER BY stream`,
+     ORDER BY name`,
     [connectorInstanceId]
   );
   return result.rows;
