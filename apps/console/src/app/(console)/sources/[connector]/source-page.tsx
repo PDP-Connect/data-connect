@@ -160,6 +160,7 @@ import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
 import { connectionDisplayName, connectionPresentationNames, sourceAccountLabels } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
+import { BoundedLoading } from "../../components/bounded-loading.tsx";
 
 
 
@@ -485,6 +486,7 @@ export default async function ConnectorPage({
   let model: ConnectorPageModel;
   let addAnotherAccountAction: ReactNode;
   let otherAccounts: ReactNode;
+  let newestRecordsSlot: ReactNode;
   const practiceModel = process.env.NODE_ENV !== "production" && sp.demo ? (await import("./source-page-practice.ts")).buildSourcePracticeModel(sp.demo) : null;
   const updateDemo = practiceModel && (sp.demo === "update-ready" || sp.demo === "update-ready-shared") ? buildDemoSourceUpdate(sp.demo === "update-ready-shared") : null;
   if (practiceModel) {
@@ -516,24 +518,26 @@ export default async function ConnectorPage({
   if (!practiceModel) {
     otherAccounts = <Suspense fallback={null}><OtherAccounts formatDate={(date) => personDate(date, zone, language, Date.parse(now))} connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
     addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
-    try {
-      // Defer the shared assembler until the real route loads; renderer tests
-      // and practice models keep their own data boundary.
-      const [{ assembleExplorerData }, { liveDashboardDataSource }] = await Promise.all([
-        import("@pdpp/operator-ui/explore/explore-data-assembler"),
-        import("../../lib/data-source.ts"),
-      ]);
-      const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "", date =>
-        personDate(date, zone, language, Date.parse(now)));
-      model.newestRecords = selectNewestRecords(records.feed.filter(entry => isMixedFeedRow(entry)), model.manifest.streams ?? [], NEWEST_RECORDS_SAMPLE);
-    } catch (error) {
-      unstable_rethrow(error);
-      model.newestRecordsFailed = true;
+    const newest = readNewestRecords(model, (date) => personDate(date, zone, language, Date.parse(now)));
+    if (hasStoredRecords(model.source)) {
+      // This read is the slowest of the page and nothing else here needs it: the rest is drawn first.
+      newest.catch(() => undefined); // A page that ends before it draws the slot leaves nobody to hear a rejection.
+      newestRecordsSlot = (
+        <Suspense fallback={<NewestRecordsPending />}>
+          <NewestRecordsSlot connectionId={model.connectionId} language={language} now={Date.parse(now)} read={newest} zone={zone} />
+        </Suspense>
+      );
+    } else {
+      // Without a stored count, what was read decides whether the page offers the records or says that there are none.
+      Object.assign(model, await newest);
     }
   }
   // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
   const archived = isArchivedSource(model.source);
-  const viewerCanUpdateConnectors = practiceModel ? true : await personMayChangeInstall();
+  const [viewerCanUpdateConnectors, definition] = practiceModel ? [true, undefined] : await Promise.all([
+    personMayChangeInstall(),
+    archived ? undefined : readSourceDefinition(model.connectorId),
+  ]);
   const updates = practiceModel || archived || !viewerCanUpdateConnectors
     ? undefined
     : buildSourceUpdateModel(
@@ -549,7 +553,7 @@ export default async function ConnectorPage({
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
     : practiceModel || archived ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
   // Said on this page, where the choice to keep the data source is made, and not on every row of a list.
-  const originNote = definitionOriginNote(practiceModel || archived ? undefined : await readSourceDefinition(model.connectorId));
+  const originNote = definitionOriginNote(definition);
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
   const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
   const sourceApps = practiceApps !== null
@@ -558,6 +562,7 @@ export default async function ConnectorPage({
   return (
     <ConnectorPageView
       addAnotherAccountAction={addAnotherAccountAction}
+      newestRecordsSlot={newestRecordsSlot}
       dangerActiveRunId={sp.active_run_id}
       dangerError={sp.error}
       dangerMessage={sp.message}
@@ -815,6 +820,7 @@ function resolveCredentialUpdateHref({
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this server view intentionally composes the detail evidence panels and their binding-aware actions in one owner-visible route.
 export function ConnectorPageView({
   addAnotherAccountAction,
+  newestRecordsSlot,
   model,
   otherAccounts,
   apps,
@@ -834,6 +840,8 @@ export function ConnectorPageView({
   language,
 }: {
   addAnotherAccountAction?: ReactNode;
+  /** The newest records while they are still read. Absent when the model already holds them. */
+  newestRecordsSlot?: ReactNode;
   model: ConnectorPageModel;
   otherAccounts?: ReactNode;
   apps?: ReactNode;
@@ -979,7 +987,7 @@ export function ConnectorPageView({
   const deviceStepsAvailable = hasDeviceLocalRemediation;
   const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language) ?? historyImportSentence(source.history_import, scheduleArmed(answerSource, renderedAt), sourceCanStartSync(source));
   const recordTotal = sourceRecordCount(source);
-  const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
+  const hasBrowseableRecords = hasStoredRecords(source) || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href={`/explore?connection=${encodeURIComponent(connectionId)}`}>Browse {serviceName} records</Link> : undefined;
   // Sync history lists its sources by instance id, so its filter needs that id to show this source by name.
   const syncHistoryHref = `/sync-history?connection_id=${encodeURIComponent(connectorInstanceId ?? connectionId)}`;
@@ -1091,7 +1099,7 @@ export function ConnectorPageView({
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
       </SourceRecords> : null}
-      {!neverConnected && (model.newestRecordsFailed || (model.newestRecords !== undefined && (model.newestRecords.length > 0 || noRecordsAnywhere))) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records.</StateMark> <TryAgain /></p> : model.newestRecords?.length ? <RecordRunOpenScope key={connectionId}>{groupDateFallbackRuns(model.newestRecords, undefined, language, () => null).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow memberIds={recordRunMemberIds(item.run)} language={language} key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={renderedAt.getTime()} zone={zone} hideMark hideSource sourceList />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} language={language} entry={item.entry} now={renderedAt.getTime()} zone={zone} hideMark hideSource sourceList />)}</RecordRunOpenScope> : <p>No records yet.</p>}</RowGroup> : null}
+      {neverConnected ? null : newestRecordsSlot ?? <NewestRecords connectionId={connectionId} failed={model.newestRecordsFailed} language={language} now={renderedAt.getTime()} records={model.newestRecords} saysNone={noRecordsAnywhere} zone={zone} />}
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection historyHref={syncHistoryHref} language={language} name={serviceName} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
@@ -1181,6 +1189,66 @@ export function ConnectorPageView({
 
 function SourceManage({ neverConnected, children }: { neverConnected: boolean; children: ReactNode }) {
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
+}
+
+/** The stored count, or its last known value, says that this source holds records. */
+function hasStoredRecords(source: ConnectorPageModel["source"]): boolean {
+  const total = sourceRecordCount(source);
+  return (total.count ?? total.countHint ?? 0) > 0;
+}
+
+type NewestRecordsRead = Pick<ConnectorPageModel, "newestRecords" | "newestRecordsFailed">;
+
+/** Resolves for a failed read too; it rejects only with a redirect or another signal of the framework. */
+async function readNewestRecords(model: ConnectorPageModel, formatDate: (date: string) => string): Promise<NewestRecordsRead> {
+  try {
+    // Defer the shared assembler until the real route loads; renderer tests
+    // and practice models keep their own data boundary.
+    const [{ assembleExplorerData }, { liveDashboardDataSource }] = await Promise.all([
+      import("@pdpp/operator-ui/explore/explore-data-assembler"),
+      import("../../lib/data-source.ts"),
+    ]);
+    const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "", formatDate);
+    return { newestRecords: selectNewestRecords(records.feed.filter(entry => isMixedFeedRow(entry)), model.manifest.streams ?? [], NEWEST_RECORDS_SAMPLE) };
+  } catch (error) {
+    unstable_rethrow(error);
+    return { newestRecordsFailed: true };
+  }
+}
+
+/** Keeps the height of the rows to come, so what stands below does not move. */
+export function NewestRecordsPending() {
+  return <BoundedLoading><div aria-busy="true" style={{ minHeight: `calc(${NEWEST_RECORDS_SHOWN} * var(--row-min) + 2 * var(--row-mark) + var(--row-gap))` }}>
+    <RowGroup label="Newest records"><p className="rr-g-second" role="status">Loading recent records…</p></RowGroup>
+  </div></BoundedLoading>;
+}
+
+export async function NewestRecordsSlot({ read, ...props }: { connectionId: string; language: string; now: number; read: Promise<NewestRecordsRead>; zone: PersonZone }) {
+  const { newestRecords, newestRecordsFailed } = await read;
+  return <NewestRecords {...props} failed={newestRecordsFailed} records={newestRecords} saysNone={false} />;
+}
+
+function NewestRecords({ connectionId, failed, language, now, records, saysNone, zone }: {
+  connectionId: string;
+  failed?: boolean;
+  language: string;
+  now: number;
+  records?: ExplorerFeedEntry[];
+  /** Every kind is a measured zero, so an empty list says so. Otherwise it is not drawn. */
+  saysNone: boolean;
+  zone: PersonZone;
+}) {
+  if (failed) {
+    return <RowGroup label="Newest records"><p role="alert"><StateMark tone="attention">Could not load the newest records.</StateMark> <TryAgain /></p></RowGroup>;
+  }
+  if (!records || (records.length === 0 && !saysNone)) return null;
+  if (records.length === 0) return <RowGroup label="Newest records"><p>No records yet.</p></RowGroup>;
+  const row = (entry: ExplorerFeedEntry, key: string) => <RecordRow key={key} language={language} entry={entry} now={now} zone={zone} hideMark hideSource sourceList />;
+  return <RowGroup label="Newest records"><RecordRunOpenScope key={connectionId}>
+    {groupDateFallbackRuns(records, undefined, language, () => null).slice(0, NEWEST_RECORDS_SHOWN).map((item) => "run" in item
+      ? <RecordRunRow memberIds={recordRunMemberIds(item.run)} language={language} key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={now} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map((member) => row(member, member.recordId))}</RecordRunRow>
+      : row(item.entry, `${item.entry.stream}/${item.entry.recordId}`))}
+  </RecordRunOpenScope></RowGroup>;
 }
 
 function SourceRecords({ action, children, language, model, now, zone }: { action?: ReactNode; children?: ReactNode; language: string; model: ConnectorPageModel; now: number; zone: PersonZone }) {
