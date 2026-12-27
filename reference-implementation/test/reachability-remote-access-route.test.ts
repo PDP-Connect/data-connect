@@ -150,7 +150,7 @@ const startsReach = async (world: { routes: unknown[] }, count: number) => {
 };
 
 test("a restart whose start ends for a passing cause is tried again until the route is on", async (t) => {
-  for (const code of ["verification_failed", "provider_unavailable", "busy"]) {
+  for (const code of ["verification_failed", "provider_unavailable", "busy", "route_conflict"]) {
     const world = await restartEnding(t, code);
     assert.equal(world.route.stayOn().state, "returning", "the owner reads Turning on again, not Off since");
     assert.equal(world.route.snapshot()?.down?.retrying, true, "Settings says the same");
@@ -162,6 +162,16 @@ test("a restart whose start ends for a passing cause is tried again until the ro
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(world.routes.length, tries, "once it is on, nothing starts it again");
   }
+});
+
+test("a session of an earlier run that never closes ends the tries after a restart", async (t) => {
+  const world = await restartEnding(t, "route_conflict");
+  await startsReach(world, 9);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(world.routes.length, 9, "the first start and eight more");
+  assert.equal(world.route.stayOn().state, "off-since", "the owner reads that it is off");
+  assert.equal(world.route.snapshot()?.error?.code, "route_conflict", "and why");
+  assert.equal(existsSync(world.file), true, "the choice stays for the next start");
 });
 
 test("Turn off, a password that is gone and a shutdown each end the tries after a restart", async (t) => {
