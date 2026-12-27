@@ -1,0 +1,24 @@
+Break: Sync now says that the sync started, and nothing is copied.
+Journey: source-run-actions
+Claim: arrived
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/sources/actions.ts b/apps/console/src/app/(console)/sources/actions.ts
+index 67e1885795..37f20f6463 100644
+--- a/apps/console/src/app/(console)/sources/actions.ts
++++ b/apps/console/src/app/(console)/sources/actions.ts
+@@ -60,13 +60,7 @@ export async function runConnectorNowAction(
+   const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
+   try {
+     const runOptions = { force: options.force === true };
+-    const body = (await (connectionId
+-      ? runConnectionNow(connectionId, {
+-          ...runOptions,
+-          ...(options.retryOlderItems === true ? { retryOlderItems: true } : {}),
+-          runAdmission: "setup",
+-        })
+-      : runConnectorNow(connectorId, runOptions))) as {
++    const body = (await Promise.resolve({ ...runOptions, from: [runConnectionNow, runConnectorNow].length })) as {
+       run_id?: string;
+       trace_id?: string;
+     };

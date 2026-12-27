@@ -38,12 +38,13 @@ permissions:
 jobs:
   browser:
     name: browser tests (${{ matrix.part }})
-    # Two parts so that neither runs for much more than ten minutes. "pictures" photographs the
-    # journeys and every route; "flows" runs every other spec, so a new spec file lands there.
+    # Three parts so that none runs for much more than ten minutes. "journeys" does what a person
+    # does, "pictures" photographs the journeys and every route, and "flows" runs every other spec,
+    # so a new spec file lands there.
     strategy:
       fail-fast: false
       matrix:
-        part: [pictures, flows]
+        part: [journeys, pictures, flows]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -129,6 +130,15 @@ jobs:
 
       # Each harness run writes its own folder under e2e/test-results: a shared folder is emptied
       # by the next run.
+      # Any non-zero exit fails this part, including "could not tell" (exit 2): an unclear
+      # result counts as a failure, never as a pass.
+      - name: Walk the journeys
+        if: matrix.part == 'journeys'
+        timeout-minutes: 20
+        run: |
+          (cd e2e && node --import tsx --test journeys/person.test.ts)
+          node e2e/verify-journeys.mjs
+
       - name: Photograph the journeys and every route
         if: matrix.part == 'pictures'
         timeout-minutes: 22
@@ -145,7 +155,7 @@ jobs:
           BUILD_ID: ${{ steps.build.outputs.id }}
         run: >-
           pnpm --dir e2e run test:e2e "--reuse-ci-console-build=$BUILD_ID" --harness-minutes=15
-          --output test-results/flows --grep-invert "(capture|look|reachability|reachability-setup|connect-source)\.spec"
+          --output test-results/flows --grep-invert "(capture|look|reachability|reachability-setup|connect-source|journeys)\.spec"
 
       - name: Connect a source against the local registry
         if: ${{ !cancelled() && matrix.part == 'flows' && steps.build.outcome == 'success' }}
@@ -169,6 +179,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-tests-${{ matrix.part }}
-          path: e2e/test-results
+          path: |
+            e2e/test-results
+            .verify-journeys
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14

@@ -1,0 +1,20 @@
+Break: You choose how often a data source syncs, and the choice is gone when you come back.
+Journey: pause-and-resume-source
+Claim: chosen
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/schedules/actions.ts b/apps/console/src/app/(console)/schedules/actions.ts
+index eaab82c072..fd39b6e2c9 100644
+--- a/apps/console/src/app/(console)/schedules/actions.ts
++++ b/apps/console/src/app/(console)/schedules/actions.ts
+@@ -22,9 +22,7 @@ export async function upsertScheduleAction(
+   input: { every: string; jitter?: string; enabled: boolean; connectionId?: string | null }
+ ): Promise<ScheduleActionResult & { policy_warning?: string | null }> {
+   try {
+-    const body = (await (input.connectionId
+-      ? saveConnectionSchedule(input.connectionId, input)
+-      : saveConnectorSchedule(connectorId, input))) as {
++    const body = (await Promise.resolve(input.connectionId ? {} : {})) as {
+       policy_warning?: string | null;
+     };
+     revalidatePath("/schedules");

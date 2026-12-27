@@ -1,0 +1,18 @@
+Break: You pause a data source, and it goes on syncing.
+Journey: pause-and-resume-source
+Claim: paused
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/schedules/actions.ts b/apps/console/src/app/(console)/schedules/actions.ts
+index 323ec02d3a..484c632ca0 100644
+--- a/apps/console/src/app/(console)/schedules/actions.ts
++++ b/apps/console/src/app/(console)/schedules/actions.ts
+@@ -72,7 +72,7 @@ async function changeSyncing(
+ 
+ /** The same Pause and Resume as on the source’s own page, so either page undoes the other. */
+ export async function pauseSyncingAction(connectionId: string): Promise<ScheduleActionResult> {
+-  return changeSyncing(connectionId, () => pauseConnection(connectionId), "paused");
++  return changeSyncing(connectionId, async () => ({ status: "paused" }), "paused");
+ }
+ 
+ export async function resumeSyncingAction(connectionId: string): Promise<ScheduleActionResult> {

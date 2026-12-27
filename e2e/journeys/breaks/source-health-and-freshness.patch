@@ -1,0 +1,18 @@
+Break: Sync history calls a failed sync finished.
+Journey: source-health-and-freshness
+Claim: failed
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/syncs/history-runs.tsx b/apps/console/src/app/(console)/syncs/history-runs.tsx
+index f05271e1c4..b814b4446e 100644
+--- a/apps/console/src/app/(console)/syncs/history-runs.tsx
++++ b/apps/console/src/app/(console)/syncs/history-runs.tsx
+@@ -95,7 +95,7 @@ export function HistoryRuns({
+     const step = needs(row) && newest(row, source) ? source?.currentAnswer?.action : undefined
+     const incomplete = historyRunHasUncopiedRecords(row, source)
+     const outcome =
+-      row.outcome === "finished"
++      row.outcome === "finished" || row.outcome === "failed"
+         ? `${incomplete ? FINISHED_PARTIAL_SYNC : "Finished"} · ${runCountPhrase("finished", row.records, language).replace(/^c/, "C")}`
+         : row.outcome === "syncing"
+           ? "Syncing now"

@@ -1,0 +1,18 @@
+Break: Searching for a word opens Explore with everything in it.
+Journey: search
+Claim: words
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/search/page.tsx b/apps/console/src/app/(console)/search/page.tsx
+index d965c35239..829af8188e 100644
+--- a/apps/console/src/app/(console)/search/page.tsx
++++ b/apps/console/src/app/(console)/search/page.tsx
+@@ -60,7 +60,7 @@ async function loadSearchResult(query: string, jump: string | undefined): Promis
+     // `narrow-search-to-spine-jump`. `jump=0` opts out and renders the
+     // spine-only results.
+     if (jump !== "0") {
+-      redirect(`${dashboardRoutes.section.explore}?q=${encodeURIComponent(query)}`);
++      redirect(`${dashboardRoutes.section.explore}`);
+     }
+ 
+     return {

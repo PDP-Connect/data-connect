@@ -1,0 +1,24 @@
+Break: You turn notifications on, but the server does not remember this browser.
+Journey: notifications-and-webhooks
+Claim: on
+Rebuild: no
+
+diff --git a/reference-implementation/server/routes/web-push.ts b/reference-implementation/server/routes/web-push.ts
+index d410cf3425..dce1614260 100644
+--- a/reference-implementation/server/routes/web-push.ts
++++ b/reference-implementation/server/routes/web-push.ts
+@@ -154,13 +154,7 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
+       const subscription = body?.subscription || req.body;
+       const platform = body && typeof body.platform === "string" ? body.platform : null;
+       const deviceLabel = body && typeof body.device_label === "string" ? body.device_label : null;
+-      const record = await ctx.webPushStore.upsert(ownerSubjectId, subscription, {
+-        device_label: deviceLabel,
+-        platform,
+-        user_agent: req.get("user-agent") || null,
+-        // The page origin is metadata, not subscription or session authority.
+-        web_origin: req.get("origin") || null,
+-      }, ownerSessionIdHash);
++      const record = { endpoint: String((subscription as { endpoint?: unknown }).endpoint), ownerSubjectId, platform, deviceLabel };
+       res.status(201).json({ object: "web_push_subscription", subscription: record });
+     } catch (err) {
+       const e = err as { status?: number; code?: string; message?: string } | null;
