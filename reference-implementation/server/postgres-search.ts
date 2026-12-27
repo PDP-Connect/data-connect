@@ -898,6 +898,10 @@ export async function postgresLexicalSearch({
     // Keep this scoped to the lexical read transaction rather than mutating
     // global Postgres settings.
     await client.query("SET LOCAL max_parallel_workers_per_gather = 0");
+    // For a word that many records hold, PostgreSQL expects the first candidates soon when it reads the table from its
+    // start. The rows of one stream lie together, so it can read millions of others first. The word index finds them at
+    // once. This makes a table read the last choice; it does not forbid it.
+    await client.query("SET LOCAL enable_seqscan = off");
     return client.query<Omit<LexicalSearchRow, "snippet_text"> & { value: string }>(sql, params);
   });
   const rows: LexicalSearchRow[] = [];

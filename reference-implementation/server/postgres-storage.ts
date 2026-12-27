@@ -6343,6 +6343,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
+    await ensurePostgresRecordsPlacementStatistics(client, log);
     await ensurePostgresConnectorSummarySourceRevisionPrimitive(scope, client, log);
     await retryPostgresRunHistoryMigrationTimeout(
       "record live counts",
@@ -10332,6 +10333,40 @@ export async function ensurePostgresLexicalScopeStatistics(
   } catch (error) {
     log(
       `[PDPP] Lexical search statistics are not ready, the next database maintenance or start completes them: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+/**
+ * Tell PostgreSQL how the time Explore places records by is spread. It does not use the statistics of a partial index
+ * (idx_pg_records_placement_time) for an estimate, so it takes one third of a source for "later than now" and, with a
+ * few million records, reads the whole table to count the upcoming ones, where the index has the answer at once.
+ * The expression is the one Explore reads by. Nothing is added to a write; only ANALYZE reads it. As with the word
+ * index above, an ANALYZE that does not finish is left to autovacuum and never stops the start.
+ */
+export async function ensurePostgresRecordsPlacementStatistics(
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  const existing = await client.query<{ filled: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_stats_ext s
+                     WHERE s.statistics_schemaname = current_schema()
+                       AND s.statistics_name = 'records_placement_time_stats') AS filled`
+  );
+  if (existing.rows[0]?.filled) {
+    return;
+  }
+  const startedAt = Date.now();
+  try {
+    await inBoundedTransaction(client, [
+      `CREATE STATISTICS IF NOT EXISTS records_placement_time_stats
+         ON (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) FROM records`,
+    ]);
+    await inBoundedTransaction(client, ["ANALYZE records"]);
+    log(`[PDPP] Record time statistics ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  } catch (error) {
+    log(
+      `[PDPP] Record time statistics are not ready, the next database maintenance or start completes them: ${error instanceof Error ? error.message : String(error)}`
     );
   }
 }
