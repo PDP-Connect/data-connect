@@ -596,21 +596,7 @@ export async function confirmCoverageHorizon(
   return body;
 }
 
-export interface AcknowledgeConnectionLossInput {
-  readonly cause: "provider_access_withdrawn" | "provider_data_contradictory" | "provider_deleted_upstream";
-  readonly scope: "partial" | "total";
-  readonly streams?: readonly string[];
-  readonly note?: string | null;
-}
-
-/**
- * Owner-acknowledge a permanent, externally-caused data loss via the
- * owner-session `POST /_ref/connections/:id/acknowledge-loss` route. Does
- * not pause, revoke, delete, or retry anything: the source keeps collecting
- * anything still reachable. `acknowledged_by` is the owner's own stated name,
- * not a credential. Connector-agnostic: the body carries only the closed
- * cause/scope vocabulary the route accepts.
- */
+/** The owner's answer when a sync asked to delete most of what is stored. It covers only what the page showed. */
 export async function answerRequestedDeletions(
   connectionId: string,
   answer: "remove" | "keep",
@@ -627,6 +613,21 @@ export async function answerRequestedDeletions(
   }
 }
 
+export interface AcknowledgeConnectionLossInput {
+  readonly cause: "provider_access_withdrawn" | "provider_data_contradictory" | "provider_deleted_upstream";
+  readonly scope: "partial" | "total";
+  readonly streams?: readonly string[];
+  readonly note?: string | null;
+}
+
+/**
+ * Owner-acknowledge a permanent, externally-caused data loss via the
+ * owner-session `POST /_ref/connections/:id/acknowledge-loss` route. Does
+ * not pause, revoke, delete, or retry anything: the source keeps collecting
+ * anything still reachable. `acknowledged_by` is the owner's own stated name,
+ * not a credential. Connector-agnostic: the body carries only the closed
+ * cause/scope vocabulary the route accepts.
+ */
 export async function acknowledgeConnectionLoss(
   connectionId: string,
   acknowledgedBy: string,
