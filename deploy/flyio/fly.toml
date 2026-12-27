@@ -57,6 +57,7 @@ primary_region = "iad"  # Replace with your preferred region
     timeout = "5s"
 
 [[vm]]
-  memory = "512mb"
+  # With 512 MB the server runs out of memory at the first sign-in; one open browser needs about 1 GB.
+  memory = "2gb"
   cpu_kind = "shared"
   cpus = 1

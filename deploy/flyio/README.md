@@ -276,6 +276,12 @@ start with an empty folder and refuse to run (see
 [`server-identity.md`](../server-identity.md)). The machine also stays on
 without visitors, because syncs run on a schedule.
 
+Give the machine 2 GB of memory. With 512 MB the server runs out of memory at the
+first sign-in, and 1 GB leaves nothing to spare once a data source opens a browser.
+An app that was launched with less gets it with
+`fly scale memory 2048 --app "$APP"`; change `memory` in your own `fly.toml` too, or
+the next deploy sets the old size again.
+
 **An app launched without the volume** loses these files at its next deploy.
 Give it one before you deploy again:
 
