@@ -521,7 +521,7 @@ export default async function ConnectorPage({
     const newest = readNewestRecords(model, (date) => personDate(date, zone, language, Date.parse(now)));
     if (hasStoredRecords(model.source)) {
       // This read is the slowest of the page and nothing else here needs it: the rest is drawn first.
-      newest.catch(() => undefined); // A page that ends before it draws the slot leaves nobody to hear a rejection.
+      void Promise.allSettled([newest]); // A page that ends before it draws the slot leaves nobody to hear a rejection.
       newestRecordsSlot = (
         <Suspense fallback={<NewestRecordsPending />}>
           <NewestRecordsSlot connectionId={model.connectionId} language={language} now={Date.parse(now)} read={newest} zone={zone} />
