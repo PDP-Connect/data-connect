@@ -1706,7 +1706,7 @@ test("a source without a private display says what to install, also after a good
   const healthy = { ...healthyState, resolver: "healthy" } as never;
   const refused = failedRun(null, "private_display_unavailable");
   const good = { ...(refused as object), failure_reason: null, status: "succeeded", terminal_reason: null } as never;
-  for (const [last_run, hold] of [[refused, "display_missing"], [refused, null], [good, "display_missing"]] as const) {
+  for (const [last_run, hold] of [[refused, "display_missing"], [good, "display_missing"]] as const) {
     const answer = sourceAnswer(source({ ...fixture(13), last_run, owner_state: healthy, schedule: schedule(hold) }), { now: NOW });
     assert.equal(answer.sentence.text, sentence);
     assert.equal(answer.action?.kind, "sync_now");
@@ -1715,6 +1715,15 @@ test("a source without a private display says what to install, also after a good
   }
   const without = sourceAnswer(source({ ...fixture(13), last_run: good, owner_state: healthy, schedule: schedule(null) }), { now: NOW });
   assert.notEqual(without.sentence.text, sentence);
+
+  const refusedNow = (over: Partial<RefConnectorSummary>) => sourceAnswer(source({ ...fixture(13), last_run: refused, owner_state: healthy, ...over }), { now: NOW });
+  const gone = refusedNow({ schedule: schedule(null) });
+  assert.equal(gone.sentence.text, "The last background sync could not open its browser. DataConnect will try again at the next check.");
+  assert.equal(gone.needsYou, false, "the server holds nothing back: there is nothing to install");
+  assert.equal(refusedNow({ schedule: null }).sentence.text, sentence, "no schedule says that the cause is gone");
+  const noStart = refusedNow({ manual_start: null, schedule: schedule("display_missing") });
+  assert.equal(noStart.sentence.text, "This source opens a browser. Install Xvfb to sync it in the background.", "a button that is not there is not named");
+  assert.equal(noStart.action, null);
 });
 
 // The three recovery hints with their own words. {Source} is the source's own display name, passed in, never in code.

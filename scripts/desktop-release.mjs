@@ -209,10 +209,20 @@ function prepare() {
     return
   }
   // A person can release a later commit that changes only the website. When the checks of this commit are run again
-  // after that, it must not become a second release, or the newest one made from older code.
+  // after that, it must not become a second release, or the newest one made from older code. A draft that no build is
+  // working on any more was never released, so it does not count.
+  const isBuilding = commit =>
+    JSON.parse(gh(["api", `repos/${repo}/actions/workflows/desktop-release.yml/runs?event=workflow_dispatch&head_sha=${commit}&per_page=100`]))
+      .workflow_runs.some(run => run.status !== "completed")
+  const containsThis = tag => {
+    const existing = tag.startsWith("v") && releases.find(r => r.tag_name === tag)
+    if (!existing) return false
+    const commit = git(["rev-parse", `${tag}^{commit}`])
+    return commit !== sha && (!existing.draft || isBuilding(commit))
+  }
   const later = git(["tag", "--contains", sha])
     .split("\n")
-    .find(tag => tag.startsWith("v") && releases.some(r => r.tag_name === tag) && git(["rev-parse", `${tag}^{commit}`]) !== sha)
+    .find(containsThis)
   if (later) {
     console.log(`This commit is already part of ${later}`)
     return

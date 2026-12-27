@@ -288,7 +288,14 @@ export const SEMANTIC_EXACT_MAX_ROWS_DEFAULT = 50_000;
  * missed it 1 time in 17 with pgvector's own values (16, 64), and 1 time in 400 with these. Measured with
  * 170,000 entries, 13 % of them repeated. The index is 30 % larger, the build takes about 5 times as long.
  */
-const SEMANTIC_HNSW_BUILD_OPTIONS = { m: 48, ef_construction: 128 } as const;
+const SEMANTIC_HNSW_DENSE_OPTIONS = { m: 48, ef_construction: 128 } as const;
+/** pgvector's own values. */
+const SEMANTIC_HNSW_ORDINARY_OPTIONS = { m: 16, ef_construction: 64 } as const;
+/**
+ * The largest source that gets a dense index. Above it the build could reach its time limit and start again at every
+ * start, with the disk space of two indexes meanwhile: a new index gets the ordinary values, and a usable one stays.
+ */
+const SEMANTIC_HNSW_DENSE_MAX_ROWS = 1_000_000;
 
 /**
  * The catalog shape a semantic HNSW index must have to accelerate the
@@ -306,7 +313,7 @@ const SEMANTIC_HNSW_BUILD_OPTIONS = { m: 48, ef_construction: 128 } as const;
  */
 interface SemanticHnswIndexShape {
   accessMethod: string;
-  /** Built at least as densely as `SEMANTIC_HNSW_BUILD_OPTIONS`. An index that is not still answers searches. */
+  /** Built at least as densely as `SEMANTIC_HNSW_DENSE_OPTIONS`. An index that is not still answers searches. */
   dense: boolean;
   indexExpression: string | null;
   indexPredicate: string | null;
@@ -357,7 +364,7 @@ function readSemanticHnswIndexShape(row: Record<string, unknown> | undefined): S
   }
   return {
     accessMethod: String(row.access_method ?? ""),
-    dense: Object.entries(SEMANTIC_HNSW_BUILD_OPTIONS).every(([name, least]) =>
+    dense: Object.entries(SEMANTIC_HNSW_DENSE_OPTIONS).every(([name, least]) =>
       (Array.isArray(row.options) ? row.options : []).some((option) => {
         const [key, value] = String(option).split("=");
         return key === name && Number(value) >= least;
@@ -7341,7 +7348,7 @@ export function semanticHnswCandidateBudgetMs(rows: number, measured: number | n
  * from the retention estimate, and the global-index retirer, which sizes the
  * connections its exact inventory found missing from that exact count.
  * A usable index that is not dense keeps answering searches until its dense
- * successor is ready. Returns the updated measured build rate.
+ * successor is ready, and for good in a source over the limit. Returns the updated measured build rate.
  */
 async function ensureSemanticHotHnswIndex(
   client: PoolClient,
@@ -7363,6 +7370,8 @@ async function ensureSemanticHotHnswIndex(
   const indexName = semanticHotHnswIndexName(instance);
   const predicate = semanticHotHnswPredicate(instance);
   const estimated = Number(estimatedRows);
+  const wantsDense = estimated <= SEMANTIC_HNSW_DENSE_MAX_ROWS;
+  const buildOptions = wantsDense ? SEMANTIC_HNSW_DENSE_OPTIONS : SEMANTIC_HNSW_ORDINARY_OPTIONS;
   let deadline = Date.now() + metadataBudgetMs;
   await setSemanticHnswStatementTimeout(client, deadline);
   const readMatching = () => client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
@@ -7402,6 +7411,9 @@ async function ensureSemanticHotHnswIndex(
     }
   }
   await dropAll([...leftovers], "unusable % (shape or predicate mismatch)");
+  if (thin.length > 0 && !wantsDense) {
+    return rowsPerSecond;
+  }
   const buildName = thin.includes(indexName) ? `${indexName}_dense` : indexName;
   const workMem = semanticHotWorkMemKiB(estimated);
   log(`[PDPP] Semantic index maintenance: building hot-source index ${buildName} (${estimatedRows} rows, maintenance_work_mem=${workMem}kB)`);
@@ -7416,7 +7428,7 @@ async function ensureSemanticHotHnswIndex(
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(buildName)}
          ON semantic_search_blob
          USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
-         WITH (m = ${SEMANTIC_HNSW_BUILD_OPTIONS.m}, ef_construction = ${SEMANTIC_HNSW_BUILD_OPTIONS.ef_construction})
+         WITH (m = ${buildOptions.m}, ef_construction = ${buildOptions.ef_construction})
          WHERE connector_instance_id = ${sqlLiteral(instance)}
            AND vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
     );
@@ -7435,7 +7447,7 @@ async function ensureSemanticHotHnswIndex(
   const built = await readMatching();
   const result = built.rows.find((r) => r.index_name === buildName && r.table_name === "semantic_search_blob");
   const builtShape = readSemanticHnswIndexShape(result);
-  if (!(isSemanticHnswIndexUsable(builtShape, predicate) && builtShape?.dense)) {
+  if (!(isSemanticHnswIndexUsable(builtShape, predicate) && (builtShape?.dense || !wantsDense))) {
     if (result) {
       await setSemanticHnswStatementTimeout(client, deadline);
       await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(buildName)}`);

@@ -623,7 +623,9 @@ impl HostState {
     /// Make sure the browser cannot outlive the app for good, however the app
     /// ends: Windows ends it with the app, elsewhere the next start does.
     fn record_browser(&self, segment: &str, child: &Child) {
-        super::browser_lease::record(&self.surface_root, segment, child);
+        if let Err(error) = super::browser_lease::record(&self.surface_root, segment, child) {
+            log::warn!("The next start cannot end this browser. {error}");
+        }
         #[cfg(windows)]
         match super::process_supervisor::windows_job::KillOnCloseJob::adopt(child) {
             Ok(job) => {
@@ -3783,6 +3785,21 @@ wait "$server_pid"
                 assert!(!is_alive(pid), "{answer}");
                 nothing_is_left(&host);
             }
+        }
+
+        #[test]
+        fn a_display_that_cannot_be_recorded_is_ended_and_no_browser_starts() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            fs::create_dir_all(&host.state.displays_root).expect("displays folder");
+            // The records lie in the folder `run`. A file in its place takes none.
+            let blocked = host.state.displays_root.join("run");
+            fs::write(&blocked, "").expect("block the records");
+            assert_eq!(refusal(&host, "run-1"), PRIVATE_DISPLAY_UNAVAILABLE);
+            assert!(!browser_was_started(&host));
+            fs::remove_file(&blocked).expect("unblock the records");
+            nothing_is_left(&host);
+            acquire_private(&host, "github");
         }
 
         #[test]

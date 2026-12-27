@@ -167,7 +167,7 @@ test("a source without the key it needs waits for it, whatever its runs say", ()
 });
 
 const noDisplay = (over: Partial<SourceRun> = {}) => run({ failureReason: "private_display_unavailable", status: "failed", ...over });
-const holdHere = (runs: SourceRun[], displayMissing: boolean) => sourceHold(runs, null, NOW, displayMissing);
+const holdHere = (runs: SourceRun[], displayMissing: boolean) => sourceHold(runs, null, NOW, displayMissing ? "missing" : "needed");
 
 test("a background sync refused for want of a private display waits for the person until there is one", () => {
   const refusedRun = noDisplay();
@@ -186,6 +186,12 @@ test("a display program that is installed but does not start ends the tries afte
   const twice = [noDisplay(), noDisplay()];
   assert.equal(waits(twice), "display_missing");
   assert.equal(waits([good, ...twice]), "start");
+});
+
+test("a source whose connector opens no browser any more waits for no display, however often it was refused", () => {
+  const twice = [noDisplay(), noDisplay()];
+  assert.deepEqual(sourceHold(twice, null, NOW, "not_needed"), { marked: false, start: "now" });
+  assert.equal((sourceHold([asked, ...twice], null, NOW, "not_needed") as { reason?: string }).reason, "asked");
 });
 
 test("a source that waits for the person for another reason keeps that reason", () => {

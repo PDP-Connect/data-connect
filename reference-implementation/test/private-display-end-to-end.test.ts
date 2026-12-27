@@ -102,6 +102,9 @@ test("an Xvfb that does not start ends the tries after the second, and never ope
   await source.quietFor(3 * DAY, DAY);
   assert.deepEqual(synced(source), ["failed", "failed"]);
   assert.ok(app.starts.length >= 2 && app.starts.every((start) => start.private_display === true));
+
+  await source.opensNoBrowser();
+  assert.equal((await source.schedule()).hold, null, "a newer connector without a browser ends the wait, also after two refusals");
 });
 
 test("a source whose newer connector opens no browser goes on without a private display", onLinux, async (t) => {
