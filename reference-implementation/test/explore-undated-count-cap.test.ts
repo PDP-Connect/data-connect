@@ -115,8 +115,10 @@ test("Postgres: the undated count reads the partial index and at most cap + 1 ro
           );
         // Many dated rows, a few deleted undated rows, and far more undated rows than the cap: with only a few more,
         // PostgreSQL rightly reads them all from the index first.
-        const undated = UNDATED_COUNT_CAP * 20;
-        await seed("dated", 6000, stamp, false);
+        // Most records are dated: where most are undated, reading the table from its start can be the cheaper way.
+        const undated = UNDATED_COUNT_CAP * 5;
+        const dated = undated * 4;
+        await seed("dated", dated, stamp, false);
         await seed("gone", 5, null, true);
         await seed("undated", undated, null, false);
         // Before the index exists (the window after an upgrade, while the service already listens), the buckets are
@@ -133,7 +135,7 @@ test("Postgres: the undated count reads the partial index and at most cap + 1 ro
         try {
           const early = await executeExploreRecordBuckets({ now: NOW }, buildPostgresExploreRecordBucketsDeps(person));
           assert.equal(early.undated_count, null, "the count is not known before its index is valid");
-          assert.equal(early.extent.count, 6000 + undated, "the buckets are returned, by the older key, which places every live record");
+          assert.equal(early.extent.count, dated + undated, "the buckets are returned, by the older key, which places every live record");
           assert.ok(early.buckets.length > 0);
           assert.ok(!sent.some((sql) => sql.includes(`LIMIT ${UNDATED_COUNT_CAP + 1}`)), "no counting statement was sent");
         } finally {
@@ -144,11 +146,13 @@ test("Postgres: the undated count reads the partial index and at most cap + 1 ro
         await runPostgresRunHistoryIndexMaintenance();
         forgetPostgresReadIndexValidity();
         assert.equal(await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME), true, "the index is valid after the build");
-        await postgresQuery("ANALYZE records");
+        // What PostgreSQL's own cleaning does sooner or later, for every table of the count. Without it the plan depends on
+        // whether that came first: it takes a table it never counted for a large one, and reads all records instead.
+        await postgresQuery("VACUUM (ANALYZE) records, connector_instances, connectors, people");
 
         const result = await executeExploreRecordBuckets({ now: NOW }, buildPostgresExploreRecordBucketsDeps(person));
         assert.equal(result.undated_count, UNDATED_COUNT_CAP + 1, "cap + 1 stands for more than the cap");
-        assert.equal(result.extent.count, 6000, "the dated count does not include the undated rows");
+        assert.equal(result.extent.count, dated, "the dated count does not include the undated rows");
 
         // Plan: Limit -> Index (Only) Scan on idx_pg_records_placement_missing, ending at the cap + 1st row.
         const bounded = postgresUndatedCountQuery(query, person);
