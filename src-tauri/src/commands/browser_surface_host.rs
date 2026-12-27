@@ -3666,11 +3666,15 @@ wait "$server_pid"
         fn nothing_is_left(host: &BrowserSurfaceHost) {
             assert!(host.state.leases.lock().expect("leases").is_empty());
             assert!(host.state.browsers.lock().expect("browsers").is_empty());
-            let left: Vec<_> = walkdir::WalkDir::new(&host.state.displays_root)
-                .into_iter()
+            // Cookies lie in the folder, records in `run/`; before the first display neither exists.
+            let displays = &host.state.displays_root;
+            let left: Vec<_> = [displays.clone(), displays.join("run")]
+                .iter()
+                .filter_map(|folder| fs::read_dir(folder).ok())
                 .flatten()
-                .filter(|entry| entry.file_type().is_file())
-                .map(|entry| entry.into_path())
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file())
                 .collect();
             assert_eq!(left, Vec::<PathBuf>::new(), "no cookie and no record");
         }
