@@ -813,6 +813,10 @@ for (const [label, connectorInstanceId] of [
       };
       await run("first");
       await run("second");
+      const reasons = harness.heartbeats.flatMap(
+        (beat) => (beat as { last_error?: { kind: string } }).last_error ?? []
+      );
+      assert.deepEqual(reasons, [{ kind: "saved_place_refused" }, { kind: "saved_place_refused" }]);
       const writes = harness.stateOps.filter((op) => op.method === "PUT");
       assert.deepEqual(
         writes.map((op) => Object.keys((op.body as PutSourceInstanceStateRequest).state)),

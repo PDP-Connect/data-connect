@@ -2713,11 +2713,12 @@ async function reportUncommittedCheckpoint(
 ): Promise<void> {
   const { connector, sourceInstanceId } = input.config;
   const summary = input.outbox.summary({ sourceInstanceId });
+  // Only a refused place leaves the queue without being accepted.
+  const reason = item ? null : "saved_place_refused";
+  const kind = item?.kind === "terminal_run_commit" ? "terminal_run_commit_unacknowledged" : reason;
   await safeHeartbeat(input.client, {
     connector_id: connector.connector_id,
-    ...(item?.kind === "terminal_run_commit"
-      ? { last_error: { kind: "terminal_run_commit_unacknowledged" as const } }
-      : {}),
+    ...(kind ? { last_error: { kind } } : {}),
     outbox: buildHeartbeatOutboxDiagnostics(summary, {
       backlogOpen: countOpenBacklogGaps(input.outbox, sourceInstanceId),
       reading: input.outbox.readingDiagnostics(sourceInstanceId),
@@ -2727,7 +2728,7 @@ async function reportUncommittedCheckpoint(
     status: "retrying",
   });
   process.stderr.write(
-    `${connector.connector_id} ${item?.kind ?? "checkpoint"} not yet committed (drained ${drained} this pass; ${item?.last_error ?? "no error"})\n`
+    `${connector.connector_id} ${item?.kind ?? "checkpoint"} not yet committed (drained ${drained} this pass; ${item ? (item.last_error ?? "no error") : "refused as too large"})\n`
   );
 }
 
