@@ -2805,20 +2805,22 @@ async function maybeCommitCheckpoint(input: {
   if (waiting && hasCheckpointPredecessorBlockingWork(input.outbox, waiting)) {
     return { flushedState: null, statePutFailed: false };
   }
-  await reportUncommittedCheckpoint(input, checkpointDrain.sent, accepted ? (openAhead[0] ?? null) : checkpointAfter);
+  await reportUncommittedCheckpoint(input, checkpointDrain, accepted ? (openAhead[0] ?? null) : checkpointAfter);
   return { flushedState: null, statePutFailed: true };
 }
 
 /** Say, to the server and in the log, that a checkpoint this run queued was not accepted. */
 async function reportUncommittedCheckpoint(
   input: { client: Pick<LocalDeviceClient, "heartbeat">; config: CollectorRunConfig; outbox: LocalDeviceOutbox },
-  drained: number,
+  drain: DrainCollectorOutboxResult,
   item: LocalDeviceOutboxItem | null
 ): Promise<void> {
   const { connector, sourceInstanceId } = input.config;
   const summary = input.outbox.summary({ sourceInstanceId });
-  // Only a refused place leaves the queue without being accepted.
-  const reason = item ? null : "saved_place_refused";
+  // Only a refused place leaves the queue without being accepted. A place that changed meanwhile is refused too, but the
+  // next run settles that by itself: the size alone needs a person.
+  const reason = !item && drain.placeTooLarge ? "saved_place_refused" : null;
+  const refusal = drain.placeTooLarge ? "refused as too large" : "refused; the next run reads it again";
   const kind = item?.kind === "terminal_run_commit" ? "terminal_run_commit_unacknowledged" : reason;
   await safeHeartbeat(input.client, {
     connector_id: connector.connector_id,
@@ -2832,7 +2834,7 @@ async function reportUncommittedCheckpoint(
     status: "retrying",
   });
   process.stderr.write(
-    `${connector.connector_id} ${item?.kind ?? "checkpoint"} not yet committed (drained ${drained} this pass; ${item ? (item.last_error ?? "no error") : "refused as too large"})\n`
+    `${connector.connector_id} ${item?.kind ?? "checkpoint"} not yet committed (drained ${drain.sent} this pass; ${item ? (item.last_error ?? "no error") : refusal})\n`
   );
 }
 
@@ -3368,6 +3370,8 @@ export interface DrainCollectorOutboxResult {
   durationBudgetExceeded: boolean;
   failed: number;
   iterations: number;
+  /** The server, or something in front of it, refused a saved place because the message was too large. */
+  placeTooLarge: boolean;
   /** Records in the acknowledged batches that the server kept as refused instead of storing. */
   recordsRefused: number;
   sent: number;
@@ -3380,6 +3384,7 @@ const NOTHING_DRAINED: DrainCollectorOutboxResult = Object.freeze({
   durationBudgetExceeded: false,
   failed: 0,
   iterations: 0,
+  placeTooLarge: false,
   recordsRefused: 0,
   sent: 0,
   sentByKind: Object.freeze({}),
@@ -3548,6 +3553,7 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
     durationBudgetExceeded: false,
     failed: 0,
     iterations: 0,
+    placeTooLarge: false,
     recordsRefused: 0,
     sent: 0,
     sentByKind,
@@ -3910,6 +3916,10 @@ function isTerminalCommitRejection(item: LocalDeviceOutboxItem, error: unknown):
   );
 }
 
+function isPlaceTooLarge(item: LocalDeviceOutboxItem, error: unknown): boolean {
+  return item.kind === "checkpoint" && error instanceof LocalDeviceHttpError && error.status === 413;
+}
+
 /** Returns in how many milliseconds the row is tried again after an ordinary failure; otherwise null. */
 function failOutboxItem(
   input: DrainCollectorOutboxInput,
@@ -3925,6 +3935,8 @@ function failOutboxItem(
   // cookies, OTPs, opaque credentials, or unbounded request/response bodies
   // regardless of which error reached this path.
   const message = sanitizeCollectorGapDetails(error instanceof Error ? error.message : String(error));
+  const placeTooLarge = isPlaceTooLarge(item, error);
+  result.placeTooLarge ||= placeTooLarge;
   try {
     if (isInactiveSourceRefusal(error) || error instanceof ServerTooOldError) {
       input.outbox.failRetryable({
@@ -3939,12 +3951,7 @@ function failOutboxItem(
       return null;
     }
     // A part of a state change is left to `giveUpOutboxItem`, which removes the other parts too.
-    if (
-      item.kind === "checkpoint" &&
-      error instanceof LocalDeviceHttpError &&
-      error.status === 413 &&
-      !queuedStateChanges(item)
-    ) {
+    if (placeTooLarge && !queuedStateChanges(item)) {
       // Sent again it would be refused again, and a checkpoint left in the queue stops every later read. Without it the
       // server keeps the earlier place, so the next run reads that part again and nothing is lost.
       input.outbox.discardRefused({ holder: input.holderId, id: item.id, leaseEpoch: item.lease_epoch });

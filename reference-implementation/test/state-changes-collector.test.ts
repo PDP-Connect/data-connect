@@ -157,6 +157,8 @@ interface Lane {
   readonly proxy: Proxy;
   readonly queuePath: string;
   run: (history: History, options?: RunOptions) => ReturnType<typeof runCollectorConnector>;
+  /** The cause that the last check-in names. */
+  lastError: () => unknown;
   /** The messages that saved state in the latest run. */
   stateWrites: () => Sent[];
   stored: () => Promise<Record<string, unknown>>;
@@ -199,6 +201,7 @@ async function withLane(asUrl: string, name: string, body: (lane: Lane) => Promi
         sourceInstanceId: device.sourceInstanceId,
       });
     },
+    lastError: () => proxy.sent.filter((m) => m.path.endsWith("/heartbeat")).at(-1)?.body?.last_error,
     stateWrites: () => proxy.sent.slice(firstOfRun).filter((m) => m.method === "PUT" && m.path.endsWith("/state")),
     stored: async () => {
       const answer = await request(device.stateUrl, "GET", device.headers);
@@ -307,6 +310,7 @@ for (const backend of BACKENDS) {
           const refused = await lane.run(SMALL, { policy: SMALL_PARTS });
           assert.equal(refused.statePutFailed, true);
           assert.equal(lane.stateWrites().at(-1)?.status, 409);
+          assert.equal(lane.lastError(), undefined, "the next run settles this: nobody is asked to raise a limit");
           assert.deepEqual(await lane.stored(), { rules: { seen: 9 } });
           assert.deepEqual([queued(lane).ready, queued(lane).deadLetter], [0, 0]);
 
@@ -337,6 +341,7 @@ for (const backend of BACKENDS) {
             assert.equal((await lane.run(SMALL, { policy: SMALL_PARTS })).statePutFailed, true);
             assert.deepEqual(partsOf(lane.stateWrites()), [1, 2]);
             assert.equal(lane.stateWrites().at(-1)?.status, status);
+            assert.deepEqual(lane.lastError(), status === 413 ? { kind: "saved_place_refused" } : undefined);
             assert.deepEqual([queued(lane).ready, queued(lane).deadLetter], [0, 0]);
 
             lane.proxy.before = () => undefined;

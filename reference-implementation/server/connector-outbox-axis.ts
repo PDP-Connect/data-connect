@@ -89,13 +89,15 @@ function escalateOutboxAxisSeverity(
 
 // When sources disagree, surface the most-actionable cause first:
 // dead letters need a retry-then-rerun, a failed state read needs a rerun, and
-// stale-pending also needs a rerun. Higher rank wins.
+// stale-pending also needs a rerun. The explicit size refusal needs owner action
+// too, but existing recovery actions take priority over it; waiting comes last.
 const STALLED_CAUSE_RANK: Record<OutboxStalledCause, number> = {
   dead_letter_backlog: 4,
   stale_heartbeat: 1,
   run_ended_without_records: 3,
   stale_pending: 2,
   state_read_failed: 3,
+  saved_place_refused: 0.5,
   transient_upload_failure: 0,
 };
 
@@ -128,6 +130,7 @@ function accumulateOutboxAxisRow(acc: OutboxAxisAccumulator, row: HeartbeatRow, 
       oldestRetryingAt: row.outboxDiagnostics?.oldest_retrying_at ?? null,
       recordsPending: row.recordsPending,
       runEndedWithoutRecords: heartbeatErrorKind(row.lastError) === "run_ended_without_records",
+      savedPlaceRefused: heartbeatErrorKind(row.lastError) === "saved_place_refused",
     },
     {
       nowIso,
