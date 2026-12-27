@@ -507,6 +507,11 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // Records — change-log snapshot/page reads for /changes feed.
   readonly recordsSnapshotsGetSnapshotAtVersion: ReadOneQuery;
   readonly recordsSyncStateGetConnectorManifestGeneration: ReadOneQuery;
+  // A state change in parts (stores/connector-state-changes.ts).
+  readonly recordsSyncStateDeleteConnectorStateChangeParts: MutationQuery;
+  readonly recordsSyncStateDeleteConnectorStateStream: MutationQuery;
+  readonly recordsSyncStateIterateConnectorStateChangeParts: IterateQuery;
+  readonly recordsSyncStateIterateConnectorStateHeads: IterateQuery;
   // Records — Collection Profile sync-state (owner-authenticated).
   readonly recordsSyncStateListConnectorState: SmallEnumerationQuery;
   readonly recordsSyncStateListGrantConnectorState: SmallEnumerationQuery;

@@ -10872,6 +10872,20 @@ function legacyLocalDeviceConnectorId(connectorId: string, sourceInstanceId: str
   return `${localDeviceConnectorId(connectorId)}:${encodeURIComponent(sourceInstanceId)}`;
 }
 
+/** A state change that is on its way is sent again, so a merge of connections does not count or move it. */
+async function discardPostgresStateChanges(
+  scope: SystemScope,
+  client: PoolClient,
+  connectorInstanceIds: readonly string[]
+): Promise<void> {
+  requireSystemScope(scope);
+  await client.query(
+    `DELETE FROM connector_state
+      WHERE connector_instance_id = ANY($1::text[]) AND (stream LIKE '$changes/%' OR stream = '$last_changes')`,
+    [connectorInstanceIds]
+  );
+}
+
 async function mergeEquivalentPostgresConnectorInstances(
   scope: SystemScope,
   client: PoolClient,
@@ -10883,6 +10897,7 @@ async function mergeEquivalentPostgresConnectorInstances(
   if (legacyId === canonicalId) {
     return;
   }
+  await discardPostgresStateChanges(scope, client, [legacyId, canonicalId]);
 
   const existingTables: string[] = [];
   await sequentially(PG_LEGACY_REWRITE_INSTANCE_REFERENCE_TABLES, async (table) => {
@@ -11559,8 +11574,10 @@ async function assertNoUnresolvedPostgresLocalDeviceBindingCollision(client: Poo
         AND legacy.connector_instance_id > canonical.connector_instance_id
       WHERE canonical.source_kind = 'local_device'
         AND canonical.source_binding_json <> '{}'::jsonb
-        AND EXISTS(SELECT 1 FROM connector_state WHERE connector_instance_id = canonical.connector_instance_id)
-        AND EXISTS(SELECT 1 FROM connector_state WHERE connector_instance_id = legacy.connector_instance_id)
+        AND EXISTS(SELECT 1 FROM connector_state WHERE connector_instance_id = canonical.connector_instance_id
+                      AND stream NOT LIKE '$changes/%' AND stream <> '$last_changes')
+        AND EXISTS(SELECT 1 FROM connector_state WHERE connector_instance_id = legacy.connector_instance_id
+                      AND stream NOT LIKE '$changes/%' AND stream <> '$last_changes')
       ORDER BY canonical.connector_instance_id, legacy.connector_instance_id
       LIMIT 1`
   );
@@ -11791,6 +11808,7 @@ async function coalesceExactPostgresLocalDeviceBindingDuplicates(
         await client.query("ROLLBACK");
         continue;
       }
+      await discardPostgresStateChanges(scope, client, revalidated.connectorInstanceIds);
       await assertPostgresConnectorInstanceClassCanMerge(client, revalidated);
       for (const legacyId of revalidated.legacyIds) {
         // biome-ignore lint/performance/noAwaitInLoops: each generic merger operates on the same locked class transaction.

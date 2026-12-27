@@ -8,6 +8,19 @@ export type StateOperation =
   | { readonly op: "add" | "replace"; readonly path: string; readonly value: unknown }
   | { readonly op: "remove"; readonly path: string };
 
+/** The server lists this in `protocol_capabilities` when it takes a state as the changes to it. */
+export const STATE_CHANGES_CAPABILITY = "STATE_CHANGES";
+
+/** One message of a state change. The server applies the operations when it holds all `parts` of one `id`. */
+export interface StateChangesPart {
+  readonly base_version: string;
+  readonly id: string;
+  readonly operations: readonly StateOperation[];
+  /** Counts from 1. */
+  readonly part: number;
+  readonly parts: number;
+}
+
 export class StateOperationError extends Error {
   constructor(message: string) {
     super(message);
@@ -182,11 +195,39 @@ function ownedParent(state: MutableState, keys: readonly string[], owned: WeakSe
   return parent;
 }
 
-function applyOne(state: MutableState, operation: StateOperation, owned: WeakSet<MutableState>): void {
+/** Refuses what is wrong with an operation whatever state it applies to, and returns its path. */
+function checkedPath(operation: StateOperation): string[] {
   if (!(isPlainObject(operation) && ["add", "replace", "remove"].includes(operation.op))) {
     throw new StateOperationError("Unknown state operation");
   }
   const keys = parsePointer(operation.path);
+  if (operation.op !== "remove" && !Object.hasOwn(operation, "value")) {
+    throw new StateOperationError("Missing state operation value");
+  }
+  return keys;
+}
+
+export function assertStateOperations(ops: readonly StateOperation[]): void {
+  for (const operation of ops) {
+    checkedPath(operation);
+  }
+}
+
+const hasForbiddenKey = (value: unknown): boolean =>
+  isPlainObject(value) && Object.keys(value).some((key) => FORBIDDEN_SEGMENTS.has(key));
+
+/** Whether every change between these values of a stream has a path that {@link applyStateOperations} accepts. */
+export function canSendAsOperations(stream: string, ...values: readonly unknown[]): boolean {
+  if (stream.startsWith("$") || FORBIDDEN_SEGMENTS.has(stream)) {
+    return false;
+  }
+  return !values.some(
+    (value) => hasForbiddenKey(value) || (isPlainObject(value) && Object.values(value).some(hasForbiddenKey))
+  );
+}
+
+function applyOne(state: MutableState, operation: StateOperation, owned: WeakSet<MutableState>): void {
+  const keys = checkedPath(operation);
   const parent = ownedParent(state, keys, owned);
   const key = keys.at(-1);
   if (key === undefined) {
@@ -198,9 +239,6 @@ function applyOne(state: MutableState, operation: StateOperation, owned: WeakSet
   if (operation.op === "remove") {
     delete parent[key];
     return;
-  }
-  if (!Object.hasOwn(operation, "value")) {
-    throw new StateOperationError("Missing state operation value");
   }
   parent[key] = operation.value;
 }

@@ -321,6 +321,9 @@ export interface RunStartPlace {
 /** Begins the `last_error` of a row that waits because the server named a time to wait. The next run reads it back. */
 export const SERVER_PAUSE_MARK = "the server asked to wait: ";
 
+/** The id of the state change that a queued part belongs to; NULL for every other row. */
+const STATE_CHANGE_ID = "(CASE WHEN kind = 'checkpoint' THEN json_extract(payload_json, '$.changes.id') END)";
+
 export class LocalDeviceOutbox {
   readonly #clock: () => Date;
   readonly #db: DatabaseSync;
@@ -1477,7 +1480,40 @@ export class LocalDeviceOutbox {
     return numberFrom(row[pragma]);
   }
 
+  /**
+   * Whether parts of a change to the saved state wait to be accepted: of one change, but for the row named, or of
+   * the source.
+   */
+  hasUnsentStateChanges(input: { changeId: string; exceptId: string; sourceInstanceId: string }): boolean {
+    return Boolean(
+      this.#db
+        .prepare(
+          `SELECT 1 FROM local_device_outbox
+            WHERE source_instance_id = ? AND status != 'succeeded' AND ${STATE_CHANGE_ID} = ? AND id != ? LIMIT 1`
+        )
+        .get(input.sourceInstanceId, input.changeId, input.exceptId)
+    );
+  }
+
+  /**
+   * Remove the parts that are not accepted: of one change, or of every change of the source. They are not dead
+   * letters: the next run makes the change again from the state the server has.
+   */
+  deleteUnsentStateChanges(input: { changeId?: string; sourceInstanceId: string }): number {
+    const oneChange = input.changeId === undefined ? "IS NOT NULL" : "= ?";
+    const params = input.changeId === undefined ? [] : [input.changeId];
+    const result = this.#db
+      .prepare(
+        `DELETE FROM local_device_outbox
+          WHERE source_instance_id = ? AND status != 'succeeded' AND ${STATE_CHANGE_ID} ${oneChange}`
+      )
+      .run(input.sourceInstanceId, ...params);
+    return Number(result.changes);
+  }
+
   hasNonSucceededWork(input: {
+    /** Parts of a change to the saved state do not count. */
+    excludeStateChanges?: boolean;
     excludeKinds?: readonly LocalDeviceOutboxKind[];
     kinds?: readonly LocalDeviceOutboxKind[];
     statuses?: readonly LocalDeviceOutboxStatus[];
@@ -1496,6 +1532,9 @@ export class LocalDeviceOutbox {
     if (input.statuses && input.statuses.length > 0) {
       clauses.push(`status IN (${input.statuses.map(() => "?").join(", ")})`);
       params.push(...input.statuses);
+    }
+    if (input.excludeStateChanges) {
+      clauses.push(`${STATE_CHANGE_ID} IS NULL`);
     }
     const row = this.#db
       .prepare(`SELECT 1 AS found FROM local_device_outbox WHERE ${clauses.join(" AND ")} LIMIT 1`)

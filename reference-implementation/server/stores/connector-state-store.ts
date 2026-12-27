@@ -21,6 +21,7 @@
 // blobs, or any non-state surface. Records/search/spine extraction is a
 // separate gate per design.md.
 
+import type { StateChangesPart } from "@pdpp/collector-runtime/state-changes";
 import { allowUnboundedReadAcknowledged, execOn, getOneOn, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { storableText } from "../../lib/storable-text.ts";
 import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWrite } from "../connector-instance-admission.ts";
@@ -38,6 +39,14 @@ import {
 import { COLLECTION_SCOPE_STATE_KEY, handlesMovedStartDate, startDateMovesBack } from "../local-collection-scope.ts";
 import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
+import {
+  applyPostgresStateChanges,
+  applySqliteStateChanges,
+  type StateChangesAnswer,
+  type StateChangesConnection,
+  type StateChangesOutcome,
+  stateVersion,
+} from "./connector-state-changes.ts";
 import { assertNoActiveRun, removePostgresPositions } from "./moved-start-date.ts";
 
 export interface ConnectorStateScope {
@@ -68,6 +77,8 @@ export class StateWriteNotClaimedError extends Error {
 
 export interface ConnectorStateReadOptions {
   readonly allowedStreams?: Iterable<string> | null;
+  /** Also answer `state_version`: what a state change made from this read names as its base. Owner-scoped state only. */
+  readonly withVersion?: boolean;
 }
 
 export type ConnectorStateMap = Readonly<Record<string, unknown>>;
@@ -78,6 +89,7 @@ export interface ConnectorStateProjection {
   readonly grant_id: string | null;
   readonly object: "stream_state";
   readonly state: ConnectorStateMap;
+  readonly state_version?: string;
   readonly updated_at: string | null;
 }
 
@@ -90,9 +102,23 @@ export interface ConnectorStateStore {
    * whose manifest says it handles a moved start date keeps its positions, and is not refused.
    */
   putState: (scope: ConnectorStateScope, stateByStream: ConnectorStateMap) => Promise<ConnectorStateProjection>;
+  /**
+   * Take one part of a change to the owner-scoped state. With the last part, all of them apply at once. Throws
+   * `StateChangedError` when the state is not the one the change was made from, and `StateOperationError` when an
+   * operation cannot apply; in both cases no part is kept.
+   */
+  putStateChanges: (connection: StateChangesConnection, change: StateChangesPart) => Promise<StateChangesAnswer>;
+}
+
+function settled(outcome: StateChangesOutcome): StateChangesAnswer {
+  if (outcome instanceof Error) {
+    throw outcome;
+  }
+  return outcome;
 }
 
 interface SyncStateRow {
+  readonly collection_revision?: unknown;
   readonly manifest_generation?: number;
   readonly state_json: string;
   readonly stream: string;
@@ -269,6 +295,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
       grant_id: grantId,
       object: "stream_state",
       state,
+      ...(options.withVersion ? { state_version: stateVersion(rows) } : {}),
       updated_at: updatedAt,
     };
   }
@@ -355,6 +382,16 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
   return {
     getState: (scope, options) => Promise.resolve(getStateSync(scope, options)),
     putState: async (scope, stateByStream) => putStateSync(scope, stateByStream),
+    putStateChanges: async (connection, change) =>
+      settled(
+        writeTransaction(() =>
+          applySqliteStateChanges(getDb(), connection, change, {
+            read: () => ({ ...getStateSync(connection).state }),
+            write: (streams, collectionRevision) =>
+              putSqliteConnectorStateDeltaInTransaction(getDb(), connection, streams, nowIso(), { collectionRevision }),
+          })
+        )
+      ),
   };
 }
 
@@ -377,9 +414,10 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
           [connectorId, connectorInstanceId, grantId]
         )
       : await query(
-          `SELECT stream, state_json, updated_at
+          `SELECT stream, state_json, updated_at, collection_revision::text AS collection_revision
            FROM connector_state
            WHERE connector_id = $1 AND connector_instance_id = $2
+             AND stream NOT LIKE '$changes/%' AND stream <> '$last_changes'
            ORDER BY stream`,
           [connectorId, connectorInstanceId]
         );
@@ -406,12 +444,24 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
       grant_id: grantId,
       object: "stream_state",
       state,
+      ...(options.withVersion ? { state_version: stateVersion(result.rows as SyncStateRow[]) } : {}),
       updated_at: updatedAt,
     };
   }
 
   return {
     getState: (scope, options) => getState(scope, options),
+    async putStateChanges(connection, change) {
+      return settled(
+        await withPostgresTransaction((client) =>
+          applyPostgresStateChanges(client, connection, change, {
+            read: async () => ({ ...(await getState(connection, {}, (sql, params) => client.query(sql, params))).state }),
+            write: (streams, collectionRevision) =>
+              putPostgresConnectorStateDeltaInTransaction(client, connection, streams, nowIso(), { collectionRevision }),
+          })
+        )
+      );
+    },
     async putState(scope, stateByStream) {
       const { connectorId } = scope;
       const connectorInstanceId = requireConnectorInstanceId(scope);
