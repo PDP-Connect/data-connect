@@ -22,7 +22,7 @@ test("the app never loads the Ask score", () => {
 	assert.ok(files.length > 500, "the search read too few files");
 	const loading = files.filter(
 		(file) =>
-			!file.split(sep).includes("eval") &&
+			!file.startsWith(join("src/lib/ask/eval", sep)) &&
 			EVAL_MODULE.test(readFileSync(join(app, file), "utf8")),
 	);
 	assert.deepEqual(
