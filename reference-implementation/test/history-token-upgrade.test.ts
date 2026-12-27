@@ -421,6 +421,8 @@ test("a move from SQLite to PostgreSQL gives half updated history its current na
     const token = await issueAsOlderVersion(spec);
     await restart(spec);
     assert.equal(namesToken(await history(spec), [token]), 2, "premise");
+    // The move refuses a database with rows it would leave behind. This is about the history it copies.
+    getDb().exec("DELETE FROM storage_migration_ledger");
     closeDb();
     await withTemporaryPostgresDatabase(
       {
