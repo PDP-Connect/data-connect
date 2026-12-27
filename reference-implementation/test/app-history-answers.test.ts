@@ -105,10 +105,10 @@ test("PostgreSQL: Activity's days for equal, far, odd and refused times", { skip
 });
 
 test("a remembered day is the day the calendar gives, to the millisecond at both ends", () => {
-  const zones = ["America/Chicago", "America/Havana", "America/Sao_Paulo", "Asia/Kathmandu", "Africa/Monrovia", "Australia/Lord_Howe", "Pacific/Apia", "Pacific/Kiritimati", "UTC"];
+  const zones = ["America/Chicago", "America/Goose_Bay", "America/Havana", "America/Sao_Paulo", "Asia/Kathmandu", "Africa/Monrovia", "Australia/Lord_Howe", "Pacific/Apia", "Pacific/Kiritimati", "UTC"];
   const remembered = rememberedHistoryDay();
   // Clock changes, the date Samoa skipped (2011-12-30), Liberia's zone of 44 minutes and 30 seconds, and a leap day.
-  const around = ["1971-06-01", "2011-12-30", "2018-02-18", "2018-11-04", "2026-03-08", "2026-04-05", "2026-10-04", "2026-11-01", "2028-02-29"];
+  const around = ["1971-06-01", "2009-11-01", "2011-12-30", "2018-02-18", "2018-11-04", "2026-03-08", "2026-04-05", "2026-10-04", "2026-11-01", "2028-02-29"];
   for (const zone of zones) {
     for (const date of around) {
       const [start, end] = personDayWindow(`${date}T12:00:00.000Z`, zone)!.bounds();
@@ -120,6 +120,9 @@ test("a remembered day is the day the calendar gives, to the millisecond at both
       }
     }
   }
+  // In Goose Bay the clocks went back at one minute past midnight, so October 31 came back for 59 minutes of November 1.
+  assert.deepEqual(["03:00", "03:01", "03:59", "04:00"].map(time => remembered(`2009-11-01T${time}:00.000Z`, "America/Goose_Bay")),
+    ["2009-11-01", "2009-10-31", "2009-10-31", "2009-11-01"]);
   // Two people in two zones ask about one moment, one right after the other.
   const at = "2026-11-28T10:30:00.000Z";
   assert.deepEqual(["Pacific/Kiritimati", "Pacific/Pago_Pago", "Pacific/Kiritimati"].map(zone => remembered(at, zone)), ["2026-11-29", "2026-11-27", "2026-11-29"]);
