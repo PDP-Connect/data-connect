@@ -177,7 +177,10 @@ async function emitAcknowledgeLossAudit(
   res: RouteResponse,
   args: {
     cause?: string | null;
-    connectionId: string | null;
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId: string;
+    // Set only after the connection was resolved as this owner's: it files the event.
+    connectionId?: string | null;
     connectorId?: string | null;
     error?: unknown;
     outcome: "succeeded" | "failed";
@@ -207,7 +210,7 @@ async function emitAcknowledgeLossAudit(
         : {}),
     },
     event_type: "owner.connection.acknowledge_loss",
-    object_id: args.connectionId ?? "unknown_connection",
+    object_id: args.askedConnectionId || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -267,6 +270,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
       let connectorKey: string | null = null;
+      let resolvedConnectionId: string | null = null;
       let parsedCause: string | null = null;
       let parsedScope: string | null = null;
       try {
@@ -275,6 +279,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
         if (!namespace) {
           return;
         }
+        resolvedConnectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
 
         const nowIso = ctx.now ? ctx.now() : new Date().toISOString();
@@ -295,7 +300,8 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
 
         await emitAcknowledgeLossAudit(ctx, req, res, {
           cause: parsedCause,
-          connectionId: connectorInstanceId,
+          askedConnectionId: connectorInstanceId,
+          connectionId: resolvedConnectionId,
           connectorId: connectorKey,
           outcome: "succeeded",
           ownerSubjectId,
@@ -310,7 +316,8 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
       } catch (err) {
         await emitAcknowledgeLossAudit(ctx, req, res, {
           cause: parsedCause,
-          connectionId: connectorInstanceId,
+          askedConnectionId: connectorInstanceId,
+          connectionId: resolvedConnectionId,
           connectorId: connectorKey,
           error: err,
           outcome: "failed",

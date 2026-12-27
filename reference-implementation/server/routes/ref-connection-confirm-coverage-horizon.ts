@@ -133,7 +133,10 @@ async function emitCoverageHorizonAudit(
   res: RouteResponse,
   args: {
     basis?: string | null;
-    connectionId: string | null;
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId: string;
+    // Set only after the connection was resolved as this owner's: it files the event.
+    connectionId?: string | null;
     connectorId?: string | null;
     error?: unknown;
     outcome: "failed" | "succeeded";
@@ -165,7 +168,7 @@ async function emitCoverageHorizonAudit(
         : {}),
     },
     event_type: "owner.connection.confirm_coverage_horizon",
-    object_id: args.connectionId ?? "unknown_connection",
+    object_id: args.askedConnectionId || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -304,6 +307,7 @@ export function mountRefConnectionConfirmCoverageHorizon(
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
       let connectorKey: string | null = null;
+      let resolvedConnectionId: string | null = null;
       let parsedBasis: string | null = null;
       let parsedReason: string | null = null;
       let parsedStream: string | null = null;
@@ -327,13 +331,15 @@ export function mountRefConnectionConfirmCoverageHorizon(
         if (!namespace) {
           return;
         }
+        resolvedConnectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
         const nowIso = ctx.now ? ctx.now() : new Date().toISOString();
         // The actor is the authenticated session, never the body.
         const parsed = parseCoverageHorizonBody(req.body, nowIso, ownerSubjectId ?? "");
         if (!parsed.ok) {
           await emitCoverageHorizonAudit(ctx, req, res, {
-            connectionId: connectorInstanceId,
+            askedConnectionId: connectorInstanceId,
+            connectionId: resolvedConnectionId,
             connectorId: connectorKey,
             error: { code: "invalid_request" },
             outcome: "failed",
@@ -353,7 +359,8 @@ export function mountRefConnectionConfirmCoverageHorizon(
 
         await emitCoverageHorizonAudit(ctx, req, res, {
           basis: parsedBasis,
-          connectionId: connectorInstanceId,
+          askedConnectionId: connectorInstanceId,
+          connectionId: resolvedConnectionId,
           connectorId: connectorKey,
           outcome: "succeeded",
           ownerSubjectId,
@@ -369,7 +376,8 @@ export function mountRefConnectionConfirmCoverageHorizon(
       } catch (err) {
         await emitCoverageHorizonAudit(ctx, req, res, {
           basis: parsedBasis,
-          connectionId: connectorInstanceId,
+          askedConnectionId: connectorInstanceId,
+          connectionId: resolvedConnectionId,
           connectorId: connectorKey,
           error: err,
           outcome: "failed",

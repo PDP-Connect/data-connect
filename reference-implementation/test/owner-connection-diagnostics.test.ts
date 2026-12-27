@@ -585,7 +585,7 @@ test("owner-agent diagnostics on an unknown connection_id returns a typed 404", 
     const audit = findInspectAuditEvent(resp);
     assert.equal(audit.status, "failed");
     assert.equal(audit.object_id, "cin_missing");
-    assert.equal(auditData(audit).connection_id, "cin_missing");
+    assert.equal(auditData(audit).connection_id, null, "nobody has this connection");
     assert.equal(auditData(audit).error?.code, "connector_instance_not_found");
   });
 });

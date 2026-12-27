@@ -226,7 +226,10 @@ function stringOrNull(value: unknown): string | null {
 }
 
 interface OwnerConnectionRenameAuditArgs {
-  connectionId: string;
+  // The id in the request. It can name nobody's connection or another owner's.
+  askedConnectionId: string;
+  // Set only after the connection was found to be this owner's: it files the event.
+  connectionId?: string | null;
   connectorKey?: string | null;
   displayNameSupplied?: boolean;
   error?: unknown;
@@ -261,7 +264,7 @@ function buildOwnerConnectionRenameAuditData(
     auth_token_kind: req.tokenInfo?.pdpp_token_kind ?? null,
     client_id: clientId,
     client_name: clientName,
-    connection_id: args.connectionId,
+    connection_id: args.connectionId ?? null,
     connector_key: args.connectorKey ?? null,
     display_name_supplied: args.displayNameSupplied ?? true,
     label_status: args.labelStatus ?? null,
@@ -289,7 +292,7 @@ async function emitOwnerConnectionRenameAudit(
     client_id: clientId,
     data: buildOwnerConnectionRenameAuditData(req, args, actorKind, clientId, clientName),
     event_type: "owner_agent.connection.rename",
-    object_id: args.connectionId || "unknown_connection",
+    object_id: args.askedConnectionId || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -311,7 +314,7 @@ function buildOwnerConnectionRenameRequireOwner(ctx: MountOwnerConnectionsContex
     const err = new Error("Owner token required") as Error & { code: string };
     err.code = "permission_error";
     await emitOwnerConnectionRenameAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId: connectionId,
       error: err,
       outcome: "failed",
       ownerSubjectId: typeof req.tokenInfo?.subject_id === "string" ? req.tokenInfo.subject_id : null,
@@ -336,7 +339,7 @@ async function validateOwnerConnectionRename(
     err.code = "invalid_request";
     err.param = "display_name";
     await emitOwnerConnectionRenameAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId: connectionId,
       displayNameSupplied: Object.hasOwn(body, "display_name"),
       error: err,
       outcome: "failed",
@@ -470,6 +473,7 @@ export function mountOwnerConnectionRename(app: AppLike, ctx: MountOwnerConnecti
           renameInput.displayName
         );
         await emitOwnerConnectionRenameAudit(ctx, req, res, {
+          askedConnectionId: connectionId,
           connectionId,
           connectorKey: stringOrNull(projected.connector_key),
           labelStatus: stringOrNull(projected.label_status),
@@ -480,7 +484,7 @@ export function mountOwnerConnectionRename(app: AppLike, ctx: MountOwnerConnecti
       } catch (err) {
         const connectionId = decodeURIComponent(req.params.connectionId as string);
         await emitOwnerConnectionRenameAudit(ctx, req, res, {
-          connectionId,
+          askedConnectionId: connectionId,
           error: err,
           outcome: "failed",
           ownerSubjectId: ctx.getOwnerTokenSubjectId(req),

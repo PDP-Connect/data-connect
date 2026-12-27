@@ -92,7 +92,10 @@ async function emitSessionPauseAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
-    connectionId: string | null;
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId: string;
+    // Set only after the connection was resolved as this owner's: it files the event.
+    connectionId?: string | null;
     connectorId?: string | null;
     error?: unknown;
     outcome: "succeeded" | "failed";
@@ -119,7 +122,7 @@ async function emitSessionPauseAudit(
         : {}),
     },
     event_type: "owner.connection.pause",
-    object_id: args.connectionId ?? "unknown_connection",
+    object_id: args.askedConnectionId || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -175,18 +178,21 @@ export function mountRefConnectionPause(app: AppLike, ctx: MountRefConnectionPau
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
       let connectorKey: string | null = null;
+      let resolvedConnectionId: string | null = null;
       try {
         ownerSubjectId = ownDataOwner(req);
         const namespace = await resolveSessionPauseNamespace(ctx, req, res, ownerSubjectId, connectorInstanceId);
         if (!namespace) {
           return;
         }
+        resolvedConnectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
 
         const { paused, stamp } = await applyPause(ctx, namespace.connectorInstanceId);
 
         await emitSessionPauseAudit(ctx, req, res, {
-          connectionId: connectorInstanceId,
+          askedConnectionId: connectorInstanceId,
+          connectionId: resolvedConnectionId,
           connectorId: connectorKey,
           outcome: "succeeded",
           ownerSubjectId,
@@ -194,7 +200,8 @@ export function mountRefConnectionPause(app: AppLike, ctx: MountRefConnectionPau
         res.status(200).json(pauseResponse(connectorInstanceId, connectorKey, paused, stamp));
       } catch (err) {
         await emitSessionPauseAudit(ctx, req, res, {
-          connectionId: connectorInstanceId,
+          askedConnectionId: connectorInstanceId,
+          connectionId: resolvedConnectionId,
           connectorId: connectorKey,
           error: err,
           outcome: "failed",

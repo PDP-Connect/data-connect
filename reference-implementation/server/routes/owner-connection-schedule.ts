@@ -180,6 +180,9 @@ async function emitScheduleAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId?: string | null;
+    // Set only after the connection was resolved as this owner's: it files the event.
     connectionId?: string | null;
     connectorKey?: string | null;
     operation: ScheduleOperation;
@@ -223,7 +226,7 @@ async function emitScheduleAudit(
         : {}),
     },
     event_type: "owner_agent.connection.schedule",
-    object_id: args.connectionId || args.connectorKey || "unknown_connection",
+    object_id: args.connectionId || args.askedConnectionId || args.connectorKey || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -250,9 +253,9 @@ function buildScheduleRequireOwner(
     }
     const err = new Error("Owner token required") as Error & { code: string };
     err.code = "permission_error";
-    const { connectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
+    const { askedConnectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
     await emitScheduleAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId,
       connectorKey,
       error: err,
       operation,
@@ -277,12 +280,14 @@ function buildScheduleHandler(
 ): RouteHandler {
   return async (req: RouteRequest, res: RouteResponse) => {
     const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
+    let askedConnectionId: string | null = null;
     let connectionId: string | null = null;
     let connectorKey: string | null = null;
     try {
       let namespace: ConnectorNamespace;
       if (selector === "connection_id") {
         const addressed = decodeURIComponent(req.params.connectionId as string);
+        askedConnectionId = addressed;
         // Resolve by connection_id (== connector_instance_id). The resolver
         // verifies the connection belongs to this owner and is active; a
         // foreign or unknown id surfaces as connector_instance_not_found (404).
@@ -378,6 +383,7 @@ function buildScheduleHandler(
       res.json(schedule);
     } catch (err) {
       await emitScheduleAudit(ctx, req, res, {
+        askedConnectionId,
         connectionId,
         connectorKey,
         error: err,
