@@ -20,11 +20,11 @@ import { pastSyncWords } from "../sync-history-words.ts";
 function syncEntryResult(row:SyncEntry, language:string): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records,language)}` : "";
 }
-export function SyncDayRows({name,day,offset,zone=offset,language="en-US",rows,demo,fixture,sources=[]}:{name:string;day:string;offset:number;zone?:PersonZone;language?:string;rows:SyncEntry[];demo?:string;fixture?:string;sources?:HistorySource[]}) {
+export function syncDayItems({name,day,offset,zone=offset,language="en-US",rows,demo,fixture,sources=[]}:{name:string;day:string;offset:number;zone?:PersonZone;language?:string;rows:SyncEntry[];demo?:string;fixture?:string;sources?:HistorySource[]}) {
   const labels = { finished: "Finished", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted", could_not_start: "Could not start", syncing: "Syncing now" };
   // The source's current line is about the source, not the row: say it once, on its newest row.
   const nowShown=new Set<string>();
-  return <>{rows.map(row => {
+  return rows.map(row => {
     const source=sources.find(candidate=>candidate.id===row.connection_id);
     const now=source?.currentState && !nowShown.has(`${row.connection_id}:${source.currentState}`) ? source.currentState : null;
     if(now) { nowShown.add(`${row.connection_id}:${now}`); }
@@ -46,7 +46,7 @@ export function SyncDayRows({name,day,offset,zone=offset,language="en-US",rows,d
     const label = row.outcome === "finished" && incomplete
       ? FINISHED_PARTIAL_SYNC
       : stop?.label?.(retryByItself) ?? labels[row.outcome];
-    return <Row
+    return { key: row.history_id, order: row.at + ":" + row.history_id.padStart(20,"0"), content: <Row
       href={row.id ? historyHref(`/sync-history/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}
       key={row.history_id}
       label="sync"
@@ -58,14 +58,17 @@ export function SyncDayRows({name,day,offset,zone=offset,language="en-US",rows,d
         {more.map(line=><p className="rr-g-second" key={line}>{line}</p>)}
         {source?.currentAnswer?.action ? <div><Link className={buttonClass({ tone: "filled" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>{source.currentAnswer.action.label}</Link></div> : null}
       </div> : null}
-    </Row>;
-  })}</>;
+    </Row> };
+  });
 }
 
+export function SyncDayRows(props: Parameters<typeof syncDayItems>[0]) {
+  return <>{syncDayItems(props).map(item => item.content)}</>;
+}
 export function SyncDayView({name,day,offset,zone=offset,language,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;zone?:PersonZone;language:string;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
   const sourceHref = historySourceDetailHref(sources.find((source) => source.id === rows[0]?.connection_id));
   return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,zone,language)}`} trail={navTrail("/sync-history", {href:sourceHref ?? "/data-sources",label:name})}>
-    {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} zone={zone} language={language} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} zone={zone} language={language} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
+    {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} zone={zone} language={language} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{items:syncDayItems({name,day,offset,zone,language,rows,demo,fixture,sources}),next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${name}`} /></RowGroup> : null}
   </ThingPage>;
 }

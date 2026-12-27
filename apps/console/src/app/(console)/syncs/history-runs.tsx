@@ -209,7 +209,7 @@ export function historyRunDayItems({
           )
         }
         const count = countWords(finishedCount, { one: "sync", other: "syncs" }, language)
-        return { day, content: (
+        return { key: day, order: day, content: (
           <RowGroup key={day} label={dayLabel(day, zone, language, now)}>
             {(fold ? visible.filter(row => !clean(row)) : visible).map(draw)}
             {[...partial].filter(connection => fold || !folded.has(connection)).map(connection => (

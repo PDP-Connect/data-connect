@@ -41,7 +41,7 @@ mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.me
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children },
 });
 mock.module(new URL("./load-earlier-sync-days.tsx", import.meta.url).href, {
-  namedExports: { loadEarlierSyncDays: async () => ({ content: React.createElement("p", null, "Earlier rows"), next: null }) },
+  namedExports: { loadEarlierSyncDays: async () => ({ items: [{ key: "2026-01-01", order: "2026-01-01", content: React.createElement("p", null, "Earlier rows") }], next: null }) },
 });
 mock.module(new URL("../components/live-poller.tsx", import.meta.url).href, {
   namedExports: { LivePoller: ({ enabled }: { enabled: boolean }) => React.createElement("i", { "data-polling": String(enabled) }) },

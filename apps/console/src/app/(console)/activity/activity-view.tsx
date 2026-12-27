@@ -166,9 +166,17 @@ export function activityDayGroups({rows,changes,looks=[],apps,sources,removals,o
     }),
   }));
 }
+export function activityHistoryItems(props: Parameters<typeof activityDayGroups>[0]) {
+  const items = activityItems(props);
+  return activityDayGroups(props).map(group => ({
+    key: group.id, order: group.id,
+    content: { group, orders: Object.fromEntries(items.filter(item => item.day === group.id).map(item => [item.key,item.at])) },
+  }));
+}
+export const removalsNotice = <p className="rr-g-second" role="status">Some data source removals aren’t shown because the list reached its limit.</p>;
 export function ActivityDays({ removalsTruncated = false, ...props }: Parameters<typeof activityDayGroups>[0] & { removalsTruncated?: boolean | undefined }) {
   return <>
-    {removalsTruncated ? <p className="rr-g-second" role="status">Some data source removals aren’t shown because the list reached its limit.</p> : null}
+    {removalsTruncated ? removalsNotice : null}
     <RowGroups groups={activityDayGroups(props)} />
   </>;
 }
@@ -198,6 +206,6 @@ export function ActivityView({ rows, changes, looks = [], apps, sources, removal
         />
       </RowGroup>
     )}
-    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} looks={looks} apps={apps} sources={sources} removals={removals} removalsTruncated={removalsTruncated} offset={offset} zone={zone} now={now} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
+    <AppendHistory key={JSON.stringify(params)} initial={{items:activityHistoryItems({rows,changes,looks,apps,sources,removals,offset,zone,now,language,params,demo,days}),notice:removalsTruncated ? removalsNotice : null,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
   </ListPage>;
 }
