@@ -1216,9 +1216,9 @@ async function readNewestRecords(model: ConnectorPageModel, formatDate: (date: s
   }
 }
 
-/** Keeps the height of the rows to come, so what stands below does not move. */
+/** Keeps the height of the rows to come, so what stands below does not move. The rest of the page is there, so this read may take a minute. */
 export function NewestRecordsPending() {
-  return <BoundedLoading><div aria-busy="true" style={{ minHeight: `calc(${NEWEST_RECORDS_SHOWN} * var(--row-min) + 2 * var(--row-mark) + var(--row-gap))` }}>
+  return <BoundedLoading delayMs={60_000}><div aria-busy="true" style={{ minHeight: `calc(${NEWEST_RECORDS_SHOWN} * var(--row-min) + 2 * var(--row-mark) + var(--row-gap))` }}>
     <RowGroup label="Newest records"><p className="rr-g-second" role="status">Loading recent records…</p></RowGroup>
   </div></BoundedLoading>;
 }

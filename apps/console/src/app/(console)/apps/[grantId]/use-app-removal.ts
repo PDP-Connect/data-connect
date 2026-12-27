@@ -39,6 +39,8 @@ export function useAppRemoval(
   const [earlierRemovals, setEarlierRemovals] = useState<ReadonlyMap<string, EarlierRemoval>>(() => new Map());
 
   function setQuestion(key: string | null) {
+    // Another question would close the one that shows how the removal at work ends.
+    if (submitting.current) return;
     if (key !== null) setEarlierRemovals(closeEarlierConfirmations);
     setAppQuestion(key);
   }
@@ -80,6 +82,7 @@ export function useAppRemoval(
   }
 
   function confirmEarlier(clientId: string, words: string) {
+    if (submitting.current) return;
     setAppQuestion(null);
     setEarlierRemovals((previous) => {
       const next = closeEarlierConfirmations(previous);
