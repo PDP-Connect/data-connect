@@ -123,6 +123,9 @@ test("a remembered day is the day the calendar gives, to the millisecond at both
   // In Goose Bay the clocks went back at one minute past midnight, so October 31 came back for 59 minutes of November 1.
   assert.deepEqual(["03:00", "03:01", "03:59", "04:00"].map(time => remembered(`2009-11-01T${time}:00.000Z`, "America/Goose_Bay")),
     ["2009-11-01", "2009-10-31", "2009-10-31", "2009-11-01"]);
+  // The same in St. John's, where the clocks went back two hours at one minute past midnight.
+  assert.deepEqual(["01:30", "01:31", "03:29", "03:30"].map(time => remembered(`1988-10-30T${time}:00.000Z`, "America/St_Johns")),
+    ["1988-10-30", "1988-10-29", "1988-10-29", "1988-10-30"]);
   // Two people in two zones ask about one moment, one right after the other.
   const at = "2026-11-28T10:30:00.000Z";
   assert.deepEqual(["Pacific/Kiritimati", "Pacific/Pago_Pago", "Pacific/Kiritimati"].map(zone => remembered(at, zone)), ["2026-11-29", "2026-11-27", "2026-11-29"]);
