@@ -133,16 +133,11 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     const entries = await historyRows<EntryRow & { day: string; newest: number | string }>(`SELECT * FROM (SELECT ${day} AS day, ${entryColumns},
         ROW_NUMBER() OVER (PARTITION BY ${day}, connector_instance_id ORDER BY ${time} DESC, id DESC) AS newest
       FROM run_history WHERE ${where} AND connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)) AS ranked WHERE newest <= ? ORDER BY newest`, [personId, ...values, limit + 1], backend, query);
-    const lists = new Map<string, SyncEntry[]>();
-    for (const { day: entryDay, newest: _newest, ...entry } of entries) {
-      const key = `${entryDay} ${entry.connection_id}`;
-      const list = lists.get(key);
-      if (list) list.push(syncEntry(entry)); else lists.set(key, [syncEntry(entry)]);
-    }
-    for (const row of data) {
-      const list = lists.get(`${row.day} ${row.connection_id}`) ?? [];
-      row.syncs = list.slice(0, limit);
-      row.more_syncs = list.length > limit;
+    const days = new Map(data.map((row) => [`${row.day} ${row.connection_id}`, Object.assign(row, { syncs: [] as SyncEntry[], more_syncs: false })]));
+    for (const { day: entryDay, newest, ...entry } of entries) {
+      const row = days.get(`${entryDay} ${entry.connection_id}`);
+      if (!row) continue;
+      if (Number(newest) > limit) row.more_syncs = true; else row.syncs.push(syncEntry(entry));
     }
   }
   return { mode: "days", data, has_more: Boolean(page?.dates.before_day), next_cursor: null, ...page?.dates };

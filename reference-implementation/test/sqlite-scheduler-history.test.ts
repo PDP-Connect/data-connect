@@ -9,7 +9,7 @@ import { readLatestProductHistory, readScheduledFailureStreaks } from "../server
 
 const schemaSource = readFileSync(new URL("../server/db.ts", import.meta.url), "utf8");
 const schema = schemaSource.match(/^CREATE TABLE IF NOT EXISTS run_history \([\s\S]*?^\);/m)?.[0];
-const indexes = [...schemaSource.matchAll(/^CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (idx_run_history_[a-z_]+|uniq_run_history_run_id_instance)\n  ON run_history\([\s\S]*?;/gm)]
+const indexes = [...schemaSource.matchAll(/^CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (idx_run_history_[a-z_]+|uniq_run_history_run_id_instance)\n {2}ON run_history\([\s\S]*?;/gm)]
   .map((match) => match[0]);
 assert.ok(schema);
 assert.ok(indexes.some((sql) => sql.includes("idx_run_history_instance_latest")));

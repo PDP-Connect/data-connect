@@ -284,7 +284,7 @@ async function checkDaysCarryTheirSyncs(backend: "sqlite" | "postgres", write: W
         const together = await readSyncHistory({ ...input, days: 7, with_syncs: true }, backend);
         const plain = await readSyncHistory({ ...input, days: 7 }, backend);
         assert.ok(together.mode === "days" && plain.mode === "days");
-        assert.deepEqual(together.data.map(({ syncs: _syncs, more_syncs: _more, ...row }) => row), plain.data, "without its syncs the answer is the usual one");
+        assert.deepEqual(together.data.map((row) => { const bare = { ...row }; delete bare.syncs; delete bare.more_syncs; return bare; }), plain.data, "without its syncs the answer is the usual one");
         for (const row of together.data) {
           const alone = await readSyncHistory({ ...zone, day: row.day, first: row.day, last: row.day, connection_id: row.connection_id, limit: 50, scope }, backend);
           assert.deepEqual(row.syncs, alone.data);
