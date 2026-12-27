@@ -44,6 +44,8 @@ pub mod pdeathsig_port_repro;
 mod sealed_credential;
 mod spawn_retry;
 mod startup_wait;
+#[cfg(all(desktop, unix))]
+mod tunnels_at_exit;
 #[cfg(test)]
 mod test_executable;
 #[cfg(desktop)]
@@ -267,6 +269,8 @@ pub fn run() {
             tauri::RunEvent::Exit => {
                 #[cfg(desktop)]
                 unified::assert_stack_released_at_exit(app);
+                #[cfg(all(desktop, unix))]
+                tunnels_at_exit::stop_all();
                 cleanup_browser_surface_host(app);
                 cleanup_reference_server();
                 // Last: an attach or detach asked for a new process, and

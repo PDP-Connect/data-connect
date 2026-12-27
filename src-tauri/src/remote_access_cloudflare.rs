@@ -132,6 +132,9 @@ use std::thread;
 use std::time::Duration;
 use url::Url;
 
+#[cfg(windows)]
+use crate::commands::process_supervisor::windows_job::KillOnCloseJob;
+
 pub(crate) const CLOUDFLARE_TUNNEL_PROVIDER_ID: &str = "cloudflare_tunnel";
 const LOOPBACK_BIND_HOST: &str = "127.0.0.1";
 const CLOUDFLARED_BINARY: &str = "cloudflared";
@@ -159,6 +162,13 @@ struct OwnedCloudflaredProcess {
     /// returns a URL; this channel only answers "did it connect."
     connected: mpsc::Receiver<Result<(), String>>,
     exited: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Ends `cloudflared` when this app exits without stopping it.
+    #[cfg(unix)]
+    _running: crate::tunnels_at_exit::RunningTunnel,
+    /// Ends `cloudflared` with this app, however the app ends: Windows closes
+    /// the job handle for a process that is gone.
+    #[cfg(windows)]
+    _job: Option<KillOnCloseJob>,
 }
 
 impl OwnedCloudflaredProcess {
@@ -473,6 +483,17 @@ impl<R> CloudflareTunnelProvider<R> {
             let pgid = None;
             hook.started(pid, pgid, forwarded_port);
         }
+        #[cfg(unix)]
+        let running = crate::tunnels_at_exit::register(child.id());
+        // Without the job nothing would end the tunnel after a crash, so a
+        // tunnel that can't join one is not started.
+        #[cfg(windows)]
+        let (job, contained) = match KillOnCloseJob::adopt(&child) {
+            Ok(job) => (Some(job), Ok(())),
+            Err(error) => (None, Err(format!("cloudflared could not be tied to DataConnect: {error}"))),
+        };
+        #[cfg(not(windows))]
+        let contained: Result<(), String> = Ok(());
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -481,7 +502,9 @@ impl<R> CloudflareTunnelProvider<R> {
 
         spawn_output_watcher(stdout, stderr, connected_tx, exited.clone());
 
-        let connected = if cancellation.is_cancelled() {
+        let connected = if contained.is_err() {
+            contained
+        } else if cancellation.is_cancelled() {
             Err("Cloudflare tunnel start was cancelled".to_string())
         } else {
             match connected_rx.recv_timeout(CONNECT_TIMEOUT) {
@@ -510,6 +533,10 @@ impl<R> CloudflareTunnelProvider<R> {
             child,
             connected: connected_rx,
             exited,
+            #[cfg(unix)]
+            _running: running,
+            #[cfg(windows)]
+            _job: job,
         });
         Ok(())
     }
@@ -1120,6 +1147,31 @@ mod tests {
         let (connected, events) = connect_through("exit 1");
         assert!(connected.is_err());
         assert_eq!(events, ["started", "stopped"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_connected_tunnel_ends_with_the_app_until_it_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("cloudflared");
+        crate::test_executable::write(
+            &binary,
+            "#!/bin/sh\necho 'Registered tunnel connection'\nexec sleep 60\n".to_string(),
+        );
+        let mut tunnel = provider("stored-token");
+        tunnel
+            .connect(
+                &binary,
+                "http://127.0.0.1:4310",
+                "stored-token",
+                4310,
+                &CancellationToken::new(),
+            )
+            .unwrap();
+        let pid = tunnel.process.as_ref().unwrap().child.id();
+        assert!(crate::tunnels_at_exit::ends_with_the_app(pid));
+        tunnel.stop_owned().unwrap();
+        assert!(!crate::tunnels_at_exit::ends_with_the_app(pid));
     }
 
     /// A missing/unreachable `cloudflared` binary must produce a clear,

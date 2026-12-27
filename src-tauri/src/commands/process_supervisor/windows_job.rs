@@ -23,7 +23,7 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
-pub(in crate::commands) struct KillOnCloseJob(HANDLE);
+pub(crate) struct KillOnCloseJob(HANDLE);
 
 // A job handle is a kernel object handle: any thread may use or close it.
 unsafe impl Send for KillOnCloseJob {}
@@ -35,7 +35,7 @@ impl KillOnCloseJob {
     /// returns is not in the job. The window is the time between `spawn()` and
     /// this call. Nested jobs (Windows 8 and later) let the assignment succeed
     /// even when the app itself runs inside a job.
-    pub(in crate::commands) fn adopt(child: &Child) -> io::Result<Self> {
+    pub(crate) fn adopt(child: &Child) -> io::Result<Self> {
         // SAFETY: plain Win32 calls with valid arguments. `job` owns the
         // handle from creation on, so every early return closes it.
         unsafe {
