@@ -21,6 +21,10 @@ The user-facing path is a published Railway Template with this button shape:
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/pdpp-core-template-source?utm_medium=integration&utm_source=button&utm_campaign=pdpp-core)
 ```
 
+After the deploy, attach a volume to the `core` service at `/var/lib/pdpp` before you
+claim the server: the template does not add one yet, and without it the server refuses
+to start after its first redeploy.
+
 Published template code: `pdpp-core-template-source`. Do not present a
 placeholder template URL as a live deploy button.
 
