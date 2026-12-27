@@ -47,6 +47,7 @@ import {
 import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
+import { wantedStatuses } from "./wanted-statuses.ts";
 
 /**
  * Narrow shape of the `better-sqlite3` database the spine module actually
@@ -251,7 +252,8 @@ export interface SpineCorrelationFilters {
   readonly since?: string | null;
   readonly sourceId?: string | null;
   readonly sourceKind?: SourceKind | string | null;
-  readonly status?: string | null;
+  /** One status, or several: a correlation with any of them is listed. */
+  readonly status?: string | readonly string[] | null;
   readonly until?: string | null;
 }
 
@@ -1605,7 +1607,8 @@ function decodeCursor(cursor: string | null | undefined): string | null {
 }
 
 function applyFilters(summary: SpineSummary, filters: SpineCorrelationFilters): boolean {
-  if (filters.status && summary.status !== filters.status) {
+  const statuses = wantedStatuses(filters);
+  if (statuses && !statuses.includes(summary.status)) {
     return false;
   }
   if (filters.since && summary.last_at < filters.since) {

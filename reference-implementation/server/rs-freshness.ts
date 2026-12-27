@@ -65,16 +65,6 @@ export function grantReadScope(name: string, entry: unknown): ReadStreamScope {
   return { name, resources: resources ?? null, since: time?.since ?? null, until: time?.until ?? null };
 }
 
-function newestRun(runs: readonly ({ last_at: string } | null)[]): { last_at: string } | null {
-  let newest: { last_at: string } | null = null;
-  for (const run of runs) {
-    if (run && (!newest || Date.parse(run.last_at) > Date.parse(newest.last_at))) {
-      newest = run;
-    }
-  }
-  return newest;
-}
-
 /** A read that hit its time limit answers unknown (null), like any other time that cannot be told. */
 async function orUnknown<T>(read: Promise<T>): Promise<T | null> {
   try {
@@ -114,16 +104,16 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
         return { instance_id: instanceId, last_success_at: success ? truncateToGranularity(success.last_at) : null };
       }
       const { connectorId, person } = input;
-      const latest = (status: string) =>
+      const latest = (status: string | readonly string[]) =>
         getLatestConnectorRunSummaryBefore(connectorId, person, status, instanceId, Number.POSITIVE_INFINITY, input.stream, runs);
       // Core "Freshness metadata": "A failed operation is one that ended without success." A run that failed, was
       // cancelled, or was closed unfinished (abandoned) ended without success (the same three the sync timeline calls
       // unsuccessful, run-status.ts); a skipped run never started, so it is not a failure.
-      // The three are one answer: with one of them unknown, the newest of the others could be an older time than the
-      // true one, so the failure time is unknown too.
+      // The three are one read: when the newest of them does not say which streams it had, the failure time is unknown,
+      // never the time of an older run that ended another way.
       const [success, failure] = await Promise.all([
         orUnknown(latest("succeeded")),
-        orUnknown(Promise.all([latest("failed"), latest("cancelled"), latest("abandoned")]).then(newestRun)),
+        orUnknown(latest(["failed", "cancelled", "abandoned"])),
       ]);
       return {
         instance_id: instanceId,
