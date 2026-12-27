@@ -14,16 +14,17 @@ export function readLatestProductHistory<Row extends { connector_id: string; con
   status: string | null,
   settled: boolean,
 ): Row[] {
-  const rows: Row[] = [];
-  // Use the ordering of idx_run_history_instance_latest, not a rank of every
-  // historical row. The supplied column projection is a trusted store constant.
-  const filter = settled ? "AND status <> 'running'" : status === null ? "" : "AND status = ?";
-  const sql = `SELECT ${columns} FROM run_history
-    WHERE connector_instance_id = ? ${filter}
-    ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT 1`;
-  for (const id of ids) {
-    rows.push(...read<Row>(sql, !settled && status !== null ? [id, status] : [id]));
-  }
+  if (!ids.length) return [];
+  // One statement for the page: for each id, its newest row by the ordering of
+  // idx_run_history_instance_latest, not a rank of every historical row. The
+  // supplied column projection is a trusted store constant.
+  const filter = settled ? "AND h.status <> 'running'" : status === null ? "" : "AND h.status = ?";
+  const input = ids.map(() => "(?)").join(", ");
+  const rows = [...read<Row>(`WITH input(page_connection_id) AS (VALUES ${input})
+    SELECT ${columns} FROM input JOIN run_history ON run_history.id = (
+      SELECT h.id FROM run_history AS h WHERE h.connector_instance_id = input.page_connection_id ${filter}
+      ORDER BY COALESCE(h.completed_at, h.started_at) DESC, h.id DESC LIMIT 1)`,
+    !settled && status !== null ? [...ids, status] : ids)];
   // Retain the old SQL's binary ordering before the store's stable locale
   // sort, including distinct strings that compare equally in that locale.
   return rows.sort((a, b) =>
