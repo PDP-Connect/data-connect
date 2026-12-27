@@ -26,7 +26,7 @@ import {
 } from "./stores/explore-word-search-store.ts";
 
 /** Up to this many matches are read and sorted by date. With more, the records are walked from the newest back. */
-export const NAMED_MATCHES = { postgres: 5000, sqlite: 20_000 };
+export const NAMED_MATCHES = { postgres: 20_000, sqlite: 20_000 };
 
 /** SQLite reads this many named records at once. */
 const SQLITE_NAMED_PIECE = 500;

@@ -73,6 +73,7 @@ import {
   ftsUserTextQuery,
   lexicalIndexFingerprint,
   onlyWordsAreOld,
+  postgresWordQuery,
   withPostgresSearchDocuments,
 } from "./search-words.ts";
 import { LexicalWordsUpgradePendingError, oldWordsPassesHeld } from "./search-words-upgrade.ts";
@@ -114,7 +115,13 @@ import {
   withPostgresBulkTransaction,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
-import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
+import {
+  type CompiledFilter,
+  compileRequestFilters,
+  parseInstantParts,
+  passesGrantRecordConstraints,
+  passesRequestFilters,
+} from "./record-filters.ts";
 import { authoredTime, readerFieldsOf } from "./search-authored-time.ts";
 import { type PersonScope, sqlitePersonConnectionFilter } from "./person-scope.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
@@ -2821,30 +2828,86 @@ export function __filterLexicalCandidateRecordKeysForTest(
   return allowedCandidateRecordKeysFromRows(rows, { compiledFilters: [], manifestStream, streamGrant });
 }
 
-async function buildPostgresCandidateRecordKeys({
+const DAY_MS = 86_400_000;
+const STORED_DATE_EDGE_SPACE = " \t\n\r\f\v";
+
+/** The UTC day of a bound, moved by `days`; null where a day is not written with four digits for the year. */
+function dayNearBound(bound: string, days: number): string | null {
+  const instant = parseInstantParts(bound);
+  if (instant === null) {
+    return null;
+  }
+  const day = new Date(instant.ms + days * DAY_MS).toISOString();
+  return /^\d{4}-/u.test(day) ? day.slice(0, 10) : null;
+}
+
+/**
+ * A date range, roughly, for the database: the day a stored value is written with is at most one day from its UTC day.
+ * It only leaves out records that `passesRequestFilters` refuses too; that function still decides about each one read.
+ */
+function roughDateRangeSql(filters: readonly CompiledFilter[], bind: (value: unknown) => string): string[] {
+  return filters.flatMap((filter) =>
+    filter.kind === "range"
+      ? Object.entries(filter.typedOperators ?? {}).flatMap(([operator, bound]) => {
+          const isLower = operator === "gte" || operator === "gt";
+          const day = dayNearBound(bound, isLower ? -1 : 1);
+          return day === null
+            ? []
+            : [
+                `left(btrim(record_json->>${bind(filter.field)}, ${bind(STORED_DATE_EDGE_SPACE)}), 10) COLLATE "C" ${isLower ? ">=" : "<="} ${bind(day)}`,
+              ];
+        })
+      : []
+  );
+}
+
+/**
+ * The records a limited search may look among: those that hold the words and pass the filter. The search asks for the
+ * same words again, so leaving out the others here changes no answer. Without it, a date range in a large mailbox
+ * brings every one of its records into this process.
+ */
+export async function buildPostgresCandidateRecordKeys({
   connectorInstanceId,
   streamName,
   streamGrant,
   manifestStream,
   compiledFilters,
+  oldWords,
+  q,
+  searchableFields,
 }: {
   connectorInstanceId: string;
   streamName: string;
   streamGrant: LexicalGrantStream;
   manifestStream: LexicalManifestStream;
   compiledFilters: ReturnType<typeof compileRequestFilters>;
+  oldWords: boolean;
+  q: string;
+  searchableFields: readonly string[];
 }): Promise<string[] | null> {
   if (!needsCandidateRecordScan(streamGrant, compiledFilters)) {
     return null;
   }
+  const words = postgresWordQuery(q);
+  if (words === null) {
+    return [];
+  }
 
   const where = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
-  const binds = [connectorInstanceId, streamName];
+  const binds: unknown[] = [connectorInstanceId, streamName];
+  const bind = (value: unknown): string => `$${binds.push(value)}`;
   if (Array.isArray(streamGrant.resources) && streamGrant.resources.length > 0) {
     const placeholders = streamGrant.resources.map((_, index) => `$${binds.length + index + 1}`);
     where.push(`record_key IN (${placeholders.join(", ")})`);
     binds.push(...streamGrant.resources);
   }
+  // The same match as `postgresLexicalSearch`, which reads these keys.
+  const fields = searchableFields.length > 0 ? `AND lsi.field = ANY(${bind(searchableFields)}::text[])` : "";
+  const document = `${bind(words.document)}::tsquery`;
+  const match = oldWords ? `(${document} || plainto_tsquery('simple', ${bind(q)}))` : document;
+  where.push(`record_key IN (SELECT lsi.record_key FROM lexical_search_index lsi
+      WHERE lsi.connector_instance_id = $1 AND lsi.stream = $2 ${fields} AND lsi.document @@ ${match})`);
+  where.push(...roughDateRangeSql(compiledFilters, bind));
 
   // REVIEWED-DYNAMIC: candidate-key scan includes a variable resources IN
   // clause and optional JS-side grant/filter predicates, so the SQL shape is
@@ -3553,9 +3616,13 @@ function makeCollapsedFtsHit({
 async function resolvePostgresPlanEntryCandidateRecordKeys({
   connectorInstanceId,
   entry,
+  oldWords,
+  q,
 }: {
   connectorInstanceId: string;
   entry: LexicalQueryPlanEntry;
+  oldWords: boolean;
+  q: string;
 }): Promise<string[] | null> {
   if (Array.isArray(entry.candidateRecordKeys)) {
     return entry.candidateRecordKeys;
@@ -3565,6 +3632,9 @@ async function resolvePostgresPlanEntryCandidateRecordKeys({
   }
   return await buildPostgresCandidateRecordKeys({
     connectorInstanceId,
+    oldWords,
+    q,
+    searchableFields: entry.searchableFields,
     streamName: entry.streamName,
     ...entry.postgresCandidateFilter,
   });
@@ -3583,7 +3653,7 @@ async function queryPostgresFtsPlanEntry({
   oldWords: boolean;
   q: string;
 }): Promise<LexicalPostgresQueryResult | null> {
-  const candidateRecordKeys = await resolvePostgresPlanEntryCandidateRecordKeys({ connectorInstanceId, entry });
+  const candidateRecordKeys = await resolvePostgresPlanEntryCandidateRecordKeys({ connectorInstanceId, entry, oldWords, q });
   if (Array.isArray(candidateRecordKeys) && candidateRecordKeys.length === 0) {
     return null;
   }
