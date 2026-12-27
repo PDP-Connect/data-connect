@@ -464,16 +464,24 @@ pub(crate) fn browser_command_with_args(
         command.arg("--headless=new");
     }
     command.arg("about:blank");
+    prepare_host_program(&mut command);
+    command
+}
+
+/// Set up `command` to run a program of the system rather than of the app:
+/// without the paths of an AppImage, and as the leader of its own process group.
+pub(super) fn prepare_host_program(command: &mut Command) {
     #[cfg(target_os = "linux")]
     if let Some(appdir) = appimage_dir() {
-        remove_appimage_paths(&mut command, std::env::vars_os(), &appdir);
+        remove_appimage_paths(command, std::env::vars_os(), &appdir);
     }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    command
+    #[cfg(not(unix))]
+    let _ = command;
 }
 
 /// The mount directory of the running AppImage, if the app runs from one.

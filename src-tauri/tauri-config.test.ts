@@ -151,6 +151,20 @@ describe("tauri manual-install config", () => {
     }
   })
 
+  it("recommends Xvfb for Debian bundles without requiring it", () => {
+    const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
+    const document = JSON.parse(readFileSync(filePath, "utf-8")) as {
+      bundle?: {
+        linux?: { deb?: { depends?: string[]; recommends?: string[] } }
+      }
+    }
+
+    // Background syncs show their browser there. Without it the app still
+    // installs and works, and the person syncs those sources by hand.
+    expect(document.bundle?.linux?.deb?.recommends).toEqual(["xvfb"])
+    expect(document.bundle?.linux?.deb?.depends).not.toContain("xvfb")
+  })
+
   it("registers the dataconnect link scheme the provider sign-in return opens", () => {
     const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
     const document = JSON.parse(readFileSync(filePath, "utf-8")) as {

@@ -25,6 +25,9 @@ const BROWSER_SURFACE_PATH: &str = "/browser-surface/leases";
 /// `DELETE /browser-surface/profiles/<connector_id>/<connection_id>` resets one
 /// connection's persistent profile after the owner deletes or revokes it.
 const BROWSER_PROFILE_PATH: &str = "/browser-surface/profiles/";
+/// `GET` tells what this host can do, so that the RI asks for nothing else.
+const CAPABILITIES_PATH: &str = "/browser-surface/capabilities";
+const CAPABILITIES_PROTOCOL_VERSION: u32 = 1;
 const MAX_HTTP_REQUEST_BYTES: usize = 64 * 1024;
 const BROWSER_START_TIMEOUT: Duration = Duration::from_secs(10);
 const DEVTOOLS_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -37,6 +40,8 @@ const NO_USABLE_SANDBOX_SIGNATURE: &str = "No usable sandbox!";
 pub(crate) const BROWSER_SANDBOX_UNAVAILABLE: &str = "browser_sandbox_unavailable";
 const SURFACE_START_FAILED: &str = "surface_start_failed";
 const BROWSER_PROFILE_IN_USE: &str = "browser_profile_in_use";
+/// The request asked for a private display and the host cannot give one.
+const PRIVATE_DISPLAY_UNAVAILABLE: &str = "private_display_unavailable";
 /// The run was released, so the host refuses to start a browser for it again.
 const RUN_RELEASED: &str = "run_released";
 /// How long a released run stays refused. The RI's host allocator gives each
@@ -59,6 +64,16 @@ struct AcquireRequest {
     // Older children may still send migrate_connector_profile. Serde ignores it.
     #[serde(default)]
     headless: bool,
+    /// Show the browser's window on a display of its own, never on the
+    /// person's screen, or refuse. Such a browser is not headless.
+    #[serde(default)]
+    private_display: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct Capabilities {
+    protocol_version: u32,
+    private_display: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -93,6 +108,13 @@ impl BrowserLaunchError {
         Self {
             code: BROWSER_SANDBOX_UNAVAILABLE,
             message: sandbox_unavailable_message(),
+        }
+    }
+
+    fn private_display_unavailable(message: impl Into<String>) -> Self {
+        Self {
+            code: PRIVATE_DISPLAY_UNAVAILABLE,
+            message: message.into(),
         }
     }
 
@@ -189,9 +211,12 @@ struct BrowserSurfaceLease {
     connector_id: String,
     connection_id: String,
     headless: bool,
+    private_display: bool,
     /// None means startup failed and process cleanup is still pending.
     response: Option<AcquireResponse>,
-    browser_pid: u32,
+    /// What must end, in this order, before the profile is free: the browser,
+    /// then its private display. Each goes from the list once it has ended.
+    processes: Vec<u32>,
     /// A release could not terminate the browser. The lease is kept, but it is
     /// no longer a usable surface: the next acquire for its connection
     /// retries the termination before it checks for a conflict.
@@ -213,6 +238,9 @@ struct HostState {
     resource_dir: Option<PathBuf>,
     browser_path_override: Option<PathBuf>,
     leases: Mutex<HashMap<String, BrowserSurfaceLease>>,
+    /// Cookies and records of the private displays.
+    displays_root: PathBuf,
+    /// The browsers and their private displays.
     /// Keep process handles and leases until termination is verified, so
     /// cleanup retries cannot expose a still-live profile to reset.
     browsers: Mutex<HashMap<u32, Child>>,
@@ -221,6 +249,9 @@ struct HostState {
     jobs: Mutex<HashMap<u32, super::process_supervisor::windows_job::KillOnCloseJob>>,
     #[cfg(test)]
     fail_termination: AtomicBool,
+    /// Where tests look for Xvfb.
+    #[cfg(test)]
+    xvfb_directory: Mutex<Option<PathBuf>>,
     /// Prevent a late POST from recreating a lease after its run was released.
     cancelled_runs: Mutex<ReleasedRuns>,
     closed: AtomicBool,
@@ -237,6 +268,7 @@ impl HostState {
     ) -> Self {
         Self {
             profile_root: surface_root.join("profiles"),
+            displays_root: surface_root.join("displays"),
             surface_root,
             resource_dir,
             browser_path_override,
@@ -246,6 +278,8 @@ impl HostState {
             jobs: Mutex::new(HashMap::new()),
             #[cfg(test)]
             fail_termination: AtomicBool::new(false),
+            #[cfg(test)]
+            xvfb_directory: Mutex::new(None),
             cancelled_runs: Mutex::new(ReleasedRuns::default()),
             closed: AtomicBool::new(false),
             #[cfg(test)]
@@ -306,12 +340,13 @@ impl HostState {
             (lease.response.is_some() && !lease.cleanup_pending)
                 || lease.connector_id != request.connector_id
                 || lease.connection_id != request.connection_id
-                || !self.terminate_tracked_browser(lease.browser_pid)
+                || !self.end_processes(lease)
         });
         if let Some(lease) = leases.values().find(|lease| lease.run_id == request.run_id) {
             if lease.connector_id != request.connector_id
                 || lease.connection_id != request.connection_id
                 || lease.headless != request.headless
+                || lease.private_display != request.private_display
             {
                 return Err("Run id is already bound to a different browser request".into());
             }
@@ -330,7 +365,7 @@ impl HostState {
 
         let profile_dir = self.profile_dir(&request.connector_id, &request.connection_id)?;
         let segment = connection_profile_segment(&request.connector_id, &request.connection_id);
-        if !self.end_left_over_browsers(Some(&segment)) {
+        if !self.end_left_over_processes(Some(&segment)) {
             return Err(BrowserLaunchError::profile_in_use());
         }
         self.recover_or_refuse_profile(&profile_dir, &leases)?;
@@ -345,54 +380,129 @@ impl HostState {
         // an available owner, including when startup or cleanup fails.
         let mut browsers = self.browsers.lock()
             .map_err(|_| BrowserLaunchError::start_failed("Browser process state is unavailable"))?;
-        let (child, endpoint) = launch_browser_with_cleanup(
-            &browser,
-            &profile_dir,
-            request.headless,
-            |child| self.record_browser(&segment, child),
-            |mut child, mut error| {
-                if !self.terminate_child(&mut child) {
-                    error.message.push_str("; termination failed");
-                    let browser_pid = child.id();
-                    browsers.insert(browser_pid, child);
-                    leases.insert(
-                        format!("host-pending-{}", Uuid::new_v4().as_simple()),
-                        BrowserSurfaceLease {
-                            run_id: request.run_id.clone(),
-                            connector_id: request.connector_id.clone(),
-                            connection_id: request.connection_id.clone(),
-                            headless: request.headless,
-                            response: None,
-                            browser_pid,
-                            cleanup_pending: false,
-                        },
-                    );
-                }
-                error
-            },
-        )?;
-        let browser_pid = child.id();
-        let surface_id = format!("host-surface-{}", Uuid::new_v4().as_simple());
-        let response = AcquireResponse {
-            surface_id: surface_id.clone(),
-            cdp_url: endpoint,
+        let mut unended = Vec::new();
+        let started = self.start_browser(&browser, &profile_dir, &segment, &request, &mut unended);
+        let (response, processes) = match started {
+            Ok((endpoint, processes)) => {
+                let response = AcquireResponse {
+                    surface_id: format!("host-surface-{}", Uuid::new_v4().as_simple()),
+                    cdp_url: endpoint,
+                };
+                (Ok(response), processes)
+            }
+            Err(error) if unended.is_empty() => return Err(error),
+            Err(error) => (Err(error), unended),
         };
-        browsers.insert(browser_pid, child);
-        drop(browsers);
+        let surface_id = match &response {
+            Ok(response) => response.surface_id.clone(),
+            Err(_) => format!("host-pending-{}", Uuid::new_v4().as_simple()),
+        };
         leases.insert(
-            surface_id.clone(),
+            surface_id,
             BrowserSurfaceLease {
                 run_id: request.run_id,
                 connector_id: request.connector_id,
                 connection_id: request.connection_id,
                 headless: request.headless,
-                response: Some(response.clone()),
-                browser_pid,
+                private_display: request.private_display,
+                response: response.as_ref().ok().cloned(),
+                processes: processes.iter().map(Child::id).collect(),
                 cleanup_pending: false,
             },
         );
+        browsers.extend(processes.into_iter().map(|child| (child.id(), child)));
+        response
+    }
 
-        Ok(response)
+    /// Start the browser of a request, on a private display when it asks for
+    /// one. Returns the endpoint with the processes in the order they must end.
+    /// After a failure, `unended` holds in the same order what did not end.
+    fn start_browser(
+        &self,
+        browser: &Path,
+        profile_dir: &Path,
+        segment: &str,
+        request: &AcquireRequest,
+        unended: &mut Vec<Child>,
+    ) -> Result<(String, Vec<Child>), BrowserLaunchError> {
+        let mut display = if request.private_display {
+            Some(self.start_display(segment, unended)?)
+        } else {
+            None
+        };
+        let launched = launch_browser_with_cleanup(
+            browser,
+            profile_dir,
+            request.headless && display.is_none(),
+            display.as_ref(),
+            |child| self.record_browser(segment, child),
+            |mut child, mut error| {
+                if !self.terminate_child(&mut child) {
+                    error.message.push_str("; termination failed");
+                    unended.push(child);
+                }
+                error
+            },
+        );
+        match launched {
+            Ok((child, endpoint)) => {
+                let display = display.map(|display| display.child);
+                Ok((endpoint, std::iter::once(child).chain(display).collect()))
+            }
+            Err(mut error) => {
+                if let Some(display) = &mut display {
+                    if error.code == SURFACE_START_FAILED
+                        && super::pdpp_browser::browser_child_exited(&mut display.child)
+                    {
+                        error = BrowserLaunchError::private_display_unavailable(
+                            "The private display ended while the browser started",
+                        );
+                    }
+                }
+                if let Some(mut display) = display {
+                    if !unended.is_empty() || !self.terminate_child(&mut display.child) {
+                        unended.push(display.child);
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn start_display(
+        &self,
+        segment: &str,
+        unended: &mut Vec<Child>,
+    ) -> Result<super::private_display::PrivateDisplay, BrowserLaunchError> {
+        let program = self.xvfb_path().ok_or_else(|| {
+            BrowserLaunchError::private_display_unavailable("Xvfb is not installed")
+        })?;
+        super::private_display::start(&program, &self.displays_root, segment, |child| {
+            super::browser_lease::record(&self.displays_root, segment, child)
+        })
+        .map_err(|failure| {
+            if let Some(mut child) = failure.child {
+                if !self.terminate_child(&mut child) {
+                    unended.push(child);
+                }
+            }
+            BrowserLaunchError::private_display_unavailable(failure.message)
+        })
+    }
+
+    fn xvfb_path(&self) -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(directory) = self.xvfb_directory.lock().expect("test Xvfb").clone() {
+            return super::private_display::find_program_in([directory]);
+        }
+        super::private_display::find_program()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            protocol_version: CAPABILITIES_PROTOCOL_VERSION,
+            private_display: self.xvfb_path().is_some(),
+        }
     }
 
     /// Returns true once the lease is gone: it was already absent, or its
@@ -403,10 +513,7 @@ impl HostState {
             log::error!("Browser surface lease state is poisoned during release");
             return false;
         };
-        let Some((browser_pid, run_id)) = leases
-            .get(surface_id)
-            .map(|lease| (lease.browser_pid, lease.run_id.clone()))
-        else {
+        let Some(lease) = leases.get_mut(surface_id) else {
             // DELETE is deliberately idempotent for RI cleanup retries.
             return true;
         };
@@ -416,16 +523,14 @@ impl HostState {
             log::error!("Browser surface cancellation state is poisoned during release");
             return false;
         };
-        cancelled_runs.insert(run_id, self.now());
+        cancelled_runs.insert(lease.run_id.clone(), self.now());
         drop(cancelled_runs);
-        if self.terminate_tracked_browser(browser_pid) {
+        if self.end_processes(lease) {
             leases.remove(surface_id);
             true
         } else {
             // The retained lease is cleanup-pending and protects the profile.
-            if let Some(lease) = leases.get_mut(surface_id) {
-                lease.cleanup_pending = true;
-            }
+            lease.cleanup_pending = true;
             log::warn!("Browser surface {surface_id} did not terminate cleanly");
             false
         }
@@ -445,19 +550,13 @@ impl HostState {
             return false;
         };
         cancelled_runs.insert(run_id.to_string(), self.now());
-        let surface_id = leases
-            .iter()
-            .find_map(|(surface_id, lease)| (lease.run_id == run_id).then(|| surface_id.clone()));
-        if let Some(surface_id) = surface_id {
-            let Some(browser_pid) = leases.get(&surface_id).map(|lease| lease.browser_pid) else {
-                return true;
-            };
-            if self.terminate_tracked_browser(browser_pid) {
+        let lease = leases.iter_mut().find(|(_, lease)| lease.run_id == run_id);
+        if let Some((surface_id, lease)) = lease {
+            let surface_id = surface_id.clone();
+            if self.end_processes(lease) {
                 leases.remove(&surface_id);
             } else {
-                if let Some(lease) = leases.get_mut(&surface_id) {
-                    lease.cleanup_pending = true;
-                }
+                lease.cleanup_pending = true;
                 log::warn!("Browser surface {surface_id} did not terminate cleanly");
                 return false;
             }
@@ -473,7 +572,7 @@ impl HostState {
         if let Ok(leases) = self.leases.lock() {
             if let Ok(mut browsers) = self.browsers.lock() {
                 browsers.retain(|pid, child| {
-                    if leases.values().any(|lease| lease.browser_pid == *pid) {
+                    if leases.values().any(|lease| lease.processes.contains(pid)) {
                         return true;
                     }
                     let terminated = self.terminate_child(child);
@@ -495,7 +594,7 @@ impl HostState {
             if let Ok(mut cancelled_runs) = self.cancelled_runs.lock() {
                 cancelled_runs.insert(lease.run_id.clone(), self.now());
             }
-            let terminated = self.terminate_tracked_browser(lease.browser_pid);
+            let terminated = self.end_processes(lease);
             if !terminated {
                 lease.cleanup_pending = true;
                 log::warn!(
@@ -514,6 +613,9 @@ impl HostState {
         let terminated = super::pdpp_browser::terminate_browser(child);
         if terminated {
             super::browser_lease::forget(&self.surface_root, child.id());
+            if let Some(segment) = super::browser_lease::forget(&self.displays_root, child.id()) {
+                super::private_display::remove_cookie(&self.displays_root, &segment);
+            }
             #[cfg(windows)]
             if let Ok(mut jobs) = self.jobs.lock() {
                 jobs.remove(&child.id());
@@ -537,15 +639,35 @@ impl HostState {
         }
     }
 
-    fn end_left_over_browsers(&self, only_segment: Option<&str>) -> bool {
-        super::browser_lease::end_left_over_browsers(
+    /// End what an earlier session of the app left over: the browsers, then
+    /// their displays.
+    fn end_left_over_processes(&self, only_segment: Option<&str>) -> bool {
+        let browsers_ended = super::browser_lease::end_left_over_browsers(
             &self.surface_root,
             &self.profile_root,
             only_segment,
-        )
+        );
+        let displays_ended = super::browser_lease::end_left_over_displays(
+            &self.surface_root,
+            &self.displays_root,
+            only_segment,
+        );
+        browsers_ended && displays_ended
     }
 
-    fn terminate_tracked_browser(&self, pid: u32) -> bool {
+    /// End the processes of a lease in their order. Stops at the first that
+    /// does not end, so a display is never taken from a running browser.
+    fn end_processes(&self, lease: &mut BrowserSurfaceLease) -> bool {
+        while let Some(pid) = lease.processes.first().copied() {
+            if !self.terminate_tracked_process(pid) {
+                return false;
+            }
+            lease.processes.remove(0);
+        }
+        true
+    }
+
+    fn terminate_tracked_process(&self, pid: u32) -> bool {
         let Ok(mut browsers) = self.browsers.lock() else {
             log::error!("Browser process state is poisoned during termination");
             return false;
@@ -612,7 +734,7 @@ impl HostState {
             };
             if leases
                 .values()
-                .any(|lease| lease.browser_pid == process_group)
+                .any(|lease| lease.processes.contains(&process_group))
             {
                 return Err(BrowserLaunchError::profile_in_use());
             }
@@ -648,7 +770,7 @@ impl HostState {
             return Err(ProfileResetError::InUse);
         }
         let segment = connection_profile_segment(connector_id, connection_id);
-        if !self.end_left_over_browsers(Some(&segment)) {
+        if !self.end_left_over_processes(Some(&segment)) {
             return Err(ProfileResetError::InUse);
         }
         let result = self.remove_profile_segment(&segment);
@@ -864,7 +986,7 @@ pub(crate) fn launch_browser(
     profile_dir: &Path,
     headless: bool,
 ) -> Result<(Child, String), BrowserLaunchError> {
-    launch_browser_with_cleanup(browser, profile_dir, headless, |_| {}, |mut child, error| {
+    launch_browser_with_cleanup(browser, profile_dir, headless, None, |_| {}, |mut child, error| {
         terminate_failed_launch(&mut child, error)
     })
 }
@@ -873,19 +995,27 @@ fn launch_browser_with_cleanup(
     browser: &Path,
     profile_dir: &Path,
     headless: bool,
+    display: Option<&super::private_display::PrivateDisplay>,
     on_spawn: impl FnOnce(&Child),
     mut on_failure: impl FnMut(Child, BrowserLaunchError) -> BrowserLaunchError,
 ) -> Result<(Child, String), BrowserLaunchError> {
+    let mut arguments = vec![
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+    ];
+    if display.is_some() {
+        arguments.push(super::private_display::PrivateDisplay::BROWSER_ARGUMENT);
+    }
     let mut command = super::pdpp_browser::browser_command_with_args(
         browser,
         profile_dir,
         headless,
-        &[
-            "--disable-background-timer-throttling",
-            "--disable-renderer-backgrounding",
-            "--disable-backgrounding-occluded-windows",
-        ],
+        &arguments,
     );
+    if let Some(display) = display {
+        display.show_windows_of(&mut command);
+    }
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1145,7 +1275,7 @@ fn is_http_url(value: &str) -> bool {
 
 fn run_server(listener: TcpListener, state: Arc<HostState>, token: String, stop: Arc<AtomicBool>) {
     // Before the first request, and off the thread that starts the app.
-    state.end_left_over_browsers(None);
+    state.end_left_over_processes(None);
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
@@ -1235,6 +1365,7 @@ fn dispatch_request(request: HttpRequest, state: Arc<HostState>) -> Vec<u8> {
                 }
             }
         }
+        ("GET", CAPABILITIES_PATH) => json_response("200 OK", &state.capabilities(), None),
         ("DELETE", path) if path.starts_with("/browser-surface/leases/") => {
             let surface_id = &path[BROWSER_SURFACE_PATH.len() + 1..];
             if surface_id.is_empty() || surface_id.contains('/') {
@@ -1649,7 +1780,7 @@ exec python3 -c 'import os, sys; os.execv("/bin/sh", [" ".join(sys.argv[1:])])' 
                 "headless": headless,
             }),
         );
-        assert_eq!(response.status, 200);
+        assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&response.body));
         let value: AcquireResponse = serde_json::from_slice(&response.body).expect("acquire body");
         let pid = host
             .state
@@ -1658,7 +1789,7 @@ exec python3 -c 'import os, sys; os.execv("/bin/sh", [" ".join(sys.argv[1:])])' 
             .expect("lease state")
             .get(&value.surface_id)
             .expect("lease exists")
-            .browser_pid;
+            .processes[0];
         (value.surface_id, value.cdp_url, pid)
     }
 
@@ -1919,6 +2050,7 @@ exec python3 -c 'import os, sys; os.execv("/bin/sh", [" ".join(sys.argv[1:])])' 
             connector_id: "github".into(),
             connection_id: "cin-github".into(),
             headless: true,
+            private_display: false,
         };
         state.fail_termination.store(true, Ordering::Release);
         let launch = state.acquire(acquire_request());
@@ -2226,6 +2358,7 @@ exec python3 -c 'import os, sys; os.execv("/bin/sh", [" ".join(sys.argv[1:])])' 
             connector_id: "github".into(),
             connection_id: "cin-github".into(),
             headless: true,
+            private_display: false,
         };
 
         host.state.release_run("run-old");
@@ -2257,6 +2390,7 @@ exec python3 -c 'import os, sys; os.execv("/bin/sh", [" ".join(sys.argv[1:])])' 
             connector_id: "github".into(),
             connection_id: "cin-github".into(),
             headless,
+            private_display: false,
         };
 
         // A run release with no lease still fences the run.
@@ -3231,7 +3365,7 @@ exit 133
             .expect("lease state")
             .get(&response.surface_id)
             .expect("single owned surface")
-            .browser_pid;
+            .processes[0];
         assert_eq!(host.state.leases.lock().expect("lease state").len(), 1);
 
         let released = request(
@@ -3395,5 +3529,543 @@ exit 133
             thread::sleep(Duration::from_millis(20));
         }
         panic!("process {pid} did not exit");
+    }
+
+    /// Requests for a private display, with an Xvfb and a browser that write
+    /// down how they were started, and in which order they ended.
+    #[cfg(target_os = "linux")]
+    mod private_display {
+        use super::*;
+        use std::process::Command;
+
+        const READY: &str = "echo 42";
+
+        /// `answer` is what this Xvfb does instead of opening a display.
+        fn fake_xvfb(directory: &Path, answer: &str) {
+            fs::create_dir_all(directory).expect("directory of the fake Xvfb");
+            crate::test_executable::write(
+                &directory.join("Xvfb"),
+                format!(
+                    r#"#!/bin/sh
+here="$(dirname "$0")"
+for cookie in "$@"; do :; done
+name="$(basename "$cookie" .xauth)"
+env > "$here/$name.env"
+printf '%s\n' "$@" > "$here/$name.args"
+echo $$ > "$here/$name.pid"
+trap 'echo "display ended" >> "$here/events"; exit 0' TERM
+{answer}
+sleep 60 &
+wait $!
+"#
+                ),
+            );
+        }
+
+        /// The fake browser, which also writes down its environment and its end.
+        fn recording_browser(temp: &TempDir) -> PathBuf {
+            fake_browser(temp);
+            let path = temp.path().join("recording-browser.sh");
+            crate::test_executable::write(
+                &path,
+                r#"#!/bin/sh
+here="$(dirname "$0")"
+for arg in "$@"; do
+  case "$arg" in
+    --user-data-dir=*) profile="${arg#*=}" ;;
+  esac
+done
+printf '%s\n' "$@" > "$profile/args.txt"
+env > "$profile/env.txt"
+python3 "$here/fake-devtools.py" "$profile" &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null; echo "browser ended" >> "$here/xvfb/events"; exit 0' TERM INT
+wait "$server_pid"
+"#,
+            );
+            path
+        }
+
+        fn start_host(temp: &TempDir, browser: PathBuf) -> BrowserSurfaceHost {
+            let host = BrowserSurfaceHost::start_with_browser(
+                temp.path().join("app-data"),
+                None,
+                Some(browser),
+            )
+            .expect("start test host");
+            *host.state.xvfb_directory.lock().expect("test Xvfb") = Some(temp.path().join("xvfb"));
+            host
+        }
+
+        fn host_with(temp: &TempDir, answer: &str) -> BrowserSurfaceHost {
+            fake_xvfb(&temp.path().join("xvfb"), answer);
+            start_host(temp, recording_browser(temp))
+        }
+
+        fn post(host: &BrowserSurfaceHost, run_id: &str, connector_id: &str) -> TestResponse {
+            request(
+                host,
+                "POST",
+                BROWSER_SURFACE_PATH,
+                Some(host_token(host)),
+                json!({
+                    "run_id": run_id,
+                    "connector_id": connector_id,
+                    "connection_id": format!("cin-{connector_id}"),
+                    "headless": false,
+                    "private_display": true,
+                }),
+            )
+        }
+
+        /// The surface, and its processes in the order they must end.
+        fn acquire_private(host: &BrowserSurfaceHost, connector_id: &str) -> (String, Vec<u32>) {
+            let response = post(host, &format!("run-{connector_id}"), connector_id);
+            assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&response.body));
+            let surface: AcquireResponse =
+                serde_json::from_slice(&response.body).expect("acquire body");
+            let processes = processes_of(host, &surface.surface_id);
+            assert_eq!(processes.len(), 2, "a browser and its display");
+            (surface.surface_id, processes)
+        }
+
+        fn processes_of(host: &BrowserSurfaceHost, surface_id: &str) -> Vec<u32> {
+            let leases = host.state.leases.lock().expect("lease state");
+            leases.get(surface_id).expect("lease exists").processes.clone()
+        }
+
+        fn refusal(host: &BrowserSurfaceHost, run_id: &str) -> String {
+            let response = post(host, run_id, "github");
+            assert_eq!(response.status, 500);
+            let body: serde_json::Value = serde_json::from_slice(&response.body).expect("body");
+            body["error"].as_str().expect("error code").to_string()
+        }
+
+        fn segment(connector_id: &str) -> String {
+            connection_profile_segment(connector_id, &format!("cin-{connector_id}"))
+        }
+
+        fn environment(path: &Path) -> HashMap<String, String> {
+            fs::read_to_string(path)
+                .expect("recorded environment")
+                .lines()
+                .filter_map(|line| line.split_once('='))
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect()
+        }
+
+        fn events(temp: &TempDir) -> String {
+            fs::read_to_string(temp.path().join("xvfb/events")).unwrap_or_default()
+        }
+
+        fn is_alive(pid: u32) -> bool {
+            unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+        }
+
+        fn browser_was_started(host: &BrowserSurfaceHost) -> bool {
+            host.state.profile_root.join(segment("github")).join("args.txt").exists()
+        }
+
+        fn nothing_is_left(host: &BrowserSurfaceHost) {
+            assert!(host.state.leases.lock().expect("leases").is_empty());
+            assert!(host.state.browsers.lock().expect("browsers").is_empty());
+            let left: Vec<_> = walkdir::WalkDir::new(&host.state.displays_root)
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry.file_type().is_file())
+                .map(|entry| entry.into_path())
+                .collect();
+            assert_eq!(left, Vec::<PathBuf>::new(), "no cookie and no record");
+        }
+
+        #[test]
+        fn the_host_says_whether_it_has_a_private_display() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = start_host(&temp, recording_browser(&temp));
+            let ask = |token| {
+                request(&host, "GET", "/browser-surface/capabilities", token, json!({}))
+            };
+            assert_eq!(ask(None).status, 401);
+            let answer = || {
+                let response = ask(Some(host_token(&host)));
+                assert_eq!(response.status, 200);
+                serde_json::from_slice::<serde_json::Value>(&response.body).expect("capabilities")
+            };
+            assert_eq!(answer(), json!({"protocol_version": 1, "private_display": false}));
+            // Installing Xvfb helps without a restart of the app.
+            fake_xvfb(&temp.path().join("xvfb"), READY);
+            assert_eq!(answer(), json!({"protocol_version": 1, "private_display": true}));
+        }
+
+        #[test]
+        fn a_background_browser_shows_on_its_private_display_and_ends_before_it() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            let (surface_id, processes) = acquire_private(&host, "github");
+
+            let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+            let args = fs::read_to_string(profile.join("args.txt")).expect("browser arguments");
+            assert!(args.contains("--ozone-platform=x11"));
+            assert!(!args.contains("--headless"));
+            let browser = environment(&profile.join("env.txt"));
+            let cookie = fs::canonicalize(&host.state.displays_root)
+                .expect("displays")
+                .join(format!("{}.xauth", segment("github")));
+            assert_eq!(browser["DISPLAY"], ":42");
+            assert_eq!(browser["XAUTHORITY"], cookie.to_string_lossy());
+            assert!(!browser.contains_key("WAYLAND_DISPLAY"));
+
+            let recorded = temp.path().join("xvfb").join(segment("github"));
+            let args = fs::read_to_string(recorded.with_extension("args")).expect("Xvfb arguments");
+            let args: Vec<&str> = args.lines().collect();
+            assert!(args.windows(2).any(|pair| pair == ["-nolisten", "tcp"]));
+            assert!(args.windows(2).any(|pair| pair == ["-displayfd", "1"]));
+            assert!(args.windows(2).any(|pair| pair == ["-auth", &*cookie.to_string_lossy()]));
+            assert!(cookie.exists());
+
+            // The same run asks again after a lost answer.
+            let again: AcquireResponse =
+                serde_json::from_slice(&post(&host, "run-github", "github").body).expect("body");
+            assert_eq!(again.surface_id, surface_id);
+
+            assert!(host.state.release(&surface_id));
+            assert_eq!(events(&temp), "browser ended\ndisplay ended\n");
+            assert!(processes.iter().all(|pid| !is_alive(*pid)));
+            nothing_is_left(&host);
+        }
+
+        #[test]
+        fn an_ordinary_request_starts_no_display_and_keeps_the_persons_screen() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            let (surface_id, _, _) = acquire_with_headless(&host, "github", false);
+
+            assert_eq!(processes_of(&host, &surface_id).len(), 1);
+            assert!(!host.state.displays_root.exists());
+            let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+            let args = fs::read_to_string(profile.join("args.txt")).expect("browser arguments");
+            assert!(!args.contains("--ozone-platform"));
+            let browser = environment(&profile.join("env.txt"));
+            for key in ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "GDK_BACKEND"] {
+                assert_eq!(browser.get(key), std::env::var(key).ok().as_ref(), "{key}");
+            }
+        }
+
+        #[test]
+        fn a_run_cannot_change_between_the_screen_and_a_private_display() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            acquire_connection_for_run(&host, "run-github", "github", "cin-github", false, false);
+            assert_eq!(refusal(&host, "run-github"), SURFACE_START_FAILED);
+        }
+
+        #[test]
+        fn without_xvfb_the_request_is_refused_and_no_browser_starts() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = start_host(&temp, recording_browser(&temp));
+            assert_eq!(refusal(&host, "run-1"), PRIVATE_DISPLAY_UNAVAILABLE);
+            assert!(!browser_was_started(&host));
+            nothing_is_left(&host);
+        }
+
+        #[test]
+        fn a_display_that_does_not_start_is_ended_and_no_browser_starts() {
+            for answer in ["", "exit 1", "echo broken", "printf 4; exit 1"] {
+                let temp = tempfile::tempdir().expect("tempdir");
+                let host = host_with(&temp, answer);
+                let started = Instant::now();
+                assert_eq!(refusal(&host, "run-1"), PRIVATE_DISPLAY_UNAVAILABLE, "{answer}");
+                assert!(started.elapsed() < Duration::from_secs(9), "{answer}");
+                assert!(!browser_was_started(&host), "{answer}");
+                let pid = temp.path().join("xvfb").join(segment("github")).with_extension("pid");
+                let pid = fs::read_to_string(pid).expect("Xvfb pid").trim().parse().expect("pid");
+                assert!(!is_alive(pid), "{answer}");
+                nothing_is_left(&host);
+            }
+        }
+
+        #[test]
+        fn a_display_that_cannot_be_ended_keeps_the_profile_until_a_retry() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, "echo broken");
+            host.state.fail_termination.store(true, Ordering::Release);
+            assert_eq!(refusal(&host, "run-1"), PRIVATE_DISPLAY_UNAVAILABLE);
+            assert_eq!(refusal(&host, "run-2"), BROWSER_PROFILE_IN_USE);
+            assert!(!host.state.release_run("run-1"));
+            host.state.fail_termination.store(false, Ordering::Release);
+            assert!(host.state.release_run("run-1"));
+            nothing_is_left(&host);
+        }
+
+        #[test]
+        fn a_browser_that_does_not_start_takes_its_display_with_it() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            fake_xvfb(&temp.path().join("xvfb"), READY);
+            let browser = temp.path().join("broken-browser.sh");
+            crate::test_executable::write(&browser, "#!/bin/sh\nexit 1\n");
+            let host = start_host(&temp, browser.clone());
+            assert_eq!(refusal(&host, "run-1"), SURFACE_START_FAILED);
+            nothing_is_left(&host);
+            // Not even a process.
+            fs::remove_file(&browser).expect("remove the browser");
+            assert_eq!(refusal(&host, "run-2"), SURFACE_START_FAILED);
+            assert_eq!(events(&temp), "display ended\ndisplay ended\n");
+            nothing_is_left(&host);
+        }
+
+        #[test]
+        fn a_browser_that_loses_its_display_at_the_start_is_a_display_failure() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            fake_xvfb(&temp.path().join("xvfb"), "echo 42; sleep 0.2; exit 1");
+            let browser = temp.path().join("browser-without-display.sh");
+            crate::test_executable::write(&browser, "#!/bin/sh\nsleep 1\nexit 1\n");
+            let host = start_host(&temp, browser);
+            assert_eq!(refusal(&host, "run-1"), PRIVATE_DISPLAY_UNAVAILABLE);
+            nothing_is_left(&host);
+        }
+
+        #[test]
+        fn a_display_that_dies_during_the_sync_does_not_block_the_next_one() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            let (_, processes) = acquire_private(&host, "github");
+            unsafe {
+                libc::kill(-(processes[1] as libc::pid_t), libc::SIGKILL);
+            }
+            assert!(host.state.release_run("run-github"));
+            nothing_is_left(&host);
+            let response = post(&host, "run-next", "github");
+            assert_eq!(response.status, 200);
+        }
+
+        #[test]
+        fn a_display_stays_while_its_browser_does_not_end() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            let (surface_id, processes) = acquire_private(&host, "github");
+            host.state.fail_termination.store(true, Ordering::Release);
+            assert!(!host.state.release(&surface_id));
+            assert_eq!(processes_of(&host, &surface_id), processes);
+            assert!(processes.iter().all(|pid| is_alive(*pid)));
+            assert!(matches!(
+                host.state.reset_profile("github", "cin-github"),
+                Err(ProfileResetError::InUse)
+            ));
+
+            host.state.fail_termination.store(false, Ordering::Release);
+            // As if the browser had ended and its display had not.
+            let mut browser = {
+                let mut leases = host.state.leases.lock().expect("leases");
+                leases.get_mut(&surface_id).expect("lease").processes.remove(0);
+                host.state.browsers.lock().expect("browsers").remove(&processes[0]).expect("browser")
+            };
+            assert!(host.state.terminate_child(&mut browser));
+            assert!(matches!(
+                host.state.reset_profile("github", "cin-github"),
+                Err(ProfileResetError::InUse)
+            ));
+            assert!(host.state.release(&surface_id));
+            nothing_is_left(&host);
+        }
+
+        #[test]
+        fn two_background_syncs_have_two_displays_and_shutdown_ends_all() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            let (github, first) = acquire_private(&host, "github");
+            let (_, second) = acquire_private(&host, "chase");
+            assert_eq!(fs::read_dir(&host.state.displays_root).expect("displays").count(), 3);
+            assert!(host.state.release(&github));
+            assert!(first.iter().all(|pid| !is_alive(*pid)));
+            assert!(second.iter().all(|pid| is_alive(*pid)));
+            host.shutdown();
+            assert!(second.iter().all(|pid| !is_alive(*pid)));
+            nothing_is_left(&host);
+        }
+
+        /// The app of the two tests below, in a process of its own.
+        #[test]
+        #[ignore = "started by start_app_and_kill_it"]
+        fn an_app_that_is_killed_during_a_background_sync() {
+            let Some(directory) = std::env::var_os("DATACONNECT_TEST_KILLED_APP") else {
+                return;
+            };
+            let directory = PathBuf::from(directory);
+            let host = BrowserSurfaceHost::start_with_browser(
+                directory.join("app-data"),
+                None,
+                Some(directory.join("recording-browser.sh")),
+            )
+            .expect("start the app's browser host");
+            *host.state.xvfb_directory.lock().expect("test Xvfb") = Some(directory.join("xvfb"));
+            let (_, processes) = acquire_private(&host, "github");
+            let text = serde_json::to_string(&processes).expect("processes");
+            fs::write(directory.join("ready.tmp"), text).expect("write pids");
+            fs::rename(directory.join("ready.tmp"), directory.join("ready")).expect("publish pids");
+            thread::sleep(Duration::from_secs(60));
+        }
+
+        fn start_app_and_kill_it(temp: &TempDir) -> Vec<u32> {
+            fake_xvfb(&temp.path().join("xvfb"), READY);
+            recording_browser(temp);
+            let mut app = Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--ignored", "--exact"])
+                .arg(concat!(
+                    "commands::browser_surface_host::tests::private_display::",
+                    "an_app_that_is_killed_during_a_background_sync"
+                ))
+                .env("DATACONNECT_TEST_KILLED_APP", temp.path())
+                .env("APPIMAGE", "/opt/DataConnect.AppImage")
+                .env("APPDIR", "/tmp/.mount_DataCo1")
+                .env("LD_LIBRARY_PATH", "/tmp/.mount_DataCo1/usr/lib")
+                .env("DISPLAY", ":the-persons-screen")
+                .env("WAYLAND_DISPLAY", "the-persons-screen")
+                .env("XAUTHORITY", "/the-persons-cookie")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start the app");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !temp.path().join("ready").exists() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            app.kill().expect("kill the app");
+            app.wait().expect("collect the app");
+            let text = fs::read_to_string(temp.path().join("ready")).expect("the app was ready");
+            serde_json::from_str(&text).expect("processes")
+        }
+
+        #[test]
+        fn what_a_killed_app_left_over_is_ended_at_the_next_start_in_the_same_order() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let left_over = start_app_and_kill_it(&temp);
+            assert!(left_over.iter().all(|pid| is_alive(*pid)), "both outlive the app");
+            // A display of the person: the same program, but no record of ours.
+            let mut other = Command::new(temp.path().join("xvfb/Xvfb"))
+                .args(["-auth", "/the-persons.xauth"])
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("start another display");
+
+            let host = start_host(&temp, temp.path().join("recording-browser.sh"));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while events(&temp).lines().count() < 2 && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            let order = events(&temp);
+            let other_still_running = other.try_wait().expect("check the display").is_none();
+            let (_, next) = acquire_private(&host, "github");
+            let _ = Command::new("kill").arg(other.id().to_string()).status();
+            let _ = other.wait();
+
+            assert_eq!(order, "browser ended\ndisplay ended\n");
+            assert!(other_still_running);
+            assert!(next.iter().all(|pid| !left_over.contains(pid)));
+        }
+
+        #[test]
+        fn neither_program_gets_the_appimage_or_the_persons_screen() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            start_app_and_kill_it(&temp);
+            let recorded = temp.path().join("xvfb").join(segment("github")).with_extension("env");
+            let display = environment(&recorded);
+            let profile = temp.path().join("app-data/browser-surface/profiles").join(segment("github"));
+            let browser = environment(&profile.join("env.txt"));
+            for key in ["LD_LIBRARY_PATH", "WAYLAND_DISPLAY"] {
+                assert_eq!(display.get(key), None, "{key}");
+                assert_eq!(browser.get(key), None, "{key}");
+            }
+            assert_eq!(display.get("DISPLAY"), None);
+            assert_eq!(display.get("XAUTHORITY"), None);
+            assert_eq!(browser["DISPLAY"], ":42");
+
+            // End what the app left over.
+            start_host(&temp, temp.path().join("recording-browser.sh"))
+                .state
+                .end_left_over_processes(None);
+        }
+
+        /// Whether the display accepts a client that shows this cookie.
+        fn accepts(number: &str, cookie: &[u8]) -> bool {
+            let name: &[u8] = if cookie.is_empty() { b"" } else { b"MIT-MAGIC-COOKIE-1" };
+            let mut hello = vec![b'l', 0, 11, 0, 0, 0];
+            hello.extend((name.len() as u16).to_le_bytes());
+            hello.extend((cookie.len() as u16).to_le_bytes());
+            hello.extend([0, 0]);
+            for field in [name, cookie] {
+                hello.extend(field);
+                hello.resize(hello.len().next_multiple_of(4), 0);
+            }
+            let mut socket =
+                std::os::unix::net::UnixStream::connect(format!("/tmp/.X11-unix/X{number}"))
+                    .expect("connect to the display");
+            socket.set_read_timeout(Some(Duration::from_secs(5))).expect("read timeout");
+            socket.write_all(&hello).expect("ask for a connection");
+            let mut answer = [0];
+            socket.read_exact(&mut answer).expect("answer of the display");
+            answer[0] == 1
+        }
+
+        #[test]
+        fn the_real_xvfb_opens_a_display_for_its_browser_only() {
+            if super::super::super::private_display::find_program().is_none() {
+                eprintln!("skipped: Xvfb is not installed");
+                return;
+            }
+            let temp = tempfile::tempdir().expect("tempdir");
+            let host = host_with(&temp, READY);
+            *host.state.xvfb_directory.lock().expect("test Xvfb") = None;
+            let (surface_id, processes) = acquire_private(&host, "github");
+
+            let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+            let browser = environment(&profile.join("env.txt"));
+            let number = browser["DISPLAY"].trim_start_matches(':').to_string();
+            let entry = fs::read(&browser["XAUTHORITY"]).expect("cookie file");
+            assert!(accepts(&number, &entry[entry.len() - 16..]));
+            assert!(!accepts(&number, &[]));
+            assert!(!accepts(&number, &[7; 16]));
+
+            assert!(host.state.release(&surface_id));
+            assert!(processes.iter().all(|pid| !is_alive(*pid)));
+            assert!(!Path::new(&format!("/tmp/.X11-unix/X{number}")).exists());
+            nothing_is_left(&host);
+        }
+
+        /// A look at the whole with the installed Chrome or Chromium.
+        #[test]
+        #[ignore = "starts the installed browser on the real Xvfb"]
+        fn a_real_browser_opens_its_window_on_the_private_display() {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let installed = crate::commands::connector::resolve_automation_browser_path(None)
+                .expect("an installed browser");
+            // Chrome writes its title over its own environment, so note it before.
+            let browser = temp.path().join("browser.sh");
+            crate::test_executable::write(
+                &browser,
+                format!(
+                    "#!/bin/sh\nenv > \"$(dirname \"$0\")/env.txt\"\nexec \"{}\" \"$@\"\n",
+                    installed.display()
+                ),
+            );
+            let host = BrowserSurfaceHost::start_with_browser(
+                temp.path().join("app-data"),
+                None,
+                Some(browser),
+            )
+            .expect("host");
+            let (surface_id, _) = acquire_private(&host, "github");
+            let environment = environment(&temp.path().join("env.txt"));
+            let windows = Command::new("xwininfo")
+                .args(["-root", "-tree"])
+                .env("DISPLAY", &environment["DISPLAY"])
+                .env("XAUTHORITY", &environment["XAUTHORITY"])
+                .output()
+                .expect("list the windows");
+            assert!(host.state.release(&surface_id));
+            let windows = String::from_utf8_lossy(&windows.stdout).to_string();
+            // The window class names the profile. The title comes later.
+            assert!(windows.contains("app-data/browser-surface/profiles/"), "{windows}");
+            nothing_is_left(&host);
+        }
     }
 }

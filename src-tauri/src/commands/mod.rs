@@ -18,6 +18,7 @@ pub mod pdpp_connections;
 pub mod pdpp_connector;
 pub mod pdpp_installed_connector;
 pub mod pdpp_manual_import;
+mod private_display;
 pub mod process_supervisor;
 pub mod ref_server;
 #[cfg(desktop)]

@@ -8,6 +8,9 @@
 //! servers' leases because the startup reaper ends those by process id and
 //! start time alone. A browser is ended only when its process id, its start
 //! time and the profile folder on its command line all match its record.
+//!
+//! A private display (`private_display.rs`) has the same record, in
+//! `browser-surface/displays/run/`, and its cookie file as the proof.
 
 use std::path::Path;
 use std::process::Child;
@@ -20,12 +23,13 @@ use crate::run_lease::{
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
-/// Record a browser right after its spawn. `segment` names its profile folder.
+/// Record a browser, or its display, right after its spawn. `segment` names the
+/// profile folder.
 pub(super) fn record(surface_root: &Path, segment: &str, child: &Child) {
     let owner_pid = std::process::id() as i32;
     let pid = child.id() as i32;
     let Some(started_at_ticks) = process_start_ticks(pid) else {
-        log::warn!("No start time for host browser {pid}; the next start cannot end it");
+        log::warn!("No start time for host process {pid}; the next start cannot end it");
         return;
     };
     let lease = RunLease {
@@ -40,17 +44,20 @@ pub(super) fn record(surface_root: &Path, segment: &str, child: &Child) {
         port: None,
     };
     if let Err(error) = lease.publish(surface_root) {
-        log::warn!("Host browser {pid} has no lease: {error}");
+        log::warn!("Host process {pid} has no lease: {error}");
     }
 }
 
-/// Drop the record of a browser that has ended.
-pub(super) fn forget(surface_root: &Path, pid: u32) {
+/// Drop the record of a process that has ended. Returns the segment it had.
+pub(super) fn forget(surface_root: &Path, pid: u32) -> Option<String> {
+    let mut segment = None;
     for (path, lease) in RunLease::load_all(surface_root) {
-        if lease.is_some_and(|lease| lease.pid == pid as i32) {
+        if let Some(lease) = lease.filter(|lease| lease.pid == pid as i32) {
             let _ = std::fs::remove_file(path);
+            segment = Some(lease.label);
         }
     }
+    segment
 }
 
 /// End the browsers that a dead app session left over, for one profile or for
@@ -64,8 +71,46 @@ pub(super) fn end_left_over_browsers(
     let Ok(profile_root) = std::fs::canonicalize(profile_root) else {
         return true;
     };
+    let matches = |pid, segment: &str| process_uses_profile(pid, &profile_root.join(segment));
+    end_left_over(surface_root, only_segment, matches, |_| {})
+}
+
+/// The same for the private displays. A display stays while the browser that
+/// shows on it may still run.
+pub(super) fn end_left_over_displays(
+    surface_root: &Path,
+    displays_root: &Path,
+    only_segment: Option<&str>,
+) -> bool {
+    use super::private_display::{process_is_display_of, remove_cookie};
+
+    // The command line carries the canonical path of the cookie file.
+    let Ok(displays_root) = std::fs::canonicalize(displays_root) else {
+        return true;
+    };
+    let matches = |pid, segment: &str| {
+        let has_browser = RunLease::load_all(surface_root)
+            .iter()
+            .any(|(path, _)| path.file_stem().and_then(|stem| stem.to_str()) == Some(segment));
+        if has_browser {
+            return None;
+        }
+        process_is_display_of(pid, &displays_root, segment)
+    };
+    end_left_over(&displays_root, only_segment, matches, |segment| {
+        remove_cookie(&displays_root, segment)
+    })
+}
+
+/// `matches` tells whether a live process is the one of the segment's record.
+fn end_left_over(
+    records_root: &Path,
+    only_segment: Option<&str>,
+    matches: impl Fn(i32, &str) -> Option<bool>,
+    on_ended: impl Fn(&str),
+) -> bool {
     let mut all_ended = true;
-    for (path, lease) in RunLease::load_all(surface_root) {
+    for (path, lease) in RunLease::load_all(records_root) {
         let Some(segment) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
@@ -74,25 +119,26 @@ pub(super) fn end_left_over_browsers(
         }
         let ended = lease
             .as_ref()
-            .is_none_or(|lease| end_if_left_over(lease, &profile_root.join(segment)));
+            .is_none_or(|lease| end_if_left_over(lease, |pid| matches(pid, segment)));
         if ended {
+            on_ended(segment);
             let _ = std::fs::remove_file(&path);
         } else {
-            log::warn!("Host browser of profile {segment} is still running");
+            log::warn!("Host process of {} is still running", path.display());
             all_ended = false;
         }
     }
     all_ended
 }
 
-fn end_if_left_over(lease: &RunLease, profile_dir: &Path) -> bool {
+fn end_if_left_over(lease: &RunLease, matches: impl Fn(i32) -> Option<bool>) -> bool {
     // `None`: the recorded process runs, but not whether it uses the profile.
     // It gets no signal then, and it does not count as ended.
     let holds_profile = || {
         if !is_same_process(lease.pid, lease.started_at_ticks) {
             return Some(false);
         }
-        process_uses_profile(lease.pid, profile_dir)
+        matches(lease.pid)
     };
     // 0 and negative numbers name process groups, and 1 is the system's own.
     if lease.pid <= 1 || is_from_another_boot(lease) {
@@ -105,14 +151,14 @@ fn end_if_left_over(lease: &RunLease, profile_dir: &Path) -> bool {
     }
     match decide(lease, std::process::id() as i32) {
         ReapDecision::Reaped { pid, .. } => {
-            log::warn!("Ending host browser {pid}, left over by app session {}", lease.owner_pid);
+            log::warn!("Ending host process {pid}, left over by app session {}", lease.owner_pid);
             end_process_group(pid, holds_profile)
         }
         _ => false,
     }
 }
 
-/// Ask the browser to quit, then force it. The match is checked again before
+/// Ask the process to quit, then force it. The match is checked again before
 /// each signal.
 #[cfg(unix)]
 fn end_process_group(pid: i32, holds_profile: impl Fn() -> Option<bool>) -> bool {
@@ -153,7 +199,7 @@ pub(super) fn process_uses_profile(pid: i32, profile_dir: &Path) -> Option<bool>
     {
         let command_line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
         if command_line.iter().all(|byte| *byte == 0) {
-            return empty_command_line_uses_profile(process_has_ended(pid));
+            return empty_command_line_answer(pid);
         }
         let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
         arguments_name_profile(&arguments, profile_dir)
@@ -183,6 +229,11 @@ pub(super) fn process_uses_profile(pid: i32, profile_dir: &Path) -> Option<bool>
 #[cfg(unix)]
 fn empty_command_line_uses_profile(has_ended: bool) -> Option<bool> {
     has_ended.then_some(false)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn empty_command_line_answer(pid: i32) -> Option<bool> {
+    empty_command_line_uses_profile(process_has_ended(pid))
 }
 
 /// Whether the process has ended and only waits to be collected (or is gone).
