@@ -2967,7 +2967,9 @@ rl.on('line', (line) => {
     });
   });
 
-  await t.test("captures terminal counter mismatch failures after DONE(succeeded)", async () => {
+  // The count that was really copied is kept, also when the connector ends with an error code of its own.
+  for (const exitCode of [0, 3]) {
+  await t.test(`captures terminal counter mismatch failures after DONE(succeeded), exit code ${exitCode}`, async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-terminal-counter-mismatch-"));
@@ -2998,7 +3000,7 @@ rl.on('line', (line) => {
     records_emitted: 2,
   }) + '\\n');
   rl.close();
-  process.exit(0);
+  process.exit(${exitCode});
 });
 `,
         "utf8"
@@ -3025,7 +3027,7 @@ rl.on('line', (line) => {
             rejected = err;
             assert.equal(err.failure_reason, "connector_protocol_violation");
             assert.equal(err.terminal_reason, "connector_protocol_violation");
-            assert.match(err.message, REGEXP_8);
+            assert.match(err.message, exitCode === 0 ? REGEXP_8 : /exit code 3 does not match DONE status: succeeded/);
             assert.ok(err.checkpoint_summary, "expected a checkpoint summary on the rejection");
             assert.equal(err.checkpoint_summary.records_flushed, 1);
             assert.equal(err.checkpoint_summary.state_streams_staged, 1);
@@ -3069,6 +3071,7 @@ rl.on('line', (line) => {
       }
     });
   });
+  }
 
   await t.test("captures connector-declared terminal error details on failed runs", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {

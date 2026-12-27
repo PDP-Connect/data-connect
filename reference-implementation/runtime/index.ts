@@ -7767,8 +7767,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           code,
           connectorError: done.error,
           error: exitCodeMismatch as RuntimeRunError,
-          includeReportedRecordsEmitted: false,
-          recordsEmitted: done.records_emitted,
+          includeReportedRecordsEmitted: done.records_emitted !== totalEmitted,
+          recordsEmitted: totalEmitted,
           reportedRecordsEmitted: done.records_emitted,
         });
         return true;

@@ -152,13 +152,20 @@ function validateReadPage(
 ): void {
   // Every list the server returns, search included, says object: "list". Lists other than records may leave out has_more.
   const envelope = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
-  if (command !== "query-records" && command !== "search" && envelope?.object !== "list") {
+  if (!["query-records", "search", "streams"].includes(command) && envelope?.object !== "list") {
     return;
   }
-  const page =
-    command !== "query-records" && envelope && !Object.hasOwn(envelope, "has_more")
-      ? { ...envelope, has_more: envelope.next_cursor != null }
-      : body;
+  // A hybrid search has no next page to point to: has_more alone says that the limit cut it. The caller reports that.
+  const cutWithoutCursor =
+    new URL(request.url).pathname.endsWith("/v1/search/hybrid") &&
+    envelope?.has_more === true &&
+    envelope.next_cursor === undefined;
+  let page = body;
+  if (cutWithoutCursor) {
+    page = { ...envelope, has_more: false };
+  } else if (command !== "query-records" && envelope && !Object.hasOwn(envelope, "has_more")) {
+    page = { ...envelope, has_more: envelope.next_cursor != null };
+  }
   // The command reads one page. Its requested cursor is the only prior
   // continuation the command knows; malformed pages cannot be made partial.
   const cursor = new URL(request.url).searchParams.get("cursor");
