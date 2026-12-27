@@ -35,6 +35,7 @@
  * from this transaction.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { resolveEnforcedOptionKind } from "../polyfill-connectors-runtime.ts";
 import { getMany, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
@@ -140,10 +141,10 @@ function assertProvenanceOrThrow(provenance: ConfigProvenance): void {
 }
 
 /**
- * Classification is platform-owned and is derived from the whole config
- * bundle. Any collection-shaping key makes the whole revision
- * `collection_scope`; empty and unknown bundles fail closed to that same
- * class. Only proven transport revisions self-activate. Provenance records
+ * Classification is platform-owned and is derived from what a proposal
+ * changes. Any collection-shaping key among the changes makes the whole
+ * revision `collection_scope`; no change and unknown keys fail closed to that
+ * same class. Only proven transport revisions self-activate. Provenance records
  * who supplied a value, not whether that actor is authorized to activate it.
  */
 function deriveOptionKind(connectorId: string, config: Record<string, unknown>): ConfigOptionKind {
@@ -154,6 +155,25 @@ function deriveOptionKind(connectorId: string, config: Record<string, unknown>):
   return keys.some((key) => resolveEnforcedOptionKind(connectorId, key) === "collection_scope")
     ? "collection_scope"
     : "transport";
+}
+
+/**
+ * What a proposal changes against the settings in force, as key and new value (`null`: taken away). A setting the owner
+ * confirmed before and that stays as it is needs no second answer. Unreadable settings confirm nothing, so then
+ * everything counts as changed.
+ */
+function changesAgainst(active: RevisionRow | undefined, config: Record<string, unknown>): Record<string, unknown> {
+  let before: Record<string, unknown> = {};
+  try {
+    before = active ? mapRevisionRow(active).config : {};
+  } catch {
+    return config;
+  }
+  return Object.fromEntries(
+    [...new Set([...Object.keys(before), ...Object.keys(config)])]
+      .filter((key) => !isDeepStrictEqual(before[key], config[key]))
+      .map((key) => [key, config[key] ?? null])
+  );
 }
 
 function initialStatusFor(optionKind: ConfigOptionKind): ConfigRevisionStatus {
@@ -341,6 +361,13 @@ function assertOwnerSubjectMatches(
   }
 }
 
+/** A proposal carries the whole settings as they were when it was made. Confirming it later would undo what changed since. */
+function assertNotOutdated(revision: number, pointer: CurrentPointer | null): void {
+  if (pointer && revision < pointer.activeRevision) {
+    throw new ConfigStaleWriteError(pointer.activeRevision, pointer.storageEpoch);
+  }
+}
+
 export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceConfigStore {
   return {
     async confirm({ connectorInstanceId, revision, authenticatedOwnerSubjectId, confirmedAt }) {
@@ -364,6 +391,7 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
           );
         }
         const pointer = readPointerSqlite(connectorInstanceId);
+        assertNotOutdated(revision, pointer);
         db.prepare(
           "UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ?"
         ).run(authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision);
@@ -430,7 +458,10 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         }
 
         const revision = nextRevisionSqlite(db, connectorInstanceId);
-        const optionKind = deriveOptionKind(authority.connector_id, config);
+        const active = existingPointer
+          ? getOne<RevisionRow>(referenceQueries.connectorInstanceConfigGetRevision, [connectorInstanceId, currentRevision])
+          : undefined;
+        const optionKind = deriveOptionKind(authority.connector_id, changesAgainst(active ?? undefined, config));
         const status = initialStatusFor(optionKind);
         db.prepare(
           `INSERT INTO connector_instance_config_revisions(
@@ -612,6 +643,7 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             );
           }
           const pointer = await readPointerPostgres(connectorInstanceId, client);
+          assertNotOutdated(revision, pointer);
           await client.query(
             `UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = $1, confirmed_at = $2
              WHERE connector_instance_id = $3 AND revision = $4`,
@@ -689,7 +721,10 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             [connectorInstanceId]
           );
           const revision = Number(nextRevisionResult.rows[0]?.next ?? 1);
-          const optionKind = deriveOptionKind(authority.connector_id, config);
+          const active = existingPointer
+            ? await readRevisionPostgres(connectorInstanceId, currentRevision, client)
+            : undefined;
+          const optionKind = deriveOptionKind(authority.connector_id, changesAgainst(active, config));
           const status = initialStatusFor(optionKind);
 
           await client.query(

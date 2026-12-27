@@ -888,6 +888,8 @@ test("practice states cover partial copies, missing kinds, settings, accounts an
     ["didnt-come", /Not copied: messages\./],
     ["settings-choices", /Settings[\s\S]*Increase this to copy older messages\./],
     ["settings-question", /Awaiting your confirmation/],
+    ["settings-left-out", /Not kept, by your choice: sessions\./],
+    ["settings-left-out-question", /An app asked to keep everything except sessions\. Nothing changes until you confirm\./],
     ["other-accounts", /Also connected: Northwind \(work\)/],
     ["device-healthy", /It runs on Work computer, last heard from/],
   ] as const;

@@ -46,6 +46,12 @@ import {
   InvalidActiveConfigJsonError,
 } from "./stores/connector-instance-config-store.ts";
 
+/**
+ * The one key of a source's settings that is not a connector option: which streams the source keeps. See
+ * `stream-choice.ts`. It is never handed to a connector.
+ */
+export const STREAM_CHOICE_KEY = "$streams";
+
 export interface ResolveRunConnectorOptionsInput {
   readonly connectorInstanceId: string | null | undefined;
   /**
@@ -124,7 +130,23 @@ function report(onDecision: ResolveRunConnectorOptionsInput["onDecision"], decis
 }
 
 /**
- * The connector options for this run, or `null` when there is no owner-active
+ * The connector options for this run: the owner-active settings of
+ * {@link resolveRunConfig} without the platform's own key. Settings that hold
+ * nothing but that key set no option, so they read as `null`.
+ */
+export async function resolveRunConnectorOptions(
+  input: ResolveRunConnectorOptionsInput
+): Promise<Record<string, unknown> | null> {
+  const config = await resolveRunConfig(input);
+  if (config === null || !Object.hasOwn(config, STREAM_CHOICE_KEY)) {
+    return config;
+  }
+  const { [STREAM_CHOICE_KEY]: _streams, ...options } = config;
+  return Object.keys(options).length > 0 ? options : null;
+}
+
+/**
+ * The source's owner-active settings, or `null` when there is no owner-active
  * configuration to apply.
  *
  * `null` and `{}` are deliberately different: `null` means "no revision is
@@ -136,7 +158,7 @@ function report(onDecision: ResolveRunConnectorOptionsInput["onDecision"], decis
  * fails, the active config is malformed, or the instance identity is missing.
  * The refusal does not depend on `onDecision`.
  */
-export async function resolveRunConnectorOptions(
+export async function resolveRunConfig(
   input: ResolveRunConnectorOptionsInput
 ): Promise<Record<string, unknown> | null> {
   const { connectorInstanceId, onDecision } = input;

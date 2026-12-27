@@ -75,7 +75,9 @@ import type {
   ConnectorInstanceConfigStore,
   CurrentPointer,
 } from "../stores/connector-instance-config-store.ts";
-import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
+import { ConfigStaleWriteError, InvalidActiveConfigJsonError } from "../stores/connector-instance-config-store.ts";
+import { STREAM_CHOICE_KEY } from "../connector-run-config.ts";
+import { streamChoiceProblem } from "../stream-choice.ts";
 
 interface RouteRequest {
   readonly body?: unknown;
@@ -110,6 +112,8 @@ export interface MountOwnerConnectionConfigContext {
   connectorOptionsSchema?: (connectorKey: string) => ResolvedConnectorOptionsSchema | null;
   /** Resolves the AUTHENTICATED owner subject from the request. Never the body. */
   getOwnerTokenSubjectId: (req: unknown) => string;
+  /** The stream names this connector has now, for checking which kinds of data a proposal keeps. */
+  declaredStreams: (connectorId: string) => Promise<readonly string[]>;
   handleError: (res: unknown, err: unknown) => void;
   /** Run-clock, injected so handlers stay total and testable. */
   now?: () => Date;
@@ -274,6 +278,27 @@ function parseProposalBody(body: unknown): { error: string } | { proposal: Parse
   };
 }
 
+/**
+ * The settings after a proposal: the active ones with the proposed changes. A key the proposal does not name stays as
+ * it is, so changing one setting cannot widen what another one limits; `null` takes a setting back to its default.
+ * The store refuses the write when the active revision is no longer the proposal's base.
+ */
+async function settingsAfter(
+  ctx: MountOwnerConnectionConfigContext,
+  connectorInstanceId: string,
+  changes: Readonly<Record<string, unknown>>
+): Promise<Record<string, unknown>> {
+  const active = await ctx.store.getActiveRevision(connectorInstanceId).catch((err: unknown) => {
+    // Unreadable settings are repaired by proposing new ones. There is nothing to keep of them.
+    if (err instanceof InvalidActiveConfigJsonError) {
+      return null;
+    }
+    throw err;
+  });
+  const settings = { ...(isRecord(active?.config) ? active.config : {}), ...changes };
+  return Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== null));
+}
+
 function parseRevisionParam(raw: string | undefined): number | null {
   if (typeof raw !== "string" || !raw.trim()) {
     return null;
@@ -296,6 +321,10 @@ const REVISION_NOT_FOUND_RE = /no revision \d+ for/;
  */
 function classifyStoreError(err: unknown): { code: string; message: string; status: number } | null {
   const message = err instanceof Error ? err.message : "";
+  if (err instanceof ConfigStaleWriteError) {
+    // The store's ACTUAL current base is in the message, so the caller can rebase instead of re-reading into the same race.
+    return { code: "connector_instance_config_stale_write", message, status: 409 };
+  }
   if (message.includes("is 'active'") || message.includes("not 'proposed'")) {
     return {
       code: "connector_instance_config_not_proposed",
@@ -454,12 +483,20 @@ function buildProposeHandler(ctx: MountOwnerConnectionConfigContext): RouteHandl
         connectorInstanceId: decodeURIComponent(req.params.connectionId as string),
         ownerSubjectId,
       });
+      if (parsed.proposal.config[STREAM_CHOICE_KEY] != null) {
+        const problem = streamChoiceProblem(parsed.proposal.config, await ctx.declaredStreams(namespace.connectorId));
+        if (problem !== null) {
+          ctx.pdppError(res, 400, "invalid_request", problem);
+          return;
+        }
+      }
+      const config = await settingsAfter(ctx, namespace.connectorInstanceId, parsed.proposal.config);
       const now = (ctx.now?.() ?? new Date()).toISOString();
       const revision = await ctx.store.propose({
         baseEpoch: parsed.proposal.baseEpoch,
         baseRevision: parsed.proposal.baseRevision,
         boundaryFingerprint: parsed.proposal.boundaryFingerprint,
-        config: parsed.proposal.config,
+        config,
         connectorInstanceId: namespace.connectorInstanceId,
         provenance: {
           isExplicit: true,
@@ -474,12 +511,6 @@ function buildProposeHandler(ctx: MountOwnerConnectionConfigContext): RouteHandl
       // required before any run resolves against it.
       res.status(201).json(revisionForWire(revision));
     } catch (err) {
-      if (err instanceof ConfigStaleWriteError) {
-        // Hand back the store's ACTUAL current base so the caller can rebase
-        // deterministically instead of re-reading into the same race.
-        ctx.pdppError(res, 409, "connector_instance_config_stale_write", err.message);
-        return;
-      }
       const classified = classifyStoreError(err);
       if (classified) {
         ctx.pdppError(res, classified.status, classified.code, classified.message);

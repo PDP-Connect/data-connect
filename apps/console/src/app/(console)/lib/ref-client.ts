@@ -835,6 +835,8 @@ export interface RefConnectorSummary {
    */
   records_renamed?: { readonly deleted_record_count: number };
   /** Deletions the source asked for that are not carried out: `held` waits for the person's answer, `waiting` for the end of a complete sync. */
+  /** The kinds of data this source does not keep, by the person's choice. Absent when it keeps all. */
+  left_out_streams?: readonly string[];
   requested_deletions?: {
     readonly decided_at: string | null;
     readonly held: readonly { readonly count: number; readonly stored: number; readonly stream: string }[];
@@ -2692,6 +2694,8 @@ export async function getDeploymentDiagnostics(): Promise<DeploymentDiagnostics>
 export interface DeviceSourceInstanceOutboxDiagnostics {
   backlog_open?: number;
   dead_letter?: number;
+  /** The collector obeys the settings of its source. Absent from older ones. */
+  follows_settings?: true;
   leased?: number;
   oldest_pending_at?: string | null;
   pending?: number;

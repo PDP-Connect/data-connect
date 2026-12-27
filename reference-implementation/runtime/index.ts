@@ -41,6 +41,7 @@ import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
+import { resolveLeftOutStreams } from "../server/stream-choice.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { subMillisecondDigits } from "../server/record-filters.ts";
@@ -1847,6 +1848,14 @@ function buildStartScope(
   return { streams };
 }
 
+function withoutLeftOut(scope: StartScope, leftOut: ReadonlySet<string>): StartScope {
+  const streams = scope.streams.filter((stream) => !leftOut.has(stream.name));
+  if (streams.length === 0) {
+    throw new Error("START.scope requires at least one stream that the source's settings keep");
+  }
+  return { ...scope, streams };
+}
+
 function validateCollectionMode(collectionMode: unknown): "full_refresh" | "incremental" {
   if (collectionMode === "full_refresh" || collectionMode === "incremental") {
     return collectionMode;
@@ -3214,7 +3223,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
   const explicitlyRequestedStreams = requestedRuntimeStreams(providedScope);
   const declaredCollectionScope = readStoredCollectionScope(state).scope;
-  const startScope = buildStartScope(manifest, providedScope, declaredCollectionScope?.since ?? null);
+  // Read before the scope is built: a stream the owner left out is not asked for, also when a caller names it.
+  const leftOut = await resolveLeftOutStreams(resolvedConnectorInstanceId, opts.connectorConfigStore);
+  const startScope = withoutLeftOut(
+    buildStartScope(manifest, providedScope, declaredCollectionScope?.since ?? null),
+    leftOut
+  );
   // The connection's owner-CONFIRMED connector configuration, read from the
   // propose/confirm revision spine. `resolveRunConnectorOptions` returns a
   // config only for a revision the store reports `active`; a `proposed`

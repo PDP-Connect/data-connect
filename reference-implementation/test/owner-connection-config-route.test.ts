@@ -123,6 +123,7 @@ function mountHarness(authenticatedSubject = OWNER_SUBJECT_ID, mountOptions: Mou
     // Omitted unless a test overrides it, so the default path exercises the
     // REAL manifest-backed resolver rather than a mock's idea of it.
     ...(mountOptions.connectorOptionsSchema ? { connectorOptionsSchema: mountOptions.connectorOptionsSchema } : {}),
+    declaredStreams: () => Promise.resolve(["messages", "files"]),
     getOwnerTokenSubjectId: (req) =>
       (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id ?? authenticatedSubject,
     handleError: (_res, err) => {
@@ -819,5 +820,99 @@ test(
     assert.equal(data[0]?.status, "proposed");
     assert.equal(data[0]?.source_of_change, "first proposal");
     assert.deepEqual(harness.errors, []);
+  })
+);
+
+// ─── A proposal is a change, and the kinds of data a source keeps ───────────
+
+const OWNER_TOKEN = { pdpp_token_kind: "owner", subject_id: OWNER_SUBJECT_ID };
+
+async function save(harness: Harness, config: Record<string, unknown>) {
+  const params = { connectionId: CONNECTION_ID };
+  const base = asRecord((await call(harness, GET_ACTIVE_ROUTE, { params, tokenInfo: OWNER_TOKEN })).body);
+  const { base_epoch, base_revision } = base;
+  const proposed = asRecord(
+    (
+      await call(harness, PROPOSE_ROUTE, {
+        body: { base_epoch, base_revision, config, source_of_change: "test" },
+        params,
+        tokenInfo: OWNER_TOKEN,
+      })
+    ).body ?? {}
+  );
+  if (proposed.status === "proposed") {
+    await call(harness, CONFIRM_ROUTE, {
+      params: { ...params, revision: String(proposed.revision) },
+      tokenInfo: OWNER_TOKEN,
+    });
+  }
+  return (await harness.store.getActiveRevision(CONNECTION_ID))?.config;
+}
+
+test(
+  "changing one setting keeps the others, and null takes one back to its default",
+  withDb(async () => {
+    seedConnectorInstance(CONNECTION_ID);
+    const harness = mountHarness();
+    await save(harness, { CHANNEL_ALLOWLIST: ["C1"] });
+    assert.deepEqual(await save(harness, { SKIP_FILES: false }), { CHANNEL_ALLOWLIST: ["C1"], SKIP_FILES: false });
+    assert.deepEqual(await save(harness, { $streams: { files: false } }), {
+      $streams: { files: false },
+      CHANNEL_ALLOWLIST: ["C1"],
+      SKIP_FILES: false,
+    });
+    assert.deepEqual(await save(harness, { CHANNEL_ALLOWLIST: null }), { $streams: { files: false }, SKIP_FILES: false });
+    assert.deepEqual(harness.errors, []);
+  })
+);
+
+test(
+  "which kinds of data a source keeps waits for the owner's confirmation, whoever proposes it",
+  withDb(async () => {
+    seedConnectorInstance(CONNECTION_ID);
+    const harness = mountHarness();
+    const res = await call(harness, PROPOSE_ROUTE, {
+      body: { base_epoch: 1, base_revision: 0, config: { $streams: { files: false } }, source_of_change: "test" },
+      params: { connectionId: CONNECTION_ID },
+      tokenInfo: OWNER_TOKEN,
+    });
+    assert.equal(asRecord(res.body).status, "proposed");
+    assert.equal(await harness.store.getActiveRevision(CONNECTION_ID), null);
+  })
+);
+
+test(
+  "a choice of kinds that cannot be followed is refused",
+  withDb(async () => {
+    seedConnectorInstance(CONNECTION_ID);
+    for (const choice of [["files"], { files: "no" }, { photos: false }, { files: false, messages: false }]) {
+      const harness = mountHarness();
+      // biome-ignore lint/performance/noAwaitInLoops: each case reads what the one before left.
+      assert.equal(await save(harness, { $streams: choice }), undefined);
+      assert.deepEqual(harness.errors.map((error) => error.status), [400], JSON.stringify(choice));
+    }
+  })
+);
+
+test(
+  "an older proposal cannot be confirmed over a newer choice: it would undo it",
+  withDb(async () => {
+    seedConnectorInstance(CONNECTION_ID);
+    const harness = mountHarness();
+    const params = { connectionId: CONNECTION_ID };
+    const older = await call(harness, PROPOSE_ROUTE, {
+      body: { base_epoch: 1, base_revision: 0, config: { CHANNEL_ALLOWLIST: ["C1"] }, source_of_change: "an app" },
+      params,
+      tokenInfo: { client_id: "app", pdpp_token_kind: "client", subject_id: OWNER_SUBJECT_ID },
+    });
+    const chosen = await save(harness, { $streams: { files: false } });
+    await call(harness, CONFIRM_ROUTE, {
+      params: { ...params, revision: String(asRecord(older.body).revision) },
+      tokenInfo: OWNER_TOKEN,
+    });
+    assert.deepEqual(harness.errors.map(({ code, status }) => ({ code, status })), [
+      { code: "connector_instance_config_stale_write", status: 409 },
+    ]);
+    assert.deepEqual((await harness.store.getActiveRevision(CONNECTION_ID))?.config, chosen);
   })
 );

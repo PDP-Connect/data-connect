@@ -256,7 +256,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "refresh due",
     ownerActionNeeded: true,
     title:
-      "Everything was copied, but it is out of date. Start a sync to bring it up to date. This data is old, not missing.",
+      "What you keep from this source was copied, but it is out of date. Start a sync to bring it up to date. This data is old, not missing.",
     tone: "warning",
     value: "owner_refresh_due",
   },
@@ -305,7 +305,7 @@ export function formatForwardDisposition(
       ...FORWARD_DISPOSITION_LABELS.complete,
       label: "nothing owed (reported)",
       title:
-        "The connector says it copied everything, and nothing in the sync contradicts that. DataConnect has not checked this itself. A later sync checks the source again.",
+        "The connector says it copied everything you keep, and nothing in the sync contradicts that. DataConnect has not checked this itself. A later sync checks the source again.",
       tone: "neutral",
     };
   }

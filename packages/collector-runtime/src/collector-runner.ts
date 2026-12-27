@@ -1140,7 +1140,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     const declaredScope = readCollectionScopeFromState(priorState) ?? config.connector.scope ?? null;
     const scopedConfig: CollectorRunConfig = {
       ...config,
-      connector: { ...config.connector, scope: declaredScope },
+      connector: { ...config.connector, scope: declaredScope, streams: priorStateProjection.streams },
     };
     const streamResult = await streamConnectorIntoOutbox({
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
@@ -1633,6 +1633,25 @@ function readOwnerOptions(
   return options ?? null;
 }
 
+/** The streams a run may ask for: those it was started with, without the ones the owner left out of this source. */
+function keptStreams(
+  requested: readonly string[],
+  projection: Pick<SourceInstanceStateResponse, "left_out_streams">
+): readonly string[] {
+  const { left_out_streams: leftOut } = projection;
+  if (leftOut === undefined) {
+    return requested;
+  }
+  if (!(Array.isArray(leftOut) && leftOut.every((stream) => typeof stream === "string"))) {
+    throw new Error("the settings of this source could not be read on the server, so nothing was collected");
+  }
+  const kept = requested.filter((stream) => !leftOut.includes(stream));
+  if (kept.length === 0 && requested.length > 0) {
+    throw new Error("the settings of this source leave out everything this run would collect");
+  }
+  return kept;
+}
+
 async function readPriorStateOrBlock(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "heartbeat">;
   config: CollectorRunConfig;
@@ -1644,6 +1663,7 @@ async function readPriorStateOrBlock(input: {
   state: Readonly<Record<string, unknown>>;
   stateBase: StateBase | null;
   storesConditionalRecords: boolean;
+  streams: readonly string[];
 }> {
   try {
     throwIfAborted(input.config.abortSignal);
@@ -1661,6 +1681,7 @@ async function readPriorStateOrBlock(input: {
       state,
       stateBase: storesStateChanges(projection) && typeof version === "string" ? { state, version } : null,
       storesConditionalRecords: storesConditionalRecords(projection),
+      streams: keptStreams(input.config.connector.streams, projection),
     };
   } catch (error) {
     await safeHeartbeat(input.client, {
@@ -4574,6 +4595,7 @@ export function buildHeartbeatOutboxDiagnostics(
   return {
     ...(options.reading ? { reading: options.reading } : {}),
     backlog_open: Math.max(0, options.backlogOpen ?? 0),
+    follows_settings: true,
     dead_letter: summary.deadLetter,
     leased: summary.leased,
     oldest_pending_at: summary.oldestReadyAt,

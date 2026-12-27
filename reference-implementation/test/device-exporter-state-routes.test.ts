@@ -877,7 +877,9 @@ test("GET device state carries the owner's confirmed settings, never proposed on
 
     const store = createSqliteConnectorInstanceConfigStore();
     const at = "2026-12-27T12:00:00.000Z";
-    const config = { PROJECT_EXCLUDE: ["private"] };
+    assert.deepEqual(first.left_out_streams, []);
+    const options = { PROJECT_EXCLUDE: ["private"] };
+    const config = { ...options, $streams: { attachments: false, messages: true } };
     const proposed = await store.propose({
       baseEpoch: 1,
       baseRevision: 0,
@@ -893,13 +895,16 @@ test("GET device state carries the owner's confirmed settings, never proposed on
       connectorInstanceId,
       revision: proposed.revision,
     });
-    assert.deepEqual((await read()).connector_options, config);
+    const confirmed = await read();
+    assert.deepEqual(confirmed.connector_options, options);
+    assert.deepEqual(confirmed.left_out_streams, ["attachments"]);
 
     // The state still answers: a collector also asks here before it sends what waits in its queue.
     typedDb().prepare("UPDATE connector_instance_config_revisions SET config_json = '[]' WHERE connector_instance_id = ?").run(connectorInstanceId);
     const unreadable = await read();
     assert.equal(unreadable.connector_options_blocked, "invalid_active_config");
     assert.equal(Object.hasOwn(unreadable, "connector_options"), false);
+    assert.equal(Object.hasOwn(unreadable, "left_out_streams"), false);
     assert.deepEqual(unreadable.state, first.state);
   });
 });

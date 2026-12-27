@@ -9057,6 +9057,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerConnectionConfig(
     app as unknown as Parameters<typeof mountOwnerConnectionConfig>[0],
     {
+      declaredStreams: async (connectorId: string) => {
+        const { streams } = (await findRegisteredConnectorManifest(connectorId)) ?? {};
+        return Array.isArray(streams) ? streams.map((stream: { name?: unknown }) => String(stream.name)) : [];
+      },
       getOwnerTokenSubjectId,
       handleError,
       pdppError,

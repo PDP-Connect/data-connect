@@ -19,6 +19,7 @@ import { appendFileSync } from "node:fs";
 process.stdin.once("data", (chunk) => {
   const start = JSON.parse(String(chunk).split("\\n")[0]);
   appendFileSync(process.argv[2], JSON.stringify(start.connector_options ?? null) + "\\n");
+  appendFileSync(process.argv[2] + ".streams", start.scope.streams.map((stream) => stream.name).join() + "\\n");
   const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
   const left = (process.env.FIXTURE_EXCLUDE ?? "").split(",");
   const folders = ["work", "private"].filter((folder) => !left.includes(folder));
@@ -35,7 +36,7 @@ async function startFixture(t: TestContext) {
   const startsPath = join(root, "starts.jsonl");
   await writeFile(connectorPath, CONNECTOR_SCRIPT);
   await writeFile(startsPath, "");
-  const server = { answer: {} as Record<string, unknown>, sent: [] as string[], statuses: [] as string[] };
+  const server = { answer: {} as Record<string, unknown>, follows: [] as unknown[], sent: [] as string[], statuses: [] as string[] };
   const http = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) {
@@ -48,6 +49,9 @@ async function startFixture(t: TestContext) {
       answer = { connector_instance_id: "cin-1", state: {}, ...server.answer };
     } else if (url.endsWith("/heartbeat")) {
       server.statuses.push(String(body.status));
+      if (body.outbox) {
+        server.follows.push((body.outbox as Record<string, unknown>).follows_settings);
+      }
     } else if (url.includes("/ingest-batches")) {
       const records = body.records as { record_key: string }[];
       server.sent.push(...records.map((record) => record.record_key));
@@ -67,7 +71,7 @@ async function startFixture(t: TestContext) {
     http.close();
     await rm(root, { force: true, recursive: true });
   });
-  const run = () =>
+  const run = (streams: readonly string[] = ["messages"]) =>
     runCollectorConnector({
       baseUrl: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
       connector: {
@@ -78,7 +82,7 @@ async function startFixture(t: TestContext) {
         optionNames: ["FIXTURE_EXCLUDE"],
         protocol_capabilities: [],
         runtime_requirements: { bindings: {} },
-        streams: ["messages"],
+        streams,
       },
       deviceId: "device-1",
       deviceToken: "device-token",
@@ -93,7 +97,9 @@ async function startFixture(t: TestContext) {
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as unknown);
-  return { run, server, starts };
+  /** The kinds of data each started connector was asked for, in order. */
+  const asked = async () => (await readFile(`${startsPath}.streams`, "utf8")).split("\n").filter(Boolean);
+  return { asked, run, server, starts };
 }
 
 test("a folder that the owner leaves out stays out, and comes when the owner takes it in again", async (t) => {
@@ -107,6 +113,7 @@ test("a folder that the owner leaves out stays out, and comes when the owner tak
   await run();
   assert.ok(server.sent.includes("private"));
   assert.deepEqual(await starts(), [{ FIXTURE_EXCLUDE: ["private"] }, { FIXTURE_EXCLUDE: [] }]);
+  assert.deepEqual([...new Set(server.follows)], [true], "the server can tell this collector from an older one");
 });
 
 test("without settings, and with an older server that does not know them, the connector keeps its own defaults", async (t) => {
@@ -155,4 +162,22 @@ test("a server can only set what the connector declares, and nothing is passed o
     await assert.rejects(run(), /has a setting that DataConnect on this computer does not know/u);
   }
   assert.deepEqual(await starts(), [], "no connector was started");
+});
+
+test("a kind of data that the owner left out is not asked for, and comes back when the owner keeps it again", async (t) => {
+  const { asked, run, server } = await startFixture(t);
+  server.answer = { connector_options: null, left_out_streams: ["tool_calls"] };
+  await run(["messages", "tool_calls"]);
+  server.answer = { connector_options: null, left_out_streams: [] };
+  await run(["messages", "tool_calls"]);
+  server.answer = {};
+  await run(["messages"]);
+  assert.deepEqual(await asked(), ["messages", "messages,tool_calls", "messages"]);
+
+  for (const leftOut of ["tool_calls", ["messages", "tool_calls"]]) {
+    server.answer = { connector_options: null, left_out_streams: leftOut };
+    // biome-ignore lint/performance/noAwaitInLoops: one run at a time uses the queue.
+    await assert.rejects(run(["messages", "tool_calls"]), /the settings of this source/u);
+  }
+  assert.equal((await asked()).length, 3, "no connector was started");
 });

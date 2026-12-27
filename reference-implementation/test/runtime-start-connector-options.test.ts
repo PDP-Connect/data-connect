@@ -99,7 +99,8 @@ function revision(config: Record<string, unknown>, status: ConfigRevision["statu
  * database and off the RS; the run emits no records, so no ingest happens.
  */
 async function captureStart(
-  connectorConfigStore: RuntimeRunConnectorOptions["connectorConfigStore"]
+  connectorConfigStore: RuntimeRunConnectorOptions["connectorConfigStore"],
+  options: Partial<RuntimeRunConnectorOptions> = {}
 ): Promise<Record<string, unknown>> {
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-config-capture-"));
   const capturePath = join(tmpDir, "start.json");
@@ -126,6 +127,7 @@ async function captureStart(
       ownerToken: "test-token",
       persistState: false,
       state: null,
+      ...options,
     } as RuntimeRunConnectorOptions)) as { status: string };
     assert.equal(result.status, "succeeded");
     return JSON.parse(readFileSync(capturePath, "utf8")) as Record<string, unknown>;
@@ -227,4 +229,30 @@ test("connector_options does not disturb the rest of the START contract", async 
     ["items"]
   );
   assert.ok(Object.hasOwn(start, "run_id"));
+});
+
+const [ITEMS] = MINIMAL_MANIFEST.streams;
+const TWO_KINDS = { ...MINIMAL_MANIFEST, streams: [ITEMS, { ...ITEMS, name: "tool_calls" }] };
+
+test("a kind of data the owner left out is not asked for, also when a caller names it, and is no connector option", async () => {
+  const store = {
+    getActiveRevision: () =>
+      Promise.resolve(revision({ $streams: { items: true, tool_calls: false }, MEMBER_ONLY: true }, "active")),
+  };
+  const manifest = TWO_KINDS as unknown as RuntimeRunConnectorOptions["manifest"];
+  const named = { streams: [{ name: "tool_calls" }, { name: "items" }] };
+  for (const options of [{ manifest }, { manifest, scope: named }]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run opens the one in-memory database.
+    const start = await captureStart(store, options);
+    assert.deepEqual(start.scope, { streams: [{ name: "items" }] });
+    assert.deepEqual(start.connector_options, { MEMBER_ONLY: true });
+  }
+  await assert.rejects(captureStart(store, { manifest, scope: { streams: [{ name: "tool_calls" }] } }), /settings keep/u);
+});
+
+test("a choice of kinds that cannot be read stops the run instead of keeping everything", async () => {
+  await assert.rejects(
+    captureStart({ getActiveRevision: () => Promise.resolve(revision({ $streams: ["tool_calls"] }, "active")) }),
+    (error: { reason?: string }) => error.reason === "invalid_active_config"
+  );
 });

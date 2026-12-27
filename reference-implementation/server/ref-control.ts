@@ -271,6 +271,7 @@ import {
   getDefaultSchedulerStore,
   type ProductRunHistoryRecord,
 } from "./stores/scheduler-store.ts";
+import { readLeftOutStreamsBySource, withLeftOutNotRequired } from "./stream-choice.ts";
 import { readRequestedDeletionNotices, type RequestedDeletionNotice } from "./stores/requested-deletion-store.ts";
 import { zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
@@ -1079,6 +1080,8 @@ export interface ConnectorSummary {
   readonly records_renamed?: { readonly deleted_record_count: number };
   /** Deletions the source asked for that are not carried out: `held` waits for the owner's answer, `waiting` for the end of a complete sync. */
   readonly requested_deletions?: RequestedDeletionNotice;
+  /** The kinds of data the owner chose not to keep. They are in no report and count as nothing missing. Omitted when none. */
+  readonly left_out_streams?: readonly string[];
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
@@ -1351,6 +1354,7 @@ export interface ConnectorDetail {
    * wide or zeroed snapshot. A consumer must treat `null` here as "no single
    * connection's health is resolvable," not as an absence of any problem.
    */
+  readonly left_out_streams?: readonly string[];
   readonly connection_health: ConnectorConnectionHealth | null;
   readonly connection_id: string;
   /** See {@link ConnectorSummary.coverage_as_of}; `null` when no single connection resolved. */
@@ -6699,6 +6703,8 @@ function refreshConnectorSummariesCache(
 interface ConnectorSummaryProjectionDeps {
   /** Per connection whose older history is still coming in. */
   readonly historyImports: ReadonlyMap<string, HistoryImport>;
+  /** Per connection that leaves streams out: which. */
+  readonly leftOutStreams: ReadonlyMap<string, ReadonlySet<string>>;
   readonly requestedDeletions: ReadonlyMap<string, RequestedDeletionNotice>;
   /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
   readonly savingResumeTries: ReadonlyMap<string, number>;
@@ -7061,6 +7067,7 @@ function savingStalledAfterMs(): number {
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly leftOutStreams: ReadonlySet<string>;
   readonly historyImport: HistoryImport | null;
   readonly requestedDeletions: RequestedDeletionNotice | null;
   readonly savingChainSpent: boolean;
@@ -7201,6 +7208,9 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     runtimeOk,
     schedule,
   } = input;
+  const { leftOutStreams } = input;
+  // Health, report and verdict ask what is owed. A stream the owner left out is not.
+  const owedStreams = withLeftOutNotRequired(manifest.streams ?? [], leftOutStreams);
   const localDeviceBacked = isLocalDeviceConnection(instance);
   // See the matching comment in `projectConnectorSummaryConnectionHealth`: a
   // local device's run evidence is quarantined as foreign/historical unless
@@ -7251,7 +7261,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     instance.status === "draft" && authoritativeLastRun
       ? classifyTerminalSetupDisposition({
           collectionFacts: authoritativeLastRun.collection_facts,
-          manifestStreams: (manifest.streams ?? []).map((stream) => ({
+          manifestStreams: owedStreams.map((stream) => ({
             name: stream.name,
             ...(stream.required === undefined ? {} : { required: stream.required }),
           })),
@@ -7322,7 +7332,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     lastSuccessfulRun: authoritativeLastSuccessfulRun,
     latestSettledRun: authoritativeLatestSettledRun,
     localDeviceBacked,
-    manifestStreams: manifest.streams ?? [],
+    manifestStreams: owedStreams,
     nowIso,
     // `counts` is the same trusted-row rollup `localDeviceProgress` already
     // carries. Passing it lets the rendered dead-letter remediation SIZE the
@@ -7349,14 +7359,14 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   };
   const initialConnectionHealth = projectConnectorSummaryConnectionHealth(healthInput);
   const connectorDisplayName = dataSourceServiceName(manifest, connectorId);
-  const baseCollectionReport = projectCollectionReport({
+  const wholeCollectionReport = projectCollectionReport({
     connectionHealth: initialConnectionHealth,
     lastRun: authoritativeLastRun,
     lastSuccessfulRun: authoritativeLastSuccessfulRun,
     latestSettledRun: authoritativeLatestSettledRun,
     latestStreamFacts: authoritativeLatestStreamFacts,
     localDeviceBacked,
-    manifestStreams: manifest.streams ?? [],
+    manifestStreams: owedStreams,
     pendingDetailGaps: detailGaps.gaps,
     pendingDetailGapsReadLimit: detailGaps.readLimit,
     refreshPolicy,
@@ -7370,6 +7380,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     openGapCounts: detailGaps.openGapCounts,
     distinctWaitingGaps: "distinctWaitingGaps" in detailGaps ? detailGaps.distinctWaitingGaps ?? null : null,
   });
+  const baseCollectionReport = wholeCollectionReport.filter((entry) => !leftOutStreams.has(entry.stream));
   const collectionReport = terminalCoverage
     ? baseCollectionReport.map((entry) => {
         const condition = terminalCoverage.conditions.get(entry.stream);
@@ -7484,7 +7495,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     latestGapReasons: detailGaps.latestGapReasons,
     localDeviceBacked,
     localDeviceLastIngestAt: localDeviceProgress?.last_ingest_at ?? null,
-    manifestStreams: (manifest.streams ?? []) as VerdictManifestStreamLike[],
+    manifestStreams: owedStreams as readonly VerdictManifestStreamLike[],
     observedAt: nowIso,
     refreshPolicy,
     retainedRecords: retainedRecordsForVerdict,
@@ -7696,6 +7707,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
           ? evidence.manifest_declaration
           : { as_of: null, reason_code: "summary_evidence_unavailable", state: "unavailable" },
     manifest_version: manifest.version || null,
+    ...(leftOutStreams.size > 0 ? { left_out_streams: [...leftOutStreams].sort() } : {}),
     next_action: connectionHealth.next_action,
     owner_state: ownerState,
     record_snapshot: evidence
@@ -8519,6 +8531,7 @@ async function projectConnectorSummaryForInstance(
     lastRun,
     lastSuccessfulRun,
     historyImport: localDeviceBacked ? null : (deps.historyImports.get(connectorInstanceId) ?? null),
+    leftOutStreams: deps.leftOutStreams.get(connectorInstanceId) ?? new Set(),
     requestedDeletions: deps.requestedDeletions.get(connectorInstanceId) ?? null,
     savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),
     savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
@@ -8937,8 +8950,9 @@ async function loadConnectorSummaryProjectionDeps(
       }
     })
   );
-  const [historyImports, requestedDeletions] = await Promise.all([
+  const [historyImports, leftOutStreams, requestedDeletions] = await Promise.all([
     readHistoryImports(schedulerStore, scope, latestSuccessfulRunHistoryRows ?? []),
+    readLeftOutStreamsBySource(),
     readRequestedDeletionNotices(scope, options.connectorInstanceIds ?? []).catch(
       (error: unknown): ReadonlyMap<string, RequestedDeletionNotice> => {
         console.warn("[sources] requested deletions could not be read; the page does not show them", error);
@@ -8949,6 +8963,7 @@ async function loadConnectorSummaryProjectionDeps(
   return {
     activeRunsByInstanceId,
     historyImports,
+    leftOutStreams,
     requestedDeletions,
     savingChainSpent,
     savingResumeTries,
@@ -10186,6 +10201,7 @@ export async function getConnectorDetail(
     freshness: summary.freshness,
     last_run: summary.last_run,
     last_successful_run: summary.last_successful_run,
+    ...(summary.left_out_streams ? { left_out_streams: summary.left_out_streams } : {}),
     scheduled_failure_streak: summary.scheduled_failure_streak ?? null,
     manifest_excerpt: buildManifestExcerpt(manifest),
     manifest_version: summary.manifest_version,

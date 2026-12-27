@@ -9,6 +9,10 @@ import test from "node:test";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { startServer } from "../server/index.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
+import { foldConnectorSummaryStreamFacts } from "../server/connector-summary-read-model.ts";
+import { systemScope } from "../server/person-scope.ts";
+import { getDefaultConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 /**
@@ -585,6 +589,92 @@ test("derive-on-read: coverage condition is computed on each read (not frozen at
     // the projection on read rather than read from a stored field on the run.
     assert.ok(firstItems);
     assert.ok(secondItems);
+  } finally {
+    cleanup();
+    await closeServer(server);
+  }
+});
+
+test("a kind of data the owner left out is in no report and holds nothing back; kept, it still counts", async () => {
+  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServer;
+  const asUrl = `http://localhost:${server.asPort}`;
+  // Without a declared strategy nothing can ever be called complete.
+  const manifest = {
+    ...TWO_STREAM_MANIFEST,
+    streams: TWO_STREAM_MANIFEST.streams.map((stream) => ({ ...stream, coverage_strategy: "full_inventory" })),
+  };
+  const { ownerToken, connectorId } = await setupConnector(asUrl, manifest);
+  const { connectorPath, cleanup } = createTestConnector([
+    {
+      data: { id: "i1", value: "a" },
+      emitted_at: "2026-05-19T00:00:00.000Z",
+      key: "i1",
+      stream: "items",
+      type: "RECORD",
+    },
+    {
+      considered: 1,
+      covered: 1,
+      hydrated_keys: ["i1"],
+      reference_only: true,
+      required_keys: ["i1"],
+      state_stream: "items",
+      stream: "items",
+      type: "DETAIL_COVERAGE",
+    } as ConnectorTestMessage,
+    { cursor: { last: "i1" }, stream: "items", type: "STATE" },
+    { records_emitted: 1, status: "succeeded", type: "DONE" },
+  ]);
+  interface Detail extends ConnectorDetailBody {
+    connection_health?: { axes?: { coverage?: string } };
+    left_out_streams?: string[];
+  }
+  const sync = async () => {
+    const result = await runConnector({
+      admitRunConnection: fakeAdmitRunConnection(),
+      collectionMode: "full_refresh",
+      connectorId,
+      connectorPath,
+      manifest: runtimeManifest(manifest),
+      onInteraction: async () => ({}),
+      ownerToken,
+      persistState: true,
+      rsUrl: `http://localhost:${server.rsPort}`,
+      state: null,
+    });
+    assert.equal(result.status, "succeeded");
+    // A page claims "complete" only from evidence that maintenance has brought up to date.
+    const system = systemScope("bring the evidence up to date in a test");
+    await reconcileConnectorSummaryEvidence(system, null);
+    await foldConnectorSummaryStreamFacts(system, null);
+    return (await fetchJson<Detail>(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}`)).body;
+  };
+  try {
+    const kept = await sync();
+    assert.deepEqual(Object.keys(indexEntries(kept.collection_report)).sort(), ["items", "other_items"]);
+    assert.equal(kept.connection_health?.axes?.coverage, "unknown", "nothing says that other_items was read");
+    assert.equal(kept.left_out_streams, undefined);
+
+    const connectorInstanceId = makeDefaultAccountConnectorInstanceId("owner_local", connectorId);
+    const store = getDefaultConnectorInstanceConfigStore();
+    const at = "2026-12-27T12:00:00.000Z";
+    const { revision } = await store.propose({
+      baseEpoch: 1,
+      baseRevision: 0,
+      config: { $streams: { other_items: false } },
+      connectorInstanceId,
+      provenance: { isExplicit: true, origin: "owner", setAt: at, setBy: "owner", sourceOfChange: "test" },
+    });
+    await store.confirm({
+      authenticatedOwnerSubjectId: "owner_local",
+      confirmedAt: at,
+      connectorInstanceId,
+      revision,
+    });
+    const leftOut = await sync();
+    assert.deepEqual(Object.keys(indexEntries(leftOut.collection_report)), ["items"]);
+    assert.deepEqual(leftOut.left_out_streams, ["other_items"]);
+    assert.equal(leftOut.connection_health?.axes?.coverage, "complete");
   } finally {
     cleanup();
     await closeServer(server);
