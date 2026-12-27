@@ -321,7 +321,7 @@ async function runOnce(journey: Journey, options: RunOptions): Promise<RunOutcom
     deviceId: journey.enrolled.device_id,
     deviceToken: journey.enrolled.device_token,
     executionRoot: dirname(journey.childPath),
-    outboxPolicy: { maxDrainIterations: 1, retryBackoffMs: 1 },
+    outboxPolicy: { maxDrainIterations: 2, retryBackoffMs: 1 },
     queuePath: options.queuePath ?? journey.queuePath,
     runId: options.tag,
     sourceInstanceId: journey.enrolled.source_instance_id,

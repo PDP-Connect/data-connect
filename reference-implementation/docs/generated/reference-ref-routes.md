@@ -52,7 +52,7 @@ Generated from `packages/reference-contract/src/reference/`. Reference-designate
 | **POST** | `/_ref/device-exporters/{deviceId}/heartbeat` | `refHeartbeatDeviceExporter` | Accept a heartbeat from a device-scoped local exporter credential. |
 | **POST** | `/_ref/device-exporters/{deviceId}/ingest-batches` | `refIngestDeviceExporterBatch` | Accept an idempotent source-instance-aware ingest batch from a local device exporter. |
 | **GET** | `/_ref/device-exporters/{deviceId}/source-instances/{sourceInstanceId}/state` | `refGetDeviceExporterSourceInstanceState` | Read device-scoped local collector state for a source instance. Owner-token and client-token routes do not accept device credentials and vice versa. |
-| **PUT** | `/_ref/device-exporters/{deviceId}/source-instances/{sourceInstanceId}/state` | `refPutDeviceExporterSourceInstanceState` | Persist device-scoped local collector state for a source instance. State is a stream-keyed map; existing streams are merged with last-write-wins semantics. |
+| **PUT** | `/_ref/device-exporters/{deviceId}/source-instances/{sourceInstanceId}/state` | `refPutDeviceExporterSourceInstanceState` | Persist device-scoped local collector state for a source instance. State is a stream-keyed map; existing streams are merged with last-write-wins semantics. Against a server that lists STATE_CHANGES, the body may hold changes instead: add, replace and remove operations in numbered parts, applied together only if the saved state still has base_version (else 409 state_changed). |
 | **POST** | `/_ref/device-exporters/{deviceId}/source-instances/{sourceInstanceId}/terminal-run-commits` | `refCommitDeviceExporterTerminalRun` | Atomically commit a local collector state delta, terminal evidence event, receipt, and run-history projection. Exact retries return the stored receipt; the same commit identity with a different authenticated binding or body returns a typed conflict. |
 | **GET** | `/_ref/schedules` | `refListSchedules` | List all configured schedules with runtime status. |
 | **POST** | `/_ref/connectors/{connectorId}/run` | `refRunConnector` | Start a connector run asynchronously. Returns 202 with run_id + trace_id, or 409 run_already_active. |
@@ -963,7 +963,7 @@ Read device-scoped local collector state for a source instance. Owner-token and 
 
 `PUT /_ref/device-exporters/{deviceId}/source-instances/{sourceInstanceId}/state`
 
-Persist device-scoped local collector state for a source instance. State is a stream-keyed map; existing streams are merged with last-write-wins semantics.
+Persist device-scoped local collector state for a source instance. State is a stream-keyed map; existing streams are merged with last-write-wins semantics. Against a server that lists STATE_CHANGES, the body may hold changes instead: add, replace and remove operations in numbered parts, applied together only if the saved state still has base_version (else 409 state_changed).
 
 ### Path parameters
 
@@ -973,7 +973,12 @@ Persist device-scoped local collector state for a source instance. State is a st
 ### Request body
 
 `application/json`
-- `state` (required) — object
+- `changes` — object
+- `state` — object
+
+Required alternatives:
+- `state`
+- `changes`
 
 ### Responses
 

@@ -75,11 +75,14 @@ interface Sent {
   status: number;
 }
 
+/** What the proxy does with a message instead of passing it on: cut the connection, or answer 413. */
+type Verdict = "drop" | "too-large" | undefined;
+
 interface Proxy {
   readonly close: () => Promise<void>;
   readonly sent: Sent[];
-  /** Runs before a message goes on. Returning "drop" cuts the connection instead. */
-  before: (message: Sent) => Promise<"drop" | undefined> | "drop" | undefined;
+  /** Runs before a message goes on. */
+  before: (message: Sent) => Promise<Verdict> | Verdict;
   /** Rewrites what the server answered. */
   after: (message: Sent, answer: Record<string, unknown>) => Record<string, unknown>;
   readonly url: string;
@@ -95,7 +98,7 @@ async function startProxy(serverUrl: string): Promise<Proxy> {
   };
   const proxy = {
     after: (_message: Sent, answer: Record<string, unknown>) => answer,
-    before: (_message: Sent): "drop" | undefined => undefined,
+    before: (): Verdict => undefined,
     sent: [] as Sent[],
   } as unknown as Proxy;
   const server = createServer(async (req, res) => {
@@ -108,8 +111,14 @@ async function startProxy(serverUrl: string): Promise<Proxy> {
       status: 0,
     };
     proxy.sent.push(message);
-    if ((await proxy.before(message)) === "drop") {
+    const verdict = await proxy.before(message);
+    if (verdict === "drop") {
       res.destroy();
+      return;
+    }
+    if (verdict === "too-large") {
+      message.status = 413;
+      res.writeHead(413).end();
       return;
     }
     const headers = Object.fromEntries(
@@ -158,7 +167,7 @@ interface RunOptions {
   readonly policy?: Record<string, number>;
 }
 
-async function withLane(asUrl: string, name: string, use: (lane: Lane) => Promise<void>): Promise<void> {
+async function withLane(asUrl: string, name: string, body: (lane: Lane) => Promise<void>): Promise<void> {
   const device = await pairDevice(asUrl, name);
   const proxy = await startProxy(asUrl);
   const connector = await connectorFile();
@@ -198,7 +207,7 @@ async function withLane(asUrl: string, name: string, use: (lane: Lane) => Promis
     },
   };
   try {
-    await use(lane);
+    await body(lane);
   } finally {
     await proxy.close();
   }
@@ -307,25 +316,35 @@ for (const backend of BACKENDS) {
         });
       });
 
-      await t.test("a part the server refuses is removed with the rest, and the next run reads again", async () => {
-        await withLane(asUrl, "refused-part", async (lane) => {
-          lane.proxy.before = (message) => {
-            const changes = changesOf(message);
-            if (changes?.part === 2) {
-              changes.operations.push({ path: "/$no" });
-            }
+      const refusals = [
+        {
+          name: "the server refuses",
+          status: 400,
+          refuse: (changes: Changes): Verdict => {
+            changes.operations.push({ path: "/$no" });
             return undefined;
-          };
-          assert.equal((await lane.run(SMALL, { policy: SMALL_PARTS })).statePutFailed, true);
-          assert.deepEqual(partsOf(lane.stateWrites()), [1, 2]);
-          assert.equal(lane.stateWrites().at(-1)?.status, 400);
-          assert.deepEqual([queued(lane).ready, queued(lane).deadLetter], [0, 0]);
+          },
+        },
+        { name: "a proxy finds too large", status: 413, refuse: (): Verdict => "too-large" },
+      ];
+      for (const { name, status, refuse } of refusals) {
+        await t.test(`a part ${name} is removed with the rest, and the next run reads again`, async () => {
+          await withLane(asUrl, `refused-part-${status}`, async (lane) => {
+            lane.proxy.before = (message) => {
+              const changes = changesOf(message);
+              return changes?.part === 2 ? refuse(changes) : undefined;
+            };
+            assert.equal((await lane.run(SMALL, { policy: SMALL_PARTS })).statePutFailed, true);
+            assert.deepEqual(partsOf(lane.stateWrites()), [1, 2]);
+            assert.equal(lane.stateWrites().at(-1)?.status, status);
+            assert.deepEqual([queued(lane).ready, queued(lane).deadLetter], [0, 0]);
 
-          lane.proxy.before = () => undefined;
-          assert.equal((await lane.run(SMALL, { policy: SMALL_PARTS })).statePutFailed, false);
-          assert.deepEqual(await lane.stored(), inventedState(SMALL));
+            lane.proxy.before = () => undefined;
+            assert.equal((await lane.run(SMALL, { policy: SMALL_PARTS })).statePutFailed, false);
+            assert.deepEqual(await lane.stored(), inventedState(SMALL));
+          });
         });
-      });
+      }
 
       await t.test("parts that the server removed meanwhile do not count as saved", async () => {
         await withLane(asUrl, "removed-parts", async (lane) => {
@@ -363,8 +382,7 @@ for (const backend of BACKENDS) {
             if (message.method !== "GET") {
               return answer;
             }
-            const { state_version: _, ...older } = answer;
-            return { ...older, protocol_capabilities: ["CONDITIONAL_RECORDS"] };
+            return { ...answer, protocol_capabilities: ["CONDITIONAL_RECORDS"], state_version: undefined };
           };
           assert.equal((await lane.run(SMALL)).statePutFailed, false);
           assert.ok(lane.stateWrites().every((message) => !changesOf(message)));

@@ -36654,12 +36654,21 @@
                     "object": {
                       "const": "device_source_instance_state"
                     },
+                    "protocol_capabilities": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "source_instance_id": {
                       "type": "string"
                     },
                     "state": {
                       "additionalProperties": true,
                       "type": "object"
+                    },
+                    "state_version": {
+                      "type": "string"
                     },
                     "updated_at": {
                       "type": [
@@ -37158,6 +37167,9 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "applied": {
+                      "type": "boolean"
+                    },
                     "connector_instance_id": {
                       "type": "string"
                     },
@@ -37174,6 +37186,9 @@
                       "additionalProperties": true,
                       "type": "object"
                     },
+                    "state_version": {
+                      "type": "string"
+                    },
                     "updated_at": {
                       "type": [
                         "string",
@@ -37186,7 +37201,6 @@
                     "device_id",
                     "connector_instance_id",
                     "source_instance_id",
-                    "state",
                     "updated_at"
                   ],
                   "type": "object"
@@ -37635,7 +37649,7 @@
             }
           }
         },
-        "summary": "Persist device-scoped local collector state for a source instance. State is a stream-keyed map; existing streams are merged with last-write-wins semantics.",
+        "summary": "Persist device-scoped local collector state for a source instance. State is a stream-keyed map; existing streams are merged with last-write-wins semantics. Against a server that lists STATE_CHANGES, the body may hold changes instead: add, replace and remove operations in numbered parts, applied together only if the saved state still has base_version (else 409 state_changed).",
         "tags": [
           "reference",
           "device-exporters"
@@ -37645,15 +37659,76 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
+                "oneOf": [
+                  {
+                    "required": [
+                      "state"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "changes"
+                    ]
+                  }
+                ],
                 "properties": {
+                  "changes": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "base_version": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "operations": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "op": {
+                              "enum": [
+                                "add",
+                                "replace",
+                                "remove"
+                              ]
+                            },
+                            "path": {
+                              "type": "string"
+                            },
+                            "value": {}
+                          },
+                          "required": [
+                            "op",
+                            "path"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "part": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "parts": {
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "base_version",
+                      "part",
+                      "parts",
+                      "operations"
+                    ],
+                    "type": "object"
+                  },
                   "state": {
                     "additionalProperties": true,
                     "type": "object"
                   }
                 },
-                "required": [
-                  "state"
-                ],
                 "type": "object"
               }
             }

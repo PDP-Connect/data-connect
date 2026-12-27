@@ -63,6 +63,14 @@ It was taken out of `src/public/index.ts` and `dist/public/index.js`, and the sa
 repacked; the inferred types in `dist/public/index.d.ts` are not regenerated. The same change
 is needed upstream in `PDP-Connect/pdpp`.
 
+**Update (2026-12-27): a collector can send changes to its saved place.** The PUT body of
+`refPutDeviceExporterSourceInstanceState` takes `changes` in place of `state`, its reply has
+its own schema with `applied` and `state_version` and no required `state`, and the GET reply
+takes `protocol_capabilities` and `state_version`. `src/reference/index.ts` and
+`dist/reference/index.js` were edited and the same tree was repacked; the inferred types in
+`dist/reference/index.d.ts` are not regenerated. The same change is needed upstream in
+`PDP-Connect/pdpp` `packages/reference-contract/src/reference/index.ts`.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 
