@@ -7,9 +7,17 @@ import type {
 	EnsureBrowserSurfaceRequest,
 	StopBrowserSurfaceRequest,
 } from "@opendatalabs/remote-surface/leases";
+import { PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE } from "../lib/sync-cause.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { hostHasPrivateDisplay } from "./host-private-display.ts";
 
 const DEFAULT_HOST_REQUEST_TIMEOUT_MS = 5_000;
+// A private display must become ready before the browser starts.
+const PRIVATE_DISPLAY_ACQUIRE_TIMEOUT_MS = 25_000;
+const PRIVATE_DISPLAY_FAILURE = {
+	code: PRIVATE_DISPLAY_UNAVAILABLE,
+	message: PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE,
+} as const;
 const DEFAULT_RELEASE_RETRY_BASE_DELAY_MS = 1_000;
 // Delays of 1, 2, 4, 8 and 16 s, then quarantine: about half a minute of retries.
 const DEFAULT_RELEASE_RETRY_MAX_ATTEMPTS = 6;
@@ -23,6 +31,7 @@ const RELEASE_RETRY_JITTER = 0.2;
 export interface HostBrowserSurfaceLeaseBinding {
 	readonly runId: string;
 	readonly surfaceId: string;
+	readonly privateDisplay?: boolean;
 }
 
 export interface HostBrowserSurfaceAllocatorOptions {
@@ -85,6 +94,7 @@ export interface HostBrowserSurfaceAllocator extends BrowserSurfaceAllocator {
  * is not redacting them. Only a code in this table is kept, and the text shown is the text here.
  */
 const KNOWN_HOST_FAILURES: Readonly<Record<string, string>> = {
+	[PRIVATE_DISPLAY_FAILURE.code]: PRIVATE_DISPLAY_FAILURE.message,
 	browser_profile_in_use:
 		"A DataConnect browser window for this account is still open. Close it and try again.",
 	browser_sandbox_unavailable:
@@ -129,7 +139,8 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		| "host_browser_surface_stale_start"
 		| "host_browser_surface_timeout"
 		| "host_browser_surface_unreachable"
-		| "host_browser_surface_unreconciled";
+		| "host_browser_surface_unreconciled"
+		| "host_browser_surface_private_display_unavailable";
 	/** Set on failures of a host request; absent on this side's own refusals. */
 	readonly effect?: HostRequestEffect;
 	/** The host's `error` code, only when it is one of {@link KNOWN_HOST_FAILURES}: it fails the start with our wording. */
@@ -175,6 +186,7 @@ export type HostStopBrowserSurfaceRequest = StopBrowserSurfaceRequest & {
 };
 
 interface OutstandingStart {
+	readonly connectionId: string;
 	readonly surface: BrowserSurface;
 	readonly surfaceId: string;
 	/**
@@ -189,6 +201,8 @@ interface OutstandingStart {
 }
 
 interface HostLeaseRecord {
+	/** The host keeps one browser per connection. */
+	readonly connectionId: string;
 	/** Null while a lease POST for the run has had no answer. */
 	readonly hostSurfaceId: string | null;
 	readonly runId: string;
@@ -241,6 +255,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	readonly #token: string;
 	readonly #leasesBySurfaceId = new Map<string, HostLeaseRecord>();
 	readonly #pendingRunIdsBySurfaceId = new Map<string, string>();
+	readonly #privateDisplaySurfaceIds = new Set<string>();
 	readonly #surfaceIdsByRunId = new Map<string, string>();
 	/**
 	 * Runs whose start was sent and whose host state nothing owns yet. A run
@@ -301,6 +316,8 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 
 	bindRunToSurface(binding: HostBrowserSurfaceLeaseBinding): void {
 		this.#pendingRunIdsBySurfaceId.set(binding.surfaceId, binding.runId);
+		if (binding.privateDisplay) this.#privateDisplaySurfaceIds.add(binding.surfaceId);
+		else this.#privateDisplaySurfaceIds.delete(binding.surfaceId);
 	}
 
 	lastStartFailure(runId: string): HostBrowserSurfaceStartFailure | undefined {
@@ -337,6 +354,8 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		request: EnsureBrowserSurfaceRequest,
 		runId: string | undefined,
 	): Promise<BrowserSurface> {
+		// A headless browser has no window to keep off the person's screen.
+		const privateDisplay = !this.#headless && this.#privateDisplaySurfaceIds.has(request.surfaceId);
 		const existing = this.#leasesBySurfaceId.get(request.surfaceId);
 		// The binding is consumed when a start succeeds, so an unbound surface
 		// with a ready lease is that run's surface. A newly bound run never
@@ -376,7 +395,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		// that run stays outstanding. Each wait can end with the surface handed to
 		// a third run, so the binding is checked again after every release and
 		// right before the request.
-		for (const otherRunId of this.#otherRunsHolding(request.surfaceId, runId)) {
+		for (const otherRunId of this.#otherRunsHolding(request, runId)) {
 			try {
 				await this.#releaseRunOnHost(otherRunId);
 			} catch (error) {
@@ -395,8 +414,27 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		if (!this.#isBound(request.surfaceId, runId)) {
 			throw this.#staleStart("refused");
 		}
+		// An old host ignores unknown POST fields and would open a visible
+		// browser. Require an authenticated, versioned positive answer BEFORE
+		// any acquire POST. Host tokens are generated per host start.
+		if (privateDisplay) {
+			const supported = await hostHasPrivateDisplay({
+				endpoint: this.#endpoint,
+				fetchImpl: this.#fetch,
+				token: this.#token,
+			});
+			if (!this.#isBound(request.surfaceId, runId)) throw this.#staleStart("refused");
+			if (!supported) {
+				this.#lastStartFailureByRunId.set(runId, PRIVATE_DISPLAY_FAILURE);
+				throw new HostBrowserSurfaceAllocatorError(
+					"host_browser_surface_private_display_unavailable", PRIVATE_DISPLAY_FAILURE.message,
+					{ effect: "refused", hostError: PRIVATE_DISPLAY_FAILURE.code, knownMessage: PRIVATE_DISPLAY_FAILURE.message }
+				);
+			}
+		}
 		if (!this.#outstandingStartsByRunId.has(runId)) {
 			this.#outstandingStartsByRunId.set(runId, {
+				connectionId,
 				ambiguous: false,
 				failedReleases: 0,
 				quarantined: false,
@@ -414,7 +452,8 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 					canonicalConnectorKey(request.connectorId) ?? request.connectorId,
 				connection_id: connectionId,
 				headless: this.#headless,
-			});
+				...(privateDisplay ? { private_display: true } : {}),
+			}, privateDisplay ? Math.max(this.#requestTimeoutMs, PRIVATE_DISPLAY_ACQUIRE_TIMEOUT_MS) : this.#requestTimeoutMs);
 			hostLease = parseHostSurfaceLeaseResponse(response);
 		} catch (error) {
 			const outstanding = this.#outstandingStartsByRunId.get(runId);
@@ -472,11 +511,16 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		return surface;
 	}
 
-	/** Every run but `runId` that still holds `surfaceId`: outstanding, or with a lease record. */
-	#otherRunsHolding(surfaceId: string, runId: string): string[] {
+	/**
+	 * Every run but `runId` that still holds this surface, outstanding or with a lease record, or that holds the same
+	 * connection under an earlier surface id: the host keeps one browser per connection and refuses a second.
+	 */
+	#otherRunsHolding(request: EnsureBrowserSurfaceRequest, runId: string): string[] {
+		const { surfaceId } = request;
 		const holders = new Set<string>();
 		for (const [otherRunId, outstanding] of this.#outstandingStartsByRunId) {
-			if (outstanding.surfaceId === surfaceId) {
+			const sameConnection = outstanding.connectionId === request.surfaceSubjectId?.trim();
+			if (outstanding.surfaceId === surfaceId || sameConnection) {
 				holders.add(otherRunId);
 			}
 		}
@@ -595,6 +639,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return undefined;
 		}
 		const watched: OutstandingStart = {
+			connectionId: record.connectionId,
 			ambiguous: true,
 			failedReleases: 0,
 			quarantined: false,
@@ -654,6 +699,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 	#forgetBinding(surfaceId: string, runId: string): void {
 		if (this.#isBound(surfaceId, runId)) {
 			this.#pendingRunIdsBySurfaceId.delete(surfaceId);
+			this.#privateDisplaySurfaceIds.delete(surfaceId);
 		}
 	}
 
@@ -721,6 +767,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			return surface;
 		}
 		this.#leasesBySurfaceId.set(request.surfaceId, {
+			connectionId: request.surfaceSubjectId?.trim() ?? "",
 			hostSurfaceId: hostLease?.surface_id ?? null,
 			runId,
 			surface,
@@ -843,6 +890,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		method: "POST",
 		url: string,
 		body: Record<string, unknown>,
+		timeoutMs = this.#requestTimeoutMs,
 	): Promise<unknown> {
 		return this.#request(method, url, JSON.stringify(body), async (response) => {
 			try {
@@ -859,7 +907,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 					{ effect: "unknown" },
 				);
 			}
-		});
+		}, { timeoutMs });
 	}
 
 	async #requestNoContent(method: "DELETE", url: string): Promise<void> {
@@ -881,12 +929,12 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		url: string,
 		body: string | undefined,
 		read: (response: FetchResponseLike) => Promise<T>,
-		{ notFoundIsSuccess = false }: { notFoundIsSuccess?: boolean } = {},
+		{ notFoundIsSuccess = false, timeoutMs = this.#requestTimeoutMs }: { notFoundIsSuccess?: boolean; timeoutMs?: number } = {},
 	): Promise<T> {
 		const controller = new AbortController();
 		const timeout = setTimeout(
 			() => controller.abort(),
-			this.#requestTimeoutMs,
+			timeoutMs,
 		);
 		let delivered = false;
 		try {
@@ -914,7 +962,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			if (controller.signal.aborted) {
 				throw new HostBrowserSurfaceAllocatorError(
 					"host_browser_surface_timeout",
-					`host browser surface ${describeRequest(method, url)} timed out after ${this.#requestTimeoutMs}ms`,
+					`host browser surface ${describeRequest(method, url)} timed out after ${timeoutMs}ms`,
 					{ effect: "unknown" },
 				);
 			}

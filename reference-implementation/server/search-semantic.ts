@@ -1431,8 +1431,11 @@ export function isSemanticCapabilityAvailable() {
  */
 export function canDeferUnavailableDeviceSemanticWork(): boolean {
   const configured = backend ?? unsupportedBackend;
+  // Search by meaning is off. Nothing here will index meanings, so waiting for it
+  // would refuse the history for good. The list stays marked, as after any sync.
+  if (!configured) return true;
   try {
-    return configured?.supportsDeviceAttemptDeadline?.() === true && configured.deviceIngestMayDeferSemantic?.() === true;
+    return configured.supportsDeviceAttemptDeadline?.() === true && configured.deviceIngestMayDeferSemantic?.() === true;
   } catch {
     return false;
   }
@@ -4881,18 +4884,18 @@ export async function computeSearchIndexHealth(
     now?: () => Date;
     isPostgresStorageBackend?: () => boolean;
     backfillUpdatedAt?: () => string | null;
-    listBacklog?: () => Promise<readonly SearchIndexBacklogRow[]>;
+    listBacklog?: (options?: { wordsOnly?: boolean }) => Promise<readonly SearchIndexBacklogRow[]>;
     readMetaIdentities?: () => Promise<SemanticDbRow[]>;
     readProgressUpdatedAt?: () => Promise<string | null>;
   } = {}
 ): Promise<SearchIndexHealth> {
   const now = (deps.now ?? (() => new Date()))();
   if (backend === null) {
-    // Broken whatever else is true: skip the reads.
+    // Search by meaning is off. Search by words still has to keep up, so ask only for scopes whose words are behind.
     return classifySearchIndexHealth({
       backendConfigured: false,
       backfillUpdatedAt: null,
-      backlog: [],
+      backlog: await (deps.listBacklog ?? listSearchIndexBacklog)({ wordsOnly: true }),
       now,
       profileMismatch: null,
       progressUpdatedAt: null,

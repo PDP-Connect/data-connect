@@ -95,6 +95,7 @@ import {
   parseNekoBrowserSurfaceRuntimeConfig,
 } from "../runtime/browser-surface-leases.ts";
 import { createHostBrowserSurfaceAllocator } from "../runtime/host-browser-surface-allocator.ts";
+import { asksForPrivateDisplay } from "../runtime/host-private-display.ts";
 import {
   type BrowserSurfaceReadinessProbe,
   createDefaultBrowserSurfaceReadinessProbe,
@@ -11949,8 +11950,8 @@ export async function resolveNekoBrowserSurfaceControllerOptions({
     options.browserSurfaceAllocatorScopeId = runtimeConfig.host.endpoint;
     options.browserSurfaceReadinessTimeoutMs = DEFAULT_NEKO_READINESS_TIMEOUT_MS;
     options.browserSurfaceLeaseSweepIntervalMs = runtimeConfig.leaseSweepIntervalMs;
-    options.beforeBrowserSurfaceLeaseEnsure = ({ runId, surfaceId }: { readonly runId: string; readonly surfaceId: string }) => {
-      hostAllocator.bindRunToSurface({ runId, surfaceId });
+    options.beforeBrowserSurfaceLeaseEnsure = ({ runId, surfaceId, priorityClass }: { readonly runId: string; readonly surfaceId: string; readonly priorityClass: string }) => {
+      hostAllocator.bindRunToSurface({ runId, surfaceId, privateDisplay: asksForPrivateDisplay(priorityClass) });
     };
     options.beforeBrowserSurfaceLeaseRelease = (args: { readonly runId: string }) => {
       return hostAllocator.releaseRun(args.runId);

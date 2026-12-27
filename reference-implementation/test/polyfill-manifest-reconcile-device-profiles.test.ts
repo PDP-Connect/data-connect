@@ -297,3 +297,57 @@ test("a stored manifest from a later release is kept", async (t) => {
   assert.equal((await getConnectorManifest(KEY))?.version, "1.0.10");
   assert.ok(lines.some((line) => line.includes(`kept ${KEY} 1.0.10`)), lines.join("\n"));
 });
+
+for (const installedVersion of ["0.9.0", "2.0.0"]) {
+  test(`startup uses the pinned Claude Code message profile even with catalog version ${installedVersion} installed`, async (t) => {
+    initDb(":memory:");
+    t.after(() => closeDb());
+    const key = "claude-code";
+    const instance = "cin_fixture_claude_code_installed";
+    const target = { connector_id: key, connector_instance_id: instance };
+    const dir = scratch(t);
+    t.after(() => __setLocalCollectorReleaseForTest(key, null));
+    const profile = (semantics: "append_only" | "mutable_state", version: string) => {
+      const original = manifest(key, semantics);
+      return withFixtureSourceDeclaration({
+        ...original,
+        version,
+        streams: original.streams.map(stream => ({ ...stream, name: "messages" })),
+      });
+    };
+    await registerConnector(profile("append_only", "1.0.0"));
+    const { store } = await installCollectionProfiles(join(dir, "installed"), [profile("append_only", installedVersion)]);
+    const pinned = profile("mutable_state", "1.0.1");
+    pin(key, pinned);
+    const record = (amount: number, emitted_at: string) => ({ stream: "messages", key: "m1", data: { id: "m1", amount }, emitted_at });
+    const context = (value: ReturnType<typeof record>) => compileDeviceAttemptContext({
+      getConnectorManifest,
+      getSemanticCapabilityIdentity: () => "fixture-no-semantic-index",
+      isDeviceSemanticAttemptSupported: () => false,
+    } as Parameters<typeof compileDeviceAttemptContext>[0], key, [value]);
+    const first = record(1, AT);
+    const oldAttempt = await context(first);
+    assert.equal(oldAttempt.streams?.messages?.appendOnly, true);
+    assert.equal(lineOutcomeOf(await ingestRecord(target, first, { attemptContext: oldAttempt as unknown as IngestAttemptContext })), "applied");
+    const writes = countWrites();
+    const logs: string[] = [];
+    const options = { installStore: store, log: (line: string) => logs.push(line) };
+    await reconcilePolyfillManifests(options);
+    const stored = await getConnectorManifest(key);
+    assert.equal(stored?.version, pinned.version, logs.join("\n"));
+    assert.deepEqual(streamFacts(stored), [["messages", "mutable_state"]]);
+    assert.deepEqual(writes, [key]);
+    const second = record(2, LATER);
+    const newAttempt = await context(second);
+    assert.equal(newAttempt.streams?.messages?.appendOnly, false);
+    assert.equal(lineOutcomeOf(await ingestRecord(target, second, { attemptContext: newAttempt as unknown as IngestAttemptContext })), "applied");
+    const read = () => (getDb().prepare(
+      "SELECT record_json FROM records WHERE connector_instance_id = ? AND stream = ? AND record_key = ?"
+    ).get(instance, "messages", "m1") as { record_json: unknown } | undefined)?.record_json;
+    assert.deepEqual(await recordData(async () => read()), second.data);
+    await reconcilePolyfillManifests(options);
+    assert.deepEqual(writes, [key], "the second start does not register again");
+    assert.deepEqual(await getConnectorManifest(key), stored);
+    assert.deepEqual(await recordData(async () => read()), second.data);
+  });
+}

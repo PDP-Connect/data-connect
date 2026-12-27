@@ -81,7 +81,10 @@ export interface SearchIndexHealthFacts {
   readonly backendConfigured: boolean;
   /** Last movement of a rebuild running in this process, ISO; null when none is running here. */
   readonly backfillUpdatedAt: string | null;
-  /** Dirty scopes ("groups") per connector: waiting, failing repeatedly, parked. */
+  /**
+   * Dirty scopes ("groups") per connector: waiting, failing repeatedly, parked.
+   * Without a backend: only scopes whose words are not proven.
+   */
   readonly backlog: readonly SearchIndexBacklogRow[];
   readonly now: Date;
   /** What differs between the stored index and the configured model, in plain words; null when they match. */
@@ -115,13 +118,18 @@ function failedOrParked(row: SearchIndexBacklogRow): boolean {
 }
 
 export function classifySearchIndexHealth(facts: SearchIndexHealthFacts): SearchIndexHealth {
-  if (!facts.backendConfigured) return { cause: "no_backend", kind: "broken" };
   // A rebuild running here is judged by its own clock: an interrupted rebuild's older progress row must not make it look alive.
   const live = facts.backfillUpdatedAt !== null;
   const moving = movedRecently(live ? facts.backfillUpdatedAt : facts.progressUpdatedAt, facts.now);
   // Movement elsewhere does not unblock a stuck source, so blocked sources are named even while a rebuild moves.
-  const blockedRows = facts.backlog.filter(failedOrParked);
+  const blockedRows = facts.backlog.filter(
+    (row) =>
+      failedOrParked(row) &&
+      // The missing model is the owner's normal state then, not a failure of the words.
+      (facts.backendConfigured || row.parkedGroups > 0 || row.lastError === null || categorizeFailure(row.lastError) !== "no_model")
+  );
   const blocked = blockedRows.length > 0;
+  if (!(facts.backendConfigured || blocked)) return { cause: "no_backend", kind: "broken" };
   if (live && moving && !blocked) return { kind: "catching_up" };
   if (facts.profileMismatch !== null) return { cause: "profile_mismatch", detail: facts.profileMismatch, kind: "broken" };
   if (blocked) {

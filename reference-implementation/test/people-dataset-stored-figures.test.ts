@@ -1294,6 +1294,7 @@ eachBackend("other requests have their turn while a long list is measured, and a
   await seedLongList(1203);
   let measuring = true;
   let turns = 0;
+  let saved: Promise<unknown> | undefined;
   const refresh = reads()
     .refreshStoredFigures()
     .finally(() => {
@@ -1304,10 +1305,11 @@ eachBackend("other requests have their turn while a long list is measured, and a
     await new Promise<void>((resolve) => setImmediate(resolve));
     turns += 1;
     if (turns === 4) {
-      await save("late", "messages", "saved meanwhile", "2030-01-01T00:00:00.000Z");
+      // Not awaited here: the save takes turns too, and they count as the others do.
+      saved = save("late", "messages", "saved meanwhile", "2030-01-01T00:00:00.000Z");
     }
   }
-  await refresh;
+  await Promise.all([saved, refresh]);
   assert.ok(turns > 6, `a list of three pages leaves turns between them, not ${turns}`);
 
   await reads().refreshStoredFigures();

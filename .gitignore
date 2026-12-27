@@ -85,3 +85,6 @@ reports/mutation/
 # Playwright e2e run output
 e2e/test-results/
 e2e/playwright-report/
+
+# Manual synthetic Ask evaluation output
+reports/ask-eval/

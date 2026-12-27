@@ -149,7 +149,8 @@ fn resolve_automation_browser_path_from(
     downloaded: Option<PathBuf>,
     bundled: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    system.or(downloaded).or(bundled)
+    // An earlier version may have left a downloaded browser that nothing updates any more.
+    system.or(bundled).or(downloaded)
 }
 
 #[cfg(test)]
@@ -169,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn browser_discovery_prefers_system_then_downloaded_browser() {
+    fn browser_discovery_prefers_system_then_bundled_then_an_old_download() {
         let system = PathBuf::from("system-browser");
         let downloaded = PathBuf::from("downloaded-browser");
         let bundled = PathBuf::from("bundled-browser");
@@ -183,7 +184,15 @@ mod tests {
             Some(system)
         );
         assert_eq!(
-            resolve_automation_browser_path_from(None, Some(downloaded.clone()), Some(bundled)),
+            resolve_automation_browser_path_from(
+                None,
+                Some(downloaded.clone()),
+                Some(bundled.clone())
+            ),
+            Some(bundled)
+        );
+        assert_eq!(
+            resolve_automation_browser_path_from(None, Some(downloaded.clone()), None),
             Some(downloaded)
         );
     }

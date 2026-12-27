@@ -36,6 +36,23 @@ The agent returns HTTP 2xx with:
 
 `cdp_url` must be an HTTP(S) CDP endpoint accepted by RI's existing readiness probe. RI uses that URL for `/json/version`, `/json/list`, window settle, and the semantic CDP check. Host mode does not launch Chrome.
 
+### Private display
+
+A host on Linux can start the browser on a display that nobody sees. Before a run that no person started (priority `background`), RI on Linux asks:
+
+```http
+GET <endpoint>/browser-surface/capabilities
+Authorization: Bearer <shared-secret>
+```
+
+```json
+{"protocol_version":1,"private_display":true}
+```
+
+Only this answer counts as a yes. For any other answer, or none, RI sends no acquire request and the run fails with `private_display_unavailable`. After a yes, the acquire body also has `"private_display": true` and `"headless": false`. The host then starts Xvfb, waits until it is ready, and starts the browser on it. If the display cannot start, the host answers with the error `private_display_unavailable` and starts no browser. It must never use the person's own display instead.
+
+A run that a person starts, a sign-in, every run on another platform, and every run with `PDPP_BROWSER_HEADLESS=1` do not ask and do not send the field.
+
 ### Lifetime and release
 
 The returned lease belongs to one `run_id`. RI keeps the agent's `surface_id` as opaque host state. On run cleanup, readiness failure, capacity reclaim, or when an unleased surface passes the idle TTL (`PDPP_NEKO_IDLE_TTL_MS`), RI sends:
@@ -66,5 +83,6 @@ The host answers 204 when a profile was removed, 404 when none existed, and 409 
 - `host_browser_surface_timeout`: the endpoint exceeded RI's request budget.
 - `host_browser_surface_http_error`: the endpoint returned non-2xx.
 - `host_browser_surface_malformed_response`: the response lacked a valid `surface_id` or HTTP(S) `cdp_url`.
+- `host_browser_surface_private_display_unavailable`: the host cannot give the browser a private display. The run records the reason `private_display_unavailable`, and the source waits for the person.
 - `surface_start_failed`: the lease-manager admission reason when host acquisition fails; the connector child is not spawned.
 - Existing CDP readiness codes classify failures after acquisition (`browser_surface_not_ready`, `browser_surface_cdp_unreachable`, or `browser_surface_cdp_disconnected`).

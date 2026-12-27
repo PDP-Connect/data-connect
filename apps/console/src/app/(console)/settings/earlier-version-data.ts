@@ -3,7 +3,7 @@
 
 import { lstat, opendir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 /**
  * The folders and files that DataConnect's earlier way of collecting data wrote to. `~/.dataconnect` itself is
@@ -60,9 +60,23 @@ async function isAFileWithContent(file: string): Promise<boolean> {
   }
 }
 
+/** Another tool can make `~/.dataconnect` a link to its own folder. What is behind the link may be in use there. */
+async function isALink(folder: string): Promise<boolean> {
+  try {
+    return (await lstat(folder)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /** The earlier version's folders and files that exist and hold something, in a fixed order. */
 export async function findEarlierVersionData(appData: string, home: string): Promise<string[]> {
-  const { files, folders } = earlierVersionPlaces(appData, home);
+  const dataconnect = join(home, ".dataconnect");
+  const linked = await isALink(dataconnect);
+  const mayBeOurs = (place: string) => !(linked && place.startsWith(dataconnect + sep));
+  const places = earlierVersionPlaces(appData, home);
+  const files = places.files.filter(mayBeOurs);
+  const folders = places.folders.filter(mayBeOurs);
   const found = await Promise.all([...folders.map(hasAnEntry), ...files.map(isAFileWithContent)]);
   return [...folders, ...files].filter((_place, index) => found[index]);
 }

@@ -169,7 +169,7 @@ async function build() {
   log("Building Tauri .app bundle...")
   exec("pnpm exec tauri build --bundles app")
 
-  // 8. Restore reference-stack resources into the .app bundle.
+  // 6. Restore reference-stack resources into the .app bundle.
   const appPath = findAppBundle()
   if (!appPath) {
     throw new Error(".app bundle not found after build")
@@ -180,7 +180,7 @@ async function build() {
     packageMacosNodeHelper(appPath)
   }
 
-  // 9. Create DMG from the complete .app.
+  // 7. Create DMG from the complete .app.
   if (PLAT === "darwin") {
     const version = getVersion()
     const archName = arch() === "arm64" ? "aarch64" : "x64"

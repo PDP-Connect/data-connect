@@ -66,6 +66,15 @@ export function tryAgainOnItsOwn(coming = ""): string {
   return `DataConnect will try again on its own${coming}.`;
 }
 
+/** A background sync needs a browser, and this Linux computer has no private display to show it on. No browser was started. */
+export const PRIVATE_DISPLAY_UNAVAILABLE = "private_display_unavailable";
+const INSTALL_PRIVATE_DISPLAY = "This source opens a browser. Install Xvfb to sync it in the background";
+export const PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE = `${INSTALL_PRIVATE_DISPLAY}, or choose Sync now.`;
+/** The same where the page offers no "Sync now". */
+export const PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE = `${INSTALL_PRIVATE_DISPLAY}.`;
+/** Said of the last sync once nothing holds the source any more: the next check starts it. */
+export const PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE = "The last background sync could not open its browser.";
+
 /**
  * The stop reasons of a save DataConnect could not finish: storage stopped finishing writes, and saves kept failing
  * after the attempt bound. The scheduler resumes a sync that stopped for one of these, whoever started it, a bounded
@@ -502,6 +511,7 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
     if (/\bupstream_unavailable\b/.test(text)) return { sentence: `${name} was not available.`, action: "Try again", known: true, needsPerson: false, unavailable: true };
     if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
     if (!typedRecovery && /\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
+    if (new RegExp(`\\b${PRIVATE_DISPLAY_UNAVAILABLE}\\b`).test(text)) return { sentence: PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, action: null, known: true, needsPerson: true };
     if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
     for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && !TYPED_ONLY_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
     if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };

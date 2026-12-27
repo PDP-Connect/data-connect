@@ -3,10 +3,11 @@
 
 // Read which installers to give. GitHub's API allows 60 anonymous requests an hour from one address, which a Worker shares with
 // others and an office shares among its visitors, so this asks the public release addresses instead: /releases/latest redirects to the
-// release's tag, a file's address redirects when the file exists and answers 404 when it does not, and releases.atom names the releases before it.
+// release's tag, a file's address redirects when the file exists and answers 404 when it does not. Only when the latest
+// release has no signed Mac files does it ask the API for the releases before it: the public feed does not say which of them are pre-releases.
 //
-// A Mac gets signed files only: macOS blocks the others. A release is published first and signed after, so until its signed files are there a Mac
-// gets those of the newest release that has them, while Windows and Linux get the new release at once.
+// A Mac gets signed files only: macOS blocks the others. New releases become Latest only once signed. If a legacy Latest lacks signed Mac files, a Mac
+// gets those of the newest earlier full release that has them.
 
 import { deviceOf } from "../src/app/device.ts";
 import { DOWNLOAD_PATH, type Downloads, type Installer, INSTALLERS, LATEST_DOWNLOAD, type ReleaseFile, RELEASES as LATEST } from "../src/app/downloads.ts";
@@ -53,11 +54,14 @@ async function filesOf(fetchFn: FetchFn, version: string, installers: readonly I
 
 const byVersion = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
 
-/** The app's releases before this one, newest first. The feed holds the last ten releases, the packages' (npm-v…) among them. */
+/** The app's full releases before this one, newest first. The fallback is
+ * exceptional: the ordinary signed Latest path never spends an API request. */
 async function releasesBefore(fetchFn: FetchFn, version: string): Promise<string[]> {
-  const response = await fetchFn(`${RELEASES}.atom`);
-  if (!response.ok) throw new Error(`releases: the feed answered ${response.status}`);
-  const versions = [...(await response.text()).matchAll(/<link [^>]*href="[^"]*\/releases\/tag\/v(\d+\.\d+\.\d+)"/g)].flatMap(([, found]) => found ?? []);
+  const response = await fetchFn("https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=30");
+  if (!response.ok) throw new Error(`releases: the history API answered ${response.status}`);
+  const releases = await response.json() as { tag_name: string; draft: boolean; prerelease: boolean }[];
+  const versions = releases.flatMap(({ tag_name, draft, prerelease }) =>
+    draft === false && prerelease === false && /^v\d+\.\d+\.\d+$/.test(tag_name) ? [tag_name.slice(1)] : []);
   return versions.filter((found) => byVersion(found, version) < 0).sort(byVersion).reverse();
 }
 

@@ -165,3 +165,35 @@ test("a source without the key it needs waits for it, whatever its runs say", ()
   assert.deepEqual(hold([good], missing), { crashes: 0, reason: "key_missing", runId: null, start: "person" });
   assert.equal(waits([], { ...KEY, usable: false }), "key_missing");
 });
+
+const noDisplay = (over: Partial<SourceRun> = {}) => run({ failureReason: "private_display_unavailable", status: "failed", ...over });
+const holdHere = (runs: SourceRun[], displayMissing: boolean) => sourceHold(runs, null, NOW, displayMissing ? "missing" : "needed");
+
+test("a background sync refused for want of a private display waits for the person until there is one", () => {
+  const refusedRun = noDisplay();
+  const waiting = { crashes: 0, reason: "display_missing", runId: refusedRun.runId, start: "person" };
+  assert.deepEqual(holdHere([refusedRun], true), waiting);
+  assert.deepEqual(holdHere([good, refusedRun], true), waiting, "a sync the person started does not bring a display");
+  assert.deepEqual(holdHere([crash(), refusedRun], true), waiting, "no try that would be refused again");
+  assert.equal(holdHere([refusedRun], false).start, "now", "Xvfb was installed");
+  assert.equal(holdHere([good, failed], true).start, "now", "a source that was never refused needs no display");
+  const fromTheEvent = noDisplay({ failureReason: null, terminalReason: "private_display_unavailable" });
+  assert.equal(holdHere([fromTheEvent], true).start, "person");
+});
+
+test("a display program that is installed but does not start ends the tries after two, until a sync succeeds", () => {
+  assert.equal(holdHere([noDisplay(), good], false).start, "now");
+  const twice = [noDisplay(), noDisplay()];
+  assert.equal(waits(twice), "display_missing");
+  assert.equal(waits([good, ...twice]), "start");
+});
+
+test("a source whose connector opens no browser any more waits for no display, however often it was refused", () => {
+  const twice = [noDisplay(), noDisplay()];
+  assert.deepEqual(sourceHold(twice, null, NOW, "not_needed"), { marked: false, start: "now" });
+  assert.equal((sourceHold([asked, ...twice], null, NOW, "not_needed") as { reason?: string }).reason, "asked");
+});
+
+test("a source that waits for the person for another reason keeps that reason", () => {
+  assert.equal((holdHere([asked, noDisplay()], true) as { reason?: string }).reason, "asked");
+});

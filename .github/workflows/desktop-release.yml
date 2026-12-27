@@ -112,24 +112,18 @@ jobs:
         with:
           node-version: "24.24.0"
           package-manager-cache: false
-      - name: Publish complete desktop release
+      - name: Publish installers as a waiting pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: node scripts/desktop-release.mjs publish "$RELEASE_TAG"
 
-  # The website builds its list of services and its pictures from what is published. It has no timer: a release starts it.
-  update-site:
-    if: needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
-    needs: [prepare, publish-release]
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Build and deploy the website for this release
+      - name: Explain how to finalize this release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run site-follow.yml --repo "$GITHUB_REPOSITORY" --ref main -f dry_run=false
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          echo "$RELEASE_TAG is public as a pre-release until both signed Mac installers are verified. Latest remains unchanged." >> "$GITHUB_STEP_SUMMARY"
+          echo "After signing, run: pnpm run release:sign-macos $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
 
   dispatch-macos-signer:
     if: needs.prepare.outputs.tag != '' && !contains(needs.prepare.outputs.tag, '-')
@@ -152,7 +146,7 @@ jobs:
             exit 0
           fi
           if [ -z "$SIGNER_APP_ID" ] || [ -z "$SIGNER_APP_PRIVATE_KEY" ]; then
-            message="The macOS files of $RELEASE_TAG are NOT signed: DATACONNECT_SIGNER_APP_ID and DATACONNECT_SIGNER_APP_PRIVATE_KEY must both be configured. Run the signer by hand."
+            message="The macOS files of $RELEASE_TAG are NOT signed: DATACONNECT_SIGNER_APP_ID and DATACONNECT_SIGNER_APP_PRIVATE_KEY must both be configured. Latest stays unchanged. Run pnpm run release:sign-macos $RELEASE_TAG to sign and finalize."
             echo "::warning title=macOS files are not signed::$message"
             echo "$message" >> "$GITHUB_STEP_SUMMARY"
             echo "configured=false" >> "$GITHUB_OUTPUT"

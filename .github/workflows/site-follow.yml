@@ -6,7 +6,7 @@ name: site-follow
 # the password gate that is live now. Nothing is committed back. See
 # apps/site/notes/shots.md. A failure before deploy leaves the live site as it was.
 #
-# Each desktop release also starts it (desktop-release.yml, job update-site), so the built page names the version and the
+# Each desktop release also starts it once it is Latest (scripts/publish-signed-macos.mjs), so the built page names the version and the
 # services of that release. Between releases the open page follows by itself: it reads the published connector catalog and
 # the files of the newest release each time a visitor opens it (apps/site/edge).
 #

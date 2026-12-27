@@ -105,6 +105,11 @@ export interface ScanResult {
 }
 
 const SKIP_DIR = new Set(["node_modules", ".next", "dist", "build", "coverage", "test-results", "fixtures", "__fixtures__"]);
+/**
+ * Invented questions and answers for scoring a model. The app never shows them: `not-in-app.test.ts` in this folder fails
+ * when an ordinary import outside it names it or a file inside it.
+ */
+const SCORE_DIR = join(REPO_ROOT, "apps/console/src/lib/ask/eval");
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|\.test-d\.ts$/;
 
 function toRepoPath(root: string, absolute: string): string {
@@ -119,7 +124,7 @@ function walk(absolute: string, out: string[]): void {
   }
   for (const entry of readdirSync(absolute, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      if (!SKIP_DIR.has(entry.name) && entry.name !== "test" && entry.name !== "scan-allowlists" && entry.name !== "scan-rules") walk(join(absolute, entry.name), out);
+      if (!SKIP_DIR.has(entry.name) && entry.name !== "test" && entry.name !== "scan-allowlists" && entry.name !== "scan-rules" && join(absolute, entry.name) !== SCORE_DIR) walk(join(absolute, entry.name), out);
     } else if (entry.isFile()) {
       out.push(join(absolute, entry.name));
     }

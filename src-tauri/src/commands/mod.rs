@@ -8,6 +8,7 @@ pub mod desktop_settings;
 pub mod download;
 pub mod file_ops;
 pub mod pdpp_browser;
+mod private_display;
 pub mod process_supervisor;
 pub mod ref_server;
 #[cfg(desktop)]

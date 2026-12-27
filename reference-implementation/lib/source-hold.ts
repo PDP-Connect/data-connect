@@ -13,7 +13,7 @@
 
 import type { HistoryImportRun } from "./history-import.ts";
 import { CUT_WHILE_ASKING_REASON, RESTART_TERMINAL_REASONS } from "./restart-reasons.ts";
-import { isSavedKey, resolveSyncCause } from "./sync-cause.ts";
+import { isSavedKey, PRIVATE_DISPLAY_UNAVAILABLE, resolveSyncCause } from "./sync-cause.ts";
 
 /** One run as this decision needs it. Rows come newest first, running rows included, ticks that started nothing not. */
 export interface SourceRun extends HistoryImportRun {
@@ -44,6 +44,8 @@ export type PersonHoldReason =
   | "asked_cut"
   /** DataConnect went down under it `CRASHES_BEFORE_PERSON` times in a row. */
   | "crashed"
+  /** It opens a browser, and this computer has no private display for a background sync. */
+  | "display_missing"
   | "key_missing"
   | "key_refused"
   | "sign_in_repair";
@@ -75,6 +77,8 @@ export const CRASHES_BEFORE_PERSON = CRASH_WAITS_MS.length + 1;
 
 /** Refusals in a row before a saved key counts as refused: one may be chance. */
 const KEY_REFUSALS = 2;
+/** Refusals in a row that count although the display program is installed: it does not start. */
+const DISPLAY_REFUSALS = 2;
 const REPAIR_ACTIONS: ReadonlySet<unknown> = new Set(["manual_action_required", "refresh_credentials"]);
 
 /** Whether this run's end says anything about the source: not a run still going, one a person stopped, or one a close cut. */
@@ -87,6 +91,11 @@ function tells(run: SourceRun): boolean {
   }
   const cut = run.status === "abandoned" || RESTART_TERMINAL_REASONS.has(run.terminalReason ?? "");
   return !cut || run.endedBy === "crash" || run.terminalReason === CUT_WHILE_ASKING_REASON;
+}
+
+/** The run started no browser, because there was no private display to show it on. */
+export function refusedForDisplay(run: SourceRun): boolean {
+  return run.failureReason === PRIVATE_DISPLAY_UNAVAILABLE || run.terminalReason === PRIVATE_DISPLAY_UNAVAILABLE;
 }
 
 /** Whether the current key or sign-in was saved after this run read the one it used. */
@@ -135,10 +144,29 @@ function keyRefused(runs: readonly SourceRun[], credential: SourceCredential | n
     );
 }
 
+/** Whether a background sync of this source needs a private display now. `missing`: it does, and this computer has none. */
+export type DisplayNeed = "missing" | "needed" | "not_needed";
+
+/** Refusals for want of a display count only while one is needed: one refusal when it is missing, else two in a row. */
 export function sourceHold(
   runs: readonly SourceRun[],
   credential: SourceCredential | null,
-  now: number
+  now: number,
+  display: DisplayNeed = "needed"
+): SourceHold {
+  const hold = holdOfRuns(runs, credential, now, display !== "not_needed");
+  // A sync the person starts shows its browser and needs no private display, so its success does not end this wait.
+  const refused = display === "missing" ? runs.find(refusedForDisplay) : undefined;
+  return refused && hold.start !== "person"
+    ? { crashes: 0, reason: "display_missing", runId: refused.runId, start: "person" }
+    : hold;
+}
+
+function holdOfRuns(
+  runs: readonly SourceRun[],
+  credential: SourceCredential | null,
+  now: number,
+  needsDisplay: boolean
 ): SourceHold {
   if (credential?.usable === false) {
     return { crashes: 0, reason: "key_missing", runId: null, start: "person" };
@@ -170,6 +198,9 @@ export function sourceHold(
     return now < at
       ? { at, crashes, marked: true, reason: "crashed", runId, start: "later" }
       : { marked: true, start: "now" };
+  }
+  if (needsDisplay && telling.length >= DISPLAY_REFUSALS && telling.slice(0, DISPLAY_REFUSALS).every(refusedForDisplay)) {
+    return waitForPerson("display_missing");
   }
   if (askedWithoutAnswer(newest)) {
     return waitForPerson("asked");

@@ -189,12 +189,13 @@ if (tool === 'git') {
   if (args[0] === 'rev-parse') result = ['HEAD', 'origin/main^{commit}'].includes(args[1]) ? f.sha : f.refs[args[1]];
   if (args[0] === 'fetch') result = '';
   if (args[0] === 'rev-list') result = f.app ?? f.main;
-  if (args[0] === 'tag') result = f.tags.join('\\n');
+  if (args[0] === 'tag') result = (args[1] === '--contains' ? f.containing ?? [] : f.tags).join('\\n');
   if (args[0] === 'log') result = f.messages.join('\\0');
-  if (args[0] === 'ls-remote') result = (f.remoteTags || f.tags).map(tag => (f.refs[tag + '^{commit}'] || f.sha) + '\\trefs/tags/' + tag).join('\\n');
+  if (args[0] === 'ls-remote') result = (f.remoteTags || f.tags).map(tag => (f.refs[tag + '^{commit}'] || (tag==='v0.7.63' ? '0'.repeat(40) : f.sha)) + '\\trefs/tags/' + tag).join('\\n');
 } else if (tool === 'gh') {
   if (args.includes('--method')) { if (f.apiFailure) process.exit(1); result = ''; }
   else if (args[0] === 'release') result = '';
+  else if (args[1].includes('/actions/workflows/desktop-release.yml/runs')) result = JSON.stringify({workflow_runs:f.runs.map(status => ({status}))});
   else if (args[1].includes('/git/ref/heads/main')) result = JSON.stringify({object:{sha:f.main}});
   else if (args.includes('--slurp')) {
     if (args.includes('--jq') || args.includes('--template')) {
@@ -397,6 +398,34 @@ test("after a merge that changes only the website, the app's commit is released 
   assert.match(asked.output, new RegExp(`sha=${site}`), "a person can still release it")
 })
 
+test("a commit that a later release already contains is not released again", t => {
+  const app = "a".repeat(40)
+  const site = "b".repeat(40)
+  const again = (later, runs) =>
+    prepareFixture(t, {
+      app,
+      main: site,
+      sha: app,
+      containing: ["v0.7.64"],
+      tags: ["v0.7.63", "v0.7.64"],
+      refs: { "v0.7.64^{commit}": site },
+      releases: [release("v0.7.63"), later],
+      runs,
+    })
+  const draft = release("v0.7.64", { draft: true, assets: [] })
+  for (const [later, runs] of [[release("v0.7.64"), undefined], [draft, ["completed", "in_progress"]], [draft, ["queued"]]]) {
+    const r = again(later, runs)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.output, "")
+    assert.match(r.stdout, /already part of v0\.7\.64/)
+    assert.ok(!r.calls.some(c => c.includes("--method") || c[1] === "release"))
+  }
+  const failed = again(draft, ["completed"])
+  assert.equal(failed.status, 0, failed.stderr)
+  assert.equal(failed.output, `tag=v0.7.65\nsha=${app}\n`, "a draft whose build failed was never released")
+  assert.ok(failed.calls.some(c => c.at(-1).includes(`event=workflow_dispatch&head_sha=${site}`)), "only the runs that a person started: this run has the same commit")
+})
+
 test("plan reads all release pages, pins origin/main and never writes", t => {
   const r = prepareFixture(t, {
     main: "b".repeat(40),
@@ -489,18 +518,16 @@ test("a same-commit prerelease, empty or incomplete release is not treated as re
   sameCommit(release("v0.7.64", { assets: assets.slice(1) }), "v0.7.65")
 })
 
-test("publisher does not make a rerun of an older desktop release latest", t => {
+test("publisher does not downgrade a rerun of an older full desktop release", t => {
   const r = prepareFixture(t, {
-    releasePages: [[release("v0.7.63")], [release("v0.10.0")]],
+    releasePages: [[release("v0.7.63"),release("v0.9.9")], [release("v0.10.0")]],
   }, ["publish", "v0.9.9"])
   assert.equal(r.status, 0, r.stderr)
-  const edit = r.calls.find(c => c[0] === "gh" && c[1] === "release")
-  assert.deepEqual(edit, ["gh", "release", "edit", "v0.9.9", "--repo",
-    "PDP-Connect/data-connect", "--draft=false", "--prerelease=false", "--latest=false"])
+  assert.ok(!r.calls.some(c => c[1] === "release"))
   assert.ok(r.calls[0].includes("--paginate"))
 })
 
-test("publisher marks newest completed desktop version latest, including draft resumption", t => {
+test("publisher makes newest completed draft public but not Latest", t => {
   const r = prepareFixture(t, { releases: [
     release("v0.9.9"),
     release("v0.10.0", { draft: true }),
@@ -508,11 +535,74 @@ test("publisher marks newest completed desktop version latest, including draft r
     release("v9.1.0", { prerelease: true }),
   ] }, ["publish", "v0.10.0"])
   assert.equal(r.status, 0, r.stderr)
-  assert.ok(r.calls.some(c => c[1] === "release" && c.includes("--latest=true")))
+  assert.ok(r.calls.some(c => c[1] === "release" && c.includes("--prerelease=true") && c.includes("--latest=false")))
 })
 
 test("publisher rejects malformed tags before reading releases or editing", t => {
   const r = prepareFixture(t, {}, ["publish", "latest"])
   assert.notEqual(r.status, 0)
   assert.deepEqual(r.calls, [])
+})
+
+const waitingMarker = "<!-- dataconnect:waiting-for-signed-macos -->"
+test("waiting build advances versions without losing notes from the last full release; an abandoned waiting tag stays reserved", t => {
+  const r = prepareFixture(t, {
+    tags: ["v0.7.63", "v0.8.0"],
+    refs: {
+      "v0.7.63^{commit}": "b".repeat(40),
+      "v0.8.0^{commit}": "c".repeat(40),
+    },
+    releases: [
+      release("v0.7.63"),
+      release("v0.8.0", { prerelease: true, body: waitingMarker }),
+    ],
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.output, /tag=v0.8.1/)
+  assert.ok(
+    r.calls.some(
+      c => c[0] === "git" && c[1] === "log" && c.includes("v0.8.0..HEAD")
+    )
+  )
+  assert.equal(
+    r.calls.find(c => c[0] === "gh" && c[1] === "release").at(-1),
+    "v0.7.63"
+  )
+})
+test("same commit already has a marked waiting release and is not reserved twice", t => {
+  const r = prepareFixture(t, {
+    tags: ["v0.7.63", "v0.8.0"],
+    refs: {
+      "v0.7.63^{commit}": "b".repeat(40),
+      "v0.8.0^{commit}": "a".repeat(40),
+    },
+    releases: [
+      release("v0.7.63"),
+      release("v0.8.0", { prerelease: true, body: waitingMarker }),
+    ],
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.output, "")
+  assert.ok(!r.calls.some(c => c.includes("--method") || c[1] === "release"))
+})
+test("publishing a draft marks it as waiting and explicitly not Latest", t => {
+  const r = prepareFixture(
+    t,
+    {
+      releases: [
+        release("v0.7.63"),
+        release("v0.7.64", { draft: true, body: "Original notes" }),
+      ],
+    },
+    ["publish", "v0.7.64"]
+  )
+  assert.equal(r.status, 0, r.stderr)
+  const edit = r.calls.find(c => c[1] === "release")
+  assert.ok(edit.includes("--prerelease=true"))
+  assert.ok(edit.includes("--latest=false"))
+  assert.ok(
+    edit.some(
+      word => word.includes(waitingMarker) && word.includes("Original notes")
+    )
+  )
 })

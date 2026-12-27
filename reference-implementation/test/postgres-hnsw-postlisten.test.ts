@@ -14,7 +14,7 @@ import test from "node:test";
 import pg from "pg";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
-import { POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL, postgresSemanticSearch } from "../server/postgres-search.ts";
+import { POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL, postgresSemanticScopedSql, postgresSemanticSearch } from "../server/postgres-search.ts";
 import {
   closePostgresStorage,
   initPostgresStorage,
@@ -844,6 +844,105 @@ if (POSTGRES_URL) {
       });
     });
   });
+  test("an index of an earlier version answers until a denser one replaces it", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const min = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+      process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "2";
+      const instance = "cin_thin_index";
+      const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+      const indexes = async () =>
+        (
+          await postgresQuery<{ name: string; options: string[] | null }>(
+            `SELECT relname AS name, reloptions AS options FROM pg_class
+              WHERE relnamespace = current_schema()::regnamespace AND relname LIKE 'idx_pg_semantic_hnsw_hot_%' ORDER BY relname`
+          )
+        ).rows;
+      const maintain = async () => {
+        const logs: string[] = [];
+        await runPostgresSemanticHnswMaintenance({ log: (line) => logs.push(line) });
+        return logs;
+      };
+      const position = (logs: string[], text: string) => logs.findIndex((line) => line.includes(text));
+      try {
+        await postgresQuery(
+          `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+           SELECT 'service', $1, '["messages","body"]', n::text, $2::vector FROM generate_series(1, 3) n`,
+          [instance, vector]
+        );
+        await postgresQuery(
+          `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+           VALUES ($1, 'service', 'messages', 3, 0)`,
+          [instance]
+        );
+        const { rows } = await postgresQuery<{ name: string }>(
+          "SELECT 'idx_pg_semantic_hnsw_hot_' || left(md5($1), 16) AS name",
+          [instance]
+        );
+        const name = String(rows[0]?.name);
+        const thin = `CREATE INDEX ${name} ON semantic_search_blob
+          USING hnsw ((embedding::vector(384)) vector_cosine_ops)
+          WHERE connector_instance_id = '${instance}' AND vector_dims(embedding) = 384`;
+        const dense = [{ name: `${name}_dense`, options: ["m=48", "ef_construction=128"] }];
+        await postgresQuery(thin);
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(instance), true, "the earlier index still answers");
+        const first = await maintain();
+        assert.deepEqual(await indexes(), dense);
+        const built = position(first, `building hot-source index ${name}_dense`);
+        assert.ok(
+          built >= 0 && built < position(first, `dropping hot-source index ${name}, a denser`),
+          `the earlier index goes only after the build: ${first.join(" | ")}`
+        );
+        // The server stopped after the build and before the drop.
+        await postgresQuery(thin);
+        const second = await maintain();
+        assert.deepEqual(await indexes(), dense);
+        assert.equal(position(second, "building hot-source index"), -1, "nothing is built again");
+        assert.equal(position(await maintain(), "hot-source index"), -1, "a later start changes nothing");
+
+        // The builder reads the size of a source from this table, so no test needs a million entries.
+        const setSize = (entries: number) =>
+          postgresQuery("UPDATE retained_size_stream SET record_count = $2 WHERE connector_instance_id = $1", [instance, entries]);
+        await setSize(1_000_001);
+        assert.equal(position(await maintain(), "hot-source index"), -1, "a dense index stays when its source grows");
+        await postgresQuery(`DROP INDEX ${name}_dense`);
+        await postgresQuery(thin);
+        assert.equal(position(await maintain(), "hot-source index"), -1, "over the limit a usable index is left alone");
+        assert.deepEqual(await indexes(), [{ name, options: null }]);
+        await postgresQuery(`DROP INDEX ${name}`);
+        await maintain();
+        assert.deepEqual(await indexes(), [{ name, options: ["m=16", "ef_construction=64"] }], "a new one gets the ordinary values");
+        await setSize(1_000_000);
+        await maintain();
+        assert.deepEqual(await indexes(), dense, "at the limit it is replaced by a dense one");
+      } finally {
+        if (min === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+        else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = min;
+      }
+    });
+  });
+  test("a comparison of every entry never goes through the index", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+      await postgresQuery(`CREATE INDEX idx_pg_semantic_hnsw_hot_exact_fixture ON semantic_search_blob
+        USING hnsw ((embedding::vector(384)) vector_cosine_ops)
+        WHERE connector_instance_id = 'cin_exact_plan' AND vector_dims(embedding) = 384`);
+      const usesIndex = (sql: string) =>
+        withPostgresTransaction(async (client) => {
+          // PostgreSQL then takes the index wherever it can.
+          await client.query("SET LOCAL enable_seqscan = off");
+          await client.query("SET LOCAL enable_sort = off");
+          await client.query("SET LOCAL plan_cache_mode = force_custom_plan");
+          const explain = await client.query(`EXPLAIN (COSTS OFF) ${sql}`, [
+            "cin_exact_plan", ['["messages","body"]'], vector, 4,
+          ]);
+          return explain.rows.some((row) => String(row["QUERY PLAN"]).includes("hnsw_hot_exact_fixture"));
+        });
+      assert.equal(await usesIndex(postgresSemanticScopedSql({ dims: 384, mayUseIndex: true })), true);
+      assert.equal(await usesIndex(postgresSemanticScopedSql({ dims: 384 })), false);
+    });
+  });
   test("hot builder covers every eligible connection, preserves a legacy name and retries a blocked candidate", async () => {
     await withTempDatabase(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
@@ -892,7 +991,7 @@ if (POSTGRES_URL) {
         assert.ok(nameA && nameB && newLegacyName);
         assert.notEqual(nameA, nameB, "sharing the first eight characters does not collide");
         await postgresQuery(`CREATE INDEX ${legacyName} ON semantic_search_blob
-          USING hnsw ((embedding::vector(384)) vector_cosine_ops)
+          USING hnsw ((embedding::vector(384)) vector_cosine_ops) WITH (m = 48, ef_construction = 128)
           WHERE connector_instance_id = 'cin_keep_legacy' AND vector_dims(embedding) = 384`);
         const legacyOID = await postgresQuery("SELECT to_regclass($1)::oid AS oid", [legacyName]);
         // Block the largest candidate's name with an unrelated index on a disposable table.

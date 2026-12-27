@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -89,6 +89,17 @@ test("what ~/.dataconnect holds today gives no notice", async (t) => {
   fill(join(home, ".dataconnect", "remote-access"));
   writeFileSync(join(home, ".dataconnect", "config.json"), "{}");
   assert.deepEqual(await findEarlierVersionData(appData, home), []);
+});
+
+test("nothing behind a linked ~/.dataconnect is named, because another tool may use it", async (t) => {
+  const { appData, home, root } = computer(t);
+  const otherTool = join(root, "other-tool");
+  const exported = join(appData, "exported_data");
+  fill(join(otherTool, "browser-profiles"));
+  writeFileSync(join(otherTool, "pdpp-connections.json"), "{}");
+  fill(exported);
+  symlinkSync(otherTool, join(home, ".dataconnect"), "junction");
+  assert.deepEqual(await findEarlierVersionData(appData, home), [exported]);
 });
 
 test("a folder that cannot be read counts as not found", async (t) => {

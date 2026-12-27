@@ -1200,6 +1200,7 @@ test("probe disabled (null) preserves legacy behavior: connector spawned, no pro
 // rather than let it collapse to connector_id) ──────────────────────────────
 
 interface PromotionHarnessOptions {
+  priorityClass?: "background" | "interactive";
   connectorId?: string;
   pendingBrowserSurfaceLaunches?: Map<string, RunNowOptions>;
   surfaceSubjectId?: string;
@@ -1209,6 +1210,7 @@ function setupPromotionHarness({
   connectorId = "other-managed",
   surfaceSubjectId,
   pendingBrowserSurfaceLaunches = new Map(),
+  priorityClass = "interactive",
 }: PromotionHarnessOptions = {}) {
   const surface: BrowserSurface = {
     backend: "neko",
@@ -1229,7 +1231,7 @@ function setupPromotionHarness({
     expires_at: "2026-05-12T12:40:02.000Z",
     fencing_token: 0,
     lease_id: "lease_queued",
-    priority_class: "interactive" as const,
+    priority_class: priorityClass,
     profile_key: "managed-profile",
     requested_at: "2026-05-12T12:10:02.000Z",
     run_id: "run_after_restart",
@@ -1304,6 +1306,17 @@ test("restart promotion restores connectorInstanceId from the persisted lease's 
     "connectorInstanceId must be restored from the persisted lease's surface_subject_id, not collapse to connector_id"
   );
 });
+
+for (const priorityClass of ["background", "interactive"] as const) {
+  test(`restart promotion keeps the ${priorityClass} priority, which decides where the browser shows`, async () => {
+    const { calls, manager } = setupPromotionHarness({ priorityClass });
+    await manager.promoteBrowserSurfaceLeasesAfterBoot();
+    assert.deepEqual(
+      calls.map(({ options }) => options.priorityClass),
+      [priorityClass]
+    );
+  });
+}
 
 test("restart promotion falls back to connector_id for a connector-wide lease (no surface_subject_id)", async () => {
   const { calls, manager } = setupPromotionHarness({ connectorId: "managed" });

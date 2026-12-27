@@ -24,6 +24,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["auth_failed","Northwind didn’t accept the sign-in.","Sign in again"],
     ["assistance_timed_out","The sign-in wasn’t finished.","Try again"],
     ["surface_start_failed","DataConnect could not start its browser.",null],
+    ["private_display_unavailable","This source opens a browser. Install Xvfb to sync it in the background, or choose Sync now.",null],
     ["rate_limited","Northwind asked DataConnect to slow down.",null],
     ["auth_blocked","Northwind didn’t let DataConnect sign in.","Sign in again"],
     ["static_secret_credential_unavailable","DataConnect could not find the saved sign-in details for Northwind.","Sign in again"],
@@ -48,7 +49,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     // With no sync coming by itself, the Sources surfaces add what to do about a slow-down.
     const surfaceSentence = reason === "rate_limited" ? `${sentence} Wait a while, then try again.` : sentence;
     // A slow-down has no history action, but the Sources surfaces show a quiet, unfilled retry (not Needs you).
-    const surfaceLabel = reason === "rate_limited" ? "Try again" : label;
+    const surfaceLabel = reason === "rate_limited" ? "Try again" : reason === "private_display_unavailable" ? "Sync now" : label;
     const words=sourceStatusWords(shared,{now:new Date()});
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;

@@ -19,6 +19,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
 import { pathToFileURL } from "node:url"
+import { hasWaitingMarker, withoutWaitingMarker, isSignedDesktopRelease, highestSignedRelease, WAITING_MARKER } from "./desktop-release.mjs"
 
 const REPO = "PDP-Connect/data-connect"
 const SIGNER_REPO = "vana-com/unity-surfaces"
@@ -90,6 +91,11 @@ export async function publishSignedMacos(tag, io, runId) {
   const before = publicRelease()
   if (!before) throw new Error(`${REPO} has no published release ${tag}`)
   unsignedInstallers(before)
+  if (before.prerelease && !hasWaitingMarker(before))
+    throw new Error(
+      `${tag} is an unmarked historical prerelease; not finalizing it. ` +
+        `If it is a new build whose notes lost the line ${WAITING_MARKER}, put that line back and run this again`
+    )
   const commit = io.commit(REPO, tag)
 
   let signed = io.release(SIGNER_REPO, signedTag)
@@ -110,7 +116,16 @@ export async function publishSignedMacos(tag, io, runId) {
     if (!signed) throw new Error(`Run ${runId} did not publish ${signedTag}`)
   }
 
-  for (const asset of signedInstallers(signed, before, commit)) {
+  let assets
+  try {
+    assets = signedInstallers(signed, before, commit)
+  } catch (error) {
+    throw new Error(
+      `${error.message}. No rerun can use this signed release. Look at it in ${SIGNER_REPO}; ` +
+        `if no signing is running and it is from an earlier try, delete it there by hand and run this again to sign anew`
+    )
+  }
+  for (const asset of assets) {
     const name = signedName(asset.name)
     const find = () => publicRelease().assets.find(a => a.name === name)
     const existing = find()
@@ -129,6 +144,31 @@ export async function publishSignedMacos(tag, io, runId) {
   for (const old of before.assets)
     if (!after.some(a => a.id === old.id && a.digest === old.digest))
       throw new Error(`${old.name} changed on ${tag} during publication`)
+
+  // Complete only after both public downloads verified. A crash after this
+  // edit is recoverable because a full release still goes through promotion.
+  const current = publicRelease()
+  if (!isSignedDesktopRelease({ ...current, prerelease: false }))
+    throw new Error(`${tag} has no full verified installer set; not finalizing`)
+  if (current.prerelease) {
+    if (!hasWaitingMarker(current))
+      throw new Error(`${tag} lost its waiting marker`)
+    io.completeRelease(tag, withoutWaitingMarker(current.body))
+  }
+  const choose = () => highestSignedRelease(io.releases())
+  const repair = () => {
+    const target = choose()
+    if (!target)
+      throw new Error("No fully signed desktop release; run finalize again")
+    if (io.latest() !== target) io.setLatest(target)
+  }
+  repair()
+  if (io.latest() !== choose()) repair()
+  if (io.latest() !== choose())
+    throw new Error("Latest changed during promotion; run finalize again")
+  // Reruns also re-request the site build: a prior dispatch may have failed
+  // after Latest was repaired. The site reads the current Latest, not tag.
+  io.updateSite()
 }
 
 const gh = (args, options) =>
@@ -153,6 +193,14 @@ export const githubIo = {
       throw error
     }
   },
+  releases: () => JSON.parse(gh(["api", "--paginate", "--slurp", `repos/${REPO}/releases?per_page=100`])).flat(),
+  completeRelease: (tag, body) => gh(["release", "edit", tag, "-R", REPO, "--draft=false", "--prerelease=false", "--latest=false", "--notes", body]),
+  latest: () => {
+    try { return JSON.parse(gh(["api", `repos/${REPO}/releases/latest`], {stdio:"pipe"})).tag_name }
+    catch(error) { if (/HTTP 404/.test(error.stderr)) return null; throw error }
+  },
+  setLatest: tag => gh(["release", "edit", tag, "-R", REPO, "--latest=true"]),
+  updateSite: () => gh(["workflow", "run", "site-follow.yml", "-R", REPO, "--ref", "main", "-f", "dry_run=false"]),
   commit: (repo, tag) =>
     gh(["api", `repos/${repo}/commits/tags/${tag}`, "--jq", ".sha"]).trim(),
   activeRuns: () =>
