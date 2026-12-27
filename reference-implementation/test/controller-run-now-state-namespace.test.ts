@@ -9,7 +9,6 @@ import test, { type TestContext } from "node:test";
 import type { ControllerOptions } from "../runtime/controller.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
-import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { buildStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
@@ -17,8 +16,6 @@ import { getSyncState, putSyncState } from "../server/records.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
-import { systemScope } from "../server/person-scope.ts";
-const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 
 /** Asserts index i exists and returns it typed — avoids noUncheckedIndexedAccess churn on calls[i] throughout this file. */
@@ -102,6 +99,7 @@ interface PendingDetailGapRowFixture {
   readonly attempt_count?: number | null;
   readonly connector_id?: string | null;
   readonly connector_instance_id?: string | null;
+  readonly last_attempt_at?: string | null;
   readonly last_error?: { readonly class?: unknown } | null;
   readonly next_attempt_after?: string | null;
   readonly reason?: string | null;
@@ -235,18 +233,8 @@ function detailGapStoreForContinuation(
   };
 }
 
-// Recovery-first work selection (`resolveEffectiveRecoveryOnly`, controller.ts)
-// now also consults the connection's own forward-evidence-debt bound
-// (fix-pre-provenance-terminal-generation-semantics), which reads a real
-// `connector_summary_evidence` row. A `pendingRecoveryGap()` fixture implies a
-// real prior run against a real registered connection (gaps are only ever
-// written by an actual run), so seed the minimal `connectors` /
-// `connector_instances` row plus a CURRENT, fresh `connector_summary_evidence`
-// row for `cin_recovery` — the realistic state such a connection would be in,
-// distinct from the "aged/historical evidence" case the debt bound exists to
-// bound (covered separately by the dispatch-governor and recovery-decision
-// suites).
-async function seedCurrentRecoveryConnection() {
+// The connection the pending details belong to.
+function seedRecoveryConnection() {
   const now = new Date().toISOString();
   getDb()
     .prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
@@ -259,37 +247,6 @@ async function seedCurrentRecoveryConnection() {
        ) VALUES ('cin_recovery', 'owner_1', ?, 'x', 'active', 'account', 'cin_recovery', '{}', ?, ?, NULL)`
     )
     .run(AMAZON, now, now);
-  // A genuinely fresh, real forward-evidence fact map — not a fabricated
-  // `connector_summary_evidence` row. The fold's own bootstrap/reconcile
-  // logic wipes any fact map with no backing `spine_events` row, so a real
-  // terminal event must be seeded and folded through the actual pipeline.
-  // The forward-evidence-debt predicate (fix-pre-provenance-terminal-
-  // generation-semantics, P1-A) reads the newest per-stream `evidence_as_of`
-  // from `stream_latest_facts`, so a "current, recently-collected" fixture
-  // must actually carry one via a real fold, or it reads as debt (empty fact
-  // map -> debt=true) and these recovery-first tests would incorrectly
-  // divert to forward mode.
-  getDb()
-    .prepare(
-      `INSERT INTO spine_events(
-         event_id, event_seq, event_type, occurred_at, recorded_at, scenario_id, trace_id,
-         actor_type, actor_id, object_type, object_id, status, run_id, connector_instance_id, manifest_generation, data_json, version
-       ) VALUES ('evt_seed_current_recovery', (SELECT COALESCE(MAX(event_seq),0)+1 FROM spine_events), 'run.completed', ?, ?, 'test', 'trace_seed_current_recovery', 'runtime', 'test-connector', 'run', 'run_seed_current_recovery', 'succeeded', 'run_seed_current_recovery', 'cin_recovery', 0, ?, '1')`
-    )
-    .run(
-      now,
-      now,
-      JSON.stringify({
-        collection_facts: {
-          reference_only: true,
-          schema_version: 1,
-          streams: [{ checkpoint: "committed", collected: 1, considered: 1, stream: "order_items" }],
-        },
-        connection_id: "cin_recovery",
-        connector_instance_id: "cin_recovery",
-      })
-    );
-  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, ["cin_recovery"]);
 }
 
 test("explicit connection state is handed to the connector run and yields incremental mode", async (t) => {
@@ -489,16 +446,10 @@ test("runNow forwards recoveryOnly to the runtime", async (t) => {
 
 test("runNow continues eligible recovery after a successful progress batch", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
-    // Recovery-first now reads pending gaps TWICE per runNow call: once as the
-    // pre-run recovery-first work-selection check, once as the post-run
-    // continuation check. Root call: pre-check sees the pending gap (so it
-    // launches recoveryOnly itself), post-run-check sees it recovered (empty).
-    // Continuation call (explicit recoveryOnly:true) skips its own pre-check
-    // probe entirely; its post-run-check also sees empty.
     detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()], [pendingRecoveryGap()], []]),
     runConnectorImpl: (opts) => {
       calls.push(opts);
@@ -522,10 +473,7 @@ test("runNow continues eligible recovery after a successful progress batch", asy
   await drainUntilIdle(controller);
 
   assert.equal(calls.length, 2);
-  // THE FIX: an eligible pending recovery gap already existed at root-call
-  // time, so recovery-first work selection makes the ROOT call itself
-  // recoveryOnly — not just the after-the-fact continuation.
-  assert.equal(at(calls, 0).recoveryOnly, true);
+  assert.equal(at(calls, 0).recoveryOnly, false, "what the person started reads the source");
   assert.equal(at(calls, 1).connectorInstanceId, "cin_recovery");
   assert.equal(at(calls, 1).recoveryOnly, true);
   assert.equal(at(calls, 1).triggerKind, "manual");
@@ -533,7 +481,7 @@ test("runNow continues eligible recovery after a successful progress batch", asy
 
 test("runNow continues eligible recovery after a terminalized poison item", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
@@ -562,7 +510,7 @@ test("runNow continues eligible recovery after a terminalized poison item", asyn
   await drainUntilIdle(controller);
 
   assert.equal(calls.length, 2);
-  assert.equal(at(calls, 0).recoveryOnly, true);
+  assert.equal(at(calls, 0).recoveryOnly, false);
   assert.equal(at(calls, 1).connectorInstanceId, "cin_recovery");
   assert.equal(at(calls, 1).recoveryOnly, true);
   assert.equal(at(calls, 1).triggerKind, "manual");
@@ -570,7 +518,7 @@ test("runNow continues eligible recovery after a terminalized poison item", asyn
 
 test("runNow continues eligible recovery after terminal known-gap progress", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
@@ -605,18 +553,18 @@ test("runNow continues eligible recovery after terminal known-gap progress", asy
   await drainUntilIdle(controller);
 
   assert.equal(calls.length, 2);
-  assert.equal(at(calls, 0).recoveryOnly, true);
+  assert.equal(at(calls, 0).recoveryOnly, false);
   assert.equal(at(calls, 1).connectorInstanceId, "cin_recovery");
   assert.equal(at(calls, 1).recoveryOnly, true);
   assert.equal(at(calls, 1).triggerKind, "manual");
 });
 
-test("runNow does not continue recovery when no detail gap made durable progress", async (t) => {
+test("a run that tried a detail in vain is not followed by one more for it", async (t) => {
   freshDb(t);
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
-    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()]]),
+    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap({ last_attempt_at: new Date().toISOString() })]]),
     runConnectorImpl: (opts) => {
       calls.push(opts);
       return Promise.resolve({
@@ -672,156 +620,88 @@ test("runNow does not continue recovery for owner-required pending work", async 
   assert.equal(calls.length, 1);
 });
 
-// ─── Recovery-first work selection for manual runNow (boundary correction) ──
+// ─── "Sync now" always reads; details get a run after it ────────────────────
 //
-// The scheduler dispatch-governor's recovery-first fix only covers SCHEDULED
-// dispatch. The two definitive live reproductions of the Gmail 10,264-gap
-// stall were OWNER MANUAL runNow calls (Sync now / owner-agent run routes),
-// which all converge on this same `runNow` and, before this fix, never
-// consulted existing recovery work before defaulting `recoveryOnly` to
-// `false` — a due manual run always claimed a fresh forward-walk page even
-// with a huge eligible non-pressure backlog sitting untouched. These cases
-// prove `runNow` now shares the same recovery-first selection
-// (`resolveRecoveryFirstMode` in recovery-decision.ts) as the scheduler, but
-// ONLY for an implicit, unscoped run.
-//
-// Two things do NOT disable recovery-first and must never be conflated with
-// an explicit work-mode choice:
-//   - `force: true` has one established, narrow meaning — bypass the
-//     provider-pressure cooldown gate (`assertNotSourcePressureCoolingOff`).
-//     It says nothing about work mode. A forced run with no other explicit
-//     intent still prefers eligible recovery work exactly like an unforced
-//     one.
-//   - Explicit `recoveryOnly` (either value) and explicit `resources`
-//     (scoped-stream targeting, e.g. a Slack channel backfill) both express
-//     genuine caller work intent and are never silently coerced.
-//
-// `detailGapStoreForContinuation` with a single-entry array acts as a fixed
-// store: every read (this selection's pre-check, and any post-run
-// continuation check) sees the same rows, since
-// `Math.min(instanceReadCount, rowsByCall.length - 1)` clamps to index 0.
+// Two live reproductions of the 10,264-detail stall were syncs a person started:
+// each read new pages for its whole time and never came to the details. Such a
+// run still reads, and is followed by one for the details alone while they are
+// due, unless the source has a schedule that does it between its slots.
 
-test("manual runNow with no explicit recoveryOnly and an eligible non-pressure gap backlog launches recoveryOnly", async (t) => {
+/** What one "Sync now" starts, as each run's `recoveryOnly`. */
+async function modesAfterSyncNow(
+  t: TestContext,
+  rows: readonly PendingDetailGapRowFixture[],
+  over: { options?: Record<string, unknown>; schedule?: boolean; result?: Record<string, unknown> } = {}
+): Promise<(boolean | undefined)[]> {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
-
+  seedRecoveryConnection();
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
-    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()]]),
+    detailGapStore: detailGapStoreForContinuation([rows]),
+    runConnectorImpl: (opts) => {
+      calls.push(opts);
+      return Promise.resolve({ detail_gaps: [], records_emitted: 1, status: "succeeded", ...over.result });
+    },
   });
-
+  if (over.schedule) {
+    await controller.upsertSchedule(AMAZON, { enabled: true, interval_seconds: 21_600 }, { connectorInstanceId: "cin_recovery" });
+  }
   await controller.runNow(AMAZON, {
     connectorInstanceId: "cin_recovery",
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
-    runId: "run_manual_default_with_gaps",
+    ...over.options,
   });
   await drainUntilIdle(controller);
+  return calls.map((call) => call.recoveryOnly);
+}
 
-  assert.equal(calls.length, 1);
-  assert.equal(
-    at(calls, 0).recoveryOnly,
-    true,
-    "an ordinary owner-triggered manual run (no explicit recoveryOnly, no force) must prefer existing eligible " +
-      "recovery work over a fresh forward-walk pass — the live Gmail 10,264-gap stall reproduction"
-  );
+test("Sync now reads the source, then one run fetches the details it did not come to", async (t) => {
+  assert.deepEqual(await modesAfterSyncNow(t, [pendingRecoveryGap()]), [false, true]);
 });
 
-test("manual runNow with no explicit recoveryOnly and zero eligible gaps runs normal forward collection", async (t) => {
-  freshDb(t);
-
-  const calls: RuntimeRunConnectorOptions[] = [];
-  const controller = makeController(calls, {
-    detailGapStore: detailGapStoreForContinuation([[]]),
-  });
-
-  await controller.runNow(AMAZON, {
-    connectorInstanceId: "cin_recovery",
-    manifest: AMAZON_MANIFEST,
-    ownerToken: "owner-token",
-    runId: "run_manual_default_no_gaps",
-  });
-  await drainUntilIdle(controller);
-
-  assert.equal(calls.length, 1);
-  assert.equal(
-    at(calls, 0).recoveryOnly,
-    false,
-    "no recovery backlog -> ordinary forward collection, not recovery-only"
-  );
+test("Sync now with force does the same: force only passes the pressure cooldown", async (t) => {
+  assert.deepEqual(await modesAfterSyncNow(t, [pendingRecoveryGap()], { options: { force: true } }), [false, true]);
 });
 
-test("explicit recoveryOnly:false from the caller is never overridden by recovery-first", async (t) => {
-  freshDb(t);
-
-  const calls: RuntimeRunConnectorOptions[] = [];
-  const controller = makeController(calls, {
-    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()]]),
-  });
-
-  await controller.runNow(AMAZON, {
-    connectorInstanceId: "cin_recovery",
-    manifest: AMAZON_MANIFEST,
-    ownerToken: "owner-token",
-    recoveryOnly: false,
-    runId: "run_manual_explicit_false",
-  });
-  await drainUntilIdle(controller);
-
-  assert.equal(calls.length, 1);
-  assert.equal(
-    at(calls, 0).recoveryOnly,
-    false,
-    "an explicit caller choice (even false) is a deliberate override and must win over the recovery-first default"
-  );
+test("Sync now on a source with a schedule leaves the details to the scheduler", async (t) => {
+  assert.deepEqual(await modesAfterSyncNow(t, [pendingRecoveryGap()], { schedule: true }), [false]);
 });
 
-test("force:true still selects eligible non-pressure recovery by default (force only bypasses the pressure cooldown gate)", async (t) => {
-  freshDb(t);
-  await seedCurrentRecoveryConnection();
-
-  const calls: RuntimeRunConnectorOptions[] = [];
-  const controller = makeController(calls, {
-    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()]]),
-  });
-
-  await controller.runNow(AMAZON, {
-    connectorInstanceId: "cin_recovery",
-    force: true,
-    manifest: AMAZON_MANIFEST,
-    ownerToken: "owner-token",
-    runId: "run_manual_force",
-  });
-  await drainUntilIdle(controller);
-
-  assert.equal(calls.length, 1);
-  assert.equal(
-    at(calls, 0).recoveryOnly,
-    true,
-    "force:true has no work-mode meaning — it only bypasses the provider-pressure cooldown gate, so an implicit " +
-      "unscoped forced run still prefers eligible recovery work exactly like an unforced one"
-  );
+test("Sync now with no detail due is one run", async (t) => {
+  assert.deepEqual(await modesAfterSyncNow(t, []), [false]);
 });
 
-test("force:true with zero eligible gaps runs normal forward collection", async (t) => {
-  freshDb(t);
+test("a caller that asked for reading alone gets that alone", async (t) => {
+  assert.deepEqual(await modesAfterSyncNow(t, [pendingRecoveryGap()], { options: { recoveryOnly: false } }), [false]);
+});
 
+test("details of a kind the last detail run did not touch start no further run after the next Sync now", async (t) => {
+  freshDb(t);
+  seedRecoveryConnection();
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
-    detailGapStore: detailGapStoreForContinuation([[]]),
+    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap({ attempt_count: 0 })]]),
+    runConnectorImpl: (opts) => {
+      calls.push(opts);
+      return Promise.resolve({
+        detail_gaps: [],
+        records_emitted: 1,
+        ...(opts.recoveryOnly ? { recovery_streams: [] } : {}),
+        status: "succeeded",
+      });
+    },
   });
-
-  await controller.runNow(AMAZON, {
-    connectorInstanceId: "cin_recovery",
-    force: true,
-    manifest: AMAZON_MANIFEST,
-    ownerToken: "owner-token",
-    runId: "run_manual_force_no_gaps",
-  });
-  await drainUntilIdle(controller);
-
-  assert.equal(calls.length, 1);
-  assert.equal(at(calls, 0).recoveryOnly, false, "no recovery backlog -> ordinary forward collection under force too");
+  for (const expected of [2, 3, 4]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each press follows the one before.
+    await controller.runNow(AMAZON, {
+      connectorInstanceId: "cin_recovery",
+      manifest: AMAZON_MANIFEST,
+      ownerToken: "owner-token",
+    });
+    await drainUntilIdle(controller);
+    assert.equal(calls.length, expected);
+  }
 });
 
 test("explicit resources/scoped streams preserve forward mode despite an eligible gap backlog", async (t) => {
@@ -859,7 +739,7 @@ test("explicit resources/scoped streams preserve forward mode despite an eligibl
   assert.equal(
     probeCalls.length,
     0,
-    "a scoped request should short-circuit the recovery-first probe entirely (no unnecessary durable read)"
+    "a scoped request asks nothing about left-over details"
   );
 });
 
@@ -893,8 +773,7 @@ test("explicit resources/scoped streams combined with recoveryOnly:true still ho
 //
 // collection-profile §5.6: a runtime MUST NOT schedule, request, or offer a
 // refetch of a `retryable: false` gap. An owner-triggered run is the manual
-// request boundary: the recovery-first default must not treat permanent loss as
-// eligible recovery work, and an explicit recovery-only request over nothing but
+// request boundary: permanent loss must not start a run for details, and an explicit recovery-only request over nothing but
 // permanent loss must be refused instead of launching a doomed recovery run.
 
 function permanentLossGap(overrides: Partial<PendingDetailGapRowFixture> = {}): PendingDetailGapRowFixture {
@@ -903,7 +782,7 @@ function permanentLossGap(overrides: Partial<PendingDetailGapRowFixture> = {}): 
 
 test("manual runNow with only permanent-loss gaps runs forward collection, not recoveryOnly", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
@@ -922,9 +801,9 @@ test("manual runNow with only permanent-loss gaps runs forward collection, not r
   assert.equal(at(calls, 0).recoveryOnly, false, "permanent loss is not eligible recovery work");
 });
 
-test("manual runNow with permanent-loss AND transient gaps still prefers recoveryOnly for the transient work", async (t) => {
+test("permanent-loss gaps do not keep the transient ones beside them from getting their run", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
@@ -939,13 +818,15 @@ test("manual runNow with permanent-loss AND transient gaps still prefers recover
   });
   await drainUntilIdle(controller);
 
-  assert.equal(calls.length, 1);
-  assert.equal(at(calls, 0).recoveryOnly, true, "a permanent row neither blocks nor starves transient recovery");
+  assert.deepEqual(
+    calls.map((call) => call.recoveryOnly),
+    [false, true]
+  );
 });
 
 test("explicit recoveryOnly:true over nothing but permanent-loss gaps is refused with permanent_loss", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
@@ -985,7 +866,7 @@ test("explicit recoveryOnly:true with no pending gap evidence at all is unchange
 
 // ─── bounded diagnostic reads must not gate recovery (real store) ─────────────
 //
-// The controller's recovery-first and explicit-recovery-only decisions read one
+// The controller's continuation and explicit-recovery-only decisions read one
 // connection's pending gaps. Older permanent loss must not fill that bounded read
 // and hide later recoverable work (nor, in the refusal check, make a connection
 // that DOES have recoverable work look like it has none).
@@ -1026,7 +907,7 @@ async function seedRealRecoveryGaps(permanentCount: number, transientCount: numb
 
 test("explicit recoveryOnly:true is NOT refused when recoverable work sits behind >100 older permanent rows", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
   const store = await seedRealRecoveryGaps(120, 1);
 
   const calls: RuntimeRunConnectorOptions[] = [];
@@ -1043,9 +924,9 @@ test("explicit recoveryOnly:true is NOT refused when recoverable work sits behin
   assert.equal(at(calls, 0).recoveryOnly, true);
 });
 
-test("implicit manual run prefers recovery when recoverable work sits behind >100 older permanent rows", async (t) => {
+test("the run after Sync now finds recoverable work behind >100 older permanent rows", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
   const store = await seedRealRecoveryGaps(120, 1);
 
   const calls: RuntimeRunConnectorOptions[] = [];
@@ -1057,13 +938,15 @@ test("implicit manual run prefers recovery when recoverable work sits behind >10
     runId: "run_implicit_behind_permanent",
   });
   await drainUntilIdle(controller);
-  assert.equal(calls.length, 1);
-  assert.equal(at(calls, 0).recoveryOnly, true, "the later recoverable gap makes recovery-first eligible");
+  assert.deepEqual(
+    calls.map((call) => call.recoveryOnly),
+    [false, true]
+  );
 });
 
 test("explicit recoveryOnly:true over >100 permanent rows and NO recoverable row is still refused", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
   const store = await seedRealRecoveryGaps(120, 0);
 
   const calls: RuntimeRunConnectorOptions[] = [];
@@ -1084,12 +967,11 @@ test("explicit recoveryOnly:true over >100 permanent rows and NO recoverable row
 
 // ─── recovery eligibility needs the real admission predicate, not a page of rows ──
 //
-// `hasEligibleNonPressureRecoveryWork` classifies rows with `classifyRecoveryGap`
-// and `resolveRecoveryAdmission` in JS. A bounded page of the OLDEST recoverable
+// `nextDetailTurnAt` classifies rows with `classifyRecoveryGap` and `resolveRecoveryAdmission` in JS. A bounded page of the OLDEST recoverable
 // rows can be entirely inadmissible (retryable pressure rows, rows still inside
 // their own retry floor, owner-required or connector-defect rows), so a later,
-// immediately eligible row was never seen: an implicit run picked forward
-// collection and the post-progress continuation stopped while recovery existed.
+// immediately eligible row was never seen and the continuation stopped while
+// recovery existed.
 // Eligibility must be established by paging until an admissible row is found or
 // the pending set is proven exhausted, with `resolveRecoveryAdmission` staying the
 // single source of truth. These tests drive the real controller and the real store.
@@ -1130,11 +1012,8 @@ async function seedGapGroups(groups: readonly GapGroup[]) {
 const FUTURE_FLOOR = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString();
 const ELIGIBLE_LATER: GapGroup = { count: 1, offsetSeconds: 10_000, prefix: "ok", reason: "retry_exhausted" };
 
-async function implicitRunMode(
-  groups: readonly GapGroup[],
-  runId: string,
-  force = false
-): Promise<boolean | undefined> {
+/** Whether a run for details follows a "Sync now". */
+async function detailRunFollows(groups: readonly GapGroup[], runId: string, force = false): Promise<boolean> {
   const store = await seedGapGroups(groups);
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, { detailGapStore: store });
@@ -1146,39 +1025,39 @@ async function implicitRunMode(
     runId,
   });
   await drainUntilIdle(controller);
-  assert.equal(calls.length, 1);
-  return at(calls, 0).recoveryOnly;
+  assert.equal(at(calls, 0).recoveryOnly, false);
+  return calls.length === 2 && at(calls, 1).recoveryOnly === true;
 }
 
-test("implicit run finds eligible work behind 120 older retryable PRESSURE rows", async (t) => {
+test("the run after Sync now finds eligible work behind 120 older retryable PRESSURE rows", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
-  // `force` only bypasses the provider-pressure cooldown gate; it does not pick the mode.
-  const mode = await implicitRunMode(
+  seedRecoveryConnection();
+  // `force` only bypasses the provider-pressure cooldown gate; it does not pick what a run does.
+  const follows = await detailRunFollows(
     [{ count: 120, offsetSeconds: 0, prefix: "pr", reason: "rate_limited" }, ELIGIBLE_LATER],
     "run_behind_pressure",
     true
   );
-  assert.equal(mode, true, "pressure rows are not non-pressure recovery; the later eligible row must still be found");
+  assert.equal(follows, true, "pressure rows are not non-pressure recovery; the later eligible row must still be found");
 });
 
-test("implicit run finds immediately eligible work behind 120 older rows still inside their retry floor", async (t) => {
+test("the run after Sync now finds immediately eligible work behind 120 older rows still inside their retry floor", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
-  const mode = await implicitRunMode(
+  seedRecoveryConnection();
+  const follows = await detailRunFollows(
     [
       { count: 120, nextAttemptAfter: FUTURE_FLOOR, offsetSeconds: 0, prefix: "fl", reason: "temporary_unavailable" },
       { count: 1, offsetSeconds: 10_000, prefix: "now", reason: "temporary_unavailable" },
     ],
     "run_behind_floors"
   );
-  assert.equal(mode, true, "no pressure gate is involved: the older rows are simply not admissible yet");
+  assert.equal(follows, true, "no pressure gate is involved: the older rows are simply not admissible yet");
 });
 
-test("implicit run finds eligible work behind older owner-required and connector-defect rows", async (t) => {
+test("the run after Sync now finds eligible work behind older owner-required and connector-defect rows", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
-  const mode = await implicitRunMode(
+  seedRecoveryConnection();
+  const follows = await detailRunFollows(
     [
       { count: 60, offsetSeconds: 0, prefix: "own", reason: "auth_failure" },
       { count: 60, offsetSeconds: 100, prefix: "def", reason: "quarantined" },
@@ -1186,22 +1065,22 @@ test("implicit run finds eligible work behind older owner-required and connector
     ],
     "run_behind_inadmissible_classes"
   );
-  assert.equal(mode, true, "owner_required and connector_defect rows are denied by admission, not eligible work");
+  assert.equal(follows, true, "owner_required and connector_defect rows are denied by admission, not eligible work");
 });
 
-test("control: 120 rows that are ALL inadmissible and nothing eligible still run forward collection", async (t) => {
+test("control: 120 rows that are ALL inadmissible start no run for details", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
-  const mode = await implicitRunMode(
+  seedRecoveryConnection();
+  const follows = await detailRunFollows(
     [{ count: 120, nextAttemptAfter: FUTURE_FLOOR, offsetSeconds: 0, prefix: "fl", reason: "temporary_unavailable" }],
     "run_all_inadmissible"
   );
-  assert.equal(mode, false, "exhausting the pending set without an admissible row means no recovery-first");
+  assert.equal(follows, false, "exhausting the pending set without an admissible row means no run for details");
 });
 
 test("post-progress continuation starts another recovery run when eligible work sits behind 120 inadmissible rows", async (t) => {
   freshDb(t);
-  await seedCurrentRecoveryConnection();
+  seedRecoveryConnection();
   const store = await seedGapGroups([
     { count: 120, nextAttemptAfter: FUTURE_FLOOR, offsetSeconds: 0, prefix: "fl", reason: "temporary_unavailable" },
     { count: 1, offsetSeconds: 10_000, prefix: "now", reason: "temporary_unavailable" },
@@ -1238,8 +1117,8 @@ test("post-progress continuation starts another recovery run when eligible work 
 // `listPendingGapsForConnector`. Eligibility is established by walking the pending gaps
 // in keyset pages. A full page of inadmissible rows from an adapter that gives no
 // cursor, ignores `after`, or answers with a backwards cursor cannot prove that no
-// eligible row exists beyond it. That is scan UNCERTAINTY: it must be reported and must
-// not choose forward collection (absence) or stop the continuation as if drained.
+// eligible row exists beyond it. That is scan UNCERTAINTY: it must be reported, not read
+// as drained.
 
 type PagedGapRow = PendingDetailGapRowFixture & { created_at?: string; gap_id?: string };
 
@@ -1269,7 +1148,17 @@ function inadmissiblePage(startIndex: number, withCursor: boolean): PagedGapRow[
 
 type PageStrategy = (callIndex: number, options: { after?: { createdAt: string; gapId: string } }) => PagedGapRow[];
 
-const UNPAGEABLE_STORES: ReadonlyArray<readonly [string, PageStrategy]> = [
+const UNPAGEABLE_STORES: ReadonlyArray<readonly [string, PageStrategy, string?]> = [
+  [
+    "the look-up itself fails, which must not become an unhandled rejection",
+    (callIndex) => {
+      if (callIndex > 0) {
+        throw new Error("the store is closed");
+      }
+      return inadmissiblePage(0, true);
+    },
+    "the store is closed",
+  ],
   ["rows carry no cursor metadata", () => inadmissiblePage(0, false)],
   ["the store ignores `after` and repeats the page", () => inadmissiblePage(0, true)],
   [
@@ -1290,29 +1179,10 @@ function pagedOverrideStore(strategy: PageStrategy): DetailGapReadStoreFixture {
   } as unknown as DetailGapReadStoreFixture;
 }
 
-for (const [label, strategy] of UNPAGEABLE_STORES) {
-  test(`implicit run reports recovery-scan uncertainty and launches nothing when ${label}`, async (t) => {
-    freshDb(t);
-    await seedCurrentRecoveryConnection();
-    const calls: RuntimeRunConnectorOptions[] = [];
-    const controller = makeController(calls, { detailGapStore: pagedOverrideStore(strategy) });
-    await assert.rejects(
-      () =>
-        controller.runNow(AMAZON, {
-          connectorInstanceId: "cin_recovery",
-          manifest: AMAZON_MANIFEST,
-          ownerToken: "owner-token",
-          runId: "run_unpageable_implicit",
-        }),
-      (err: unknown) => (err as { code?: string }).code === "recovery_scan_unsupported"
-    );
-    await drainUntilIdle(controller);
-    assert.equal(calls.length, 0, "uncertainty must not be read as absence and fall through to forward collection");
-  });
-
+for (const [label, strategy, report = "recovery_scan_unsupported"] of UNPAGEABLE_STORES) {
   test(`post-progress continuation does not stop silently or start forward when ${label}`, async (t) => {
     freshDb(t);
-    await seedCurrentRecoveryConnection();
+    seedRecoveryConnection();
     const calls: RuntimeRunConnectorOptions[] = [];
     const warnings: string[] = [];
     const errors: string[] = [];
@@ -1352,11 +1222,11 @@ for (const [label, strategy] of UNPAGEABLE_STORES) {
     });
     await drainUntilIdle(controller);
     assert.equal(calls.length, 1, "the continuation neither starts a run nor falls back to forward collection");
-    const reported = [...warnings, ...errors].filter((message) => message.includes("recovery_scan_unsupported"));
+    const reported = [...warnings, ...errors].filter((message) => message.includes(report));
     assert.equal(
       reported.length,
       1,
-      "the uncertainty is reported once with its distinct code, not as a generic run failure"
+      "the uncertainty is reported once as what it is, not as a generic run failure"
     );
     assert.equal(
       errors.some((message) => message.includes("run failed")),

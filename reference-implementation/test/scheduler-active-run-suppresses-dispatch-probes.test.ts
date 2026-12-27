@@ -121,7 +121,7 @@ function fakeAdmitRunConnection(): (input: {
     });
 }
 
-test("scheduler does not probe forward-evidence-debt (reconcile) for a connector instance with an already-active run", async () => {
+test("scheduler runs no dispatch probe for a connector instance with an already-active run", async () => {
   const spotifyManifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-active-run-probe-suppression-"));
   const connectorPath = join(tmpDir, "long-running-connector.mjs");
@@ -201,28 +201,18 @@ rl.on('line', (line) => {
           ownerToken,
         },
       ],
-      // The exact probe the live incident's reconcile sweep runs through
-      // (scheduler-manager-factory.ts wires the real
-      // reconcileDirtyConnectorSummaryEvidence call here). Counting calls
-      // while the run is active vs. after completion is the discriminator:
-      // BEFORE the fix, this fires on every ~TICK_INTERVAL_MS tick
-      // regardless of run state; AFTER the fix, it must be silent for the
-      // instance's entire in-flight duration.
-      getForwardEvidenceDebt: () => {
+      // The probe every evaluated tick makes. Counting calls while the run is
+      // active vs. after completion is the discriminator: an unguarded tick
+      // probes every ~TICK_INTERVAL_MS regardless of run state; a guarded one
+      // is silent for the instance's entire in-flight duration.
+      getSourcePressureGaps: () => {
         if (runIsActive) {
           probeCallsWhileRunning += 1;
         } else {
           probeCallsAfterCompletion += 1;
         }
-        return false;
+        return [];
       },
-      // The forward-evidence-debt probe is only reached when non-pressure
-      // recovery is otherwise eligible (dispatch-governor.ts's
-      // `probeForwardEvidenceDebt` call site) — a non-zero backlog here is
-      // required to actually exercise the probe this test is discriminating
-      // on, matching the live incident's connection (which had real pending
-      // gaps driving its own recovery/debt evaluation every tick).
-      getNonPressureRecoverableCount: async () => 1,
       getState: async () => null,
       onInteraction: async (interaction: unknown) => ({
         request_id: (interaction as { request_id: string }).request_id,
@@ -260,9 +250,8 @@ rl.on('line', (line) => {
       assert.equal(
         probeCallsWhileRunning,
         0,
-        "forward-evidence-debt probe (reconcile) must not fire for a connector instance with an active run — " +
-          "this is the exact live-incident mechanism: the probe's reconcile write and the active run's own " +
-          "per-record writes contend for the same in-process connector-instance mutex, producing spurious " +
+        "no dispatch probe may fire for a connector instance with an active run: a probe that writes contends with " +
+          "the run's own per-record writes for the same in-process connector-instance mutex, producing spurious " +
           "retryable ingest failures"
       );
 

@@ -25,6 +25,7 @@ function runtimeState(lastRunAt: number): DispatchGovernorRuntimeState {
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
     history: [],
+    lastRecoveryTime: new Map(),
     lastRunTime: new Map([[CONNECTOR, lastRunAt]]),
     notifiedCooldownIdentity: new Map(),
   };
@@ -33,9 +34,6 @@ function runtimeState(lastRunAt: number): DispatchGovernorRuntimeState {
 function governor(lastRunAt: number, savingStop: NonNullable<DispatchGovernorDeps["getSavingStop"]>) {
   return createDispatchGovernor({
     getSavingStop: savingStop,
-    getForwardEvidenceDebt: () => false,
-    getLastSuccessfulRunAt: () => null,
-    getNonPressureRecoverableCount: () => 0,
     getSourcePressureGaps: () => [],
     onHumanRequiredStateEscalation: () => {},
     runtime: runtimeState(lastRunAt),

@@ -5,16 +5,14 @@
 // suite proves the guard suppresses the probe CALL (probe-count oracle). This
 // suite proves the mechanism the live GroupMe UAT incident (run_1786410860909_1)
 // actually hit: a real `withConnectorInstanceWrite` mutex contention between the
-// evidence-reconcile probe and the in-flight run's own writes, surfaced as
+// evidence-reconcile probe of that time and the in-flight run's own writes, surfaced as
 // `ConnectorInstanceAdmissionError` (`connector_instance_busy`) — the exact
 // error class `repairCandidate` (connector-summary-evidence-engine.ts) catches
 // and that turns into a retryable, then systemic, `ingest_batch_storage_error`.
 //
-// `getForwardEvidenceDebt` here calls the REAL `withConnectorInstanceWrite` for
-// the same connector instance id a real in-flight run holds open — mirroring
-// `repairCandidate`'s own `withConnectorInstanceWrite(connectorInstanceId, ...)`
-// call (scheduler-manager-factory.ts wires the real
-// `reconcileDirtyConnectorSummaryEvidence`, which reaches `repairCandidate`).
+// `getSourcePressureGaps`, the probe every evaluated tick makes, here calls the
+// REAL `withConnectorInstanceWrite` for the same connector instance id a real
+// in-flight run holds open, as the probe of that incident did.
 // `PDPP_INGEST_LOCK_WAIT_MS` is set short so a real contention (if the guard
 // were absent) resolves fast and deterministically, matching
 // connector-instance-write-coordinator.test.ts's own pattern for proving
@@ -149,7 +147,7 @@ async function withShortLockWait<T>(waitMs: number, operation: () => Promise<T>)
   }
 }
 
-test("guarded scheduler: a real in-flight run's held write lock never contends with the evidence-reconcile probe", async () => {
+test("guarded scheduler: a real in-flight run's held write lock never contends with a dispatch probe", async () => {
   await withShortLockWait(150, async () => {
     const spotifyManifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-lock-contention-"));
@@ -232,20 +230,19 @@ rl.on('line', (line) => {
             ownerToken,
           },
         ],
-        // Mirrors repairCandidate's real call
-        // (connector-summary-evidence-engine.ts): reconcile takes the SAME
-        // per-instance write-coordinator lock the run itself holds. If the
+        // Takes the SAME per-instance write-coordinator lock the run itself
+        // holds, as a probe that repairs what it reads does. If the
         // scheduler's guard did not suppress this probe for an active-run
         // instance, this call would race the run's held lock and — once
         // PDPP_INGEST_LOCK_WAIT_MS elapses — throw ConnectorInstanceAdmissionError
         // (connector_instance_busy), the exact live-incident mechanism.
-        getForwardEvidenceDebt: async () => {
+        getSourcePressureGaps: async () => {
           if (runIsActive) {
             probeCallsWhileRunning += 1;
           }
           // Deliberately caught and counted here, not left to propagate: the
-          // real dispatch-governor.ts probeForwardEvidenceDebt call site
-          // swallows any throw from getForwardEvidenceDebt (fail-closed). If
+          // real dispatch-governor.ts call site swallows any throw from this
+          // probe. If
           // this admission error were allowed to propagate instead, the
           // governor's catch would eat it silently and admissionErrors would
           // stay empty regardless of whether the guard held — the oracle
@@ -255,15 +252,8 @@ rl.on('line', (line) => {
           } catch (err) {
             admissionErrors.push(err);
           }
-          return false;
+          return [];
         },
-        // The forward-evidence-debt probe is only reached when non-pressure
-        // recovery is otherwise eligible (dispatch-governor.ts's
-        // `probeForwardEvidenceDebt` call site) — a non-zero backlog here is
-        // required to actually exercise the probe this test is discriminating
-        // on, matching the live incident's connection (which had real pending
-        // gaps driving its own recovery/debt evaluation every tick).
-        getNonPressureRecoverableCount: async () => 1,
         getState: async () => null,
         onInteraction: async (interaction: unknown) => ({
           request_id: (interaction as { request_id: string }).request_id,
@@ -328,7 +318,7 @@ rl.on('line', (line) => {
   });
 });
 
-test("regression control: an UNGUARDED reconcile probe against a real held run lock DOES throw connector_instance_busy", async () => {
+test("regression control: an UNGUARDED writing probe against a real held run lock DOES throw connector_instance_busy", async () => {
   // Negative control proving the oracle above is discriminating (not
   // vacuously green): with no scheduler guard involved at all, a bare
   // concurrent withConnectorInstanceWrite call against an instance whose

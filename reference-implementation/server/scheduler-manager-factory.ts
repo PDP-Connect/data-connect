@@ -18,7 +18,8 @@ import { isHealthRelevant as isAttentionHealthRelevant } from "../runtime/attent
 import { attentionIdFor } from "../runtime/attention-writer.ts";
 import type { ConnectorEnvironmentPolicy } from "../runtime/connector-child-environment.ts";
 import { getScheduleIneligibilityReason, resolveDefaultConnectorPath } from "../runtime/controller.ts";
-import { hasForwardEvidenceDebt, isRecoverableDetailGapRow } from "../runtime/recovery-decision.ts";
+import { isRecoverableDetailGapRow } from "../runtime/recovery-decision.ts";
+import { nextDetailTurnAt, type RecoverableDetail, type RecoveryTurn } from "../runtime/recovery-due.ts";
 import { matchesRecoveryInstance } from "../runtime/scheduler/recovery-instance-scope.ts";
 import type {
   ConnectorError,
@@ -35,10 +36,8 @@ import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressur
 import { getConnectorManifest } from "./auth.ts";
 import { buildConnectionScopedRunEnvResolver } from "./connection-scoped-run-env.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
-import { getConnectorSummaryEvidence, reconcileDirtyConnectorSummaryEvidence } from "./connector-summary-read-model.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { systemScope } from "./person-scope.ts";
 import { getSyncState, putSyncState } from "./records.ts";
 import { getConnectorAttentionProjection, getConnectorSummaryForRoute } from "./ref-control.ts";
 import { createSourceHolds } from "./source-holds.ts";
@@ -117,6 +116,7 @@ type ConnectorInstanceStore = Parameters<typeof admitOwnerRunConnection>[0]["con
 type ConnectorInstanceCredentialStore = StaticSecretCredentialStore;
 
 interface PendingGapReadOptions {
+  readonly after?: { readonly createdAt: string; readonly gapId: string };
   readonly connectorInstanceId?: string;
   readonly excludeReasons?: readonly string[];
   readonly limit: number;
@@ -147,12 +147,12 @@ function readProbeGaps(
   store: GapStore,
   connectorId: string,
   instanceKey: string,
-  reasonScope: { readonly excludeReasons?: readonly string[]; readonly reasons?: readonly string[] }
+  page: Pick<PendingGapReadOptions, "after" | "limit" | "reasons">
 ): Promise<readonly GapRow[]> {
   const options: PendingGapReadOptions = {
-    ...reasonScope,
+    ...(page.reasons ? {} : { excludeReasons: [...SOURCE_PRESSURE_GAP_REASONS] }),
+    ...page,
     connectorInstanceId: instanceKey,
-    limit: RECOVERY_PROBE_READ_LIMIT,
     recoverableOnly: true,
   };
   return typeof store.listPendingGapsForConnectorInstance === "function"
@@ -160,15 +160,7 @@ function readProbeGaps(
     : store.listPendingGapsForConnector(connectorId, options);
 }
 
-interface GapRow {
-  readonly attempt_count?: unknown;
-  readonly connector_instance_id?: unknown;
-  readonly last_attempt_at?: unknown;
-  readonly next_attempt_after?: unknown;
-  readonly reason?: unknown;
-  readonly retryable?: boolean | null;
-  readonly updated_at?: unknown;
-}
+type GapRow = RecoverableDetail;
 
 interface Interaction {
   readonly connector_display_name?: unknown;
@@ -188,12 +180,6 @@ interface SchedulerManagerOptions {
   readonly controller: Controller;
   readonly createConnectorInstanceCredentialStore: () => ConnectorInstanceCredentialStore;
   readonly createConnectorInstanceStore: () => ConnectorInstanceStore;
-  readonly getLatestConnectorRunSummary: (
-    connectorId: string,
-    ownerSubjectId: string,
-    status: string,
-    connectorInstanceId?: string | null
-  ) => Promise<{ last_at?: string | null } | null>;
   readonly getManifestRefreshPolicy: (
     manifest: SchedulerManifest
   ) => Parameters<typeof getScheduleIneligibilityReason>[0];
@@ -266,38 +252,18 @@ export function mapPressureGaps(
   return gaps;
 }
 
-export function countNonPressureGaps(rows: readonly GapRow[], instanceKey: string, defaultInstanceId: string): number {
-  let count = 0;
-  for (const row of rows) {
-    if (!isRecoverableDetailGapRow(row)) {
-      continue;
-    }
-    if (typeof row.reason === "string" && SOURCE_PRESSURE_GAP_REASONS.has(row.reason)) {
-      continue;
-    }
-    if (!matchesRecoveryInstance(row.connector_instance_id, instanceKey, defaultInstanceId)) {
-      continue;
-    }
-    count += 1;
-  }
-  return count;
-}
-
 /**
- * Durable non-pressure recovery probe for one connection: how many pending gaps
- * are drainable recovery work. Shared by both scheduler wirings so the bounded
- * read and its predicates have exactly one definition.
+ * When details an earlier run left behind are next worth a run of their own, for one connection. Shared by both
+ * scheduler wirings so the read and its predicates have exactly one definition.
  */
-export async function probeNonPressureRecoverableCount(
+export function probeNextDetailTurnAt(
   store: GapStore,
   connectorId: string,
-  connectorInstanceId: string | undefined
-): Promise<number> {
-  const instanceKey = connectorInstanceId || connectorId;
-  const rows = await readProbeGaps(store, connectorId, instanceKey, {
-    excludeReasons: [...SOURCE_PRESSURE_GAP_REASONS],
-  });
-  return countNonPressureGaps(rows ?? [], instanceKey, connectorId);
+  connectorInstanceId: string,
+  lastRecovery: RecoveryTurn | null,
+  nowMs: number
+): Promise<number | null> {
+  return nextDetailTurnAt((page) => readProbeGaps(store, connectorId, connectorInstanceId, page), { lastRecovery, nowMs });
 }
 
 /** Durable source-pressure projection for one connection's cross-run cooldown. */
@@ -307,7 +273,10 @@ export async function probeSourcePressureGaps(
   connectorInstanceId: string | undefined
 ): Promise<PressureGap[]> {
   const instanceKey = connectorInstanceId || connectorId;
-  const rows = await readProbeGaps(store, connectorId, instanceKey, { reasons: [...SOURCE_PRESSURE_GAP_REASONS] });
+  const rows = await readProbeGaps(store, connectorId, instanceKey, {
+    limit: RECOVERY_PROBE_READ_LIMIT,
+    reasons: [...SOURCE_PRESSURE_GAP_REASONS],
+  });
   return mapPressureGaps(rows ?? [], instanceKey, connectorId);
 }
 
@@ -678,7 +647,6 @@ export function createReferenceSchedulerManager({
   createConnectorInstanceStore,
   createConnectorInstanceCredentialStore,
   storageTargetForConnectorNamespace,
-  getLatestConnectorRunSummary,
   getManifestRefreshPolicy,
 }: SchedulerManagerOptions) {
   const sourceHolds = createSourceHolds(schedulerStore);
@@ -836,86 +804,14 @@ export function createReferenceSchedulerManager({
       // scheduler's own runtime.activeRuns guard prevents double-dispatch
       // from within the scheduler.
       ...(managedRunner === undefined ? {} : { runManagedConnectorViaController: managedRunner }),
-      getForwardEvidenceDebt: async (connectorId, connectorInstanceId, scheduleIntervalMs) => {
-        // Forward-evidence-debt bound for recovery-first selection
-        // (fix-pre-provenance-terminal-generation-semantics): bounds the
-        // otherwise-unbounded recovery-first priority so an existing
-        // non-pressure recovery backlog can never starve forward (fact-
-        // carrying) collection indefinitely.
-        //
-        // Reconciles just this one connection (the same scoped, cheap repair
-        // every other single-connection read uses) so the debt predicate
-        // reads a genuinely current evidence row, then passes the WHOLE row
-        // through — the predicate itself derives the newest per-stream
-        // `evidence_as_of` from `stream_latest_facts`, never the
-        // observation-timestamp `terminal_facts.as_of`.
-        //
-        // Fail-CLOSED to `false` (no debt) on error: a false positive would
-        // divert every failing tick to forward collection instead of
-        // draining recovery, which is a strictly worse failure mode than
-        // occasionally missing one debt-bounded forward run.
-        try {
-          const instanceId = connectorInstanceId || connectorId;
-          const repairScope = systemScope("repair summary evidence for connections the scheduler ran");
-          await reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]);
-          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
-          return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger.error({ err: message }, `[scheduler] forward-evidence-debt probe failed for ${connectorId}`);
-          return false;
-        }
-      },
-      // Durable cross-path "latest successful run at" probe, read from the spine
-      // run timeline so it sees EVERY success — including manual/owner
-      // `controller.runNow` runs, which write a `run_history` row via the
-      // generalized run.started/terminal writer (server/stores/
-      // run-history-writer.ts) but are NOT `scheduler_managed` and so stay
-      // invisible to `listRunHistory`'s cadence/backoff callers. Lets
-      // the back-off gate clear a stale failure streak when a genuine success
-      // has occurred since, so automation resumes. Returns null on no success or
-      // probe error (never fabricates a success that would suppress back-off).
-      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
-        try {
-          const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);
-          const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
-          return Number.isFinite(at) ? at : null;
-        } catch (err) {
-          logger.error(
-            { err: err instanceof Error ? err.message : String(err) },
-            `[scheduler] last-success spine probe failed for ${connectorId}`
-          );
-          return null;
-        }
-      },
-      getNonPressureRecoverableCount: async (connectorId, connectorInstanceId) => {
-        // Durable non-pressure recovery probe for the cross-run eligibility split
-        // (SLVP-ideal §4.3). Counts pending detail gaps for this connector instance
-        // whose reason is NOT in SOURCE_PRESSURE_GAP_REASONS (i.e. run_cap_deferred,
-        // retry_exhausted, temporary_unavailable, null, etc.). A non-zero count
-        // allows a recovery-only launch while a source-pressure cooldown is active —
-        // draining non-congested work without touching the forward walk.
-        //
-        // Uses the same `listPendingGapsForConnector` read as the pressure probe so
-        // both probes share a single bounded scan. Instance scoping mirrors the
-        // pressure probe: `listPendingGapsForConnector` spans every instance of the
-        // connector type; the `connector_instance_id` filter keeps cooldown
-        // per-source.
-        //
-        // Fail-CLOSED to 0 on error: unlike the pressure probe (which fails open so
-        // an unreadable store cannot silently pause a schedule), a false positive here
-        // would launch a recovery run INTO an active cooldown window. When unsure
-        // whether recovery work exists, do not bypass the cooldown — the next clean
-        // tick recovers it.
-        try {
-          const store = getDefaultConnectorDetailGapStore() as unknown as GapStore;
-          return await probeNonPressureRecoverableCount(store, connectorId, connectorInstanceId);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger.error({ err: message }, `[scheduler] non-pressure recovery probe failed for ${connectorId}`);
-          return 0;
-        }
-      },
+      getNextDetailTurnAt: (connectorId, connectorInstanceId, lastRecovery, nowMs) =>
+        probeNextDetailTurnAt(
+          getDefaultConnectorDetailGapStore() as unknown as GapStore,
+          connectorId,
+          connectorInstanceId,
+          lastRecovery,
+          nowMs
+        ),
       getSourcePressureGaps: async (connectorId, connectorInstanceId) => {
         // Durable source-pressure projection for the cross-run cooldown. Reads
         // pending detail gaps from `connector_detail_gaps`, keeps only the

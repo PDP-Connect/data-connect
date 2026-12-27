@@ -340,14 +340,12 @@ function governorHarness(history: RunRecord[]) {
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
     history,
+    lastRecoveryTime: new Map(),
     lastRunTime: new Map(),
     notifiedCooldownIdentity: new Map(),
   };
   const escalations: Array<{ info: Parameters<DispatchEscalationHandler>[0]; ticket: DispatchTicket | undefined }> = [];
   const governor = createDispatchGovernor({
-    getForwardEvidenceDebt: async () => false,
-    getLastSuccessfulRunAt: async () => null,
-    getNonPressureRecoverableCount: async () => 0,
     getSourcePressureGaps: async () => [],
     onHumanRequiredStateEscalation: (info, ticket) => {
       escalations.push({ info, ticket });

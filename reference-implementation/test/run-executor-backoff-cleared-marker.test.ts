@@ -114,6 +114,7 @@ interface Harness {
 interface HarnessOptions {
   readonly managedResult?: NonNullable<Awaited<ReturnType<RunManagedConnectorViaController>>>;
   readonly onRunComplete?: (record: RunRecord) => void;
+  readonly persistLastRunTime?: RunExecutorDeps["persistLastRunTime"];
   readonly schedulerStore?: NonNullable<RunExecutorDeps["schedulerStore"]>;
 }
 
@@ -137,9 +138,9 @@ function makeHarness(runtime: RunExecutorRuntimeState, options: HarnessOptions =
     maxRunWallClockMs: 0,
     onInteraction: async () => ({ status: "cancelled" }),
     onRunComplete: notifyCompletion,
-    persistLastRunTime: () => {
+    persistLastRunTime: options.persistLastRunTime ?? (() => {
       // Last-run stamping is out of scope for the marker oracle.
-    },
+    }),
     // Mirrors scheduler.ts::recordAndNotify (history append + completion
     // notification) so marker emission is observed with production ordering.
     recordAndNotify: (record) => {
@@ -369,3 +370,32 @@ test(
     assert.equal(runtime.announcedBackoffClass.has(CONNECTOR_INSTANCE_ID), false);
   })
 );
+
+for (const managed of [false, true]) {
+  test(
+    `a successful ${managed ? "managed " : ""}run for left-over details ends no back-off and is stamped as what it was`,
+    withTmpDir(async (tmpDir) => {
+      const runtime = freshRuntime();
+      runtime.announcedBackoffClass.set(CONNECTOR_INSTANCE_ID, "terminal:authentication_error");
+      const stamped: unknown[] = [];
+      const harness = makeHarness(runtime, {
+        ...(managed
+          ? { managedResult: { run_id: "run_managed_details", status: "succeeded", trace_id: "trace_managed_details" } }
+          : {}),
+        persistLastRunTime: (_connectorId, _connectorInstanceId, _ms, recoveryOnly) => {
+          stamped.push(recoveryOnly);
+        },
+      });
+
+      await harness.launchRun(schedule(writeSucceedingConnector(tmpDir)), false, SCHEDULED_POLICY, { recoveryOnly: true });
+
+      assert.deepEqual(
+        runtime.history.map((record) => [record.status, record.recoveryOnly]),
+        [["succeeded", true]],
+        "the source has not read its list again, so the back-off stands"
+      );
+      assert.equal(runtime.announcedBackoffClass.get(CONNECTOR_INSTANCE_ID), "terminal:authentication_error");
+      assert.deepEqual(stamped, [true]);
+    })
+  );
+}

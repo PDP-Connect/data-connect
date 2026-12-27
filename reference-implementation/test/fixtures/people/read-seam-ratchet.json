@@ -182,7 +182,7 @@
 		},
 		"server/scheduler-manager-factory.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
-			"fn createReferenceSchedulerManager | { controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveDefaultConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) , createConnectorInstanceStore , createConnectorInstanceCredentialStore , storageTargetForConnectorNamespace , getLatestConnectorRunSummary , getManifestRefreshPolicy } : SchedulerManagerOptions @ export function createReferenceSchedulerManager ( { controller , connectorEnvironmentPolicy": 1
+			"fn createReferenceSchedulerManager | { controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveDefaultConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) , createConnectorInstanceStore , createConnectorInstanceCredentialStore , storageTargetForConnectorNamespace , getManifestRefreshPolicy } : SchedulerManagerOptions @ export function createReferenceSchedulerManager ( { controller , connectorEnvironmentPolicy": 1
 		},
 		"server/search-hybrid.ts": {
 			"fn buildSemanticSearchArgs | getOwnerSubjectId : args . getOwnerSubjectId @ return { buildOwnerReadGrantForManifest ( manifest : SemanticManifest )": 2,

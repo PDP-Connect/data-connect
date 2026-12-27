@@ -2,14 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A manual "Sync now" reaches the controller's forward-evidence-debt probe while the request that asked for it is still
- * being handled. The probe repairs the connection's summary evidence, and that repair acts for the connection's owner,
- * which a request may not do. If the probe ran inside the request, the repair would be refused, the connection's
- * evidence would be marked failed, and the run would divert to forward collection instead of draining recovery.
- *
- * This drives the real route handler (`POST /_ref/connections/:id/run`) into the real controller, once outside a request
- * and once inside `runAsRequest` (what the transport does for every request), and asserts the run makes the same
- * choice and the evidence stays healthy.
+ * "Sync now" through the real route handler (`POST /_ref/connections/:id/run`) into the real controller, once outside a
+ * request and once inside `runAsRequest` (what the transport does for every request): it reads the source although
+ * details wait, and a run for those details follows.
  */
 
 import assert from "node:assert/strict";
@@ -19,9 +14,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
-import { getConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { runAsRequest, systemScope } from "../server/person-scope.ts";
+import { runAsRequest } from "../server/person-scope.ts";
 import type { MountRefConnectorsContext } from "../server/routes/ref-connectors.ts";
 import { mountRefConnectionRun } from "../server/routes/ref-connectors.ts";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
@@ -29,7 +23,6 @@ import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 const AMAZON = "amazon";
 const CONNECTION = "cin_recovery";
 const OWNER = "owner_1";
-const TEST_SYSTEM_SCOPE = systemScope("read the evidence the controller probe repaired, in a test");
 
 const AMAZON_MANIFEST = {
   connector_id: AMAZON,
@@ -45,15 +38,9 @@ const AMAZON_MANIFEST = {
   version: "1.0.0",
 };
 
-function at<T>(items: readonly T[], index: number): T {
-  const item = items[index];
-  assert.ok(item, `expected an element at index ${index}`);
-  return item;
-}
-
 function freshDb(t: TestContext) {
   closeDb();
-  const dir = mkdtempSync(join(tmpdir(), "pdpp-probe-in-request-"));
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-sync-now-reads-"));
   t.after(() => {
     try {
       __resetControllerInteractionStateForTests();
@@ -66,11 +53,7 @@ function freshDb(t: TestContext) {
   __resetControllerInteractionStateForTests();
 }
 
-/**
- * A connection with a fresh terminal event and a pending recovery gap, but no repaired evidence yet: the probe's own
- * repair is what makes the evidence current, so a refused repair changes the debt answer.
- */
-function seedUnrepairedRecoveryConnection() {
+function seedConnection() {
   const now = new Date().toISOString();
   getDb()
     .prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
@@ -83,27 +66,6 @@ function seedUnrepairedRecoveryConnection() {
        ) VALUES (?, ?, ?, 'x', 'active', 'account', ?, '{}', ?, ?, NULL)`
     )
     .run(CONNECTION, OWNER, AMAZON, CONNECTION, now, now);
-  getDb()
-    .prepare(
-      `INSERT INTO spine_events(
-         event_id, event_seq, event_type, occurred_at, recorded_at, scenario_id, trace_id,
-         actor_type, actor_id, object_type, object_id, status, run_id, connector_instance_id, manifest_generation, data_json, version
-       ) VALUES ('evt_seed_probe_in_request', (SELECT COALESCE(MAX(event_seq),0)+1 FROM spine_events), 'run.completed', ?, ?, 'test', 'trace_seed_probe_in_request', 'runtime', 'test-connector', 'run', 'run_seed_probe_in_request', 'succeeded', 'run_seed_probe_in_request', ?, 0, ?, '1')`
-    )
-    .run(
-      now,
-      now,
-      CONNECTION,
-      JSON.stringify({
-        collection_facts: {
-          reference_only: true,
-          schema_version: 1,
-          streams: [{ checkpoint: "committed", collected: 1, considered: 1, stream: "order_items" }],
-        },
-        connection_id: CONNECTION,
-        connector_instance_id: CONNECTION,
-      })
-    );
 }
 
 const pendingGap = {
@@ -204,7 +166,7 @@ function runRouteHandler(controller: ReturnType<typeof createController>): FakeR
 
 async function syncNow(t: TestContext, { inRequest }: { inRequest: boolean }) {
   freshDb(t);
-  seedUnrepairedRecoveryConnection();
+  seedConnection();
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = createController({
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
@@ -230,29 +192,14 @@ async function syncNow(t: TestContext, { inRequest }: { inRequest: boolean }) {
   const request = { body: {}, params: { connectorInstanceId: CONNECTION }, query: {}, readAuthority };
   const res = newResponse();
   await (inRequest ? runAsRequest(() => handler(request, res)) : handler(request, res));
+  // The second drain waits for the run that the first one's end started.
   await controller.drainActiveRuns(1000);
-  const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, CONNECTION);
-  return { calls, evidence, res };
+  await controller.drainActiveRuns(1000);
+  return { modes: calls.map((call) => call.recoveryOnly), status: res.statusCode };
 }
 
-test("Sync now outside a request: a recovery backlog with healthy evidence runs recovery-only", async (t) => {
-  const { calls, evidence, res } = await syncNow(t, { inRequest: false });
-  assert.equal(res.statusCode, 202);
-  assert.equal(calls.length, 1);
-  assert.equal(at(calls, 0).recoveryOnly, true);
-  assert.equal(evidence?.terminal_facts.state, "current");
-});
-
-test("Sync now handled inside a request makes the same choice, and the evidence is not marked failed", async (t) => {
-  const outside = await syncNow(t, { inRequest: false });
-  const inside = await syncNow(t, { inRequest: true });
-  assert.equal(inside.res.statusCode, 202);
-  assert.equal(inside.calls.length, 1);
-  assert.equal(
-    at(inside.calls, 0).recoveryOnly,
-    at(outside.calls, 0).recoveryOnly,
-    "the debt answer inside a request matches the one outside"
-  );
-  assert.equal(inside.evidence?.terminal_facts.state, "current", "the repair was not refused and marked failed");
-  assert.notEqual(inside.evidence?.state, "failed");
-});
+for (const inRequest of [false, true]) {
+  test(`Sync now ${inRequest ? "inside" : "outside"} a request reads, then fetches the waiting details`, async (t) => {
+    assert.deepEqual(await syncNow(t, { inRequest }), { modes: [false, true], status: 202 });
+  });
+}

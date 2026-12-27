@@ -577,10 +577,9 @@ test("success -> settled failure -> active retry: report reflects the settled fa
 });
 
 // Live defect fix (2026-07-17): a connector with a durable non-pressure
-// recovery backlog (e.g. a large Gmail attachment-hydration queue) is
-// dispatched `recovery_only` on every scheduled/unscoped-manual run for as
-// long as that backlog persists (`resolveEffectiveRecoveryOnly`,
-// `runtime/controller.ts`). A recovery-only run's own `collection_facts` is
+// recovery backlog (e.g. a large Gmail attachment-hydration queue) gets
+// `recovery_only` runs between its schedule's slots for as long as that
+// backlog persists (`runtime/recovery-due.ts`). A recovery-only run's own `collection_facts` is
 // ALWAYS `null` by design (`buildCollectionFacts`'s `recoveryOnly` branch) —
 // not because measurement failed, but because none was attempted for any
 // stream, list-pass or detail-recovered. Before this fix,

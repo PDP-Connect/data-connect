@@ -861,7 +861,7 @@ function historyImportRows(): [id: string, run: string, status: string, at: stri
   const [a, b, other] = HISTORY_IDS;
   return [
     ...Array.from({ length: HISTORY_IMPORT_ROWS }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `part-${n}`, "succeeded", at(n), at(n), null, part(n)]),
-    [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"asked_person":true,"recovery_only":true}'],
+    [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"asked_person":true,"recovery_only":true,"recovery_streams":["stream_x"]}'],
     [a, "cut", "failed", at(HISTORY_IMPORT_ROWS + 1), at(HISTORY_IMPORT_ROWS + 1), "controller_restarted", CUT_FACTS],
     [a, "going", "running", at(HISTORY_IMPORT_ROWS + 2), null, null, "{}"],
     ...Array.from({ length: 5 }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `tick-${n}`, "skipped", at(HISTORY_IMPORT_ROWS + 3 + n), at(HISTORY_IMPORT_ROWS + 3 + n), null, "{}"]),
@@ -906,10 +906,16 @@ async function assertHistoryImportRuns(store: SchedulerStore): Promise<void> {
     },
     "and what says whether the source may start by itself, without the gaps nobody can act on"
   );
+  assert.deepEqual(first.slice(0, 4).map((row) => row.recoveryStreams), [null, null, ["stream_x"], null], "the kinds of detail a run worked on");
   assert.deepEqual([first[2]?.askedUnanswered, first[2]?.endedBy, first[2]?.knownGaps], [false, null, [SIGN_IN_GAP]], "a run the scheduler wrote itself keeps its gaps in their own column");
   assert.deepEqual(
     rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[1]).map((row) => [row.status, row.recoveryOnly, row.continuation]),
     [["succeeded", false, null]]
+  );
+  assert.deepEqual(
+    (await store.listRunHistory(3, HISTORY_IDS.slice(0, 2))).map((run) => run.runId),
+    ["whole", `part-${HISTORY_IMPORT_ROWS - 2}`, `part-${HISTORY_IMPORT_ROWS - 1}`, "cut"],
+    "what the failure back-off counts leaves out the run that only fetched details"
   );
 }
 

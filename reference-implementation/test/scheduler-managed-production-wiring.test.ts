@@ -21,8 +21,9 @@ import test from "node:test";
 
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import { emitSpineEvent } from "../lib/spine.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createReferenceSchedulerManager } from "../server/index.ts";
+import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import {
@@ -325,4 +326,90 @@ for (const held of ["credentials", "active-run row"] as const) {
       });
     });
   }
+}
+
+// Which run the production scheduler starts for a source on a six-hour schedule that has a detail left behind, over
+// the stored runs and details themselves (runtime/recovery-due.ts has the rule, sync-every-slot.test.ts a whole week).
+for (const [what, lastReadHoursAgo, detailRunTouched, expected] of [
+  ["a due slot reads the source although a detail waits", 7, null, false],
+  ["between two slots the waiting detail gets its turn", 2, null, true],
+  ["a detail of a kind the last such run did not touch starts nothing", 2, [], null],
+  ["a detail of a kind that run did touch gets another turn", 2, ["items"], true],
+] as const) {
+  test(`production scheduler: ${what}`, HANG_GUARD, async (t) => {
+    initDb(":memory:");
+    await createPeopleStore().adoptInstallOwner(OWNER);
+    seedBackgroundSafeConnection(CONNECTOR_ID, INSTANCE_ID, OWNER);
+    const store = getDefaultSchedulerStore();
+    await seedEnabledSchedule(store, CONNECTOR_ID, INSTANCE_ID);
+    await store.updateSchedule(INSTANCE_ID, { enabled: true, interval_seconds: 6 * 3600, jitter_seconds: 0, updated_at: new Date().toISOString() });
+    await createSqliteConnectorDetailGapStore().upsertPendingGap({
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: INSTANCE_ID,
+      detailLocator: { id: "left", kind: "item" },
+      grantId: "grant_1",
+      reason: "temporary_unavailable",
+      recordKey: "left",
+      stream: "items",
+    });
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    getDb().prepare("UPDATE connector_detail_gaps SET created_at = ?, updated_at = ?").run(hoursAgo(1000), hoursAgo(1000));
+    const add = (runId: string, at: string, facts: object) =>
+      getDb()
+        .prepare(
+          "INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, facts_json, scheduler_managed) VALUES (?, ?, ?, '{}', 'succeeded', ?, ?, ?, 1)"
+        )
+        .run(INSTANCE_ID, CONNECTOR_ID, runId, at, at, JSON.stringify(facts));
+    const readAt = hoursAgo(lastReadHoursAgo);
+    add("run_read", readAt, {});
+    await store.upsertLastRunTime(INSTANCE_ID, Date.parse(readAt), readAt, CONNECTOR_ID);
+    if (detailRunTouched) {
+      add("run_details", hoursAgo(1), { recovery_only: true, recovery_streams: detailRunTouched });
+    }
+
+    const started = deferred<void>();
+    const modes: unknown[] = [];
+    const manager = createReferenceSchedulerManager({
+      connectorPathResolver: () => "/nonexistent/connector.mjs",
+      controller: {
+        awaitRun: () => Promise.resolve("succeeded"),
+        browserSurfaceLeaseManager: { isManagedConnector: () => true },
+        getActiveRun: () => null,
+        issueRuntimeOwnerToken: () => Promise.resolve("owner-token"),
+        runNow: (_connectorId: string, options: { recoveryOnly?: boolean }) => {
+          modes.push(options.recoveryOnly === true);
+          started.resolve();
+          return Promise.reject(new Error("this test only looks at what is started"));
+        },
+      } as never,
+      logger: { debug: noop, error: noop, info: noop, warn: noop } as never,
+      ownerSubjectId: OWNER,
+      runtimeContext: {
+        referenceBaseUrl: null,
+        rsUrl: "http://localhost.invalid",
+        selfCallReferenceBaseUrl: null,
+        selfCallRsUrl: "http://localhost.invalid",
+      },
+      schedulerStore: store,
+      webPushConfig: {
+        enabled: false,
+        privateKey: null,
+        publicKey: null,
+        subject: "mailto:test@example.invalid",
+        unavailableCause: "not_configured",
+        unavailableReason: "not used by this test",
+      },
+      webPushSubscriptionStore: { listActiveRaw: () => [] } as never,
+    });
+    t.after(() => {
+      manager.stop();
+      closeDb();
+    });
+    await manager.start();
+    // The same wait in every case, so that "starts nothing" is not a wait that was too short.
+    await eventOrQuiet(started.promise);
+    assert.deepEqual(modes.slice(0, 1), expected === null ? [] : [expected]);
+    const [stamp] = await store.listLastRunTimes();
+    assert.equal(stamp?.last_run_time_ms === Date.parse(readAt), expected !== false, "only a run that reads moves the next slot");
+  });
 }

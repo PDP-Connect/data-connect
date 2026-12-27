@@ -50,6 +50,7 @@ function freshRuntime(): DispatchGovernorRuntimeState {
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
     history: [],
+    lastRecoveryTime: new Map(),
     lastRunTime: new Map(),
     notifiedCooldownIdentity: new Map(),
   };
@@ -57,9 +58,7 @@ function freshRuntime(): DispatchGovernorRuntimeState {
 
 function makeGovernor(runtime: DispatchGovernorRuntimeState, overrides: Partial<DispatchGovernorDeps> = {}) {
   return createDispatchGovernor({
-    getForwardEvidenceDebt: overrides.getForwardEvidenceDebt ?? (() => false),
-    getLastSuccessfulRunAt: overrides.getLastSuccessfulRunAt ?? (() => null),
-    getNonPressureRecoverableCount: overrides.getNonPressureRecoverableCount ?? (() => 0),
+    getHistoryImport: overrides.getHistoryImport ?? (() => []),
     getSourcePressureGaps: overrides.getSourcePressureGaps ?? (() => []),
     // biome-ignore lint/suspicious/noEmptyBlockStatements: this suite asserts on dispatch eligibility, not escalation.
     onHumanRequiredStateEscalation: overrides.onHumanRequiredStateEscalation ?? (() => {}),
@@ -196,7 +195,18 @@ test("a last run dated in the future does not hold the source until the clock ca
   const tomorrow = NOW + 24 * 60 * 60 * 1000;
   const runtime = freshRuntime();
   runtime.lastRunTime.set(CONNECTOR_ID, tomorrow);
-  const governor = makeGovernor(runtime, { getLastSuccessfulRunAt: () => tomorrow });
+  const governor = makeGovernor(runtime, {
+    getHistoryImport: () => [
+      {
+        askedPerson: false,
+        completedAt: new Date(tomorrow).toISOString(),
+        continuation: null,
+        recoveryOnly: false,
+        status: "succeeded",
+        terminalReason: null,
+      },
+    ],
+  });
 
   assert.equal((await governor.evaluateBackoffDispatch(schedule(), NOW)).eligible, true);
 });

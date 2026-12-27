@@ -21,7 +21,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { probeNonPressureRecoverableCount, probeSourcePressureGaps } from "../server/scheduler-manager-factory.ts";
+import { probeNextDetailTurnAt, probeSourcePressureGaps } from "../server/scheduler-manager-factory.ts";
 import {
   createPostgresConnectorDetailGapStore,
   createSqliteConnectorDetailGapStore,
@@ -153,7 +153,7 @@ for (const backend of BACKENDS) {
     });
   });
 
-  test(`[${backend.name}] non-pressure probe sees recoverable work behind >200 permanent rows and a busy sibling connection`, async () => {
+  test(`[${backend.name}] left-over details probe sees recoverable work behind >200 permanent rows and a busy sibling connection`, async () => {
     await backend.run(async (ctx) => {
       // Sibling connection B is older and larger than the 200-row connector-wide page.
       await seedMany(ctx, {
@@ -180,11 +180,14 @@ for (const backend of BACKENDS) {
         retryable: true,
         startAt: NEW,
       });
-      assert.equal(
-        await probeNonPressureRecoverableCount(ctx.store, ctx.connectorId, "cin_a"),
-        1,
-        "exactly the one recoverable non-pressure gap of THIS connection counts"
-      );
+      const turn = (instance: string) => probeNextDetailTurnAt(
+          ctx.store as unknown as Parameters<typeof probeNextDetailTurnAt>[0],
+          ctx.connectorId,
+          instance, null, Date.now());
+      const at = await turn("cin_a");
+      assert.ok(at !== null && at <= Date.now(), "the one recoverable non-pressure gap of THIS connection is due");
+      await seedMany(ctx, { count: 1, instance: "cin_c", keyPrefix: "r", reason: "rate_limited", retryable: true, startAt: NEW });
+      assert.equal(await turn("cin_c"), null, "a pressure gap is its cooldown's, and other connections' gaps do not count");
     });
   });
 
@@ -222,7 +225,7 @@ for (const backend of BACKENDS) {
         retryable: true,
         startAt: NEW,
       });
-      const gaps = await probeSourcePressureGaps(ctx.store, ctx.connectorId, "cin_a");
+      const gaps = await probeSourcePressureGaps(ctx.store as unknown as Parameters<typeof probeSourcePressureGaps>[0], ctx.connectorId, "cin_a");
       assert.deepEqual(
         gaps.map((gap) => gap.reason),
         ["rate_limited"],

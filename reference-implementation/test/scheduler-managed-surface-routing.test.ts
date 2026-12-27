@@ -910,7 +910,7 @@ test("T2b: scheduled managed-connector recovery dispatch preserves recoveryOnly"
           ownerToken: "owner-token",
         },
       ],
-      getNonPressureRecoverableCount: async () => 1,
+      getNextDetailTurnAt: async () => 0,
       getSourcePressureGaps: () => [pressureGap()],
       isManagedConnector: (id) => id === connectorId,
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),

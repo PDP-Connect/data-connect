@@ -16,12 +16,13 @@
  * back from the retry classifier; the prior type-graph edge to that spoke is gone.
  */
 
-import type { HistoryImport } from "../lib/history-import.ts";
+import type { HistoryImportRun } from "../lib/history-import.ts";
 import type { SourceHold } from "../lib/source-hold.ts";
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
 import type { LaunchAuthority } from "./index.ts";
+import type { RecoveryTurn } from "./recovery-due.ts";
 import type { SavedKeyStore } from "./refused-saved-key.ts";
 import type { RunBaseLogger } from "./run-logger.ts";
 import type { PendingPressureGap } from "./scheduler-source-pressure-cooldown.ts";
@@ -156,6 +157,8 @@ export interface RunRecord {
   readonly failureReason?: string | null;
   readonly knownGaps: readonly Record<string, unknown>[];
   readonly recordsEmitted: number;
+  /** The run only fetched details an earlier run left. It says nothing about when, or whether, the source was read. */
+  readonly recoveryOnly?: boolean;
   readonly reportedRecordsEmitted?: number | null;
   readonly runId?: string | null;
   readonly source: RunSource;
@@ -252,35 +255,16 @@ export type GetSourcePressureGapsHandler = (
 ) => Promise<readonly PendingPressureGap[] | null | undefined> | readonly PendingPressureGap[] | null | undefined;
 
 /**
- * Counts durable pending detail gaps whose reason is NOT source pressure
- * (everything outside `SOURCE_PRESSURE_GAP_REASONS` — e.g. `run_cap_deferred`
- * / `retry_exhausted`). Drives recovery-only eligibility (SLVP-ideal §4.3): a
- * source-pressure cooldown defers the forward walk but MUST NOT block recovery
- * of these non-pressure gaps. Returns a bounded scalar count; never record
- * bodies. Defaults to a no-op `() => 0` so a host that does not wire it keeps
- * the legacy (whole-dispatch-gated) behaviour.
+ * When details an earlier run left behind are next worth a run of their own (`nextDetailTurnAt`, recovery-due.ts), given
+ * the source's last such run: not later than `nowMs` when they are now, null when none waits for one. Source-pressure
+ * details never count: their cooldown decides about those. Absent, or a look-up that fails, means no such run starts.
  */
-export type GetNonPressureRecoverableCountHandler = (
-  connectorId: string,
-  connectorInstanceId?: string
-) => Promise<number> | number;
-
-/**
- * Returns whether this connection currently has forward-evidence debt: its
- * durable terminal-facts evidence is missing, historical, or older than
- * `forwardEvidenceMaxAgeMs(scheduleIntervalMs)` (`recovery-decision.ts`).
- * Bounds recovery-first selection (`resolveRecoveryFirstMode`'s
- * `forwardEvidenceDebt` input) so an unbounded non-pressure recovery backlog
- * can never starve forward (fact-carrying) collection indefinitely. Defaults
- * to `() => false` so a host that does not wire it keeps the pre-bound
- * recovery-first behaviour (never treated as debt, matching the legacy
- * unbounded default).
- */
-export type GetForwardEvidenceDebtHandler = (
+export type GetNextDetailTurnAtHandler = (
   connectorId: string,
   connectorInstanceId: string,
-  scheduleIntervalMs: number
-) => Promise<boolean> | boolean;
+  lastRecovery: RecoveryTurn | null,
+  nowMs: number
+) => Promise<number | null> | number | null;
 
 /** The saving stop that ends a source's history, with its automatic-try ordinal (see `getSavingStop`), or null when there is none. */
 export type GetSavingStopHandler = (
@@ -289,29 +273,15 @@ export type GetSavingStopHandler = (
   ownerSubjectId: string
 ) => Promise<{ readonly endedAt: number; readonly tries: number } | null> | { readonly endedAt: number; readonly tries: number } | null;
 
-/** The older history still coming in for one source (see `historyImport`), or null when none is under way. */
+/**
+ * The source's newest runs, newest first, whoever started them (`HISTORY_IMPORT_ROWS` of them): the rows `historyImport`
+ * reads. They also tell the scheduler when the source was last read with success, which clears a failure streak its own
+ * history still shows, and when its left-over details last had their turn. No rows is no evidence.
+ */
 export type GetHistoryImportHandler = (
   connectorInstanceId: string,
   ownerSubjectId: string
-) => Promise<HistoryImport | null> | HistoryImport | null;
-
-/**
- * Returns the epoch ms of the most recent GENUINELY-SUCCESSFUL run for this
- * connection from a durable cross-path projection (the spine run timeline),
- * regardless of which path dispatched it. The scheduler's own `runtime.history`
- * only contains runs it dispatched, so a manual/owner `controller.runNow`
- * success is invisible to it; this probe lets the back-off gate recognize such
- * a success and clear a stale failure streak. `null` when no successful run is
- * known. A probe failure is treated as "no evidence" (return `null`) — the same
- * fail-open stance as the attention/pressure probes: it must never *fabricate*
- * a success (which would suppress a legitimate back-off), only surface a real
- * one to break a wedge.
- */
-export type GetLastSuccessfulRunAtHandler = (
-  connectorId: string,
-  connectorInstanceId: string,
-  ownerSubjectId: string
-) => Promise<number | null> | number | null;
+) => Promise<readonly HistoryImportRun[]> | readonly HistoryImportRun[];
 
 export type HasLegacySchedulerEventMarkerHandler = (
   connectorId: string,
@@ -537,19 +507,10 @@ export interface SchedulerOptions {
    * minutes. `0` or `Infinity` disables the deadline.
    */
   dispatchLivenessCeilingMs?: number;
-  /**
-   * Durable cross-path "latest successful run at" projection. Lets the back-off
-   * gate clear a stale failure streak when a genuine success (any trigger,
-   * including manual `controller.runNow`) has occurred since the streak's newest
-   * failure. Optional: defaults to "no external success known" (legacy
-   * in-history-only streak walk).
-   */
   getSavingStop?: GetSavingStopHandler;
-  /** Lets the scheduler start the next part of a long history before the schedule's next check. */
+  /** Lets the scheduler start what comes between two checks, and see runs it did not start itself. */
   getHistoryImport?: GetHistoryImportHandler;
-  getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
-  getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
-  getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;
+  getNextDetailTurnAt?: GetNextDetailTurnAtHandler;
   /** Asked before every automatic start and once after it. Optional: defaults to "may start". */
   getSourceHold?: GetSourceHoldHandler;
   getSourcePressureGaps?: GetSourcePressureGapsHandler;

@@ -1376,7 +1376,7 @@ async function requeuePostgresQuarantinedRows(
 /**
  * Options for the bounded per-connector / per-connection pending-gap reads.
  * Without them the read is a complete-visibility diagnostic. The recovery
- * decisions (recovery-first, scheduler probes, manual-request denial) pass them so
+ * decisions (scheduler probes, continuation, manual-request denial) pass them so
  * eligibility is applied in SQL BEFORE the LIMIT: older permanent loss, other
  * connections' rows or non-matching reasons cannot fill the page and hide the
  * recoverable work that decision is about.
