@@ -47,3 +47,31 @@ test("Data sources stays at the same place through its own refreshes", async ({ 
     expect(await content.evaluate(element => element.scrollTop), `the place after refresh ${refresh}`).toBe(place)
   }
 })
+
+test("Data sources is at the same place after opening a source and going back, and after a reload", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 420 })
+  await doctor(page)
+  for (const connector of ["spotify", "github", "reddit"]) await seedConnector(page, connector)
+  await page.goto(`${BASE_URL}/data-sources`, { waitUntil: "networkidle" })
+
+  const content = page.locator(".rr-content")
+  const top = () => content.evaluate(element => element.scrollTop)
+  await content.evaluate(element => {
+    element.scrollTop = Math.floor((element.scrollHeight - element.clientHeight) / 2)
+  })
+  const place = await top()
+  expect(place, "the list is longer than the screen").toBeGreaterThan(40)
+  // The browser reports a scroll with its next frame.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+  // Not a Playwright click: that one may scroll the list first.
+  await content.locator('a[href^="/data-sources/"]:not([href="/data-sources/add"])').first().evaluate((link: HTMLElement) => link.click())
+  await page.waitForURL(/\/data-sources\/.+/)
+  await expect(page.getByRole("heading", { level: 1, name: "Data sources" })).toHaveCount(0)
+  await page.goBack()
+  await expect(page.getByRole("heading", { level: 1, name: "Data sources" })).toBeVisible()
+  await expect.poll(top, { message: "the place after going back" }).toBe(place)
+
+  await page.reload({ waitUntil: "networkidle" })
+  await expect.poll(top, { message: "the place after a reload" }).toBe(place)
+})

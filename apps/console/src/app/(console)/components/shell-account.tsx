@@ -14,6 +14,7 @@ import { BoundedLoading } from "./bounded-loading.tsx";
 import { Button, buttonClass } from "./button.tsx";
 import { FailureNotice } from "./failure-notice.tsx";
 import { PersonMark } from "./person-mark.tsx";
+import { useReadingPlace } from "./reading-place.ts";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
@@ -46,32 +47,13 @@ function serverConfirmedAccount(answer: unknown, scope: AccountScope | null): Ow
   return account.preferencesScope === scope.preferencesScope && kind === scope.kind ? account : null;
 }
 
-/**
- * The shell's content area scrolls, not the window, so the browser does not keep its place. When the gate
- * stands in for the page the area is short and falls back to its top. Once the same page is shown again,
- * put the reader back where they were.
- */
-function useKeptReadingPlace(shown: boolean) {
-  const place = useRef<{ page: string; top: number } | null>(null);
-  useLayoutEffect(() => {
-    const content = document.querySelector<HTMLElement>(".rr-content");
-    if (!shown || !content) return;
-    if (place.current?.page === window.location.pathname) content.scrollTop = place.current.top;
-    const remember = () => {
-      place.current = { page: window.location.pathname, top: content.scrollTop };
-    };
-    content.addEventListener("scroll", remember, { passive: true });
-    return () => content.removeEventListener("scroll", remember);
-  }, [shown]);
-}
-
 export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
   const status = useContext(OwnerAccountStatusContext);
   const account = useContext(OwnerAccountContext);
   const expectedScope = useContext(OwnerAccountScopeContext);
   const kind = account?.csrfToken === null ? "open" : account ? "signed" : null;
   const scopeConfirmed = Boolean(account && expectedScope && account.preferencesScope === expectedScope.preferencesScope && kind === expectedScope.kind);
-  useKeptReadingPlace(scopeConfirmed && !status.signedOut && !status.rememberedView && !status.unavailable && !status.checking);
+  useReadingPlace(scopeConfirmed && !status.signedOut && !status.rememberedView && !status.unavailable && !status.checking);
   if (status.signedOut) return <section><a className={buttonClass({ tone: "filled" })} href="/owner/login">Sign in</a></section>;
   if (status.rememberedView) return <section><a href="/explore">Explore</a></section>;
   if (status.unavailable) {
