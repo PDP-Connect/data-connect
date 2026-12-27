@@ -1553,8 +1553,7 @@ function endedOtherwisePredicate(runId: string, instanceParam: string, statusesP
       AND NOT EXISTS (
         SELECT 1 FROM spine_events other
         WHERE other.run_id = ended.run_id AND other.status = ANY (${statusesParam})
-          AND other.event_type = ANY (
-            ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned', 'run.browser_surface_failed'])))
+          AND other.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])))
     AND NOT EXISTS (
     SELECT 1 FROM spine_events ended
     WHERE ended.run_id = ${runId} AND ended.connector_instance_id = ${instanceParam}

@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { sqlAll } from "../server/stores/people-store.ts";
 import { type ActorResponse, actAs, credentialActor, personActor, sendActorRequest } from "./helpers/people/actors.ts";
@@ -61,7 +62,14 @@ interface StoredEvent { connector_instance_id: string | null; data_json: unknown
 async function eventOf(response: ActorResponse): Promise<StoredEvent> {
   const requestId = response.headers.get("Request-Id");
   assert.ok(requestId, "an answer names its request");
-  const events = await sqlAll<StoredEvent>("SELECT * FROM spine_events WHERE request_id = ? AND object_type = 'connection'", [requestId]);
+  const read = () => sqlAll<StoredEvent>("SELECT * FROM spine_events WHERE request_id = ? AND object_type = 'connection'", [requestId]);
+  // One route answers before it writes its event.
+  const end = Date.now() + 5000;
+  let events = await read();
+  while (events.length === 0 && Date.now() < end) {
+    await delay(20);
+    events = await read();
+  }
   assert.equal(events.length, 1, `one event: ${response.status} ${response.text}`);
   return events[0] as StoredEvent;
 }

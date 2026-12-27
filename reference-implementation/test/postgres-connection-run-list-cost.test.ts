@@ -245,7 +245,8 @@ test("one connection's runs are found by status without reading its whole histor
         await t.test("each status lists exactly the runs shown with it", async () => {
           const all = await everyRun(MIXED);
           assert.equal(all.length, MIXED_ENDS.length);
-          assert.deepEqual(new Set(all.map((run) => run.status)), new Set(["succeeded", "failed", "abandoned", "cancelled", "surface_failed"]));
+          assert.deepEqual(new Set(all.map((run) => run.status)), new Set(["succeeded", "failed", "abandoned", "cancelled"]));
+          // "surface_failed" is no status of these runs: a run with another end shows that one.
           for (const status of ["succeeded", "failed", "abandoned", "cancelled", "surface_failed"]) {
             assert.deepEqual(await everyRun(MIXED, status), all.filter((run) => run.status === status), status);
           }
