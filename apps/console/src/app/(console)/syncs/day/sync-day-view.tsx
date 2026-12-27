@@ -13,10 +13,9 @@ import { SyncHistoryDays } from "../daily-syncs-view.tsx";
 import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { type PersonZone, clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
-import { resolveSyncCause, retryPendingForRun, savingTriesSpentForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
+import { resolveHistorySyncCause, retryPendingForRun, savingTriesSpentForRun, startedByHandWords, historyStopHead, stopSentence } from "../../lib/sync-cause.ts";
 import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../../lib/source-status-words.ts";
 import { COULD_NOT_START_SYNC, runCountPhrase } from "../[runId]/one-sync-model.ts";
-import { pastSyncWords } from "../sync-history-words.ts";
 function syncEntryResult(row:SyncEntry, language:string): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records,language)}` : "";
 }
@@ -28,11 +27,12 @@ export function syncDayItems({name,day,offset,zone=offset,language="en-US",rows,
     const source=sources.find(candidate=>candidate.id===row.connection_id);
     const now=source?.currentState && !nowShown.has(`${row.connection_id}:${source.currentState}`) ? source.currentState : null;
     if(now) { nowShown.add(`${row.connection_id}:${now}`); }
-    const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? false,credentialKind:source?.credentialKind}) : null;
+    const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveHistorySyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? false,credentialKind:source?.credentialKind}) : null;
     // A cause with its own words says whether the sync comes back by itself; it is not always a failure.
     const stop=resolved?.stop;
     const retryByItself=retryPendingForRun(source,row.id,row.trigger,stop);
-    const cause=stop ? pastSyncWords(stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself,savingLimitMs:source?.savingLimitMs})) : row.outcome === "failed" && resolved ? pastSyncWords(resolved.sentence) : null;
+    // A stop with a past form says only that. The others say, for the source's newest run, whether a retry is armed.
+    const cause=stop ? stop.history ? historyStopHead(stop,source?.serviceName ?? name,source?.savingLimitMs) : stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself,savingLimitMs:source?.savingLimitMs}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
     const classified = row.id && source?.lastRunId === row.id ? source.latestGapClasses : undefined;
     const incomplete = nonRetriedHistoryGap(row.missing, classified);
     const missingNames = (row.missing ?? []).filter(gap => gap.stream && !(classified?.some(other => other.stream === gap.stream && other.kind !== "not_retried")))

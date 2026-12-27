@@ -12,20 +12,19 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import Link from "next/link";
-import { resolveSyncCause, retryPendingForRun, startedByHandWords } from "../lib/sync-cause.ts";
+import { resolveHistorySyncCause, retryPendingForRun, startedByHandWords, historyStopList } from "../lib/sync-cause.ts";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
 import type { CurrentSyncDay } from "./current-source-state.ts";
 import type { SyncDay } from "../lib/ref-client.ts";
 import { runCountPhrase } from "./[runId]/one-sync-model.ts";
-import { pastSyncWords } from "./sync-history-words.ts";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { type PersonZone, dayLabel, historyHref, historyRange, personHistoryTime, visibleDays } from "../history/day-cut.ts";
 import { historyKindName, sourceName, type HistorySource } from "../history/source-names.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export function syncCause(cause: string | null, name: string): string | null {
-  const result = resolveSyncCause({reason:cause},name);
+  const result = resolveHistorySyncCause({reason:cause},name);
   return result.known ? result.sentence : null;
 }
 export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = false, savingLimitMs: number | null = null, language = "en-US", credentialKind: string | null = null): string {
@@ -33,12 +32,12 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
   const missing = row.missing?.length ? ` · ${knownMissing.length ? joinList(knownMissing, language) : "Some records"} not copied` : "";
   if (!row.ran) { return `Not checked · could not start ${countWords(row.could_not_start, { one: "time", other: "times" }, language)}${currentPart}`; }
-  const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {error:row.cause},name,{viewerIsRunOwner,credentialKind}) : null;
+  const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveHistorySyncCause(row.evidence ?? {error:row.cause},name,{viewerIsRunOwner,credentialKind}) : null;
   if (resolved?.stop) {
     // The current line would repeat the stop's own words, so only another kind of current state is added.
     const repeatsStop = row.currentState !== undefined && [true, false].some(byItself => row.currentState!.replace(/^Now: /,"").startsWith(resolved.stop!.head(name, byItself, savingLimitMs)));
     const otherCurrent = row.currentState && !repeatsStop ? currentPart : "";
-    return `${pastSyncWords(resolved.stop.list(retryPending))}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${otherCurrent}`;
+    return `${historyStopList(resolved.stop, retryPending)}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${otherCurrent}`;
   }
   if (row.last_outcome === "failed" && resolved) {
     const cause = resolved.sentence;
@@ -47,12 +46,12 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
     const now = row.currentState?.replace(/^Now: /,"") ?? "";
     const causeWords = cause.replace(/\.$/, "");
     const nowWords = now.replace(/\.$/, "");
-    const repeats = nowWords === causeWords || nowWords.startsWith(`${causeWords}.`);
-    const failure = repeats ? nowWords : causeWords;
+    const repeats = nowWords === causeWords;
+    const failure = causeWords;
     const currentAfterFailure = row.currentState && (repeats || (resolved.needsPerson && now.startsWith("Waiting on a fix from the DataConnect maintainers"))) ? "" : currentPart;
     let failureTimes = "";
     if (row.failed > 1) failureTimes = ` ${countWords(row.failed, { one: "time", other: "times" }, language)}`;
-    return `Failed${failureTimes}: ${pastSyncWords(failure)}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${currentAfterFailure}`;
+    return `Failed${failureTimes}: ${failure}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${currentAfterFailure}`;
   }
   let checked: string;
   if (row.ran === 1 && row.manual === 1) {
@@ -93,7 +92,7 @@ export function SyncHistoryDays({rows,sources,offset,zone=offset,language,now=ne
       {collapsed ? <p className="rr-g-second">{countWords(fine.length, { one: "data source", other: "data sources" }, language)} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
-        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger,row.last_outcome==="failed" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name(row),{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}).stop : undefined),source?.viewerIsRunOwner ?? false,source?.savingLimitMs ?? null, language, source?.credentialKind);
+        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger,row.last_outcome==="failed" ? resolveHistorySyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name(row),{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}).stop : undefined),source?.viewerIsRunOwner ?? false,source?.savingLimitMs ?? null, language, source?.credentialKind);
         const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonClass({ tone: "outlined" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "", source?.serviceName ?? name(row))}</Link> : null;
         return <Row
           href={historyHref("/sync-history/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}

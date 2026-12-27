@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isFailedRunStatus, isFinishedWellRunStatus } from "@pdpp/display/run-status";
+
 // These are facts about the runtime's observation and the person's existing
 // schedule. A connector claim can only veto; no claim grants an automatic try.
 export const DAILY_SLOT_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -80,7 +82,7 @@ export function planDailySlot(input: {
       marker = row.marker;
       break;
     }
-    if (row.triggerKind === "manual" || row.status === "succeeded") {
+    if (row.triggerKind === "manual" || isFinishedWellRunStatus(row.status)) {
       if (!lastRun) lastRun = row;
       break;
     }
@@ -91,7 +93,7 @@ export function planDailySlot(input: {
   if (!failureClass) return null;
   const count = marker?.count ?? 0;
   const stopped: DailySlotPlan = { mode: "stopped", stopReason: "veto_or_unknown", count, nextAt: null, failureClass, reservation: null };
-  if (!lastRun || lastRun.status !== "failed" || lastRun.ordinaryRead !== true) return marker ? stopped : null;
+  if (!lastRun || !isFailedRunStatus(lastRun.status) || lastRun.ordinaryRead !== true) return marker ? stopped : null;
   if (!lastRun.runId || lastRun.marker) return stopped;
   if (count >= DAILY_SLOT_LIMIT) return { ...stopped, stopReason: "exhausted" };
   const ended = Date.parse(lastRun.completedAt ?? lastRun.startedAt ?? "");
