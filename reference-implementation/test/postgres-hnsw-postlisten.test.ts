@@ -899,6 +899,22 @@ if (POSTGRES_URL) {
         assert.deepEqual(await indexes(), dense);
         assert.equal(position(second, "building hot-source index"), -1, "nothing is built again");
         assert.equal(position(await maintain(), "hot-source index"), -1, "a later start changes nothing");
+
+        // The builder reads the size of a source from this table, so no test needs a million entries.
+        const setSize = (entries: number) =>
+          postgresQuery("UPDATE retained_size_stream SET record_count = $2 WHERE connector_instance_id = $1", [instance, entries]);
+        await setSize(1_000_001);
+        assert.equal(position(await maintain(), "hot-source index"), -1, "a dense index stays when its source grows");
+        await postgresQuery(`DROP INDEX ${name}_dense`);
+        await postgresQuery(thin);
+        assert.equal(position(await maintain(), "hot-source index"), -1, "over the limit a usable index is left alone");
+        assert.deepEqual(await indexes(), [{ name, options: null }]);
+        await postgresQuery(`DROP INDEX ${name}`);
+        await maintain();
+        assert.deepEqual(await indexes(), [{ name, options: ["m=16", "ef_construction=64"] }], "a new one gets the ordinary values");
+        await setSize(1_000_000);
+        await maintain();
+        assert.deepEqual(await indexes(), dense, "at the limit it is replaced by a dense one");
       } finally {
         if (min === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
         else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = min;

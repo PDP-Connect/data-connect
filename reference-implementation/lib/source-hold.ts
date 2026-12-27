@@ -144,22 +144,30 @@ function keyRefused(runs: readonly SourceRun[], credential: SourceCredential | n
     );
 }
 
-/** `displayMissing`: the source opens a browser and this computer has no private display now. It counts after one refusal. */
+/** Whether a background sync of this source needs a private display now. `missing`: it does, and this computer has none. */
+export type DisplayNeed = "missing" | "needed" | "not_needed";
+
+/** Refusals for want of a display count only while one is needed: one refusal when it is missing, else two in a row. */
 export function sourceHold(
   runs: readonly SourceRun[],
   credential: SourceCredential | null,
   now: number,
-  displayMissing = false
+  display: DisplayNeed = "needed"
 ): SourceHold {
-  const hold = holdOfRuns(runs, credential, now);
+  const hold = holdOfRuns(runs, credential, now, display !== "not_needed");
   // A sync the person starts shows its browser and needs no private display, so its success does not end this wait.
-  const refused = displayMissing ? runs.find(refusedForDisplay) : undefined;
+  const refused = display === "missing" ? runs.find(refusedForDisplay) : undefined;
   return refused && hold.start !== "person"
     ? { crashes: 0, reason: "display_missing", runId: refused.runId, start: "person" }
     : hold;
 }
 
-function holdOfRuns(runs: readonly SourceRun[], credential: SourceCredential | null, now: number): SourceHold {
+function holdOfRuns(
+  runs: readonly SourceRun[],
+  credential: SourceCredential | null,
+  now: number,
+  needsDisplay: boolean
+): SourceHold {
   if (credential?.usable === false) {
     return { crashes: 0, reason: "key_missing", runId: null, start: "person" };
   }
@@ -191,7 +199,7 @@ function holdOfRuns(runs: readonly SourceRun[], credential: SourceCredential | n
       ? { at, crashes, marked: true, reason: "crashed", runId, start: "later" }
       : { marked: true, start: "now" };
   }
-  if (telling.length >= DISPLAY_REFUSALS && telling.slice(0, DISPLAY_REFUSALS).every(refusedForDisplay)) {
+  if (needsDisplay && telling.length >= DISPLAY_REFUSALS && telling.slice(0, DISPLAY_REFUSALS).every(refusedForDisplay)) {
     return waitForPerson("display_missing");
   }
   if (askedWithoutAnswer(newest)) {

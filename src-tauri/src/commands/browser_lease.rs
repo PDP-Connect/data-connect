@@ -22,15 +22,17 @@ use crate::run_lease::{
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// How long an unclear look at a command line is repeated.
+#[cfg(unix)]
+const UNCLEAR_LOOK_WAIT: Duration = Duration::from_secs(1);
 
 /// Record a browser, or its display, right after its spawn. `segment` names the
-/// profile folder.
-pub(super) fn record(surface_root: &Path, segment: &str, child: &Child) {
+/// profile folder. An error means that the next start of the app cannot end it.
+pub(super) fn record(surface_root: &Path, segment: &str, child: &Child) -> Result<(), String> {
     let owner_pid = std::process::id() as i32;
     let pid = child.id() as i32;
     let Some(started_at_ticks) = process_start_ticks(pid) else {
-        log::warn!("No start time for host process {pid}; the next start cannot end it");
-        return;
+        return Err(format!("No start time for host process {pid}"));
     };
     let lease = RunLease {
         label: segment.to_string(),
@@ -43,9 +45,9 @@ pub(super) fn record(surface_root: &Path, segment: &str, child: &Child) {
         boot_id: current_boot_id(),
         port: None,
     };
-    if let Err(error) = lease.publish(surface_root) {
-        log::warn!("Host process {pid} has no lease: {error}");
-    }
+    lease
+        .publish(surface_root)
+        .map_err(|error| format!("Host process {pid} has no lease: {error}"))
 }
 
 /// Drop the record of a process that has ended. Returns the segment it had.
@@ -71,8 +73,30 @@ pub(super) fn end_left_over_browsers(
     let Ok(profile_root) = std::fs::canonicalize(profile_root) else {
         return true;
     };
-    let matches = |pid, segment: &str| process_uses_profile(pid, &profile_root.join(segment));
+    let matches = |pid, segment: &str| {
+        look_again_while_unclear(|| process_uses_profile(pid, &profile_root.join(segment)))
+    };
     end_left_over(surface_root, only_segment, matches, |_| {})
+}
+
+/// A process has no command line for a moment while it starts or ends. One such
+/// look must not leave the browser running and its profile in use.
+#[cfg(unix)]
+fn look_again_while_unclear(look: impl Fn() -> Option<bool>) -> Option<bool> {
+    let deadline = Instant::now() + UNCLEAR_LOOK_WAIT;
+    loop {
+        let answer = look();
+        if answer.is_some() || Instant::now() >= deadline {
+            return answer;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// Windows cannot read the command line at all, so a second look says no more.
+#[cfg(not(unix))]
+fn look_again_while_unclear(look: impl Fn() -> Option<bool>) -> Option<bool> {
+    look()
 }
 
 /// The same for the private displays. A display stays while the browser that
@@ -297,6 +321,18 @@ mod tests {
         true
     }
 
+    /// For the message of a failed test: what the host could see of the process.
+    fn what_it_shows(browser: &TestBrowser) -> String {
+        let pid = browser.0.id() as i32;
+        let read = |name: &str| std::fs::read_to_string(format!("/proc/{pid}/{name}"));
+        format!(
+            "process {pid} in group {}: cmdline {:?}, stat {:?}",
+            unsafe { libc::getpgid(pid) },
+            read("cmdline"),
+            read("stat")
+        )
+    }
+
     /// A real process, in its own group as the host starts browsers.
     struct TestBrowser(Child);
 
@@ -383,7 +419,7 @@ mod tests {
 
         /// The record the host writes, with a dead app session as its owner.
         fn record_left_over(&self, browser: &TestBrowser, change: impl FnOnce(&mut RunLease)) {
-            record(&self.root, SEGMENT, &browser.0);
+            record(&self.root, SEGMENT, &browser.0).expect("record the browser");
             let mut lease = self.lease().expect("the host records the browser");
             let mut dead_app = Command::new("sleep").arg("60").spawn().expect("app");
             lease.owner_pid = dead_app.id() as i32;
@@ -410,9 +446,21 @@ mod tests {
         let mut browser = TestBrowser::start(&surface.profile());
         surface.record_left_over(&browser, |_| {});
 
-        assert!(surface.end_left_over());
+        assert!(surface.end_left_over(), "{}", what_it_shows(&browser));
         assert!(!browser.is_running());
         assert_eq!(surface.lease(), None);
+    }
+
+    #[test]
+    fn an_unclear_look_is_repeated_until_it_is_clear() {
+        let looks = std::cell::Cell::new(0);
+        let clear_at_the_third = || {
+            looks.set(looks.get() + 1);
+            (looks.get() == 3).then_some(true)
+        };
+        assert_eq!(look_again_while_unclear(clear_at_the_third), Some(true));
+        assert_eq!(looks.get(), 3);
+        assert_eq!(look_again_while_unclear(|| None), None, "it ends without an answer too");
     }
 
     #[test]

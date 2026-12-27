@@ -97,12 +97,13 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// Start a display and wait until it takes connections. `segment` names the
-/// browser profile it serves; `on_spawn` records the process.
+/// browser profile it serves; `on_spawn` records the process. A display without
+/// a record would stay for good after a crash of the app, so it does not start.
 pub(super) fn start(
     program: &Path,
     displays_root: &Path,
     segment: &str,
-    on_spawn: impl FnOnce(&Child),
+    on_spawn: impl FnOnce(&Child) -> Result<(), String>,
 ) -> Result<PrivateDisplay, StartFailure> {
     let cookie_file = write_cookie(displays_root, segment)
         .map_err(|error| format!("Could not write the cookie of the private display: {error}"))?;
@@ -127,7 +128,11 @@ pub(super) fn start(
             return Err(format!("Could not start Xvfb: {error}").into());
         }
     };
-    on_spawn(&child);
+    if let Err(message) = on_spawn(&child) {
+        // The host removes the cookie of a recorded display only.
+        let _ = fs::remove_file(&cookie_file);
+        return Err(StartFailure { message, child: Some(child) });
+    }
     if let Some(stderr) = child.stderr.take() {
         thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {

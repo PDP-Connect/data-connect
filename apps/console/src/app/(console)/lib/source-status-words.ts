@@ -10,7 +10,7 @@ import { classifyKnownGaps, normalizeKnownGaps, SET_ASIDE_GAP_REASON, type Known
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -771,9 +771,17 @@ function crashedAnswer(source: RefConnectorSummary, name: string, options: Sourc
 function displayMissingAnswer(source: RefConnectorSummary): MatchedStatus | null {
   const run = source.last_run;
   const refused = (run?.failure_reason ?? run?.terminal_reason) === PRIVATE_DISPLAY_UNAVAILABLE;
-  if (!(refused || source.schedule?.hold?.reason === "display_missing")) return null;
-  const text = PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE;
-  return { needsOwner: true, row: 16, words: text, tone: "attention", action: canStartSync(source) ? action("sync_now", "Sync now", true) : null, sentence: { text, slot: null }, problem: true };
+  const { schedule } = source;
+  if (!(refused || schedule?.hold?.reason === "display_missing")) return null;
+  const canStart = canStartSync(source);
+  // The server looked again and holds nothing back: there is a display by now, or the connector needs none. A server
+  // older than the field, or a schedule that is off, says nothing about that.
+  if (schedule?.enabled && schedule.hold === null) {
+    const text = `${PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE} ${TRY_AGAIN_AT_NEXT_CHECK}`;
+    return { needsOwner: false, row: 12, words: text, tone: "plain", action: canStart ? action("sync_now", "Sync now", false) : null, sentence: { text, slot: null }, problem: false };
+  }
+  const text = canStart ? PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE : PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE;
+  return { needsOwner: true, row: 16, words: text, tone: "attention", action: canStart ? action("sync_now", "Sync now", true) : null, sentence: { text, slot: null }, problem: true };
 }
 
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */

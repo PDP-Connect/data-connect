@@ -68,7 +68,12 @@ export function tryAgainOnItsOwn(coming = ""): string {
 
 /** A background sync needs a browser, and this Linux computer has no private display to show it on. No browser was started. */
 export const PRIVATE_DISPLAY_UNAVAILABLE = "private_display_unavailable";
-export const PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE = "This source opens a browser. Install Xvfb to sync it in the background, or choose Sync now.";
+const INSTALL_PRIVATE_DISPLAY = "This source opens a browser. Install Xvfb to sync it in the background";
+export const PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE = `${INSTALL_PRIVATE_DISPLAY}, or choose Sync now.`;
+/** The same where the page offers no "Sync now". */
+export const PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE = `${INSTALL_PRIVATE_DISPLAY}.`;
+/** Said of the last sync once nothing holds the source any more: the next check starts it. */
+export const PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE = "The last background sync could not open its browser.";
 
 /**
  * The stop reasons of a save DataConnect could not finish: storage stopped finishing writes, and saves kept failing

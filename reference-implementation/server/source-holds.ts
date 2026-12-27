@@ -8,7 +8,7 @@
  * only the sources its own read returned: the caller asks for those ids.
  */
 
-import { refusedForDisplay, type SourceCredential, type SourceHold, sourceHold } from "../lib/source-hold.ts";
+import { type DisplayNeed, refusedForDisplay, type SourceCredential, type SourceHold, sourceHold } from "../lib/source-hold.ts";
 import { privateDisplayMissing } from "../runtime/host-private-display.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { classifyConnectorIntentModality } from "./connection-setup-plan.ts";
@@ -71,15 +71,21 @@ export function createSourceHolds(
     }
 
     const at = now();
-    // Asked only when it decides something, so that installing the display program ends the wait at once.
+    // Both are asked only when a refusal is there to judge, so that a display program or a connector without a browser
+    // ends the wait at once.
     const noDisplay = rows.some(refusedForDisplay) && (await displayMissing());
+    async function displayNeed(connectorId: string, runs: typeof rows): Promise<DisplayNeed> {
+      if (runs.some(refusedForDisplay) && !(await opensBrowser(connectorId))) {
+        return "not_needed";
+      }
+      return noDisplay ? "missing" : "needed";
+    }
     return new Map(
       await Promise.all(
         sources.map(async (source): Promise<[string, SourceHold]> => {
           const id = source.connectorInstanceId;
           const runs = rows.filter((row) => row.connectorInstanceId === id);
-          const displayMissing = noDisplay && (await opensBrowser(source.connectorId));
-          return [id, sourceHold(runs, await credentialOf(source), at, displayMissing)];
+          return [id, sourceHold(runs, await credentialOf(source), at, await displayNeed(source.connectorId, runs))];
         })
       )
     );

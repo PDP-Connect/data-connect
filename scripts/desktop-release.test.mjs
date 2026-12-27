@@ -195,6 +195,7 @@ if (tool === 'git') {
 } else if (tool === 'gh') {
   if (args.includes('--method')) { if (f.apiFailure) process.exit(1); result = ''; }
   else if (args[0] === 'release') result = '';
+  else if (args[1].includes('/actions/workflows/desktop-release.yml/runs')) result = JSON.stringify({workflow_runs:f.runs.map(status => ({status}))});
   else if (args[1].includes('/git/ref/heads/main')) result = JSON.stringify({object:{sha:f.main}});
   else if (args.includes('--slurp')) {
     if (args.includes('--jq') || args.includes('--template')) {
@@ -400,20 +401,29 @@ test("after a merge that changes only the website, the app's commit is released 
 test("a commit that a later release already contains is not released again", t => {
   const app = "a".repeat(40)
   const site = "b".repeat(40)
-  for (const later of [release("v0.7.64"), release("v0.7.64", { draft: true, assets: [] })]) {
-    const r = prepareFixture(t, {
+  const again = (later, runs) =>
+    prepareFixture(t, {
       app,
       main: site,
       sha: app,
       containing: ["v0.7.64"],
+      tags: ["v0.7.63", "v0.7.64"],
       refs: { "v0.7.64^{commit}": site },
       releases: [release("v0.7.63"), later],
+      runs,
     })
+  const draft = release("v0.7.64", { draft: true, assets: [] })
+  for (const [later, runs] of [[release("v0.7.64"), undefined], [draft, ["completed", "in_progress"]], [draft, ["queued"]]]) {
+    const r = again(later, runs)
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.output, "")
     assert.match(r.stdout, /already part of v0\.7\.64/)
     assert.ok(!r.calls.some(c => c.includes("--method") || c[1] === "release"))
   }
+  const failed = again(draft, ["completed"])
+  assert.equal(failed.status, 0, failed.stderr)
+  assert.equal(failed.output, `tag=v0.7.65\nsha=${app}\n`, "a draft whose build failed was never released")
+  assert.ok(failed.calls.some(c => c.at(-1).includes(`event=workflow_dispatch&head_sha=${site}`)), "only the runs that a person started: this run has the same commit")
 })
 
 test("plan reads all release pages, pins origin/main and never writes", t => {
