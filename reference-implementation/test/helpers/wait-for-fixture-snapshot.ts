@@ -22,6 +22,8 @@ export function waitForFixtureSnapshot<T>(
     };
     const abort = () => {
       close();
+      // Without this a wait that never ends says only that the test timed out.
+      console.error(`the wait ended at this status: ${JSON.stringify(read())}`);
       reject(signal.reason);
     };
     const observe = () => {
