@@ -3003,11 +3003,11 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
     case "saved_place_refused":
       return {
         action: "clear_backlog",
-        backlogMessage: "Part of the history is missing because the server, or a proxy in front of it, refused a message that was too large.",
+        backlogMessage: "DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large.",
         backlogReason: CONDITION_REASON.OUTBOX_SAVED_PLACE_REFUSED,
-        exporterMessage: "Part of the history is missing because the server, or a proxy in front of it, refused a message that was too large. Raise that size limit, then run DataConnect again.",
+        exporterMessage: "DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large. Update DataConnect on that computer. If a proxy stands in front of this server, let it accept messages of up to 50 MB.",
         exporterReason: CONDITION_REASON.LOCAL_EXPORTER_SAVED_PLACE_REFUSED,
-        remediationLabel: "Raise the size limit for messages",
+        remediationLabel: "Update DataConnect on the computer that holds this data",
         severity: "error",
       };
     case "run_ended_without_records":
@@ -4366,7 +4366,7 @@ export function deriveOutboxAxisFromHeartbeat(
   const heartbeatStale = heartbeatAgeMs !== null && heartbeatAgeMs > options.staleHeartbeatThresholdMs;
 
   // The device said that its place was refused, in a "retrying" check-in: it reads again, and is refused again. Only a
-  // later check-in without it takes this back, not its age. Unsent records come first.
+  // later check-in without it takes this back, not its age. Records that need a retry by hand come first.
   if (evidence.savedPlaceRefused && !evidence.deadLetterCount) {
     return { axis: "stalled", cause: "saved_place_refused", unreliable: false };
   }

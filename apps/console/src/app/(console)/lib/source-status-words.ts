@@ -513,7 +513,7 @@ function lifecycleRow(
     // The one thing waiting there is the note about the failed run, so this never counts unsent records.
     const deviceReadNothing = requiredAction?.remediation?.cause === "run_ended_without_records";
     const deviceText = devicePlaceRefused
-      ? `Part of the history from ${name} is missing because the server, or a proxy in front of it, refused a message that was too large. Raise that size limit, then run DataConnect on ${deviceName ?? "the computer that holds this data"} again.`
+      ? `DataConnect cannot save how far it has read ${name}, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large. Update DataConnect on ${deviceName ?? "the computer that holds this data"}. If a proxy stands in front of this server, let it accept messages of up to 50 MB.`
       : deviceReadNothing
       ? `The last run on ${deviceName ?? "the computer that holds this data"} stopped before it read anything new from ${name}. Run it there again to see the reason.`
       : deviceHasSteps && typeof devicePending === "number" && devicePending > 0

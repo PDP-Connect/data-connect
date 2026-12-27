@@ -1816,8 +1816,8 @@ function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRem
         cause,
         commands: [localCollectorRunCommand()],
         kind: "local_collector_recovery",
-        label: "Raise the size limit for messages",
-        summary: "Part of the history is missing because the server, or a proxy in front of it, refused a message that was too large. Raise that size limit, then run DataConnect again.",
+        label: "Update DataConnect on the computer that holds this data",
+        summary: "DataConnect cannot save how far it has read, so every run reads the same part again and may not reach the rest. The server, or a proxy in front of it, refused a message that was too large. Update DataConnect on that computer. If a proxy stands in front of this server, let it accept messages of up to 50 MB.",
         target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
       };
     case "run_ended_without_records":

@@ -2866,7 +2866,7 @@ test("ANTI-FALSE-GREEN: unsupported/unavailable streams are unaffected by the un
   }
 });
 
-test("saved progress refusal explains the missing history and server size limit", () => {
+test("saved progress refusal says what happens on every run and what helps", () => {
   const evidence: ComputeConnectionHealthInput = {
     activity: null, attention: null, backoff: null, coverage: { axis: "complete" },
     freshness: { axis: "fresh" }, outbox: { axis: "stalled", cause: "saved_place_refused" },
@@ -2876,7 +2876,7 @@ test("saved progress refusal explains the missing history and server size limit"
   const v = synthesizeRenderedVerdict(health, [stream({ coverage: "complete" })], null, true);
   const remediation = v.required_actions.find((action) => action.remediation)?.remediation;
   assert.equal(remediation?.cause, "saved_place_refused");
-  assert.match(remediation?.summary ?? "", /history.*proxy.*too large/i);
-  assert.match(remediation?.summary ?? "", /size limit/i);
+  assert.match(remediation?.summary ?? "", /reads the same part again.*proxy.*too large/i);
+  assert.match(remediation?.summary ?? "", /Update DataConnect on that computer.*50 MB/i);
   assert.deepEqual(remediation?.commands.map((command) => command.kind), ["local_collector_run"]);
 });
