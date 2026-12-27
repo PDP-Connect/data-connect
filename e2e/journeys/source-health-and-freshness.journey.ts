@@ -42,12 +42,11 @@ export default journey({
       await me.sees("Steam", { in: row() })
       await me.doesNotSee(/Finished|Copied/, { in: row() })
     })
-    await me.claim("why", "The failed sync's page says that it did not finish", async () => {
+    await me.claim("why", "The failed sync's page says that it could not finish, and why", async () => {
       await row().click()
       me.presses++
       await me.page.waitForURL(url => url.pathname.endsWith(world.seeded.runs.steam!))
-      await me.sees(/Steam/)
-      await me.doesNotSee("This sync finished.")
+      await me.sees("It could not finish: Steam was not available.")
     })
     await world.nextSync("steam", games([world.word("Marble Harbor")], 2))
     let startedAt = 0
