@@ -487,7 +487,6 @@ Everyday commands:
                                      setup/enroll), or from PDPP_LOCAL_DEVICE_ID/
                                      PDPP_LOCAL_DEVICE_TOKEN/PDPP_REFERENCE_BASE_URL.
           [--streams a,b,c]
-          [--backfill-streams attachments]
           [--run-id <id>]
           [--max-enqueued-batches-per-run <n>]  For a full run (not --sample).
                                      Overrides PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN

@@ -32,11 +32,6 @@ updates:
           - version-update:semver-major
           - version-update:semver-minor
           - version-update:semver-patch
-      # pdpp-runtime gives its copy to every released connector, and those are
-      # written for the major version it has today.
-      - dependency-name: p-queue
-        update-types:
-          - version-update:semver-major
     groups:
       # Dependabot documents one pull request across directories only for
       # `group-by: dependency-name`, which splits patchright from playwright.

@@ -486,8 +486,7 @@ to restore into a new Compose project, with the current Compose file and
 `PDPP_POSTGRES_IMAGE=pgvector/pgvector:pg18` in its new `.env`. The data volume
 name and mount path have not changed. Leave the previous project and its
 volume intact; allow enough disk for two copies of the database and its backup.
-The restore into a fresh database was tried on disposable machines, not timed
-on a large database. Verify the restored records, files and access settings.
+Restoring a large database can take a long time. Verify the restored records, files and access settings.
 
 For an early rollback, stop the new project, restore the old settings and
 start the old project on its untouched volume. Follow

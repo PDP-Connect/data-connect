@@ -904,6 +904,20 @@ describe("reference stack staging contract", () => {
     })
   }
 
+  it("invalidates the cache when a root vendor archive changes under the same name", () => {
+    const root = fixtureRoot()
+    const archive = join(root, "vendor", "root-archive-0123.tgz")
+    mkdirSync(join(root, "vendor"), { recursive: true })
+    writeFileSync(archive, "contents\n")
+    writeFileSync(
+      join(root, "reference-implementation", "package.json"),
+      JSON.stringify({ dependencies: { "root-archive": "file:../vendor/root-archive-0123.tgz" } })
+    )
+    const before = sourceInputHash(root)
+    writeFileSync(archive, "other contents\n")
+    expect(sourceInputHash(root)).not.toBe(before)
+  })
+
   it("excludes workspace build output (dist/) from the source-input hash", () => {
     // Regression for #249: beforeBuildCommand reruns ensure-reference-stack.js
     // after the release workflow's own explicit staging step already ran it.
@@ -1134,6 +1148,21 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     const check = () => assertStageUsesWorkspacePatches(project, stage)
     if (refusal) expect(check).toThrow(refusal)
     else expect(check).not.toThrow()
+  })
+
+  it("a patch for one version is not looked for in a version that only begins alike", () => {
+    const [project, stage] = ["project", "stage"].map(name => {
+      const root = mkdtempSync(join(tmpdir(), `reference-stack-exact-patch-${name}-`))
+      temporaryRoots.push(root)
+      return root
+    })
+    const lock = other =>
+      ["lockfileVersion: '9.0'", "patchedDependencies:", "  some-lib@1.2.3: aaa", "snapshots:",
+        "  some-lib@1.2.3(patch_hash=aaa)(peer@2.0.0): {}", ...(other ? ["  some-lib@1.2.30: {}"] : []), ""].join("\n")
+    writeFileSync(join(project, "pnpm-workspace.yaml"), "patchedDependencies:\n  some-lib@1.2.3: vendor/some-lib.patch\n")
+    writeFileSync(join(project, "pnpm-lock.yaml"), lock(false))
+    writeFileSync(join(stage, "pnpm-lock.yaml"), lock(true))
+    expect(() => assertStageUsesWorkspacePatches(project, stage)).not.toThrow()
   })
 
   it("stops the staging when the staged connector reader cannot read a real package archive", () => {

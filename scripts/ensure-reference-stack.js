@@ -178,6 +178,9 @@ function sourceInputFiles(projectRoot) {
     ...Object.values(workspacePatches(projectRoot)).map(patch =>
       join(projectRoot, patch)
     ),
+    ...rootVendorArchives(projectRoot).map(archive =>
+      join(projectRoot, archive)
+    ),
     // The recipe itself is a behavior-affecting input: changing it must
     // invalidate any cache built under the old recipe.
     join(projectRoot, "scripts", "ensure-reference-stack.js"),
@@ -403,20 +406,24 @@ function rootVendorArchive(specifier) {
   return /^file:\.\.\/(vendor\/[^/]+\.tgz)$/.exec(specifier)?.[1]
 }
 
+function rootVendorArchives(projectRoot) {
+  const packageFile = join(projectRoot, "reference-implementation", "package.json")
+  if (!existsSync(packageFile)) return []
+  const riPackage = JSON.parse(readFileSync(packageFile, "utf8"))
+  return Object.values({
+    ...riPackage.dependencies,
+    ...riPackage.optionalDependencies,
+  })
+    .map(rootVendorArchive)
+    .filter(Boolean)
+}
+
 function copyRuntimeSources(projectRoot, stageRoot) {
   copyTree(
     join(projectRoot, "reference-implementation"),
     join(stageRoot, "reference-implementation")
   )
-  const riPackage = JSON.parse(
-    readFileSync(join(projectRoot, "reference-implementation", "package.json"), "utf8")
-  )
-  for (const specifier of Object.values({
-    ...riPackage.dependencies,
-    ...riPackage.optionalDependencies,
-  })) {
-    const rootArchive = rootVendorArchive(specifier)
-    if (!rootArchive) continue
+  for (const rootArchive of rootVendorArchives(projectRoot)) {
     mkdirSync(join(stageRoot, "vendor"), { recursive: true })
     copyFileSync(join(projectRoot, rootArchive), join(stageRoot, rootArchive))
   }
@@ -654,9 +661,9 @@ export function assertStageUsesWorkspacePatches(projectRoot, stageRoot) {
     const hash = patchHash(stageProject)(name)
     if (!hash || hash !== patchHash(workspaceProject)(name)) return true
     // A patch may name one version (`name@1.2.3`) or all of them (`name`).
-    const prefix = name.lastIndexOf("@") > 0 ? name : `${name}@`
+    const namesVersion = name.lastIndexOf("@") > 0
     const installed = Object.keys(stageProject.snapshots ?? {}).filter(key =>
-      key.startsWith(prefix)
+      namesVersion ? key.split("(")[0] === name : key.startsWith(`${name}@`)
     )
     return (
       installed.length === 0 ||
