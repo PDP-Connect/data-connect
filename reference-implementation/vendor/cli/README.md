@@ -141,11 +141,13 @@ A read is incomplete when the server returns a `partial_results` warning. An
 incomplete read returns `incomplete_results` and exits 7 in JSON, JSONL, and table
 formats, even when the page also carries a `next_cursor`. Use `--allow-partial`
 to accept a valid partial page with exit 0 and a stderr warning.
-`query-records` always refuses a malformed page, including a response that
-repeats the requested cursor. Other reads treat `has_more: true` without a
-usable `next_cursor` as incomplete.
+`query-records`, `search` and other list responses always refuse malformed
+pages, including repeated cursors and `has_more: true` without a usable
+`next_cursor`. Empty or non-JSON success bodies are refused by all read commands.
 A complete page with `has_more` and `next_cursor` exits 0; use the cursor for
 the next request. There is no automatic cross-connection paging.
+
+With `--data`, stdout stays rows-only; the next page cursor or next changes-since token is printed on stderr when available.
 
 `--allow-partial` and `--data` are switches. A bare switch means true; an
 explicit value must be inline (`--allow-partial=false`). A switch never takes

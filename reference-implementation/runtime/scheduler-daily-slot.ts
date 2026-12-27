@@ -1,0 +1,106 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isFailedRunStatus, isFinishedWellRunStatus } from "@pdpp/display/run-status";
+
+// These are facts about the runtime's observation and the person's existing
+// schedule. A connector claim can only veto; no claim grants an automatic try.
+export const DAILY_SLOT_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const DAILY_SLOT_LIMIT = 7;
+
+// An explicit refusal can only stop the slower schedule. These stable refusal
+// kinds are not interpreted as a request for any particular recovery action.
+const REFUSAL_KINDS = new Set([
+  "authentication_error", "credential_rejected", "sign_in_refused", "sign_in_page_unexpected",
+  "permission_error", "approval_required", "manual_action_required", "not_retriable",
+  "session_expired", "session_required", "unauthorized", "forbidden",
+]);
+
+export function observationVetoesDailyRead(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const observation = value as { retryable?: unknown; recovery_hint?: unknown; code?: unknown; reason?: unknown };
+  if ([observation.code, observation.reason].some(kind => typeof kind === "string" && REFUSAL_KINDS.has(kind))) return true;
+  if (observation.retryable === false) return true;
+  const hint = observation.recovery_hint;
+  if (hint === undefined || hint === null) return false;
+  if (typeof hint === "string") return hint !== "retry_by_runtime";
+  if (typeof hint !== "object") return true;
+  const { action, retryable } = hint as { action?: unknown; retryable?: unknown };
+  return action !== "retry_by_runtime" || retryable === false;
+}
+
+export interface DailySlotStart {
+  readonly count: number;
+  readonly at: string;
+  readonly failureClass: string;
+}
+
+export function readDailySlotStart(value: unknown): DailySlotStart | null {
+  if (!value || typeof value !== "object") return null;
+  const { count, at, failureClass } = value as Partial<DailySlotStart>;
+  return typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= DAILY_SLOT_LIMIT &&
+    typeof at === "string" && Number.isFinite(Date.parse(at)) && typeof failureClass === "string" && failureClass.length > 0
+    ? { count, at, failureClass } : null;
+}
+
+export interface DailySlotHistoryRow {
+  readonly runId: string | null;
+  readonly status: string;
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+  readonly triggerKind: string | null;
+  readonly ordinaryRead: boolean | null;
+  readonly marker: DailySlotStart | null;
+  readonly recoveryOnly: boolean;
+}
+
+export interface DailySlotPlan {
+  readonly mode: "waiting" | "stopped";
+  readonly stopReason?: "exhausted" | "veto_or_unknown";
+  readonly count: number;
+  readonly nextAt: string | null;
+  readonly failureClass: string;
+  readonly reservation: (DailySlotStart & { readonly runId: string }) | null;
+}
+
+/** Rows newest insertion first, not wall-clock order. A marker never counts as
+ * a completed reading; an interrupted or unknown outcome cannot grant another. */
+export function planDailySlot(input: {
+  readonly rows: readonly DailySlotHistoryRow[];
+  readonly blocked: boolean;
+  readonly failureClass: string | null;
+  readonly baseIntervalMs: number;
+  readonly now: number;
+}): DailySlotPlan | null {
+  const { rows, blocked, baseIntervalMs, now } = input;
+  let marker: DailySlotStart | null = null;
+  let lastRun: DailySlotHistoryRow | null = null;
+  for (const row of rows) {
+    if (row.recoveryOnly) continue;
+    if (row.marker) {
+      if (!lastRun) lastRun = row;
+      marker = row.marker;
+      break;
+    }
+    if (row.triggerKind === "manual" || isFinishedWellRunStatus(row.status)) {
+      if (!lastRun) lastRun = row;
+      break;
+    }
+    if (!lastRun && row.status !== "skipped") lastRun = row;
+  }
+  if (!marker && !blocked) return null;
+  const failureClass = marker?.failureClass ?? input.failureClass;
+  if (!failureClass) return null;
+  const count = marker?.count ?? 0;
+  const stopped: DailySlotPlan = { mode: "stopped", stopReason: "veto_or_unknown", count, nextAt: null, failureClass, reservation: null };
+  if (!lastRun || !isFailedRunStatus(lastRun.status) || lastRun.ordinaryRead !== true) return marker ? stopped : null;
+  if (!lastRun.runId || lastRun.marker) return stopped;
+  if (count >= DAILY_SLOT_LIMIT) return { ...stopped, stopReason: "exhausted" };
+  const ended = Date.parse(lastRun.completedAt ?? lastRun.startedAt ?? "");
+  if (!Number.isFinite(ended)) return stopped;
+  const markerAt = marker ? Date.parse(marker.at) : ended;
+  const next = Math.max(ended, markerAt) + Math.max(baseIntervalMs, DAILY_SLOT_INTERVAL_MS);
+  const nextAt = new Date(next).toISOString();
+  return { mode: "waiting", count, nextAt, failureClass,
+    reservation: now >= next ? { count: count + 1, at: new Date(now).toISOString(), failureClass, runId: lastRun.runId } : null };
+}

@@ -416,9 +416,9 @@ test("both sides give the same list line, and the connector’s message never re
   for (const code of [VERSION_CODE, FAULTY_CODE]) {
     const row = { ...entry(code, "failed", "scheduled"), evidence: { connector_error: null, error: "Connector manifest secret-rule-5521", reason: code } };
     const html = listFor(row, historySource(true));
-    assert.ok(html.includes("Can&#x27;t sync here.") || html.includes("Can’t sync here."), code);
+    assert.ok(html.includes("Could not sync here."), code);
     assert.doesNotMatch(html, /secret-rule-5521|Try again|try again/, code);
-    assert.equal(syncDaySentence(dayRow(code), "Northwind"), "Can’t sync here.", code);
+    assert.equal(syncDaySentence(dayRow(code), "Northwind"), "Could not sync here.", code);
   }
 });
 

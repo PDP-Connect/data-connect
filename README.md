@@ -108,7 +108,8 @@ docker run --rm -i --user 0 --entrypoint tar -v "$VOLUME":/var/lib/pdpp \
   docker run --rm -v "$VOLUME":/var/lib/pdpp "$IMAGE" \
     node --import tsx reference-implementation/scripts/mark-storage-restored.ts \
     --db /var/lib/pdpp/pdpp.sqlite &&
-  { docker rm -f pdpp; echo "Restored into the volume $VOLUME"; }
+  docker rm -f pdpp &&
+  echo "Restored into the volume $VOLUME"
 ```
 
 The second command makes your computers send again what the backup does not hold. Don't

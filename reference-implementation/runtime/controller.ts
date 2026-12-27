@@ -45,7 +45,7 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, type SystemScope } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -140,6 +140,7 @@ import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from ".
 import { admitAutomaticStart } from "./scheduler/admission.ts";
 import type { RunRecord } from "./scheduler.ts";
 import { type BackoffDecision, computeNextRunWithBackoff } from "./scheduler-backoff.ts";
+import { DAILY_SLOT_INTERVAL_MS, planDailySlot, type DailySlotHistoryRow } from "./scheduler-daily-slot.ts";
 import {
   computeConnectionSourcePressureCooldown,
   isSourcePressureCooldownDeferring,
@@ -220,6 +221,8 @@ export interface SchedulerBackoffApi {
   readonly reason_class: string | null;
   // §10-B: `needs_attention` added — cooldown exhausted no-progress cycle budget.
   readonly recommended_health_state: "blocked" | "cooling_off" | "needs_attention" | null;
+  readonly daily_slot_blocked?: true;
+  readonly daily_slot?: { readonly state: "waiting" | "exhausted"; readonly interval_seconds: number; readonly slots_started: number };
 }
 
 export interface RefreshPolicy {
@@ -797,6 +800,8 @@ export interface ControllerOptions {
   // Optional store override; defaults to the configured storage-backed singleton.
   // Tests use this to substitute fakes without touching module-scoped state.
   schedulerStore?: SchedulerStore;
+  /** Install-wide daily read history capability supplied by server composition. */
+  dailySlotScope?: SystemScope;
   /**
    * Optional Mode-A streaming-target nonce hooks. When present, the
    * controller mints a per-run nonce at `runNow` time, registers its
@@ -958,6 +963,8 @@ export interface Controller {
    * connector lifecycle lock across the spawn.
    */
   admitLaunch: (connectorId: string, options?: RunNowOptions) => Promise<LaunchAdmission>;
+  /** The run that holds this connection's stored active-run row. A row its ended run left behind is cleared: null. */
+  liveActiveRunId: (connectorInstanceId: string) => Promise<string | null>;
   cleanupIdleBrowserSurfaces: () => Promise<BrowserSurfaceProjection[]>;
   deleteSchedule: (connectorId: string, options?: ConnectorInstanceOptions) => Promise<boolean>;
   /**
@@ -1723,6 +1730,7 @@ interface ScheduleHistoryFacts {
   readonly pendingPressureGaps: readonly PendingPressureGap[];
   /** Recent durable scheduler history for this connector instance, oldest to newest. */
   readonly recentRuns: readonly SchedulerRunHistoryRecord[];
+  readonly dailySlotRows?: readonly DailySlotHistoryRow[];
 }
 
 type ScheduleHistoryIndex = ReadonlyMap<string, ScheduleHistoryFacts>;
@@ -1737,6 +1745,7 @@ interface MutableScheduleHistoryFacts {
   latestSuccessfulAt: string | null;
   pendingPressureGaps: PendingPressureGap[];
   recentRuns: SchedulerRunHistoryRecord[];
+  dailySlotRows?: readonly DailySlotHistoryRow[];
 }
 
 const EMPTY_SCHEDULE_HISTORY_FACTS: ScheduleHistoryFacts = {
@@ -2395,12 +2404,20 @@ async function buildSchedulerBackoffApi(
     return null;
   }
   const intervalMs = Math.max(1, schedule.interval_seconds) * 1000;
-  const decision: BackoffDecision = computeNextRunWithBackoff(
+  let decision: BackoffDecision = computeNextRunWithBackoff(
     facts.recentRuns.map(toBackoffRunRecord),
     intervalMs,
     lastRunTimeMs,
     { lastSuccessAtMs: lastReadingSuccessMs(facts) }
   );
+  const dailySlot = facts.hold.start === "now" && facts.dailySlotRows
+    ? planDailySlot({ rows: facts.dailySlotRows, blocked: decision.recommendedHealthState === "blocked",
+      failureClass: decision.reasonClass, baseIntervalMs: intervalMs, now: Date.now() })
+    : null;
+  if (dailySlot) {
+    decision = { ...decision, backoffApplied: true, recommendedHealthState: "blocked", reasonClass: dailySlot.failureClass,
+      nextRunAt: dailySlot.nextAt ?? decision.nextRunAt };
+  }
 
   // Blend in the cross-run source-pressure cooldown. A connection can have no
   // failure streak (so `decision.backoffApplied` is false) yet still carry
@@ -2426,7 +2443,18 @@ async function buildSchedulerBackoffApi(
     { consecutiveCooldownCycles }
   );
 
-  return mergeBackoffAndCooldown(decision, cooldown);
+  const merged = mergeBackoffAndCooldown(decision, cooldown);
+  if (!dailySlot) return merged;
+  const projection = dailySlot.mode === "waiting" || dailySlot.stopReason === "exhausted"
+    ? { state: dailySlot.mode === "waiting" ? "waiting" as const : "exhausted" as const,
+        interval_seconds: Math.max(intervalMs, DAILY_SLOT_INTERVAL_MS) / 1000, slots_started: dailySlot.count }
+    : undefined;
+  return {
+    ...merged,
+    daily_slot_blocked: true,
+    next_run_at: dailySlot.mode === "stopped" ? null : merged.next_run_at,
+    ...(projection ? { daily_slot: projection } : {}),
+  };
 }
 
 /**
@@ -2562,7 +2590,9 @@ async function scheduleToApi(
   const afterCrash = mayDispatch && hold.start === "later" ? startAfterCrash(schedule, historyFacts, backoff, hold.at) : null;
   // Nothing starts by itself while the source waits for a person, so there is no next time to name.
   const waitsForPerson = hold.start === "person" && !runtimeProjection?.active_run_id;
-  const nextDueAt = afterCrash ?? (mayDispatch && !waitsForPerson ? nextSlotAt(schedule, historyFacts) : null);
+  const dailyOrStopped = backoff?.daily_slot_blocked === true;
+  const scheduledNextDueAt = dailyOrStopped ? backoff?.next_run_at ?? null : nextSlotAt(schedule, historyFacts);
+  const nextDueAt = afterCrash ?? (mayDispatch && !waitsForPerson ? scheduledNextDueAt : null);
   const schedulerBackoff = backoff && (afterCrash || waitsForPerson) ? { ...backoff, next_run_at: afterCrash } : backoff;
   // Historical run timestamps (`last_started_at`, `last_finished_at`,
   // `last_successful_at`) remain truthful audit anchors and stay surfaced
@@ -3187,6 +3217,23 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // The bounded read above holds the newest runs of the whole server. A source that ran before those keeps its own.
     deriveLatestScheduleFacts(endedRuns, ensure);
     await attachPendingPressureGaps(history, lastRunTimes, ensure);
+    // Daily markers are ordinary failure-row facts, not synthetic runs.
+    // Read only instances with run history in this scoped list. Do not
+    // skip based on time-ordered apparent success: a clock rollback or
+    // a successful recovery-only run must not clear an ordinary stint.
+    // A read failure must never result in a promised slot.
+    const { dailySlotScope } = opts;
+    if (dailySlotScope && schedulerStore.listDailySlotHistory) {
+      await Promise.all(schedules.map(async (schedule) => {
+        const entry = facts.get(schedule.connector_instance_id);
+        if (!entry || !entry.latestStatus || entry.hold.start !== "now") return;
+        try {
+          entry.dailySlotRows = await schedulerStore.listDailySlotHistory!(dailySlotScope, schedule.connector_instance_id);
+        } catch {
+          // Keep prior blocked display without an automatic-dispatch promise.
+        }
+      }));
+    }
     return facts;
   }
 
@@ -4722,8 +4769,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
                 ...buildRunConnectionIdentity(connectorInstanceId),
                 failure_reason: "run_timed_out",
                 message: `Run exceeded the ${maxRunWallClockMs}ms wall-clock budget and was force-terminated by the watchdog.`,
+                // No count: the watchdog does not know it, and a 0 would replace the count of the saved batches.
                 reason: "run_timed_out",
-                records_emitted: 0,
               },
               event_type: "run.failed",
               object_id: runId,
@@ -5549,6 +5596,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
 
   return {
     admitLaunch: (connectorId: string, options: RunNowOptions = {}) => admitLaunch(connectorId, options),
+    liveActiveRunId: (connectorInstanceId: string) => liveDurableActiveRunId(connectorInstanceId),
     autoResumeSatisfiedActions,
     awaitRun,
     // Re-exported so the scheduler can route managed-connector runs through the

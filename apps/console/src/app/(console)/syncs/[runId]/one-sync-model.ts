@@ -11,7 +11,7 @@ import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { classifySourceGap, CUT_OFF_BY_CLOSE, SYNCING_NOW, WAITING_FOR_SAVE, type SourceGapClass, UNKNOWN_CAUSE } from "../../lib/source-status-words.ts";
 import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
 import type { RunProgress } from "../../lib/run-progress.ts";
-import { isUnknownStop } from "../../lib/sync-cause.ts";
+import { isUnknownStop, historyCauseWords } from "../../lib/sync-cause.ts";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
@@ -259,7 +259,7 @@ export function oneSyncSections(m: OneSyncModel) {
       ...(chosen ? {
         gap: type,
         // A stop with no words of its own is the whole run's ("The last sync stopped…"): never a reason for one kind.
-        ...(cause?.known && !(cause.stop && isUnknownStop(cause.stop)) ? { reason: cause.sentence } : {}),
+        ...(cause?.known && !(cause.stop && isUnknownStop(cause.stop)) ? { reason: historyCauseWords(cause).fact } : {}),
         ...(cause?.action ? { action: cause.action } : {}),
         canRetry: gap.recovery_hint?.retryable === true,
         // The runtime holds the checkpoint for a skipped stream without a continuation.

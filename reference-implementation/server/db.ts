@@ -2006,6 +2006,8 @@ CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
 CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
   ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_inserted
+  ON run_history(connector_instance_id, id DESC) WHERE status <> 'skipped';
 
 -- run_id alone is NOT globally unique: two different connections can
 -- independently mint the same run_id (Date.now()-based generators with no
@@ -5751,6 +5753,8 @@ CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
 CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
   ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_inserted
+  ON run_history(connector_instance_id, id DESC) WHERE status <> 'skipped';
 `);
   })();
 
@@ -5863,6 +5867,8 @@ CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
 CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
   ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_inserted
+  ON run_history(connector_instance_id, id DESC) WHERE status <> 'skipped';
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_run_history_run_id_instance
   ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL;
 `);

@@ -15,7 +15,7 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import type { PersonZone } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
-import { resolveSyncCause, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
+import { resolveHistorySyncCause, historyStopHead, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
 import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { pendingCodeAssistance } from "../../lib/run-assistance.ts";
@@ -45,7 +45,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
   const viewerIsRunOwner = m.viewerIsRunOwner ?? m.currentSource?.viewerIsRunOwner ?? false;
-  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner,credentialKind:m.currentSource?.credentialKind});
+  const cause = resolveHistorySyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner,credentialKind:m.currentSource?.credentialKind});
   const waiting = sameRunAnswer?.row === 8 ? sameRunAnswer.sentence?.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const unexpectedSignIn = m.outcome === "failed" && cause.signInPageUnexpected === true;
   const sections = oneSyncSections(m);
@@ -58,7 +58,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
   const sentenceFacts = {
     outcome: m.outcome, trigger: m.trigger, viewerIsRunOwner, took, finishedWithGaps: sections.incomplete,
     rejectionWarning: rejectionIsHeadline ? rejectionWarning : null,
-    cause: { sentence: cause.sentence, known: cause.known, ...(cause.stoppedByYou ? { stoppedByYou: true as const } : {}), stopHead: cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? null },
+    cause: { sentence: cause.sentence, known: cause.known, ...(cause.stoppedByYou ? { stoppedByYou: true as const } : {}), stopHead: cause.stop ? historyStopHead(cause.stop,m.name,m.currentSource?.savingLimitMs) : null },
     waiting, startedAgo: m.started ? relativeTime(m.started, { now, zone, language }) : null, genericStop: STOPPED_SYNC,
     ...(running ? { running } : {}),
   };

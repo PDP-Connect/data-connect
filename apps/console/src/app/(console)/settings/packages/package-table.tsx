@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatCount as formatCountIn } from "@pdpp/display/plain-words";
+import { countWords, formatCount as formatCountIn } from "@pdpp/display/plain-words";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type TransitionStartFunction, useEffect, useRef, useState, useTransition } from "react";
@@ -261,10 +261,11 @@ export function PackageTable({
   const failed = batch?.rows.filter((row) => row.status === "failed").length ?? 0;
   const remaining = (batch?.rows.length ?? 0) - updated - failed;
   const formatCount = (count: number) => formatCountIn(count, "en-US");
+  const stillWaiting = rows.some((row) =>
+    (row.canUpdate || row.needsYou) && !row.upToDate
+    && !results.get(updateResultKey(row))?.ok && !["done", "failed"].includes(stateFor(row)?.status ?? ""));
   const summary = batch && !running && updated + failed > 0
-    ? failed === 0
-      ? `All ${formatCount(updated)} data sources are up to date.`
-      : `${formatCount(updated)} updated. ${formatCount(failed)} couldn’t update.`
+    ? `${countWords(updated, { one: "service", other: "services" }, "en-US")} updated.${failed ? ` ${formatCount(failed)} couldn’t update.` : ""}${stillWaiting ? " Updates still wait." : ""}`
     : null;
   return (
     <RowGroup action={running || targets.length > 1 ? (

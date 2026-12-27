@@ -68,7 +68,7 @@ test("failed update reads remain unavailable while partial inventories make no u
 // DIRECTION.md, “Data sources /sources”: a settled update read places its line above the list (positive control for the tests below).
 test("a settled update read shows its line above the list", async () => {
   const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-two")));
-  assert.match(markup, /Updates are ready for 2 data sources\./);
+  assert.match(markup, /Updates are ready for 2 services\./);
   assert.ok(markup.indexOf("Data source updates") < markup.indexOf('data-testid="sources-list"'));
   assert.match(markup, /href="\/settings\/data-source-updates"[^>]*>View updates</);
 });
@@ -107,6 +107,6 @@ test("the list page passes the update read through the safe wrapper", async () =
 
 test("the update notice has one action and no disclosure", async () => {
   const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-four")));
-  assert.match(markup, /Updates are ready for 4 data sources\./);
+  assert.match(markup, /Updates are ready for 4 services\./);
   assert.doesNotMatch(markup, /Show them|See what changes|Update all/);
 });

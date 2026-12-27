@@ -44,6 +44,7 @@ import {
 import { type MarkKeyIfRefused, noteSavedKey, type SavedKeyStore } from "../refused-saved-key.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER, type RunBaseLogger } from "../run-logger.ts";
 import type { DispatchTicket } from "./admission.ts";
+import { managedHistoryCount } from "./history-count.ts";
 import type {
   AdmitSchedulerLaunch,
   RefreshOwnerToken,
@@ -87,6 +88,8 @@ export interface RunExecutorRuntimeState {
 export interface RunExecutorDeps {
   /** See `SchedulerOptions.admitLaunch`. */
   admitLaunch?: AdmitSchedulerLaunch | null;
+  /** See `SchedulerOptions.liveActiveRunId`. */
+  liveActiveRunId?: SchedulerOptions["liveActiveRunId"];
   /** See `SchedulerOptions.refreshOwnerToken`. */
   refreshOwnerToken?: RefreshOwnerToken | null;
   /**
@@ -331,8 +334,10 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
     connectorId: record.connectorId,
     connectorInstanceId: record.connectorInstanceId ?? null,
     failureReason: record.failureReason ?? null,
+    ...(record.factsJson === undefined ? {} : { factsJson: record.factsJson }),
     knownGaps: record.knownGaps,
     recordsEmitted: record.recordsEmitted,
+    ...(record.recordsEmittedUnknown ? { recordsEmittedUnknown: true } : {}),
     reportedRecordsEmitted: record.reportedRecordsEmitted ?? null,
     runId: record.runId ?? null,
     source: { ...record.source },
@@ -647,6 +652,7 @@ function buildSuccessOrFailureRecord({
        isSignInPageUnexpected(result.connector_error?.code, result.failure_message))
         ? SIGN_IN_PAGE_UNEXPECTED : result.failure_message || null,
     knownGaps: result.known_gaps || [],
+    ...(typeof result.ordinary_schedule_read === "boolean" ? { factsJson: { ordinary_schedule_read: result.ordinary_schedule_read } } : {}),
     recordsEmitted: result.records_emitted || 0,
     reportedRecordsEmitted: result.reported_records_emitted ?? null,
     runId: result.run_id || null,
@@ -874,6 +880,7 @@ const MANAGED_DISPATCH_DROPPED = Symbol("managed-dispatch-dropped");
 export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   const {
     admitLaunch,
+    liveActiveRunId,
     refreshOwnerToken = null,
     dispatchLivenessCeilingMs = Number.POSITIVE_INFINITY,
     dispatchLivenessTimers,
@@ -1075,6 +1082,28 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     }
   }
 
+  // The run already logged as holding each connection, so that one long run does not write a line per tick.
+  const loggedHolder = new Map<string, string>();
+
+  /** Whether the run that holds the stored active-run row still lives. A row of an ended run is cleared. */
+  async function heldByLiveRun(connectorId: string, connectorInstanceId: string): Promise<boolean> {
+    if (!liveActiveRunId) {
+      return true;
+    }
+    const log = createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId: null });
+    try {
+      const holder = await liveActiveRunId(connectorInstanceId);
+      if (holder !== null && loggedHolder.get(connectorInstanceId) !== holder) {
+        loggedHolder.set(connectorInstanceId, holder);
+        log.warn("scheduled run not started: another run of this source has not ended", { active_run_id: holder });
+      }
+      return holder !== null;
+    } catch (err) {
+      log.warn("scheduled run not started: could not tell whether the run of this source has ended", { err: err instanceof Error ? err.message : String(err) });
+      return true;
+    }
+  }
+
   // Wraps the caller's onStarted so it also registers this attempt's
   // cancellation handle once the connector reports a real run id/trace id.
   // The unregister handle is written into `unregisterCancellationBox` (owned
@@ -1226,15 +1255,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     // so this is a defensive fallback for direct callers of this function.
     const runId = call.runId || `run_${randomUUID()}`;
     const traceContext = call.traceContext ?? createTraceContext();
-    const reservation = await reserveActiveRunRow(
-      activeRunStore,
-      connectorId,
-      connectorInstanceId,
-      attempt,
-      runId,
-      startedAt,
-      traceContext
-    );
+    const reserve = () =>
+      reserveActiveRunRow(activeRunStore, connectorId, connectorInstanceId, attempt, runId, startedAt, traceContext);
+    let reservation = await reserve();
+    if (reservation === "contended" && !(await heldByLiveRun(connectorId, connectorInstanceId))) {
+      reservation = await reserve();
+    }
     const admitted = reservation === "admitted";
     const unregisterCancellationBox: { value: (() => void) | null } = { value: null };
 
@@ -1599,7 +1625,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       ...(runNowResult.failure_message ? { error: runNowResult.failure_message } : {}),
       failureReason: runNowResult.failure_reason || null,
       knownGaps: runNowResult.known_gaps || [],
-      recordsEmitted: 0,
+      ...managedHistoryCount(runNowResult.records_emitted),
       runId: runNowResult.run_id ?? null,
       source: buildScheduledRunSource(connectorId),
       startedAt,
@@ -1717,6 +1743,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
       if (
         runNowResult.status !== "succeeded" &&
+        // Somebody stopped it, whatever reason the event gives.
+        runNowResult.status !== "cancelled" &&
         attempt <= maxRetries &&
         mayRetryRunFailure({
           connector_error: runNowResult.connector_error || null,

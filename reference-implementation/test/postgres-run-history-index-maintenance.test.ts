@@ -26,6 +26,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const POSTGRES_URL = configuredPostgresTestUrl;
 const { Pool } = pg;
 const INDEX_NAMES = RUN_HISTORY_INSTANCE_INDEXES.map((index) => index.name);
+const allIndexes = (state: true | null) => Object.fromEntries(INDEX_NAMES.map((name) => [name, state]));
 const INSERT_RUN = `INSERT INTO run_history (run_id, connector_instance_id, connector_id, source_json, status, started_at)
   VALUES ($1, $2, 'connector-x', '{}'::jsonb, 'succeeded', '2026-12-01T00:00:00Z')`;
 let databaseCounter = 0;
@@ -122,7 +123,7 @@ if (POSTGRES_URL) {
         await initPostgresStorage({ backend: "postgres", databaseUrl: url });
         assert.deepEqual(
           await indexStates(pool),
-          { [INDEX_NAMES[0]!]: null, [INDEX_NAMES[1]!]: null },
+          allIndexes(null),
           "schema setup does not build the indexes"
         );
 
@@ -163,7 +164,7 @@ if (POSTGRES_URL) {
 
         assert.deepEqual(
           await indexStates(pool),
-          { [INDEX_NAMES[0]!]: true, [INDEX_NAMES[1]!]: true },
+          allIndexes(true),
           `both indexes are valid after the build (log: ${logs.join(" | ")})`
         );
         const runs = await pool.query("SELECT count(*)::int AS n FROM run_history");
@@ -196,7 +197,7 @@ if (POSTGRES_URL) {
 
         await runPostgresRunHistoryIndexMaintenance({ log: (message) => logs.push(message) });
 
-        assert.deepEqual(await indexStates(pool), { [INDEX_NAMES[0]!]: true, [INDEX_NAMES[1]!]: true });
+        assert.deepEqual(await indexStates(pool), allIndexes(true));
         assert.ok(
           logs.some((line) => line.includes(`dropping invalid index ${INDEX_NAMES[0]}`)),
           "the invalid index was detected and dropped"
@@ -240,7 +241,7 @@ if (POSTGRES_URL) {
         holderOpen = false;
         await initPostgresStorage({ backend: "postgres", databaseUrl: url });
         await runPostgresRunHistoryIndexMaintenance();
-        assert.deepEqual(await indexStates(pool), { [INDEX_NAMES[0]!]: true, [INDEX_NAMES[1]!]: true });
+        assert.deepEqual(await indexStates(pool), allIndexes(true));
       } finally {
         if (holderOpen) {
           await holder.query("ROLLBACK").catch(() => undefined);

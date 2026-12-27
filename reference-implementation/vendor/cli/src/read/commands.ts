@@ -42,6 +42,7 @@ const SEARCH_MODE_PATHS: Record<string, string> = {
 export function readHelp(binName = "pdpp"): string {
   return `Grant-scoped reads (uses pdpp connect/token cache, never owner credentials). Client filters require the grant's frozen filter_fields; pass precise numeric operands as JSON strings:
   All commands accept --connection-id <cin> and --allow-partial; all but search accept --connector-id <id>.
+  With --data, rows stay on stdout; the next page cursor or next changes-since token is printed on stderr when available.
   ${binName} read schema <provider-url> [--view compact] [--stream <name>] [--connection-id <cin>] [--cache-root <dir>] [--format json|table]
   ${binName} read streams <provider-url> [--connection-id <cin>] [--cache-root <dir>] [--format json|table]
   ${binName} read query-records <provider-url> <stream> [--connection-id <cin>] [--limit <n>] [--cursor <cursor>] [--fields a,b] [--sort <spec>] [--count none|estimated|exact] [--filter-json <json>] [--format json|jsonl|table]
@@ -108,7 +109,11 @@ export async function runRead(
         { code: "incomplete_results", request_id: requestId, status });
     }
     // Decide clean or partial first: stdout carries rows only for a read that is whole or accepted as partial.
-    writeData(projectOutput(body, flags), format, out);
+    const projected = projectOutput(body, flags);
+    writeData(projected, format, out);
+    if (flags.data === true && Array.isArray(projected)) {
+      writeReadContinuation(body, err);
+    }
     writeEnvelopeWarnings(body, err);
     if (incomplete && !partialWarning) {
       err.write("warning: incomplete_results: has_more without a usable next_cursor\n");
@@ -145,13 +150,26 @@ function validateReadPage(
   request: { url: string },
   response: { requestId: string | null; status: number }
 ): void {
-  if (command !== "query-records") {
+  // Every list the server returns, search included, says object: "list". Lists other than records may leave out has_more.
+  const envelope = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  if (!["query-records", "search", "streams"].includes(command) && envelope?.object !== "list") {
     return;
+  }
+  // A hybrid search has no next page to point to: has_more alone says that the limit cut it. The caller reports that.
+  const cutWithoutCursor =
+    new URL(request.url).pathname.endsWith("/v1/search/hybrid") &&
+    envelope?.has_more === true &&
+    envelope.next_cursor === undefined;
+  let page = body;
+  if (cutWithoutCursor) {
+    page = { ...envelope, has_more: false };
+  } else if (command !== "query-records" && envelope && !Object.hasOwn(envelope, "has_more")) {
+    page = { ...envelope, has_more: envelope.next_cursor != null };
   }
   // The command reads one page. Its requested cursor is the only prior
   // continuation the command knows; malformed pages cannot be made partial.
   const cursor = new URL(request.url).searchParams.get("cursor");
-  if (validateRecordsListPage(body, cursor).kind === "invalid") {
+  if (validateRecordsListPage(page, cursor).kind === "invalid") {
     throw new PdppCliError("Invalid list response", 7, {
       code: "incomplete_results",
       request_id: response.requestId,
@@ -338,9 +356,11 @@ async function fetchReadJson(request: ReadRequest, token: string, fetchImpl: typ
   }
 
   let parsed: unknown = null;
+  let validJson = false;
   if (text) {
     try {
       parsed = JSON.parse(text);
+      validJson = true;
     } catch {
       parsed = text;
     }
@@ -358,6 +378,13 @@ async function fetchReadJson(request: ReadRequest, token: string, fetchImpl: typ
     });
   }
 
+  if (!validJson) {
+    throw new PdppCliError("Invalid JSON read response", 7, {
+      code: "incomplete_results",
+      request_id: resp.headers?.get?.("Request-Id") ?? null,
+      status: resp.status,
+    });
+  }
   return { body: parsed, requestId: resp.headers?.get?.("Request-Id") ?? null, status: resp.status };
 }
 
@@ -441,6 +468,17 @@ function jsonFilterQuery(flags: ParsedFlags): QueryRecord {
     }
   }
   return query;
+}
+
+function writeReadContinuation(body: unknown, err: NonNullable<CommandIo["stderr"]>): void {
+  const envelope = body as { next_cursor?: unknown; next_changes_since?: unknown };
+  const cursor = envelope?.next_cursor;
+  const token = envelope?.next_changes_since;
+  if (typeof cursor === "string" && cursor.trim() !== "") {
+    err.write(`more results available; pass --cursor ${JSON.stringify(cursor)} for the next page\n`);
+  } else if (typeof token === "string" && token.trim() !== "") {
+    err.write(`changes complete; pass --changes-since ${JSON.stringify(token)} for the next sync\n`);
+  }
 }
 
 function projectOutput(body: unknown, flags: ParsedFlags): unknown {

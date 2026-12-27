@@ -1008,6 +1008,9 @@ export interface ConnectionBackoffEvidence {
   readonly consecutiveFailures: number;
   readonly nextRunAt: string | null;
   readonly reasonClass: string | null;
+  /** Ordinary owner-scheduled daily stint stays blocked until actual success;
+   * a due timestamp alone is not recovery. This is not dispatch authority. */
+  readonly dailySlotBlocked?: boolean;
 }
 
 /**
@@ -2309,7 +2312,7 @@ function retryPolicyClearCondition(input: ComputeConnectionHealthInput): Connect
       type: "RetryPolicyClear",
     });
   }
-  if (!input.backoff || conditionExpired(input.backoff.nextRunAt, input.observedAt ?? null)) {
+  if (!input.backoff || (!input.backoff.dailySlotBlocked && conditionExpired(input.backoff.nextRunAt, input.observedAt ?? null))) {
     return condition({
       message: input.backoff
         ? "The previous retry backoff has expired."
@@ -2321,10 +2324,10 @@ function retryPolicyClearCondition(input: ComputeConnectionHealthInput): Connect
       type: "RetryPolicyClear",
     });
   }
-  const blocked = input.backoff.consecutiveFailures >= BLOCKED_PROMOTION_THRESHOLD;
+  const blocked = input.backoff.dailySlotBlocked === true || input.backoff.consecutiveFailures >= BLOCKED_PROMOTION_THRESHOLD;
   const retryable = !blocked;
   return condition({
-    expiresAt: input.backoff.nextRunAt,
+    expiresAt: input.backoff.dailySlotBlocked ? null : input.backoff.nextRunAt,
     message: blocked ? "Retry policy has reached the blocked threshold." : "Retry policy is delaying the next attempt.",
     origin: "scheduler",
     reason: stripClassPrefix(input.backoff.reasonClass) ?? CONDITION_REASON.SCHEDULER_BACKOFF_ACTIVE,

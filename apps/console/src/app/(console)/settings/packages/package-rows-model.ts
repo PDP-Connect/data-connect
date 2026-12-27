@@ -134,7 +134,7 @@ export function packageVersionLine(row: Pick<PackageRow, "version" | "updateTo">
 }
 
 export const packagesCopy = {
-  availableFor: (count: number) => `Updates are ready for ${count} data ${count === 1 ? "source" : "sources"}.`,
+  availableFor: (count: number) => count === 1 ? "An update is ready for 1 service." : `Updates are ready for ${count} services.`,
   catalogUnavailable: "DataConnect couldn’t reach the update catalog.",
   catalogBusy: "DataConnect is already checking for updates.",
   empty: "Every data source is up to date.",

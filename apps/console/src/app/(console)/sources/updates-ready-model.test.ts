@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildOwnerConnectorCatalog } from "../lib/connection-catalog.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../lib/connector-install-presentation.ts";
-import { buildPackageRows } from "../settings/packages/package-rows-model.ts";
+import { packagesCopy, buildPackageRows } from "../settings/packages/package-rows-model.ts";
 import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
 import { buildUpdatesReadyDemo, buildUpdatesReadyModel, readUpdatesReadySafely } from "./updates-ready-model.ts";
 
@@ -77,4 +77,11 @@ test("the banner counts the same packages as Settings, including unconnected pac
   assert.equal(rows.find((row) => row.connectorKey === "unconnected")?.canUninstall, true);
   assert.equal(rows.filter((row) => row.canUpdate).length, 2);
   assert.deepEqual(buildUpdatesReadyModel(packages), { serviceCount: 2 });
+});
+
+test("the banner does not call a package with no data source a data source", () => {
+  const model = buildUpdatesReadyModel(read(snapshot(["unconnected"])));
+  assert.deepEqual(model, { serviceCount: 1 });
+  assert.equal(packagesCopy.availableFor(1), "An update is ready for 1 service.");
+  assert.equal(packagesCopy.availableFor(2), "Updates are ready for 2 services.");
 });

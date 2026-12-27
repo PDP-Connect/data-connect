@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { observationVetoesDailyRead } from "./scheduler-daily-slot.ts";
 import { interactionDisplayMessage, sanitizeAssistanceTimelineString } from "../lib/assistance-message.ts";
 export { interactionDisplayMessage } from "../lib/assistance-message.ts";
 
@@ -845,6 +846,7 @@ export interface RuntimeRunConnectorResult {
   reported_records_emitted?: number | null;
   run_id?: string | null;
   runtime_retryable?: boolean | null;
+  ordinary_schedule_read?: boolean;
   state?: unknown;
   status: "cancelled" | "failed" | "skipped" | "succeeded";
   /**
@@ -4007,6 +4009,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let historyContinuation: HistoryContinuationFact | null = null;
   // This run asked a person for something: an INTERACTION, or an ASSISTANCE that names an action for them.
   let askedPerson = false;
+  // Independent descriptive veto evidence; never changes recovery hint gating.
+  let dailyReadVeto = false;
+  const observedOrdinaryReadFailure = (reason: string | null): boolean =>
+    reason === "connector_reported_failed" && doneMessage?.status === "failed" &&
+    !dailyReadVeto && !askedPerson && !runTimedOut && !ownerCancelRequested && !startRecoveryOnly &&
+    !observationRun.snapshot().truncated && observationRun.diagnose(doneBasis).category !== "auth_rejected";
   const durableDetailGaps: DurableDetailGap[] = [];
   // Streams whose left-over details this run tried, brought home or put off again. An offered detail that is in none of
   // them came back untouched: the connector may not serve that kind.
@@ -4405,6 +4413,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       state_streams_committed: stateStreamsCommitted,
       state_streams_staged: stateStreamsStaged,
       ...(historyContinuation ? { history_continuation: historyContinuation } : {}),
+      ordinary_schedule_read: observedOrdinaryReadFailure(reason),
       ...(askedPerson ? { asked_person: true } : {}),
       ...(askedUnanswered ? { asked_unanswered: true } : {}),
       ...(collectionFacts ? { collection_facts: collectionFacts } : {}),
@@ -6337,6 +6346,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           msg
         );
       }
+      dailyReadVeto ||= observationVetoesDailyRead(validatedDoneError);
       const normalizedDoneError = validatedDoneError === null ? null : withoutDoneBasis(validatedDoneError);
       doneBasis = validatedDoneError?.basis ?? [];
       doneRecoveryHint = gatedRecoveryHint(validatedDoneError?.recovery_hint ?? null, "done_error");
@@ -7029,6 +7039,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         validateRuntimeContinuationFact(continuation);
         continuedStreams.add(skipStream);
       }
+      dailyReadVeto ||= observationVetoesDailyRead(msg);
       const gap = buildKnownGap({
         boundaryClaim: msg.boundary_claim ?? null,
         continuation,
@@ -7756,8 +7767,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           code,
           connectorError: done.error,
           error: exitCodeMismatch as RuntimeRunError,
-          includeReportedRecordsEmitted: false,
-          recordsEmitted: done.records_emitted,
+          includeReportedRecordsEmitted: done.records_emitted !== totalEmitted,
+          recordsEmitted: totalEmitted,
           reportedRecordsEmitted: done.records_emitted,
         });
         return true;
@@ -8002,6 +8013,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         })),
         exit_code: code,
         known_gaps: buildKnownGapsForTerminal(resolution.reason, doneMessage?.error || null),
+        ordinary_schedule_read: observedOrdinaryReadFailure(resolution.reason),
         ...buildIngestAccountingFields(),
         records_emitted: totalEmitted,
         run_id: runId,

@@ -18,6 +18,7 @@
 
 import type { HistoryImportRun } from "../lib/history-import.ts";
 import type { SourceHold } from "../lib/source-hold.ts";
+import type { SystemScope } from "../server/person-scope.ts";
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
@@ -112,6 +113,7 @@ export interface RunConnectorResult {
   readonly run_id?: string | null;
   /** Runtime-owned network diagnostic verdict, if the connector supplied no error. */
   readonly runtime_retryable?: boolean | null;
+  readonly ordinary_schedule_read?: boolean;
   readonly state?: unknown;
   readonly status: RunStatus;
   readonly terminal_reason?: TerminalReason | null;
@@ -155,8 +157,11 @@ export interface RunRecord {
   readonly connectorInstanceId?: string | null;
   readonly error?: string;
   readonly failureReason?: string | null;
+  readonly factsJson?: Record<string, unknown> | null;
   readonly knownGaps: readonly Record<string, unknown>[];
   readonly recordsEmitted: number;
+  /** Managed terminal events may omit the count; history must not overwrite a known count with zero. */
+  readonly recordsEmittedUnknown?: true;
   /** The run only fetched details an earlier run left. It says nothing about when, or whether, the source was read. */
   readonly recoveryOnly?: boolean;
   readonly reportedRecordsEmitted?: number | null;
@@ -401,6 +406,7 @@ interface ManagedConnectorRun {
   readonly failure_message?: string | null;
   readonly failure_reason?: string | null;
   readonly known_gaps?: readonly Record<string, unknown>[] | null;
+  readonly records_emitted?: number;
   readonly run_id: string;
   /**
    * The runtime's own retry verdict, present when the run has no connector
@@ -572,6 +578,11 @@ export interface SchedulerOptions {
    */
   admitLaunch?: AdmitSchedulerLaunch | null;
   /**
+   * The run that still holds a connection's stored active-run row, after clearing a row whose run has ended. A run
+   * launched here deletes its row once; if that fails, this lets the next start pass. Absent: a held row stays.
+   */
+  liveActiveRunId?: ((connectorInstanceId: string) => Promise<string | null>) | null;
+  /**
    * Returns a live owner token for a schedule's owner. A schedule's own
    * `ownerToken` is minted once, when the schedule is built, so it can expire or
    * be revoked while the schedule lives. Each scheduled run asks for a live token
@@ -602,6 +613,8 @@ export interface SchedulerOptions {
    * Absent: the child gets no blob upload credential.
    */
   blobUploadCredentialHooks?: import("../server/run-blob-upload-credentials.ts").RunBlobUploadCredentialHooks | null;
+  /** Install-wide scheduler capability, injected only by the server composition root. */
+  dailySlotScope?: SystemScope;
   schedulerStore?: Pick<
     SchedulerStore,
     | "appendRunHistory"
@@ -621,6 +634,8 @@ export interface SchedulerOptions {
         | "bumpScheduleGenerations"
         | "getLatestSettledRunHistoryForProductByConnectionId"
         | "getSchedule"
+        | "listDailySlotHistory"
+        | "reserveDailySlot"
         | "reconcileScheduleInvalidations"
       >
     >;

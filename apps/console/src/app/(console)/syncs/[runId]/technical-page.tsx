@@ -22,7 +22,7 @@ import { Fragment, type ReactNode } from "react";
 import { enumLabel } from "../../lib/enum-labels.ts";
 import { gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { manifestCredentialKind } from "../../lib/source-status-words.ts";
-import { displayRecoveryHint, resolveSyncCause, runFailureRetryability, STOPPED_REASONS } from "../../lib/sync-cause.ts";
+import { displayRecoveryHint, resolveHistorySyncCause, resolveSyncCause, runFailureRetryability, STOPPED_REASONS } from "../../lib/sync-cause.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -1196,7 +1196,7 @@ function reasonWithCode(reason: unknown, sourceName: string, connectorError?: un
   }
   return (
     <>
-      {resolveSyncCause({ reason: code, connector_error: connectorError }, sourceName, { credentialKind }).sentence} Code: <code>{code}</code>
+      {resolveHistorySyncCause({ reason: code, connector_error: connectorError }, sourceName, { credentialKind }).sentence} Code: <code>{code}</code>
     </>
   );
 }

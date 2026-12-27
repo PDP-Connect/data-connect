@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { emitSpineEvent, listSpineCorrelations } from "../lib/spine.ts";
+import { emitSpineEvent, listSpineCorrelations, type SpineCorrelationPage } from "../lib/spine.ts";
 import {
   getConnectorRunEvidenceConnectorId,
   getLatestConnectorRunSummary,
@@ -295,4 +295,35 @@ test("a read of one stream gets its turns while a long list of streams is still 
   await list;
   assert.equal(started.length, 204);
   assert.equal(most, RUN_PAGE_READS_AT_ONCE);
+});
+
+test("owner freshness uses ended-run choice only for unbounded owner read and preserves fallback", async () => {
+  const { getLatestConnectorRunSummaryBefore } = await import("../server/connector-run-evidence.ts");
+  const person = { personId: "fixture-owner" } as Parameters<typeof getLatestConnectorRunSummaryBefore>[1];
+  type Reader = NonNullable<Parameters<typeof getLatestConnectorRunSummaryBefore>[6]>;
+  type Candidates = NonNullable<Awaited<ReturnType<NonNullable<Reader["ownerFirst"]>>>>;
+  const summary = (last_at: string, name?: string) => ({last_at,status:"succeeded",...(name ? {run_scope:[{name}]} : {})}) satisfies Candidates[number];
+  const old = summary("2026-01-01T00:00:00Z","messages");
+  const newerEnd = summary("2026-01-02T00:00:00Z","messages");
+  const newerEvent = summary("2026-01-03T00:00:00Z","messages");
+  let calls=0,fastCalls=0;
+  const reader: Reader = async () => {calls++;return {summaries:[old as unknown as SpineCorrelationPage["summaries"][number]],hasMore:false,nextCursor:null};};
+  let candidates: Candidates | null = [newerEnd,newerEvent];
+  reader.ownerFirst=async (_person,filters,limit)=>{fastCalls++;assert.equal(filters.connectorInstanceId,"fixture-connection");assert.equal(limit,5);return candidates;};
+  const read=(before=Infinity)=>getLatestConnectorRunSummaryBefore("fixture",person,"succeeded","fixture-connection",before,{name:"messages"},reader);
+  assert.deepEqual(await read(),{last_at:newerEnd.last_at,status:"succeeded"});
+  assert.equal(calls,0);
+  candidates=[summary("2026-01-02T00:00:00Z"),old];
+  assert.equal(await read(),null,"unknown selected scope must not choose older evidence");
+  candidates=[];
+  assert.equal(await read(),null,"no ended candidates avoids old full scan");
+  assert.equal(calls,0);
+  candidates=[summary("2026-01-02T00:00:00Z","other")];
+  assert.deepEqual(await read(),{last_at:old.last_at,status:"succeeded"});
+  candidates=null;
+  assert.deepEqual(await read(),{last_at:old.last_at,status:"succeeded"});
+  assert.equal(calls,2);
+  const priorFast=fastCalls;
+  assert.deepEqual(await read(Date.parse("2026-01-04T00:00:00Z")),{last_at:old.last_at,status:"succeeded"});
+  assert.equal(fastCalls,priorFast,"closed interval uses the old reader");
 });

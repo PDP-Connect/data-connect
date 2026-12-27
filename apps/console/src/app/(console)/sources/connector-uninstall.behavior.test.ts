@@ -235,7 +235,7 @@ test("Update all runs on the server, keeps success, and retries only the failed 
     assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn’t update Mail\. DataConnect couldn’t reach the service that provides updates\./);
     assert.ok(mailRow.querySelector('a[href="/settings/troubleshooting"]'));
     assert.doesNotMatch(mailRow.textContent ?? "", /raw details/);
-    assert.match(container.textContent ?? "", /1 updated\. 1 couldn’t update\./);
+    assert.match(container.textContent ?? "", /1 service updated\. 1 couldn’t update\.(?! Updates still wait)/);
 
     failMail = false;
     await act(async () => button(mailRow, "Try again").click());

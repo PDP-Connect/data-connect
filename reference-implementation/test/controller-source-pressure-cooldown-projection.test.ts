@@ -12,6 +12,7 @@
 // RS/db/connector spawn is involved.
 
 import assert from "node:assert/strict";
+import { systemScope, type SystemScope } from "../server/person-scope.ts";
 import test, { type TestContext } from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -127,7 +128,7 @@ function pressureGapRow(overrides: Partial<PendingDetailGapRowFixture> = {}): Pe
 
 async function buildScheduledController(
   t: TestContext,
-  { gaps = [], lastRunOffsetMs = 0 }: { gaps?: readonly PendingDetailGapRowFixture[]; lastRunOffsetMs?: number } = {}
+  { gaps = [], lastRunOffsetMs = 0, schedulerStore = createSchedulerStore(), dailySlotScope }: { gaps?: readonly PendingDetailGapRowFixture[]; lastRunOffsetMs?: number; schedulerStore?: SchedulerStore; dailySlotScope?: SystemScope } = {}
 ) {
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-cooldown-proj-"));
@@ -137,7 +138,6 @@ async function buildScheduledController(
     closeDb();
   });
 
-  const schedulerStore = createSchedulerStore();
   const gapsByConnectorId = new Map([[CONNECTOR_ID, gaps]]);
   const controller = createController({
     connectorPathResolver: () => "/tmp/connector.js",
@@ -145,6 +145,7 @@ async function buildScheduledController(
     logger: { error: () => undefined, warn: () => undefined },
     runConnectorImpl: () => Promise.resolve({ records_emitted: 0, status: "succeeded" }),
     schedulerStore,
+    ...(dailySlotScope ? { dailySlotScope } : {}),
   });
 
   await controller.upsertSchedule(CONNECTOR_ID, { interval_seconds: 3600 }, { connectorInstanceId: INSTANCE_ID });
@@ -408,4 +409,55 @@ test("a sync that only fetched left-over details does not move the next sync a p
   add("run_details", readAt + 20 * 60_000, '{"recovery_only":true}');
   const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
   assert.equal(schedule?.next_due_at, new Date(readAt + 60 * 60_000).toISOString());
+});
+
+
+test("ordinary daily slot projection preserves blocked health and names no next run when exhausted", async (t) => {
+  const store = createSchedulerStore();
+  const now = Date.now();
+  const rows: import("../runtime/scheduler-daily-slot.ts").DailySlotHistoryRow[] = [];
+  for (let index = 0; index < 7; index++) {
+    const completedAt = new Date(now - (7 - index) * 60_000).toISOString();
+    const runId = `fixture-daily-${index}`;
+    await store.appendRunHistory({
+      attempt: 0, checkpointSummary: null, completedAt, connectorId: CONNECTOR_ID,
+      connectorInstanceId: INSTANCE_ID, knownGaps: [], recordsEmitted: 0, runId,
+      source: { id: CONNECTOR_ID, kind: "connector" }, startedAt: completedAt,
+      status: "failed", terminalReason: "connector_reported_failed",
+    });
+    rows.unshift({ runId, status: "failed", startedAt: completedAt, completedAt,
+      triggerKind: "scheduled", ordinaryRead: true, marker: null, recoveryOnly: false });
+  }
+  const withDaily: SchedulerStore = { ...store, listDailySlotHistory: () => rows };
+  const controller = await buildScheduledController(t, { schedulerStore: withDaily, dailySlotScope: systemScope("invented daily projection test") });
+  const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  assert.equal(schedule?.scheduler_backoff?.recommended_health_state, "blocked");
+  assert.deepEqual(schedule?.scheduler_backoff?.daily_slot, { state: "waiting", interval_seconds: 86400, slots_started: 0 });
+  assert.equal(schedule?.scheduler_backoff?.next_run_at, new Date(Date.parse(rows[0]!.completedAt!) + 86_400_000).toISOString());
+  assert.equal(schedule?.next_due_at, schedule?.scheduler_backoff?.next_run_at);
+
+  rows[1] = { ...rows[1]!, marker: { count: 7, at: rows[1]!.completedAt!, failureClass: "connector_reported_failed" } };
+  const exhausted = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  assert.deepEqual(exhausted?.scheduler_backoff?.daily_slot, { state: "exhausted", interval_seconds: 86400, slots_started: 7 });
+  assert.equal(exhausted?.scheduler_backoff?.next_run_at, null);
+  assert.equal(exhausted?.next_due_at, null);
+  // A successful leftover-details run is not a successful source reading.
+  await store.appendRunHistory({
+    attempt: 0, checkpointSummary: null, completedAt: new Date(now).toISOString(),
+    connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, knownGaps: [], recordsEmitted: 1,
+    runId: "fictional-recovery", source: { id: CONNECTOR_ID, kind: "connector" },
+    startedAt: new Date(now).toISOString(), status: "succeeded", recoveryOnly: true,
+  });
+  const afterRecovery = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  assert.equal(afterRecovery?.scheduler_backoff?.daily_slot?.state, "exhausted");
+  assert.equal(afterRecovery?.next_due_at, null);
+
+  rows[0] = { ...rows[0]!, ordinaryRead: false, marker: null };
+  const vetoed = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  assert.equal(vetoed?.scheduler_backoff?.daily_slot, undefined);
+  assert.equal(vetoed?.scheduler_backoff?.next_run_at, null);
+  assert.equal(vetoed?.next_due_at, null);
+  await controller.setScheduleEnabled(CONNECTOR_ID, false, { connectorInstanceId: INSTANCE_ID });
+  const disabled = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  assert.equal(disabled?.scheduler_backoff, null);
 });

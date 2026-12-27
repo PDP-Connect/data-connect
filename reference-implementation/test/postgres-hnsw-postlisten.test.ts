@@ -1031,6 +1031,170 @@ if (POSTGRES_URL) {
       }
     });
   });
+  test("a connection the size estimate misses still gets its index when no global index remains", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const min = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+      process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "2";
+      const instance = "cin_estimate_miss";
+      const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+      try {
+        await postgresQuery("DROP INDEX IF EXISTS idx_pg_semantic_search_embedding_hnsw");
+        await postgresQuery(
+          `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+           SELECT $1, $2, $3, n::text, $4::vector FROM generate_series(1, 3) n`,
+          ["estimate-miss", instance, '["messages","body"]', vector]
+        );
+        // The retained-size hint says this connection is empty. With no global
+        // index left to retire, nothing exact ever looks at the real rows, so
+        // the builder reports ready and search stays on the exact scan.
+        await postgresQuery(
+          `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+           VALUES ($1, $2, $3, 0, 0)`,
+          [instance, "estimate-miss", "messages"]
+        );
+        await runPostgresSemanticHnswMaintenance();
+        assert.equal(
+          await isPostgresSemanticInstanceHnswUsable(instance),
+          true,
+          "an eligible connection is indexed even when the size estimate misses it"
+        );
+      } finally {
+        if (min === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+        else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = min;
+      }
+    });
+  });
+
+  test("a build that timed out is not retried at the same budget on the next start", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const admin = new pg.Pool({ connectionString: url });
+      const holder = await admin.connect();
+      await postgresQuery(
+        `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+         VALUES ('cin_retry_budget', 'retry-budget', 'messages', 1000000, 0)`
+      );
+      const previousTimeout = process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS;
+      process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS = "100";
+      // The disk check must not decide this test: point it at a path that
+      // cannot be measured, so it logs that and the build proceeds.
+      const previousDiskPath = process.env.PDPP_PG_DISK_PATH;
+      process.env.PDPP_PG_DISK_PATH = "/nonexistent-pdpp-disk-path";
+      try {
+        await holder.query("BEGIN");
+        await holder.query("LOCK TABLE semantic_search_blob IN ACCESS EXCLUSIVE MODE");
+        const firstLogs: string[] = [];
+        await runPostgresSemanticHnswMaintenance({ log: (line) => firstLogs.push(line) });
+        assert.ok(
+          firstLogs.some((line) => line.includes("building hot-source index")),
+          "the first start attempts the build"
+        );
+        assert.ok(
+          firstLogs.some((line) => line.includes("ran out of time") && line.includes("next try at")),
+          "the log names the time limit as the cause and says when it is tried again"
+        );
+        // Nothing about the failure was learned before: the measured rate is
+        // only recorded after a success, and there was no per-candidate
+        // backoff, so every later start spent the same budget on the same
+        // doomed build.
+        const secondLogs: string[] = [];
+        await runPostgresSemanticHnswMaintenance({ log: (line) => secondLogs.push(line) });
+        assert.equal(
+          secondLogs.some((line) => line.includes("building hot-source index")),
+          false,
+          "the next start backs off or grows the budget instead of repeating the timed-out build"
+        );
+      } finally {
+        await holder.query("ROLLBACK").catch(() => undefined);
+        holder.release();
+        await admin.end();
+        if (previousTimeout === undefined) {
+          delete process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS;
+        } else {
+          process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS = previousTimeout;
+        }
+        if (previousDiskPath === undefined) {
+          delete process.env.PDPP_PG_DISK_PATH;
+        } else {
+          process.env.PDPP_PG_DISK_PATH = previousDiskPath;
+        }
+      }
+    });
+  });
+
+  test("a hot index whose connection is gone is removed", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const min = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+      process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "2";
+      const instance = "cin_orphan_index";
+      const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+      try {
+        await postgresQuery(
+          `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+           SELECT $1, $2, $3, n::text, $4::vector FROM generate_series(1, 2) n`,
+          ["orphan-index", instance, '["messages","body"]', vector]
+        );
+        await postgresQuery(
+          `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+           VALUES ($1, $2, $3, 2, 0)`,
+          [instance, "orphan-index", "messages"]
+        );
+        await runPostgresSemanticHnswMaintenance();
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(instance), true);
+        const named = await postgresQuery<{ idx: string }>(
+          "SELECT 'idx_pg_semantic_hnsw_hot_' || left(md5($1), 16) AS idx",
+          [instance]
+        );
+        const indexName = named.rows[0]?.idx;
+        assert.ok(indexName);
+        // The connection and its rows go away. The builder only visits current
+        // candidates, so its index (valid or invalid) is never looked at again.
+        await postgresQuery("DELETE FROM retained_size_stream WHERE connector_instance_id = $1", [instance]);
+        await postgresQuery("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1", [instance]);
+        await runPostgresSemanticHnswMaintenance();
+        const left = await postgresQuery("SELECT to_regclass($1) AS name", [indexName]);
+        assert.equal(left.rows[0]?.name, null, "an orphan hot index does not keep its disk");
+      } finally {
+        if (min === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+        else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = min;
+      }
+    });
+  });
+
+  test("a build with no room on the data volume is put off and the log says why", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      // An estimate no real volume can hold beside the old index.
+      await postgresQuery(
+        `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+         VALUES ('cin_disk_room', 'disk-room', 'messages', 1000000000000, 0)`
+      );
+      const previousDiskPath = process.env.PDPP_PG_DISK_PATH;
+      process.env.PDPP_PG_DISK_PATH = process.cwd();
+      try {
+        const logs: string[] = [];
+        await runPostgresSemanticHnswMaintenance({ log: (line) => logs.push(line) });
+        assert.equal(
+          logs.some((line) => line.includes("building hot-source index")),
+          false,
+          "the build does not start without room for the new index beside the old one"
+        );
+        assert.ok(
+          logs.some((line) => line.includes("build put off") && line.includes("free on the data volume")),
+          "the log says why the build was put off"
+        );
+        assert.equal(await isPostgresSemanticInstanceHnswUsable("cin_disk_room"), false);
+      } finally {
+        if (previousDiskPath === undefined) {
+          delete process.env.PDPP_PG_DISK_PATH;
+        } else {
+          process.env.PDPP_PG_DISK_PATH = previousDiskPath;
+        }
+      }
+    });
+  });
 } else {
   test("Postgres HNSW post-listen tests (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => {
     // skip

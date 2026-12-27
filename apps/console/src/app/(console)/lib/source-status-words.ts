@@ -1077,6 +1077,22 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     const text = `${MANUAL_SCHEDULE_WORDS}.${when ? ` Last synced ${when}.` : ""}`;
     return { row: 20, words: withWhen(MANUAL_SCHEDULE_WORDS), tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
   }
+  // Only the runtime's explicit ordinary-schedule fact can make this
+  // promise. Keep lifecycle, real owner actions and manual-start admission
+  // separate; a blocked back-off alone still promises no automatic check.
+  const dailySlot = source.schedule?.scheduler_backoff?.daily_slot;
+  if (dailySlot && source.schedule?.enabled === true && source.schedule.effective_mode === "automatic" &&
+      !source.schedule.ineligibility_reason && !source.schedule.active_run_id &&
+      resolver !== "needs_owner") {
+    const exhausted = dailySlot.state === "exhausted";
+    const text = exhausted
+      ? "Syncs have stopped until you start one."
+      : dailySlot.interval_seconds <= 86400
+        ? "After repeated failures, DataConnect will try once a day."
+        : "After repeated failures, DataConnect will try on your usual schedule.";
+    return { row: 16, words: text, tone: "attention", action: syncAction(source), sentence: { text, slot: null }, problem: true,
+      needsOwner: exhausted ? true : undefined };
+  }
   const ended = crashedAnswer(source, name, options) ?? displayMissingAnswer(source) ?? endedRunAnswer(source, name, options);
   if (ended) {
     return ended;

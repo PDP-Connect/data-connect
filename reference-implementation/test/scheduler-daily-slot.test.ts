@@ -1,0 +1,174 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import {
+  DAILY_SLOT_INTERVAL_MS as DAY,
+  observationVetoesDailyRead,
+  planDailySlot,
+  type DailySlotHistoryRow,
+} from "../runtime/scheduler-daily-slot.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { createPostgresSchedulerStore, createSqliteSchedulerStore, type SchedulerRunHistoryRecord, type SchedulerStore } from "../server/stores/scheduler-store.ts";
+
+import { systemScope } from "../server/person-scope.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const SCOPE = systemScope("invented daily reading slots test");
+const START = Date.parse("2026-01-01T00:00:00Z");
+const iso = (n: number) => new Date(n).toISOString();
+const cause = "terminal:connector_reported_failed";
+const failed = (n: number, optional: Partial<DailySlotHistoryRow> = {}): DailySlotHistoryRow => ({
+  runId: `fictional-${n}`, status: "failed", startedAt: iso(START+n), completedAt: iso(START+n),
+  ordinaryRead: true, recoveryOnly: false, marker: null, triggerKind: "scheduled", ...optional,
+});
+const plan = (rows: readonly DailySlotHistoryRow[], now = START + DAY, baseIntervalMs = 15*60_000, blocked = true) =>
+  planDailySlot({rows, blocked, failureClass: cause, baseIntervalMs, now});
+
+test("a claim can veto a daily schedule but no hint or true flag proves an ordinary read", () => {
+  for (const hint of [undefined, "retry_by_runtime", {action:"retry_by_runtime",retryable:true}])
+    assert.equal(observationVetoesDailyRead({recovery_hint:hint,retryable:true}), false);
+  for (const hint of [
+    "not_retriable", "manual_action_required", "refresh_credentials", "retry_on_connector_upgrade",
+    "update_selector", "upstream_unblock", "unknown", {retryable:true}, {action:"retry_by_runtime",retryable:false},
+  ]) assert.equal(observationVetoesDailyRead({recovery_hint:hint}), true, JSON.stringify(hint));
+  assert.equal(observationVetoesDailyRead({retryable:false}), true);
+  for (const code of ["authentication_error","permission_error","approval_required"])
+    assert.equal(observationVetoesDailyRead({code}), true);
+  // Absent runtime fact remains stopped, even if the connector supplied a true hint.
+  assert.equal(plan([failed(0,{ordinaryRead:null})]), null);
+  assert.equal(plan([failed(0,{ordinaryRead:false})]), null);
+});
+
+test("durable reservation count and wall-clock bounds survive repeated ticks, restart and slower schedule", () => {
+  const first = failed(0);
+  assert.equal(plan([first],START+DAY-1)?.reservation,null);
+  const slot = plan([first],START+DAY)?.reservation;
+  assert.ok(slot);
+  assert.equal(slot.count,1);
+  const marked = {...first, marker:slot};
+  // Interrupted after reserving: do not silently retry a slot or infer a new ordinary failure.
+  assert.equal(plan([marked],START+DAY*2)?.stopReason,"veto_or_unknown");
+  const after = failed(DAY+1000);
+  assert.equal(plan([after,marked],START+1000)?.reservation,null,"backwards clock");
+  assert.equal(plan([after,marked],START+2*DAY-1)?.reservation,null);
+  assert.equal(plan([after,marked],START+2*DAY+1000)?.reservation?.count,2);
+  assert.equal(plan([after,marked],START+7*DAY,7*DAY)?.reservation,null);
+  assert.equal(plan([after,marked],START+8*DAY+1000,7*DAY)?.reservation?.count,2);
+  const lastMarker = {...marked,marker:{count:7,at:iso(START+DAY),failureClass:cause}};
+  assert.equal(plan([after,lastMarker])?.stopReason,"exhausted");
+  assert.equal(plan([failed(DAY+1000,{ordinaryRead:false}),lastMarker])?.stopReason,"veto_or_unknown");
+  assert.equal(plan([failed(DAY+1000,{triggerKind:"manual",status:"succeeded",ordinaryRead:false}),lastMarker],START+2*DAY,DAY,false),null);
+  const manualFailure = failed(DAY+1000,{triggerKind:"manual"});
+  assert.equal(plan([manualFailure,lastMarker],START+3*DAY)?.reservation?.count,1);
+});
+
+/** The clock ran ahead for a long time, seven tries were used up, the clock was corrected and a manual sync worked. */
+async function correctedClock(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
+  const ahead = START + 400*DAY;
+  const row = {...base,connectorInstanceId:instance};
+  for (let i=0;i<70;i++) {
+    const at = iso(ahead+i*1000);
+    await store.appendRunHistory({...row,runId:`${instance}-${i}`,startedAt:at,completedAt:at});
+  }
+  assert.equal(await store.reserveDailySlot!(SCOPE,instance,`${instance}-69`,{count:7,at:iso(ahead),failureClass:cause}),true);
+  await store.appendRunHistory({...row,runId:`${instance}-manual`,status:"succeeded",terminalReason:null,
+    factsJson:null,startedAt:iso(START),completedAt:iso(START)});
+  const rows = await store.listDailySlotHistory!(SCOPE,instance);
+  assert.equal(rows[0]?.runId,`${instance}-manual`);
+  assert.equal(plan(rows,START+DAY,DAY,false),null,"the working sync ends the stopped stint");
+}
+
+test("SQLite atomically consumes only an ordinary runtime failure's slot and preserves other facts", async () => {
+  const db = initDb(":memory:");
+  try {
+    const store = createSqliteSchedulerStore();
+    const base: SchedulerRunHistoryRecord = {
+      attempt:1, checkpointSummary:null, connectorId:"fictional", connectorInstanceId:"fictional-a",
+      completedAt:iso(START), knownGaps:[], recordsEmitted:0, runId:"first", source:{id:"fictional",kind:"connector"},
+      startedAt:iso(START), status:"failed", terminalReason:"connector_reported_failed",
+      factsJson:{ordinary_schedule_read:true},
+    };
+    await store.appendRunHistory(base);
+    db.prepare("UPDATE run_history SET facts_json = json_set(facts_json, '$.other', json(?)) WHERE run_id = ?")
+      .run(JSON.stringify({keep:true,n:null}),"first");
+    await store.appendRunHistory(base);
+    const rows = await store.listDailySlotHistory!(SCOPE, "fictional-a");
+    assert.equal(rows[0]?.ordinaryRead,true);
+    const marker = {count:1,at:iso(START+DAY),failureClass:cause};
+    assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-b","first",marker),false);
+    const reservations = await Promise.all(Array.from({length:8},()=>store.reserveDailySlot!(SCOPE,"fictional-a","first",marker)));
+    assert.equal(reservations.filter(Boolean).length,1);
+    assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","first",marker),false);
+    assert.deepEqual((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.marker,marker);
+    const persisted = db.prepare("SELECT facts_json FROM run_history WHERE run_id = ?").get("first") as {facts_json:string};
+    assert.deepEqual(JSON.parse(persisted.facts_json).other,{keep:true,n:null});
+    await store.appendRunHistory({...base,runId:"second",startedAt:iso(START-1000),completedAt:iso(START-1000),factsJson:{ordinary_schedule_read:true}});
+    assert.equal((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.runId,"second","durable order, not wall time");
+    assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","first",marker),false,"old failure cannot reserve");
+    db.prepare("UPDATE run_history SET actor_type = 'local_device' WHERE run_id = ?").run("second");
+    assert.equal((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.ordinaryRead,null);
+    assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","second",{...marker,count:2}),false,"only runtime facts count");
+    await correctedClock(store, base, "fictional-clock");
+  } finally { closeDb(); }
+});
+
+test("both daily slot stores reject a missing or fabricated system scope before touching storage", async () => {
+  const fabricated = {kind:"system",purpose:"not a scope made by the composition root"} as never;
+  const marker = {count:1,at:iso(START+DAY),failureClass:cause};
+  const sqlite = createSqliteSchedulerStore();
+  const postgres = createPostgresSchedulerStore();
+  for (const scope of [undefined as never, fabricated]) {
+    assert.throws(()=>sqlite.listDailySlotHistory!(scope,"invented"),/install-wide scope is required/);
+    assert.throws(()=>sqlite.reserveDailySlot!(scope,"invented","invented",marker),/install-wide scope is required/);
+    await assert.rejects(async()=>postgres.listDailySlotHistory!(scope,"invented"),/install-wide scope is required/);
+    await assert.rejects(async()=>postgres.reserveDailySlot!(scope,"invented","invented",marker),/install-wide scope is required/);
+  }
+});
+
+test("PostgreSQL atomically consumes one of eight simultaneous daily reservations and preserves ordinary facts", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is unset",
+}, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({
+    connectionString: configuredPostgresTestUrl, databaseName:"daily_slot_reservation",
+    closeConnections: closePostgresStorage,
+  }, async databaseUrl => {
+    await initPostgresStorage({backend:"postgres",databaseUrl});
+    const store = createPostgresSchedulerStore();
+    const instance = "fictional-daily-" + randomUUID();
+    const first = randomUUID(), second = randomUUID();
+    const base: SchedulerRunHistoryRecord = {
+      attempt:1, checkpointSummary:null, connectorId:"fictional", connectorInstanceId:instance,
+      completedAt:iso(START), knownGaps:[], recordsEmitted:0, runId:first, source:{id:"fictional",kind:"connector"},
+      startedAt:iso(START), status:"failed", terminalReason:"connector_reported_failed",
+      factsJson:{ordinary_schedule_read:true},
+    };
+    const marker = {count:1,at:iso(START+DAY),failureClass:cause};
+    try {
+      await store.appendRunHistory(base);
+      await postgresQuery("UPDATE run_history SET facts_json = jsonb_set(facts_json, '{other}', $1::jsonb) WHERE connector_instance_id = $2 AND run_id = $3",[JSON.stringify({keep:true,n:null}),instance,first]);
+      await store.appendRunHistory(base);
+      assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.ordinaryRead,true);
+      assert.equal(await store.reserveDailySlot!(SCOPE,instance+"-wrong",first,marker),false);
+      const reservations=await Promise.all(Array.from({length:8},()=>store.reserveDailySlot!(SCOPE,instance,first,marker)));
+      assert.equal(reservations.filter(Boolean).length,1);
+      assert.equal(await store.reserveDailySlot!(SCOPE,instance,first,marker),false);
+      assert.deepEqual((await store.listDailySlotHistory!(SCOPE,instance))[0]?.marker,marker);
+      const persisted=await postgresQuery<{facts_json:{other:unknown}}>("SELECT facts_json FROM run_history WHERE connector_instance_id = $1 AND run_id = $2",[instance,first]);
+      assert.deepEqual(persisted.rows[0]?.facts_json.other,{keep:true,n:null});
+      await store.appendRunHistory({...base,runId:second,startedAt:iso(START-1000),completedAt:iso(START-1000)});
+      assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.runId,second);
+      assert.equal(await store.reserveDailySlot!(SCOPE,instance,first,marker),false);
+      await postgresQuery("UPDATE run_history SET actor_type = 'local_device' WHERE connector_instance_id = $1 AND run_id = $2",[instance,second]);
+      assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.ordinaryRead,null);
+      assert.equal(await store.reserveDailySlot!(SCOPE,instance,second,{...marker,count:2}),false);
+      await correctedClock(store, base, instance+"-clock");
+    } finally {
+      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock"]]);
+    }
+  });
+});

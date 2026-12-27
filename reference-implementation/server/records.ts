@@ -8544,7 +8544,9 @@ function sqliteRelinkedKeys(
   const switched = new Map<string, Set<string>>();
   for (const link of links) {
     const from = targets[link.name] as number;
-    if (from === heads[link.name]) {
+    // Up to where this session opened: the next one starts there and tells what switched since, once.
+    const to = window.heads?.[link.name] ?? (heads[link.name] as number);
+    if (from === to) {
       continue;
     }
     const scope: BindValue[] = [connectorInstanceId, link.name];
@@ -8553,13 +8555,13 @@ function sqliteRelinkedKeys(
       ...iterateDynamicSqlAcknowledged<{ deleted: number; json: string | null; key: string; version: number }>(
         `SELECT c.record_key AS key, c.version, c.deleted, ${link.timeConstraint ? "c.record_json" : "NULL"} AS json
            FROM (SELECT DISTINCT record_key FROM record_changes
-                  WHERE connector_instance_id = ? AND stream = ? AND version > ? LIMIT ?) AS k
+                  WHERE connector_instance_id = ? AND stream = ? AND version > ? AND version <= ? LIMIT ?) AS k
            JOIN record_changes AS c
-             ON c.connector_instance_id = ? AND c.stream = ? AND c.record_key = k.record_key
+             ON c.connector_instance_id = ? AND c.stream = ? AND c.record_key = k.record_key AND c.version <= ?
             AND c.version >= COALESCE((SELECT MAX(p.version) FROM record_changes AS p
                                         WHERE p.connector_instance_id = ? AND p.stream = ?
                                           AND p.record_key = k.record_key AND p.version <= ?), 0)`,
-        [...scope, from, LINK_LIMIT + 1, ...scope, ...scope, from]
+        [...scope, from, to, LINK_LIMIT + 1, ...scope, to, ...scope, from]
       ),
     ].map((row) => ({ ...row, deleted: row.deleted === 1 }));
     if (new Set(versions.map(({ key }) => key)).size > LINK_LIMIT) {

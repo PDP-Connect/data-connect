@@ -32,6 +32,7 @@ import type {
 } from "../runtime/scheduler.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { AssistanceHandler, ScheduledAssistance } from "../runtime/scheduler-domain-types.ts";
+import { projectManagedTerminalCount } from "../runtime/scheduler/history-count.ts";
 import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressure-cooldown.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { buildConnectionScopedRunEnvResolver } from "./connection-scoped-run-env.ts";
@@ -109,6 +110,7 @@ interface ManagedRunHandle {
 
 interface TerminalEvent {
   readonly data?: unknown;
+  readonly status?: string;
 }
 
 type ConnectorInstanceStore = Parameters<typeof admitOwnerRunConnection>[0]["connectorInstanceStore"];
@@ -535,6 +537,25 @@ export function projectManagedRuntimeFailure(
   };
 }
 
+/**
+ * How a managed run ended, for the scheduler. `awaitRun` knows only succeeded and failed, so a run somebody stopped
+ * reads as failed there; its terminal event says cancelled, and by whom. Without that the scheduler starts it again.
+ * `records_emitted` is absent when the event does not say how many: that is not zero.
+ */
+export function projectManagedRunEnd(
+  awaitedStatus: string,
+  terminalEvent: { readonly data?: unknown; readonly status?: string } | null
+): { records_emitted?: number; status: string; terminal_reason: TerminalReason | null } {
+  const data = (terminalEvent?.data ?? {}) as { reason?: unknown; records_emitted?: unknown; terminal_reason?: unknown };
+  const cancelled = terminalEvent?.status === "cancelled";
+  const reason = data.terminal_reason || (cancelled ? data.reason : null);
+  return {
+    ...projectManagedTerminalCount(data),
+    status: cancelled ? "cancelled" : awaitedStatus,
+    terminal_reason: typeof reason === "string" ? (reason as TerminalReason) : null,
+  };
+}
+
 function projectManagedControllerTerminalRun(
   handle: ManagedRunHandle,
   terminalStatus: string,
@@ -570,16 +591,13 @@ function projectManagedControllerTerminalRun(
   const knownGaps = Array.isArray(terminalData.known_gaps)
     ? terminalData.known_gaps.filter((gap): gap is Record<string, unknown> => Boolean(gap && typeof gap === "object"))
     : [];
-  const terminalReason =
-    typeof terminalData.terminal_reason === "string" ? (terminalData.terminal_reason as TerminalReason) : null;
   return {
     checkpoint_summary: checkpointSummary,
     connector_error: connectorError,
     ...projectManagedRuntimeFailure(terminalData, connectorError),
     known_gaps: knownGaps,
     run_id: handle.run_id,
-    status: terminalStatus,
-    terminal_reason: terminalReason,
+    ...projectManagedRunEnd(terminalStatus, terminalEvent),
     trace_id: handle.trace_id,
   };
 }

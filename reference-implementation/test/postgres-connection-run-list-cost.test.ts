@@ -24,6 +24,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import pg from "pg";
+import { postgresOwnerFreshnessRuns } from "../lib/postgres-spine.ts";
 import { listSpineCorrelations, type SpineCorrelationPage } from "../lib/spine.ts";
 import {
   getLatestConnectorRunSummaryBefore,
@@ -227,6 +228,40 @@ test("one connection's runs are found by status without reading its whole histor
       await initPostgresStorage({ backend: "postgres", databaseUrl });
       try {
         await seed();
+
+        await t.test("owner freshness selects first ended pair rather than a later event", async () => {
+          const a="cin_freshness_a", b="cin_freshness_b";
+          await postgresQuery(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+            source_binding_key, source_binding_json, created_at, updated_at)
+            SELECT id, $2, $3, id, 'active','account',id,'{}'::jsonb,$4,$4 FROM unnest($1::text[]) AS id`, [[a,b],OWNER,CONNECTOR,NOW]);
+          await insertEvents(`SELECT * FROM (VALUES
+            ('${a}','fresh_old',1,'run.started','started',1),
+            ('${a}','fresh_old',2,'run.completed','succeeded',2),
+            ('${a}','fresh_old',3,'run.failed','failed',99),
+            ('${a}','fresh_shared',1,'run.started','started',3),
+            ('${a}','fresh_shared',2,'run.completed','succeeded',4),
+            ('${b}','fresh_shared',10,'run.started','started',120),
+            ('${b}','fresh_shared',11,'run.completed','succeeded',121),
+            ('${a}','fresh_open',1,'run.started','started',150),
+            ('${a}','fresh_fail',1,'run.started','started',6),
+            ('${a}','fresh_fail',2,'run.cancelled','cancelled',7)
+          ) AS e(connection,run,step,type,status,minute)`,[]);
+          await postgresQuery(`INSERT INTO run_history(run_id,connector_instance_id,connector_id,source_json,status,started_at,completed_at,actor_type)
+           SELECT run,instance,$3,'{}'::jsonb,status,${at("started")},CASE WHEN ended IS NULL THEN NULL ELSE ${at("ended")} END,'local_device'
+           FROM (VALUES ('fresh_old',$1,'succeeded',1,2),('fresh_shared',$1,'succeeded',3,4),
+             ('fresh_shared',$2,'succeeded',120,121),('fresh_open',$1,'running',150,NULL),
+             ('fresh_fail',$1,'cancelled',6,7),('fresh_skip',$1,'skipped',10,11),
+             (NULL,$1,'succeeded',30,31)) AS h(run,instance,status,started,ended)`,[a,b,CONNECTOR]);
+          const scope=personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
+          const filters={connectorInstanceId:a,sourceKind:"connector",sourceId:CONNECTOR,status:"succeeded"};
+          const success=await postgresOwnerFreshnessRuns(scope,filters,5);
+          assert.deepEqual(success?.map(row=>[row.run_id,row.status,row.last_at]),[
+            ["fresh_shared","succeeded","2026-01-01T00:04:00.000Z"],
+            ["fresh_old","succeeded","2026-01-01T01:39:00.000Z"],
+          ]);
+          assert.deepEqual((await postgresOwnerFreshnessRuns(scope,{...filters,status:["failed","cancelled","abandoned"]},5))?.map(row=>row.run_id),["fresh_fail"]);
+          assert.deepEqual(await postgresOwnerFreshnessRuns(scope,{...filters,status:"abandoned"},5),[]);
+        });
 
         await t.test("a status the connection never had is answered by the first page", async () => {
           const page = await runs(BUSY, { limit: 5, status: "cancelled" });

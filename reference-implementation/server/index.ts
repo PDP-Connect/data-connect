@@ -167,6 +167,7 @@ import {
   createEscalationDelivery,
   probeNextDetailTurnAt,
   probeSourcePressureGaps,
+  projectManagedRunEnd,
   projectManagedRuntimeFailure,
 } from "./scheduler-manager-factory.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
@@ -1382,7 +1383,8 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
 }
 
-const HISTORY_IMPORT_SCOPE = systemScope("the scheduler continues a source's older history for its owner");
+// The scheduler works for every owner: it continues a source's older history and gives a failing source its daily try.
+const SCHEDULER_SCOPE = systemScope("the scheduler reads the past runs of the sources it starts and plans their next one");
 // The maintenance tick, not a request, names a connection in the device-silence push; it acts as that connection's owner.
 const DEVICE_SILENCE_PUSH_SCOPE = systemScope("device-silence push names the owner's connection");
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
@@ -10409,6 +10411,7 @@ async function startServerOwned(
   const connectionScopedRunEnvResolver =
     opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
   const controller = createController({
+    dailySlotScope: SCHEDULER_SCOPE,
     ...(opts.onInteractionPending ? { onInteractionPending: opts.onInteractionPending } : {}),
     ...(opts.onAssistanceRequestRecordedForTest
       ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
@@ -12354,13 +12357,13 @@ export function createReferenceSchedulerManager({
             ...projectManagedRuntimeFailure(terminalData, connectorError),
             known_gaps: Array.isArray(terminalData.known_gaps) ? terminalData.known_gaps : [],
             run_id: handle.run_id,
-            status: terminalStatus,
-            terminal_reason: terminalData.terminal_reason || null,
+            ...projectManagedRunEnd(terminalStatus, terminalEvent),
             trace_id: handle.trace_id,
           } as unknown as Awaited<ReturnType<RunManagedFn>>;
         }) as RunManagedFn)
       : null;
     scheduler = createProductionScheduler({
+      dailySlotScope: SCHEDULER_SCOPE,
       ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
       ...(schedulerSetInterval ? { setInterval: schedulerSetInterval } : {}),
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
@@ -12370,6 +12373,7 @@ export function createReferenceSchedulerManager({
         controller.admitLaunch(connectorId, { connectorInstanceId }),
       // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
       refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),
+      liveActiveRunId: (connectorInstanceId) => controller.liveActiveRunId(connectorInstanceId),
       connectors,
       ...(connectorEnvironmentPolicy?.approvedBindings.length
         ? {
@@ -12407,7 +12411,7 @@ export function createReferenceSchedulerManager({
       // Every run of the connection counts, whoever started it: the page reads the same rows (`history_import`).
       getHistoryImport: async (connectorInstanceId, scheduledOwnerSubjectId) => {
         // A schedule changed by a request restarts the scheduler inside that request; its ticks are the server's own work.
-        const owner = detachFromRequest(() => personScopeForConnectionOwner(HISTORY_IMPORT_SCOPE, scheduledOwnerSubjectId));
+        const owner = detachFromRequest(() => personScopeForConnectionOwner(SCHEDULER_SCOPE, scheduledOwnerSubjectId));
         return (await schedulerStore.listHistoryImportRuns?.(owner, [connectorInstanceId])) ?? [];
       },
       getNextDetailTurnAt: (connectorId, connectorInstanceId, lastRecovery, nowMs) =>
