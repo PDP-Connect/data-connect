@@ -23,7 +23,6 @@ const DEVICE = "fixture-device";
 
 test("a three-week absence keeps confirmed and ambiguous batches distinct across queue restarts", async t => {
   const root = await mkdtemp(join(tmpdir(), "collector-away-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const files = join(root, "input");
   await mkdir(files);
   const queuePath = canonicalCollectorQueuePath({ stateRoot: root, connectorId: CONNECTOR, sourceInstanceId: SOURCE });
@@ -31,7 +30,11 @@ test("a three-week absence keeps confirmed and ambiguous batches distinct across
   t.mock.method(Date, "now", () => now);
   const open = () => new LocalDeviceOutbox({ path: queuePath, clock: () => new Date(now) });
   let outbox = open();
-  t.after(() => { outbox.close(); });
+  // One clean-up in this order: Windows does not delete a queue file that is still open.
+  t.after(async () => {
+    outbox.close();
+    await rm(root, { recursive: true, force: true });
+  });
   const server = new Map<string, unknown>();
   const arrivals = new Map<string, number>();
   const deliveries = new Map<string, number>();
