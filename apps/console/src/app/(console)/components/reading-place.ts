@@ -31,10 +31,16 @@ function storePlaces(): void {
   }
 }
 
-/** Null in a browser without the Navigation API: there a new visit to a page cannot be told from a return to it. */
+type HistoryEntry = { key: string; url: string | null };
+type Navigation = EventTarget & { currentEntry: HistoryEntry | null };
+
+/** Missing in a browser without the Navigation API: there a new visit to a page cannot be told from a return to it. */
+function browserNavigation(): Navigation | undefined {
+  return (window as Window & { navigation?: Navigation }).navigation;
+}
+
 function historyEntryKey(): string | null {
-  const { navigation } = window as Window & { navigation?: { currentEntry: { key: string } | null } };
-  return navigation?.currentEntry?.key ?? null;
+  return browserNavigation()?.currentEntry?.key ?? null;
 }
 
 /**
@@ -97,20 +103,29 @@ export function useReadingPlace(shown: boolean): void {
         kept.delete(oldest);
       }
     };
-    // A page that is never scrolled has a place too.
-    if (!kept.has(entry())) kept.set(entry(), content.scrollTop);
+    // A view that is never scrolled has a place too: noted when its page opens, and when the browser leaves it.
+    const note = (key: string) => {
+      if (!kept.has(key)) kept.set(key, content.scrollTop);
+    };
+    const onEntryChange = (event: Event) => {
+      const { from } = event as Event & { from: HistoryEntry };
+      if (from.url && new URL(from.url).pathname === page) note(from.key);
+    };
+    note(entry());
     returnToPlace();
     content.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("pagehide", storePlaces);
     document.addEventListener("visibilitychange", storePlaces);
     // Back between two views of one page (another filter) changes only the entry.
     window.addEventListener("popstate", returnToPlace);
+    browserNavigation()?.addEventListener("currententrychange", onEntryChange);
     return () => {
       stopWaiting();
       content.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", storePlaces);
       document.removeEventListener("visibilitychange", storePlaces);
       window.removeEventListener("popstate", returnToPlace);
+      browserNavigation()?.removeEventListener("currententrychange", onEntryChange);
       storePlaces();
     };
   }, [shown, pathname]);

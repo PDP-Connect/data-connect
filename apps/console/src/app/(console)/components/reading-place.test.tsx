@@ -37,6 +37,8 @@ async function open(stored?: string) {
   previous = new Map(Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value, writable: true });
   content = dom.window.document.querySelector("main") as HTMLElement;
+  const currentEntry = { key: "start", url: dom.window.location.href };
+  Object.defineProperty(dom.window, "navigation", { configurable: true, value: Object.assign(new dom.window.EventTarget(), { currentEntry }) });
   reach = LONG;
   let top = 0;
   Object.defineProperty(content, "scrollTop", { get: () => top, set: (value: number) => { top = Math.min(Math.max(value, 0), reach); } });
@@ -50,12 +52,18 @@ function scroll(top: number) {
   content.dispatchEvent(new dom.window.Event("scroll"));
 }
 
+/** The browser goes to `path` as history entry `key`; the page before is still drawn. */
+function moveTo(key: string, path: string) {
+  const { navigation } = dom.window as unknown as { navigation: EventTarget & { currentEntry: { key: string; url: string } } };
+  const from = navigation.currentEntry;
+  dom.window.history.replaceState(null, "", path);
+  navigation.currentEntry = { key, url: dom.window.location.href };
+  navigation.dispatchEvent(Object.assign(new dom.window.Event("currententrychange"), { from }));
+}
+
 /** The browser shows `path` as history entry `key`; the page on the screen can scroll `length` far. */
 function show(key: string, path: string, length: number) {
-  Object.defineProperty(dom.window, "navigation", { configurable: true, value: { currentEntry: { key } } });
-  dom.window.history.replaceState(null, "", path);
-  // The page before is still drawn when the address changes.
-  content.dispatchEvent(new dom.window.Event("scroll"));
+  moveTo(key, path);
   reach = length;
   const cut = content.scrollTop > reach;
   if (cut) content.scrollTop = reach;
@@ -65,8 +73,7 @@ function show(key: string, path: string, length: number) {
 
 /** Back to an entry of the same path: the browser goes first, the page follows. */
 function goBack(key: string, path: string) {
-  Object.defineProperty(dom.window, "navigation", { configurable: true, value: { currentEntry: { key } } });
-  dom.window.history.replaceState(null, "", path);
+  moveTo(key, path);
   dom.window.dispatchEvent(new dom.window.PopStateEvent("popstate"));
 }
 
@@ -88,6 +95,9 @@ afterEach(() => {
 test("Back returns to the place in the list, and a new visit starts at the top", async () => {
   await open();
   scroll(1399);
+  moveTo("source", "/data-sources/one");
+  // A late scroll event of the list, when the address is the source's already.
+  content.dispatchEvent(new dom.window.Event("scroll"));
   show("source", "/data-sources/one", 0);
   assert.equal(content.scrollTop, 0);
   show("list", "/data-sources", LONG);
@@ -166,12 +176,18 @@ test("a page that gets short while it loads again gives the place back", async (
   assert.equal(content.scrollTop, 800);
 });
 
-test("Back twice to a view that was never scrolled returns to its top", async () => {
+test("Back to views that were never scrolled returns to their top", async () => {
   await open();
   show("saved", "/data-sources?q=a", LONG);
   scroll(800);
   show("other", "/data-sources?q=b", LONG);
   scroll(0);
+  show("unread", "/data-sources?q=c", LONG);
+  show("last", "/data-sources?q=d", LONG);
+  scroll(500);
+  goBack("unread", "/data-sources?q=c");
+  assert.equal(content.scrollTop, 0);
+  goBack("other", "/data-sources?q=b");
   goBack("saved", "/data-sources?q=a");
   assert.equal(content.scrollTop, 800);
   goBack("list", "/data-sources");
