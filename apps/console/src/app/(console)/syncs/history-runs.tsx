@@ -51,7 +51,7 @@ export function historyRunHasUncopiedRecords(row: SyncEntry, source?: HistorySou
   return nonRetriedHistoryGap(row.missing, gapClasses);
 }
 
-export function HistoryRuns({
+export function historyRunDayItems({
   rows,
   sources,
   offset,
@@ -149,9 +149,7 @@ export function HistoryRuns({
   const mixed = new Set(rows.map(row => row.connection_id)).size > 1
   const finishedWell = (row: SyncEntry) =>
     row.outcome === "finished" && !row.missing?.length && !historyRunHasUncopiedRecords(row, sources.find(source => source.id === row.connection_id))
-  return (
-    <>
-      {days.map(day => {
+  return days.map(day => {
         const folded = new Map<string, FoldedSyncs>()
         const visible = dated
           .filter(item => item.day === day)
@@ -211,7 +209,7 @@ export function HistoryRuns({
           )
         }
         const count = countWords(finishedCount, { one: "sync", other: "syncs" }, language)
-        return (
+        return { day, content: (
           <RowGroup key={day} label={dayLabel(day, zone, language, now)}>
             {(fold ? visible.filter(row => !clean(row)) : visible).map(draw)}
             {[...partial].filter(connection => fold || !folded.has(connection)).map(connection => (
@@ -231,8 +229,11 @@ export function HistoryRuns({
               </FinishedSyncsFold>
             ) : null}
           </RowGroup>
-        )
-      })}
-    </>
-  )
+        ) }
+      })
+}
+
+/** Day-keyed slices let an expanded page retain a day displaced by a moving head. */
+export function HistoryRuns(props: Parameters<typeof historyRunDayItems>[0]) {
+  return <>{historyRunDayItems(props).map(item => item.content)}</>;
 }

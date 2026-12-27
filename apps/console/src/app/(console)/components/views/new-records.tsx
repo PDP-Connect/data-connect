@@ -6,7 +6,8 @@ import { SourceName } from "../../../../components/source-name.tsx";
 import { groupDateFallbackRuns, isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { dayLabel, personDay } from "../../history/day-cut.ts";
 import { orderRecordsByDay, recordTimeValue, type ViewerTimeZone } from "../../explore/record-calendar-day.ts";
-import { RecordRow, RecordRunRow } from "../record-row.tsx";
+import { RecordRow, RecordRunRow, recordRunMemberIds } from "../record-row.tsx";
+import { RecordRunOpenScope } from "../record-run-disclosure.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
 import { NO_NAME_FALLBACK } from "../../lib/connection-display-name.ts";
 import { sourceName, type HistorySource } from "../../history/source-names.ts";
@@ -141,7 +142,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
             <p className="rr-g-record-day">{dayLabel(day, timeZone ?? offset, language, now)}</p>
           )}
           {run ? (
-            <RecordRunRow language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} source={accountFor(entry) ?? "Data source"}>
+            <RecordRunRow memberIds={recordRunMemberIds(run.run)} language={language} at={recordTimeValue(entry)} connectorId={entry.connectorId} label={run.label} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} source={accountFor(entry) ?? "Data source"}>
               {run.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={now} zone={timeZone ?? offset ?? 0} underDayHeading={offset !== null} account={accountFor(member)} />)}
             </RecordRunRow>
           ) : (
@@ -158,7 +159,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
   }
   return (
     <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
-      {content}
+      <RecordRunOpenScope>{content}</RecordRunOpenScope>
     </RowGroup>
   );
 }

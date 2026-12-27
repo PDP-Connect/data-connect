@@ -48,7 +48,8 @@ import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
-import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
+import { RecordRow, RecordRunRow, recordRunMemberIds } from "../components/record-row.tsx";
+import { RecordRunOpenScope } from "../components/record-run-disclosure.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newRecordsBadge } from "../components/views/home-copy.ts";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
@@ -1922,7 +1923,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} underDayHeading open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
+    <RecordRunRow memberIds={recordRunMemberIds(run)} at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} underDayHeading open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -2303,7 +2304,7 @@ function FeedDays({
     );
   }
   return (
-    <>
+    <RecordRunOpenScope>
       {dayGroups.map((g) => {
         return (
           <div className="rr-x-day" key={g.day || "undated"}>
@@ -2347,7 +2348,7 @@ function FeedDays({
           </div>
         );
       })}
-    </>
+    </RecordRunOpenScope>
   );
 }
 
