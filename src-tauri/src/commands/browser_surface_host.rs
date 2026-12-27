@@ -3588,8 +3588,12 @@ printf '%s\n' "$@" > "$profile/args.txt"
 env > "$profile/env.txt"
 python3 "$here/fake-devtools.py" "$profile" &
 server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null; echo "browser ended" >> "$here/xvfb/events"; exit 0' TERM INT
+# The helper can end before the signal arrives here, so the end is written on both ways out.
+trap ':' TERM INT
 wait "$server_pid"
+kill "$server_pid" 2>/dev/null
+wait "$server_pid" 2>/dev/null
+echo "browser ended" >> "$here/xvfb/events"
 "#,
             );
             path
