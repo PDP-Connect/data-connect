@@ -3739,10 +3739,15 @@ function hasCheckpointPredecessorBlockingWork(outbox: LocalDeviceOutbox, checkpo
   });
 }
 
+/** A part of a state change failed and is tried again: the rows after it wait for it. */
+const STATE_CHANGE_WAITS = "state_change_waits";
+
 /**
  * Sends the claimed rows in order. After a refusal because the source is not
  * active, or a 429 or 503, the rest go back to the queue without asking the
- * server again. So do the rows that are left when the drain's time is over.
+ * server again. So do the rows after a part of a state change that failed: a
+ * final run record that overtakes it loses its proof of what was read. And so
+ * do the rows that are left when the drain's time is over.
  * Returns true when the source is not active, so that the drain ends.
  */
 async function sendClaimedUntilRefused(
@@ -3752,14 +3757,16 @@ async function sendClaimedUntilRefused(
   sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>,
   endsAtMs: number
 ): Promise<boolean> {
-  let refusal: LocalDeviceHttpError | null = null;
+  let refusal: LocalDeviceHttpError | typeof STATE_CHANGE_WAITS | null = null;
   for (const [index, item] of claimed.entries()) {
-    const serverNamedPause = refusal !== null && refusal.retryAfterMs !== null;
+    const serverNamedPause = refusal !== null && refusal !== STATE_CHANGE_WAITS && refusal.retryAfterMs !== null;
     if (!refusal && index > 0 && Date.now() >= endsAtMs) {
       putBackUnsent(input, item, "not sent yet: the time for sending was over");
     } else if (!refusal) {
       // biome-ignore lint/performance/noAwaitInLoops: rows go out one after the other, in queue order.
       refusal = await drainClaimedOutboxItem(input, item, result, sentByKind);
+    } else if (refusal === STATE_CHANGE_WAITS) {
+      putBackUnsent(input, item, "not sent yet: the saved place before it is tried again");
     } else if (isInactiveSourceRefusal(refusal)) {
       failOutboxItem(input, item, refusal, result);
     } else {
@@ -3815,7 +3822,7 @@ async function drainClaimedOutboxItem(
   item: LocalDeviceOutboxItem,
   result: DrainCollectorOutboxResult,
   sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>
-): Promise<LocalDeviceHttpError | null> {
+): Promise<LocalDeviceHttpError | typeof STATE_CHANGE_WAITS | null> {
   throwIfAborted(input.abortSignal);
   try {
     const current = input.outbox.renewLease({
@@ -3859,10 +3866,14 @@ async function drainClaimedOutboxItem(
     result.sent += 1;
     sentByKind[current.kind] = (sentByKind[current.kind] ?? 0) + 1;
   } catch (error) {
-    failOutboxItem(input, item, error, result);
+    const retryInMs = failOutboxItem(input, item, error, result);
     if (isSlowDownRefusal(error)) {
       input.pacing.resumeAtMs = Date.now() + slowDownPauseMs(input, item, error);
       return error;
+    }
+    if (retryInMs !== null && queuedStateChanges(item)) {
+      input.pacing.resumeAtMs = Math.max(input.pacing.resumeAtMs, Date.now() + retryInMs);
+      return STATE_CHANGE_WAITS;
     }
     return isInactiveSourceRefusal(error) ? error : null;
   }
@@ -3906,12 +3917,13 @@ function isTerminalCommitRejection(item: LocalDeviceOutboxItem, error: unknown):
   );
 }
 
+/** Returns in how many milliseconds the row is tried again after an ordinary failure; otherwise null. */
 function failOutboxItem(
   input: DrainCollectorOutboxInput,
   item: LocalDeviceOutboxItem,
   error: unknown,
   result: DrainCollectorOutboxResult
-): void {
+): number | null {
   // Redact and bound the error before it is persisted in `last_error`.
   // `LocalDeviceHttpError` already exposes only a sanitized envelope detail
   // (code/param/message), but `failOutboxItem` is the generic persistence
@@ -3931,7 +3943,7 @@ function failOutboxItem(
         retryBackoffMs: input.policy.maxRetryAfterMs,
       });
       result.failed += 1;
-      return;
+      return null;
     }
     // A part of a state change is left to `giveUpOutboxItem`, which removes the other parts too.
     if (
@@ -3947,7 +3959,7 @@ function failOutboxItem(
         `The server refused a saved place as too large; the next run reads that part again. ${message}\n`
       );
       result.failed += 1;
-      return;
+      return null;
     }
     const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
     const isTerminal =
@@ -3961,7 +3973,7 @@ function failOutboxItem(
       (!isExplicitTransient && item.attempt_count + 1 >= input.policy.maxAttempts);
     if (isTerminal) {
       giveUpOutboxItem(input, item, message, result);
-      return;
+      return null;
     }
     const serverRetryAfterMs = error instanceof LocalDeviceHttpError ? error.retryAfterMs : null;
     const serverPause = isSlowDownRefusal(error) && serverRetryAfterMs !== null;
@@ -3977,10 +3989,11 @@ function failOutboxItem(
       retryBackoffMs,
     });
     result.failed += 1;
+    return retryBackoffMs;
   } catch (transitionError) {
     if (isLeaseNotCurrentError(transitionError)) {
       result.failed += 1;
-      return;
+      return null;
     }
     throw transitionError;
   }

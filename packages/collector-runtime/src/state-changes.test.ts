@@ -110,6 +110,13 @@ test("oversized object additions split parent before child and stop at depth thr
   assert.ok(ops.every((op) => op.path.split("/").length <= 4));
   assert.ok(parts.every((part) => size(part) <= 130 || part.length === 1));
   assert.deepEqual(applyStateOperations({}, ops), state);
+
+  // A field that held no object before splits the same way.
+  for (const before of [null, [1], "text"]) {
+    const later = packStateOperations(stateDifference({ stream: { table: before, other: 2 } }, state), 130).flat();
+    assert.ok(later.length > 2);
+    assert.deepEqual(applyStateOperations({ stream: { table: before, other: 2 } }, later), state);
+  }
 });
 
 test("fixed-seed round trips for varied JSON object states and packed parts", () => {

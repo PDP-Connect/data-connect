@@ -346,6 +346,26 @@ for (const backend of BACKENDS) {
         });
       }
 
+      await t.test("a part that fails once is sent again before the final run record", async () => {
+        await withLane(asUrl, "retried-part", async (lane) => {
+          let failed = false;
+          lane.proxy.before = (message) => {
+            const changes = changesOf(message);
+            if (!failed && changes?.part === changes?.parts && changes) {
+              failed = true;
+              return "drop";
+            }
+            return undefined;
+          };
+          assert.equal((await lane.run(SMALL, { policy: SMALL_PARTS })).statePutFailed, false);
+          assert.ok(failed);
+          assert.deepEqual(await lane.stored(), inventedState(SMALL));
+          const last = lane.proxy.sent.filter((message) => message.method !== "GET").at(-1);
+          assert.ok(last && !changesOf(last), "nothing after the final record takes its proof away");
+          assert.equal(queued(lane).ready, 0);
+        });
+      });
+
       await t.test("parts that the server removed meanwhile do not count as saved", async () => {
         await withLane(asUrl, "removed-parts", async (lane) => {
           await request(lane.device.stateUrl, "PUT", lane.device.headers, { state: { rules: { seen: 1 } } });

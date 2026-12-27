@@ -71,7 +71,8 @@ function compareField(before: unknown, after: unknown, path: string, depth: numb
   if (depth < MAX_DEPTH && isPlainObject(before) && isPlainObject(after)) {
     compareObject(before, after, path, depth, ops);
   } else if (!isDeepStrictEqual(before, after)) {
-    ops.push({ op: "replace", path, value: after });
+    // Only an addition can be sent in pieces, and it replaces what stands there.
+    ops.push({ op: depth < MAX_DEPTH && isPlainObject(after) ? "add" : "replace", path, value: after });
   }
 }
 
