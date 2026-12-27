@@ -174,6 +174,17 @@ test("a session of an earlier run that never closes ends the tries after a resta
   assert.equal(existsSync(world.file), true, "the choice stays for the next start");
 });
 
+test("tries that failed for another cause do not count as conflicts", async (t) => {
+  const world = await restartEnding(t, "provider_unavailable");
+  await startsReach(world, 12);
+  world.script.now = { error: { code: "route_conflict", message: "" } as never, intent: "on", status: "off" };
+  await startsReach(world, world.routes.length + 3);
+  assert.equal(world.route.stayOn().state, "returning", "one conflict after a long time offline is not the end");
+  world.script.now = onAt("https://new.example");
+  await startsReach(world, world.routes.length + 1);
+  assert.equal(world.route.stayOn().state, "on");
+});
+
 test("Turn off, a password that is gone and a shutdown each end the tries after a restart", async (t) => {
   const off = await restartEnding(t, "verification_failed", { firstMs: 4 });
   await off.route.stop();

@@ -103,13 +103,13 @@ const portOf = (target: string): number => {
 const isReach = (value: unknown): value is WayReach => (WAY_REACHES as readonly unknown[]).includes(value);
 
 /**
- * The library ended this start for a passing cause, after `tries` tries of this restart. It tries again by itself only
+ * The library ended this start for a passing cause; `conflicts` starts in a row met another owner. It tries again by itself only
  * for a route that was on before.
  */
-const endedForNow = (route: RouteSnapshot, tries: number): boolean => {
+const endedForNow = (route: RouteSnapshot, conflicts: number): boolean => {
   const code = route.error?.code ?? "";
   return route.intent === "on" && (route.status === "off" || route.status === "cleanup-unconfirmed") &&
-    (PASSING.has(code) || (code === "route_conflict" && tries < CONFLICT_TRIES));
+    (PASSING.has(code) || (code === "route_conflict" && conflicts < CONFLICT_TRIES));
 };
 
 const haltedRoute = (route: RouteSnapshot): boolean =>
@@ -155,7 +155,7 @@ export class RemoteAccessRoute {
   /** A restart could not bring the route back: it is off since then, and the owner's way is kept. */
   private held: Held | null = null;
   /** A restart is bringing back a route the owner left on: until it is on or needs the owner, a passing failure is tried again. */
-  private comingBack: { failures: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  private comingBack: { conflicts: number; failures: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
   private readonly library: ManagedRouteLibrary;
   private readonly options: RemoteAccessRouteOptions;
@@ -214,7 +214,7 @@ export class RemoteAccessRoute {
       if (this.released || this.offAsked) return this.snapshot();
       await this.waitForTarget();
       if (this.released || this.offAsked) return this.snapshot();
-      this.comingBack = { failures: 0, timer: null };
+      this.comingBack = { conflicts: 0, failures: 0, timer: null };
       await this.open(chosen);
     } catch (error) {
       this.endComingBack();
@@ -240,6 +240,7 @@ export class RemoteAccessRoute {
   private tryAgainLater(route: ManagedRoute): void {
     const comingBack = this.comingBack;
     if (!comingBack || comingBack.timer) return;
+    comingBack.conflicts = route.snapshot().error?.code === "route_conflict" ? comingBack.conflicts + 1 : 0;
     const { firstMs, mostMs } = this.options.returnPause ?? { firstMs: 2000, mostMs: 60_000 };
     const current = () => this.comingBack === comingBack && this.route === route && !this.released;
     comingBack.timer = setTimeout(() => {
@@ -336,7 +337,7 @@ export class RemoteAccessRoute {
     const snapshot = this.route?.snapshot() ?? this.settled;
     // Between two tries after a restart the library says off. The owner reads what is true: down, and tried again.
     if (!this.comingBack || snapshot?.status !== "off") return snapshot;
-    if (!this.comingBack.timer && !endedForNow(snapshot, this.comingBack.failures)) return snapshot;
+    if (!this.comingBack.timer && !endedForNow(snapshot, this.comingBack.conflicts)) return snapshot;
     const down = { cause: "unknown" as const, retrying: true, since: this.memory.seenAt, words: "Not reachable right now. DataConnect keeps trying." };
     return { ...snapshot, down, error: null, status: "down" };
   }
@@ -352,7 +353,7 @@ export class RemoteAccessRoute {
         this.memory.seenAt = new Date().toISOString();
       }
       if (snapshot.status === "on" || snapshot.status === "needs-you") this.endComingBack();
-      else if (endedForNow(snapshot, this.comingBack?.failures ?? 0)) this.tryAgainLater(route);
+      else if (endedForNow(snapshot, this.comingBack?.conflicts ?? 0)) this.tryAgainLater(route);
       const url = provenOn(snapshot, Date.now(), this.upMs()) ? httpsOrigin(snapshot.address?.url) : null;
       if (!url) return;
       // The proven address is the one the server answers for from now on.
