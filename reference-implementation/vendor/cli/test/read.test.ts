@@ -280,7 +280,7 @@ test("read search routes modes and stream scopes through cached grant", async ()
     assert.equal(url.searchParams.get("limit"), "3");
     assert.equal(init.headers.Authorization, "Bearer search-token");
 
-    return jsonResponse(200, { object: "search_result_list", data: [{ id: "messages:m1" }] });
+    return jsonResponse(200, { object: "list", data: [{ id: "messages:m1" }] });
   };
 
   try {
@@ -345,7 +345,7 @@ test("read search preserves bounded evidence descriptors and read continuation i
   // biome-ignore lint/suspicious/useAwait: mocks the fetch(...) => Promise<Response> contract (or Response.text()/json()); async is required to satisfy the type even though this mock body never awaits.
   globalThis.fetch = async (input) => {
     assert.equal(new URL(input).pathname, "/v1/search");
-    return jsonResponse(200, { object: "search_result_list", data: [hit] });
+    return jsonResponse(200, { object: "list", data: [hit] });
   };
 
   try {
@@ -694,7 +694,7 @@ test("a switch never consumes the next argument, even a literal false", async ()
   globalThis.fetch = (input) => {
     requestedUrls.push(new URL(input));
     return Promise.resolve(
-      jsonResponse(200, { object: "search_result_list", data: [], meta: { warnings: [{ code: "partial_results" }] } })
+      jsonResponse(200, { object: "list", data: [], meta: { warnings: [{ code: "partial_results" }] } })
     );
   };
   try {
@@ -813,3 +813,111 @@ function jsonResponse(status, body) {
     },
   };
 }
+
+// Reading everything out, page by page: --data must not throw away the way on.
+test("--data keeps the way to the next page: a has_more page names its cursor on stderr", async () => {
+  await withReadResponse(
+    { object: "list", data: [{ id: "first-row" }], has_more: true, next_cursor: "second-page" },
+    ["--data", "--format", "jsonl"],
+    (code, captured) => {
+      assert.equal(code, 0);
+      assert.ok(captured.stdout().includes("first-row"));
+      assert.ok(captured.stderr().includes("second-page"), `stderr was: ${captured.stderr()}`);
+    }
+  );
+});
+
+test("--data keeps the sync token of a terminal changes page on stderr", async () => {
+  await withReadResponse(
+    { object: "list", data: [{ id: "changed-row" }], has_more: false, next_changes_since: "sync-token-2" },
+    ["--data", "--format", "jsonl", "--changes-since", "beginning"],
+    (code, captured) => {
+      assert.equal(code, 0);
+      assert.ok(captured.stdout().includes("changed-row"));
+      assert.ok(captured.stderr().includes("sync-token-2"), `stderr was: ${captured.stderr()}`);
+    }
+  );
+});
+
+test("search refuses a page that repeats the requested cursor", async () => {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  const captured = captureIo();
+  const reply = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ object: "list", data: [{ id: "hit-1" }], has_more: true, next_cursor: "c1" }))
+    );
+  try {
+    const code = await runRead(["search", PROVIDER, "q", "--cursor", "c1", "--cache-root", cacheRoot], captured.io, reply);
+    assert.equal(code, 7);
+    assert.equal(captured.stdout(), "");
+  } finally {
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("search does not end with success on a non-JSON 200 body", async () => {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  const captured = captureIo();
+  const reply = () => Promise.resolve(new Response("<html>upstream error</html>", { status: 200 }));
+  try {
+    const code = await runRead(["search", PROVIDER, "q", "--cache-root", cacheRoot], captured.io, reply);
+    assert.notEqual(code, 0);
+    assert.equal(captured.stdout(), "");
+  } finally {
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("ordinary search page shape uses the shared continuation check without discarding legacy pages", async () => {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  try {
+    for (const [body, status] of [
+      [{ object: "list", data: [] }, 0],
+      [{ object: "list", data: [], has_more: false, next_cursor: null }, 0],
+      [{ object: "list", data: [], has_more: true, next_cursor: "c2" }, 0],
+      [{ object: "list", data: [], has_more: false, next_cursor: "c2" }, 7],
+      [{ object: "list", data: {}, has_more: false }, 7],
+      [{ object: "list", data: [], has_more: "false" }, 7],
+      [{ object: "record", data: [] }, 7],
+    ] as const) {
+      const captured = captureIo();
+      const code = await runRead(["search", PROVIDER, "q", "--cache-root", cacheRoot], captured.io,
+        () => Promise.resolve(new Response(JSON.stringify(body))));
+      assert.equal(code, status);
+      if (status === 0) assert.deepEqual(JSON.parse(captured.stdout()), body);
+      else assert.equal(captured.stdout(), "");
+    }
+  } finally {
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("a terminal --data read prints only rows, with no continuation line", async () => {
+  await withReadResponse({ object: "list", data: [{ id: "ordinary-row" }], has_more: false, next_cursor: null },
+    ["--data"], (code, captured) => {
+      assert.equal(code, 0);
+      assert.deepEqual(JSON.parse(captured.stdout()), [{ id: "ordinary-row" }]);
+      assert.equal(captured.stderr(), "");
+    });
+});
+
+test("ordinary JSON read commands refuse empty and non-JSON success bodies", async () => {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  try {
+    for (const [command, args] of [
+      ["schema", []], ["streams", []], ["query-records", ["messages"]],
+      ["fetch", ["messages", "row"]], ["field-window", ["messages", "row", "--field", "text"]],
+      ["search", ["q"]], ["aggregate", ["messages", "--metric", "count"]],
+    ] as const) {
+      for (const raw of ["", "<html>not JSON</html>"]) {
+        const captured = captureIo();
+        const code = await runRead([command, PROVIDER, ...args, "--cache-root", cacheRoot], captured.io,
+          () => Promise.resolve(new Response(raw, { status: 200 })));
+        assert.equal(code, 7);
+        assert.equal(captured.stdout(), "");
+      }
+    }
+  } finally {
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
