@@ -35,3 +35,39 @@ test("a later page that fails leaves what was read, marked incomplete; a failed 
   const failed = await loadHomeSourcePages({ cursor: undefined }, async () => { throw new Error("down"); });
   assert.equal(failed.kind, "error");
 });
+
+test("if the third display page fails, Home retains every row from the first two", async () => {
+  const fetchPage = async ({ cursor }: { cursor?: string }) => {
+    if (cursor === "three") throw new Error("temporary invented read failure");
+    return pages[cursor ?? "first"]!;
+  };
+  const result = await loadHomeSourcePages({ cursor: undefined }, fetchPage);
+  assert.ok(result.kind === "ok");
+  assert.deepEqual(result.items, ["a", "b-needs-you"]);
+  assert.equal(result.hasMore, true);
+});
+
+test("an empty intermediate display page with a continuation does not hide later rows", async () => {
+  const requested: (string | undefined)[] = [];
+  const fixture = {
+    first: page(["a"], "two"), two: page([], "three"), three: page(["c"]),
+  } as Record<string, ReturnType<typeof page>>;
+  const result = await loadHomeSourcePages({ cursor: undefined }, async ({ cursor }) => {
+    requested.push(cursor);
+    return fixture[cursor ?? "first"]!;
+  });
+  assert.ok(result.kind === "ok");
+  assert.deepEqual(requested, [undefined, "two", "three"]);
+  assert.deepEqual(result.items, ["a", "c"]);
+  assert.equal(result.hasMore, false);
+});
+
+test("each later page keeps its supplied display ordering", async () => {
+  const fixture = {
+    first: page(["a", "b"], "two"), two: page(["c", "d"], "three"), three: page(["e", "f"]),
+  } as Record<string, ReturnType<typeof page>>;
+  const result = await loadHomeSourcePages({ cursor: undefined }, async ({ cursor }) => fixture[cursor ?? "first"]!);
+  assert.ok(result.kind === "ok");
+  assert.deepEqual(result.items, ["a", "b", "c", "d", "e", "f"]);
+  assert.equal(result.hasMore, false);
+});

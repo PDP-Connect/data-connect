@@ -849,3 +849,31 @@ test(
     assert.equal(row?.notification_state, "sent");
   })
 );
+
+test("writer gives a time-bound ASSISTANCE note the expiry its timeout asks for", async () => {
+  const store = createFakeStore();
+  const writer = createAttentionWriter({
+    connectorId: "chatgpt",
+    connectorInstanceId: "cin_chatgpt_a",
+    nowIso: () => "2026-05-19T12:00:00.000Z",
+    runId: "run_assistance_expiry",
+    store,
+  });
+  await writer.recordAssistanceRequest({
+    assistance_request_id: "asst_timed",
+    kind: "approve_in_app",
+    owner_action: "act_elsewhere",
+    progress_posture: "blocked",
+    response_contract: "none",
+    stream: "conversations",
+    timeout_seconds: 120,
+  });
+  assert.equal(store.upsertCalls.length, 1);
+  const upsert = store.upsertCalls[0];
+  assert.ok(upsert);
+  assert.equal(
+    upsert.record.expires_at,
+    "2026-05-19T12:02:00.000Z",
+    "the note must go when its two minutes are up, not stay open"
+  );
+});

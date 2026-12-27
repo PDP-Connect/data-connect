@@ -995,6 +995,61 @@ test(
   })
 );
 
+
+test(
+  "attention store cancels open rows for a run the person stopped",
+  withTempDb(async () => {
+    const store = createSqliteConnectorAttentionStore();
+    const trace = createTraceContext({ scenarioId: "scn_attention_stopped_run" });
+    await store.upsertAttention({
+      connectorId: "chatgpt",
+      connectorInstanceId: "cin_chatgpt_a",
+      record: createAttention({
+        action_target: "remote_surface",
+        connection_id: "chatgpt",
+        dedupe_key: "chatgpt:cin_chatgpt_a:interaction:manual_action:conversations",
+        expires_at: "2099-05-19T12:00:00.000Z",
+        id: "att_stopped_run",
+        now: "2026-05-19T11:50:00.000Z",
+        owner_action: "operate_attachment",
+        progress_posture: "blocked",
+        reason_code: "manual_action_required",
+        response_contract: "response_required",
+        run_id: "run_stopped_attention",
+        sensitivity: "non_secret",
+      }),
+    });
+    await emitSpineEvent(
+      {
+        actor_id: "owner",
+        actor_type: "owner",
+        data: { connector_instance_id: "cin_chatgpt_a", reason: "owner_cancelled" },
+        event_type: "run.cancelled",
+        object_id: "run_stopped_attention",
+        object_type: "run",
+        run_id: "run_stopped_attention",
+        scenario_id: trace.scenario_id,
+        source_id: "chatgpt",
+        source_kind: "connector",
+        status: "cancelled",
+        trace_id: trace.trace_id,
+      },
+      getDb()
+    );
+
+    const cancelled = await store.cancelOpenAttentionForTerminalRuns({ now: "2026-05-19T12:00:01.000Z" });
+    assert.deepEqual(
+      cancelled.map((record) => record.id),
+      ["att_stopped_run"],
+      "stopping the run must clear its open request for action"
+    );
+    assert.deepEqual(
+      await store.listOpenAttentionForConnection({ connectorId: "chatgpt", connectorInstanceId: "cin_chatgpt_a" }),
+      []
+    );
+  })
+);
+
 if (POSTGRES_URL) {
   test("attention page batch preserves SQLite-visible exact-instance and expiry semantics on Postgres", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -1176,3 +1231,51 @@ if (POSTGRES_URL) {
     }
   });
 }
+
+test(
+  "attention store capped open list keeps the newest note, not the oldest",
+  withTempDb(async () => {
+    const store = createSqliteConnectorAttentionStore();
+    const note = (id: string, now: string, reason: string) =>
+      createAttention({
+        connection_id: "cin_notes_a",
+        dedupe_key: `notes:${id}`,
+        id,
+        now,
+        owner_action: "operate_attachment",
+        progress_posture: "blocked",
+        reason_code: reason,
+        response_contract: "response_required",
+        sensitivity: "non_secret",
+      });
+    // Newer first, so insertion order cannot explain the result.
+    await store.upsertAttention({
+      connectorId: "notes",
+      connectorInstanceId: "cin_notes_a",
+      record: note("att_newer", "2026-05-19T12:10:00.000Z", "manual_action_required"),
+    });
+    await store.upsertAttention({
+      connectorId: "notes",
+      connectorInstanceId: "cin_notes_a",
+      record: note("att_older", "2026-05-19T11:50:00.000Z", "local_device_unavailable"),
+    });
+    const capped = await store.listOpenAttentionForConnection({
+      connectorId: "notes",
+      connectorInstanceId: "cin_notes_a",
+      limit: 1,
+    });
+    assert.deepEqual(
+      capped.map((row) => row?.id),
+      ["att_newer"],
+      "a capped list must show the latest need, not bury it under the older note"
+    );
+    const all = await store.listOpenAttentionForConnection({
+      connectorId: "notes",
+      connectorInstanceId: "cin_notes_a",
+    });
+    assert.deepEqual(
+      all.map((row) => row?.id),
+      ["att_newer", "att_older"]
+    );
+  })
+);

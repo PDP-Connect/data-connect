@@ -25,8 +25,48 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+
+const cancelCalls: string[] = [];
+let refreshCalls = 0;
+mock.module("next/navigation", {
+  namedExports: {
+    useRouter: () => ({
+      refresh: () => {
+        refreshCalls += 1;
+      },
+    }),
+  },
+});
+mock.module("./actions.ts", {
+  namedExports: {
+    cancelRunAction: async (runId: string) => {
+      cancelCalls.push(runId);
+      return { ok: true, status: "cancel_requested" };
+    },
+  },
+});
+mock.module("@pdpp/brand-react", {
+  namedExports: {
+    Caption: ({ children, role }: { children?: React.ReactNode; role?: string }) =>
+      React.createElement("p", { role }, children),
+  },
+});
+mock.module("@pdpp/operator-ui/components/primitives", {
+  namedExports: {
+    Callout: ({ children, description, title }: { children?: React.ReactNode; description?: string; title?: string }) =>
+      React.createElement("section", null, React.createElement("h2", null, title), React.createElement("p", null, description), children),
+  },
+});
+mock.module("../../components/button.tsx", {
+  namedExports: {
+    Button: ({ children, disabled, onClick }: { children?: React.ReactNode; disabled?: boolean; onClick?: () => void }) =>
+      React.createElement("button", { disabled, onClick, type: "button" }, children),
+  },
+});
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const CONTROL_FILE = `${HERE}cancel-run-control.tsx`;
@@ -169,4 +209,48 @@ test("cancelRunAction re-verifies dashboard access, calls cancelRun, and revalid
 test("cancelRunAction maps an unreachable reference server to a typed in-place outcome", async () => {
   const src = await readFile(ACTIONS_FILE, "utf8");
   assert.match(src, ACTION_HANDLES_UNREACHABLE_RE);
+});
+
+test("stopping a run refreshes the page so it no longer shows as running", async () => {
+  cancelCalls.length = 0;
+  refreshCalls = 0;
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
+  const globals = { document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, React, window: dom.window };
+  const descriptors = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  let root: ReturnType<typeof import("react-dom/client").createRoot> | undefined;
+  try {
+    Object.assign(globalThis, globals);
+    const { createRoot } = await import("react-dom/client");
+    const { CancelRunControl } = await import("./cancel-run-control.tsx");
+    const container = dom.window.document.querySelector("#root") as HTMLElement;
+    const mounted = createRoot(container);
+    root = mounted;
+    await act(async () => mounted.render(React.createElement(CancelRunControl, { runId: "run_stop_1" })));
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === label);
+    await act(async () => button("Cancel run")?.click());
+    assert.deepEqual(cancelCalls, [], "first click must only ask for confirmation");
+    await act(async () => {
+      button("Yes, cancel run")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(cancelCalls, ["run_stop_1"]);
+    assert.match(container.textContent ?? "", /Cancellation requested/);
+    assert.equal(button("Yes, cancel run"), undefined, "confirmation must close after stopping");
+    assert.equal(refreshCalls, 1, "page must refresh after a successful stop so the run no longer shows as running");
+  } finally {
+    try {
+      const mounted = root;
+      if (mounted) await act(async () => mounted.unmount());
+    } finally {
+      try {
+        dom.window.close();
+      } finally {
+        for (const [key, descriptor] of descriptors) {
+          if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+          else Reflect.deleteProperty(globalThis, key);
+        }
+      }
+    }
+  }
 });
