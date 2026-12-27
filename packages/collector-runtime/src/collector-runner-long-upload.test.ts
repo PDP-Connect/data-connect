@@ -379,3 +379,14 @@ test("a lock file that cannot be used is named, with what to do", async (t) => {
   await assert.rejects(runCollectorConnector(config), (error: Error) => error.message.includes(path));
   assert.equal(server.arrivals.length, 0);
 });
+
+test("the position still goes out when the last batch is confirmed just after the time for sending", async (t) => {
+  const { config, server, taken } = await startFixture(t, 1, { maxDrainDurationMs: 100, maxRunDurationMs: 0 });
+  server.answerMs = 150;
+
+  const result = await runCollectorConnector(config);
+
+  assert.equal(taken().length, 1);
+  assert.ok(result.flushedState, "nothing waits in front of the position");
+  assert.equal(result.statePutFailed, false);
+});

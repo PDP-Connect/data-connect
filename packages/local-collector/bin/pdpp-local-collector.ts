@@ -925,8 +925,9 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
     }
   };
 
+  let anotherRunActive = false;
   try {
-    await runCollectorConnector({
+    const result = await runCollectorConnector({
       abortSignal: controller.signal,
       baseUrl: options.baseUrl,
       connector: spec,
@@ -938,6 +939,7 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
       ...(options.runId ? { runId: options.runId } : {}),
       sourceInstanceId: options.sourceInstanceId,
     });
+    anotherRunActive = result.anotherRunActive === true;
     // The connector finished (or drained a small backlog) before the sample
     // cap was ever reached — an honest full pass, just a small source.
   } catch (error) {
@@ -947,12 +949,15 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
   }
 
   const status = inspectLocalOutboxStatus(resolveInspectionOptions(options));
+  const finishedNote = anotherRunActive
+    ? ANOTHER_RUN_NOTE
+    : `The connector finished on its own after ${recordsSeen} record(s), under the ${sampleLimit} sample limit — this was a complete pass, not a truncated one.`;
   return {
     connector: spec.connector_id,
     note:
       recordsSeen >= sampleLimit
         ? `Sample stopped after ${recordsSeen} record(s) (limit ${sampleLimit}). These records are durably queued but this is NOT a complete collection — the connector was stopped before finishing its scan, so no coverage checkpoint was recorded. Run \`run\` (without --sample) to collect the full source, or \`recover --apply\` to drain what was already queued.`
-        : `The connector finished on its own after ${recordsSeen} record(s), under the ${sampleLimit} sample limit — this was a complete pass, not a truncated one.`,
+        : finishedNote,
     object: "local_collector_sample",
     records_seen: recordsSeen,
     sample_limit: sampleLimit,
@@ -1611,6 +1616,9 @@ export function summarizeRunResultForCli(result: CollectorRunResult): LocalColle
   };
 }
 
+const ANOTHER_RUN_NOTE =
+  "Another run of this source is still at work, so this one did nothing. That run goes on sending.";
+
 /** Said wherever a run stopped at the per-run limit, whether or not anything still waits to be sent. */
 const MORE_HISTORY_NOTE =
   "More history is still to come: this run stopped at the most it reads at one time. The next run continues from there.";
@@ -1624,7 +1632,7 @@ const MORE_HISTORY_NOTE =
  */
 function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSummary, drained: boolean): string {
   if (result.anotherRunActive) {
-    return "Another run of this source is still at work, so this one did nothing. That run goes on sending.";
+    return ANOTHER_RUN_NOTE;
   }
   if (result.skippedScanForBacklog) {
     return (
@@ -2392,7 +2400,7 @@ export interface RecoverLocalCollectorOutput {
     path: string;
   };
   drain_attempts?: number;
-  drain_stopped_reason?: "drained" | "max_passes" | "no_progress";
+  drain_stopped_reason?: "another_run_active" | "drained" | "max_passes" | "no_progress";
   dry_run: boolean;
   fully_drained?: boolean;
   note: string;
@@ -3296,6 +3304,9 @@ function recoverAppliedNote(input: {
       ? `${terminalDeadLetters} terminal commit row(s) were held for completed-pass rebuild; accepted replacements retire their active block while retaining the old evidence. `
       : "";
   const remaining = outboxOpenWork(statusAfter);
+  if (stoppedReason === "another_run_active") {
+    return `${retried}${rebuilt}${ANOTHER_RUN_NOTE} ${remaining} queued row(s) remain.`;
+  }
   if (stoppedReason === "drained") {
     return `${retried}${rebuilt}The collector drained queued work in ${attempts} pass(es).${moreHistory ? ` ${MORE_HISTORY_NOTE}` : ""}`;
   }
@@ -3361,6 +3372,10 @@ export async function recoverLocalCollector(
     statusAfter = inspectStatus(resolvedOptions);
     const openWork = outboxOpenWork(statusAfter);
     const discoveredNewWork = run.recordsQueued > 0 || run.enqueuedBatches > 0;
+    if (run.anotherRunActive) {
+      stoppedReason = "another_run_active";
+      break;
+    }
     if (openWork === 0) {
       stoppedReason = "drained";
       break;

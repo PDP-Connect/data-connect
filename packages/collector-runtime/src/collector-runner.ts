@@ -1216,7 +1216,10 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       pacing,
       // Once the time for sending is over, the position is only queued: it
       // cannot go out before the batches that still wait in front of it.
-      policy: recordDrain.durationBudgetExceeded ? { ...policy, maxDrainDurationMs: 0 } : policy,
+      policy:
+        recordDrain.durationBudgetExceeded && afterRecordsSummary.ready + afterRecordsSummary.leased > 0
+          ? { ...policy, maxDrainDurationMs: 0 }
+          : policy,
       runId,
       terminalEvidence,
       terminalRunBoundary: collectorScopeFingerprint(declaredScope),
