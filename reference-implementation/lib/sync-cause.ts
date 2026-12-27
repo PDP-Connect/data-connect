@@ -600,8 +600,9 @@ export function resolveHistorySyncCause(evidence: SyncCauseEvidence, name: strin
   const legacy = !cause.known || (cause.stop && isUnknownStop(cause.stop))
     ? [evidence.reason, evidence.error].some(stored => stored != null && LEGACY_HISTORY_WORDS.has(stored)) : false;
   if (legacy) {
-    const { stop: _stop, ...rest } = cause;
-    return { ...rest, known: true, sentence: DISPLAY_WORDS.fact };
+    const plain: SyncCause = { ...cause, known: true, sentence: DISPLAY_WORDS.fact };
+    delete plain.stop;
+    return plain;
   }
   return { ...cause, sentence: historyCauseWords(cause, evidence).fact };
 }
