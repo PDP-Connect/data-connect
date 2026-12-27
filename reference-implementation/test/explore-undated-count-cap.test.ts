@@ -113,10 +113,12 @@ test("Postgres: the undated count reads the partial index and at most cap + 1 ro
              SELECT 'source', 'conn', 'plain', $1 || n, $1 || n, '{}'::jsonb, $2, '', $3, $4 FROM generate_series(1, $5::int) AS n`,
             [prefix, stamp, firstCopiedAt, deleted, count]
           );
-        // Many dated rows, a few deleted undated rows, and more undated rows than the cap.
+        // Many dated rows, a few deleted undated rows, and far more undated rows than the cap: with only a few more,
+        // PostgreSQL rightly reads them all from the index first.
+        const undated = UNDATED_COUNT_CAP * 20;
         await seed("dated", 6000, stamp, false);
         await seed("gone", 5, null, true);
-        await seed("undated", UNDATED_COUNT_CAP + 500, null, false);
+        await seed("undated", undated, null, false);
         // Before the index exists (the window after an upgrade, while the service already listens), the buckets are
         // returned without the count and no counting statement is sent.
         forgetPostgresReadIndexValidity();
@@ -131,7 +133,7 @@ test("Postgres: the undated count reads the partial index and at most cap + 1 ro
         try {
           const early = await executeExploreRecordBuckets({ now: NOW }, buildPostgresExploreRecordBucketsDeps(person));
           assert.equal(early.undated_count, null, "the count is not known before its index is valid");
-          assert.equal(early.extent.count, 6000 + UNDATED_COUNT_CAP + 500, "the buckets are returned, by the older key, which places every live record");
+          assert.equal(early.extent.count, 6000 + undated, "the buckets are returned, by the older key, which places every live record");
           assert.ok(early.buckets.length > 0);
           assert.ok(!sent.some((sql) => sql.includes(`LIMIT ${UNDATED_COUNT_CAP + 1}`)), "no counting statement was sent");
         } finally {
