@@ -262,12 +262,12 @@ fly machine stop <machine-id> --app "$APP"
 fly volumes list --app "$APP"
 fly volumes list --app <postgres-app>
 fly volumes snapshots create <volume-id>   # once for each of the two volumes
-fly volumes snapshots list <volume-id>     # wait until both are there
+fly volumes snapshots list <volume-id>     # wait until both are finished, not only listed
 ```
 
 The update starts the server again; without one, use `fly machine start`. Fly also
-takes a snapshot of every volume each day and keeps it for five days
-([Fly's page](https://docs.fly.io/volumes/snapshots)). If your database is a Managed
+takes a snapshot of every volume each day and keeps it for five days unless you
+change that ([Fly's page](https://docs.fly.io/volumes/snapshots)). If your database is a Managed
 Postgres or runs elsewhere, use that provider's backup instead. Snapshots stay with
 Fly: for a copy of your own, save a `pg_dump` and the folder as well.
 
@@ -275,6 +275,12 @@ Run one machine. A Fly volume belongs to one machine, so a second one would
 start with an empty folder and refuse to run (see
 [`server-identity.md`](../server-identity.md)). The machine also stays on
 without visitors, because syncs run on a schedule.
+
+Give the machine 2 GB of memory. With 512 MB the server runs out of memory at the
+first sign-in, and 1 GB leaves nothing to spare once a data source opens a browser.
+An app that was launched with less gets it with
+`fly scale memory 2048 --app "$APP"`; change `memory` in your own `fly.toml` too, or
+the next deploy sets the old size again.
 
 **An app launched without the volume** loses these files at its next deploy.
 Give it one before you deploy again:
