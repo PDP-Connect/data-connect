@@ -53,8 +53,15 @@ function show(key: string, path: string, length: number, useHook = useReadingPla
   content.dispatchEvent(new dom.window.Event("scroll"));
   reach = length;
   if (content.scrollTop > reach) content.scrollTop = reach;
-  act(() => root?.render(<PathnameContext.Provider value={path}><Shell useHook={useHook} /></PathnameContext.Provider>));
+  act(() => root?.render(<PathnameContext.Provider value={dom.window.location.pathname}><Shell useHook={useHook} /></PathnameContext.Provider>));
   content.dispatchEvent(new dom.window.Event("scroll"));
+}
+
+/** Back to an entry of the same path: the browser goes first, the page follows. */
+function goBack(key: string, path: string) {
+  Object.defineProperty(dom.window, "navigation", { configurable: true, value: { currentEntry: { key } } });
+  dom.window.history.replaceState(null, "", path);
+  dom.window.dispatchEvent(new dom.window.PopStateEvent("popstate"));
 }
 
 async function grow(length: number) {
@@ -126,12 +133,31 @@ test("Back between two views of one page returns to the place in each", () => {
   scroll(321);
   show("filtered", "/data-sources?q=a", LONG);
   scroll(987);
-  // The browser goes back first; the page follows, and its path is the same.
-  Object.defineProperty(dom.window, "navigation", { configurable: true, value: { currentEntry: { key: "list" } } });
-  dom.window.history.replaceState(null, "", "/data-sources");
-  dom.window.dispatchEvent(new dom.window.PopStateEvent("popstate"));
+  goBack("list", "/data-sources");
   assert.equal(content.scrollTop, 321);
   show("source", "/data-sources/one", 0);
   show("filtered", "/data-sources?q=a", LONG);
   assert.equal(content.scrollTop, 987);
+});
+
+test("a view opened while the page before was still too short keeps its own place", async () => {
+  open();
+  scroll(1200);
+  show("source", "/data-sources/one", 0);
+  show("list", "/data-sources", 100);
+  show("filtered", "/data-sources?q=a", 100);
+  await grow(LONG);
+  assert.equal(content.scrollTop, 100);
+});
+
+test("a page that gets short while it loads again gives the place back", async () => {
+  open();
+  scroll(800);
+  show("filtered", "/data-sources?q=a", LONG);
+  scroll(321);
+  goBack("list", "/data-sources");
+  show("list", "/data-sources", 100);
+  assert.equal(content.scrollTop, 100);
+  await grow(LONG);
+  assert.equal(content.scrollTop, 800);
 });
