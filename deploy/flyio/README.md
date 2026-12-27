@@ -75,6 +75,15 @@ printf 'Origin: https://%s.fly.dev\n' "$APP"
 fly logs --app "$APP"
 ```
 
+The server stores a source's password or token only when it has a key to seal it
+with. Give it one now, and keep the file in a safe place: Fly never shows a
+secret again, and without the key the stored sign-ins cannot be opened.
+
+```sh
+(umask 077; printf 'PDPP_CREDENTIAL_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" > "$APP.env")
+fly secrets import --app "$APP" < "$APP.env"
+```
+
 Use the one-time setup token in the Core logs at `https://$APP.fly.dev/setup`
 and choose an owner password. For scripted deployments, set
 `PDPP_OWNER_PASSWORD` as a Fly secret before launch; that explicit value skips
@@ -113,8 +122,8 @@ fly logs --app "$APP"
 ```
 
 This is the honest Fly equivalent to the Railway button today: one command that
-creates the app, provisions Postgres, and deploys the Core runtime. Use the
-one-time setup token from `fly logs` to choose the owner password at `/setup`.
+creates the app, provisions Postgres, and deploys the Core runtime. Then give the
+server its key, as after the first path. Use the one-time setup token from `fly logs` to choose the owner password at `/setup`.
 
 If `fly launch --from` cannot read the config path in your local flyctl version,
 clone the repository and run the same command from the checkout without the
@@ -152,6 +161,9 @@ Set or let `fly launch` set:
 PDPP_REFERENCE_ORIGIN=https://<app-name>.fly.dev
 DATABASE_URL=<created by fly launch --db>
 ```
+
+`PDPP_CREDENTIAL_ENCRYPTION_KEY` is needed for sources with a password or token;
+the launch steps above set it. Do not change it later.
 
 `PDPP_OWNER_PASSWORD` is optional. Leave it unset to use the setup wizard, or
 set it as a Fly secret for scripted deployment.
@@ -235,9 +247,10 @@ or an external managed Postgres provider.
 ### The volume at `/var/lib/pdpp`
 
 Postgres holds the records. The volume `pdpp_data` holds the files the server
-needs beside them: its identity (`instance-identity.json`), the key for saved
-sign-ins, browser profiles and installed connectors. Back up both together: a
-copy of Postgres alone cannot open the saved sign-ins.
+needs beside them: its identity (`instance-identity.json`), browser profiles and
+installed connectors. Back up both together, and keep the file with
+`PDPP_CREDENTIAL_ENCRYPTION_KEY` beside the backup: without that key nobody can
+open the stored sign-ins.
 
 Run one machine. A Fly volume belongs to one machine, so a second one would
 start with an empty folder and refuse to run (see
@@ -257,7 +270,7 @@ set `auto_stop_machines = "off"`, and deploy. The volume is empty, so the server
 refuses to start once and the log names the fingerprint the database expects.
 [Accept the new identity](../server-identity.md#accepting-a-new-identity-on-purpose)
 with `fly secrets set`. Then attach your desktops again, and sign in again to the
-sources that used a saved sign-in. Your records stay in Postgres.
+sources that run in the server's browser. Your records stay in Postgres.
 
 The Fly commands on this page are not run by any test.
 

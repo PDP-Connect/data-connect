@@ -9,6 +9,8 @@
 #
 # Before deploying, set the public origin:
 #   fly secrets set PDPP_REFERENCE_ORIGIN="https://<app-name>.fly.dev"
+# Key for the stored passwords and tokens of your sources (keep a copy; see the README):
+#   fly secrets import < <file with PDPP_CREDENTIAL_ENCRYPTION_KEY=...>
 # Optional scripted owner-password override:
 #   fly secrets set PDPP_OWNER_PASSWORD="<chosen-password>"
 #   fly launch --db injects DATABASE_URL automatically.
@@ -27,9 +29,9 @@ primary_region = "iad"  # Replace with your preferred region
   # Public origin and durable database URL are set as variables. The optional
   # owner-password override remains a secret, not a value baked into fly.toml.
 
-# Files that Postgres does not hold: the server's identity, the key for saved
-# sign-ins, browser profiles and installed connectors. Without this volume the
-# next deploy loses them and the server refuses to start.
+# Files that Postgres does not hold: the server's identity, browser profiles and
+# installed connectors. Without this volume the next deploy loses them and the
+# server refuses to start.
 [mounts]
   source = "pdpp_data"
   destination = "/var/lib/pdpp"

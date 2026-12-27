@@ -12,6 +12,7 @@
 // deploy mistakes before a live Fly run:
 //   - public origin not set, or not HTTPS;
 //   - durable Postgres not attached as PDPP_DATABASE_URL or DATABASE_URL;
+//   - no key for the stored passwords and tokens of sources;
 //   - topology variables that should remain owned by the Core image.
 //
 // Usage:
@@ -82,6 +83,13 @@ export function evaluateFlyioCoreEnv(coreEnv: EnvMap): string[] {
     violations.push(
       "No durable database URL is set. Use Fly Postgres (`fly launch --db`) or attach Postgres " +
         "with PDPP_DATABASE_URL/DATABASE_URL so data survives restart."
+    );
+  }
+
+  if (isPlaceholder(coreEnv.PDPP_CREDENTIAL_ENCRYPTION_KEY) && isPlaceholder(coreEnv.PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE)) {
+    violations.push(
+      "PDPP_CREDENTIAL_ENCRYPTION_KEY is not set. With Postgres the server makes no key itself, so a source with a " +
+        "password or token cannot be added. Create one with `openssl rand -hex 32` and keep a copy."
     );
   }
 

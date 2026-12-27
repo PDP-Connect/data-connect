@@ -45,7 +45,7 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
    Leave `PDPP_OWNER_PASSWORD` empty to claim at `/setup` with the token in `docker compose --env-file .env logs core`; or set the password before start to skip the wizard. Keep `.env` and backups safe. [deploy/docker/README.md:146-150]
 
-7. [V] **Fly.io.** The selected image-backed path needs a Fly organization with a payment method. In a terminal, type the documented command. It creates the app, provisions Postgres, deploys the Core image, prints its origin, and follows logs. Use the setup token from `fly logs` at `/setup`. [deploy/flyio/README.md:30-40]
+7. [V] **Fly.io.** The selected image-backed path needs a Fly organization with a payment method. In a terminal, type the documented command. It creates the app, provisions Postgres, deploys the Core image, prints its origin, and follows logs. Then set `PDPP_CREDENTIAL_ENCRYPTION_KEY` with the documented `fly secrets import` step and keep its file. Use the setup token from `fly logs` at `/setup`. [deploy/flyio/README.md:30-40]
 
    ```sh
    APP="pdpp-core-$(openssl rand -hex 3)"
