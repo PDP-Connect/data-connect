@@ -7,7 +7,6 @@ import test from "node:test";
 import { Client } from "pg";
 import {
 	compareTableContents,
-	type CompareRow,
 	jsonbText,
 	type CompareColumn,
 	type CompareRow,
@@ -301,7 +300,7 @@ const fixtureColumns: ColumnMeta[] = [
 		timestamp: false,
 	},
 ];
-function sqliteFixture(): CompareRow {
+function sqliteFixture(): (ReturnType<typeof jsonbText> | RawValue)[] {
 	const db = new DatabaseSync(":memory:");
 	try {
 		const stmt = db.prepare(
