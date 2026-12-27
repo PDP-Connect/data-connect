@@ -8977,7 +8977,7 @@ async function loadConnectorSummaryProjectionDeps(
   );
   const [historyImports, leftOutStreams, requestedDeletions] = await Promise.all([
     readHistoryImports(schedulerStore, scope, latestSuccessfulRunHistoryRows ?? []),
-    readLeftOutStreamsBySource(),
+    readLeftOutStreamsBySource(scope),
     readRequestedDeletionNotices(scope, options.connectorInstanceIds ?? []).catch(
       (error: unknown): ReadonlyMap<string, RequestedDeletionNotice> => {
         console.warn("[sources] requested deletions could not be read; the page does not show them", error);

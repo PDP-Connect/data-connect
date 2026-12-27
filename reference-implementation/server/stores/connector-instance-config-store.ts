@@ -40,6 +40,7 @@ import { resolveEnforcedOptionKind } from "../polyfill-connectors-runtime.ts";
 import { getMany, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
 import { getDb } from "../db.ts";
+import { type PersonScope, postgresPersonConnectionFilter, sqlitePersonConnectionFilter } from "../person-scope.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
@@ -855,4 +856,33 @@ export function getDefaultConnectorInstanceConfigStore(): ConnectorInstanceConfi
     defaultStoreBackend = backend;
   }
   return defaultStore;
+}
+
+/**
+ * The settings in force of each of a person's sources whose settings hold `key`, as stored: a caller decides what
+ * unreadable settings mean to it.
+ */
+export async function listActiveSettingsWith(
+  scope: PersonScope,
+  key: string
+): Promise<readonly { readonly connectorInstanceId: string; readonly settings: unknown }[]> {
+  const select = `SELECT r.connector_instance_id, r.config_json
+    FROM connector_instance_config_current c
+    JOIN connector_instance_config_revisions r
+      ON r.connector_instance_id = c.connector_instance_id AND r.revision = c.active_revision
+   WHERE r.status = 'active' AND `;
+  let rows: unknown;
+  if (isPostgresStorageBackend()) {
+    const own = postgresPersonConnectionFilter(scope, 1, "r.connector_instance_id");
+    ({ rows } = await postgresQuery(`${select} ${own.sql} AND jsonb_exists(r.config_json, $2)`, [own.param, key]));
+  } else {
+    const own = sqlitePersonConnectionFilter(scope, "r.connector_instance_id");
+    rows = getDb()
+      .prepare(`${select} ${own.sql} AND instr(r.config_json, ?) > 0`)
+      .all(...own.binds, `"${key}"`);
+  }
+  return (rows as { config_json: unknown; connector_instance_id: string }[]).map((row) => ({
+    connectorInstanceId: row.connector_instance_id,
+    settings: row.config_json,
+  }));
 }

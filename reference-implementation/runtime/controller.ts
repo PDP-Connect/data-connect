@@ -49,7 +49,7 @@ import { personScopeFromCheckedSubject, type SystemScope } from "../server/perso
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
-import { readLeftOutStreamsBySource, withoutLeftOutStreams } from "../server/stream-choice.ts";
+import { withoutLeftOutStreams } from "../server/stream-choice.ts";
 import {
   assertConnectorLifecycleAvailable,
   connectorLifecycleDataDir,
@@ -3267,7 +3267,6 @@ export function createController(opts: ControllerOptions = {}): Controller {
     ensure: EnsureScheduleFacts
   ): Promise<void> {
     const connectorIds = collectConnectorIds(history, lastRunTimes);
-    const leftOut = await readLeftOutStreamsBySource().catch(() => new Map<string, ReadonlySet<string>>());
     await Promise.all(
       [...connectorIds].map(async (connectorId) => {
         try {
@@ -3277,7 +3276,13 @@ export function createController(opts: ControllerOptions = {}): Controller {
               reasons: [...SOURCE_PRESSURE_GAP_REASONS],
               recoverableOnly: true,
             })) ?? [];
-          const owed = gaps.filter((gap) => !leftOut.get(gap.connector_instance_id || connectorId)?.has(gap.stream ?? ""));
+          const sources = [...new Set(gaps.map((gap) => gap.connector_instance_id || connectorId))];
+          const leftOut = new Map(
+            await Promise.all(sources.map(async (id) => [id, (await withoutLeftOutStreams(id)).excludeStreams] as const))
+          );
+          const owed = gaps.filter(
+            (gap) => !leftOut.get(gap.connector_instance_id || connectorId)?.includes(gap.stream ?? "")
+          );
           bucketPressureGapsByInstance(owed, connectorId, ensure);
         } catch (err) {
           console.error(

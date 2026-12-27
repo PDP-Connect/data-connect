@@ -12,8 +12,8 @@
  */
 
 import { leftOutStreams, resolveRunSettings, STREAM_CHOICE_KEY } from "./connector-run-config.ts";
-import { getDb } from "./db.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import type { PersonScope } from "./person-scope.ts";
+import { listActiveSettingsWith } from "./stores/connector-instance-config-store.ts";
 
 type Settings = Readonly<Record<string, unknown>> | null | undefined;
 
@@ -31,26 +31,18 @@ export async function withoutLeftOutStreams(
   return leftOut.size > 0 ? { excludeStreams: [...leftOut] } : {};
 }
 
-const ACTIVE_CHOICES_SQL = `SELECT r.connector_instance_id, r.config_json
-  FROM connector_instance_config_current c
-  JOIN connector_instance_config_revisions r
-    ON r.connector_instance_id = c.connector_instance_id AND r.revision = c.active_revision
- WHERE r.status = 'active' AND `;
-
 /**
- * The left-out streams of every source that leaves any out, in one read for a page of sources. Settings that cannot be
- * read name none here: the source's next run is refused and says so.
+ * The left-out streams of each of a person's sources that leaves any out, in one read for a page of sources. Settings
+ * that cannot be read name none here: the source's next run is refused and says so.
  */
-export async function readLeftOutStreamsBySource(): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
-  type Row = { connector_instance_id: string; config_json: unknown };
-  const rows = isPostgresStorageBackend()
-    ? (await postgresQuery<Row>(`${ACTIVE_CHOICES_SQL} jsonb_exists(r.config_json, $1)`, [STREAM_CHOICE_KEY])).rows
-    : (getDb().prepare(`${ACTIVE_CHOICES_SQL} instr(r.config_json, ?) > 0`).all(`"${STREAM_CHOICE_KEY}"`) as Row[]);
+export async function readLeftOutStreamsBySource(
+  scope: PersonScope
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const bySource = new Map<string, ReadonlySet<string>>();
-  for (const row of rows) {
-    const leftOut = leftOutStreams(parseSettings(row.config_json));
+  for (const row of await listActiveSettingsWith(scope, STREAM_CHOICE_KEY)) {
+    const leftOut = leftOutStreams(parseSettings(row.settings));
     if (leftOut && leftOut.size > 0) {
-      bySource.set(row.connector_instance_id, leftOut);
+      bySource.set(row.connectorInstanceId, leftOut);
     }
   }
   return bySource;
