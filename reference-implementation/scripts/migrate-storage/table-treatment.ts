@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { RETIRED_STORAGE_TABLES } from "../../server/backup-table-policy.ts";
+
 /**
  * What the move from SQLite to PostgreSQL does with each table of the backup list (`server/backup-table-policy.ts`).
  *
@@ -69,8 +71,6 @@ export const TABLE_TREATMENTS: Readonly<Record<string, TableTreatment>> = {
   consent_exchange_codes: "NOT YET",
   controller_active_runs: "copied",
   controller_identity: "NOT YET",
-  dataset_summary_projection: "NOT YET",
-  dataset_summary_stream_projection: "NOT YET",
   device_enrollment_codes: "converted",
   device_exporters: "converted",
   device_ingest_batch_outcomes: "converted",
@@ -137,7 +137,6 @@ export const TABLE_TREATMENTS: Readonly<Record<string, TableTreatment>> = {
   records: "converted",
   retained_size_connection: "NOT YET",
   retained_size_epoch: "NOT YET",
-  retained_size_global: "NOT YET",
   retained_size_record_family: "NOT YET",
   retained_size_stream: "NOT YET",
   retained_size_top_rows: "NOT YET",
@@ -159,6 +158,7 @@ export const TABLE_TREATMENTS: Readonly<Record<string, TableTreatment>> = {
   tokens: "converted",
   version_counter: "copied",
   web_push_subscriptions: "NOT YET",
+  ...Object.fromEntries(RETIRED_STORAGE_TABLES.map((name) => [name, "NOT YET" as const])),
 };
 
 /** Whether rows of the named source table would be left behind. A table without a line is left behind. */
