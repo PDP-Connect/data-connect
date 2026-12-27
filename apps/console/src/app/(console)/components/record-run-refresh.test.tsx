@@ -20,20 +20,21 @@ test("opened record groups stay open through insertion, merging, and tail remova
       <RecordRunRow key={members[0]} memberIds={members} at="2026-12-05T10:00:00Z" connectorId="gmail" label={members.join(",")} language="en-US" now={now} source="Mail" zone={0}>{members.map(id => <p key={id}>{id}</p>)}</RecordRunRow>
     )}</RecordRunOpenScope>));
   };
-  const details = () => [...document.querySelectorAll("details")];
+  const runs = () => [...document.querySelectorAll<HTMLButtonElement>(".rr-g-run > button")];
+  const open = (at: number) => runs()[at]!.getAttribute("aria-expanded") === "true" && !runs()[at]!.nextElementSibling!.hasAttribute("hidden");
   try {
     await render([["b","c"], ["e","f"]]);
-    await act(async () => details()[1]!.querySelector("summary")!.click());
-    assert.equal(details()[1]!.open, true);
+    await act(async () => runs()[1]!.click());
+    assert.equal(open(1), true);
     await render([["b","c"], ["d","e","f"]]);
-    assert.equal(details()[1]!.open, true, "new first member must not close an opened group");
+    assert.equal(open(1), true, "new first member must not close an opened group");
     await render([["b","c","d","e","f"]]);
-    assert.equal(details()[0]!.open, true, "merged group retains either group's open state");
+    assert.equal(open(0), true, "merged group retains either group's open state");
     await render([["b","c"]]);
-    assert.equal(details()[0]!.open, true, "removing the old tail must not close the group");
-    await act(async () => details()[0]!.querySelector("summary")!.click());
+    assert.equal(open(0), true, "removing the old tail must not close the group");
+    await act(async () => runs()[0]!.click());
     await render([["a","b","c"]]);
-    assert.equal(details()[0]!.open, false, "explicitly closed stays closed");
+    assert.equal(open(0), false, "explicitly closed stays closed");
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, old);

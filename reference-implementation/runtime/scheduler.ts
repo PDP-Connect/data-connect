@@ -313,6 +313,7 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
     connectorInstanceId: record.connectorInstanceId ?? null,
     failureReason: record.failureReason ?? null,
     knownGaps: record.knownGaps,
+    ...(record.recoveryOnly ? { recoveryOnly: true } : {}),
     recordsEmitted: record.recordsEmitted,
     reportedRecordsEmitted: record.reportedRecordsEmitted ?? null,
     runId: record.runId ?? null,

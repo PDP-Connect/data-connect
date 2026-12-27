@@ -22,7 +22,9 @@
 -- run by construction: this path is the scheduler's own append, and a device
 -- terminal commit records its run through a spine event, never through here.
 -- On conflict the row's existing value (the spine terminal event's actor) is
--- kept; only a NULL is filled.
+-- kept; only a NULL is filled. The same holds for `facts_json`: the row of a run
+-- that started carries its own facts; a run that never started has no other
+-- writer, and its row must still say that it was for left-over details only.
 INSERT INTO run_history(
   connector_instance_id,
   connector_id,
@@ -41,9 +43,10 @@ INSERT INTO run_history(
   completed_at,
   error,
   attempt,
+  facts_json,
   scheduler_managed,
   actor_type
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'runtime')
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'runtime')
 ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SET
   source_json = excluded.source_json,
   status = excluded.status,
@@ -58,5 +61,6 @@ ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SE
   completed_at = excluded.completed_at,
   error = excluded.error,
   attempt = excluded.attempt,
+  facts_json = COALESCE(run_history.facts_json, excluded.facts_json),
   scheduler_managed = 1,
   actor_type = COALESCE(run_history.actor_type, 'runtime')

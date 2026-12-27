@@ -173,6 +173,8 @@ export interface SchedulerRunHistoryRecord {
   readonly factsJson?: Record<string, unknown> | null;
   readonly failureReason?: string | null;
   readonly knownGaps: readonly Record<string, unknown>[];
+  /** Set on append for a run that was for left-over details only; stored as `facts_json.recovery_only`. */
+  readonly recoveryOnly?: boolean;
   readonly recordsEmitted: number;
   readonly reportedRecordsEmitted?: number | null;
   readonly runId?: string | null;
@@ -691,6 +693,11 @@ function serializeJson(value: unknown): string | null {
   return value === null || value === undefined ? null : JSON.stringify(value);
 }
 
+/** The facts of a run that the scheduler alone knows about, because it failed before it started. */
+function appendedFacts(record: SchedulerRunHistoryRecord): Record<string, unknown> | null {
+  return record.recoveryOnly ? { recovery_only: true } : null;
+}
+
 function requireRunHistoryConnectorInstanceId(record: SchedulerRunHistoryRecord): string {
   if (typeof record.connectorInstanceId !== "string" || record.connectorInstanceId.trim().length === 0) {
     throw new Error(
@@ -835,6 +842,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         record.completedAt,
         record.error ?? null,
         record.attempt,
+        serializeJson(appendedFacts(record)),
       ]);
     },
 
@@ -1190,11 +1198,12 @@ export function createSqliteSchedulerStore(): SchedulerStore {
                 ROW_NUMBER() OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC) AS position,
                 SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC NULLS FIRST, id DESC ROWS UNBOUNDED PRECEDING) AS successes
               FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running'
+                AND json_extract(facts_json, '$.recovery_only') IS NOT 1
             ), streak AS (SELECT * FROM ranked WHERE successes = 0 AND status = 'failed'),
             summary AS (
               SELECT connector_instance_id, COUNT(*) AS failures,
                 (SELECT oldest.started_at FROM streak AS oldest WHERE oldest.connector_instance_id = streak.connector_instance_id ORDER BY oldest.position DESC LIMIT 1) AS first_started_at,
-                (SELECT success.completed_at FROM run_history AS success WHERE success.connector_instance_id = streak.connector_instance_id AND success.scheduler_managed AND success.status = 'succeeded' ORDER BY success.completed_at DESC NULLS FIRST, success.id DESC LIMIT 1) AS success_completed_at,
+                (SELECT success.completed_at FROM run_history AS success WHERE success.connector_instance_id = streak.connector_instance_id AND success.scheduler_managed AND success.status = 'succeeded' AND json_extract(success.facts_json, '$.recovery_only') IS NOT 1 ORDER BY success.completed_at DESC NULLS FIRST, success.id DESC LIMIT 1) AS success_completed_at,
                 (SELECT newest.run_id FROM streak AS newest WHERE newest.connector_instance_id = streak.connector_instance_id ORDER BY newest.position LIMIT 1) AS latest_run_id
               FROM streak GROUP BY connector_instance_id
             )
@@ -1360,9 +1369,10 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            completed_at,
            error,
            attempt,
+           facts_json,
            scheduler_managed,
            actor_type
-         ) VALUES($1, $2, $3::jsonb, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, true, 'runtime')
+         ) VALUES($1, $2, $3::jsonb, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, true, 'runtime')
          ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SET
            source_json = excluded.source_json,
            status = excluded.status,
@@ -1377,6 +1387,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            completed_at = excluded.completed_at,
            error = excluded.error,
            attempt = excluded.attempt,
+           facts_json = COALESCE(run_history.facts_json, excluded.facts_json),
            scheduler_managed = true,
            actor_type = COALESCE(run_history.actor_type, 'runtime')`,
         [
@@ -1397,6 +1408,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           record.completedAt,
           record.error ?? null,
           record.attempt,
+          serializeJson(appendedFacts(record)),
         ]
       );
     },
@@ -1832,6 +1844,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
         // (none, dated, undated) so the planner can bound the count by index range.
         const newerFailures = (position: string) => `SELECT h.started_at, h.completed_at, h.id, h.run_id FROM run_history AS h
               WHERE h.connector_instance_id = input.connector_instance_id AND h.scheduler_managed AND h.status = 'failed'
+                AND (h.facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
                 AND ${position}`;
         const result = await postgresQueryWithoutJit(
           `SELECT input.connector_instance_id, streak.failures,
@@ -1841,6 +1854,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
          LEFT JOIN LATERAL (
            SELECT completed_at, id FROM run_history
            WHERE connector_instance_id = input.connector_instance_id AND scheduler_managed AND status = 'succeeded'
+             AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
            ORDER BY completed_at DESC, id DESC
            LIMIT 1
          ) AS success ON true

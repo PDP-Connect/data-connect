@@ -103,15 +103,13 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
 }) {
   const time = underDayHeading ? recordClockLabel(at, zone, language) : exploreRecordTime(at, now, zone, language);
   return (
-    <RecordRunDisclosure memberIds={memberIds} open={open} summary={
-        <Row
-          name={<span className="rr-g-record-name">{label}</span>}
-          second={<span className="rr-g-record-second">Show them</span>}
-          oneLine
-          mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={time ? <span>{time}</span> : undefined}
-        />
-      }>
+    <RecordRunDisclosure memberIds={memberIds} open={open} row={{
+      name: <span className="rr-g-record-name">{label}</span>,
+      second: <span className="rr-g-record-second">Show them</span>,
+      oneLine: true,
+      mark: hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />,
+      time: time ? <span>{time}</span> : undefined,
+    }}>
       {children}
     </RecordRunDisclosure>
   );

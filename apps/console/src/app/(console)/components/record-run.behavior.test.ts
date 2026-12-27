@@ -33,11 +33,11 @@ test("selection that moves into a closed run opens it: the run row stays put, an
       try {
         // A string, not a function: the test runner's transform injects helpers a page cannot resolve.
         const state = (await page.evaluate(`(() => {
-          const summary = document.querySelector(".rr-g-run__summary");
-          const rows = [...document.querySelectorAll(".rr-g-run > a.rr-g-row")];
+          const summary = document.querySelector(".rr-g-run > button");
+          const rows = [...document.querySelectorAll(".rr-g-run__records > a.rr-g-row")];
           const visible = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== null && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); };
           const focusable = (el) => { el.focus(); return document.activeElement === el; };
-          return { summaryTop: summary.getBoundingClientRect().top, open: document.querySelector(".rr-g-run").open, rows: rows.map((el) => ({ visible: visible(el), focusable: focusable(el) })) };
+          return { summaryTop: summary.getBoundingClientRect().top, open: summary.getAttribute("aria-expanded") === "true", rows: rows.map((el) => ({ visible: visible(el), focusable: focusable(el) })) };
         })()`)) as { open: boolean; rows: { focusable: boolean; visible: boolean }[]; summaryTop: number };
         summaryTop ??= state.summaryTop;
         assert.equal(state.summaryTop, summaryTop, `the run row does not jump when selection is on ${selected}`);

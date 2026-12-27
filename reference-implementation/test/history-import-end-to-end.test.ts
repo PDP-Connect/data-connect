@@ -85,14 +85,16 @@ test("a stretch the source could not give is read again from where it began, at 
 });
 
 // ChatGPT saves its place past the whole list and notes each chat it had no time to open.
-test("items a run only noted wait for the schedule: a note alone does not start the next part", async (t) => {
+test("items a run only noted are fetched between two scheduled checks, each once", async (t) => {
 	const source = await install(t, "notes-rest", {}, "note-rest");
 	await source.connect();
 	assert.deepEqual(source.reads(), [part(0)]);
 	assert.equal(await source.page(), null);
+	await source.quietFor(PAUSE - MIN, PAUSE - MIN);
+	await source.runsAfter(MIN, 4);
+	assert.deepEqual(source.reads(), [0, 1, 2, 3, 4].map(part), "a part after each pause, long before the daily check");
+	assert.equal(source.saved(), TOTAL);
 	await source.quietFor(6 * PAUSE);
-	await source.runsAfter(DAY);
-	assert.deepEqual(source.reads(), [part(0), part(1)]);
 });
 
 test("items a run noted are fetched by themselves when it also says that there is more", async (t) => {

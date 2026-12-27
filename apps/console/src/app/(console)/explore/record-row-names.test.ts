@@ -179,7 +179,7 @@ test("a run of date-fallback rows opens to every record in it, and a single sour
   assert.ok(item && "run" in item);
   const html = renderToStaticMarkup(React.createElement(RecordRunRow, { language: "en-US", at: run[0]!.displayAt, connectorId: "chatgpt", label: item.label, now: Date.parse("2026-12-05T12:00:00Z"), source: "ChatGPT", zone: 0, hideMark: true,
     children: run.map(member => React.createElement(RecordRow, { language: "en-US", entry: member, hideMark: true, key: member.recordId, now: Date.parse("2026-12-05T12:00:00Z"), zone: 0 })) }));
-  assert.match(html, /<details/);
+  assert.match(html, /aria-expanded="false"/, "closed at first");
   assert.match(html, /2 messages from ChatGPT/);
   assert.equal(html.split('href="/data-sources/chatgpt-1/messages/').length - 1, 2, "both records stay reachable");
   assert.doesNotMatch(html, /rr-g-row__mark/, "no icon in a single source's list");
@@ -220,8 +220,9 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { RecordRunRow } = await import("../components/record-row.tsx");
   const run = (open?: boolean) => renderToStaticMarkup(React.createElement(RecordRunRow, { language: "en-US", at: "2026-12-05T10:00:00Z", connectorId: "gmail", label: "2 messages from Gmail", now: Date.parse("2026-12-05T12:00:00Z"), open, source: "Gmail", zone: 0, children: "members" }));
-  assert.doesNotMatch(run(), /<details[^>]* open/);
-  assert.match(run(true), /<details[^>]* open=""/);
+  assert.match(run(), /aria-expanded="false"[\s\S]*rr-g-run__records" hidden=""/);
+  assert.match(run(true), /aria-expanded="true"/);
+  assert.doesNotMatch(run(true), /hidden=""/);
   const { readFileSync } = await import("node:fs");
   const canvas = readFileSync(new URL("./explore-canvas.tsx", import.meta.url), "utf8");
   assert.match(canvas, /open=\{selectedPeekParam !== null && run\.some\(\(member\) => explorerPeekParam\(member\) === selectedPeekParam\) \? true : undefined\}/);
