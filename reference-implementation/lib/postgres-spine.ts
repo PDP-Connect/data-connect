@@ -1332,7 +1332,7 @@ export async function postgresOwnerFreshnessRuns(
   // As in the event log's own list, the time is that of the source's last own event (closing a run after a restart is not
   // one), and a run whose browser never came up is passed over: its row says failed, but it never started.
   // That is asked with a LIMIT 1 for each run: as EXISTS it became a join that read every event of the source.
-  const selected = await postgresQuery<{ events: string | null; last_at: string | null; last_seq: string | null; run_id: string; status: string }>(
+  const selected = await postgresQueryWithoutJit<{ events: string | null; last_at: string | null; last_seq: string | null; run_id: string; status: string }>(
     `SELECT h.run_id, h.status,
             (SELECT MAX(e.occurred_at) FROM spine_events e
               WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}
@@ -1353,7 +1353,8 @@ export async function postgresOwnerFreshnessRuns(
        ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT $4
      ) h
      ORDER BY h.completed_at DESC, h.id DESC`,
-    [filters.connectorInstanceId, filters.sourceId, [...statuses], limit, person.param, ["run.started", ...RUN_TERMINAL_EVENT_TYPE_LIST]]
+    [filters.connectorInstanceId, filters.sourceId, [...statuses], limit, person.param, ["run.started", ...RUN_TERMINAL_EVENT_TYPE_LIST]],
+    scan.timeoutMs
   );
   return selected.rows.map(({ events, last_at, last_seq, run_id, status }) => {
     const run_scope = findRunScope(events ? JSON.parse(events) : []);
