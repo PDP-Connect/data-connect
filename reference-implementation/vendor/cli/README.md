@@ -126,6 +126,36 @@ steady-state release credential. If used, it must be granular,
 automation-scoped, time-limited, rotated after use, and removed from the normal
 release path once npm trusted publishing is verified.
 
+## Save a copy of everything
+
+`pdpp owner-agent export --to <new-folder>` writes every record and every
+attached file of every connection of the person whose credential it uses (see
+`pdpp owner-agent onboard`), as files other programs can open:
+
+```text
+<new-folder>/
+  contents.json            what is in the export, with counts and SHA-256 sums
+  <connection>/
+    <kind>.jsonl           one record per line, as the server returns it
+    files/                 the attached files, named after their `blob_id`
+```
+
+The folder must not exist yet; an export never writes into one that does. It
+may hold private data, so only the account that ran the command can read it
+(on Windows the rights of the folder above apply).
+
+`INCOMPLETE.txt` stays in the folder until the last check has passed: for every
+kind the number of records written must be the number the server says it holds.
+If the server does not say, the output says that. When something could not be
+read, the rest is still written, the output and `contents.json` name what is
+missing, and the exit code is 7. `--format json` prints the contents as JSON.
+
+Records may change while an export runs. A kind that changes while it is read is
+read again, up to four times; there is no single moment that holds for all kinds.
+Not in the export: deleted records, settings, saved sign-ins, setups that were
+given up, and records of a kind that a source had once and no longer has: the
+server does not list those kinds.
+
 ## Read selectors, completeness, and errors
 
 Every `pdpp read` command accepts `--connection-id <id>`, and every command

@@ -31,6 +31,7 @@ import { buildCredentialRecord, resolveCredentialFile, writeOwnerAgentCredential
 import { initiateDeviceAuthorization, pollForOwnerAgentToken } from "./device-flow.ts";
 import { discoverOwnerAgentProfile, normalizeEntrypointUrl, type OwnerAgentOnboardingProfile } from "./discovery.ts";
 import { OwnerAgentError } from "./errors.ts";
+import { exportEverything, formatExport } from "./export.ts";
 import {
   introspectOwnerAgentCredential,
   type OwnerAgentCredentialRecord,
@@ -55,6 +56,7 @@ const USAGE = `Trusted owner-agent onboarding (owner-level local automation):
   pdpp owner-agent control [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent connectors list|search <query>|explain <connector-id> [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent setup   <connector-id> [--display-name <name>] [--credential-file <path>] [--entrypoint <url>]
+  pdpp owner-agent export  --to <new-folder> [--credential-file <path>] [--entrypoint <url>] [--format json]
   pdpp owner-agent revoke  [--credential-file <path>] [--entrypoint <url>] [--cache-root <dir>] [--owner-session <cookie>]
 
 Notes:
@@ -113,6 +115,9 @@ export async function runOwnerAgent(argv: string[], io: OwnerAgentIo = {}, deps:
     }
     if (subcommand === "setup") {
       return await runSetup(rest, { out }, deps);
+    }
+    if (subcommand === "export") {
+      return await runExport(rest, { err, out }, deps);
     }
     if (subcommand === "revoke") {
       return await runRevoke(rest, { out }, deps);
@@ -304,6 +309,26 @@ async function runControl(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps)
   const { control, connections } = await discoverOwnerAgentControl({ fetchFn, record });
   out.write(formatOwnerAgentControl({ control, connections }));
   return 0;
+}
+
+async function runExport(argv: string[], { err, out }: RunCtx & { err: NodeJS.WritableStream }, deps: OwnerAgentDeps): Promise<number> {
+  const { record, flags, positionals } = await loadRecord(argv, deps);
+  if (typeof flags.to !== "string" || !flags.to.trim() || positionals.length > 0 || ![undefined, "json"].includes(flags.format as string | undefined)) {
+    throw new OwnerAgentError(
+      "invalid_request",
+      "Usage: pdpp owner-agent export --to <new-folder> [--credential-file <path>] [--entrypoint <url>] [--format json]",
+      64
+    );
+  }
+  const result = await exportEverything({
+    fetchFn: deps.fetch ?? globalThis.fetch,
+    onProgress: (line) => err.write(`${line}\n`),
+    record,
+    ...(deps.sleep ? { sleep: deps.sleep } : {}),
+    to: flags.to,
+  });
+  out.write(flags.format === "json" ? `${JSON.stringify({ folder: result.folder, ...result.contents })}\n` : formatExport(result));
+  return result.contents.complete ? 0 : 7;
 }
 
 async function runSetup(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
