@@ -63,6 +63,11 @@ type Held = { since: string; cause: string; oldAddress: string | null };
 const REFUSALS = new Set(["owner_password_required", "host_policy_denied"]);
 /** Library codes for a start that ended for a passing cause: the way or the check did not answer, or a removal is not confirmed yet. */
 const PASSING = new Set(["busy", "cleanup_debt", "provider_unavailable", "verification_failed"]);
+/**
+ * After a restart the session of the last run, or of a try just before, can still be closing: the library then says that
+ * it has another owner. That passes within minutes; an owner that stays is a cause to read, so these tries are counted.
+ */
+const CONFLICT_TRIES = 8;
 const codeOf = (error: unknown): string | null => {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : null;
@@ -97,9 +102,15 @@ const portOf = (target: string): number => {
 
 const isReach = (value: unknown): value is WayReach => (WAY_REACHES as readonly unknown[]).includes(value);
 
-/** The library ended this start for a passing cause. It tries again by itself only for a route that was on before. */
-const endedForNow = (route: RouteSnapshot): boolean =>
-  route.intent === "on" && (route.status === "off" || route.status === "cleanup-unconfirmed") && PASSING.has(route.error?.code ?? "");
+/**
+ * The library ended this start for a passing cause, after `tries` tries of this restart. It tries again by itself only
+ * for a route that was on before.
+ */
+const endedForNow = (route: RouteSnapshot, tries: number): boolean => {
+  const code = route.error?.code ?? "";
+  return route.intent === "on" && (route.status === "off" || route.status === "cleanup-unconfirmed") &&
+    (PASSING.has(code) || (code === "route_conflict" && tries < CONFLICT_TRIES));
+};
 
 const haltedRoute = (route: RouteSnapshot): boolean =>
   route.intent === "on" && route.status === "down" && route.down?.retrying === false;
@@ -324,7 +335,8 @@ export class RemoteAccessRoute {
   snapshot(): RouteSnapshot | null {
     const snapshot = this.route?.snapshot() ?? this.settled;
     // Between two tries after a restart the library says off. The owner reads what is true: down, and tried again.
-    if (!this.comingBack || snapshot?.status !== "off" || !endedForNow(snapshot)) return snapshot;
+    if (!this.comingBack || snapshot?.status !== "off") return snapshot;
+    if (!this.comingBack.timer && !endedForNow(snapshot, this.comingBack.failures)) return snapshot;
     const down = { cause: "unknown" as const, retrying: true, since: this.memory.seenAt, words: "Not reachable right now. DataConnect keeps trying." };
     return { ...snapshot, down, error: null, status: "down" };
   }
@@ -340,7 +352,7 @@ export class RemoteAccessRoute {
         this.memory.seenAt = new Date().toISOString();
       }
       if (snapshot.status === "on" || snapshot.status === "needs-you") this.endComingBack();
-      else if (endedForNow(snapshot)) this.tryAgainLater(route);
+      else if (endedForNow(snapshot, this.comingBack?.failures ?? 0)) this.tryAgainLater(route);
       const url = provenOn(snapshot, Date.now(), this.upMs()) ? httpsOrigin(snapshot.address?.url) : null;
       if (!url) return;
       // The proven address is the one the server answers for from now on.

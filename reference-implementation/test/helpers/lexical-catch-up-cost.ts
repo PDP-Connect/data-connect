@@ -211,7 +211,7 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       __setConnectorInstanceWritePhaseHookForTest((stage) => {
         if (stage === "before_key_acquire") {
           asked += 1;
-          if (asked % 2 === 0) throw new ConnectorInstanceAdmissionError();
+          if (asked > 2 && asked % 2 === 1) throw new ConnectorInstanceAdmissionError();
         }
       });
       try {
@@ -220,7 +220,7 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
         __setConnectorInstanceWritePhaseHookForTest(null);
         __setLexicalPageRetryWaitForTest(null);
       }
-      assert.equal(asked, 7, "the first page, then second page, sweep and publication: each refused once, then done");
+      assert.equal(asked, 8, "the unfinished mark and the first page, then second page, sweep and publication: each refused once, then done");
       assert.deepEqual(await indexDump(), expectedIndexDump(Array.from({ length: PAGE + 5 }, (_, index) => index + 5)));
       assert.equal(await savedPosition(), PAGE + 10);
     });
@@ -491,9 +491,9 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
     });
   });
 
-  // A full pass saves its fingerprint and position together, when it finishes. An
-  // aborted one leaves the old pair, so the next pass sees the same mismatch and
-  // starts over (it never returns early on a half-saved pair).
+  // A full pass takes the saved position away before its first page and saves the new
+  // fingerprint and position together when it finishes. After an aborted one neither
+  // the earlier fields nor the new ones count as complete, so the next pass starts over.
   for (const abortAfterPage of [1, 3]) {
     test(`a full pass aborted after page ${abortAfterPage} of 3 starts again under the new fields`, {
       concurrency: false,
@@ -504,7 +504,6 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
         await ingest(0, total);
         assert.equal((await lexicalPass()).pages, 3);
         assert.deepEqual(await indexedFieldCounts(), { subject: total });
-        const positionBefore = await savedPosition();
 
         await registerConnector(manifest(["id"]), { backfillRetrievalIndexes: false });
         await assert.rejects(
@@ -518,7 +517,7 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
           }),
           /simulated interruption/
         );
-        assert.equal(await savedPosition(), positionBefore, "an aborted full pass leaves the saved position as it was");
+        assert.equal(await savedPosition(), null, "an aborted full pass leaves no saved position");
 
         const rerun = await lexicalPass({ lexicalFields: ["id"] });
         assert.equal(rerun.pages, 3, `the rerun must read the whole stream again, read ${rerun.pages} pages`);
@@ -703,7 +702,6 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       await ingest(0, 10);
       await lexicalPass();
       await removeRecordsWithoutTombstone(4);
-      const positionBefore = await savedPosition();
       await registerConnector(manifest(["id"]), { backfillRetrievalIndexes: false });
       await assert.rejects(
         lexicalPass({
@@ -716,7 +714,7 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
         }),
         /simulated crash/
       );
-      assert.equal(await savedPosition(), positionBefore, "the position is not published before the sweep");
+      assert.equal(await savedPosition(), null, "the position is not published before the sweep");
       const rerun = await lexicalPass({ lexicalFields: ["id"] });
       assert.ok(rerun.pages > 0, "the restart runs the full pass again, because the new fields were never published");
       assert.deepEqual(await indexedFieldCounts(), { id: 6 }, "the sweep ran: no row of the old fields or of removed records is left");

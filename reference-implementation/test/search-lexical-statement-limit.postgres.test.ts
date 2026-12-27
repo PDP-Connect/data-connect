@@ -77,7 +77,7 @@ async function ingest(from: number, to: number): Promise<void> {
  * statement inserted or deleted. `times` ends the cancelling (a sequence survives the rollback).
  */
 async function cancelStatements(
-  event: "DELETE" | "INSERT",
+  event: "DELETE" | "INSERT" | "UPDATE",
   when: string,
   times = 1_000_000,
   table = "lexical_search_index"
@@ -305,15 +305,22 @@ if (POSTGRES_URL) {
     });
   }
 
-  test("a full pass is published after the statement limit cancelled the publication", options, async () => {
-    await withQuickRetries(async () => {
-      await ingest(0, 20);
-      await cancelStatements("INSERT", "TRUE", 1, "lexical_search_meta");
-      await lexicalPass();
-      assert.equal(await cancelsSeen(), 2, "cancelled once, then written");
-      assert.equal(await savedPosition(), await maxRecordVersion());
+  // The first write of a new stream inserts its row (the unfinished mark); the publication updates that row.
+  for (const [name, event] of [
+    ["the unfinished mark", "INSERT"],
+    ["the publication", "UPDATE"],
+  ] as const) {
+    test(`a full pass is published after the statement limit cancelled ${name}`, options, async () => {
+      await withQuickRetries(async () => {
+        await ingest(0, 20);
+        await cancelStatements(event, "TRUE", 1, "lexical_search_meta");
+        await lexicalPass();
+        assert.equal(await cancelsSeen(), 2, "cancelled once, then written");
+        assert.deepEqual(await indexDump(), expectedIndexDump(range(0, 20)));
+        assert.equal(await savedPosition(), await maxRecordVersion());
+      });
     });
-  });
+  }
 
   const cancelled = () =>
     Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });

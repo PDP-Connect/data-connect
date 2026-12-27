@@ -36,7 +36,6 @@ import {
   getOne,
   iterateDynamicSqlAcknowledged,
   referenceQueries,
-  transaction,
   writeTransaction,
 } from "../../lib/db.ts";
 import { HISTORY_IMPORT_ROWS, readHistoryContinuation } from "../../lib/history-import.ts";
@@ -1162,9 +1161,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       // optional status as the previous ranking query, using one index seek
       // per id instead of reading every historical row.
       return connectionIdChunks(connectorInstanceIds).flatMap((ids) =>
-        transaction(() => readLatestProductHistory<SchedulerRunHistoryRow>(
+        readLatestProductHistory<SchedulerRunHistoryRow>(
           iterateDynamicSqlAcknowledged, ids, PRODUCT_RUN_HISTORY_COLUMNS, status, false
-        ))
+        )
       ).map(rowToProductRunHistoryRecord).sort(
         (left, right) =>
           left.connectorId.localeCompare(right.connectorId) ||
@@ -1176,9 +1175,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       // The exact settled predicate is unchanged: every run kind other than
       // the live-running placeholder.
       return connectionIdChunks(connectorInstanceIds).flatMap((ids) =>
-        transaction(() => readLatestProductHistory<SchedulerRunHistoryRow>(
+        readLatestProductHistory<SchedulerRunHistoryRow>(
           iterateDynamicSqlAcknowledged, ids, PRODUCT_RUN_HISTORY_COLUMNS, null, true
-        ))
+        )
       ).map(rowToProductRunHistoryRecord).sort(
         (left, right) =>
           left.connectorId.localeCompare(right.connectorId) ||
@@ -1203,7 +1202,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       for (const ids of connectionIdChunks(connectorInstanceIds)) {
         // REVIEWED-DYNAMIC: same bound page ids, scheduler provenance and
         // recovery-only exclusion, with disjoint ranges after the last success.
-        rows.push(...transaction(() => readScheduledFailureStreaks(iterateDynamicSqlAcknowledged, ids)));
+        rows.push(...readScheduledFailureStreaks(iterateDynamicSqlAcknowledged, ids));
       }
       return rows;
     },

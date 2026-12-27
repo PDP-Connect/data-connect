@@ -132,6 +132,8 @@ export interface HeartbeatLastError {
     | "state_read_failed"
     | "dead_letter_backlog"
     | "terminal_run_commit_unacknowledged"
+    /** The server refused a saved place as too large, so the next run reads that part again. */
+    | "saved_place_refused"
     /**
      * The run ended before the connector emitted a record, and only failure
      * notes wait in the outbox: there is nothing to send or recover. The reason
