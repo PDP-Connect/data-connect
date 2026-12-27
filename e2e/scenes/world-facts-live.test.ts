@@ -35,13 +35,18 @@ test("two reads of facts in a row are identical", { skip: !consoleBuildId(repoRo
           const owner = await browser.newContext()
           await signIn(owner, stack)
           const seeded = await seedScene(scene, stack, owner)
-          // The search index finishes by itself after the data came in, and the facts say so: two reads around that moment differ rightly.
-          let first = await worldFacts(stack, owner.request, seeded.connections)
-          for (const end = Date.now() + 30_000; JSON.stringify(first.storage).includes("building") && Date.now() < end; ) {
+          // The search index prepares and finishes by itself after the data came in, and the facts say so: it has settled when
+          // two reads in a row say the same about it and nothing is being built.
+          const read = () => worldFacts(stack, owner.request, seeded.connections)
+          const settled = (a: typeof first, b: typeof first) =>
+            JSON.stringify(a.storage) === JSON.stringify(b.storage) && !JSON.stringify(b.storage).includes("building")
+          let first = await read()
+          let second = await read()
+          for (const end = Date.now() + 30_000; !settled(first, second) && Date.now() < end; ) {
             await new Promise(done => setTimeout(done, 250))
-            first = await worldFacts(stack, owner.request, seeded.connections)
+            first = second
+            second = await read()
           }
-          const second = await worldFacts(stack, owner.request, seeded.connections)
           type ComparableFacts = Omit<typeof first, "sceneTime"> & { sceneTime?: typeof first.sceneTime }
           const one: ComparableFacts = { ...first }
           const two: ComparableFacts = { ...second }
