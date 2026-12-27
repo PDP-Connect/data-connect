@@ -3774,19 +3774,21 @@ async function postgresRelinkedKeys(
   const switched = new Map<string, Set<string>>();
   for (const link of links) {
     const from = targets[link.name] as number;
-    if (from === heads[link.name]) {
+    // Up to where this session opened: the next one starts there and tells what switched since, once.
+    const to = window.heads?.[link.name] ?? (heads[link.name] as number);
+    if (from === to) {
       continue;
     }
     const { rows } = await client.query(
       `SELECT c.record_key, c.version, c.deleted, ${link.timeConstraint ? "c.record_json::text" : "NULL::text"} AS record_json
          FROM (SELECT DISTINCT record_key FROM record_changes
-                WHERE connector_instance_id = $1 AND stream = $2 AND version > $3 LIMIT $4) k
+                WHERE connector_instance_id = $1 AND stream = $2 AND version > $3 AND version <= $5 LIMIT $4) k
          JOIN record_changes c
-           ON c.connector_instance_id = $1 AND c.stream = $2 AND c.record_key = k.record_key
+           ON c.connector_instance_id = $1 AND c.stream = $2 AND c.record_key = k.record_key AND c.version <= $5
           AND c.version >= COALESCE((SELECT MAX(p.version) FROM record_changes p
                                       WHERE p.connector_instance_id = $1 AND p.stream = $2
                                         AND p.record_key = k.record_key AND p.version <= $3), 0)`,
-      [connectorInstanceId, link.name, from, LINK_LIMIT + 1]
+      [connectorInstanceId, link.name, from, LINK_LIMIT + 1, to]
     );
     const versions = rows.map((row) => ({
       deleted: row.deleted === true,

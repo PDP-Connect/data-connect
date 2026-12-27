@@ -228,3 +228,25 @@ test("a target that enters or leaves the grant's time limit counts as switched",
 	const versions = [at("left", 1, 2026), at("left", 5, 2025), at("stayed", 2, 2026), at("stayed", 6, 2027)];
 	assert.deepEqual([...switchedKeys(target, 4, [...versions, at("out", 3, 2024), at("out", 7, 2025)])], ["left"]);
 });
+
+for (const change of ["deleted", "deleted and stored again"] as const) {
+	test(`a target ${change} after the first page of a later session is told once, by the next session`, async (t) => {
+		const fx = await setUp(t);
+		const first = await sync(fx.client, "beginning");
+		// Two changes of its own, so this session has a second page after the target changed.
+		await put("mentions", { id: "m1", target: link("p2") });
+		await put("mentions", { id: "m4", target: link("p1") });
+		const between = async () => {
+			await remove("parents", "p2");
+			if (change !== "deleted") {
+				await put("parents", { id: "p2", name: "Two" });
+			}
+		};
+		const session = await sync(fx.client, first.token, { between, limit: 1 });
+		assert.deepEqual(session.records, { m1: full("p2"), m4: full("p1") });
+		const next = await sync(fx.client, session.token);
+		const served = change === "deleted" ? hidden : full("p2");
+		assert.deepEqual(next.records, { m1: served, m2: served });
+		assert.deepEqual((await sync(fx.client, next.token)).records, {}, "told once");
+	});
+}
