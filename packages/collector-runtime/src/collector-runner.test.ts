@@ -707,6 +707,67 @@ test("runCollectorConnector records withheld checkpoint accounting before a type
   }
 });
 
+for (const [label, connectorInstanceId, plainWrites] of [
+  ["with a terminal record", undefined, [["sessions"], ["messages", "skills"]]],
+  ["without a terminal record", "", [["sessions"], ["messages", "skills"]]],
+] as const) {
+  test(`a saved place too large for one message goes out stream by stream, ${label}`, async () => {
+    const harness = await startCollectorHarness({
+      ...(connectorInstanceId === undefined ? {} : { connectorInstanceId }),
+      priorState: {},
+    });
+    try {
+      const queuePath = await tempQueuePath();
+      const state = { sessions: "s".repeat(90), messages: "m".repeat(60), skills: "k".repeat(20) };
+      const fixture = await writeFixtureConnector({
+        script: `
+          await new Promise((r) => process.stdin.once("data", r));
+          for (const [stream, cursor] of Object.entries(${JSON.stringify(state)})) {
+            process.stdout.write(JSON.stringify({ type: "STATE", stream, cursor }) + "\\n");
+          }
+          process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 0 }) + "\\n");
+          process.exit(0);
+        `,
+      });
+      const run = (maxStateMessageBytes: number) =>
+        runCollectorConnector({
+          baseUrl: harness.url,
+          connector: {
+            args: [fixture],
+            command: "node",
+            connector_id: "fixture-large-state",
+            protocol_capabilities: [],
+            runtime_requirements: { bindings: {} },
+            streams: Object.keys(state),
+          },
+          deviceId: "device-1",
+          deviceToken: "device-token",
+          executionRoot: TEST_EXECUTION_ROOT,
+          outboxPolicy: { maxStateMessageBytes },
+          queuePath,
+          sourceInstanceId: "src-1",
+        });
+      const written = () =>
+        harness.stateOps
+          .filter((op) => op.method === "PUT")
+          .map((op) => Object.keys((op.body as PutSourceInstanceStateRequest).state));
+
+      const large = await run(100);
+      assert.deepEqual(large.flushedState, state);
+      assert.equal(large.statePutFailed, false);
+      assert.deepEqual(written(), plainWrites);
+      if (connectorInstanceId === undefined) {
+        assert.deepEqual(harness.terminalCommits[0]?.state_delta, {});
+      }
+      const next = await run(1000);
+      assert.deepEqual(next.priorState, state, "the next run starts from the whole saved place");
+      assert.equal(written().length, connectorInstanceId === undefined ? 2 : 3, "a place that fits is one message");
+    } finally {
+      await harness.close();
+    }
+  });
+}
+
 for (const [label, scope, expectedScope] of [
   [
     "bounded",
