@@ -9,7 +9,7 @@ import { useLayoutEffect } from "react";
 const STORAGE_KEY = "pdpp.readingPlaces";
 const PLACES_KEPT = 50;
 
-/** Scroll position by history entry, oldest first. */
+/** Scroll position by history entry and page, oldest first. */
 let places: Map<string, number> | null = null;
 
 function readPlaces(): Map<string, number> {
@@ -54,9 +54,11 @@ export function useReadingPlace(shown: boolean): void {
     const content = document.querySelector<HTMLElement>(".rr-content");
     if (!shown || !content) return;
     const page = window.location.pathname;
-    const entry = () => historyEntryKey() ?? page;
+    // A page that replaces another takes over its history entry, but not its place.
+    const placeKey = (key: string | null) => `${key ?? ""} ${page}`;
+    const entry = () => placeKey(historyEntryKey());
     const kept = readPlaces();
-    if (historyEntryKey() === null) for (const other of [...kept.keys()]) if (other !== page) kept.delete(other);
+    if (historyEntryKey() === null) for (const other of [...kept.keys()]) if (other !== entry()) kept.delete(other);
     /** The place of one entry that its page is still too short for. */
     let waiting: { key: string; top: number } | null = null;
     let growth: MutationObserver | null = null;
@@ -83,6 +85,14 @@ export function useReadingPlace(shown: boolean): void {
       growth = new MutationObserver(restore);
       growth.observe(content, { childList: true, subtree: true });
     };
+    const keep = (key: string, top: number) => {
+      kept.delete(key);
+      kept.set(key, top);
+      for (const oldest of kept.keys()) {
+        if (kept.size <= PLACES_KEPT) break;
+        kept.delete(oldest);
+      }
+    };
     const onScroll = () => {
       // The address changes before the page does: that scroll still belongs to the page before.
       if (window.location.pathname !== page) return;
@@ -96,20 +106,15 @@ export function useReadingPlace(shown: boolean): void {
         if (reach < before && (kept.get(key) ?? 0) > top) return returnToPlace();
       }
       stopWaiting();
-      kept.delete(key);
-      kept.set(key, top);
-      for (const oldest of kept.keys()) {
-        if (kept.size <= PLACES_KEPT) break;
-        kept.delete(oldest);
-      }
+      keep(key, top);
     };
     // A view that is never scrolled has a place too: noted when its page opens, and when the browser leaves it.
     const note = (key: string) => {
-      if (!kept.has(key)) kept.set(key, content.scrollTop);
+      if (!kept.has(key)) keep(key, content.scrollTop);
     };
     const onEntryChange = (event: Event) => {
       const { from } = event as Event & { from: HistoryEntry };
-      if (from.url && new URL(from.url).pathname === page) note(from.key);
+      if (from.url && new URL(from.url).pathname === page) note(placeKey(from.key));
     };
     note(entry());
     returnToPlace();

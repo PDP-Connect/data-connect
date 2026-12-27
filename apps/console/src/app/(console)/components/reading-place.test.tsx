@@ -193,3 +193,12 @@ test("Back to views that were never scrolled returns to their top", async () => 
   goBack("list", "/data-sources");
   assert.equal(content.scrollTop, 0);
 });
+
+test("a page that replaces another in the same history entry starts at its own top", async () => {
+  await open();
+  show("setup", "/data-sources/add", 800);
+  scroll(800);
+  show("setup", "/data-sources/one", 0);
+  await grow(LONG);
+  assert.equal(content.scrollTop, 0);
+});
