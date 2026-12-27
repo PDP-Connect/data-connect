@@ -1623,6 +1623,9 @@ const MORE_HISTORY_NOTE =
  * 177k-record run that exits with `pending=1203` from reading as complete.
  */
 function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSummary, drained: boolean): string {
+  if (result.anotherRunActive) {
+    return "Another run of this source is still at work, so this one did nothing. That run goes on sending.";
+  }
   if (result.skippedScanForBacklog) {
     return (
       `Scan was skipped: ${pendingOpenWork(summary)} open outbox row(s) from a prior run still need to drain first. ` +

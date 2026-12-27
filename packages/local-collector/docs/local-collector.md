@@ -353,6 +353,20 @@ Use the host supervisor for periodic execution, boot/login behavior, jitter,
 resource limits, and logs. That keeps the package small and lets each operating
 system own the lifecycle primitives it already provides.
 
+While much is waiting, as in the first upload of a long history, one invocation
+goes on sending for up to ten minutes, and the next one continues from there.
+The limit is `maxRunDurationMs` in the collector runtime. It stays below the
+`TimeoutStartSec=900` of the systemd unit below, so keep that value or a higher
+one. Two invocations of one source never send side by side, whatever started
+them: the second one finds the first at work and exits without doing anything.
+
+A run that hangs therefore keeps its source from sending until it ends. Let your
+supervisor end a run after 15 minutes. The systemd unit below does. launchd, cron
+and Task Scheduler have no such limit by default: in Task Scheduler set "Stop the
+task if it runs longer than", and for the others start the command through a
+program that ends it, such as `timeout 900` from GNU coreutils. Ending a run
+loses nothing: what it had not sent stays in the queue.
+
 ### Persistent State And Scratch Paths
 
 The collector keeps undrained work in a durable SQLite outbox between runs.
