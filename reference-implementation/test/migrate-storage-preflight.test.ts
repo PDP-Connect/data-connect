@@ -14,8 +14,8 @@ const CLI = join(import.meta.dirname, "../scripts/migrate-storage/cli.ts");
 const target = new URL("../scripts/migrate-storage/postgres-target.ts", import.meta.url).href;
 // Replace every target export with an observable trap. No real Postgres module
 // opens a connection even when the source preflight is absent (red tests).
-const exports = ["bootstrapTargetSchema", "closeTargetSchema", "currentTargetPool", "insertBatch", "isTargetEmpty",
-  "sampleRowFingerprint", "tableRowCount", "withTx"];
+const exports = ["bootstrapTargetSchema", "closeTargetSchema", "currentTargetPool", "describeTargetTables", "insertBatch",
+  "isTargetEmpty", "letRowsArriveAsTheyAre", "sampleRowFingerprint", "tableRowCount", "withTx"];
 const guard = `data:text/javascript,${encodeURIComponent(`import { mock } from 'node:test';
 const trap = () => { console.error('TARGET_TOUCHED'); throw new Error('TARGET_TOUCHED'); };
 mock.module(${JSON.stringify(target)}, {namedExports:{${exports.map(name => `${name}:trap`).join(",")}}});`)}`;
@@ -53,7 +53,8 @@ for (const [command, flags] of [["plan", []], ["diff", []], ["verify", []], ["ex
       assert.match(output, /unreadable_fixture[^\n]*unknown/i);
       assert.match(output, /semantic_search_vec_fixture[^\n]*1/);
       assert.doesNotMatch(output, /unreadable_fixture_(?:config|data|docsize|idx|content)/);
-      assert.match(output, /storage_migration_ledger/);
+      // The upgrade ledger has a rule of its own (`ledger-rule.ts`) and no longer stops the move by having rows.
+      assert.doesNotMatch(output, /storage_migration_ledger/);
       assert.doesNotMatch(output, /empty_fixture|invented|missing_fixture/);
       assert.deepEqual(readFileSync(path), before);
       assert.equal(existsSync(ledger), false, "no extraction output before preflight");
