@@ -63,7 +63,7 @@ import {
   resolveCollectorQueuePath,
 } from "../src/durable-state.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV, CollectorCustomCommandRefusedError, CollectorUsageError } from "../src/errors.ts";
-import { ANOTHER_RUN_NOTE, sampleRunNote } from "../src/sample-run-note.ts";
+import { ANOTHER_RUN_NOTE, MORE_HISTORY_NOTE, sampleRunNote } from "../src/sample-run-note.ts";
 import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 import { LOCAL_COLLECTOR_DEFINITIONS } from "../src/generated/collector-definitions.generated.ts";
 import {
@@ -928,6 +928,7 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
 
   let anotherRunActive = false;
   let skippedScanForBacklog = false;
+  let stoppedAtRunLimit = false;
   try {
     const result = await runCollectorConnector({
       abortSignal: controller.signal,
@@ -943,6 +944,7 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
     });
     anotherRunActive = result.anotherRunActive === true;
     skippedScanForBacklog = result.skippedScanForBacklog;
+    stoppedAtRunLimit = result.scanBudgetExceeded;
   } catch (error) {
     if (!(controller.signal.aborted && controller.signal.reason instanceof SampleLimitReachedAbort)) {
       throw error;
@@ -952,7 +954,7 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
   const status = inspectLocalOutboxStatus(resolveInspectionOptions(options));
   return {
     connector: spec.connector_id,
-    note: sampleRunNote({ recordsSeen, sampleLimit, anotherRunActive, skippedScanForBacklog }),
+    note: sampleRunNote({ recordsSeen, sampleLimit, anotherRunActive, skippedScanForBacklog, stoppedAtRunLimit }),
     object: "local_collector_sample",
     records_seen: recordsSeen,
     sample_limit: sampleLimit,
@@ -1611,9 +1613,6 @@ export function summarizeRunResultForCli(result: CollectorRunResult): LocalColle
   };
 }
 
-/** Said wherever a run stopped at the per-run limit, whether or not anything still waits to be sent. */
-const MORE_HISTORY_NOTE =
-  "More history is still to come: this run stopped at the most it reads at one time. The next run continues from there.";
 
 /**
  * One honest line about the drain outcome. A connector pass can succeed on the

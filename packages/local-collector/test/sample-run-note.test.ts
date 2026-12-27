@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sampleRunNote } from "../src/sample-run-note.ts";
 
-const result = { recordsSeen: 0, sampleLimit: 10, anotherRunActive: false, skippedScanForBacklog: false };
+const result = { recordsSeen: 0, sampleLimit: 10, anotherRunActive: false, skippedScanForBacklog: false, stoppedAtRunLimit: false };
 
 test("a skipped scan says why nothing was read, not that it was a complete pass", () => {
   const note = sampleRunNote({ ...result, skippedScanForBacklog: true });
@@ -25,4 +25,10 @@ test("a sample stopped at its limit preserves the existing truncated-pass wordin
 
 test("another active run preserves the existing no-work wording", () => {
   assert.equal(sampleRunNote({ ...result, anotherRunActive: true }), "Another run of this source is still at work, so this one did nothing.");
+});
+
+test("a scan that stopped at the most one run reads is not called complete", () => {
+  const note = sampleRunNote({ ...result, recordsSeen: 4, stoppedAtRunLimit: true });
+  assert.match(note, /More history is still to come/);
+  assert.doesNotMatch(note, /complete pass/i);
 });
