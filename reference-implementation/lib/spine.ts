@@ -40,6 +40,7 @@ import {
   postgresListAppAccess,
   postgresListRunSummariesByConnectorIds,
   postgresListSpineCorrelations,
+  postgresOwnerFreshnessRuns,
   postgresListSpineEventsPage,
   postgresSearchSpine,
   type RunRecordOutcomesRow,
@@ -48,6 +49,7 @@ import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
 import { wantedStatuses } from "./wanted-statuses.ts";
+import { runHistoryFreshnessReady } from "../server/stores/run-history-freshness-ready.ts";
 
 /**
  * Narrow shape of the `better-sqlite3` database the spine module actually
@@ -1743,6 +1745,15 @@ export function listSpineCorrelations(
     return postgresListSpineCorrelations(key, filters) as Promise<SpineCorrelationPage>;
   }
   return Promise.resolve(listSpineCorrelationsSqlite(key, filters));
+}
+
+/** Null means use the original event scan. SQLite keeps that path until atomic writer coverage is established. */
+export async function listOwnerFreshnessRuns(scope: PersonScope, filters: Omit<SpineCorrelationFilters, "subjectId">, limit: number): Promise<readonly Pick<SpineSummary, "last_at" | "status" | "run_scope">[] | null> {
+  if (!isPostgresStorageBackend() || !runHistoryFreshnessReady()) return null;
+  const runs = await postgresOwnerFreshnessRuns(scope, filters, limit);
+  if (!runs) return null;
+  if (runs.some(run => !run.last_at)) return [];
+  return runs.map(run => ({last_at: run.last_at!, status: run.status, ...(run.run_scope ? {run_scope: run.run_scope} : {})}));
 }
 
 /**

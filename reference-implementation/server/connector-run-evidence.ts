@@ -11,7 +11,7 @@
  * Invariant: no import from index.js; this leaf imports spine reads directly.
  */
 
-import { listSpineCorrelations, type SpineCorrelationPage, type SpineSummary } from "../lib/spine.ts";
+import { listOwnerFreshnessRuns, listSpineCorrelations, type SpineCorrelationPage, type SpineSummary } from "../lib/spine.ts";
 import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 import { createTurns } from "./concurrency.ts";
@@ -121,7 +121,7 @@ const FIRST_RUN_PAGE_SIZE = 5;
  */
 export const CLOSED_INTERVAL_MAX_PAGES = 10;
 
-export type RunPageReader = typeof listSpineCorrelations;
+export type RunPageReader = typeof listSpineCorrelations & { ownerFirst?: typeof listOwnerFreshnessRuns };
 
 /**
  * How many pages of runs are read at once for all answers together. The app's pages and sign-ins share the same eight
@@ -138,7 +138,7 @@ const newLine = createTurns(RUN_PAGE_READS_AT_ONCE);
 export function sharedRunPages(readPage: RunPageReader = listSpineCorrelations): RunPageReader {
   const pages = new Map<string, Promise<SpineCorrelationPage>>();
   const inTurn = newLine();
-  return (kind, filters) => {
+  const reader: RunPageReader = (kind, filters) => {
     const key = JSON.stringify([kind, filters]);
     const known = pages.get(key);
     if (known) return known;
@@ -146,6 +146,18 @@ export function sharedRunPages(readPage: RunPageReader = listSpineCorrelations):
     pages.set(key, page);
     return page;
   };
+  if (readPage === listSpineCorrelations) {
+    const first = new Map<string, ReturnType<typeof listOwnerFreshnessRuns>>();
+    reader.ownerFirst = (person, filters, limit) => {
+      const key = JSON.stringify([person.personId, filters, limit]);
+      const existing = first.get(key);
+      if (existing) return existing;
+      const reply = inTurn(() => listOwnerFreshnessRuns(person, filters, limit));
+      first.set(key, reply);
+      return reply;
+    };
+  }
+  return reader;
 }
 
 /** The part of a stream a reader may see, as far as it bounds which collections matter to that reader. */
@@ -198,6 +210,19 @@ export async function getLatestConnectorRunSummaryBefore(
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;
+  }
+  if (beforeMs === Number.POSITIVE_INFINITY && readPage.ownerFirst) {
+    const recent = await readPage.ownerFirst(person, { connectorInstanceId, sourceId: connectorId,
+      sourceKind: "connector", status }, FIRST_RUN_PAGE_SIZE);
+    if (recent) {
+      for (const run of recent) {
+        const touches = runCouldTouch(run, read);
+        if (touches === undefined) return null;
+        if (touches) return { last_at: run.last_at, status: run.status };
+      }
+      if (!recent.length) return null;
+      // Out-of-recent-scope lookup keeps the existing paginated reader.
+    }
   }
   let cursor: string | null = null;
   for (let pageNumber = 0; pageNumber <= CLOSED_INTERVAL_MAX_PAGES; pageNumber += 1) {

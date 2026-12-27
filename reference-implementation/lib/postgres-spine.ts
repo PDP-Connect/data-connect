@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { deriveTokenAuditId, historyTokenNames } from "./access-token-id.ts";
 import type { PoolClient } from "pg";
-import { type PersonScope, postgresPersonConnectionFilter, systemScope } from "../server/person-scope.ts";
+import { type PersonScope, postgresPersonConnectionFilter, requirePersonScope, systemScope } from "../server/person-scope.ts";
 import {
   isPostgresReadIndexValid,
   postgresQuery,
@@ -1215,7 +1215,8 @@ async function fetchRowsForSummaries(
   kind: CorrelationKind,
   column: CorrelationColumn,
   ids: string[],
-  subjectId: string | typeof INSTANCE_MAINTENANCE
+  subjectId: string | typeof INSTANCE_MAINTENANCE,
+  connectorInstanceId?: string
 ): Promise<Map<string, SpineEventRow[]>> {
   if (ids.length === 0) {
     return new Map();
@@ -1229,15 +1230,17 @@ async function fetchRowsForSummaries(
   // ASC` query did.
   const ownerFilter = subjectId === INSTANCE_MAINTENANCE ? "" : `AND ${spineOwnerPredicate("$3")}`;
   const ownerBind = subjectId === INSTANCE_MAINTENANCE ? [] : [subjectId];
+  const instanceFilter = connectorInstanceId === undefined ? "" : `AND connector_instance_id = $${ownerBind.length + 3}`;
+  const instanceBind = connectorInstanceId === undefined ? [] : [connectorInstanceId];
   const head = await postgresQuery<SpineEventRow>(
     `SELECT * FROM (
        SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_ASC}) AS rn
        FROM spine_events
-       WHERE ${column} = ANY($1) ${ownerFilter}
+       WHERE ${column} = ANY($1) ${ownerFilter} ${instanceFilter}
      ) ranked
      WHERE rn <= $2
      ORDER BY ${column}, ${EVENT_ROW_ORDER_ASC}`,
-    [ids, SUMMARY_EVENT_HEAD_LIMIT, ...ownerBind]
+    [ids, SUMMARY_EVENT_HEAD_LIMIT, ...ownerBind, ...instanceBind]
   );
   if (kind !== "run") {
     return groupEventRowsByCorrelationId(head.rows, column);
@@ -1256,21 +1259,21 @@ async function fetchRowsForSummaries(
       `SELECT * FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
          FROM spine_events
-         WHERE ${column} = ANY($1) ${ownerFilter}
+         WHERE ${column} = ANY($1) ${ownerFilter} ${instanceFilter}
        ) ranked
        WHERE rn <= $2
        ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, SUMMARY_EVENT_TAIL_LIMIT, ...ownerBind]
+      [ids, SUMMARY_EVENT_TAIL_LIMIT, ...ownerBind, ...instanceBind]
     ),
     postgresQuery<SpineEventRow>(
       `SELECT * FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
          FROM spine_events
-         WHERE ${column} = ANY($1) ${ownerFilter} AND event_type = ANY($2::text[])
+         WHERE ${column} = ANY($1) ${ownerFilter} ${instanceFilter} AND event_type = ANY($2::text[])
        ) ranked
        WHERE rn <= 10
        ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, RUN_TERMINAL_EVENT_TYPE_LIST, ...ownerBind]
+      [ids, RUN_TERMINAL_EVENT_TYPE_LIST, ...ownerBind, ...instanceBind]
     ),
   ]);
 
@@ -1302,6 +1305,38 @@ export async function postgresFoldRunSummariesByIds(
   const runs = [...eventsById].filter(([, rows]) => rows.length > 0).map(([id, rows]) => ({ id, rows }));
   const summaries = await summarizeCorrelations(runs, { subjectId }, true);
   return new Map(runs.map(({ id }, index) => [id, summaries[index] as Summary]));
+}
+
+/** Owner freshness only: select ended runs by their stored first end, then fold the exact pair's events. */
+export async function postgresOwnerFreshnessRuns(
+  scope: PersonScope,
+  input: Omit<SpineCorrelationFilters, "subjectId">,
+  limit: number
+): Promise<readonly Summary[] | null> {
+  requirePersonScope(scope);
+  const filters = {...input, subjectId: scope.personId};
+  const scan = await connectionScanScope("run_id", filters);
+  if (!scan || scan === "empty" || !filters.connectorInstanceId || !filters.sourceId) return null;
+  const statuses = wantedStatuses(filters);
+  if (!statuses?.length) return null;
+  const selected = await postgresQuery<{ run_id: string; status: string }>(
+    `SELECT run_id, status FROM run_history h
+     WHERE connector_instance_id = $1 AND connector_id = $2 AND completed_at IS NOT NULL
+       AND run_id IS NOT NULL AND status = ANY($3::text[]) AND status <> 'skipped'
+       AND EXISTS (SELECT 1 FROM connector_instances c
+         WHERE c.connector_instance_id = h.connector_instance_id AND c.owner_subject_id = $5)
+     ORDER BY completed_at DESC, id DESC LIMIT $4`,
+    [filters.connectorInstanceId, filters.sourceId, [...statuses], limit, scope.personId]
+  );
+  const candidates = selected.rows;
+  const map = await fetchRowsForSummaries("run", "run_id", candidates.map(row => row.run_id),
+    filters.subjectId, filters.connectorInstanceId);
+  // A missing visible event window is not evidence that an older run is the answer.
+  if (candidates.some(row => !map.get(row.run_id)?.length)) return [];
+  const summaries = await summarizeCorrelations(candidates.map(row => ({
+    id: row.run_id, rows: map.get(row.run_id) ?? [],
+  })), {subjectId: filters.subjectId}, true);
+  return summaries.map((summary,index) => ({...summary,status: candidates[index]!.status}));
 }
 
 function hasOnlyFirstPageRecentFilters(filters: SpineCorrelationFilters): boolean {
