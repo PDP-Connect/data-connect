@@ -262,12 +262,12 @@ fly machine stop <machine-id> --app "$APP"
 fly volumes list --app "$APP"
 fly volumes list --app <postgres-app>
 fly volumes snapshots create <volume-id>   # once for each of the two volumes
-fly volumes snapshots list <volume-id>     # wait until both are there
+fly volumes snapshots list <volume-id>     # wait until both are finished, not only listed
 ```
 
 The update starts the server again; without one, use `fly machine start`. Fly also
-takes a snapshot of every volume each day and keeps it for five days
-([Fly's page](https://docs.fly.io/volumes/snapshots)). If your database is a Managed
+takes a snapshot of every volume each day and keeps it for five days unless you
+change that ([Fly's page](https://docs.fly.io/volumes/snapshots)). If your database is a Managed
 Postgres or runs elsewhere, use that provider's backup instead. Snapshots stay with
 Fly: for a copy of your own, save a `pg_dump` and the folder as well.
 

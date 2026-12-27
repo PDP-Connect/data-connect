@@ -256,7 +256,8 @@ ready for user-facing placement after the 2026-06-06 live gate:
 ## Rollback and cleanup
 
 - Back up before every update: in the **Backups** tab of the Postgres service and
-  of every other service that has a volume, make a backup by hand. The records are in
+  of every other service that has a volume, make a backup by hand, one right after the
+  other and while no sync runs, so that they fit together. The records are in
   Postgres. The folder `/var/lib/pdpp` of the server holds its identity, browser
   profiles and installed connectors, so it needs a volume of its own to survive a
   redeploy. Check in the same tab that a schedule is on: depending on your plan and

@@ -1617,7 +1617,7 @@ export function summarizeRunResultForCli(result: CollectorRunResult): LocalColle
 }
 
 const ANOTHER_RUN_NOTE =
-  "Another run of this source is still at work, so this one did nothing. That run goes on sending.";
+  "Another run of this source is still at work, so this one did nothing.";
 
 /** Said wherever a run stopped at the per-run limit, whether or not anything still waits to be sent. */
 const MORE_HISTORY_NOTE =
