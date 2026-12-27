@@ -49,7 +49,7 @@ async function boot(
   t: TestContext,
   dirs: Dirs,
   target: string,
-  options: { facts?: Fact[]; currentTarget?: () => Promise<string>; prepare?: () => Promise<void>; registryLineage?: { id: string; replaces: string[] }; transportIn?: "controller" } = {}
+  options: { facts?: Fact[]; currentTarget?: () => Promise<string>; prepare?: () => Promise<void>; registryLineage?: { id: string; replaces: string[] }; refuseFirst?: boolean; transportIn?: "controller" } = {}
 ) {
   let route: RemoteAccessRoute | null = null;
   const acks: OriginAcknowledgmentRequest[] = [];
@@ -61,6 +61,7 @@ async function boot(
     ...(options.transportIn ? { transportIn: options.transportIn } : {}),
     acknowledge: async (request) => {
       acks.push(request);
+      if (options.refuseFirst && acks.length === 1) throw new Error("the first check after the restart fails");
       if (!route) throw new Error("not up yet");
       return route.acknowledgeOrigin(request);
     },
@@ -89,6 +90,7 @@ async function boot(
   route = new RemoteAccessRoute(library, {
     gate: { currentTarget: options.currentTarget ?? (async () => target), prepare: options.prepare ?? (async () => undefined) },
     owner: OWNER,
+    returnPause: { firstMs: 5, mostMs: 20 },
     wayFile: join(dirs.stateDir, "remote-access-way.json"),
   });
   const service = route;
@@ -247,11 +249,12 @@ const processExit = async (pid: number, signal: AbortSignal) => {
 
 // Every other restart here releases the route first. A crash or a force quit does not: the tunnel process is
 // detached and can outlive the app, or die with it, and nothing was saved on the way out.
-for (const { at, name, tunnel } of [
+for (const { at, name, refuseFirst, tunnel } of [
   { at: "on", name: "its tunnel still running", tunnel: "survives" },
   { at: "on", name: "its tunnel killed too", tunnel: "dies" },
   { at: "opening", name: "its tunnel still opening", tunnel: "survives" },
-] as const) {
+  { at: "opening", name: "its tunnel still opening and the first check after it failing", refuseFirst: true, tunnel: "survives" },
+] as { at: "on" | "opening"; name: string; refuseFirst?: boolean; tunnel: "survives" | "dies" }[]) {
   test(
     `killed with remote access on, ${name}: the next start brings it back with one tunnel`,
     { ...realLibrary, skip: realLibrary.skip || (process.platform === "linux" ? false : "finds the tunnel processes through /proc") },
@@ -270,11 +273,12 @@ for (const { at, name, tunnel } of [
 
       // The app's window comes back on the port it had: the desktop keeps that port on disk.
       const target = await listener(dirs, Number(await readFile(portFile, "utf8")));
-      const next = await boot(t, dirs, target, { transportIn: "controller" });
+      const next = await boot(t, dirs, target, { refuseFirst: refuseFirst === true, transportIn: "controller" });
       await next.service.boot();
       await until(next.service, (snapshot) => snapshot.status === "on");
       assert.equal(next.service.stayOn().state, "on");
       assert.ok(!next.seen.includes("needs-you"), "the owner is asked nothing");
+      assert.ok(!next.seen.includes("off-since"), "one failed check is not the end: nobody has to press Turn on again");
       assert.equal((await tunnelProcesses(dirs.home)).length, 1, "one tunnel, not the old one beside a new one");
 
       // The stuck state could not be turned off either.
