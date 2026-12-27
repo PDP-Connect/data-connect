@@ -188,6 +188,7 @@ function factsJsonFromTerminalData(data: Record<string, unknown>): string {
       ? (data.browser_surface as Record<string, unknown>)
       : null;
   for (const key of FACTS_JSON_KEYS) {
+    if (key === "records_emitted" && terminalRecordsEmitted(data) === null) continue;
     if (data[key] !== undefined) {
       facts[key] = data[key];
     } else if (key.startsWith("browser_surface_") && browserSurface?.[key] !== undefined) {
@@ -448,6 +449,8 @@ function writeSqliteRunHistoryWith(
     connectorErrorJson,
     failureReason,
     terminalReason,
+    recordsEmitted,
+    factsJson,
     factsJson,
     event.actorType,
     event.actorType,
@@ -576,7 +579,11 @@ export async function writePostgresRunHistoryForSpineEvent(
          connector_error_json = $4::jsonb,
          failure_reason = $5,
          terminal_reason = $6,
-         facts_json = $7::jsonb,
+         facts_json = CASE
+           WHEN $3::integer IS NULL AND jsonb_typeof(facts_json->'records_emitted') = 'number'
+             THEN $7::jsonb || jsonb_build_object('records_emitted', records_emitted)
+           ELSE $7::jsonb
+         END,
          actor_type = $8,
          scheduler_managed = CASE WHEN $8 = 'local_device' THEN false ELSE scheduler_managed END
      WHERE run_id = $9

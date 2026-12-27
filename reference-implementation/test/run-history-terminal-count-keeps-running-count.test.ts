@@ -153,3 +153,60 @@ test("PostgreSQL: the scheduler's own write shows what the terminal event said, 
     }
   );
 });
+
+// Final facts contain only terminal facts and a previously known count when
+// the terminal event lacks one. A known zero is distinct from no count.
+const countCases = [
+  { name: "missing terminal count", batches: true, count: undefined, expected: 7000, present: true },
+  { name: "explicit terminal zero", batches: true, count: 0, expected: 0, present: true },
+  { name: "lower terminal count", batches: true, count: 3, expected: 3, present: true },
+  { name: "known prior zero", batches: "zero", count: undefined, expected: 0, present: true },
+  { name: "unknown count", batches: false, count: undefined, expected: 0, present: false },
+] as const;
+
+function factEvents(item: typeof countCases[number]): RunHistorySpineEvent[] {
+  return [
+    START,
+    ...(item.batches === true ? BATCHES : item.batches === "zero" ? [event("run.batch_ingested", { records_emitted: 0 })] : []),
+    event("run.progress_reported", { ingest_wait: { since: AT }, collection_rate: 5 }),
+    terminal(item.count),
+  ];
+}
+
+function checkFacts(row: { records_emitted: number | string; facts_json: string | Record<string, unknown> }, item: typeof countCases[number]) {
+  const facts = typeof row.facts_json === "string" ? JSON.parse(row.facts_json) : row.facts_json;
+  assert.equal(Number(row.records_emitted), item.expected);
+  assert.deepEqual(facts, item.present ? { records_emitted: item.expected } : {});
+}
+
+for (const item of countCases) {
+  test(`SQLite: final facts preserve evidence of yield (${item.name})`, () => {
+    initDb(makeTemporaryDbPath("pdpp-run-count-facts-"));
+    try {
+      for (const e of factEvents(item)) writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), e);
+      const row = getDb().prepare("SELECT records_emitted, facts_json FROM run_history WHERE run_id = 'run-count'").get() as { records_emitted: number; facts_json: string };
+      checkFacts(row, item);
+    } finally { closeDb(); }
+  });
+  test(`PostgreSQL: final facts preserve evidence of yield (${item.name})`, { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+    assert.ok(POSTGRES_URL);
+    counter += 1;
+    await withTemporaryPostgresDatabase(
+      { closeConnections: closePostgresStorage, connectionString: POSTGRES_URL, databaseName: `pdpp_test_rh_count_${process.pid}_${counter}` },
+      async (url) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+        const client = await getPostgresPool().connect();
+        try {
+          for (const e of factEvents(item)) {
+            // biome-ignore lint/performance/noAwaitInLoops: events must apply in order.
+            await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client, e);
+          }
+        } finally { client.release(); }
+        const rows = await postgresQuery("SELECT records_emitted, facts_json FROM run_history WHERE run_id = 'run-count'");
+        const row = rows.rows[0];
+        assert.ok(row);
+        checkFacts(row as { records_emitted: number | string; facts_json: Record<string, unknown> }, item);
+      }
+    );
+  });
+}

@@ -23,7 +23,11 @@ SET status = ?,
     connector_error_json = ?,
     failure_reason = ?,
     terminal_reason = ?,
-    facts_json = ?,
+    facts_json = CASE
+      WHEN ? IS NULL AND json_type(facts_json, '$.records_emitted') IN ('integer', 'real')
+        THEN json_set(?, '$.records_emitted', records_emitted)
+      ELSE ?
+    END,
     actor_type = ?,
     scheduler_managed = CASE WHEN ? = 'local_device' THEN 0 ELSE scheduler_managed END
 WHERE run_id = ?

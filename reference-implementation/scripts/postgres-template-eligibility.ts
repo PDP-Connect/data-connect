@@ -327,6 +327,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/runtime-stream-collection-failed-commit.test.ts",
   // Which days a failing source is tried again, on seeded run history; the schema is only a fixture.
   "test/scheduler-daily-slot.test.ts",
+  // Sets the number counters of tables it fills itself and reads the finished schema; the template is that same schema.
+  "test/migrate-storage-id-counters.test.ts",
   "test/scheduler-dispatch-wedge-health-reason.test.ts",
   "test/scheduler-owner-isolation.test.ts",
   "test/scheduler-store-reset-state-admission.test.ts",
