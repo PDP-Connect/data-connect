@@ -963,6 +963,8 @@ export interface Controller {
    * connector lifecycle lock across the spawn.
    */
   admitLaunch: (connectorId: string, options?: RunNowOptions) => Promise<LaunchAdmission>;
+  /** The run that holds this connection's stored active-run row. A row its ended run left behind is cleared: null. */
+  liveActiveRunId: (connectorInstanceId: string) => Promise<string | null>;
   cleanupIdleBrowserSurfaces: () => Promise<BrowserSurfaceProjection[]>;
   deleteSchedule: (connectorId: string, options?: ConnectorInstanceOptions) => Promise<boolean>;
   /**
@@ -4767,8 +4769,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
                 ...buildRunConnectionIdentity(connectorInstanceId),
                 failure_reason: "run_timed_out",
                 message: `Run exceeded the ${maxRunWallClockMs}ms wall-clock budget and was force-terminated by the watchdog.`,
+                // No count: the watchdog does not know it, and a 0 would replace the count of the saved batches.
                 reason: "run_timed_out",
-                records_emitted: 0,
               },
               event_type: "run.failed",
               object_id: runId,
@@ -5594,6 +5596,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
 
   return {
     admitLaunch: (connectorId: string, options: RunNowOptions = {}) => admitLaunch(connectorId, options),
+    liveActiveRunId: (connectorInstanceId: string) => liveDurableActiveRunId(connectorInstanceId),
     autoResumeSatisfiedActions,
     awaitRun,
     // Re-exported so the scheduler can route managed-connector runs through the

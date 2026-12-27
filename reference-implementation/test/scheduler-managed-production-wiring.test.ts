@@ -167,6 +167,9 @@ async function runRealControllerScenario(
   const statuses: string[] = [];
   const launches: string[] = [];
   let activeRunWrites = 0;
+  // As the runtime ends a run somebody stopped: `run.cancelled`, with the reason under `reason`.
+  const stopped = ["owner_cancelled", "owner_cancel_forced", "system_cancelled"].includes(String(failure?.reason));
+  const ended = stopped ? "cancelled" : failure ? "failed" : "succeeded";
   const realController = createController({
     admitRunConnection: admit,
     connectorPathResolver: () => "/nonexistent/connector.mjs",
@@ -188,13 +191,13 @@ async function runRealControllerScenario(
         actor_id: CONNECTOR_ID,
         actor_type: "runtime",
         data: { connector_instance_id: INSTANCE_ID, records_emitted: 0, ...failure },
-        event_type: failure ? "run.failed" : "run.completed",
+        event_type: stopped ? "run.cancelled" : failure ? "run.failed" : "run.completed",
         object_id: runId,
         object_type: "run",
         run_id: runId,
-        status: failure ? "failed" : "succeeded",
+        status: ended,
       });
-      return { records_emitted: 0, status: failure ? "failed" : "succeeded" };
+      return { records_emitted: 0, status: ended };
     },
     schedulerStore: {
       ...store,
@@ -277,6 +280,7 @@ async function runRealControllerScenario(
     launches: launches.length,
     stamped: (await store.listLastRunTimes()).length,
     statuses,
+    ...(stopped ? { terminalReasons: history.map((record) => record.terminalReason) } : {}),
   };
 }
 
@@ -308,6 +312,14 @@ test("real controller: a scheduled managed run keeps the connector's hints that 
     });
   }
 });
+
+for (const reason of ["owner_cancelled", "owner_cancel_forced", "system_cancelled"]) {
+  test(`real controller: a scheduled managed run ended by ${reason} is not started again and is stored as stopped`, HANG_GUARD, async (t) => {
+    const outcome = await runRealControllerScenario(t, "none", "credentials", { reason });
+    assert.deepEqual([outcome.launches, outcome.statuses, outcome.history], [1, ["cancelled"], 1]);
+    assert.deepEqual(outcome.terminalReasons, [reason]);
+  });
+}
 
 for (const held of ["credentials", "active-run row"] as const) {
   for (const how of ["stop", "disable"] as const) {

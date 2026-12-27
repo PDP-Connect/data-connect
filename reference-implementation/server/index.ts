@@ -167,6 +167,7 @@ import {
   createEscalationDelivery,
   probeNextDetailTurnAt,
   probeSourcePressureGaps,
+  projectManagedRunEnd,
   projectManagedRuntimeFailure,
 } from "./scheduler-manager-factory.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
@@ -12356,8 +12357,7 @@ export function createReferenceSchedulerManager({
             ...projectManagedRuntimeFailure(terminalData, connectorError),
             known_gaps: Array.isArray(terminalData.known_gaps) ? terminalData.known_gaps : [],
             run_id: handle.run_id,
-            status: terminalStatus,
-            terminal_reason: terminalData.terminal_reason || null,
+            ...projectManagedRunEnd(terminalStatus, terminalEvent),
             trace_id: handle.trace_id,
           } as unknown as Awaited<ReturnType<RunManagedFn>>;
         }) as RunManagedFn)
@@ -12373,6 +12373,7 @@ export function createReferenceSchedulerManager({
         controller.admitLaunch(connectorId, { connectorInstanceId }),
       // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
       refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),
+      liveActiveRunId: (connectorInstanceId) => controller.liveActiveRunId(connectorInstanceId),
       connectors,
       ...(connectorEnvironmentPolicy?.approvedBindings.length
         ? {

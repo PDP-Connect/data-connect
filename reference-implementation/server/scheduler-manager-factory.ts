@@ -109,6 +109,7 @@ interface ManagedRunHandle {
 
 interface TerminalEvent {
   readonly data?: unknown;
+  readonly status?: string;
 }
 
 type ConnectorInstanceStore = Parameters<typeof admitOwnerRunConnection>[0]["connectorInstanceStore"];
@@ -535,6 +536,23 @@ export function projectManagedRuntimeFailure(
   };
 }
 
+/**
+ * How a managed run ended, for the scheduler. `awaitRun` knows only succeeded and failed, so a run somebody stopped
+ * reads as failed there; its terminal event says cancelled, and by whom. Without that the scheduler starts it again.
+ */
+export function projectManagedRunEnd(
+  awaitedStatus: string,
+  terminalEvent: { readonly data?: unknown; readonly status?: string } | null
+): { status: string; terminal_reason: TerminalReason | null } {
+  const data = (terminalEvent?.data ?? {}) as { reason?: unknown; terminal_reason?: unknown };
+  const cancelled = terminalEvent?.status === "cancelled";
+  const reason = data.terminal_reason || (cancelled ? data.reason : null);
+  return {
+    status: cancelled ? "cancelled" : awaitedStatus,
+    terminal_reason: typeof reason === "string" ? (reason as TerminalReason) : null,
+  };
+}
+
 function projectManagedControllerTerminalRun(
   handle: ManagedRunHandle,
   terminalStatus: string,
@@ -570,16 +588,13 @@ function projectManagedControllerTerminalRun(
   const knownGaps = Array.isArray(terminalData.known_gaps)
     ? terminalData.known_gaps.filter((gap): gap is Record<string, unknown> => Boolean(gap && typeof gap === "object"))
     : [];
-  const terminalReason =
-    typeof terminalData.terminal_reason === "string" ? (terminalData.terminal_reason as TerminalReason) : null;
   return {
     checkpoint_summary: checkpointSummary,
     connector_error: connectorError,
     ...projectManagedRuntimeFailure(terminalData, connectorError),
     known_gaps: knownGaps,
     run_id: handle.run_id,
-    status: terminalStatus,
-    terminal_reason: terminalReason,
+    ...projectManagedRunEnd(terminalStatus, terminalEvent),
     trace_id: handle.trace_id,
   };
 }

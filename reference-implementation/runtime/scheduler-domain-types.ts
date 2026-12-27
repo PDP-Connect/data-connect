@@ -575,6 +575,11 @@ export interface SchedulerOptions {
    */
   admitLaunch?: AdmitSchedulerLaunch | null;
   /**
+   * The run that still holds a connection's stored active-run row, after clearing a row whose run has ended. A run
+   * launched here deletes its row once; if that fails, this lets the next start pass. Absent: a held row stays.
+   */
+  liveActiveRunId?: ((connectorInstanceId: string) => Promise<string | null>) | null;
+  /**
    * Returns a live owner token for a schedule's owner. A schedule's own
    * `ownerToken` is minted once, when the schedule is built, so it can expire or
    * be revoked while the schedule lives. Each scheduled run asks for a live token

@@ -362,7 +362,7 @@ test("watchdog emits a typed run_timed_out terminal spine event for hung run", a
   assert.equal(terminal?.status, "failed", "timed-out run must have a failed terminal event");
   assert.equal(terminal?.data?.reason, "run_timed_out", "reason must be run_timed_out");
   assert.equal(terminal?.data?.failure_reason, "run_timed_out");
-  assert.equal(terminal?.data?.records_emitted, 0);
+  assert.equal(terminal?.data?.records_emitted, undefined, "the watchdog does not know the count, so it names none");
   assert.equal(terminal?.actor_id, CONNECTOR_ID);
   assert.equal(countTerminalEvents("run_timeout_event"), 1, "exactly one terminal event (no double-terminate)");
 

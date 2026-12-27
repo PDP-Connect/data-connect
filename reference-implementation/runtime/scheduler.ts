@@ -467,6 +467,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     savedKeyStore = null,
     runManagedConnectorViaController = null,
     admitLaunch = null,
+    liveActiveRunId = null,
     blobUploadCredentialHooks = null,
     refreshOwnerToken = null,
   } = opts;
@@ -653,6 +654,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     refreshOwnerToken,
     dispatchLivenessCeilingMs: schedulerDispatchLivenessCeilingMs,
     admitLaunch,
+    liveActiveRunId,
     admitRunConnection,
     blobUploadCredentialHooks,
     ...(approvedEnvironmentBindings ? { approvedEnvironmentBindings } : {}),
