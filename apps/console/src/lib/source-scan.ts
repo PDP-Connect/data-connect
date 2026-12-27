@@ -107,7 +107,7 @@ export interface ScanResult {
 const SKIP_DIR = new Set(["node_modules", ".next", "dist", "build", "coverage", "test-results", "fixtures", "__fixtures__"]);
 /**
  * Invented questions and answers for scoring a model. The app never shows them: `not-in-app.test.ts` in this folder fails
- * when a file outside it imports one inside it.
+ * when an ordinary import outside it names it or a file inside it.
  */
 const SCORE_DIR = join(REPO_ROOT, "apps/console/src/lib/ask/eval");
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|\.test-d\.ts$/;

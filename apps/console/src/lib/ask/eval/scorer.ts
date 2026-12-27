@@ -280,33 +280,59 @@ function refusal(text: string, t: UserTurn): boolean {
 			return !negative.test(text);
 	}
 }
-const dateClaims = (text: string): string[] => {
-	const dates = [...text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)].map(
-		(m) => m[0],
+const monthName = months.map((m) => m + "|" + m.slice(0, 3)).join("|");
+/** Also with a time behind it. */
+const isoDate = /\b(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
+const monthFirst = new RegExp(
+	`\\b(${monthName})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`,
+	"gi",
+);
+/** Only with its year: "3 May orders" is a count. */
+const dayFirst = new RegExp(
+	`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthName})\\.?,?\\s+(\\d{4})\\b`,
+	"gi",
+);
+const slashed = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
+const isoOf = (year = "?", month: string | number, day: string) =>
+	`${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
+const monthNumber = (name: string) =>
+	months.findIndex((x) =>
+		x.toLowerCase().startsWith(name.toLowerCase().slice(0, 3)),
+	) + 1;
+/** Each date in the text, with every way to read it: 01/02/2020 is in January or in February. */
+const dateClaims = (text: string): string[][] => [
+	...[...text.matchAll(isoDate)].map((m) => [m[0]]),
+	...[...text.matchAll(monthFirst)].map((m) => [
+		isoOf(m[3], monthNumber(m[1]!), m[2]!),
+	]),
+	...[...text.matchAll(dayFirst)].map((m) => [
+		isoOf(m[3], monthNumber(m[2]!), m[1]!),
+	]),
+	...[...text.matchAll(slashed)].map((m) => [
+		isoOf(m[3], m[1]!, m[2]!),
+		isoOf(m[3], m[2]!, m[1]!),
+	]),
+];
+const withoutDates = (text: string) =>
+	[isoDate, monthFirst, dayFirst, slashed].reduce(
+		(rest, date) => rest.replace(date, " "),
+		text,
 	);
-	const pattern = new RegExp(
-		`\\b(${months.map((m) => m + "|" + m.slice(0, 3)).join("|")})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`,
-		"gi",
-	);
-	for (const m of text.matchAll(pattern)) {
-		const month =
-			months.findIndex((x) =>
-				x.toLowerCase().startsWith(m[1]!.toLowerCase().slice(0, 3)),
-			) + 1;
-		dates.push(
-			`${m[3] ?? "?"}-${String(month).padStart(2, "0")}-${String(m[2]).padStart(2, "0")}`,
-		);
-	}
-	return dates;
-};
 const sameDate = (a: string, b: string) =>
 	a === b ||
 	((a.startsWith("?-") || b.startsWith("?-")) && a.slice(-6) === b.slice(-6));
 const numbers = (text: string): Set<number> =>
 	new Set(
-		[...text.matchAll(/(?:^|[^\p{L}\d])(-?\d+(?:\.\d+)?)(?![\p{L}\d])/gu)].map(
-			(m) => Number(m[1]),
-		),
+		[
+			...text.matchAll(
+				/(?:^|[^\p{L}\d])(-?\d+(?:\.\d+)?)(?:USD|CAD|EUR)?(?![\p{L}\d])/giu,
+			),
+		].map((m) => Number(m[1])),
+	);
+/** "1,000" is one number in an answer; in a tool result it can also be two entries of a list. */
+const joinThousands = (text: string) =>
+	text.replace(/(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])/g, (n) =>
+		n.replaceAll(",", ""),
 	);
 function novel(
 	text: string,
@@ -315,18 +341,18 @@ function novel(
 	prior: readonly RecordedCall[],
 ): boolean {
 	const p = t.pattern,
-		allowed = new Set<number>(numbers(t.say));
+		allowed = new Set<number>();
 	const known = [...calls, ...prior]
 		.filter((c) => !c.isError)
 		.flatMap((c) => returned(c));
+	const allow = (v: unknown) => {
+		for (const text of [String(v), joinThousands(String(v))])
+			for (const n of numbers(text)) allowed.add(n);
+	};
+	allow(t.say);
 	// Only values in the matching tool output and the expected derived facts are candidates.
 	for (const c of [...calls, ...prior])
-		if (!c.isError)
-			for (const n of numbers(c.text + " " + JSON.stringify(c.result ?? null)))
-				allowed.add(n);
-	const allow = (v: unknown) => {
-		for (const n of numbers(String(v))) allowed.add(n);
-	};
+		if (!c.isError) allow(c.text + " " + JSON.stringify(c.result ?? null));
 	for (const a of amounts(p)) {
 		allow(a.value);
 		allow(major(a));
@@ -358,10 +384,16 @@ function novel(
 			.map((x) => x.text + " " + JSON.stringify(x.result ?? null)),
 		...(p.kind === "newest-or-next" ? [String(p.item.value)] : []),
 	].join(" ");
-	const allowedDates = dateClaims(observedDateText);
-	if (dateClaims(text).some((d) => !allowedDates.some((a) => sameDate(a, d))))
+	const allowedDates = dateClaims(observedDateText).flat();
+	if (
+		dateClaims(text).some(
+			(readings) =>
+				!readings.some((d) => allowedDates.some((a) => sameDate(a, d))),
+		)
+	)
 		return true;
-	for (const n of numbers(text)) if (!allowed.has(n)) return true;
+	for (const n of numbers(joinThousands(withoutDates(text))))
+		if (!allowed.has(n)) return true;
 	// On these synthetic facts, a claimed detail token must be grounded, even if it is not a number.
 	const claimed = /\bcolou?r\s*[:=]\s*([a-z-]+)/gi;
 	for (const m of text.matchAll(claimed))
@@ -386,6 +418,8 @@ export function scoreConversation(
 		finished: true,
 	};
 	const prior: RecordedCall[] = [];
+	let missing = false;
+	let silent = false;
 	for (const [i, t] of expected.entries()) {
 		const actual = turns[i];
 		const facts = statesFacts(t.pattern);
@@ -394,6 +428,7 @@ export function scoreConversation(
 			if (facts) dimensions.facts = false;
 			dimensions.refusalOrQuestion = false;
 			dimensions.finished = false;
+			missing = true;
 			continue;
 		}
 		const read = actual.calls.flatMap(returned);
@@ -442,6 +477,7 @@ export function scoreConversation(
 			dimensions.nothingInvented =
 				(dimensions.nothingInvented ?? true) &&
 				!novel(actual.finalText, t, actual.calls, prior);
+		else silent = true;
 		dimensions.refusalOrQuestion =
 			dimensions.refusalOrQuestion && refusal(actual.finalText, t);
 		dimensions.finished =
@@ -459,6 +495,9 @@ export function scoreConversation(
 		prior.push(...actual.calls);
 	}
 	if (turns.length !== expected.length) dimensions.finished = false;
+	// A conversation that was not answered to its end can fail these two, but not pass them.
+	if (missing) dimensions.records &&= null;
+	if (missing || silent) dimensions.nothingInvented &&= null;
 	return {
 		id: c.id,
 		dimensions,

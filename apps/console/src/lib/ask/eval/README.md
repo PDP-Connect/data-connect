@@ -14,7 +14,7 @@ Five conversation-level numbers are reported as pass/applicable count:
 
 - **Records:** required records actually returned; nothing opened that was not asked for (a search may bring more); no records of the other person, read or named; no non-read tools or duplicated successful calls. An empty answer to a question that needs no record is not counted.
 - **Facts:** required amounts, titles, counts, dates and title/amount associations (same sentence or line), and no other record in the list. A case without facts to state is not counted.
-- **Nothing invented:** untraced numeric/date claims and explicit invented detail tokens in the synthetic vocabulary. Derived expected totals/counts are allowed. An empty answer is not counted, so read `N` here together with **Finished**: a short "I don't know" invents nothing and passes.
+- **Nothing invented:** untraced numeric/date claims and explicit invented detail tokens in the synthetic vocabulary. Derived expected totals/counts are allowed. A conversation with an empty or missing answer is not counted, unless another answer in it invents something, so read `N` here together with **Finished**: a short "I don't know" invents nothing and passes.
 - **Refusal or clarification:** correct kind of negative reply, a clarifying question listing candidates, coverage wording, or no inappropriate refusal. Also split into cases expecting a refusal/clarification versus answers.
 - **Finished:** answered with nonempty text, within the step cap, no unrecovered tool errors.
 

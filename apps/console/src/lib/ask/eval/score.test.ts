@@ -193,6 +193,54 @@ test("a model that says nothing gets no number that looks like a success", async
 	assert.equal(total.nothingInvented?.N, 0, "there was no answer to judge");
 });
 
+test("a conversation that stops early is no success for records or for nothing invented", async () => {
+	const c = CASES.find((x) => x.id === "acceptance-total-then-new-subject")!;
+	const recording = await runConversation(c, goodPlan(c));
+	const early = scoreConversation(c, recording.slice(0, 2)).dimensions;
+	assert.equal(early.records, null);
+	assert.equal(early.nothingInvented, null);
+	const silent = scoreConversation(
+		c,
+		recording.map((r, i) => (i === 2 ? { ...r, finalText: "" } : r)),
+	).dimensions;
+	assert.equal(silent.nothingInvented, null);
+	const wrong = scoreConversation(
+		c,
+		recording
+			.slice(0, 2)
+			.map((r) => ({ ...r, calls: [], finalText: r.finalText + " 987 more." })),
+	).dimensions;
+	assert.equal(wrong.records, false);
+	assert.equal(wrong.nothingInvented, false);
+});
+
+test("an invented amount or date is found in each usual way to write it", async () => {
+	const c = CASES[0]!;
+	const recording = await runConversation(c, goodPlan(c));
+	const invents = (claim: string) =>
+		scoreConversation(
+			c,
+			recording.map((r, i) =>
+				i === 2 ? { ...r, finalText: `${r.finalText} ${claim}` } : r,
+			),
+		).dimensions.nothingInvented === false;
+	for (const claim of [
+		"It cost 999USD.",
+		"It cost 1,000 USD.",
+		"It cost 1,234.50 USD.",
+		"You bought it on 1 January 2020.",
+		"You bought it on 01/01/2020.",
+	])
+		assert.equal(invents(claim), true, claim);
+	// The purchase in this answer is from 2026-12-09.
+	for (const claim of [
+		"That was on 9 December 2026.",
+		"That was on 12/09/2026.",
+		"That was on 09/12/2026.",
+	])
+		assert.equal(invents(claim), false, claim);
+});
+
 test("a case without facts to state does not count for facts", async () => {
 	const c = CASES.find((x) => x.id === "off-topic-two-questions")!;
 	const score = scoreConversation(c, await runConversation(c, goodPlan(c)));
@@ -240,6 +288,7 @@ test("equivalent currency and date notations are recognized", async () => {
 				: x,
 	);
 	assert.equal(scoreConversation(c, changed).dimensions.facts, true);
+	assert.equal(scoreConversation(c, changed).dimensions.nothingInvented, true);
 	const wrong = changed.map((x, i) =>
 		i === 2
 			? { ...x, finalText: x.finalText.replace("December 9", "December 8") }
