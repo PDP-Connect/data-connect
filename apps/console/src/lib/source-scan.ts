@@ -104,7 +104,9 @@ export interface ScanResult {
   readonly scanned: readonly string[];
 }
 
-const SKIP_DIR = new Set(["node_modules", ".next", "dist", "build", "coverage", "test-results", "fixtures", "__fixtures__"]);
+// `eval` holds invented questions and answers for scoring a model. The app never shows them: `ask/eval/not-in-app.test.ts`
+// fails when a file outside such a folder imports one inside it.
+const SKIP_DIR = new Set(["node_modules", ".next", "dist", "build", "coverage", "test-results", "fixtures", "__fixtures__", "eval"]);
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|\.test-d\.ts$/;
 
 function toRepoPath(root: string, absolute: string): string {
