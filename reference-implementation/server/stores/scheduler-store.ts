@@ -38,7 +38,6 @@ import {
 } from "../../lib/db.ts";
 import { HISTORY_IMPORT_ROWS, readHistoryContinuation } from "../../lib/history-import.ts";
 import { readDailySlotStart, type DailySlotHistoryRow, type DailySlotStart } from "../../runtime/scheduler-daily-slot.ts";
-import { SOURCE_HISTORY_ROWS } from "../../runtime/scheduler-backoff.ts";
 import type { SourceRun } from "../../lib/source-hold.ts";
 import {
   assertConnectorLifecycleAvailable,
@@ -243,7 +242,7 @@ export interface HistoryImportRunRecord extends SourceRun {
 export interface SchedulerStore {
   // Scheduler run history + interval gate timestamps.
   appendRunHistory: (record: SchedulerRunHistoryRecord) => Promise<void> | void;
-  /** The newest reading and the newest one that starts or carries a stint, from the last SOURCE_HISTORY_ROWS readings. */
+  /** The newest reading and the newest one that starts or carries a stint, in the order they were stored: a corrected clock changes nothing. */
   listDailySlotHistory?: (scope: SystemScope, connectorInstanceId: string) => Promise<readonly DailySlotHistoryRow[]> | readonly DailySlotHistoryRow[];
   /** Consume one slot on its actual preceding failure, if it is still the newest reading. */
   reserveDailySlot?: (scope: SystemScope, connectorInstanceId: string, runId: string, marker: DailySlotStart) => Promise<boolean> | boolean;
@@ -879,18 +878,18 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       requireSystemScope(scope);
       // REVIEWED-DYNAMIC: two bounded rows of one admitted connection, using durable insertion order.
       return [...iterateDynamicSqlAcknowledged<Record<string, unknown>>(
-        `WITH recent AS (
+        `WITH latest AS (
            SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
            WHERE connector_instance_id = ? AND status <> 'skipped' AND json_extract(facts_json, '$.recovery_only') IS NOT 1
-           ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT ${SOURCE_HISTORY_ROWS}
-         ), latest AS (SELECT * FROM recent ORDER BY id DESC LIMIT 1), boundary AS (
-           SELECT * FROM recent
-           WHERE status = 'succeeded' OR trigger_kind = 'manual'
-              OR (actor_type = 'runtime' AND json_extract(facts_json, '$.daily_slot_started') IS NOT NULL)
+           ORDER BY id DESC LIMIT 1
+         ), boundary AS (
+           SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
+           WHERE connector_instance_id = ? AND status <> 'skipped' AND json_extract(facts_json, '$.recovery_only') IS NOT 1
+             AND (status = 'succeeded' OR trigger_kind = 'manual' OR (actor_type = 'runtime' AND json_extract(facts_json, '$.daily_slot_started') IS NOT NULL))
            ORDER BY id DESC LIMIT 1
          )
          SELECT * FROM latest UNION SELECT * FROM boundary ORDER BY id DESC`,
-        [connectorInstanceId],
+        [connectorInstanceId, connectorInstanceId],
       )].map(rowToDailySlotHistory);
     },
 
@@ -1483,14 +1482,14 @@ export function createPostgresSchedulerStore(): SchedulerStore {
     async listDailySlotHistory(scope: SystemScope, connectorInstanceId) {
       requireSystemScope(scope);
       const result = await postgresQuery(
-        `WITH recent AS MATERIALIZED (
+        `WITH latest AS (
            SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
            WHERE connector_instance_id = $1 AND status <> 'skipped' AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
-           ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT ${SOURCE_HISTORY_ROWS}
-         ), latest AS (SELECT * FROM recent ORDER BY id DESC LIMIT 1), boundary AS (
-           SELECT * FROM recent
-           WHERE status = 'succeeded' OR trigger_kind = 'manual'
-              OR (actor_type = 'runtime' AND facts_json -> 'daily_slot_started' IS NOT NULL)
+           ORDER BY id DESC LIMIT 1
+         ), boundary AS (
+           SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
+           WHERE connector_instance_id = $1 AND status <> 'skipped' AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
+             AND (status = 'succeeded' OR trigger_kind = 'manual' OR (actor_type = 'runtime' AND facts_json -> 'daily_slot_started' IS NOT NULL))
            ORDER BY id DESC LIMIT 1
          )
          SELECT * FROM latest UNION SELECT * FROM boundary ORDER BY id DESC`,

@@ -16,8 +16,9 @@ export function mergeHistory<T>(head: readonly HistoryItem<T>[], loaded: readonl
       if (!keys.has(item.key) && compare(item, oldest) > 0) carried.set(item.key, item);
     }
   }
-  const items = new Map(carried);
-  for (const item of [...loaded, ...head]) {
+  const items = new Map<string, HistoryItem<T>>();
+  // Oldest answer first: a row that left the head was read after the page that also holds it.
+  for (const item of [...loaded, ...carried.values(), ...head]) {
     const prior = items.get(item.key);
     items.set(item.key, prior && join ? { ...item, content: join(prior.content, item.content) } : item);
   }

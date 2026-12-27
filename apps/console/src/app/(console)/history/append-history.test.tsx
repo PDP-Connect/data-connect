@@ -178,6 +178,18 @@ test("one day's syncs retain displaced rows, drop removed ones and replace the h
  });
 });
 
+test("a loaded row that the newest page showed again keeps its newer content after it leaves that page",async()=>{
+ const {mergeHistory}=await import("./merge-history.ts");
+ const row=(n:number,content:string)=>({key:String(n),order:String(n),content});
+ const loaded=[row(1,"old")];
+ const second=[row(3,"3"),row(1,"new")];
+ const third=[row(5,"5"),row(4,"4")];
+ const after=mergeHistory(third,loaded,[],second,true,(_older,newer)=>newer);
+ assert.deepEqual(after.items.map(item=>item.content),["5","4","3","new"]);
+ const later=mergeHistory([row(6,"6"),row(5,"5")],loaded,after.bridged,third,true,(_older,newer)=>newer);
+ assert.deepEqual(later.items.map(item=>item.content),["6","5","4","3","new"]);
+});
+
 test("Activity days bridge the displaced day and join overlapping day rows once",async()=>{
  const {activityHistoryItems}=await import("../activity/activity-view.tsx");
  const {buildAppPractice}=await import("../apps/app-practice.ts");

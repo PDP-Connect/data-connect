@@ -433,7 +433,7 @@ interface ReadPathIndex {
 
 /**
  * Read-path indexes on run_history (scheduler-store.ts newestRunHistoryPerConnectionSql
- * probes the first once per source; listScheduledFailureStreaks probes the second).
+ * probes the first once per source; listScheduledFailureStreaks probes the second; listDailySlotHistory the third).
  * Built after start-up with CREATE INDEX CONCURRENTLY, never in schema setup.
  */
 export const RUN_HISTORY_INSTANCE_INDEXES = [
@@ -446,6 +446,12 @@ export const RUN_HISTORY_INSTANCE_INDEXES = [
     name: "idx_pg_run_history_instance_completed",
     table: "run_history",
     columns: "connector_instance_id, completed_at DESC, id DESC",
+  },
+  {
+    name: "idx_pg_run_history_instance_inserted",
+    table: "run_history",
+    columns: "connector_instance_id, id DESC",
+    where: "status <> 'skipped'",
   },
 ] as const satisfies readonly ReadPathIndex[];
 

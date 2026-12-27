@@ -10,7 +10,7 @@ import {
   type DailySlotHistoryRow,
 } from "../runtime/scheduler-daily-slot.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { createPostgresSchedulerStore, createSqliteSchedulerStore, type SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
+import { createPostgresSchedulerStore, createSqliteSchedulerStore, type SchedulerRunHistoryRecord, type SchedulerStore } from "../server/stores/scheduler-store.ts";
 
 import { systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -66,6 +66,22 @@ test("durable reservation count and wall-clock bounds survive repeated ticks, re
   assert.equal(plan([manualFailure,lastMarker],START+3*DAY)?.reservation?.count,1);
 });
 
+/** The clock ran ahead for a long time, seven tries were used up, the clock was corrected and a manual sync worked. */
+async function correctedClock(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
+  const ahead = START + 400*DAY;
+  const row = {...base,connectorInstanceId:instance};
+  for (let i=0;i<70;i++) {
+    const at = iso(ahead+i*1000);
+    await store.appendRunHistory({...row,runId:`${instance}-${i}`,startedAt:at,completedAt:at});
+  }
+  assert.equal(await store.reserveDailySlot!(SCOPE,instance,`${instance}-69`,{count:7,at:iso(ahead),failureClass:cause}),true);
+  await store.appendRunHistory({...row,runId:`${instance}-manual`,status:"succeeded",terminalReason:null,
+    factsJson:null,startedAt:iso(START),completedAt:iso(START)});
+  const rows = await store.listDailySlotHistory!(SCOPE,instance);
+  assert.equal(rows[0]?.runId,`${instance}-manual`);
+  assert.equal(plan(rows,START+DAY,DAY,false),null,"the working sync ends the stopped stint");
+}
+
 test("SQLite atomically consumes only an ordinary runtime failure's slot and preserves other facts", async () => {
   const db = initDb(":memory:");
   try {
@@ -96,6 +112,7 @@ test("SQLite atomically consumes only an ordinary runtime failure's slot and pre
     db.prepare("UPDATE run_history SET actor_type = 'local_device' WHERE run_id = ?").run("second");
     assert.equal((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.ordinaryRead,null);
     assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","second",{...marker,count:2}),false,"only runtime facts count");
+    await correctedClock(store, base, "fictional-clock");
   } finally { closeDb(); }
 });
 
@@ -149,8 +166,9 @@ test("PostgreSQL atomically consumes one of eight simultaneous daily reservation
       await postgresQuery("UPDATE run_history SET actor_type = 'local_device' WHERE connector_instance_id = $1 AND run_id = $2",[instance,second]);
       assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.ordinaryRead,null);
       assert.equal(await store.reserveDailySlot!(SCOPE,instance,second,{...marker,count:2}),false);
+      await correctedClock(store, base, instance+"-clock");
     } finally {
-      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = $1 AND run_id = ANY($2::text[])",[instance,[first,second]]);
+      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock"]]);
     }
   });
 });
