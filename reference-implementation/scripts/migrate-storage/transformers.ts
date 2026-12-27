@@ -191,6 +191,10 @@ export function coerceText(value: RawValue, _columnMeta?: ColumnMetaLike): strin
   if (value === null || value === undefined) {
     return null;
   }
+  if (Buffer.isBuffer(value)) {
+    // Bytes in a text column have no text to copy; reading them as UTF-8 would change them without a word.
+    throw new Error("coerceText: expected text, got bytes");
+  }
   return String(value);
 }
 
@@ -385,7 +389,29 @@ export function coerceJsonb(value: RawValue, columnMeta?: ColumnMetaLike): JsonV
   if (value === null || value === undefined || value === "") {
     return null;
   }
+  return coerceParsedJsonb(value, columnMeta).handled;
+}
 
+/**
+ * The same, as the text to send. node-postgres turns a JavaScript array into a PostgreSQL array ("[]" would arrive as
+ * the object "{}") and a parsed number may have lost digits, so JSON that needs no change is sent as it was stored.
+ */
+export function coerceJsonbText(value: RawValue, columnMeta?: ColumnMetaLike): string | null {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  const { handled, parsed } = coerceParsedJsonb(value, columnMeta);
+  if (handled === parsed && typeof value === "string") {
+    return value;
+  }
+  // A document that was one binary text as a whole is now a blob, and its column is empty.
+  return handled === null ? null : JSON.stringify(handled);
+}
+
+function coerceParsedJsonb(
+  value: Exclude<RawValue, null | undefined>,
+  columnMeta?: ColumnMetaLike
+): { handled: JsonValue; parsed: JsonValue } {
   let parsed: JsonValue;
 
   if (typeof value === "object") {
@@ -411,7 +437,7 @@ export function coerceJsonb(value: RawValue, columnMeta?: ColumnMetaLike): JsonV
   // gratuitous object copying and preserves reference identity for
   // clean inputs.
   if (!structureContainsForbidden(parsed)) {
-    return parsed;
+    return { handled: parsed, parsed };
   }
 
   const rowState: RowState = { hasExtraction: false };
@@ -428,7 +454,7 @@ export function coerceJsonb(value: RawValue, columnMeta?: ColumnMetaLike): JsonV
     migrationStats.extractedRows += 1;
   }
 
-  return handled;
+  return { handled, parsed };
 }
 
 /**
@@ -516,11 +542,11 @@ export function coerceBoolean(value: RawValue, columnMeta?: ColumnMetaLike): boo
     return value;
   }
 
-  if (typeof value === "number") {
-    if (value === 0) {
+  if (typeof value === "number" || typeof value === "bigint") {
+    if (Number(value) === 0) {
       return false;
     }
-    if (value === 1) {
+    if (Number(value) === 1) {
       return true;
     }
   }
@@ -565,10 +591,10 @@ export function coerceTimestamp(value: RawValue, columnMeta?: ColumnMetaLike): s
     );
   }
 
-  if (typeof value === "number") {
+  if (typeof value === "number" || typeof value === "bigint") {
     // Assume millisecond epoch. Convert to ISO string.
     try {
-      const d = new Date(value);
+      const d = new Date(Number(value));
       if (Number.isNaN(d.getTime())) {
         throw new Error("Invalid date");
       }
@@ -659,9 +685,14 @@ export function coerceBigint(value: RawValue, columnMeta?: ColumnMetaLike): numb
  * @returns {number|null}
  * @throws {Error} If value is not a valid integer representation
  */
-export function coerceInteger(value: RawValue, columnMeta?: ColumnMetaLike): number | null {
+export function coerceInteger(value: RawValue, columnMeta?: ColumnMetaLike): number | bigint | null {
   if (value === null || value === undefined) {
     return null;
+  }
+
+  if (typeof value === "bigint") {
+    // Too large for the column is PostgreSQL's to refuse; too large for a JavaScript number must not be rounded here.
+    return coerceBigint(value, columnMeta);
   }
 
   if (typeof value === "number") {
@@ -750,7 +781,7 @@ export function buildRowTransformer(
 
     // Priority: explicit flags over pgType inference
     if (jsonb) {
-      return (value: RawValue): JsonValue | null => coerceJsonb(value, col);
+      return (value: RawValue): string | null => coerceJsonbText(value, col);
     }
     if (bytea) {
       return (value: RawValue): Buffer | null => coerceBytea(value, col);
@@ -769,7 +800,7 @@ export function buildRowTransformer(
       return (value: RawValue): number | bigint | null => coerceBigint(value, col);
     }
     if (upperPgType.includes("INTEGER") || upperPgType.includes("INT")) {
-      return (value: RawValue): number | null => coerceInteger(value, col);
+      return (value: RawValue): number | bigint | null => coerceInteger(value, col);
     }
 
     // Default: TEXT

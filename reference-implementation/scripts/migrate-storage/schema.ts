@@ -33,6 +33,8 @@ const WHITESPACE_RE = /\s+/;
 export interface ColumnMeta {
   boolean: boolean;
   bytea: boolean;
+  /** Known only for columns read from the target's catalog: PostgreSQL fills the column when an insert leaves it out. */
+  hasDefault?: boolean;
   jsonb: boolean;
   name: string;
   nullable: boolean;
@@ -54,6 +56,27 @@ export interface TableMeta {
 const TABLE_ORDER = [
   "connectors",
   "connector_instances",
+  "connector_definition_origins",
+  "connector_installs",
+  "connector_activations",
+  "connector_install_catalog_state",
+  "connector_auto_update_state",
+  "connector_instance_groups",
+  "connector_instance_tombstones",
+  "collection_run_sequences",
+  "connector_coverage_horizons",
+  "connector_detail_gaps",
+  "connector_observation_runs",
+  "connector_requested_deletions",
+  "stream_evidence_run_registry",
+  "manifest_write_violations",
+  "manual_import_sets",
+  "owner_show_on_today_preferences",
+  "acquisition_batches",
+  "record_acquisition_provenance",
+  "record_derived_repair_pending",
+  "record_rejection_quota",
+  "record_rejections",
   "oauth_clients",
   "grants",
   "tokens",
@@ -63,6 +86,7 @@ const TABLE_ORDER = [
   "owner_password_verifier",
   "people",
   "people_install_state",
+  "connector_definition_removals",
   "device_exporters",
   "device_ingest_credentials",
   "device_enrollment_codes",
@@ -150,19 +174,23 @@ export function isSynthesizedColumn(tableName: string, columnName: string): bool
  *     Not a hazard regardless of nullability.
  *   - "null-fill": execute NULL-fills, which is safe only when the column is
  *     nullable. A nullable target column is handled.
+ *   - "default": PostgreSQL fills the column with its own default.
  *   - "hard-drift": execute would NULL-fill a NOT NULL column → the insert
  *     would fail. This is the one case the migration genuinely cannot handle.
  *
  * @param {{name: string, nullable: boolean}} column - target column metadata
  * @param {string} tableName
- * @returns {"synthesized" | "null-fill" | "hard-drift"}
+ * @returns {"synthesized" | "null-fill" | "default" | "hard-drift"}
  */
 export function classifyMissingTargetColumn(
-  column: { name: string; nullable: boolean },
+  column: { hasDefault?: boolean; name: string; nullable: boolean },
   tableName: string
-): "synthesized" | "null-fill" | "hard-drift" {
+): "synthesized" | "null-fill" | "default" | "hard-drift" {
   if (isSynthesizedColumn(tableName, column.name)) {
     return "synthesized";
+  }
+  if (column.hasDefault) {
+    return "default";
   }
   return column.nullable ? "null-fill" : "hard-drift";
 }
@@ -383,7 +411,8 @@ export function loadSchemaFromSource(): TableMeta[] {
   const compiledDdlPath = join(__dirname, "..", "..", "server", "postgres-storage.js");
   const sourceDdlPath = join(__dirname, "..", "..", "server", "postgres-storage.ts");
   const ddlPath = existsSync(compiledDdlPath) ? compiledDdlPath : sourceDdlPath;
-  const ddlContent = readFileSync(ddlPath, "utf-8");
+  // A comment inside a CREATE TABLE is not part of it: its commas and words would be read as columns.
+  const ddlContent = readFileSync(ddlPath, "utf-8").replace(/--[^\n]*/g, "");
 
   const tables: TableMeta[] = [];
   for (const tableName of TABLE_ORDER) {
@@ -436,29 +465,6 @@ export function isShadowTable(name: string): boolean {
     }
   }
   return false;
-}
-
-/**
- * Compute the per-column plan for migration, given source column names.
- * For each Postgres column in tableMeta, determine if the source has it (mode: "copy")
- * or if the migration will substitute NULL (mode: "null").
- *
- * @param {object} tableMeta - Table metadata from TABLES
- * @param {Set<string>} sourceColumnNames - Set of column names in the source
- * @returns {Array<{name: string, mode: "copy" | "null"}>}
- */
-export function getMigratableColumns(
-  tableMeta: TableMeta,
-  sourceColumnNames: Set<string>
-): Array<{ name: string; mode: "copy" | "null" }> {
-  if (!(tableMeta && Array.isArray(tableMeta.columns))) {
-    throw new Error("getMigratableColumns: tableMeta must have a columns array");
-  }
-
-  return tableMeta.columns.map((col) => ({
-    mode: sourceColumnNames.has(col.name) ? "copy" : "null",
-    name: col.name,
-  }));
 }
 
 // CLI guard: allow running `node schema.mjs` to inspect parsed schema

@@ -17,18 +17,23 @@ import { createWriteStream, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pool, PoolClient } from "pg";
 import { historyTokenNames } from "../../lib/access-token-id.ts";
+import { alignCopiedIdCounters } from "./id-counters.ts";
+import { applyLedgerRule, ledgerRefusals, type SourceLedgerRow } from "./ledger-rule.ts";
+import { compareMovedTable } from "./move-check.ts";
 import {
   bootstrapTargetSchema,
   closeTargetSchema,
   currentTargetPool,
+  describeTargetTables,
   insertBatch,
   isTargetEmpty,
+  letRowsArriveAsTheyAre,
   sampleRowFingerprint,
   tableRowCount,
   withTx,
 } from "./postgres-target.ts";
 import type { TableMeta } from "./schema.ts";
-import { classifyMissingTargetColumn, DERIVED_TABLES, getMigratableColumns, isShadowTable, TABLES } from "./schema.ts";
+import { classifyMissingTargetColumn, DERIVED_TABLES, isShadowTable, TABLES } from "./schema.ts";
 import {
   checkSqliteNotLocked,
   describeSourceColumns,
@@ -38,6 +43,7 @@ import {
   streamRows,
   tryQueryRowCount,
 } from "./sqlite-source.ts";
+import { leavesRowsBehind, TABLE_TREATMENTS } from "./table-treatment.ts";
 import type { Extraction, JsonbPolicy, RawValue } from "./transformers.ts";
 import {
   buildRowTransformer,
@@ -96,6 +102,12 @@ interface TablePlan {
   skip: boolean;
   source_rows: number;
 }
+interface TableMove {
+  readonly name: string;
+  readonly table: TableMeta;
+  readonly transform: (row: Record<string, RawValue>) => RawValue[];
+}
+type SqliteSource = ReturnType<typeof openSqliteSource>;
 type SchemaSynthesizer = (sqliteRow: Record<string, RawValue>, columnName: string) => RawValue | undefined;
 const NO_SYNTHESIS: undefined = undefined;
 
@@ -173,7 +185,7 @@ function reportExtraSourceColumns(
       {
         column: column.name,
         issue: "extra-in-source",
-        message: `Column "${column.name}" exists in SQLite but not in Postgres schema (execute drops it)`,
+        message: `Column "${column.name}" exists in SQLite but not in Postgres schema (execute refuses the move if it holds a value)`,
         severity: "warning",
         table: table.name,
       },
@@ -183,6 +195,13 @@ function reportExtraSourceColumns(
   }
   return handled;
 }
+
+const MISSING_COLUMN_FILL = {
+  default: "PostgreSQL fills its default",
+  "hard-drift": "",
+  "null-fill": "execute NULL-fills it",
+  synthesized: "execute synthesizes it",
+} as const;
 
 function reportMissingTargetColumns(
   table: TableMeta,
@@ -209,7 +228,7 @@ function reportMissingTargetColumns(
         issue: "extra-in-target",
         message: isHard
           ? `Column "${column.name}" in Postgres (NOT NULL) but missing from SQLite source and not synthesized — migration cannot handle this`
-          : `Column "${column.name}" in Postgres but missing from SQLite source (${kind === "synthesized" ? "execute synthesizes it" : "execute NULL-fills it"})`,
+          : `Column "${column.name}" in Postgres but missing from SQLite source (${MISSING_COLUMN_FILL[kind]})`,
         nullable: column.nullable,
         resolution: isHard ? "hard-drift" : kind,
         severity: isHard ? "blocker" : "info",
@@ -453,11 +472,12 @@ function buildExtractionSink({ ledgerPath, dryRun }: Pick<CliOptions, "ledgerPat
 // The logical migration subset is not a whole-server move. Every command must
 // establish that no unhandled source data would be left behind before opening
 // (or even bootstrapping) a target. Never sample data in omitted tables.
-function openMigrationSource(from: string): ReturnType<typeof openSqliteSource> & { lock: ReturnType<typeof checkSqliteNotLocked> } {
+function openMigrationSource(
+  from: string
+): SqliteSource & { ledger: SourceLedgerRow[]; lock: ReturnType<typeof checkSqliteNotLocked> } {
   const sqlite = openSqliteSource(from);
   // Ask before the first read: reading makes the side files that mean "in use" here.
   const lock = checkSqliteNotLocked(sqlite.filepath);
-  const moved = new Set(TABLES.filter((table) => !table.skipMigration).map((table) => table.name));
   const refusal = "This version cannot move a server in use. Nothing was changed. Keep the SQLite file.";
   try {
     let sourceTables: Set<string>;
@@ -477,7 +497,7 @@ function openMigrationSource(from: string): ReturnType<typeof openSqliteSource> 
       const sqliteCatalog = name === "sqlite_sequence" || name === "sqlite_stat1" || name === "sqlite_stat4";
       const legacyIndex = name === "semantic_search_rowid" ||
         (kind === "virtual" && (name === "ref_record_search" || name === "semantic_search_vec"));
-      if (moved.has(name) || DERIVED_TABLES.has(name) || kind === "shadow" || sqliteCatalog || legacyIndex) {
+      if (!leavesRowsBehind(name) || kind === "shadow" || sqliteCatalog || legacyIndex) {
         continue;
       }
       const result = tryQueryRowCount(sqlite.handle, name);
@@ -490,7 +510,14 @@ function openMigrationSource(from: string): ReturnType<typeof openSqliteSource> 
     if (blockers.length > 0) {
       throw new Error(`${refusal} Unmoved source tables: ${blockers.join("; ")}.`);
     }
-    return { ...sqlite, lock };
+    const ledger = sourceTables.has("storage_migration_ledger")
+      ? (sqlite.handle.prepare("SELECT * FROM storage_migration_ledger").all() as SourceLedgerRow[])
+      : [];
+    const unknownState = ledgerRefusals(ledger);
+    if (unknownState.length > 0) {
+      throw new Error(`${refusal} Upgrade records that cannot be moved: ${unknownState.join("; ")}.`);
+    }
+    return { ...sqlite, ledger, lock };
   } catch (error) {
     sqlite.close();
     throw error;
@@ -592,7 +619,7 @@ async function diffCommand({ from, to, json, jsonbNulPolicy }: DiffCommandOption
     let hardDriftCount = 0;
     let handledCount = 0;
 
-    for (const table of TABLES) {
+    for (const table of await describeTargetTables(currentTargetPool(), TABLES)) {
       // Skip shadow tables and derived/runtime-rebuilt tables — `execute`
       // does not migrate them (see executeCommand: DERIVED_TABLES are
       // `continue`d), so their column drift is not a migration hazard. Diff
@@ -662,6 +689,141 @@ async function diffCommand({ from, to, json, jsonbNulPolicy }: DiffCommandOption
 }
 
 // ─────────────────────────────────────────────────────────────────────────
+// execute: one table
+// ─────────────────────────────────────────────────────────────────────────
+
+/** The values that only PostgreSQL has a column for, or that the copy brings up to date. */
+function synthesizerFor(tableName: string, manifests: Map<string, Manifest>): SchemaSynthesizer | undefined {
+  switch (tableName) {
+    case "records":
+      return (sqliteRow, columnName) => synthesizeRecordValue(sqliteRow, columnName, manifests);
+    // Legacy bindings semantically correspond to '@record' (record-level, not tied to a specific JSON Pointer in
+    // record_json). See docs/reference/binary-content-invariant-design-brief.md §4.6.
+    case "blob_bindings":
+      return (sqliteRow, columnName) => (columnName === "json_path" ? (sqliteRow.json_path ?? "@record") : NO_SYNTHESIS);
+    case "connector_instances":
+      return (sqliteRow, columnName) =>
+        columnName === "record_identity_generation" ? (sqliteRow.record_identity_generation ?? 0) : NO_SYNTHESIS;
+    // The history upgrade's receipt is moved by `ledger-rule.ts`; every event is copied with its current names.
+    case "spine_events":
+      return synthesizeHistoryTokenNames;
+    default:
+      return;
+  }
+}
+
+/** Source columns that the target lacks and that hold a value: moving the table would lose it. */
+function lostColumns(sqlite: SqliteSource, tableName: string, columns: readonly string[]): string[] {
+  const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+  return columns.filter(
+    (column) =>
+      sqlite.handle.prepare(`SELECT 1 FROM ${quoted(tableName)} WHERE ${quoted(column)} IS NOT NULL LIMIT 1`).get() !==
+      undefined
+  );
+}
+
+/** Decide every table before the first write, so that a table that cannot be moved whole stops the move here. */
+function planTableMoves(sqlite: SqliteSource, targetTables: readonly TableMeta[], output: OutputOptions): TableMove[] {
+  const sourceTables = listSourceTables(sqlite.handle);
+  const manifests = sourceTables.has("connectors") ? loadConnectorManifests(sqlite.handle) : new Map<string, Manifest>();
+  const moves: TableMove[] = [];
+  for (const target of targetTables) {
+    const { name } = target;
+    if (DERIVED_TABLES.has(name)) {
+      emit("copy-skip", { reason: "Derived table: rebuilt by runtime on first boot", table: name }, output);
+      continue;
+    }
+    if (!sourceTables.has(name)) {
+      emit("copy-skip", { reason: "Table missing from source", table: name }, output);
+      continue;
+    }
+    const sourceColumns = new Set(describeSourceColumns(sqlite.handle, name).map((column) => column.name));
+    const targetColumns = new Set(target.columns.map((column) => column.name));
+    const lost = lostColumns(sqlite, name, [...sourceColumns].filter((column) => !targetColumns.has(column)));
+    if (lost.length > 0) {
+      throw new Error(`${name}: the target has no column for ${lost.join(", ")}. Nothing was moved.`);
+    }
+    const filled: string[] = [];
+    const columns = target.columns.filter((column) => {
+      if (sourceColumns.has(column.name)) {
+        return true;
+      }
+      const kind = classifyMissingTargetColumn(column, name);
+      if (kind === "hard-drift") {
+        throw new Error(`${name}: the source has no column ${column.name}, which the target requires. Nothing was moved.`);
+      }
+      filled.push(column.name);
+      return kind === "synthesized";
+    });
+    emit(
+      "copy-plan",
+      { columns: columns.length, filledByTarget: filled, table: name, treatment: TABLE_TREATMENTS[name] },
+      output
+    );
+    const synthesize = synthesizerFor(name, manifests);
+    const table = { ...target, columns };
+    moves.push({ name, table, transform: buildRowTransformer(table, undefined, synthesize ? { synthesize } : {}) });
+  }
+  return moves;
+}
+
+async function copyTable(
+  client: PoolClient,
+  sqlite: SqliteSource,
+  { name, table, transform }: TableMove,
+  { batchSize, dryRun, json, quiet }: Pick<ExecuteCommandOptions, "batchSize" | "dryRun" | "json" | "quiet">,
+  extractions: ExtractionSink | null
+): Promise<number> {
+  const columnNames = table.columns.map((column) => column.name);
+  let rowCount = 0;
+  emit("copy-start", { table: name, totalColumns: columnNames.length }, { json, quiet });
+  try {
+    for (const batch of streamRows(sqlite.handle, name, batchSize)) {
+      const transformed = batch.map((row) => transform(row));
+      if (!dryRun) {
+        // biome-ignore lint/performance/noAwaitInLoops: one connection, and a batch at a time in memory.
+        await insertBatch(client, name, columnNames, transformed);
+      }
+      // Any binary extractions of this batch go into the same transaction. No-op for clean rows, the common case.
+      await extractions?.persistQueued(client);
+      rowCount += batch.length;
+      emit("copy-progress", { rowsProcessed: rowCount, table: name }, { json, quiet });
+    }
+  } catch (error) {
+    throw new Error(`${name}: ${errorMessage(error)}`, { cause: error });
+  }
+  emit("copy-end", { rowCount, table: name }, { json, quiet });
+  return rowCount;
+}
+
+async function compareTable(
+  client: PoolClient,
+  sqlite: SqliteSource,
+  { name, table, transform }: TableMove,
+  { batchSize, json, jsonbNulPolicy, quiet }: Pick<ExecuteCommandOptions, "batchSize" | "json" | "jsonbNulPolicy" | "quiet">
+): Promise<void> {
+  const result = await compareMovedTable(
+    client,
+    name,
+    table.columns,
+    streamRows(sqlite.handle, name, batchSize),
+    transform
+  ).catch((error: unknown) => {
+    throw new Error(`${name}: could not be compared: ${errorMessage(error)}`, { cause: error });
+  });
+  // Extracted binary texts are new rows here: they were part of a record in the source.
+  const mayGrow = jsonbNulPolicy === "migrate-to-blobs" && (name === "blobs" || name === "blob_bindings");
+  if (!(result.equal || (mayGrow && result.onlyInSource === 0))) {
+    throw new Error(
+      `${name}: the two databases differ (${result.sourceRows} rows in SQLite, ${result.targetRows} in PostgreSQL, ` +
+        `${result.onlyInSource} only in SQLite, ${result.onlyInTarget} only in PostgreSQL). ` +
+        "The move was undone. Do not use the target. Keep the SQLite file."
+    );
+  }
+  emit("compare-end", { equal: true, sourceRows: result.sourceRows, table: name, targetRows: result.targetRows }, { json, quiet });
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // execute command
 // ─────────────────────────────────────────────────────────────────────────
 
@@ -694,7 +856,11 @@ async function executeCommand({
     }
     const { locked, reason } = sqlite.lock;
     if (locked) {
-      emitError(`SQLite locked (${reason}). Abort.`, { json, quiet });
+      emitError(
+        `SQLite locked (${reason}). Nothing was changed. Stop the server first. If an earlier move was stopped by ` +
+          "force, start the server on the SQLite file once, stop it again, and repeat the move.",
+        { json, quiet }
+      );
       process.exit(1);
     }
 
@@ -712,166 +878,36 @@ async function executeCommand({
     }
 
     const startTime = Date.now();
-    const sourceTables = listSourceTables(sqlite.handle);
+    // One state of the source for the whole run: the copy and the comparison read it at different times.
+    sqlite.handle.prepare("BEGIN").run();
+    const moves = planTableMoves(sqlite, await describeTargetTables(pool, TABLES), { json, quiet });
+
+    // One transaction for everything. A move that is stopped, by an error, a difference or a power cut, leaves the
+    // target as empty as it was, and the same command can be given again.
     let totalCopied = 0;
-
-    // Load connector manifests once for use with records table
-    const manifests = loadConnectorManifests(sqlite.handle);
-
-    await TABLES.reduce(async (previous, table) => {
-      await previous;
-      if (DERIVED_TABLES.has(table.name)) {
-        emit(
-          "copy-skip",
-          {
-            reason: "Derived table: rebuilt by runtime on first boot",
-            table: table.name,
-          },
-          { json, quiet }
-        );
+    let stats = getMigrationStats();
+    await withTx(pool, async (client) => {
+      const names = moves.map((move) => move.name);
+      const putBack = dryRun ? null : await letRowsArriveAsTheyAre(client, names);
+      for (const move of moves) {
+        // biome-ignore lint/performance/noAwaitInLoops: the order of the tables is the order of their foreign keys.
+        totalCopied += await copyTable(client, sqlite, move, { batchSize, dryRun, json, quiet }, extractionSinkHelper);
+      }
+      stats = getMigrationStats();
+      // The comparison converts every row a second time; what that extracts is already stored.
+      setExtractionSink(null);
+      if (!putBack) {
         return;
       }
-
-      if (!sourceTables.has(table.name)) {
-        emit(
-          "copy-skip",
-          {
-            reason: "Table missing from source",
-            table: table.name,
-          },
-          { json, quiet }
-        );
-        return;
+      await putBack();
+      await alignCopiedIdCounters(client, names);
+      for (const move of moves) {
+        await compareTable(client, sqlite, move, { batchSize, json, jsonbNulPolicy, quiet });
       }
-
-      // Get source column names for drift-tolerant migration
-      const sourceColumns = describeSourceColumns(sqlite.handle, table.name);
-      const sourceColNames = new Set(sourceColumns.map((c) => c.name));
-
-      // Compute the migration plan (which columns copy, which are NULL-filled)
-      const plan = getMigratableColumns(table, sourceColNames);
-      const copiedCount = plan.filter((p) => p.mode === "copy").length;
-      const nullFilledCount = plan.filter((p) => p.mode === "null").length;
-      const nullFilledColumns = plan.filter((p) => p.mode === "null").map((p) => p.name);
-
-      // Detect dropped source columns (will be silently ignored by transformer)
-      const droppedSourceColumns = Array.from(sourceColNames).filter(
-        (name) => !table.columns.some((col) => col.name === name)
-      );
-
-      emit(
-        "copy-start",
-        {
-          copied: copiedCount,
-          nullFilled: nullFilledCount,
-          nullFilledColumns,
-          table: table.name,
-          totalColumns: table.columns.length,
-        },
-        { json, quiet }
-      );
-
-      if (droppedSourceColumns.length > 0) {
-        emit(
-          "copy-warning",
-          {
-            droppedSourceColumns,
-            table: table.name,
-          },
-          { json, quiet }
-        );
-      }
-
-      try {
-        // For records table, create synthesize hook to derive primary_key_text and cursor_value
-        const transformerOptions: { synthesize?: SchemaSynthesizer } = {};
-        if (table.name === "records") {
-          transformerOptions.synthesize = (sqliteRow, columnName) =>
-            synthesizeRecordValue(sqliteRow, columnName, manifests);
-        }
-
-        // For blob_bindings, synthesize the new `json_path` column when
-        // the source table predates it. Legacy bindings semantically
-        // correspond to '@record' (record-level, not tied to a specific
-        // JSON Pointer in record_json). See
-        // docs/reference/binary-content-invariant-design-brief.md §4.6.
-        if (table.name === "blob_bindings") {
-          transformerOptions.synthesize = (sqliteRow, columnName) => {
-            if (columnName === "json_path") {
-              return sqliteRow.json_path ?? "@record";
-            }
-            return NO_SYNTHESIS;
-          };
-        }
-
-        if (table.name === "connector_instances") {
-          transformerOptions.synthesize = (sqliteRow, columnName) =>
-            columnName === "record_identity_generation" ? (sqliteRow.record_identity_generation ?? 0) : NO_SYNTHESIS;
-        }
-
-        // The target has no record of history that the source has yet to update (`history-token-upgrade-store.ts`), so
-        // every event is copied with its current names.
-        if (table.name === "spine_events") {
-          transformerOptions.synthesize = synthesizeHistoryTokenNames;
-        }
-
-        const transformer = buildRowTransformer(table, sourceColNames, transformerOptions);
-        let rowCount = 0;
-
-        await withTx(pool, async (client) => {
-          async function copyNext(iterator: Generator<Record<string, RawValue>[]>): Promise<void> {
-            const next = iterator.next();
-            if (next.done) {
-              return;
-            }
-            const batch = next.value;
-            const transformed = batch.map((row) => transformer(row));
-
-            if (!dryRun) {
-              const columnNames = table.columns.map((c) => c.name);
-              await insertBatch(client, table.name, columnNames, transformed);
-            }
-
-            // Persist any binary extractions emitted during this batch
-            // inside the same transaction so the records and their
-            // blob_bindings commit atomically. No-op if no extractions
-            // were queued (clean rows are the common case).
-            if (extractionSinkHelper) {
-              await extractionSinkHelper.persistQueued(client);
-            }
-
-            rowCount += batch.length;
-            totalCopied += batch.length;
-
-            emit(
-              "copy-progress",
-              {
-                rowsProcessed: rowCount,
-                table: table.name,
-              },
-              { json, quiet }
-            );
-            await copyNext(iterator);
-          }
-          await copyNext(streamRows(sqlite.handle, table.name, batchSize));
-        });
-
-        emit(
-          "copy-end",
-          {
-            rowCount,
-            table: table.name,
-          },
-          { json, quiet }
-        );
-      } catch (err) {
-        emitError(`${table.name}: ${errorMessage(err)}`, { json, quiet });
-        process.exit(1);
-      }
-    }, Promise.resolve());
+      await applyLedgerRule(client, sqlite.ledger, new Date().toISOString());
+    });
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
-    const stats = getMigrationStats();
 
     let summaryMessage = `Migration complete: ${totalCopied} rows in ${elapsed}s`;
     if (dryRun) {

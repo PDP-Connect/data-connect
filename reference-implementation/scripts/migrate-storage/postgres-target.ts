@@ -14,6 +14,7 @@ import type { Pool as PgPool, PoolClient } from "pg";
 import { Pool } from "pg";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../../server/postgres-storage.ts";
 import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
+import type { ColumnMeta, TableMeta } from "./schema.ts";
 import type { RawValue } from "./transformers.ts";
 
 type SqlValue = RawValue;
@@ -107,6 +108,105 @@ export async function bootstrapTargetSchema(databaseUrl: string): Promise<void> 
  */
 export async function closeTargetSchema() {
   await closePostgresStorage();
+}
+
+type Queryable = Pick<PoolClient, "query">;
+
+/**
+ * The given tables with the columns that the target really has. The CREATE TABLE text that `schema.ts` reads lacks every
+ * column a later version added with ALTER TABLE, and a column that is not listed is not moved.
+ */
+export async function describeTargetTables(client: Queryable, tables: readonly TableMeta[]): Promise<TableMeta[]> {
+  const { rows } = await client.query<{
+    column_name: string;
+    data_type: string;
+    has_default: boolean;
+    nullable: boolean;
+    table_name: string;
+  }>(
+    `SELECT table_name, column_name, data_type, is_nullable = 'YES' AS nullable,
+            (column_default IS NOT NULL OR is_identity = 'YES') AS has_default
+       FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = ANY($1::text[]) AND is_generated = 'NEVER'
+      ORDER BY table_name, ordinal_position`,
+    [tables.map((table) => table.name)]
+  );
+  const columns = new Map<string, ColumnMeta[]>();
+  for (const row of rows) {
+    const type = row.data_type.toUpperCase();
+    const list = columns.get(row.table_name) ?? [];
+    list.push({
+      boolean: type === "BOOLEAN",
+      bytea: type === "BYTEA",
+      hasDefault: row.has_default,
+      jsonb: type === "JSONB",
+      name: row.column_name,
+      nullable: row.nullable,
+      pgType: type,
+      sqliteType: "",
+      timestamp: type.startsWith("TIMESTAMP"),
+    });
+    columns.set(row.table_name, list);
+  }
+  return tables.map((table) => {
+    const found = columns.get(table.name);
+    if (!found) {
+      throw new Error(`The target has no table "${table.name}"`);
+    }
+    return { ...table, columns: found };
+  });
+}
+
+function quoted(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+/**
+ * Let rows arrive exactly as the source has them, for the length of the caller's transaction:
+ * - The target's triggers stay silent. They answer to a server's writes: they would count a source as changed once per
+ *   copied record and stamp copied history events. The ones that count live records keep running, because the target
+ *   starts with no counts.
+ * - A foreign key from a table to itself is checked at the end, because an import batch can name a later one.
+ *
+ * The returned function puts both back and checks those foreign keys. A rollback puts them back too.
+ */
+export async function letRowsArriveAsTheyAre(
+  client: Queryable,
+  tableNames: readonly string[]
+): Promise<() => Promise<void>> {
+  const triggers = await client.query<{ name: string; table_name: string }>(
+    `SELECT c.relname AS table_name, t.tgname AS name
+       FROM pg_catalog.pg_trigger t
+       JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[]) AND NOT t.tgisinternal
+        AND t.tgenabled = 'O' AND NOT starts_with(t.tgname, 'pdpp_record_live_counts')
+      ORDER BY 1, 2`,
+    [tableNames]
+  );
+  const selfReferences = await client.query<{ name: string; table_name: string }>(
+    `SELECT c.relname AS table_name, k.conname AS name
+       FROM pg_catalog.pg_constraint k
+       JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[])
+        AND k.contype = 'f' AND k.confrelid = k.conrelid AND NOT k.condeferrable
+      ORDER BY 1, 2`,
+    [tableNames]
+  );
+  const alter = async (rows: typeof triggers.rows, change: (name: string) => string): Promise<void> => {
+    for (const row of rows) {
+      // biome-ignore lint/performance/noAwaitInLoops: one connection, one transaction.
+      await client.query(`ALTER TABLE ${quoted(row.table_name)} ${change(quoted(row.name))}`);
+    }
+  };
+  await alter(triggers.rows, (name) => `DISABLE TRIGGER ${name}`);
+  await alter(selfReferences.rows, (name) => `ALTER CONSTRAINT ${name} DEFERRABLE INITIALLY DEFERRED`);
+  return async () => {
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+    await alter(selfReferences.rows, (name) => `ALTER CONSTRAINT ${name} NOT DEFERRABLE`);
+    await alter(triggers.rows, (name) => `ENABLE TRIGGER ${name}`);
+  };
 }
 
 /**
