@@ -1646,8 +1646,13 @@ async function indexLexicalChangesForStream({
 }
 
 /** Do one write of a pass that has no size of its own, with the same second tries as a page. */
-async function writeWithRetries(pages: PageTurns, write: () => Promise<void>): Promise<void> {
-  await runWithinStatementBudget({ chunkSize: 1 }, 1, write, (failures) => waitToRetryPage(pages, failures));
+async function writeWithRetries(pages: PageTurns, write: () => Promise<void>, losesWork = true): Promise<void> {
+  await runWithinStatementBudget(
+    { chunkSize: 1 },
+    1,
+    write,
+    async (failures, refusal) => (refusal === "too_slow" || losesWork) && (await waitToRetryPage(pages, failures))
+  );
 }
 
 /**
@@ -2141,17 +2146,21 @@ async function backfillLexicalStream({
     // written before the first page replaces an entry.
     const unfinishedFingerprint = "lexical-rebuild-incomplete";
     if (persistedFingerprint !== unfinishedFingerprint || savedPosition !== null) {
-      await publishLexicalPass({
-        connectorId,
-        connectorInstanceId,
-        fieldsFingerprint: unfinishedFingerprint,
-        generation,
-        mStream,
-        resetEpoch,
-        stream,
-        // As everywhere: a stream without a position was never complete.
-        throughVersion: null,
-      });
+      await writeWithRetries(pages, () =>
+        publishLexicalPass({
+          connectorId,
+          connectorInstanceId,
+          fieldsFingerprint: unfinishedFingerprint,
+          generation,
+          mStream,
+          resetEpoch,
+          stream,
+          // As everywhere: a stream without a position was never complete.
+          throughVersion: null,
+        }),
+        // The first write of the pass: behind a busy source it ends here, as a first page does.
+        isPostgresStorageBackend() && checksContent
+      );
     }
   }
 
