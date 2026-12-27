@@ -3216,10 +3216,10 @@ function healthClassifyingRun(
  * it performs no forward/list-pass inventory scan and its own
  * `collection_facts` is ALWAYS `null` — not because measurement failed, but
  * because none was attempted. A connector with a durable non-pressure
- * recovery backlog (e.g. a large attachment-hydration queue) is dispatched
- * `recovery_only` on every scheduled/unscoped-manual run for as long as that
- * backlog persists (`resolveEffectiveRecoveryOnly`,
- * `runtime/controller.ts`), so treating its terminal success as "no coverage
+ * recovery backlog (e.g. a large attachment-hydration queue) gets
+ * `recovery_only` runs between its schedule's slots for as long as that
+ * backlog persists (`runtime/recovery-due.ts`), so its newest run is often one
+ * of them, and treating its terminal success as "no coverage
  * evidence" would starve every OTHER stream's coverage indefinitely — even
  * though those streams were never touched by the run and their last real
  * measurement still stands. This is strictly narrower than the failure

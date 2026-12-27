@@ -18,18 +18,25 @@
  * Owns:
  *   - evaluateBackoffDispatch — the main per-tick dispatch decision
  *   - resolveCooldownSkip     — one-shot cooling-off skip dedup
- *   - probeLastSuccessfulRunAt / probeSourcePressureGaps /
- *     probeNonPressureRecoverableCount — fail-open/fail-closed store probes
+ *   - probeNewestRuns / probeSourcePressureGaps / detailsAreDue —
+ *     fail-open/fail-closed store probes
  *
  * Does NOT own: launchRun / executeRun (run-executor), pre-run gate
  * (scheduler/pre-run-gate.ts), timer ownership (startScheduledLoops in shell).
  */
 
-import { type HistoryImport, historyPauseMs } from "../../lib/history-import.ts";
+import {
+  type HistoryImportRun,
+  historyImport,
+  historyPauseMs,
+  lastSuccessfulReadingAt,
+  newestRun,
+} from "../../lib/history-import.ts";
 import { RESTART_TERMINAL_REASONS } from "../../lib/restart-reasons.ts";
 import { savingStopStep } from "../../lib/sync-cause.ts";
 import { QUEUED_BEFORE_UPGRADE_REASON } from "../../server/schedule-generation.ts";
-import { filterFreshPressureRows, resolveRecoveryFirstMode } from "../recovery-decision.ts";
+import { filterFreshPressureRows } from "../recovery-decision.ts";
+import { lastRecoveryTurn } from "../recovery-due.ts";
 import {
   type BackoffDecision,
   computeNextRunWithBackoff,
@@ -39,11 +46,9 @@ import {
 import type {
   ConnectorSchedule,
   DispatchEscalationHandler,
-  GetForwardEvidenceDebtHandler,
   GetHistoryImportHandler,
-  GetLastSuccessfulRunAtHandler,
+  GetNextDetailTurnAtHandler,
   GetSavingStopHandler,
-  GetNonPressureRecoverableCountHandler,
   GetSourcePressureGapsHandler,
   HasLegacySchedulerEventMarkerHandler,
   RunRecord,
@@ -69,6 +74,9 @@ export interface DispatchGovernorRuntimeState {
   readonly announcedBackoffClass: Map<string, string>;
   readonly announcedBlockedClass: Map<string, string>;
   readonly history: RunRecord[];
+  /** When this process last ended a run for left-over details, also one that could not start and so left no stored run. */
+  readonly lastRecoveryTime: Map<string, number>;
+  /** When a run last read the source: the anchor of its schedule. Runs for left-over details do not move it. */
   readonly lastRunTime: Map<string, number>;
   readonly notifiedCooldownIdentity: Map<string, string>;
 }
@@ -83,11 +91,10 @@ export interface DispatchGovernorDeps {
    * ordinal is stored on the run. Absent means nothing is resumed.
    */
   getSavingStop?: GetSavingStopHandler;
-  /** The older history still coming in for this source; `null` when none is. Absent means only the schedule starts runs. */
+  /** The source's newest runs. Absent means only the schedule starts runs. */
   getHistoryImport?: GetHistoryImportHandler;
-  getForwardEvidenceDebt: GetForwardEvidenceDebtHandler;
-  getLastSuccessfulRunAt: GetLastSuccessfulRunAtHandler;
-  getNonPressureRecoverableCount: GetNonPressureRecoverableCountHandler;
+  /** Absent means left-over details get no run of their own. */
+  getNextDetailTurnAt?: GetNextDetailTurnAtHandler;
   getSourcePressureGaps: GetSourcePressureGapsHandler;
   hasLegacySchedulerEventMarker?: HasLegacySchedulerEventMarkerHandler;
   onHumanRequiredStateEscalation: DispatchEscalationHandler;
@@ -606,22 +613,13 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     escalationLedger: ledger = createEscalationLedger(),
     getSavingStop,
     getHistoryImport,
-    getForwardEvidenceDebt,
-    getLastSuccessfulRunAt,
-    hasLegacySchedulerEventMarker = async () => false,
-    getNonPressureRecoverableCount,
+    getNextDetailTurnAt,
     getSourcePressureGaps,
+    hasLegacySchedulerEventMarker = async () => false,
     onHumanRequiredStateEscalation,
     runtime,
   } = deps;
 
-  // Read the durable cross-path "latest successful run at" projection so the
-  // back-off gate can clear a stale failure streak when a genuine success has
-  // occurred since (on ANY trigger, including a manual `controller.runNow` the
-  // scheduler never recorded in its own history). A probe failure returns
-  // `null` (no evidence) — this probe may only ever SURFACE a real success to
-  // break a wedge, never fabricate one (which would suppress a legitimate
-  // back-off).
   // A look-up that fails resumes nothing: the next tick asks again.
   async function probeSavingStop(connectorId: string, connectorInstanceId: string, ownerSubjectId: string) {
     try {
@@ -632,25 +630,15 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     }
   }
 
-  // A look-up that fails starts nothing early: the ordinary schedule still holds and the next tick asks again.
-  async function probeHistoryImport(connectorInstanceId: string, schedule: ConnectorSchedule): Promise<HistoryImport | null> {
+  // A look-up that fails starts nothing early and clears no failure streak: the ordinary schedule still holds and the
+  // next tick asks again.
+  async function probeNewestRuns(connectorInstanceId: string, schedule: ConnectorSchedule): Promise<readonly HistoryImportRun[]> {
     try {
-      return (await getHistoryImport?.(connectorInstanceId, schedule.ownerSubjectId)) ?? null;
+      return (await getHistoryImport?.(connectorInstanceId, schedule.ownerSubjectId)) ?? [];
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] history-import probe failed for ${connectorInstanceId}: ${message}`);
-      return null;
-    }
-  }
-
-  async function probeLastSuccessfulRunAt(connectorId: string, connectorInstanceId: string, ownerSubjectId: string): Promise<number | null> {
-    try {
-      const observed = await getLastSuccessfulRunAt(connectorId, connectorInstanceId, ownerSubjectId);
-      return typeof observed === "number" && Number.isFinite(observed) ? observed : null;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] last-success probe failed for ${connectorId}: ${message}`);
-      return null;
+      console.error(`[scheduler] newest-runs probe failed for ${connectorInstanceId}: ${message}`);
+      return [];
     }
   }
 
@@ -672,48 +660,32 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     }
   }
 
-  // Count durable pending detail gaps whose reason is NOT source pressure
-  // (SLVP-ideal §4.3). These are the `run_cap_deferred`/`retry_exhausted` gaps
-  // the source-pressure cooldown must NOT govern. A non-zero count makes a
-  // cooldown-deferred tick eligible for a recovery-only launch.
-  //
-  // Fail-CLOSED to 0 (no recovery launch) on probe error: unlike the pressure
-  // probe (which fails open so an unreadable store cannot silently pause a
-  // schedule), here a false positive would launch a run INTO an active cooldown
-  // window. When unsure whether recovery work exists, do not bypass the
-  // cooldown — the next clean tick recovers it.
-  async function probeNonPressureRecoverableCount(connectorId: string, connectorInstanceId: string): Promise<number> {
-    try {
-      const observed = await getNonPressureRecoverableCount(connectorId, connectorInstanceId);
-      return Number.isFinite(observed) && observed > 0 ? observed : 0;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] non-pressure recovery probe failed for ${connectorId}: ${message}`);
-      return 0;
-    }
-  }
+  // Details change only when a run touches them, so an answer stands until its time comes or another run has ended. A
+  // backlog whose details all wait is walked once per run, not at every tick.
+  const detailTurns = new Map<string, { readonly afterRunAt: number; readonly at: number }>();
 
-  // Read whether this connection currently has forward-evidence debt (its
-  // terminal facts are not current, or are older than
-  // `forwardEvidenceMaxAgeMs`) — the bound on recovery-first selection
-  // (`resolveRecoveryFirstMode`'s `forwardEvidenceDebt` input; design:
-  // recovery-first SHALL NOT starve forward evidence).
-  //
-  // Fail-CLOSED to `false` (no debt) on probe error, mirroring the
-  // non-pressure recovery probe's stance: a false positive here would divert
-  // a tick to forward collection on every failure of this probe, which is a
-  // strictly worse failure mode than occasionally missing one debt-bounded
-  // forward run. The next clean tick re-evaluates.
-  async function probeForwardEvidenceDebt(
+  // Fail-CLOSED (no run) on error: unlike the pressure probe (which fails open so an unreadable store cannot silently
+  // pause a schedule), a false positive here would start a run INTO an active cooldown window.
+  async function detailsAreDue(
     connectorId: string,
     connectorInstanceId: string,
-    scheduleIntervalMs: number
+    runs: readonly HistoryImportRun[],
+    afterRunAt: number,
+    now: number
   ): Promise<boolean> {
+    const known = detailTurns.get(connectorInstanceId);
+    if (known && known.afterRunAt === afterRunAt && now < known.at) {
+      return false;
+    }
     try {
-      return Boolean(await getForwardEvidenceDebt(connectorId, connectorInstanceId, scheduleIntervalMs));
+      const at =
+        (await getNextDetailTurnAt?.(connectorId, connectorInstanceId, lastRecoveryTurn(runs), now)) ??
+        Number.POSITIVE_INFINITY;
+      detailTurns.set(connectorInstanceId, { afterRunAt, at });
+      return at <= now;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
+      console.error(`[scheduler] left-over details probe failed for ${connectorId}: ${message}`);
       return false;
     }
   }
@@ -966,7 +938,9 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     const connectorId = schedule.connectorId;
     const key = runtimeKey(schedule);
-    const history = runtime.history.filter((r) => (r.connectorInstanceId || r.connectorId) === key);
+    // Runs for left-over details are no evidence about reading: a success among them must not clear a failure streak,
+    // and a failure must not hold the next reading back.
+    const history = runtime.history.filter((r) => (r.connectorInstanceId || r.connectorId) === key && !r.recoveryOnly);
     // `scheduler_last_run_times` and `run_history` (renamed from
     // `scheduler_run_history`) are persisted through separate writes. If a
     // process is killed between them — or if an older runtime never wrote
@@ -981,7 +955,8 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // invisible to `history` (only the scheduler's own dispatches land there).
     // Threading it into the back-off math lets a genuine recent success clear an
     // otherwise-immortal failure streak so automation resumes — the live wedge.
-    const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key, schedule.ownerSubjectId);
+    const runs = await probeNewestRuns(key, schedule);
+    const lastSuccessAtMs = lastSuccessfulReadingAt(runs);
     const decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
     const scheduleAnchor = resolveScheduleAnchor(lastRun, lastSuccessAtMs, now);
 
@@ -1011,86 +986,11 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     );
     const cooldownDefers = isSourcePressureCooldownDeferring(cooldown, now);
 
-    const elapsed = now - scheduleAnchor;
-    const intervalElapsed = elapsed >= decision.effectiveIntervalMs;
-    // Forward-walk eligibility: gated by BOTH the failure-backoff interval AND
-    // the source-pressure cooldown. New source-touching work (the forward walk
-    // and its list-phase fetches) must respect both governors.
-    let eligible = intervalElapsed && !cooldownDefers;
-
-    // ─── Recovery-only eligibility (SLVP-ideal §4.3) ────────────────────────
-    // Recovery of NON-source-pressure pending gaps (`run_cap_deferred` /
-    // `retry_exhausted`) is a separate, work-conserving sub-flow. NEITHER
-    // governor has a claim over it:
-    //   - the source-pressure cooldown is reason-discriminated (reads only
-    //     `upstream_pressure`/`rate_limited`), so it must not block non-pressure
-    //     recovery (the live 942-gap head-of-line-blocking stall);
-    //   - the failure-backoff `effectiveIntervalMs` is ALSO not a valid gate
-    //     here. On this live connection a stale failure streak (months-old
-    //     `failed` runs, never cleared because every tick since only `skipped`)
-    //     inflated `effectiveIntervalMs` to 16h, deadlocking the connection:
-    //     the backoff blocks the run, so no successful run ever clears the
-    //     streak. Draining already-deferred non-pressure gaps cannot worsen a
-    //     failure streak or re-pressure a hot bucket, so it must proceed on a
-    //     minimal RECOVERY CADENCE (one base schedule interval), independent of
-    //     both governors. The connector drains recovery-before-forward-walk and
-    //     returns BEFORE the forward walk (riding the same pacer/circuit, so it
-    //     still backs off on 429 and re-defers — not a raw-fetch bypass).
-    // A genuinely `blocked` connection is still excluded below (nothing safe to
-    // recover until the owner re-auths).
-    //
-    // Recovery-first: bounded existing recovery work takes priority over new
-    // forward-walk work, not just over an otherwise-ineligible tick. Without
-    // this, a tick where BOTH the forward walk is due AND eligible non-pressure
-    // recovery gaps exist always launches ordinary forward collection — the
-    // live 10,264-gap Gmail stall, where a due manual/ordinary run claimed a
-    // fresh forward-walk page and made no bounded recovery progress for
-    // 5+ minutes while a huge non-pressure backlog sat untouched. Checking the
-    // recovery probe unconditionally on `recoveryCadenceElapsed` (rather than
-    // only `!eligible`) lets bounded recovery win the tick whenever it is due,
-    // regardless of ordinary forward-walk eligibility; forward collection still
-    // runs normally once no eligible recovery remains (probe returns 0).
-    // Recovery also needs the configuration store, so an outage backs off
-    // both kinds of launch on the same schedule.
-    const recoveryCadenceElapsed =
-      decision.reasonClass === RUN_CONFIG_STORE_FAILURE_CLASS ? intervalElapsed : elapsed >= scheduleIntervalMs;
+    // Reading the source (its lists, and whatever details the run gets to) respects BOTH governors: the failure
+    // back-off's interval and the source-pressure cooldown. When both allow it, the slot always reads.
+    const slotDue = now - scheduleAnchor >= decision.effectiveIntervalMs;
+    let eligible = slotDue && !cooldownDefers;
     let recoveryOnly = false;
-    if (recoveryCadenceElapsed) {
-      const nonPressureRecoverable = await probeNonPressureRecoverableCount(connectorId, key);
-      const nonPressureRecoveryEligible = nonPressureRecoverable > 0;
-      // Forward-evidence-debt bound (fix-pre-provenance-terminal-generation-
-      // semantics): only probed when recovery would otherwise win the tick —
-      // an unbounded recovery-first default could starve forward evidence
-      // indefinitely (live: Gmail's last fact-carrying forward run was 5+
-      // days and ~640 runs ago). Debt diverts THIS tick to forward
-      // collection; recovery-first resumes once fresh evidence lands.
-      const forwardEvidenceDebt = nonPressureRecoveryEligible
-        ? await probeForwardEvidenceDebt(connectorId, key, scheduleIntervalMs)
-        : false;
-      // Shared policy (recovery-decision.ts): a scheduled tick is always an
-      // implicit, unscoped dispatch, so eligible non-pressure recovery work
-      // wins the tick over fresh forward-walk work, unless forward evidence
-      // is already in debt.
-      const recoveryFirst = resolveRecoveryFirstMode({ forwardEvidenceDebt, nonPressureRecoveryEligible });
-      if (recoveryFirst) {
-        eligible = true;
-        recoveryOnly = true;
-      } else if (nonPressureRecoveryEligible && forwardEvidenceDebt && !eligible) {
-        // Debt selected forward collection over recovery-first, but forward
-        // is NOT otherwise eligible this tick (`eligible` here is still just
-        // `intervalElapsed && !cooldownDefers` — the failure-backoff/cooldown
-        // gate, computed above `recoveryOnly`'s block). Dispatching nothing
-        // would regress the documented recovery-cadence anti-deadlock (a
-        // failure-streak-inflated `effectiveIntervalMs` can run to 16h+,
-        // during which this branch would otherwise fire on every tick): the
-        // debt bound may only PREFER forward when forward is genuinely
-        // permitted; it must never become a backoff/cooldown bypass for
-        // forward work, and it must never halt recovery's own independent
-        // cadence. Fall back to recovery-only exactly as if no debt existed.
-        eligible = true;
-        recoveryOnly = true;
-      }
-    }
 
     // A sync that stopped because DataConnect could not save is DataConnect's fault, not the source's and not the
     // person's to repeat: resume it after a pause, whatever started it and whenever the schedule's next check is. The
@@ -1108,20 +1008,48 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       }
     }
 
-    // A long history is read in parts. While the newest run says more is waiting, start the next part after the
-    // source's own minimum interval instead of the schedule's next check. A failed or stopped run ends this (the
-    // schedule and its back-off take over), and a source-pressure cooldown holds it like any other forward run. A
-    // source that slowed the last part down or asked a person for something in it waits for the schedule's check as well.
-    if (!(eligible || cooldownDefers)) {
-      const history = await probeHistoryImport(key, schedule);
+    // Between two slots a source may owe two more things: the next part of a long history, and details an earlier run
+    // left behind. Both wait for a pause after the source's last run of any kind, and neither moves the slots.
+    //
+    // Details once waited for a run that had time to spare, and 10,264 of them stood still because every ordinary run
+    // filled its whole time with new pages. A run of their own, between the slots, is what keeps such a backlog moving
+    // without taking a slot from reading. Which details are worth one is `nextDetailTurnAt`'s to say (recovery-due.ts).
+    if (!eligible) {
+      const last = newestRun(runs);
+      const lastRunAt = resolveScheduleAnchor(
+        Math.max(lastRun, runtime.lastRecoveryTime.get(key) ?? 0),
+        last?.endedAt ?? null,
+        now
+      );
+      const sinceLastRun = now - lastRunAt;
       const pauseMs = historyPauseMs(refreshPolicyOf(schedule.manifest));
-      const goesOn =
-        history?.state === "continuing" &&
-        !(history.running || history.askedPerson || history.slowedDown);
-      if (goesOn && now - Math.max(history.endedAt, scheduleAnchor) >= pauseMs) {
+
+      // A long history is read in parts. While the newest run says more is waiting, start the next part after the
+      // source's own minimum interval instead of the schedule's next check. A failed or stopped run ends this (the
+      // schedule and its back-off take over), and a source-pressure cooldown holds it like any other forward run. A
+      // source that slowed the last part down or asked a person for something in it waits for the schedule's check too.
+      const history = historyImport(runs);
+      const mayGoOn = last !== null && !(last.running || last.askedPerson || history?.slowedDown);
+      const historyWaits = mayGoOn && !cooldownDefers && history?.state === "continuing";
+
+      // Reading is held back: details have their own cadence of one schedule interval. Neither hold is about them: the
+      // cooldown is about pressure details only, and a failure streak that grew to 16 hours once locked a source whose
+      // details could have moved. They need the configuration store too, so an outage of that slows both down.
+      // Otherwise they fit between two slots, also for a source whose minimum interval equals its schedule.
+      let detailPauseMs = Math.min(pauseMs, scheduleIntervalMs / 2);
+      if (decision.reasonClass === RUN_CONFIG_STORE_FAILURE_CLASS) {
+        detailPauseMs = decision.effectiveIntervalMs;
+      } else if (cooldownDefers || decision.backoffApplied) {
+        detailPauseMs = scheduleIntervalMs;
+      }
+      const detailsMay = cooldownDefers || decision.backoffApplied || (mayGoOn && last.succeeded);
+      // Details an earlier part left waiting take every second run, so neither they nor the history starve.
+      const detailsTurn = detailsMay && !(historyWaits && last?.lastWasRecovery);
+      if (detailsTurn && sinceLastRun >= detailPauseMs && (await detailsAreDue(connectorId, key, runs, lastRunAt, now))) {
         eligible = true;
-        // Details an earlier part left waiting take every second run, so neither they nor the history starve.
-        recoveryOnly = !history.lastWasRecovery && (await probeNonPressureRecoverableCount(connectorId, key)) > 0;
+        recoveryOnly = true;
+      } else if (historyWaits && sinceLastRun >= pauseMs) {
+        eligible = true;
       }
     }
 

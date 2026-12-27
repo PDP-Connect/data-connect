@@ -4008,6 +4008,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // This run asked a person for something: an INTERACTION, or an ASSISTANCE that names an action for them.
   let askedPerson = false;
   const durableDetailGaps: DurableDetailGap[] = [];
+  // Streams whose left-over details this run tried, brought home or put off again. An offered detail that is in none of
+  // them came back untouched: the connector may not serve that kind.
+  const recoveryStreams = new Set<string>();
   // First-sighting idempotency for run.detail_gap_recorded: gap_ids already
   // emitted as `recorded` THIS run. Closes the resumed-run-stdout-replay edge
   // where a brand-new gap's DETAIL_GAP message could be re-processed and emit a
@@ -4406,6 +4409,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       ...(askedUnanswered ? { asked_unanswered: true } : {}),
       ...(collectionFacts ? { collection_facts: collectionFacts } : {}),
       ...(recoveryGapClosureFacts ? { recovery_gap_closure_facts: recoveryGapClosureFacts } : {}),
+      // Written also when empty: that the run touched nothing is what the scheduler needs to know.
+      ...(startRecoveryOnly ? { recovery_streams: [...recoveryStreams] } : {}),
       // Final adaptive rate controller state: the last `collection_rate` progress
       // payload emitted this run. Persisted on the terminal event so the reference
       // can surface it as `connection_health.collection_rate` after the run ends,
@@ -6504,6 +6509,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (leasedGap) {
         allServedGapLeases.delete(leasedGap.gapId);
+        recoveryStreams.add(gapStream);
       }
       return storedGap as DurableDetailGap;
     }
@@ -6733,6 +6739,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         allServedGapLeases.delete(recoveredGapId);
       }
       durableDetailGaps.push(recoveredGap);
+      recoveryStreams.add(recoveredStream);
       await emitDetailGapRecovered(recoveredGap);
       onProgress({ ...msg, status: "recovered" });
     }
@@ -7114,6 +7121,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         throw new Error("Detail-gap attempt lease was lost before durable accounting");
       }
       lease.attempted = true;
+      recoveryStreams.add(msg.stream as string);
       onProgress({ ...msg, status: "attempted" });
     }
 
@@ -7985,6 +7993,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const exposeConnectorExitDiagnostic = finalStatus === "failed" && !doneMessage;
       return {
         checkpoint_summary: buildCheckpointSummary(),
+        ...(startRecoveryOnly ? { recovery_streams: [...recoveryStreams] } : {}),
         detail_gaps: durableDetailGaps.map((gap) => ({
           gap_id: gap.gap_id,
           reason: gap.reason ?? null,

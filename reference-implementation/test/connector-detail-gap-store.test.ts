@@ -2565,6 +2565,37 @@ test(
 );
 
 test(
+  "a detail run names the streams it worked on, and none when the connector ignores what it was offered",
+  withTempDb(async (dir) => {
+    const store = createSqliteConnectorDetailGapStore();
+    const namedStreams = async (connector: ConnectorHandle, recoveryOnly: boolean): Promise<unknown> => {
+      try {
+        const result = await runConnectorWithGapStore({
+          admitRunConnection: fakeAdmitRunConnection(),
+          connectorId: "chatgpt",
+          connectorPath: connector.connectorPath,
+          detailGapStore: store,
+          grantId: "grant_1",
+          manifest: { streams: [{ name: "messages" }] },
+          // biome-ignore lint/suspicious/noEmptyBlockStatements: intentional no-op test double represents an optional side effect.
+          onProgress: () => {},
+          ownerToken: "owner",
+          persistState: false,
+          recoveryOnly,
+        });
+        return (result as { recovery_streams?: readonly string[] }).recovery_streams;
+      } finally {
+        connector.cleanup();
+      }
+    };
+    await seedPendingDetailGaps(store, 2);
+    assert.deepEqual(await namedStreams(createStartCaptureConnector(join(dir, "ignored.json")), true), []);
+    assert.deepEqual(await namedStreams(createPagedRecoveryConnector(join(dir, "served.json")), true), ["messages"]);
+    assert.equal(await namedStreams(createStartCaptureConnector(join(dir, "ordinary.json")), false), undefined);
+  })
+);
+
+test(
   "recovered gap preserves incremented attempt_count after DETAIL_GAP_RECOVERED",
   withTempDb(async () => {
     const store = createSqliteConnectorDetailGapStore();

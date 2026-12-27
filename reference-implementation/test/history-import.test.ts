@@ -17,6 +17,7 @@ import {
 	type HistoryImportRun,
 	historyImport,
 	historyPauseMs,
+	newestRun,
 	readHistoryContinuation,
 } from "../lib/history-import.ts";
 import { isSlowedDownReason } from "../runtime/recovery-reason-codes.ts";
@@ -258,16 +259,14 @@ function dispatch(
 ) {
 	const completedAt = new Date(NOW - ago).toISOString();
 	return createDispatchGovernor({
-		getForwardEvidenceDebt: () => false,
-		getHistoryImport: () => historyImport(runs ?? [run({ completedAt })]),
-		getLastSuccessfulRunAt: () => null,
-		getNonPressureRecoverableCount: () => 0,
+		getHistoryImport: () => runs ?? [run({ completedAt })],
 		getSourcePressureGaps: () => [],
 		onHumanRequiredStateEscalation: () => undefined,
 		runtime: {
 			announcedBackoffClass: new Map(),
 			announcedBlockedClass: new Map(),
 			history: [],
+			lastRecoveryTime: new Map(),
 			lastRunTime: new Map([[SOURCE, NOW - ago]]),
 			notifiedCooldownIdentity: new Map(),
 		},
@@ -293,7 +292,7 @@ test("the next part starts after the source's minimum interval though the schedu
 	const due = await dispatch(MINIMUM);
 	assert.deepEqual([due.eligible, due.recoveryOnly ?? false], [true, false]);
 	assert.equal(
-		(await dispatch(MINIMUM, { getHistoryImport: () => null })).eligible,
+		(await dispatch(MINIMUM, { getHistoryImport: () => [] })).eligible,
 		false,
 		"with nothing waiting the schedule holds",
 	);
@@ -349,7 +348,8 @@ test("a part that was told to slow down is followed at the next scheduled check,
 		true,
 		"only the newest part decides",
 	);
-	assert.equal((await dispatch(DAY, {}, [slowed])).eligible, true);
+	const aDayAgo = new Date(NOW - DAY).toISOString();
+	assert.equal((await dispatch(DAY, {}, [{ ...slowed, completedAt: aDayAgo }])).eligible, true);
 });
 
 test("runs a close cut short never hold the next part back", async () => {
@@ -391,6 +391,7 @@ test("a source that may ask a person goes on early until a run does ask, and aga
 		).eligible;
 	assert.equal(await eligible(2 * MINIMUM, quiet), true);
 	assert.equal(await eligible(2 * MINIMUM, asked, quiet), false);
+	assert.equal(newestRun([quietDetails, askedDetails])?.askedPerson, true, "no reading among them: the question still counts");
 	assert.equal(
 		await eligible(2 * MINIMUM, quietDetails, asked),
 		false,
@@ -414,11 +415,12 @@ test("a source that may ask a person goes on early until a run does ask, and aga
 	);
 	assert.equal(await eligible(2 * MINIMUM, quiet, cutWhileWaiting), true);
 	assert.equal(await eligible(2 * MINIMUM, quiet, askedDetails, asked), true);
-	assert.equal(await eligible(DAY, asked), true, "the schedule goes on");
+	const askedADayAgo = { ...asked, completedAt: new Date(NOW - DAY).toISOString() };
+	assert.equal(await eligible(DAY, askedADayAgo), true, "the schedule goes on");
 });
 
 test("left-over details take every second run, so neither they nor the history starve", async () => {
-	const waiting = { getNonPressureRecoverableCount: () => 4 };
+	const waiting = { getNextDetailTurnAt: () => NOW };
 	const at = new Date(NOW - MINIMUM).toISOString();
 	const first = await dispatch(MINIMUM, waiting);
 	assert.deepEqual([first.eligible, first.recoveryOnly], [true, true]);

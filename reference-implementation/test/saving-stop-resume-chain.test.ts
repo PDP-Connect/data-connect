@@ -40,13 +40,11 @@ function newGovernor(lastRunAt = START) {
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
     history: [],
+    lastRecoveryTime: new Map(),
     lastRunTime: new Map([[INSTANCE, lastRunAt]]),
     notifiedCooldownIdentity: new Map(),
   };
   return createDispatchGovernor({
-    getForwardEvidenceDebt: () => false,
-    getLastSuccessfulRunAt: () => null,
-    getNonPressureRecoverableCount: () => 0,
     getSavingStop: (connectorId, connectorInstanceId) => getSavingStop(connectorId, connectorInstanceId, ownerRuns),
     getSourcePressureGaps: () => [],
     onHumanRequiredStateEscalation: () => {},

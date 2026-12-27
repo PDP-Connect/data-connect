@@ -172,6 +172,8 @@ const FACTS_JSON_KEYS = [
   // The run's newest request to a person got no answer (lib/source-hold.ts).
   "asked_unanswered",
   "recovery_only",
+  // The kinds of left-over detail such a run touched (runtime/recovery-due.ts).
+  "recovery_streams",
   "collection_rate",
 ] as const;
 

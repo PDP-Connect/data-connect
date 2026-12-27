@@ -11,6 +11,10 @@ import { recordClockLabel, recordTimeValue } from "../explore/record-calendar-da
 import { ROW_TITLE_MAX_CHARS, exploreRecordRow, exploreRecordSecondParts, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
+import { RecordRunDisclosure } from "./record-run-disclosure.tsx";
+export function recordRunMemberIds(run: readonly ExplorerFeedEntry[]): string[] {
+  return run.map(entry => JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId]));
+}
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
 export function RecordRow({ entry, language, now, zone, underDayHeading = false, timeLabel, account, hideKind, hideMark = false, sourceList = false, hideSource = false }: {
   entry: ExplorerFeedEntry;
@@ -79,7 +83,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
  * Consecutive records that would all read "<Kind> from <date>", as one row. It opens in place to the
  * records themselves (`children`), so none of them becomes unreachable.
  */
-export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, underDayHeading = false, children }: {
+export function RecordRunRow({ at, connectorId, label, language, now, open, source, zone, hideMark = false, underDayHeading = false, memberIds, children }: {
   /** The newest record's time. */
   at: string;
   connectorId: string;
@@ -94,21 +98,19 @@ export function RecordRunRow({ at, connectorId, label, language, now, open, sour
   underDayHeading?: boolean;
   /** Held open while one of its records is the selected one, so keyboard selection never lands on a hidden row. */
   open?: boolean;
+  memberIds?: readonly string[];
   children: ReactNode;
 }) {
   const time = underDayHeading ? recordClockLabel(at, zone, language) : exploreRecordTime(at, now, zone, language);
   return (
-    <details className="rr-g-run" open={open}>
-      <summary className="rr-g-run__summary">
-        <Row
-          name={<span className="rr-g-record-name">{label}</span>}
-          second={<span className="rr-g-record-second">Show them</span>}
-          oneLine
-          mark={hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />}
-          time={time ? <span>{time}</span> : undefined}
-        />
-      </summary>
+    <RecordRunDisclosure memberIds={memberIds} open={open} row={{
+      name: <span className="rr-g-record-name">{label}</span>,
+      second: <span className="rr-g-record-second">Show them</span>,
+      oneLine: true,
+      mark: hideMark ? undefined : <ConnectorMark connectorId={connectorId} name={source} />,
+      time: time ? <span>{time}</span> : undefined,
+    }}>
       {children}
-    </details>
+    </RecordRunDisclosure>
   );
 }

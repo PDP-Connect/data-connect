@@ -117,3 +117,33 @@ test("the Earlier control is a labelled button, not a bare word that reads as an
     dom.window.close();
   }
 });
+
+test("a moving day boundary keeps the days already loaded without duplicates", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/sync-history" });
+  const previous = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window });
+  const root = createRoot(document.getElementById("root")!);
+  const page = (days: string[], next: string | null) => ({
+    dayItems: days.map(day => ({ day, content: <p>{day}</p> })),
+    next,
+  });
+  const render = async (days: string[], next: string | null) =>
+    act(async () => root.render(<AppendHistory initial={page(days, next)} label="Earlier" load={async cursor => {
+      assert.equal(cursor, "2026-12-03");
+      return page(["2026-12-02", "2026-12-01"], null);
+    }} />));
+  const shown = () => [...document.querySelectorAll("p")].map(p => p.textContent);
+  try {
+    await render(["2026-12-04", "2026-12-03"], "2026-12-03");
+    await act(async () => document.querySelector("button")!.click());
+    assert.deepEqual(shown(), ["2026-12-04", "2026-12-03", "2026-12-02", "2026-12-01"]);
+    await render(["2026-12-05", "2026-12-04"], "2026-12-04");
+    assert.deepEqual(shown(), ["2026-12-05", "2026-12-04", "2026-12-03", "2026-12-02", "2026-12-01"], "the displaced day remains between the new head and the loaded page");
+    await render(["2026-12-04", "2026-12-03"], "2026-12-03");
+    assert.deepEqual(shown(), ["2026-12-04", "2026-12-03", "2026-12-02", "2026-12-01"], "the head day is not duplicated if the boundary moves back");
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, previous);
+    dom.window.close();
+  }
+});

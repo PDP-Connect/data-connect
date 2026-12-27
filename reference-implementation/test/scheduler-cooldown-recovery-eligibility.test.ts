@@ -153,7 +153,7 @@ test("a source-pressure cooldown does NOT suppress the dispatch when non-pressur
       },
     ],
     // 942 stranded non-pressure (retry_exhausted) gaps waiting to drain.
-    getNonPressureRecoverableCount: () => 942,
+    getNextDetailTurnAt: () => 0,
     getSourcePressureGaps: () => [pressureGap({ attemptCount: 6 })],
     onInteraction: cancelledInteractionResponse,
     onRunComplete: (record) => completedRuns.push(record),
@@ -264,7 +264,7 @@ test("recovery fires even when a stale failure-backoff interval has NOT elapsed 
         ownerToken: "owner-token",
       },
     ],
-    getNonPressureRecoverableCount: () => 942,
+    getNextDetailTurnAt: () => 0,
     // No source-pressure gaps here — the blocker is purely the failure-backoff
     // interval, proving recovery is independent of BOTH governors.
     getSourcePressureGaps: () => [],
@@ -313,7 +313,7 @@ test("a source-pressure cooldown still suppresses the dispatch when there is NO 
         ownerToken: "owner-token",
       },
     ],
-    getNonPressureRecoverableCount: () => 0,
+    getNextDetailTurnAt: () => null,
     getSourcePressureGaps: () => [pressureGap({ attemptCount: 6 })],
     onInteraction: cancelledInteractionResponse,
     onRunComplete: (record) => completedRuns.push(record),
@@ -360,7 +360,7 @@ test("stale source-pressure rows do not re-arm the scheduler cooldown", async ()
         ownerToken: "owner-token",
       },
     ],
-    getNonPressureRecoverableCount: () => 0,
+    getNextDetailTurnAt: () => null,
     getSourcePressureGaps: () => [pressureGap({ attemptCount: 8, lastPressureAt: stalePressureAt })],
     onInteraction: cancelledInteractionResponse,
     onRunComplete: (record) => completedRuns.push(record),
@@ -385,7 +385,7 @@ test("stale source-pressure rows do not re-arm the scheduler cooldown", async ()
 // Safety: a genuinely blocked connection is NOT launched even for recovery
 // (SLVP-ideal §10-C). The probe defaults to fail-closed (0) so an unwired host
 // keeps legacy behaviour — verified implicitly by the suppression suite, which
-// does not set getNonPressureRecoverableCount and still cools off.
+// does not set getNextDetailTurnAt and still cools off.
 test("the non-pressure recovery probe defaults to fail-closed (legacy behaviour when unwired)", async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-cooldown-default-"));
   const { attemptsPath, connectorPath } = writeUnusedConnector(tmpDir, "default.mjs");
@@ -410,7 +410,7 @@ test("the non-pressure recovery probe defaults to fail-closed (legacy behaviour 
     onRunComplete: (record) => completedRuns.push(record),
     rsUrl: "http://localhost.invalid",
     schedulerStore: anchorStore([{ connectorId, lastRunTimeMs: Date.now() - 200 }]),
-    // getNonPressureRecoverableCount intentionally NOT provided -> default () => 0.
+    // getNextDetailTurnAt intentionally NOT provided -> default () => null.
   });
 
   try {
@@ -432,11 +432,22 @@ test("the non-pressure recovery probe defaults to fail-closed (legacy behaviour 
 // interval so the inflated next-run time has NOT elapsed → the forward walk
 // defers forever. Manual/owner `controller.runNow` successes are invisible to
 // the scheduler's own history, so the streak never clears from a success. The
-// `getLastSuccessfulRunAt` probe surfaces the durable cross-path success: when
+// `getHistoryImport` probe surfaces the durable cross-path success: when
 // it is newer than the streak, the back-off clears and the connector becomes
 // eligible. With the policy-blocked manifest, an ELIGIBLE tick surfaces as an
 // `automation_policy_blocked` skip; a still-backing-off tick surfaces as a
 // `scheduler_backoff_applied` skip. So the skip class proves the decision.
+
+function successfulReading(at: number) {
+  return {
+    askedPerson: false,
+    completedAt: new Date(at).toISOString(),
+    continuation: null,
+    recoveryOnly: false,
+    status: "succeeded",
+    terminalReason: null,
+  };
+}
 
 function backoffWedgeStore(
   connectorId: string,
@@ -510,8 +521,8 @@ test("a genuine cross-path success NEWER than the streak clears the stale back-o
     ],
     // A manual success ONE HOUR after the newest failure — invisible to the
     // scheduler's own history, surfaced only via this durable probe.
-    getLastSuccessfulRunAt: () => lastFailAt + 3_600_000,
-    getNonPressureRecoverableCount: () => 0,
+    getHistoryImport: () => [successfulReading(lastFailAt + 3_600_000)],
+    getNextDetailTurnAt: () => null,
     getSourcePressureGaps: () => [],
     onInteraction: cancelledInteractionResponse,
     onRunComplete: (record) => completedRuns.push(record),
@@ -560,8 +571,8 @@ test("a recent manual success postpones ordinary scheduled work until the config
         ownerToken: "owner-token",
       },
     ],
-    getLastSuccessfulRunAt: () => now,
-    getNonPressureRecoverableCount: () => 0,
+    getHistoryImport: () => [successfulReading(now)],
+    getNextDetailTurnAt: () => null,
     getSourcePressureGaps: () => [],
     onInteraction: cancelledInteractionResponse,
     onRunComplete: (record) => completedRuns.push(record),
@@ -603,8 +614,8 @@ test("a STALE cross-path success (older than the streak) does NOT clear the back
       },
     ],
     // Success predates the streak — not recovery evidence.
-    getLastSuccessfulRunAt: () => lastFailAt - 3_600_000,
-    getNonPressureRecoverableCount: () => 0,
+    getHistoryImport: () => [successfulReading(lastFailAt - 3_600_000)],
+    getNextDetailTurnAt: () => null,
     getSourcePressureGaps: () => [],
     onInteraction: cancelledInteractionResponse,
     onRunComplete: (record) => completedRuns.push(record),
@@ -659,13 +670,13 @@ test("with NO cross-path success probe wired, a stale streak keeps backing off (
         ownerToken: "owner-token",
       },
     ],
-    getNonPressureRecoverableCount: () => 0,
+    getNextDetailTurnAt: () => null,
     getSourcePressureGaps: () => [],
     onInteraction: cancelledInteractionResponse,
     onRunComplete: (record) => completedRuns.push(record),
     rsUrl: "http://localhost.invalid",
     schedulerStore: backoffWedgeStore(connectorId, { failures: 6, lastFailAt }),
-    // getLastSuccessfulRunAt intentionally NOT provided → defaults to () => null.
+    // getHistoryImport intentionally NOT provided → defaults to () => [].
   });
 
   try {

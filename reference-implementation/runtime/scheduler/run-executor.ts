@@ -137,7 +137,13 @@ export interface RunExecutorDeps {
   /** Test-only observer after each connector progress message refreshes the watchdog. */
   onProgressForTest?: () => void;
   onRunComplete: RunCompleteHandler;
-  persistLastRunTime: (connectorId: string, connectorInstanceId: string, lastRunTimeMs: number) => void;
+  /** `recoveryOnly`: the run only fetched left-over details, so its end is not the anchor of the next slot. */
+  persistLastRunTime: (
+    connectorId: string,
+    connectorInstanceId: string,
+    lastRunTimeMs: number,
+    recoveryOnly?: boolean
+  ) => void;
   recordAndNotify: (record: RunRecord) => RunRecord;
   recordAndNotifyAwaited?: (record: RunRecord) => Promise<RunRecord>;
   referenceBaseUrl: string | null;
@@ -920,12 +926,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   }
 
   // Appends `record` to in-memory + durable history and stamps the
-  // connector's last-run time. The store append is best-effort, but its
+  // connector's run time. The store append is best-effort, but its
   // settlement is awaited so a later transition cannot overtake this row.
   async function persistRunHistory(record: RunRecord, connectorId: string, connectorInstanceId: string): Promise<void> {
     runtime.history.push(record);
     await appendRunHistoryBestEffort(record, connectorId);
-    persistLastRunTime(connectorId, connectorInstanceId, Date.now());
+    persistLastRunTime(connectorId, connectorInstanceId, Date.now(), record.recoveryOnly);
   }
 
   async function recordAndNotifyDurably(record: RunRecord): Promise<RunRecord> {
@@ -960,7 +966,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     // A certified partial-progress run ends the streak for the counter, so it
     // must also reset the announce-once cells, or the next real blockage of the
     // same class would be suppressed as already announced.
-    if (!endsFailureStreak(record) || !(wasAnnouncedBackoff || wasAnnouncedBlocked)) {
+    // A run for left-over details did not read the source, so its success ends no streak.
+    if (record.recoveryOnly || !endsFailureStreak(record) || !(wasAnnouncedBackoff || wasAnnouncedBlocked)) {
       return;
     }
     runtime.announcedBackoffClass.delete(connectorInstanceId);
@@ -972,16 +979,20 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     result: RunConnectorResult,
     startedAt: string,
-    attempt: number
+    attempt: number,
+    recoveryOnly: boolean
   ): Promise<RunRecord> {
     const { connectorId, connectorInstanceId = connectorId } = schedule;
-    const record = buildSuccessOrFailureRecord({
-      attempt,
-      connectorId,
-      connectorInstanceId,
-      result,
-      startedAt,
-    });
+    const record: RunRecord = {
+      ...buildSuccessOrFailureRecord({
+        attempt,
+        connectorId,
+        connectorInstanceId,
+        result,
+        startedAt,
+      }),
+      ...(recoveryOnly ? { recoveryOnly } : {}),
+    };
 
     // Capture pre-success streak state so the post-record streak-cleared
     // check below observes state as of BEFORE this success, not after.
@@ -1409,7 +1420,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         return { error: describeFailedRunResult(result), kind: "retry" };
       }
 
-      const record = await finalizeSuccessOrFailure(schedule, result, startedAt, attempt);
+      const record = await finalizeSuccessOrFailure(schedule, result, startedAt, attempt, call.recoveryOnly === true);
       return { kind: "done", record };
     } catch (err) {
       const error = coerceRunError(err);
@@ -1449,16 +1460,20 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   async function finalizeExhaustedFailure(
     schedule: ConnectorSchedule,
     lastError: RunConnectorError | null,
-    attempt: number
+    attempt: number,
+    recoveryOnly: boolean
   ): Promise<RunRecord> {
     const { connectorId, connectorInstanceId = connectorId } = schedule;
-    const failRecord = buildExhaustedFailureRecord({
-      attempt,
-      connectorId,
-      connectorInstanceId,
-      lastError,
-    });
-    // persistRunHistory stamps the last-run time, so a store_unreadable give-up is not retried at once.
+    const failRecord: RunRecord = {
+      ...buildExhaustedFailureRecord({
+        attempt,
+        connectorId,
+        connectorInstanceId,
+        lastError,
+      }),
+      ...(recoveryOnly ? { recoveryOnly } : {}),
+    };
+    // persistRunHistory stamps the run time, so a store_unreadable give-up is not retried at once.
     await persistRunHistory(failRecord, connectorId, connectorInstanceId);
     onRunComplete(failRecord);
     return failRecord;
@@ -1519,7 +1534,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (attempt === 0) {
       return null;
     }
-    return finalizeExhaustedFailure(schedule, lastError, attempt);
+    return finalizeExhaustedFailure(schedule, lastError, attempt, call.recoveryOnly === true);
   }
 
   function scheduledManagedConnectorLacksRoutingSeam(
@@ -1542,10 +1557,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorInstanceId: string,
     startedAt: string,
     message: string,
-    attempt = 1
+    attempt = 1,
+    recoveryOnly = false
   ): RunRecord {
     return {
       attempt,
+      ...(recoveryOnly ? { recoveryOnly } : {}),
       checkpointSummary: null,
       completedAt: nowIso(),
       connectorId,
@@ -1567,10 +1584,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorInstanceId: string,
     startedAt: string,
     runNowResult: NonNullable<Awaited<ReturnType<RunManagedConnectorViaController>>>,
-    attempt = 1
+    attempt = 1,
+    recoveryOnly = false
   ): RunRecord {
     return {
       attempt,
+      ...(recoveryOnly ? { recoveryOnly } : {}),
       checkpointSummary: runNowResult.checkpoint_summary || null,
       completedAt: nowIso(),
       connectorError: runNowResult.connector_error || null,
@@ -1609,6 +1628,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       options.maxRetries !== undefined && Number.isFinite(options.maxRetries)
         ? Math.max(0, Math.trunc(options.maxRetries))
         : 2;
+    const recoveryOnly = options.recoveryOnly === true;
     let attempt = 0;
     let attemptOwnerToken = ownerToken;
 
@@ -1628,7 +1648,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ownerSubjectId,
           ownerToken: attemptOwnerToken,
           priorityClass: "background",
-          recoveryOnly: options.recoveryOnly === true,
+          recoveryOnly,
           ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl,
           rsUrl,
@@ -1652,9 +1672,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           return recordAndNotify(buildBrowserSurfaceUnavailableSkip(connectorId, deferReason, connectorInstanceId));
         }
         const message = err instanceof Error ? err.message : String(err);
-        persistLastRunTime(connectorId, connectorInstanceId, Date.now());
+        persistLastRunTime(connectorId, connectorInstanceId, Date.now(), recoveryOnly);
         return recordAndNotify(
-          buildManagedRunControllerFailure(connectorId, connectorInstanceId, startedAt, message, attempt)
+          buildManagedRunControllerFailure(connectorId, connectorInstanceId, startedAt, message, attempt, recoveryOnly)
         );
       }
 
@@ -1677,9 +1697,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       }
       if (surfaceFailed) {
         const failure = runNowResult.browser_surface_failure;
-        persistLastRunTime(connectorId, connectorInstanceId, Date.now());
+        persistLastRunTime(connectorId, connectorInstanceId, Date.now(), recoveryOnly);
         return recordAndNotifyDurably({
-          ...buildManagedRunTerminalRecord(connectorId, connectorInstanceId, startedAt, runNowResult, attempt),
+          ...buildManagedRunTerminalRecord(connectorId, connectorInstanceId, startedAt, runNowResult, attempt, recoveryOnly),
           error: failure
             ? `browser_surface_failed: ${failure.code}: ${failure.message}`
             : "browser_surface_failed: surface_failed",
@@ -1723,11 +1743,11 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         }
       }
 
-      persistLastRunTime(connectorId, connectorInstanceId, Date.now());
+      persistLastRunTime(connectorId, connectorInstanceId, Date.now(), recoveryOnly);
       const wasAnnouncedBackoff = runtime.announcedBackoffClass.has(connectorInstanceId);
       const wasAnnouncedBlocked = runtime.announcedBlockedClass.has(connectorInstanceId);
       const record = await recordAndNotifyDurably(
-        buildManagedRunTerminalRecord(connectorId, connectorInstanceId, startedAt, runNowResult, attempt)
+        buildManagedRunTerminalRecord(connectorId, connectorInstanceId, startedAt, runNowResult, attempt, recoveryOnly)
       );
       await emitBackoffClearedIfStreakEnded(
         record,
@@ -1783,15 +1803,19 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorId: string,
     connectorInstanceId: string,
     isManual: boolean,
+    recoveryOnly: boolean,
     err: unknown
   ): RunRecord {
     const message = err instanceof Error ? err.message : String(err);
-    persistLastRunTime(connectorId, connectorInstanceId, Date.now());
+    persistLastRunTime(connectorId, connectorInstanceId, Date.now(), recoveryOnly);
     const ownerRepairCode = ownerRepairCredentialCode(err);
     if (!isManual && ownerRepairCode) {
       return buildCredentialResolutionOwnerActionSkip(connectorId, ownerRepairCode, message, connectorInstanceId);
     }
-    const failure = buildCredentialResolutionFailure(connectorId, message, connectorInstanceId);
+    const failure: RunRecord = {
+      ...buildCredentialResolutionFailure(connectorId, message, connectorInstanceId),
+      ...(recoveryOnly ? { recoveryOnly } : {}),
+    };
     return (err as { code?: unknown } | null)?.code === APP_SETTINGS_MISSING
       ? { ...failure, error: `${APP_SETTINGS_MISSING}: ${message}`, failureReason: APP_SETTINGS_MISSING }
       : failure;
@@ -1902,7 +1926,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return (await stillAdmitted())
-        ? recordAndNotify(buildRunAdmissionFailure(connectorId, message, connectorInstanceId))
+        ? recordAndNotify({
+            ...buildRunAdmissionFailure(connectorId, message, connectorInstanceId),
+            ...(recoveryOnly ? { recoveryOnly } : {}),
+          })
         : null;
     }
     if (!(await stillAdmitted())) {
@@ -1914,7 +1941,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return null;
     }
     if ("failure" in credentials) {
-      return recordAndNotify(recordCredentialFailure(connectorId, connectorInstanceId, isManual, credentials.failure));
+      return recordAndNotify(
+        recordCredentialFailure(connectorId, connectorInstanceId, isManual, recoveryOnly, credentials.failure)
+      );
     }
     const staticSecretEnv = credentials.env;
 

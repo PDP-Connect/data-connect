@@ -63,10 +63,7 @@ import {
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { createFileLocalConnectorSourceStore } from "../server/connector-install/local-source.ts";
-import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { systemScope } from "../server/person-scope.ts";
-const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR = "amazon";
 const CONNECTION = "cin_policy_freshness";
@@ -218,15 +215,10 @@ async function drainUntilIdle(controller: ReturnType<typeof createController>, l
 }
 
 /**
- * Seeds the connection row plus the terminal spine event and summary evidence
- * that `resolveEffectiveRecoveryOnly`'s forward-evidence-debt bound reads.
- * Without it debt reads true, the root run diverts to forward mode, and the
- * continuation path under test is never reached.
- *
- * The `connectors` row itself is NOT seeded here — each test registers it
+ * The connection the pending details belong to. The `connectors` row itself is NOT seeded here: each test registers it
  * through `registerConnector`, the real path.
  */
-async function seedConnectionEvidence(registeredConnectorId: string, status: "active" | "draft" = "active") {
+function seedRecoveryConnection(registeredConnectorId: string, status: "active" | "draft" = "active") {
   const now = new Date().toISOString();
   getDb()
     .prepare(
@@ -236,28 +228,6 @@ async function seedConnectionEvidence(registeredConnectorId: string, status: "ac
        ) VALUES (?, 'owner_1', ?, 'x', ?, 'account', ?, '{}', ?, ?, NULL)`
     )
     .run(CONNECTION, registeredConnectorId, status, CONNECTION, now, now);
-  getDb()
-    .prepare(
-      `INSERT INTO spine_events(
-         event_id, event_seq, event_type, occurred_at, recorded_at, scenario_id, trace_id,
-         actor_type, actor_id, object_type, object_id, status, run_id, connector_instance_id, manifest_generation, data_json, version
-       ) VALUES ('evt_seed_policy_freshness', (SELECT COALESCE(MAX(event_seq),0)+1 FROM spine_events), 'run.completed', ?, ?, 'test', 'trace_seed_policy_freshness', 'runtime', 'test-connector', 'run', 'run_seed_policy_freshness', 'succeeded', 'run_seed_policy_freshness', ?, 0, ?, '1')`
-    )
-    .run(
-      now,
-      now,
-      CONNECTION,
-      JSON.stringify({
-        collection_facts: {
-          reference_only: true,
-          schema_version: 1,
-          streams: [{ checkpoint: "committed", collected: 1, considered: 1, stream: "order_items" }],
-        },
-        connection_id: CONNECTION,
-        connector_instance_id: CONNECTION,
-      })
-    );
-  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [CONNECTION]);
 }
 
 function readManifestGeneration(): number {
@@ -290,7 +260,7 @@ async function runWithMidRunManifestChange(input: {
   readonly generationAfter: number;
 }> {
   const registeredConnectorId = await registerConnector(input.registered, { backfillRetrievalIndexes: false });
-  await seedConnectionEvidence(registeredConnectorId, input.ownerConnectionStatus);
+  seedRecoveryConnection(registeredConnectorId, input.ownerConnectionStatus);
   let installedStore: ConnectorInstallStore | undefined;
   if (input.installedDataDir) {
     installedStore = createFileConnectorInstallStore(input.installedDataDir);

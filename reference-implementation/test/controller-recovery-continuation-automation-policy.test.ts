@@ -12,10 +12,7 @@ import {
   createController,
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
-import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { systemScope } from "../server/person-scope.ts";
-const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 // The recovery continuation must honor the connector manifest's automation
 // policy: no unattended manual-only relaunch.
@@ -166,7 +163,7 @@ async function drainUntilIdle(controller: ReturnType<typeof createController>, l
   throw new Error("controller did not become idle");
 }
 
-/** A pending gap that is non-pressure recovery work and admissible right now, so `hasEligibleNonPressureRecoveryWork` is true. */
+/** A pending gap that is non-pressure recovery work and admissible right now: `nextDetailTurnAt` answers now. */
 function pendingRecoveryGap(): PendingDetailGapRowFixture {
   return {
     attempt_count: 1,
@@ -181,11 +178,7 @@ function pendingRecoveryGap(): PendingDetailGapRowFixture {
   };
 }
 
-/**
- * Read-count-scripted gap store. `runNow` reads pending gaps twice per call
- * (pre-run recovery-first work selection, post-run continuation check); the
- * last entry is reused once the script runs out.
- */
+/** Read-count-scripted gap store; the last entry is reused once the script runs out. */
 function detailGapStoreForContinuation(
   rowsByCall: readonly (readonly PendingDetailGapRowFixture[])[]
 ): DetailGapReadStoreFixture {
@@ -200,13 +193,8 @@ function detailGapStoreForContinuation(
   };
 }
 
-/**
- * The forward-evidence-debt bound in `resolveEffectiveRecoveryOnly` reads a real
- * `connector_summary_evidence` row folded from a real `spine_events` row. Without
- * it, debt reads as true and the root run diverts to forward mode, so the
- * continuation path under test is never reached at all.
- */
-async function seedCurrentRecoveryConnection(manifest: Record<string, unknown>) {
+/** The connection the pending details belong to. */
+function seedRecoveryConnection(manifest: Record<string, unknown>) {
   const now = new Date().toISOString();
   getDb()
     .prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
@@ -219,28 +207,6 @@ async function seedCurrentRecoveryConnection(manifest: Record<string, unknown>) 
        ) VALUES (?, 'owner_1', ?, 'x', 'active', 'account', ?, '{}', ?, ?, NULL)`
     )
     .run(CONNECTION, CONNECTOR, CONNECTION, now, now);
-  getDb()
-    .prepare(
-      `INSERT INTO spine_events(
-         event_id, event_seq, event_type, occurred_at, recorded_at, scenario_id, trace_id,
-         actor_type, actor_id, object_type, object_id, status, run_id, connector_instance_id, manifest_generation, data_json, version
-       ) VALUES ('evt_seed_policy_recovery', (SELECT COALESCE(MAX(event_seq),0)+1 FROM spine_events), 'run.completed', ?, ?, 'test', 'trace_seed_policy_recovery', 'runtime', 'test-connector', 'run', 'run_seed_policy_recovery', 'succeeded', 'run_seed_policy_recovery', ?, 0, ?, '1')`
-    )
-    .run(
-      now,
-      now,
-      CONNECTION,
-      JSON.stringify({
-        collection_facts: {
-          reference_only: true,
-          schema_version: 1,
-          streams: [{ checkpoint: "committed", collected: 1, considered: 1, stream: "order_items" }],
-        },
-        connection_id: CONNECTION,
-        connector_instance_id: CONNECTION,
-      })
-    );
-  await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [CONNECTION]);
 }
 
 /**
@@ -249,12 +215,12 @@ async function seedCurrentRecoveryConnection(manifest: Record<string, unknown>) 
  * self-chain — and returns every connector invocation the controller made.
  */
 async function runRootWithDurableProgress(manifest: Record<string, unknown>) {
-  await seedCurrentRecoveryConnection(manifest);
+  seedRecoveryConnection(manifest);
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
-    // Root pre-check and root post-run continuation check both see an eligible
-    // pending gap; any later read sees none, so a continuation that does start
+    // The first run's continuation check and the continuation's own admission see
+    // a pending gap; any later read sees none, so a continuation that does start
     // stops at depth 1 rather than chaining further.
     detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()], [pendingRecoveryGap()], []]),
     runConnectorImpl: (opts) => {

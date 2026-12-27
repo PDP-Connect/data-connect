@@ -21,6 +21,7 @@ import type {
   SchedulerLastRunTimeRecord,
   SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
+import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/cooldown-projection-test";
@@ -379,4 +380,32 @@ test("a source keeps its last sync and error when newer syncs of other sources f
   assert.equal(schedule?.last_started_at, failed.startedAt);
   assert.equal(schedule?.last_finished_at, failed.completedAt);
   assert.ok(schedule?.last_error_code);
+});
+
+test("a sync that only fetched left-over details does not move the next sync a person is shown", async (t) => {
+  closeDb();
+  initDb(makeTemporaryDbPath("pdpp-schedule-next-slot-"));
+  __resetControllerInteractionStateForTests();
+  t.after(() => {
+    __resetControllerInteractionStateForTests();
+    closeDb();
+  });
+  const controller = createController({
+    connectorPathResolver: () => "/tmp/connector.js",
+    detailGapStore: fakeDetailGapStore(new Map()),
+    logger: { error: () => undefined, warn: () => undefined },
+    runConnectorImpl: () => Promise.resolve({ records_emitted: 0, status: "succeeded" }),
+    schedulerStore: createSqliteSchedulerStore(),
+  });
+  await controller.upsertSchedule(CONNECTOR_ID, { interval_seconds: 3600 }, { connectorInstanceId: INSTANCE_ID });
+  const readAt = Date.now() - 40 * 60_000;
+  const insert = getDb().prepare(
+    "INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, facts_json, scheduler_managed) VALUES (?, ?, ?, '{}', 'succeeded', ?, ?, ?, 1)"
+  );
+  const add = (runId: string, at: number, facts: string) =>
+    insert.run(INSTANCE_ID, CONNECTOR_ID, runId, new Date(at).toISOString(), new Date(at).toISOString(), facts);
+  add("run_read", readAt, "{}");
+  add("run_details", readAt + 20 * 60_000, '{"recovery_only":true}');
+  const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  assert.equal(schedule?.next_due_at, new Date(readAt + 60 * 60_000).toISOString());
 });

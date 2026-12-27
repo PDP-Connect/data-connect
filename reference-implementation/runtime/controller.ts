@@ -45,7 +45,7 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
-import { detachFromRequest, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -57,10 +57,6 @@ import {
   withConnectorLifecycleLockAfterRelease,
 } from "../server/connector-lifecycle-lock.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
-import {
-  getConnectorSummaryEvidence,
-  reconcileDirtyConnectorSummaryEvidence,
-} from "../server/connector-summary-read-model.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { collectionScopeOnly } from "../server/local-collection-scope.ts";
 import { getSyncState } from "../server/records.ts";
@@ -117,14 +113,11 @@ import {
   inspectActiveConnector,
 } from "../server/connector-install/index.ts";
 import {
-  classifyRecoveryGap,
   filterFreshPressureRows,
-  hasForwardEvidenceDebt,
   isRecoverableDetailGapRow,
   type RecoveryAdmissionDenialReason,
-  resolveRecoveryAdmission,
-  resolveRecoveryFirstMode,
 } from "./recovery-decision.ts";
+import { DetailScanError, nextDetailTurnAt, type RecoveryTurn } from "./recovery-due.ts";
 import { noteSavedKey, type SavedKeyStore } from "./refused-saved-key.ts";
 import type { RequiredAction } from "./rendered-verdict.ts";
 import {
@@ -1688,17 +1681,6 @@ interface ConnectorDetailGapReadStore {
   ) => Promise<Map<string, number>> | Map<string, number>;
 }
 
-/** `next` is strictly after `previous` in the stable (`created_at`, `gap_id`) read order. */
-function gapCursorAdvances(
-  previous: { readonly createdAt: string; readonly gapId: string },
-  next: { readonly createdAt: string; readonly gapId: string }
-): boolean {
-  if (next.createdAt !== previous.createdAt) {
-    return next.createdAt > previous.createdAt;
-  }
-  return next.gapId > previous.gapId;
-}
-
 /**
  * The detail-gap store override could not be scanned to exhaustion, so whether an
  * eligible recovery row exists is unknown. Distinct from "none exists".
@@ -2353,18 +2335,6 @@ function buildMinimumIntervalWarning(intervalSeconds: number, policy: RefreshPol
   return null;
 }
 
-function computeNextDueAt(schedule: Schedule, lastFinishedAt: string | null): string | null {
-  if (!lastFinishedAt) {
-    return null;
-  }
-  const lastMs = Date.parse(lastFinishedAt);
-  if (!Number.isFinite(lastMs)) {
-    return null;
-  }
-  const intervalMs = Math.max(1, schedule.interval_seconds) * 1000;
-  return new Date(lastMs + intervalMs).toISOString();
-}
-
 function toBackoffRunRecord(record: SchedulerRunHistoryRecord): RunRecord {
   const runRecord = {
     attempt: record.attempt,
@@ -2425,24 +2395,11 @@ async function buildSchedulerBackoffApi(
     return null;
   }
   const intervalMs = Math.max(1, schedule.interval_seconds) * 1000;
-  // Cross-path success recovery: surface the most recent genuine success so the
-  // back-off gate clears a stale streak even when that success was recorded by
-  // a path whose record has rolled off the bounded `recentRuns` window (or, on
-  // a fresh boot, before the scheduler re-appended it). `latestSuccessfulAt`
-  // already accounts for every success in `run_history` (scoped to
-  // `scheduler_managed` rows — see server/queries/controller/
-  // list-run-history.sql); passing it
-  // explicitly keeps this read-model's `consecutive_failures` honest with the
-  // same semantic the runtime scheduler now applies. `null` → legacy behaviour.
-  const lastSuccessAtMs =
-    facts.latestSuccessfulAt && Number.isFinite(Date.parse(facts.latestSuccessfulAt))
-      ? Date.parse(facts.latestSuccessfulAt)
-      : null;
   const decision: BackoffDecision = computeNextRunWithBackoff(
     facts.recentRuns.map(toBackoffRunRecord),
     intervalMs,
     lastRunTimeMs,
-    { lastSuccessAtMs }
+    { lastSuccessAtMs: lastReadingSuccessMs(facts) }
   );
 
   // Blend in the cross-run source-pressure cooldown. A connection can have no
@@ -2526,6 +2483,23 @@ function mergeBackoffAndCooldown(
   };
 }
 
+/** When the source was last read with success. `recentRuns` holds no runs for left-over details; `latestSuccessfulAt` does. */
+function lastReadingSuccessMs(facts: ScheduleHistoryFacts): number | null {
+  const times = facts.recentRuns.filter((run) => run.status === "succeeded").map((run) => Date.parse(run.completedAt));
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+/** The end of the last run that read the source, as the scheduler counts its slots from it; 0 when there is none. */
+function slotAnchorMs(facts: ScheduleHistoryFacts): number {
+  const lastRun = resolveLastRunEpochMs(facts.lastRunTimeMs ?? undefined, facts.recentRuns.map(toBackoffRunRecord));
+  return resolveScheduleAnchor(lastRun, lastReadingSuccessMs(facts), Date.now());
+}
+
+function nextSlotAt(schedule: Schedule, facts: ScheduleHistoryFacts): string | null {
+  const anchor = slotAnchorMs(facts);
+  return anchor > 0 ? new Date(anchor + Math.max(1, schedule.interval_seconds) * 1000).toISOString() : null;
+}
+
 /**
  * When a source that waits after a crash starts again: the end of the wait, or its ordinary time when that is later.
  * The ordinary time counts from the last run that really ended, as the scheduler counts it, not from the crash.
@@ -2536,12 +2510,9 @@ function startAfterCrash(
   backoff: SchedulerBackoffApi | null,
   waitEndsAt: number
 ): string {
-  const lastRun = resolveLastRunEpochMs(facts.lastRunTimeMs ?? undefined, facts.recentRuns.map(toBackoffRunRecord));
-  const lastSuccess = Date.parse(facts.latestSuccessfulAt ?? "");
-  const anchor = resolveScheduleAnchor(lastRun, Number.isFinite(lastSuccess) ? lastSuccess : null, Date.now());
   const ordinary = backoff?.backoff_applied
     ? Date.parse(backoff.next_run_at ?? "") || 0
-    : anchor + Math.max(1, schedule.interval_seconds) * 1000;
+    : slotAnchorMs(facts) + Math.max(1, schedule.interval_seconds) * 1000;
   return new Date(Math.max(ordinary, waitEndsAt)).toISOString();
 }
 
@@ -2568,7 +2539,8 @@ async function scheduleToApi(
   // keeps persisted operator intent visible while making it explicit that
   // the row will not actually run under the current policy.
   const ineligibilityReason = schedule.enabled ? getScheduleIneligibilityReason(policy) : null;
-  // Projected next-due timestamp: `last_finished_at + interval_seconds`.
+  // Projected next-due timestamp: one interval after the last run that read
+  // the source. Runs that only fetch left-over details do not move it.
   // The runtime scheduler computes the real dispatch instant from its own
   // back-off state machine, which can push next-due further out under a
   // failing streak; this projection is the floor under those decisions and
@@ -2584,14 +2556,13 @@ async function scheduleToApi(
   // and pairs with `last_error_code` suppression below: the gate is the
   // current authoritative status, not whatever historical failure code
   // happens to sit at the top of the persisted history.
-  const lastFinishedAt = runtimeProjection?.last_finished_at || null;
   const mayDispatch = schedule.enabled && !ineligibilityReason;
   const backoff = await buildSchedulerBackoffApi(schedule, historyFacts, ineligibilityReason);
   const { hold } = historyFacts;
   const afterCrash = mayDispatch && hold.start === "later" ? startAfterCrash(schedule, historyFacts, backoff, hold.at) : null;
   // Nothing starts by itself while the source waits for a person, so there is no next time to name.
   const waitsForPerson = hold.start === "person" && !runtimeProjection?.active_run_id;
-  const nextDueAt = afterCrash ?? (mayDispatch && !waitsForPerson ? computeNextDueAt(schedule, lastFinishedAt) : null);
+  const nextDueAt = afterCrash ?? (mayDispatch && !waitsForPerson ? nextSlotAt(schedule, historyFacts) : null);
   const schedulerBackoff = backoff && (afterCrash || waitsForPerson) ? { ...backoff, next_run_at: afterCrash } : backoff;
   // Historical run timestamps (`last_started_at`, `last_finished_at`,
   // `last_successful_at`) remain truthful audit anchors and stay surfaced
@@ -4087,147 +4058,51 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
-  async function hasEligibleNonPressureRecoveryWork(
-    connectorId: string,
-    connectorInstanceId: string
-  ): Promise<boolean> {
-    // Eligibility is `resolveRecoveryAdmission` over a row, which depends on the row's
-    // recovery class, its own retry floor and its work domain, so no fixed-size page of
-    // the OLDEST recoverable rows can decide it: they may all be retryable pressure,
-    // still inside their floor, or owner-required / connector-defect. Walk the
-    // connection's recoverable pending gaps in stable keyset pages until an admissible
-    // non-pressure row is found or the pending set is proven exhausted (a short page).
-    const nowMs = Date.now();
-    let after: { createdAt: string; gapId: string } | undefined;
-    for (;;) {
-      // biome-ignore lint/performance/noAwaitInLoops: each page depends on the previous cursor.
-      const page = await listPendingGapsForContinuation(connectorId, connectorInstanceId, {
-        recoverableOnly: true,
-        ...(after ? { after } : {}),
-      });
-      if (
-        page.some((row) => {
-          const classification = classifyRecoveryGap(row);
-          return classification.isNonPressureRecovery && resolveRecoveryAdmission(row, { nowMs }).ok;
-        })
-      ) {
-        return true;
-      }
-      if (page.length < RECOVERY_CONTINUATION_PENDING_READ_LIMIT) {
-        return false;
-      }
-      // A FULL page of inadmissible rows only proves "no eligible row yet". The next
-      // cursor must come from the store and must strictly advance; an adapter that gives
-      // no cursor, ignores `after`, or answers with a backwards / repeating cursor leaves
-      // rows beyond this page unexamined. That is scan uncertainty, not absence: it must
-      // never be read as "no eligible work" (which would pick forward collection or stop
-      // a continuation), so it is reported as its own error.
-      const last = page[page.length - 1];
-      if (!(last?.created_at && last.gap_id)) {
-        throw recoveryScanUnsupported(
-          connectorId,
-          connectorInstanceId,
-          "a full page carried no created_at/gap_id cursor"
-        );
-      }
-      if (after && !gapCursorAdvances(after, { createdAt: last.created_at, gapId: last.gap_id })) {
-        throw recoveryScanUnsupported(
-          connectorId,
-          connectorInstanceId,
-          "the page cursor did not strictly advance (the store ignored `after`, repeated or went backwards)"
-        );
-      }
-      after = { createdAt: last.created_at, gapId: last.gap_id };
-    }
-  }
+  // The last run for left-over details this process saw end on a connection. After a restart nothing is known, which
+  // allows at most one such run more.
+  const lastRecoveryTurns = new Map<string, RecoveryTurn>();
 
-  // Forward-evidence-debt probe for `resolveEffectiveRecoveryOnly` (mirrors
-  // the scheduler dispatch governor's own probe of the same predicate —
-  // `hasForwardEvidenceDebt`, recovery-decision.ts). Reconciles just this one
-  // connection (the same scoped, cheap repair every other single-connection
-  // read in this module uses) so the debt predicate reads a genuinely
-  // current evidence row, then passes the WHOLE row through alongside the
-  // connection's own schedule interval — the predicate itself derives the
-  // newest per-stream `evidence_as_of` from `stream_latest_facts`, never the
-  // observation-timestamp `terminal_facts.as_of`.
-  //
-  // Fail-CLOSED to `false` (no debt) on error: a false positive would divert
-  // this run to forward collection instead of draining recovery, which is a
-  // strictly worse failure mode than occasionally missing one debt-bounded
-  // forward run — the next tick/run re-evaluates.
-  //
-  // A manual run reaches this probe while the request that asked for it is still
-  // being handled. The repair acts for the connection's owner, which a request
-  // may not do (it acts for the person who sent it), so the probe runs apart from
-  // the request. Inside the request the repair would be refused and the
-  // connection's evidence marked failed, and the run would divert to forward
-  // collection.
-  function probeForwardEvidenceDebt(connectorId: string, connectorInstanceId: string): Promise<boolean> {
-    return detachFromRequest(async () => {
-      try {
-        const schedule = await getScheduleRecord(connectorInstanceId);
-        const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
-        const repairScope = systemScope("repair summary evidence before the controller checks for forward evidence debt");
-        await reconcileDirtyConnectorSummaryEvidence(repairScope, [connectorInstanceId]);
-        const evidence = await getConnectorSummaryEvidence(repairScope, connectorInstanceId);
-        return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        log.warn?.(`[controller] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
-        return false;
-      }
+  function noteRecoveryTurn(connectorInstanceId: string, startedAt: string, result: Awaited<ReturnType<RunConnectorFn>>): void {
+    const streams = (result as { recovery_streams?: readonly string[] }).recovery_streams;
+    lastRecoveryTurns.set(connectorInstanceId, {
+      endedAt: Date.now(),
+      failures: 0,
+      startedAt: Date.parse(startedAt),
+      streams: streams ? new Set(streams) : null,
     });
   }
 
-  // Recovery-first work selection for `runNow` (shared policy:
-  // recovery-decision.ts `resolveRecoveryFirstMode`, also consumed by the
-  // scheduler dispatch governor). An IMPLICIT, UNSCOPED manual run — no
-  // explicit `recoveryOnly` choice and no scoped `resources` — now prefers
-  // eligible non-pressure recovery work over a fresh forward-walk pass,
-  // closing the live stall where a due manual run claimed a fresh
-  // forward-walk page and made no bounded-recovery progress for 5+ minutes
-  // while 10,264 Gmail attachment gaps sat untouched.
-  //
-  // `force` (`RunNowOptions.force`) is deliberately NOT consulted here: its
-  // one established meaning is bypassing the provider-pressure cooldown gate
-  // (`assertNotSourcePressureCoolingOff`), not choosing a work mode. A forced
-  // run with no other explicit intent still prefers eligible recovery work
-  // exactly like an unforced one.
-  //
-  // A caller that already made an explicit `recoveryOnly` choice (e.g. the
-  // controller-started recovery continuation fired automatically after
-  // durable progress — see `maybeContinueRecoveryAfterProgress`, not an owner
-  // gesture, and gated there on the manifest automation policy so a
-  // manual-only connector never self-chains) or that requested specific
-  // `resources`/streams (forward work intent by construction) is never
-  // second-guessed, and the durable probe is skipped entirely in that case.
-  async function resolveEffectiveRecoveryOnly(
-    connectorId: string,
+  // A run that settled a detail is worth another one, while details are due. A run a person started that settled none
+  // is as well when no schedule is on: nothing else would come back for the details, and an ordinary run may fill its
+  // whole time with new pages (10,264 details once stood still that way). With a schedule, its scheduler does it.
+  async function mayContinueWithDetails(
     connectorInstanceId: string,
     options: RunNowOptions,
-    scopedToResources: boolean
+    result: Awaited<ReturnType<RunConnectorFn>>
   ): Promise<boolean> {
-    if (options.recoveryOnly === true) {
-      await assertRecoveryOnlyHasRecoverableWork(connectorId, connectorInstanceId);
+    if (countDurableDetailGapProgress(result) > 0) {
+      return true;
     }
-    const nonPressureRecoveryEligible =
-      options.recoveryOnly === undefined && !scopedToResources
-        ? await hasEligibleNonPressureRecoveryWork(connectorId, connectorInstanceId)
-        : false;
-    // Forward-evidence-debt bound (fix-pre-provenance-terminal-generation-
-    // semantics): only probed when recovery would otherwise win, mirroring
-    // the scheduler dispatch governor's same short-circuit. An unbounded
-    // recovery-first default here could starve forward evidence on manual
-    // runs exactly as it could on scheduled ticks.
-    const forwardEvidenceDebt = nonPressureRecoveryEligible
-      ? await probeForwardEvidenceDebt(connectorId, connectorInstanceId)
-      : false;
-    return resolveRecoveryFirstMode({
-      forwardEvidenceDebt,
-      nonPressureRecoveryEligible,
-      requestedRecoveryOnly: options.recoveryOnly,
-      scopedToResources,
-    });
+    const personAskedToRead =
+      options.recoveryOnly === undefined &&
+      !options.manualImport &&
+      (options.triggerKind ?? "manual") === "manual" &&
+      runAdmissionFor(options) === "collection" &&
+      normalizeRunNowResources(options.resources) === null;
+    return personAskedToRead && (await getScheduleRecord(connectorInstanceId))?.enabled !== true;
+  }
+
+  async function detailsAreDue(connectorId: string, connectorInstanceId: string): Promise<boolean> {
+    const nowMs = Date.now();
+    try {
+      const at = await nextDetailTurnAt(
+        (page) => listPendingGapsForContinuation(connectorId, connectorInstanceId, { ...page, recoverableOnly: true }),
+        { lastRecovery: lastRecoveryTurns.get(connectorInstanceId) ?? null, nowMs }
+      );
+      return at !== null && at <= nowMs;
+    } catch (err) {
+      throw err instanceof DetailScanError ? recoveryScanUnsupported(connectorId, connectorInstanceId, err.message) : err;
+    }
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
@@ -4243,34 +4118,38 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly ownerToken: string;
     readonly result: Awaited<ReturnType<RunConnectorFn>> | undefined;
     readonly rsUrl?: string;
+    readonly startedAt: string;
   }): Promise<void> {
     if (input.result?.status !== "succeeded") {
       return;
     }
-    if (countDurableDetailGapProgress(input.result) === 0) {
-      return;
+    if (input.options.recoveryOnly) {
+      noteRecoveryTurn(input.connectorInstanceId, input.startedAt, input.result);
     }
     const depth = input.options.recoveryContinuationDepth ?? 0;
-    if (depth >= MAX_RECOVERY_CONTINUATION_ENVELOPES) {
-      log.warn?.(
-        `[controller] recovery continuation cap reached for ${input.connectorId} ` +
-          `(connection=${input.connectorInstanceId}, depth=${depth})`
-      );
-      return;
-    }
     try {
-      if (!(await hasEligibleNonPressureRecoveryWork(input.connectorId, input.connectorInstanceId))) {
+      if (!(await mayContinueWithDetails(input.connectorInstanceId, input.options, input.result))) {
+        return;
+      }
+      if (depth >= MAX_RECOVERY_CONTINUATION_ENVELOPES) {
+        log.warn?.(
+          `[controller] recovery continuation cap reached for ${input.connectorId} ` +
+            `(connection=${input.connectorInstanceId}, depth=${depth})`
+        );
+        return;
+      }
+      if (!(await detailsAreDue(input.connectorId, input.connectorInstanceId))) {
         return;
       }
     } catch (err) {
-      // Scan uncertainty is not "drained": report it by its own code and start nothing
-      // (no continuation, and never forward collection). Any other failure keeps its
-      // existing path.
-      if (err instanceof ControllerError && err.code === "recovery_scan_unsupported") {
-        log.warn?.(`[controller] recovery continuation not started (${err.code}): ${err.message}`);
-        return;
-      }
-      throw err;
+      // The run itself has ended and is recorded. A look-up that fails after it is not "drained": report it and start
+      // nothing (no continuation, and never forward collection). It must not leave here: nobody waits for this, and an
+      // unhandled rejection stops the whole server.
+      const code = err instanceof ControllerError ? ` (${err.code})` : "";
+      log.warn?.(
+        `[controller] recovery continuation not started${code}: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return;
     }
     // Manifest automation policy gate. A recovery continuation is started BY
     // THE CONTROLLER, not by an owner gesture: it is an unattended automatic
@@ -4946,12 +4825,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     );
 
     const scopedResources = normalizeRunNowResources(options.resources);
-    const effectiveRecoveryOnly = await resolveEffectiveRecoveryOnly(
-      admittedConnectorId,
-      connectorInstanceId,
-      options,
-      scopedResources !== null
-    );
+    // Every run reads the source unless the caller asked for left-over details alone. They are offered to it either way,
+    // and get runs of their own between the schedule's slots, or after this one (`maybeContinueRecoveryAfterProgress`).
+    const recoveryOnly = options.recoveryOnly === true;
+    if (recoveryOnly) {
+      await assertRecoveryOnlyHasRecoverableWork(admittedConnectorId, connectorInstanceId);
+    }
 
     const triggerKind = options.triggerKind ?? "manual";
     const automationMetadata = runAutomationMetadata(readManifestRefreshPolicy(manifest), triggerKind);
@@ -5203,7 +5082,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             ? { onAssistanceRequestRecordedForTest: opts.onAssistanceRequestRecordedForTest }
             : {}),
           onProgress: handleAssistanceProgress,
-          recoveryOnly: effectiveRecoveryOnly,
+          recoveryOnly,
           ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl: currentReferenceBaseUrl(),
           rsUrl: currentRsUrl(options.rsUrl),
@@ -5382,6 +5261,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ownerToken: string;
           result: Awaited<ReturnType<RunConnectorFn>> | undefined;
           rsUrl?: string;
+          startedAt: string;
         } = {
           connectorId,
           connectorInstanceId,
@@ -5389,6 +5269,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ownerSubjectId: runOwnerSubjectId,
           ownerToken,
           result: runResult,
+          startedAt,
           ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
         };
         await maybeContinueRecoveryAfterProgress(continuationInput);

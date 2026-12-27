@@ -44,6 +44,7 @@ import {
   createSqliteSchedulerStore,
   historyImportRunsSqliteQuery,
   newestRunHistoryPerConnectionSql,
+  type SchedulerRunHistoryRecord,
   type SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -861,7 +862,7 @@ function historyImportRows(): [id: string, run: string, status: string, at: stri
   const [a, b, other] = HISTORY_IDS;
   return [
     ...Array.from({ length: HISTORY_IMPORT_ROWS }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `part-${n}`, "succeeded", at(n), at(n), null, part(n)]),
-    [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"asked_person":true,"recovery_only":true}'],
+    [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"asked_person":true,"recovery_only":true,"recovery_streams":["stream_x"]}'],
     [a, "cut", "failed", at(HISTORY_IMPORT_ROWS + 1), at(HISTORY_IMPORT_ROWS + 1), "controller_restarted", CUT_FACTS],
     [a, "going", "running", at(HISTORY_IMPORT_ROWS + 2), null, null, "{}"],
     ...Array.from({ length: 5 }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `tick-${n}`, "skipped", at(HISTORY_IMPORT_ROWS + 3 + n), at(HISTORY_IMPORT_ROWS + 3 + n), null, "{}"]),
@@ -906,10 +907,16 @@ async function assertHistoryImportRuns(store: SchedulerStore): Promise<void> {
     },
     "and what says whether the source may start by itself, without the gaps nobody can act on"
   );
+  assert.deepEqual(first.slice(0, 4).map((row) => row.recoveryStreams), [null, null, ["stream_x"], null], "the kinds of detail a run worked on");
   assert.deepEqual([first[2]?.askedUnanswered, first[2]?.endedBy, first[2]?.knownGaps], [false, null, [SIGN_IN_GAP]], "a run the scheduler wrote itself keeps its gaps in their own column");
   assert.deepEqual(
     rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[1]).map((row) => [row.status, row.recoveryOnly, row.continuation]),
     [["succeeded", false, null]]
+  );
+  assert.deepEqual(
+    (await store.listRunHistory(3, HISTORY_IDS.slice(0, 2))).map((run) => run.runId),
+    ["whole", `part-${HISTORY_IMPORT_ROWS - 2}`, `part-${HISTORY_IMPORT_ROWS - 1}`, "cut"],
+    "what the failure back-off counts leaves out the run that only fetched details"
   );
 }
 
@@ -1000,6 +1007,49 @@ const OVERLAPPING_STREAKS: Record<string, { rows: [string, string, string, strin
     expected: { failures: 2, since: "2026-11-16T12:00:00.000Z", latestRunId: "b" },
   },
 };
+
+const DETAIL_RUNS_ID = "cin_detail_runs_and_streaks";
+/** Two failed readings, then two runs for left-over details only: one that worked, and one that failed before it began. */
+async function assertDetailRunsSayNothingAboutReading(store: SchedulerStore) {
+  const append = (minute: number, over: Pick<SchedulerRunHistoryRecord, "status"> & Partial<SchedulerRunHistoryRecord>) => {
+    const at = `2026-12-26T12:0${minute}:00.000Z`;
+    return store.appendRunHistory({
+      attempt: 1, checkpointSummary: null, completedAt: at, connectorId: SEMANTIC_CONNECTOR, connectorInstanceId: DETAIL_RUNS_ID,
+      knownGaps: [], recordsEmitted: 0, runId: null, source: { id: SEMANTIC_CONNECTOR, kind: "connector" }, startedAt: at, ...over,
+    });
+  };
+  await append(1, { runId: "reading-1", status: "failed" });
+  await append(2, { runId: "reading-2", status: "failed" });
+  await append(3, { recoveryOnly: true, runId: "details-1", status: "succeeded" });
+  await append(4, { error: "controller_run_now_failed: refused", recoveryOnly: true, status: "failed" });
+  assert.deepEqual((await store.listRunHistory(10, [DETAIL_RUNS_ID])).map((run) => run.runId), ["reading-1", "reading-2"], "what the back-off counts after a restart");
+  assert.deepEqual(
+    (await store.listRunHistory(500)).filter((run) => run.connectorInstanceId === DETAIL_RUNS_ID).map((run) => run.runId),
+    ["reading-1", "reading-2"],
+    "what the last sync of a source is read from"
+  );
+  assert.deepEqual(
+    (await store.listScheduledFailureStreaks!([DETAIL_RUNS_ID])).map((row) => [row.failures, row.latestRunId]),
+    [[2, "reading-2"]],
+    "details that arrive do not hide that reading fails, and details that fail do not add to it"
+  );
+}
+
+test("runs for left-over details neither clear nor lengthen a failure streak, also when they failed before they began", async () => {
+  await withFreshStore((store) => assertDetailRunsSayNothingAboutReading(store));
+});
+
+test("PostgreSQL: runs for left-over details neither clear nor lengthen a failure streak", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(POSTGRES_URL);
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  try {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = $1", [DETAIL_RUNS_ID]);
+    await assertDetailRunsSayNothingAboutReading(createPostgresSchedulerStore());
+  } finally {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = $1", [DETAIL_RUNS_ID]);
+    await closePostgresStorage();
+  }
+});
 
 test("a failure streak starts with its earliest-completing failure, never before the success it follows", async () => {
   await withFreshStore(async (store) => {

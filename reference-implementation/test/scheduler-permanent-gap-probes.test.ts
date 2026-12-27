@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
-import { countNonPressureGaps, mapPressureGaps } from "../server/scheduler-manager-factory.ts";
+import { mapPressureGaps, probeNextDetailTurnAt } from "../server/scheduler-manager-factory.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 
 const CONNECTOR = "probe_conn";
@@ -51,15 +51,28 @@ async function seededRows() {
   };
 }
 
-test("non-pressure recovery probe counts only retryable and legacy rows", async () => {
+test("permanent loss alone never makes a run for left-over details due; retryable and legacy rows do", async () => {
   const { cleanup, rows } = await seededRows();
+  const turnFor = (keep: (row: (typeof rows)[number]) => boolean) => {
+    const kept = rows.filter(keep);
+    const read = () => Promise.resolve(kept);
+    return probeNextDetailTurnAt(
+      { listPendingGapsForConnector: read, listPendingGapsForConnectorInstance: read } as unknown as Parameters<
+        typeof probeNextDetailTurnAt
+      >[0],
+      CONNECTOR,
+      INSTANCE,
+      null,
+      Date.now()
+    );
+  };
   try {
     assert.equal(rows.length, 5, "all five losses are inspectable");
-    assert.equal(
-      countNonPressureGaps(rows, INSTANCE, CONNECTOR),
-      2,
-      "t1 (true) and l1 (legacy NULL) count; p1 and p2 (explicit false) do not launch a doomed recovery-only run"
-    );
+    assert.equal(await turnFor((row) => row.retryable === false), null, "p1 and p2 would start a doomed run");
+    for (const key of ["t1", "l1"]) {
+      const at = await turnFor((row) => row.record_key === key);
+      assert.ok(at !== null && at <= Date.now(), `${key} is due now`);
+    }
   } finally {
     cleanup();
   }
@@ -68,7 +81,7 @@ test("non-pressure recovery probe counts only retryable and legacy rows", async 
 test("pressure probe never projects a permanent gap into the cooldown, even with a pressure-looking reason", async () => {
   const { cleanup, rows } = await seededRows();
   try {
-    const pressure = mapPressureGaps(rows, INSTANCE, CONNECTOR);
+    const pressure = mapPressureGaps(rows as Parameters<typeof mapPressureGaps>[0], INSTANCE, CONNECTOR);
     assert.deepEqual(
       pressure.map((gap) => gap.reason),
       ["rate_limited"],

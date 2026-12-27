@@ -9,6 +9,8 @@
 -- started-but-not-yet-finalized rows the generalized run-grain writer now
 -- creates (openspec/changes/generalize-run-history-write-authority) —
 -- this reader must keep seeing only terminal/skip rows, unchanged.
+-- Runs for left-over details only are left out: they are no sync of the source,
+-- so none of them may show as its last one.
 SELECT
   id,
   connector_instance_id,
@@ -33,6 +35,7 @@ FROM (
   FROM run_history
   WHERE status <> 'running'
     AND scheduler_managed
+    AND json_extract(facts_json, '$.recovery_only') IS NOT 1
   ORDER BY completed_at DESC, id DESC
   LIMIT ?
 )

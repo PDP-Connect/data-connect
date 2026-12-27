@@ -43,7 +43,6 @@
     "runtime/controller.ts#listActiveConnectorInstanceIds": 1,
     "runtime/controller.ts#resolveAdmittedRunConnection": 1,
     "runtime/index.ts#admitRuntimeRunConnection": 1,
-    "runtime/scheduler/dispatch-governor.ts#createDispatchGovernor.probeLastSuccessfulRunAt": 1,
     "runtime/scheduler/dispatch-governor.ts#createDispatchGovernor.probeSavingStop": 1,
     "runtime/scheduler/run-executor.ts#createRunExecutor.admitScheduledRunConnection": 1,
     "runtime/scheduler/run-executor.ts#createRunExecutor.ownerTokenForRetry": 1,
@@ -443,7 +442,6 @@
     "lib/postgres-spine.ts#(module)": 1,
     "lib/spine.ts#(module)": 1,
     "runtime/controller.ts#createController.mintRuntimeOwnerToken": 1,
-    "runtime/controller.ts#createController.probeForwardEvidenceDebt.detachFromRequest(callback)": 1,
     "server/auth.ts#moveSourceIdentityPostgres": 1,
     "server/auth.ts#moveSourceIdentitySqlite": 1,
     "server/auth.ts#requireValidParentPackageLinkage": 1,
@@ -460,7 +458,6 @@
     "server/index.ts#buildAsApp.runNow.controller\n          .awaitRun(options.r…(callback)": 1,
     "server/index.ts#buildRsApp.callerSeesAdminTopics": 1,
     "server/index.ts#buildRsApp.removeDefinition": 1,
-    "server/index.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
     "server/index.ts#getVisibleStreamFreshness": 1,
     "server/index.ts#startServerOwned": 4,
     "server/index.ts#startServerOwned.(anonymous).setImmediate(callback)": 1,
@@ -545,7 +542,6 @@
     "server/routes/rs-read.ts#ownerTokenScope": 1,
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
     "server/routes/rs-read.ts#serveReferences.readRecord": 1,
-    "server/scheduler-manager-factory.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
     "server/search-index-reconcile.ts#(module)": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1,
     "server/source-holds.ts#(module)": 1,
@@ -553,9 +549,7 @@
     "server/stores/token-revocation.ts#revokePresentedToken": 1
   },
   "serverWorkOwnerScopes": {
-    "runtime/controller.ts#createController.probeForwardEvidenceDebt": 1,
     "server/connector-summary-evidence-engine.ts#repairCandidate": 1,
-    "server/index.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
     "server/index.ts#createReferenceSchedulerManager.restart.getHistoryImport": 1,
     "server/index.ts#createReferenceSchedulerManager.restart.getHistoryImport.detachFromRequest(callback)": 1,
     "server/index.ts#startServerOwned.onDeviceSilenceOpened.connectorDisplayName": 1

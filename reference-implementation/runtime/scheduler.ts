@@ -59,8 +59,7 @@ import type {
 export type {
   ConnectorError,
   ConnectorSchedule,
-  GetLastSuccessfulRunAtHandler,
-  GetNonPressureRecoverableCountHandler,
+  GetNextDetailTurnAtHandler,
   GetSourceHoldHandler,
   GetSourcePressureGapsHandler,
   GetStateHandler,
@@ -258,6 +257,7 @@ interface SchedulerRuntime {
   // degradation can re-promote (and re-announce) blocked status.
   readonly announcedBlockedClass: Map<string, string>;
   readonly history: RunRecord[];
+  readonly lastRecoveryTime: Map<string, number>;
   readonly lastRunTime: Map<string, number>;
   // Tracks the durable attention key (from `hasUnresolvedAttention`) for
   // which we last emitted a suppression skip record. Keyed by
@@ -291,6 +291,7 @@ function buildRuntime(): SchedulerRuntime {
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
     history: [],
+    lastRecoveryTime: new Map(),
     lastRunTime: new Map(),
     markedRun: null,
     notifiedAttentionSkips: new Map(),
@@ -312,6 +313,7 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
     connectorInstanceId: record.connectorInstanceId ?? null,
     failureReason: record.failureReason ?? null,
     knownGaps: record.knownGaps,
+    ...(record.recoveryOnly ? { recoveryOnly: true } : {}),
     recordsEmitted: record.recordsEmitted,
     reportedRecordsEmitted: record.reportedRecordsEmitted ?? null,
     runId: record.runId ?? null,
@@ -438,11 +440,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     isRunActive = () => false,
     hasUnresolvedAttention = () => null,
     getSourcePressureGaps = () => [],
-    getNonPressureRecoverableCount = async () => 0,
+    getNextDetailTurnAt = async () => null,
     getSavingStop = async () => null,
-    getHistoryImport = async () => null,
-    getForwardEvidenceDebt = async () => false,
-    getLastSuccessfulRunAt = async () => null,
+    getHistoryImport = async () => [],
     isManagedConnector = () => false,
     logger: baseLogger = NOOP_RUN_BASE_LOGGER,
     maxRunWallClockMs,
@@ -561,7 +561,18 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
-  function persistLastRunTime(connectorId: string, connectorInstanceId: string, lastRunTimeMs: number): void {
+  // A run that read the source is the anchor of its next slot. A run for left-over details comes between two slots and
+  // must not move the next one, so its time is kept apart; its stored run keeps it across a restart.
+  function persistLastRunTime(
+    connectorId: string,
+    connectorInstanceId: string,
+    lastRunTimeMs: number,
+    recoveryOnly = false
+  ): void {
+    if (recoveryOnly) {
+      runtime.lastRecoveryTime.set(connectorInstanceId, lastRunTimeMs);
+      return;
+    }
     runtime.lastRunTime.set(connectorInstanceId, lastRunTimeMs);
     if (!schedulerStore) {
       return;
@@ -937,9 +948,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   const dispatchGovernor = createDispatchGovernor({
     getSavingStop,
     getHistoryImport,
-    getForwardEvidenceDebt,
-    getLastSuccessfulRunAt,
-    getNonPressureRecoverableCount,
+    getNextDetailTurnAt,
     getSourcePressureGaps,
     hasLegacySchedulerEventMarker: async (...args: Parameters<HasLegacySchedulerEventMarkerHandler>) =>
       (await schedulerStore?.hasLegacySchedulerEventMarker?.(...args)) ?? false,
@@ -953,15 +962,14 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       return;
     }
     async function dispatchIfDue(schedule: ConnectorSchedule): Promise<void> {
-      // Why: `elapsed = now - lastRunTime` keeps growing while a run is in
-      // flight, so an unguarded tick kept probing `getForwardEvidenceDebt`'s
-      // reconcile write against the SAME connector instance every tick —
-      // contending with the run's own writes on `withConnectorInstanceWrite`'s
-      // per-instance mutex and turning successful batches into retryable
+      // Why: the time since the last run keeps growing while a run is in
+      // flight, so an unguarded tick keeps probing the store about the SAME
+      // connector instance every tick. A probe that wrote there contended with
+      // the run's own writes on `withConnectorInstanceWrite`'s per-instance
+      // mutex and turned successful batches into retryable
       // `connector_instance_busy` / `ingest_batch_storage_error` failures
-      // (live GroupMe UAT incident run_1786410860909_1; see commit message
-      // and scheduler-active-run-suppresses-dispatch-probes.test.ts for the
-      // full mechanism and reproduction).
+      // (live GroupMe UAT incident run_1786410860909_1; see
+      // scheduler-active-run-suppresses-dispatch-probes.test.ts).
       // How: mirror the guard `executeRun` already applies one step later —
       // skip dispatch evaluation entirely for an instance with a run already
       // in `runtime.activeRuns`. Connector-agnostic; no observable scheduling

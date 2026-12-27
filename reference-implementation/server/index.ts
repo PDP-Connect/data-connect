@@ -48,7 +48,6 @@ import {
   recordControllerClosing,
 } from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
-import { historyImport } from "../lib/history-import.ts";
 import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import {
   createTraceContext,
@@ -166,14 +165,13 @@ import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
   createAssistanceDelivery,
   createEscalationDelivery,
-  probeNonPressureRecoverableCount,
+  probeNextDetailTurnAt,
   probeSourcePressureGaps,
   projectManagedRuntimeFailure,
 } from "./scheduler-manager-factory.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { NekoSurfaceAllocatorClient } from "../runtime/neko-surface-allocator.ts";
 import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
-import { hasForwardEvidenceDebt } from "../runtime/recovery-decision.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import { createProductionScheduler } from "../runtime/scheduler.ts";
 import type { SchedulerOptions } from "../runtime/scheduler-domain-types.ts";
@@ -278,9 +276,7 @@ import {
 } from "./connector-maintenance-sweep.ts";
 import { notifyDeviceSilenceOpened } from "./device-silence-notifier.ts";
 import {
-  getConnectorSummaryEvidence,
   markConnectorSummaryEvidenceDirty,
-  reconcileDirtyConnectorSummaryEvidence,
   runBoundedSummaryEvidenceSweep,
   setConnectorSummaryReconcileObservationSink,
 } from "./connector-summary-read-model.ts";
@@ -300,7 +296,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
+import { getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -12403,102 +12399,25 @@ export function createReferenceSchedulerManager({
           ownerSubjectId: admittedOwnerSubjectId ?? ownerSubjectId,
         };
       },
-      getForwardEvidenceDebt: async (connectorId, connectorInstanceId, scheduleIntervalMs) => {
-        // Forward-evidence-debt bound for recovery-first selection
-        // (fix-pre-provenance-terminal-generation-semantics): bounds the
-        // otherwise-unbounded recovery-first priority so an existing
-        // non-pressure recovery backlog can never starve forward (fact-
-        // carrying) collection indefinitely.
-        //
-        // Reconciles just this one connection (the same scoped, cheap repair
-        // every other single-connection read uses) so the debt predicate
-        // reads a genuinely current evidence row, then passes the WHOLE row
-        // through — the predicate itself derives the newest per-stream
-        // `evidence_as_of` from `stream_latest_facts`, never the
-        // observation-timestamp `terminal_facts.as_of`.
-        //
-        // Fail-CLOSED to `false` (no debt) on error: a false positive would
-        // divert every failing tick to forward collection instead of
-        // draining recovery, which is a strictly worse failure mode than
-        // occasionally missing one debt-bounded forward run.
-        try {
-          const instanceId = connectorInstanceId || connectorId;
-          const repairScope = systemScope("repair a new connection's summary evidence");
-          await detachFromRequest(() => reconcileDirtyConnectorSummaryEvidence(repairScope, [instanceId]));
-          const evidence = await getConnectorSummaryEvidence(repairScope, instanceId);
-          return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger.error({ err: message }, `[scheduler] forward-evidence-debt probe failed for ${connectorId}`);
-          return false;
-        }
-      },
-      // Durable cross-path "latest successful run at" probe, read from the spine
-      // run timeline so it sees EVERY success — including manual/owner
-      // `controller.runNow` runs, which write a `run_history` row via the
-      // generalized run.started/terminal writer (server/stores/
-      // run-history-writer.ts) but are NOT `scheduler_managed` and so stay
-      // invisible to `listRunHistory`'s cadence/backoff callers. Lets
-      // the back-off gate clear a stale failure streak when a genuine success
-      // has occurred since, so automation resumes. Returns null on no success or
-      // probe error (never fabricates a success that would suppress back-off).
       // The newest run is read inside the scheduled person's own runs.
       getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
         getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
           (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
         ),
-      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
-        try {
-          const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);
-          const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
-          return Number.isFinite(at) ? at : null;
-        } catch (err) {
-          logger.error(
-            { err: err instanceof Error ? err.message : String(err) },
-            `[scheduler] last-success spine probe failed for ${connectorId}`
-          );
-          return null;
-        }
-      },
       // Every run of the connection counts, whoever started it: the page reads the same rows (`history_import`).
       getHistoryImport: async (connectorInstanceId, scheduledOwnerSubjectId) => {
         // A schedule changed by a request restarts the scheduler inside that request; its ticks are the server's own work.
         const owner = detachFromRequest(() => personScopeForConnectionOwner(HISTORY_IMPORT_SCOPE, scheduledOwnerSubjectId));
-        return historyImport((await schedulerStore.listHistoryImportRuns?.(owner, [connectorInstanceId])) ?? []);
+        return (await schedulerStore.listHistoryImportRuns?.(owner, [connectorInstanceId])) ?? [];
       },
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-      getNonPressureRecoverableCount: async (connectorId, connectorInstanceId) => {
-        // Durable non-pressure recovery probe for the cross-run eligibility split
-        // (SLVP-ideal §4.3). Counts pending detail gaps for this connector instance
-        // whose reason is NOT in SOURCE_PRESSURE_GAP_REASONS (i.e. run_cap_deferred,
-        // retry_exhausted, temporary_unavailable, null, etc.). A non-zero count
-        // allows a recovery-only launch while a source-pressure cooldown is active —
-        // draining non-congested work without touching the forward walk.
-        //
-        // Uses the same `listPendingGapsForConnector` read as the pressure probe so
-        // both probes share a single bounded scan. Instance scoping mirrors the
-        // pressure probe: `listPendingGapsForConnector` spans every instance of the
-        // connector type; the `connector_instance_id` filter keeps cooldown
-        // per-source.
-        //
-        // Fail-CLOSED to 0 on error: unlike the pressure probe (which fails open so
-        // an unreadable store cannot silently pause a schedule), a false positive here
-        // would launch a recovery run INTO an active cooldown window. When unsure
-        // whether recovery work exists, do not bypass the cooldown — the next clean
-        // tick recovers it.
-        try {
-          return await probeNonPressureRecoverableCount(
-            getDefaultConnectorDetailGapStore() as Parameters<typeof probeNonPressureRecoverableCount>[0],
-            connectorId,
-            connectorInstanceId
-          );
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger.error({ err: message }, `[scheduler] non-pressure recovery probe failed for ${connectorId}`);
-          return 0;
-        }
-      },
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+      getNextDetailTurnAt: (connectorId, connectorInstanceId, lastRecovery, nowMs) =>
+        probeNextDetailTurnAt(
+          getDefaultConnectorDetailGapStore() as unknown as Parameters<typeof probeNextDetailTurnAt>[0],
+          connectorId,
+          connectorInstanceId,
+          lastRecovery,
+          nowMs
+        ),
       getSourcePressureGaps: async (connectorId, connectorInstanceId) => {
         // Durable source-pressure projection for the cross-run cooldown. Reads
         // pending detail gaps from `connector_detail_gaps`, keeps only the

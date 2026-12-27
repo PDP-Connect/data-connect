@@ -38,12 +38,16 @@ export interface HistoryImportRun {
 	readonly continuation: HistoryContinuationFact | null;
 	/** The run only fetched details an earlier run left; it says nothing about how far the history has come. */
 	readonly recoveryOnly: boolean;
+	/** The streams whose details such a run tried or brought home; absent on other runs and on runs stored before it was kept. */
+	readonly recoveryStreams?: readonly string[] | null;
+	readonly startedAt?: string | null;
 	readonly status: string;
 	readonly terminalReason: string | null;
 }
 
-export interface HistoryImport {
-	/** The newest part, or a run for left-over details or one cut short since, asked a person for something: the next part is not started early. */
+/** What a source's newest runs say about starting another one before the schedule's next check. */
+export interface NewestRun {
+	/** The newest run that read the source, or a run for left-over details or one cut short since, asked a person for something. */
 	readonly askedPerson: boolean;
 	/** When the newest finished run of any kind ended (ms since the epoch). */
 	readonly endedAt: number;
@@ -51,6 +55,11 @@ export interface HistoryImport {
 	readonly lastWasRecovery: boolean;
 	/** A run is going now. */
 	readonly running: boolean;
+	/** The newest run that DataConnect's own end did not cut short succeeded. */
+	readonly succeeded: boolean;
+}
+
+export interface HistoryImport extends NewestRun {
 	/** The newest part was told to slow down: the schedule's next check starts the next one. */
 	readonly slowedDown: boolean;
 	/**
@@ -121,8 +130,8 @@ export function readHistoryContinuation(
 	};
 }
 
-/** DataConnect's process ended under this run. It says nothing about how far the history has come. */
-function cutShort(run: HistoryImportRun): boolean {
+/** DataConnect's process ended under this run. It says nothing about the source, nor how far its history has come. */
+export function wasCutShort(run: HistoryImportRun): boolean {
 	return (
 		run.status === "abandoned" ||
 		RESTART_TERMINAL_REASONS.has(run.terminalReason ?? "")
@@ -138,6 +147,52 @@ function noneOfTheLast(
 	return parts.length >= count && !parts.slice(0, count).some(gotFurther);
 }
 
+function finishedRuns(
+	runs: readonly HistoryImportRun[],
+): readonly HistoryImportRun[] {
+	return runs.filter(
+		(run) => run.status !== "running" && run.status !== "skipped",
+	);
+}
+
+/** The newest finished run and what may follow it; null when the source has none. Rows newest first, as above. */
+export function newestRun(runs: readonly HistoryImportRun[]): NewestRun | null {
+	const finished = finishedRuns(runs);
+	const newest = finished[0];
+	const endedAt = Date.parse(newest?.completedAt ?? "");
+	if (!newest || !Number.isFinite(endedAt)) {
+		return null;
+	}
+	const lastReading = finished.findIndex(
+		(run) => !(run.recoveryOnly || wasCutShort(run)),
+	);
+	return {
+		askedPerson: finished
+			// No reading among them: a question in any of them still counts.
+			.slice(0, lastReading === -1 ? undefined : lastReading + 1)
+			.some(
+				(run) =>
+					run.askedPerson || run.terminalReason === CUT_WHILE_ASKING_REASON,
+			),
+		endedAt,
+		lastWasRecovery: newest.recoveryOnly,
+		running: runs.some((run) => run.status === "running"),
+		succeeded:
+			finished.find((run) => !wasCutShort(run))?.status === "succeeded",
+	};
+}
+
+/** When the source was last read with success (ms since the epoch), whoever started that run; null when not known. */
+export function lastSuccessfulReadingAt(
+	runs: readonly HistoryImportRun[],
+): number | null {
+	const at = Date.parse(
+		runs.find((run) => run.status === "succeeded" && !run.recoveryOnly)
+			?.completedAt ?? "",
+	);
+	return Number.isFinite(at) ? at : null;
+}
+
 /**
  * The import a source's newest runs describe, or null when none is under way: nothing is left, or the newest run
  * failed or was stopped by a person, and then its own words and the schedule's back-off apply.
@@ -148,19 +203,11 @@ function noneOfTheLast(
 export function historyImport(
 	runs: readonly HistoryImportRun[],
 ): HistoryImport | null {
-	const finished = runs.filter(
-		(run) => run.status !== "running" && run.status !== "skipped",
-	);
-	const newest = finished[0];
-	const endedAt = Date.parse(newest?.completedAt ?? "");
-	const whole = finished.filter((run) => !cutShort(run));
-	if (
-		!newest ||
-		!Number.isFinite(endedAt) ||
-		whole[0]?.status !== "succeeded"
-	) {
+	const newest = newestRun(runs);
+	if (!newest?.succeeded) {
 		return null;
 	}
+	const whole = finishedRuns(runs).filter((run) => !wasCutShort(run));
 	const parts: HistoryContinuationFact[] = [];
 	for (const run of whole) {
 		if (run.recoveryOnly) {
@@ -190,18 +237,8 @@ export function historyImport(
 			HISTORY_NOTHING_NEW_RUNS,
 			(part) => part.moved && part.applied !== 0,
 		);
-	const sinceLatest = finished.slice(
-		0,
-		finished.findIndex((run) => !(run.recoveryOnly || cutShort(run))) + 1,
-	);
 	return {
-		askedPerson: sinceLatest.some(
-			(run) =>
-				run.askedPerson || run.terminalReason === CUT_WHILE_ASKING_REASON,
-		),
-		endedAt,
-		lastWasRecovery: newest.recoveryOnly,
-		running: runs.some((run) => run.status === "running"),
+		...newest,
 		slowedDown: latest.slowedDown,
 		state: stopped ? "stopped" : "continuing",
 	};

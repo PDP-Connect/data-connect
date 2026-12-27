@@ -14,6 +14,7 @@ function createRuntime(): DispatchGovernorRuntimeState {
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
     history: [],
+    lastRecoveryTime: new Map(),
     lastRunTime: new Map(),
     notifiedCooldownIdentity: new Map(),
   };
@@ -21,9 +22,6 @@ function createRuntime(): DispatchGovernorRuntimeState {
 
 function createGovernor(runtime: DispatchGovernorRuntimeState) {
   return createDispatchGovernor({
-    getForwardEvidenceDebt: async () => false,
-    getLastSuccessfulRunAt: async () => null,
-    getNonPressureRecoverableCount: async () => 0,
     getSourcePressureGaps: async () => [],
     onHumanRequiredStateEscalation: () => {
       /* intentionally empty */
