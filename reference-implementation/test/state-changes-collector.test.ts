@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 
 import { LocalDeviceOutbox, runCollectorConnector } from "@pdpp/collector-runtime";
+import { closeHttpServer } from "./helpers/close-test-server.ts";
 import {
   BACKENDS,
   type Device,
@@ -144,10 +145,7 @@ async function startProxy(serverUrl: string): Promise<Proxy> {
   const address = server.address();
   assert.ok(address && typeof address === "object");
   return Object.assign(proxy, {
-    close: () => {
-      server.closeAllConnections();
-      return new Promise<void>((resolve) => server.close(() => resolve()));
-    },
+    close: () => closeHttpServer(server),
     url: `http://127.0.0.1:${address.port}`,
   });
 }
