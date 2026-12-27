@@ -405,6 +405,7 @@ import {
 import { createPackageRsClient, createRsClient } from "./package-rs-client.ts";
 import { reconcilePolyfillManifests } from "./polyfill-manifest-reconcile.ts";
 import { markAllRenamedRecords } from "./records-renamed-notice.ts";
+import { resolveRunSettings } from "./connector-run-config.ts";
 import { startApplyingDeletions } from "./requested-deletions.ts";
 import { answerHeldDeletions } from "./stores/requested-deletion-store.ts";
 import { postgresPersistContentAddressedBlob } from "./postgres-records.ts";
@@ -9764,6 +9765,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       pdppError,
       projectRunAutomationPolicy,
       resolveRegisteredConnectorManifest,
+      resolveRunSettings,
       resolveSourceWebhookTarget: async ({
         connectorId,
         connectorInstanceId,

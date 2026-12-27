@@ -79,6 +79,7 @@ function makeContext(overrides: Partial<MountRefSourceWebhooksContext> = {}): Mo
       (res as ReturnType<typeof makeResponse>["res"]).status(status).json({ error: { code, message } }),
     projectRunAutomationPolicy: ({ triggerKind }) => ({ allowed_to_start: true, trigger_kind: triggerKind }),
     resolveRegisteredConnectorManifest: async () => ({ streams: [{ name: "messages" }] }),
+    resolveRunSettings: () => Promise.resolve({ connectorOptions: null, leftOut: new Set<string>() }),
     resolveSourceWebhookTarget: ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId,
       connectorInstanceId: connectorInstanceId || "cin_gmail_owner_custom_default",
