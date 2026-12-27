@@ -187,6 +187,9 @@ async function emitDeleteAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId?: string | null;
+    // Set only after the connection was resolved as this owner's: it files the event.
     connectionId?: string | null;
     connectorKey?: string | null;
     error?: unknown;
@@ -240,7 +243,7 @@ async function emitDeleteAudit(
         : {}),
     },
     event_type: "owner_agent.connection.delete",
-    object_id: args.connectionId || args.connectorKey || "unknown_connection",
+    object_id: args.connectionId || args.askedConnectionId || args.connectorKey || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -265,9 +268,9 @@ function buildDeleteRequireOwner(
     }
     const err = new Error("Owner token required") as Error & { code: string };
     err.code = "permission_error";
-    const { connectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
+    const { askedConnectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
     await emitDeleteAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId,
       connectorKey,
       error: err,
       outcome: "failed",
@@ -290,11 +293,12 @@ function buildDeleteHandler(
 ): RouteHandler {
   return async (req: RouteRequest, res: RouteResponse) => {
     const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
+    let askedConnectionId: string | null = null;
     let connectionId: string | null = null;
     let connectorKey: string | null = null;
     try {
       if (selector === "connection_id") {
-        connectionId = decodeURIComponent(req.params.connectionId as string);
+        askedConnectionId = decodeURIComponent(req.params.connectionId as string);
       } else {
         const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
         connectorKey = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
@@ -314,7 +318,7 @@ function buildDeleteHandler(
       }
 
       const now = ctx.now ? ctx.now() : undefined;
-      const summary = await ctx.deleteConnection(connectionId as string, { now, ownerSubjectId });
+      const summary = await ctx.deleteConnection((connectionId ?? askedConnectionId) as string, { now, ownerSubjectId });
       connectionId = summary.connection_id;
       connectorKey = ctx.canonicalConnectorKey(summary.connector_id) ?? summary.connector_id;
       ctx.invalidateConnectorSummariesCache?.();
@@ -355,6 +359,7 @@ function buildDeleteHandler(
       });
     } catch (err) {
       await emitDeleteAudit(ctx, req, res, {
+        askedConnectionId,
         connectionId,
         connectorKey,
         error: err,

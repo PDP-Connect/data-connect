@@ -101,6 +101,7 @@ interface ResumedInstance {
 }
 
 interface ResumeTarget {
+  askedConnectionId: string | null;
   connectionId: string | null;
   connectorKey: string | null;
 }
@@ -228,6 +229,9 @@ async function emitResumeAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId?: string | null;
+    // Set only after the connection was resolved as this owner's: it files the event.
     connectionId?: string | null;
     connectorKey?: string | null;
     error?: unknown;
@@ -278,8 +282,8 @@ function resolveAuditOwnerSubjectId(req: RouteRequest, ownerSubjectId?: string |
   return ownerSubjectId ?? readTokenString(req.tokenInfo?.subject_id);
 }
 
-function resumeObjectId(args: { connectionId?: string | null; connectorKey?: string | null }): string {
-  return args.connectionId || args.connectorKey || "unknown_connection";
+function resumeObjectId(args: { askedConnectionId?: string | null; connectionId?: string | null; connectorKey?: string | null }): string {
+  return args.connectionId || args.askedConnectionId || args.connectorKey || "unknown_connection";
 }
 
 function resumeAuditError(error: unknown): Record<string, unknown> {
@@ -310,9 +314,9 @@ function buildResumeRequireOwner(
     }
     const err = new Error("Owner token required") as Error & { code: string };
     err.code = "permission_error";
-    const { connectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
+    const { askedConnectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
     await emitResumeAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId,
       connectorKey,
       error: err,
       outcome: "failed",
@@ -370,7 +374,7 @@ async function resolveConnectionResumeNamespace(
   target: ResumeTarget
 ): Promise<ConnectorNamespace | null> {
   const addressed = decodeURIComponent(req.params.connectionId as string);
-  target.connectionId = addressed;
+  target.askedConnectionId = addressed;
   try {
     return await ctx.resolveOwnerConnectorNamespace(req, null, {
       allowDefaultAccount: false,
@@ -485,7 +489,7 @@ function buildResumeHandler(
 ): RouteHandler {
   return async (req: RouteRequest, res: RouteResponse) => {
     const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
-    const target: ResumeTarget = { connectionId: null, connectorKey: null };
+    const target: ResumeTarget = { askedConnectionId: null, connectionId: null, connectorKey: null };
     try {
       const namespace = await resolveResumeNamespace(ctx, req, res, ownerSubjectId, selector, target);
       if (!namespace) {
@@ -506,6 +510,7 @@ function buildResumeHandler(
       res.status(200).json(resumeResponse(target.connectionId, target.connectorKey, resumed, stamp));
     } catch (err) {
       await emitResumeAudit(ctx, req, res, {
+        askedConnectionId: target.askedConnectionId,
         connectionId: target.connectionId,
         connectorKey: target.connectorKey,
         error: err,

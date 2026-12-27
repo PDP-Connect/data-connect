@@ -164,6 +164,9 @@ export interface MountOwnerConnectionRunContext {
 }
 
 interface RunAuditArgs {
+  // The id in the request. It can name nobody's connection or another owner's.
+  askedConnectionId?: string | null;
+  // Set only after the connection was resolved as this owner's: it files the event.
   connectionId?: string | null;
   connectorKey?: string | null;
   error?: unknown;
@@ -229,7 +232,7 @@ async function emitRunAudit(
     client_id: clientId,
     data: projectRunAuditData(req, args, clientId, clientName, actorKind, code),
     event_type: "owner_agent.connection.run",
-    object_id: args.connectionId || args.connectorKey || "unknown_connection",
+    object_id: args.connectionId || args.askedConnectionId || args.connectorKey || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -255,9 +258,9 @@ function buildRunRequireOwner(
     }
     const err = new Error("Owner token required") as Error & { code: string };
     err.code = "permission_error";
-    const { connectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
+    const { askedConnectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
     await emitRunAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId,
       connectorKey,
       error: err,
       outcome: "failed",
@@ -345,13 +348,14 @@ function buildRunHandler(
     // separate flag from `force` — one is about provider pressure, the other
     // about how much of the source this run walks.
     const fullRefresh = (req.body as Record<string, unknown> | null | undefined)?.full_refresh === true;
+    let askedConnectionId: string | null = null;
     let connectionId: string | null = null;
     let connectorKey: string | null = null;
     try {
       let namespace: ConnectorNamespace;
       if (selector === "connection_id") {
         const addressed = decodeURIComponent(req.params.connectionId as string);
-        connectionId = addressed;
+        askedConnectionId = addressed;
         // Resolve by connection_id (== connector_instance_id). The resolver
         // verifies the connection belongs to this owner and is active; a
         // foreign or unknown id surfaces as connector_instance_not_found (404).
@@ -409,6 +413,7 @@ function buildRunHandler(
       res.status(202).json(started);
     } catch (err) {
       await emitRunAudit(ctx, req, res, {
+        askedConnectionId,
         connectionId,
         connectorKey,
         error: err,

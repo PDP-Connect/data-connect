@@ -702,7 +702,7 @@ test("owner-agent run on an unknown connection_id returns a typed 404", async ()
     const audit = findRunAuditEvent(resp);
     assert.equal(audit.status, "failed");
     assert.equal(audit.object_id, "cin_missing");
-    assert.equal(audit.data?.connection_id, "cin_missing");
+    assert.equal(audit.data?.connection_id, null, "nobody has this connection");
     assert.equal(audit.data?.error?.code, "connector_instance_not_found");
   });
 });

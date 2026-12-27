@@ -60,6 +60,7 @@ const MIXED_ENDS: readonly (readonly [type: string, status: string][])[] = [
   [["run.completed", "succeeded"], ["run.abandoned", "abandoned"]],
   [["run.completed", "unknown"]],
   [["run.failed", "failed"], ["run.completed", "unknown"]],
+  [["run.failed", "failed"], ["run.browser_surface_failed", "surface_failed"]],
   [],
   [["run.abandoned", "abandoned"]],
   [["run.cancelled", "cancelled"]],
@@ -141,7 +142,7 @@ function runs(connectorInstanceId: string, filters: Record<string, unknown>, sub
   return listSpineCorrelations("run", { connectorInstanceId, sourceId: CONNECTOR, sourceKind: "connector", subjectId, ...filters });
 }
 
-async function everyRun(connectorInstanceId: string, status?: string): Promise<{ id: string; status: string }[]> {
+async function everyRun(connectorInstanceId: string, status?: string | readonly string[]): Promise<{ id: string; status: string }[]> {
   const found: { id: string; status: string }[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 50; page += 1) {
@@ -245,9 +246,22 @@ test("one connection's runs are found by status without reading its whole histor
           const all = await everyRun(MIXED);
           assert.equal(all.length, MIXED_ENDS.length);
           assert.deepEqual(new Set(all.map((run) => run.status)), new Set(["succeeded", "failed", "abandoned", "cancelled"]));
-          for (const status of ["succeeded", "failed", "abandoned", "cancelled"]) {
+          // "surface_failed" is no status of these runs: a run with another end shows that one.
+          for (const status of ["succeeded", "failed", "abandoned", "cancelled", "surface_failed"]) {
             assert.deepEqual(await everyRun(MIXED, status), all.filter((run) => run.status === status), status);
           }
+          for (const statuses of [["failed", "cancelled", "abandoned"], ["succeeded", "surface_failed"]]) {
+            assert.deepEqual(await everyRun(MIXED, statuses), all.filter((run) => statuses.includes(run.status)), statuses.join());
+          }
+        });
+
+        await t.test("one lease read answers for every run of a page without an end", async () => {
+          const sent = await capture("controller_active_runs", async () => {
+            const page = await runs(MIXED, { limit: 50 });
+            assert.equal(page.summaries.length, MIXED_ENDS.length);
+          });
+          assert.equal(sent.length, 1);
+          assert.deepEqual([...(sent[0]?.params[0] as string[])].sort(), ["mixed_015", "mixed_018"]);
         });
 
         await t.test("a page after a cursor decides the owner once, and only the owner gets it", async () => {
@@ -359,16 +373,16 @@ test("one connection's runs are found by status without reading its whole histor
           assert.equal(most, RUN_PAGE_READS_AT_ONCE);
         });
 
-        await t.test("a failure time is unknown, not an older one, when one of its reads is stopped", async () => {
+        await t.test("a failure time is unknown, not an older one, when its read is stopped", async () => {
           const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
           const freshness = () =>
             readRsFreshness({ audience: "owner", connectorId: CONNECTOR, instanceIds: [MIXED], person, stream: { name: STREAM } });
           const [whole] = await freshness();
           assert.ok(whole?.last_success_at && whole.last_failure_at);
-          // The newest unsuccessful run failed; the cancelled and abandoned ones are older and are still read.
-          const [stopped] = await withSlowReads((_text, params) => params.includes("failed"), freshness);
+          const asksFor = (status: string) => (_text: string, params: unknown[]) => params.some((param) => Array.isArray(param) && param.includes(status));
+          const [stopped] = await withSlowReads(asksFor("failed"), freshness);
           assert.deepEqual(stopped, { ...whole, last_failure_at: null });
-          const [noSuccess] = await withSlowReads((_text, params) => params.includes("succeeded"), freshness);
+          const [noSuccess] = await withSlowReads(asksFor("succeeded"), freshness);
           assert.deepEqual(noSuccess, { ...whole, last_success_at: null });
         });
 
@@ -393,6 +407,15 @@ test("one connection's runs are found by status without reading its whole histor
             await listSpineCorrelations("trace", { limit: 6, subjectId: OWNER });
           });
           assert.deepEqual(sent.map((statement) => statement.jit), ["off", "off"]);
+        });
+
+        await t.test("a failure time is unknown when the newest unsuccessful run does not say which streams it had", async () => {
+          const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
+          // The newest unsuccessful run of this connection failed; the next one was abandoned.
+          await postgresQuery("UPDATE spine_events SET data_json = data_json - 'scope' WHERE run_id = 'mixed_013'");
+          const [entry] = await readRsFreshness({ audience: "owner", connectorId: CONNECTOR, instanceIds: [MIXED], person, stream: { name: STREAM } });
+          assert.ok(entry?.last_success_at);
+          assert.equal(entry.last_failure_at, null);
         });
       } finally {
         await closePostgresStorage();

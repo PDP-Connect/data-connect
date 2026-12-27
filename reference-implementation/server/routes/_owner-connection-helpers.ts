@@ -84,19 +84,20 @@ interface ConnectionTargetRequest {
 
 // Reads the addressed target from the request path for audit labelling.
 // For a connection-scoped route this is the `connection_id`; for a
-// connector-scoped route it is the canonical connector key.
+// connector-scoped route it is the canonical connector key. The id is only what
+// was asked for: nobody has checked yet that this owner has such a connection.
 export function readConnectionTarget(
   ctx: ConnectionTargetCtx,
   req: ConnectionTargetRequest,
   selector: "connection_id" | "connector_id"
-): { connectionId: string | null; connectorKey: string | null } {
+): { askedConnectionId: string | null; connectorKey: string | null } {
   if (selector === "connection_id") {
-    const connectionId = req.params.connectionId ? decodeURIComponent(req.params.connectionId) : null;
-    return { connectionId, connectorKey: null };
+    const askedConnectionId = req.params.connectionId ? decodeURIComponent(req.params.connectionId) : null;
+    return { askedConnectionId, connectorKey: null };
   }
   const raw = req.params.connectorId ? decodeURIComponent(req.params.connectorId) : null;
   const connectorKey = raw ? (ctx.canonicalConnectorKey(raw) ?? raw) : null;
-  return { connectionId: null, connectorKey };
+  return { askedConnectionId: null, connectorKey };
 }
 
 // ---- rethrowAsAmbiguousConnection ------------------------------------------

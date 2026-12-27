@@ -1118,12 +1118,13 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
     async (req: RouteRequest, res: RouteResponse) => {
       const ownerSubjectId = ownDataOwner(req);
       const force = readExplicitRunForce(req);
+      let askedConnectionId: string | null = null;
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
       let runAdmission: RunAdmission = "collection";
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
-        connectionId = connectorInstanceId;
+        askedConnectionId = connectorInstanceId;
         runAdmission = readRunAdmission(req);
         // Additive branch: a recovered historical-archive row lands `paused`
         // and would otherwise 400 here (`runAdmissionStatuses` allows
@@ -1168,6 +1169,7 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
         });
       } catch (err) {
         await emitConnectionControlAudit(ctx, res, {
+          askedConnectionId,
           connectionId,
           connectorKey,
           error: err,
@@ -1499,6 +1501,9 @@ async function emitConnectionControlAudit(
   ctx: MountRefConnectorsContext,
   res: RouteResponse,
   args: {
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId?: string | null;
+    // Set only after the connection was resolved as this owner's: it files the event.
     connectionId?: string | null;
     connectorKey?: string | null;
     deletionSummary?: ConnectionDeleteSummary | null;
@@ -1559,7 +1564,7 @@ async function emitConnectionControlAudit(
       ...(args.error ? { error: { code: typeof code === "string" ? code : "api_error" } } : {}),
     },
     event_type: args.eventType,
-    object_id: args.connectionId || args.connectorKey || "unknown_connection",
+    object_id: args.connectionId || args.askedConnectionId || args.connectorKey || "unknown_connection",
     object_type: "connection",
     request_id: trace.request_id,
     scenario_id: trace.scenario_id,
@@ -1584,11 +1589,12 @@ export function mountRefConnectionRevoke(app: AppLike, ctx: MountRefConnectorsCo
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const ownerSubjectId = ownDataOwner(req);
+      let askedConnectionId: string | null = null;
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
-        connectionId = connectorInstanceId;
+        askedConnectionId = connectorInstanceId;
         // A source that holds records but is still marked as in set-up gets its real state first. Disconnected as it
         // is, it would be read as an attempt that never connected, and its records would be out of reach.
         const target = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId, {
@@ -1650,6 +1656,7 @@ export function mountRefConnectionRevoke(app: AppLike, ctx: MountRefConnectorsCo
         });
       } catch (err) {
         await emitConnectionControlAudit(ctx, res, {
+          askedConnectionId,
           connectionId,
           connectorKey,
           error: err,
@@ -1679,12 +1686,12 @@ export function mountRefConnectionBrowserProfilePurge(app: AppLike, ctx: MountRe
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const ownerSubjectId = ownDataOwner(req);
+      const askedConnectionId = decodeURIComponent(req.params.connectorInstanceId as string);
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
       try {
-        connectionId = decodeURIComponent(req.params.connectorInstanceId as string);
         const store = ctx.createRequestConnectorInstanceStore();
-        const instance = await store.get(connectionId);
+        const instance = await store.get(askedConnectionId);
         let connectorId: string | null = null;
         if (instance) {
           if (instance.ownerSubjectId === ownerSubjectId && instance.status !== "revoked") {
@@ -1698,13 +1705,14 @@ export function mountRefConnectionBrowserProfilePurge(app: AppLike, ctx: MountRe
           }
           connectorId = instance.ownerSubjectId === ownerSubjectId ? instance.connectorId : null;
         } else {
-          const tombstone = (await store.getTombstoneByConnectionId?.(connectionId)) ?? null;
+          const tombstone = (await store.getTombstoneByConnectionId?.(askedConnectionId)) ?? null;
           connectorId = tombstone?.ownerSubjectId === ownerSubjectId ? tombstone.connectorId : null;
         }
         if (!(connectorId && ctx.purgeBrowserProfile)) {
           ctx.pdppError(res, 404, "connector_instance_not_found", "No removed connection with this id was found.");
           return;
         }
+        connectionId = askedConnectionId;
         connectorKey = ctx.canonicalConnectorKey(connectorId) ?? connectorId;
         const profilePurge = await ctx.purgeBrowserProfile({
           connectorInstanceId: connectionId,
@@ -1727,6 +1735,7 @@ export function mountRefConnectionBrowserProfilePurge(app: AppLike, ctx: MountRe
         });
       } catch (err) {
         await emitConnectionControlAudit(ctx, res, {
+          askedConnectionId,
           connectionId,
           connectorKey,
           error: err,
@@ -1836,12 +1845,13 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const ownerSubjectId = ownDataOwner(req);
-      let connectionId: string | null = decodeURIComponent(req.params.connectorInstanceId as string);
+      const askedConnectionId = decodeURIComponent(req.params.connectorInstanceId as string);
+      let connectionId: string | null = null;
       let connectorKey: string | null = null;
       try {
         const now = ctx.now ? ctx.now() : undefined;
         // `only_if_empty=true`: the owner was told there is nothing to erase, so refuse if that is no longer true.
-        const summary = await ctx.deleteConnection(connectionId as string, {
+        const summary = await ctx.deleteConnection(askedConnectionId, {
           now,
           onlyIfEmpty: req.query?.only_if_empty === "true",
           ownerSubjectId,
@@ -1886,11 +1896,12 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
       } catch (err) {
         // Refused because it holds records: a source still marked as in set-up gets its real state, so the owner is
         // asked again with the choice to keep them.
-        if (connectionId && (err as { code?: unknown } | null)?.code === "connection_has_records") {
-          await ctx.restoreDraftWithHistory?.(connectionId);
+        if ((err as { code?: unknown } | null)?.code === "connection_has_records") {
+          await ctx.restoreDraftWithHistory?.(askedConnectionId);
           ctx.invalidateConnectorSummariesCache?.();
         }
         await emitConnectionControlAudit(ctx, res, {
+          askedConnectionId,
           connectionId,
           connectorKey,
           error: err,
@@ -1922,11 +1933,12 @@ export function mountRefConnectionReactivate(app: AppLike, ctx: MountRefConnecto
     ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const ownerSubjectId = ownDataOwner(req);
+      let askedConnectionId: string | null = null;
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
-        connectionId = connectorInstanceId;
+        askedConnectionId = connectorInstanceId;
         // Resolve with allowStatuses: ['revoked'] — ownership is verified,
         // active connections surface as connector_instance_inactive (400) which
         // we re-label as connector_instance_not_revoked (409).
@@ -1982,6 +1994,7 @@ export function mountRefConnectionReactivate(app: AppLike, ctx: MountRefConnecto
         });
       } catch (err) {
         await emitConnectionControlAudit(ctx, res, {
+          askedConnectionId,
           connectionId,
           connectorKey,
           error: err,

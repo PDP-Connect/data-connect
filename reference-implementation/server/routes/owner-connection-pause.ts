@@ -90,6 +90,7 @@ interface PausedInstance {
 }
 
 interface PauseTarget {
+  askedConnectionId: string | null;
   connectionId: string | null;
   connectorKey: string | null;
 }
@@ -165,6 +166,9 @@ async function emitPauseAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId?: string | null;
+    // Set only after the connection was resolved as this owner's: it files the event.
     connectionId?: string | null;
     connectorKey?: string | null;
     error?: unknown;
@@ -215,8 +219,8 @@ function resolveAuditOwnerSubjectId(req: RouteRequest, ownerSubjectId?: string |
   return ownerSubjectId ?? readTokenString(req.tokenInfo?.subject_id);
 }
 
-function pauseObjectId(args: { connectionId?: string | null; connectorKey?: string | null }): string {
-  return args.connectionId || args.connectorKey || "unknown_connection";
+function pauseObjectId(args: { askedConnectionId?: string | null; connectionId?: string | null; connectorKey?: string | null }): string {
+  return args.connectionId || args.askedConnectionId || args.connectorKey || "unknown_connection";
 }
 
 function pauseAuditError(error: unknown): Record<string, unknown> {
@@ -247,9 +251,9 @@ function buildPauseRequireOwner(
     }
     const err = new Error("Owner token required") as Error & { code: string };
     err.code = "permission_error";
-    const { connectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
+    const { askedConnectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
     await emitPauseAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId,
       connectorKey,
       error: err,
       outcome: "failed",
@@ -306,7 +310,7 @@ async function resolveConnectionPauseNamespace(
   target: PauseTarget
 ): Promise<ConnectorNamespace | null> {
   const addressed = decodeURIComponent(req.params.connectionId as string);
-  target.connectionId = addressed;
+  target.askedConnectionId = addressed;
   try {
     return await ctx.resolveOwnerConnectorNamespace(req, null, {
       allowDefaultAccount: false,
@@ -415,7 +419,7 @@ function buildPauseHandler(
 ): RouteHandler {
   return async (req: RouteRequest, res: RouteResponse) => {
     const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
-    const target: PauseTarget = { connectionId: null, connectorKey: null };
+    const target: PauseTarget = { askedConnectionId: null, connectionId: null, connectorKey: null };
     try {
       const namespace = await resolvePauseNamespace(ctx, req, res, ownerSubjectId, selector, target);
       if (!namespace) {
@@ -436,6 +440,7 @@ function buildPauseHandler(
       res.status(200).json(pauseResponse(target.connectionId, target.connectorKey, paused, stamp));
     } catch (err) {
       await emitPauseAudit(ctx, req, res, {
+        askedConnectionId: target.askedConnectionId,
         connectionId: target.connectionId,
         connectorKey: target.connectorKey,
         error: err,

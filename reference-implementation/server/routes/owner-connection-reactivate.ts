@@ -94,6 +94,7 @@ interface ReactivatedInstance {
 }
 
 interface ReactivateTarget {
+  askedConnectionId: string | null;
   connectionId: string | null;
   connectorKey: string | null;
 }
@@ -163,6 +164,9 @@ async function emitReactivateAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    // The id in the request. It can name nobody's connection or another owner's.
+    askedConnectionId?: string | null;
+    // Set only after the connection was resolved as this owner's: it files the event.
     connectionId?: string | null;
     connectorKey?: string | null;
     error?: unknown;
@@ -213,8 +217,8 @@ function resolveAuditOwnerSubjectId(req: RouteRequest, ownerSubjectId?: string |
   return ownerSubjectId ?? readTokenString(req.tokenInfo?.subject_id);
 }
 
-function reactivateObjectId(args: { connectionId?: string | null; connectorKey?: string | null }): string {
-  return args.connectionId || args.connectorKey || "unknown_connection";
+function reactivateObjectId(args: { askedConnectionId?: string | null; connectionId?: string | null; connectorKey?: string | null }): string {
+  return args.connectionId || args.askedConnectionId || args.connectorKey || "unknown_connection";
 }
 
 function reactivateAuditError(error: unknown): Record<string, unknown> {
@@ -245,9 +249,9 @@ function buildReactivateRequireOwner(
     }
     const err = new Error("Owner token required") as Error & { code: string };
     err.code = "permission_error";
-    const { connectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
+    const { askedConnectionId, connectorKey } = readConnectionTarget(ctx, req, selector);
     await emitReactivateAudit(ctx, req, res, {
-      connectionId,
+      askedConnectionId,
       connectorKey,
       error: err,
       outcome: "failed",
@@ -305,7 +309,7 @@ async function resolveConnectionReactivateNamespace(
   target: ReactivateTarget
 ): Promise<ConnectorNamespace | null> {
   const addressed = decodeURIComponent(req.params.connectionId as string);
-  target.connectionId = addressed;
+  target.askedConnectionId = addressed;
   try {
     return await ctx.resolveOwnerConnectorNamespace(req, null, {
       allowDefaultAccount: false,
@@ -412,7 +416,7 @@ function buildReactivateHandler(
 ): RouteHandler {
   return async (req: RouteRequest, res: RouteResponse) => {
     const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
-    const target: ReactivateTarget = { connectionId: null, connectorKey: null };
+    const target: ReactivateTarget = { askedConnectionId: null, connectionId: null, connectorKey: null };
     try {
       const namespace = await resolveReactivateNamespace(ctx, req, res, ownerSubjectId, selector, target);
       if (!namespace) {
@@ -433,6 +437,7 @@ function buildReactivateHandler(
       res.status(200).json(reactivateResponse(target.connectionId, target.connectorKey, reactivated, stamp));
     } catch (err) {
       await emitReactivateAudit(ctx, req, res, {
+        askedConnectionId: target.askedConnectionId,
         connectionId: target.connectionId,
         connectorKey: target.connectorKey,
         error: err,

@@ -125,8 +125,7 @@ export type RunPageReader = typeof listSpineCorrelations;
 
 /**
  * How many pages of runs are read at once for all answers together. The app's pages and sign-ins share the same eight
- * database connections (POSTGRES_INTERACTIVE_POOL_MAX). The long reads of a page use up to two of them; for runs
- * without an end it also sends short lease look-ups, which can fill the rest for a moment.
+ * database connections (POSTGRES_INTERACTIVE_POOL_MAX), and a page uses at most two of them at a time.
  */
 export const RUN_PAGE_READS_AT_ONCE = 2;
 const newLine = createTurns(RUN_PAGE_READS_AT_ONCE);
@@ -181,16 +180,17 @@ export function runCouldTouch(run: Pick<SpineSummary, "run_scope">, read: ReadSt
 }
 
 /**
- * Newest run of one connection with `status` that ended strictly before `beforeMs` (Infinity: any) and could touch what
- * the reader sees. A run that ended inside the interval still open is skipped, so the answer is the newest one in an
- * interval that has closed. Pages newest first, so neither a busy open interval nor collections of other streams can
- * hide an older run. Null (unknown, never a time that was not found) when no such run exists, when a run that could be
- * the answer does not say which streams it had, when the page cap is reached first, or when the cursor does not advance.
+ * Newest run of one connection with `status` (any of them, when several are given) that ended strictly before
+ * `beforeMs` (Infinity: any) and could touch what the reader sees. A run that ended inside the interval still open is
+ * skipped, so the answer is the newest one in an interval that has closed. Pages newest first, so neither a busy open
+ * interval nor collections of other streams can hide an older run. Null (unknown, never a time that was not found) when
+ * no such run exists, when a run that could be the answer does not say which streams it had, when the page cap is
+ * reached first, or when the cursor does not advance.
  */
 export async function getLatestConnectorRunSummaryBefore(
   connectorId: string | null | undefined,
   person: PersonScope,
-  status: string,
+  status: string | readonly string[],
   connectorInstanceId: string | null | undefined,
   beforeMs: number,
   read: ReadStreamScope,

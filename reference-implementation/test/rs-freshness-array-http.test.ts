@@ -364,6 +364,21 @@ test("the owner's failure time follows the stream too", async (t) => {
 	assert.equal(own.get(OWNER_A)?.last_failure_at, OLD_SUCCESS);
 });
 
+for (const [newer, older] of [
+	["cancelled", "failed"],
+	["failed", "abandoned"],
+	["abandoned", "cancelled"],
+] as const) {
+	test(`a newest ${newer} run that does not say which streams it had leaves the failure time unknown, not the time of an older ${older} one`, async (t) => {
+		const fx = await makeFixture(t);
+		await addFixtureOwner();
+		await runEnded("run_older", INTERNAL_A, OLD_SUCCESS, older);
+		await runEnded("run_newer", INTERNAL_A, LATER, newer, { streams: null });
+		const own = byHandle(entriesOf((await fx.owner(`/v1/streams/top_artists?${OWNER_SCOPE}`)).body));
+		assert.equal(own.get(OWNER_A)?.last_failure_at, null);
+	});
+}
+
 test("a run counts for a reader only when its records and time window meet the reader's", () => {
 	const run = (scope: Record<string, unknown>) => ({ run_scope: [{ name: "s", ...scope }] });
 	const cases: readonly (readonly [Record<string, unknown>, Record<string, unknown>, boolean])[] = [

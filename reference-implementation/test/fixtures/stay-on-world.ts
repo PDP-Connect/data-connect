@@ -5,6 +5,7 @@
 // and a real detached session controller, with a synthetic provider whose transport and network
 // effects are answered in this process (the library's testing fixtures). Nothing leaves the machine.
 import { readFileSync } from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,6 +29,25 @@ function isRunning(pid: number): boolean {
   }
 }
 
+/**
+ * The fake provider with its transport inside the library's detached session controller, where a real
+ * provider's tunnel process hangs. By default the transport is answered by the app's process, so killing
+ * the app would also take away the only thing that can remove the route; with this one, a killed app
+ * leaves what it leaves in production. The address is made up; the library's own challenge is answered
+ * through the real listener behind it.
+ */
+const CONTROLLER_OWNED_PROVIDER = `import plain from "./plain.mjs";
+export default {
+  ...plain,
+  async create(ctx, plan) {
+    const receipt = await plain.create(ctx, plan);
+    const origin = "https://" + receipt.resourceKey.split(":")[1] + "." + plain.id + ".invalid";
+    return { ...receipt, origin, readback: { ...receipt.readback, listener: receipt.origin } };
+  },
+  verify: (ctx, receipt) => ctx.verifyChallenge(receipt.readback.listener, receipt.readback.target),
+};
+`;
+
 export async function stayOnWorld(input: {
   home: string;
   registryDir: string;
@@ -42,6 +62,8 @@ export async function stayOnWorld(input: {
   registryLineage?: { id: string; replaces: string[] };
   /** How the fake provider can run a route. The library lists one way per provider, so a host that runs only one kind asks for that kind. */
   kinds?: ("attached" | "session")[];
+  /** Whose process holds the transport: this one, or the library's detached controller. */
+  transportIn?: "app" | "controller";
 }) {
   const registry = await fakeRegistry({
     id: FIXTURE_WAY,
@@ -53,6 +75,12 @@ export async function stayOnWorld(input: {
     ...(input.facts ? { facts: input.facts } : {}),
     ...(input.setupActions ? { setupActions: input.setupActions } : {}),
   });
+  const inController = input.transportIn === "controller";
+  if (inController) {
+    const module = join(registry.root, "providers", FIXTURE_WAY, "index.mjs");
+    await rename(module, join(dirname(module), "plain.mjs"));
+    await writeFile(module, CONTROLLER_OWNED_PROVIDER);
+  }
   const transports = new Map<string, { url: string; target: string }>();
   // The relay's own answer, when set: its connection stays up and the address answers this status.
   const relay = { status: null as number | null };
@@ -112,11 +140,16 @@ export async function stayOnWorld(input: {
     }
     return structuredClone(await handler(structuredClone(request.input) as Record<string, unknown>));
   };
+  // Removing a route whose controller is dead happens in this process, and there the library looks the
+  // provider up among its built-in ones. The app only uses those; this fixture has to name its own.
+  const adapters = inController
+    ? await (await engine("adapter-runtime.mjs")).loadAdapters({ manifest: registry.manifest, root: registry.root })
+    : null;
   const api = createRouteApi({
     manifest: registry.manifest,
     root: registry.root,
     readContext: fakeReadContext({ home: input.home }),
-    ...({ dispatchEffect, expose: { startTimeoutMs: 30_000 }, ...(input.embedding ?? {}) } as object),
+    ...({ ...(inController ? { view: { attachedDeps: { adapters } } } : { dispatchEffect }), expose: { startTimeoutMs: 30_000 }, ...(input.embedding ?? {}) } as object),
     ...(input.acknowledge ? { acknowledgeOrigin: input.acknowledge } : {}),
     ...(input.registryLineage ? { registryLineage: input.registryLineage } : {}),
   }) as ReturnType<typeof createRouteApi>;

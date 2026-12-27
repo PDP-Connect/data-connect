@@ -54,12 +54,12 @@ const idCtx = { canonicalConnectorKey: (v: string | null | undefined) => (v === 
 
 test("readConnectionTarget: connection_id selector decodes the path param, connectorKey null", () => {
   const out = readConnectionTarget(idCtx, { params: { connectionId: "cin%2F123" } }, "connection_id");
-  assert.deepEqual(out, { connectionId: "cin/123", connectorKey: null }, "URL-decoded connectionId");
+  assert.deepEqual(out, { askedConnectionId: "cin/123", connectorKey: null }, "URL-decoded id, only asked for");
 });
 
-test("readConnectionTarget: connector_id selector canonicalizes the decoded key, connectionId null", () => {
+test("readConnectionTarget: connector_id selector canonicalizes the decoded key, askedConnectionId null", () => {
   const out = readConnectionTarget(idCtx, { params: { connectorId: "gmail-url" } }, "connector_id");
-  assert.deepEqual(out, { connectionId: null, connectorKey: "gmail" }, "canonicalized connector key");
+  assert.deepEqual(out, { askedConnectionId: null, connectorKey: "gmail" }, "canonicalized connector key");
 });
 
 test("readConnectionTarget: connector_id falls back to the raw value when canonicalization returns null", () => {
@@ -69,11 +69,11 @@ test("readConnectionTarget: connector_id falls back to the raw value when canoni
 
 test("readConnectionTarget: absent path param yields null on the selected side", () => {
   assert.deepEqual(readConnectionTarget(idCtx, { params: {} }, "connection_id"), {
-    connectionId: null,
+    askedConnectionId: null,
     connectorKey: null,
   });
   assert.deepEqual(readConnectionTarget(idCtx, { params: {} }, "connector_id"), {
-    connectionId: null,
+    askedConnectionId: null,
     connectorKey: null,
   });
 });
