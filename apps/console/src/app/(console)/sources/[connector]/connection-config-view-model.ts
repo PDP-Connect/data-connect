@@ -744,6 +744,11 @@ export interface RevisionHistoryEntry {
   readonly summary: string;
 }
 
+/** A replaced proposal that nobody confirmed was never in force; a setting that needs no answer always was. */
+function wasInForce({ confirmed_at, option_kind, status }: ConfigRevisionWire): boolean {
+  return status === "active" || (status === "superseded" && (confirmed_at !== null || option_kind === "transport"));
+}
+
 /**
  * History a non-engineer can read: what changed, what it means, who, when.
  *
@@ -765,7 +770,7 @@ export function buildHistory(
     .sort((a, b) => b.revision - a.revision)
     .map((revision, index, newestFirst) => {
       // A revision carries every setting; the ones that were in force before it say what it changed.
-      const before = newestFirst.slice(index + 1).find((older) => older.status === "active" || older.status === "superseded");
+      const before = newestFirst.slice(index + 1).find(wasInForce);
       const changedKeys = changedSettings(revision, before ?? null);
       const names = changedKeys.map((key) => (key === KEPT_KINDS_KEY ? "what to keep" : (labelFor.get(key) ?? optionLabel(key))));
       const isCurrent = activeRevisionNumber !== null && revision.revision === activeRevisionNumber;

@@ -762,10 +762,35 @@ test(
     const tuning = { baseEpoch: 1, connectorInstanceId: "cin_slack_1", provenance: OWNER_PROVENANCE };
     const active = await store.propose({ ...tuning, baseRevision: 0, config: { SKIP_FILES: true } });
     assert.equal(active.status, "active");
-    getDb()
-      .prepare("UPDATE connector_instance_config_revisions SET config_json = '[' WHERE revision = ?")
-      .run(active.revision);
-    const replacement = await store.propose({ ...tuning, baseRevision: active.revision, config: { SKIP_FILES: false } });
-    assert.equal(replacement.status, "proposed");
+    for (const stored of ["[", "[]", "null"]) {
+      getDb()
+        .prepare("UPDATE connector_instance_config_revisions SET config_json = ? WHERE revision = ?")
+        .run(stored, active.revision);
+      // biome-ignore lint/performance/noAwaitInLoops: each proposal is made against the same settings.
+      const replacement = await store.propose({ ...tuning, baseRevision: active.revision, config: { SKIP_FILES: false } });
+      assert.equal(replacement.status, "proposed", stored);
+    }
+  })
+);
+
+test(
+  "a proposal that still waits when other settings take effect is closed: confirming it would undo them",
+  withDb(async () => {
+    seedConnectorInstance("cin_slack_1");
+    const store = createSqliteConnectorInstanceConfigStore();
+    const propose = (baseRevision: number, config: Record<string, unknown>) =>
+      store.propose({ baseEpoch: 1, baseRevision, config, connectorInstanceId: "cin_slack_1", provenance: OWNER_PROVENANCE });
+    const confirm = (revision: number) =>
+      store.confirm({ authenticatedOwnerSubjectId: "owner-1", confirmedAt: NOW, connectorInstanceId: "cin_slack_1", revision });
+    const first = await propose(0, { CHANNEL_ALLOWLIST: ["C01"] });
+    const second = await propose(0, { CHANNEL_ALLOWLIST: ["C02"] });
+    await confirm(first.revision);
+    await assert.rejects(confirm(second.revision), ConfigStaleWriteError);
+
+    const third = await propose(first.revision, { CHANNEL_ALLOWLIST: ["C03"] });
+    const tuned = await propose(first.revision, { CHANNEL_ALLOWLIST: ["C01"], SKIP_FILES: true });
+    assert.equal(tuned.status, "active");
+    await assert.rejects(confirm(third.revision), ConfigStaleWriteError);
+    assert.deepEqual((await store.getActiveRevision("cin_slack_1"))?.config, { CHANNEL_ALLOWLIST: ["C01"], SKIP_FILES: true });
   })
 );

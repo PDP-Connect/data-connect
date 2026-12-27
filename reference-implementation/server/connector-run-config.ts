@@ -52,6 +52,23 @@ import {
  */
 export const STREAM_CHOICE_KEY = "$streams";
 
+type Settings = Readonly<Record<string, unknown>> | null | undefined;
+
+/** The left-out streams in a source's settings, or null when what stands under the key is not a choice. */
+export function leftOutStreams(settings: Settings): ReadonlySet<string> | null {
+  const choice = settings?.[STREAM_CHOICE_KEY];
+  if (choice === undefined) {
+    return new Set();
+  }
+  if (typeof choice !== "object" || choice === null || Array.isArray(choice)) {
+    return null;
+  }
+  const entries = Object.entries(choice);
+  return entries.every(([, kept]) => typeof kept === "boolean")
+    ? new Set(entries.filter(([, kept]) => !kept).map(([stream]) => stream))
+    : null;
+}
+
 export interface ResolveRunConnectorOptionsInput {
   readonly connectorInstanceId: string | null | undefined;
   /**
@@ -137,12 +154,24 @@ function report(onDecision: ResolveRunConnectorOptionsInput["onDecision"], decis
 export async function resolveRunConnectorOptions(
   input: ResolveRunConnectorOptionsInput
 ): Promise<Record<string, unknown> | null> {
+  return (await resolveRunSettings(input)).connectorOptions;
+}
+
+export interface RunSettings {
+  readonly connectorOptions: Record<string, unknown> | null;
+  /** The streams the owner left out of the source. */
+  readonly leftOut: ReadonlySet<string>;
+}
+
+/** What a run obeys, from ONE read: options and left-out streams of two different revisions never meet in a run. */
+export async function resolveRunSettings(input: ResolveRunConnectorOptionsInput): Promise<RunSettings> {
   const config = await resolveRunConfig(input);
+  const leftOut = leftOutStreams(config) ?? new Set<string>();
   if (config === null || !Object.hasOwn(config, STREAM_CHOICE_KEY)) {
-    return config;
+    return { connectorOptions: config, leftOut };
   }
   const options = Object.entries(config).filter(([key]) => key !== STREAM_CHOICE_KEY);
-  return options.length > 0 ? Object.fromEntries(options) : null;
+  return { connectorOptions: options.length > 0 ? Object.fromEntries(options) : null, leftOut };
 }
 
 /**
@@ -185,9 +214,11 @@ export async function resolveRunConfig(
     report(onDecision, { connectorInstanceId, reason: "no_active_revision" });
     return null;
   }
-  if (!isPlainObject(active.config)) {
+  if (!isPlainObject(active.config) || leftOutStreams(active.config) === null) {
     // A revision whose persisted config is not an object cannot be handed to
     // readOptions. Refuse it rather than coercing it into something shaped.
+    // An unreadable stream choice read as "keep everything" would collect what
+    // the owner left out.
     report(onDecision, { connectorInstanceId, reason: "invalid_active_config" });
     throw new RunConfigBlockedError("invalid_active_config", active.revision);
   }

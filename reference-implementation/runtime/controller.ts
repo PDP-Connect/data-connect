@@ -49,6 +49,7 @@ import { personScopeFromCheckedSubject, type SystemScope } from "../server/perso
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
+import { readLeftOutStreamsBySource, withoutLeftOutStreams } from "../server/stream-choice.ts";
 import {
   assertConnectorLifecycleAvailable,
   connectorLifecycleDataDir,
@@ -1664,6 +1665,8 @@ interface ConnectorDetailGapReadOptions {
   readonly connectorInstanceId?: string;
   /** Applied in SQL before the LIMIT: keep only reasons NOT in this list. */
   readonly excludeReasons?: readonly string[];
+  /** Applied in SQL before the LIMIT: drop the streams the owner left out of the source. */
+  readonly excludeStreams?: readonly string[];
   readonly limit?: number;
   /** Applied in SQL before the LIMIT: keep only these reasons. */
   readonly reasons?: readonly string[];
@@ -3264,6 +3267,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     ensure: EnsureScheduleFacts
   ): Promise<void> {
     const connectorIds = collectConnectorIds(history, lastRunTimes);
+    const leftOut = await readLeftOutStreamsBySource().catch(() => new Map<string, ReadonlySet<string>>());
     await Promise.all(
       [...connectorIds].map(async (connectorId) => {
         try {
@@ -3273,7 +3277,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
               reasons: [...SOURCE_PRESSURE_GAP_REASONS],
               recoverableOnly: true,
             })) ?? [];
-          bucketPressureGapsByInstance(gaps, connectorId, ensure);
+          const owed = gaps.filter((gap) => !leftOut.get(gap.connector_instance_id || connectorId)?.has(gap.stream ?? ""));
+          bucketPressureGapsByInstance(owed, connectorId, ensure);
         } catch (err) {
           console.error(
             `[controller] pending source-pressure gap read failed for ${connectorId}: ${
@@ -4001,6 +4006,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     const pendingGapRows = await Promise.resolve(
       detailGapStore.listPendingGapsForConnector(connectorId, {
         connectorInstanceId,
+        ...(await withoutLeftOutStreams(connectorInstanceId)),
         limit: 200,
         reasons: [...SOURCE_PRESSURE_GAP_REASONS],
         recoverableOnly: true,
@@ -4068,7 +4074,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
   ): Promise<readonly PendingDetailGapRow[]> {
     // `connectorInstanceId` is passed to BOTH reads so the connector-wide fallback also
     // scopes to this connection in SQL, before the LIMIT.
-    const options = { connectorInstanceId, limit: RECOVERY_CONTINUATION_PENDING_READ_LIMIT, ...readOptions };
+    const options = {
+      connectorInstanceId,
+      ...(await withoutLeftOutStreams(connectorInstanceId)),
+      limit: RECOVERY_CONTINUATION_PENDING_READ_LIMIT,
+      ...readOptions,
+    };
     if (detailGapStore.listPendingGapsForConnectorInstance) {
       return await Promise.resolve(
         detailGapStore.listPendingGapsForConnectorInstance(connectorId, connectorInstanceId, options)

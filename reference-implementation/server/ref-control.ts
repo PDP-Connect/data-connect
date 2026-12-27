@@ -817,6 +817,31 @@ interface DetailGapProjection {
   readonly unreliable: boolean;
 }
 
+/** The waiting and lost details as readers of completeness see them: those of a left-out stream are owed by nobody. */
+function withoutLeftOutDetails(details: DetailGapProjection, leftOut: ReadonlySet<string>): DetailGapProjection {
+  if (leftOut.size === 0) {
+    return details;
+  }
+  const owed = <T extends { readonly stream?: unknown }>(rows: readonly T[]): readonly T[] =>
+    rows.filter((row) => !leftOut.has(String(row.stream)));
+  const owedByStream = <T>(byStream: ReadonlyMap<string, T> | null): ReadonlyMap<string, T> | null =>
+    byStream && new Map([...byStream].filter(([stream]) => !leftOut.has(stream)));
+  const gaps = owed(details.gaps);
+  const terminalLeftOut = [...leftOut].reduce((sum, stream) => sum + (details.terminalByStream?.get(stream) ?? 0), 0);
+  return {
+    ...details,
+    ...(details.distinctWaitingGaps ? { distinctWaitingGaps: owed(details.distinctWaitingGaps) } : {}),
+    gaps,
+    latestGapReasons: owed(details.latestGapReasons),
+    openGapCounts: owedByStream(details.openGapCounts),
+    // A full page stays a full page: what follows it was not read.
+    readLimit: details.gaps.length >= details.readLimit ? gaps.length : details.readLimit,
+    terminal: details.terminal === null ? null : Math.max(0, details.terminal - terminalLeftOut),
+    terminalByStream: owedByStream(details.terminalByStream),
+    terminalGapEvidence: owedByStream(details.terminalGapEvidence),
+  };
+}
+
 export interface ConnectorDetailGapStoreLike {
   countGapsByStatusByStreamForConnector?: (
     connectorId: string,
@@ -7189,7 +7214,6 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     connectorId,
     connectorInstanceId,
     credential,
-    detailGaps,
     evidence,
     evidenceReadFailed,
     ephemeralBrowserRuntime,
@@ -7209,6 +7233,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     schedule,
   } = input;
   const { leftOutStreams } = input;
+  const detailGaps = withoutLeftOutDetails(input.detailGaps, leftOutStreams);
   // Health, report and verdict ask what is owed. A stream the owner left out is not.
   const owedStreams = withLeftOutNotRequired(manifest.streams ?? [], leftOutStreams);
   const localDeviceBacked = isLocalDeviceConnection(instance);

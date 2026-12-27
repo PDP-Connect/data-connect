@@ -50,6 +50,11 @@ export function keptKindsProposal(revisions: readonly ConfigRevisionWire[], acti
 }
 
 /** A collector on a person's computer that has checked in and does not say that it obeys the settings of its source. */
-export function hasOutdatedCollector(devices: readonly Pick<DeviceSourceInstance, "outbox_diagnostics">[]): boolean {
-  return devices.some((device) => device.outbox_diagnostics && device.outbox_diagnostics.follows_settings !== true);
+export function hasOutdatedCollector(devices: readonly Pick<DeviceSourceInstance, "last_heartbeat_at" | "last_heartbeat_status" | "outbox_diagnostics">[]): boolean {
+  return devices.some((device) =>
+    device.outbox_diagnostics
+      ? device.outbox_diagnostics.follows_settings !== true
+      // A check-in without a word on its queue is an older collector's, except "blocked": that one never says more.
+      : Boolean(device.last_heartbeat_at) && device.last_heartbeat_status !== "blocked"
+  );
 }

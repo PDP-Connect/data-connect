@@ -101,6 +101,9 @@ test("with a collector that is too old, the page says that it still copies every
   assert.equal(hasOutdatedCollector([{ outbox_diagnostics: { total: 3 } }]), true);
   assert.equal(hasOutdatedCollector([{ outbox_diagnostics: { follows_settings: true, total: 3 } }]), false);
   assert.equal(hasOutdatedCollector([{ outbox_diagnostics: null }]), false, "one that has not checked in says nothing");
+  const silent = { last_heartbeat_at: "2026-12-27T12:00:00.000Z", outbox_diagnostics: null };
+  assert.equal(hasOutdatedCollector([{ ...silent, last_heartbeat_status: "healthy" }]), true, "the oldest ones say nothing at all about it");
+  assert.equal(hasOutdatedCollector([{ ...silent, last_heartbeat_status: "blocked" }]), false);
 });
 
 test("a proposal about what to keep is asked there; one that changes more is asked under Settings", () => {
@@ -112,4 +115,7 @@ test("a proposal about what to keep is asked there; one that changes more is ask
   assert.equal(keptKindsProposal([active, { ...only, config: { ...only.config, HISTORY_DAYS: 60 } }], active), null);
   assert.equal(keptKindsProposal([{ ...only, revision: 1 }, { ...active, revision: 2 }], { ...active, revision: 2 }), null, "older than the settings in force");
   assert.deepEqual(buildHistory([active, only], null, 1).map((entry) => entry.changedKeys), [["$streams"], ["HISTORY_DAYS"]]);
+  const never: ConfigRevisionWire = { ...only, confirmed_at: null, option_kind: "collection_scope", status: "superseded" };
+  const next: ConfigRevisionWire = { ...active, config: { HISTORY_DAYS: 60 }, revision: 3 };
+  assert.deepEqual(buildHistory([active, never, next], null, 3)[0]?.changedKeys, ["HISTORY_DAYS"], "a proposal nobody confirmed changed nothing");
 });

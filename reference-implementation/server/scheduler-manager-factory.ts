@@ -42,6 +42,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { getSyncState, putSyncState } from "./records.ts";
 import { getConnectorAttentionProjection, getConnectorSummaryForRoute } from "./ref-control.ts";
 import { createSourceHolds } from "./source-holds.ts";
+import { withoutLeftOutStreams } from "./stream-choice.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { admitOwnerRunConnection, isExpectedMissingConnectorInstance } from "./stores/connector-instance-store.ts";
@@ -121,6 +122,7 @@ interface PendingGapReadOptions {
   readonly after?: { readonly createdAt: string; readonly gapId: string };
   readonly connectorInstanceId?: string;
   readonly excludeReasons?: readonly string[];
+  readonly excludeStreams?: readonly string[];
   readonly limit: number;
   readonly reasons?: readonly string[];
   readonly recoverableOnly?: boolean;
@@ -145,7 +147,7 @@ const RECOVERY_PROBE_READ_LIMIT = 200;
  * is about. A store without the per-connection read falls back to the
  * connector-wide read (the callers still filter by instance and reason).
  */
-function readProbeGaps(
+async function readProbeGaps(
   store: GapStore,
   connectorId: string,
   instanceKey: string,
@@ -155,6 +157,7 @@ function readProbeGaps(
     ...(page.reasons ? {} : { excludeReasons: [...SOURCE_PRESSURE_GAP_REASONS] }),
     ...page,
     connectorInstanceId: instanceKey,
+    ...(await withoutLeftOutStreams(instanceKey)),
     recoverableOnly: true,
   };
   return typeof store.listPendingGapsForConnectorInstance === "function"

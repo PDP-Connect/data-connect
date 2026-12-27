@@ -157,18 +157,27 @@ function deriveOptionKind(connectorId: string, config: Record<string, unknown>):
     : "transport";
 }
 
+/** Settings are one JSON object. Anything else that was stored (`[]`, `null`) says nothing that can be compared. */
+function isSettings(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /**
  * What a proposal changes against the settings in force, as key and new value (`null`: taken away). A setting the owner
  * confirmed before and that stays as it is needs no second answer. What unreadable settings limited is not known, so
  * nothing is reported and replacing them always waits for the owner.
  */
 function changesAgainst(active: RevisionRow | undefined, config: Record<string, unknown>): Record<string, unknown> {
-  let before: Record<string, unknown> = {};
+  let stored: unknown;
   try {
-    before = active ? mapRevisionRow(active).config : {};
+    stored = active ? mapRevisionRow(active).config : {};
   } catch {
     return {};
   }
+  if (!isSettings(stored)) {
+    return {};
+  }
+  const before = stored;
   return Object.fromEntries(
     [...new Set([...Object.keys(before), ...Object.keys(config)])]
       .filter((key) => !isDeepStrictEqual(before[key], config[key]))
@@ -361,9 +370,17 @@ function assertOwnerSubjectMatches(
   }
 }
 
-/** A proposal carries the whole settings as they were when it was made. Confirming it later would undo what changed since. */
-function assertNotOutdated(revision: number, pointer: CurrentPointer | null): void {
-  if (pointer && revision < pointer.activeRevision) {
+/**
+ * A proposal carries the whole settings as they were when it was made. Once other settings take effect, confirming it
+ * would undo them, so every proposal that still waits is closed with that change.
+ */
+const CLOSE_WAITING_SQL = `UPDATE connector_instance_config_revisions SET status = 'superseded'
+  WHERE status = 'proposed' AND connector_instance_id = `;
+
+/** Refuses a proposal that was closed that way, or that an earlier version of this store left waiting. */
+function assertNotOutdated(target: RevisionRow, pointer: CurrentPointer | null): void {
+  const replaced = target.status === "superseded" || (target.status === "proposed" && Number(target.revision) < (pointer?.activeRevision ?? 0));
+  if (pointer && replaced) {
     throw new ConfigStaleWriteError(pointer.activeRevision, pointer.storageEpoch);
   }
 }
@@ -385,16 +402,17 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         if (!target) {
           throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
         }
+        const pointer = readPointerSqlite(connectorInstanceId);
+        assertNotOutdated(target, pointer);
         if (target.status !== "proposed") {
           throw new Error(
             `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be confirmed`
           );
         }
-        const pointer = readPointerSqlite(connectorInstanceId);
-        assertNotOutdated(revision, pointer);
         db.prepare(
           "UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ?"
         ).run(authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision);
+        db.prepare(`${CLOSE_WAITING_SQL}?`).run(connectorInstanceId);
         if (pointer) {
           db.prepare(
             "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
@@ -486,6 +504,7 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         );
 
         if (status === "active") {
+          db.prepare(`${CLOSE_WAITING_SQL}?`).run(connectorInstanceId);
           if (existingPointer) {
             db.prepare(
               "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
@@ -637,18 +656,19 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
           if (!target) {
             throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
           }
+          const pointer = await readPointerPostgres(connectorInstanceId, client);
+          assertNotOutdated(target, pointer);
           if (target.status !== "proposed") {
             throw new Error(
               `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be confirmed`
             );
           }
-          const pointer = await readPointerPostgres(connectorInstanceId, client);
-          assertNotOutdated(revision, pointer);
           await client.query(
             `UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = $1, confirmed_at = $2
              WHERE connector_instance_id = $3 AND revision = $4`,
             [authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision]
           );
+          await client.query(`${CLOSE_WAITING_SQL}$1`, [connectorInstanceId]);
           if (pointer) {
             await client.query(
               `UPDATE connector_instance_config_revisions SET status = 'superseded'
@@ -751,6 +771,7 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
           );
 
           if (status === "active") {
+            await client.query(`${CLOSE_WAITING_SQL}$1`, [connectorInstanceId]);
             if (existingPointer) {
               await client.query(
                 `UPDATE connector_instance_config_revisions SET status = 'superseded'

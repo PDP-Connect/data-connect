@@ -1257,6 +1257,10 @@ function NewestRecords({ connectionId, failed, language, now, records, saysNone,
   </RecordRunOpenScope></RowGroup>;
 }
 
+/** The choice of what to keep does not hold yet: the collector on the person's computer copies everything. */
+const choiceWaitsForCollector = ({ source, sourceInstances }: ConnectorPageModel) =>
+  source.source_kind === "local_device" && hasOutdatedCollector(sourceInstances);
+
 /** A source with one kind has nothing to choose: without that kind it would copy nothing. */
 function SourceKeeps({ configuration, connectionId, model }: { configuration: ConnectionConfigWire; connectionId: string; model: ConnectorPageModel }) {
   const streams = (model.manifest.streams ?? []) as StreamManifestEntry[];
@@ -1268,7 +1272,7 @@ function SourceKeeps({ configuration, connectionId, model }: { configuration: Co
     connectionId={connectionId}
     connectorId={model.connectorId}
     kinds={kinds}
-    outdatedCollector={model.source.source_kind === "local_device" && hasOutdatedCollector(model.sourceInstances)}
+    outdatedCollector={choiceWaitsForCollector(model)}
     proposal={pending ? {
       by: proposedBy(pending),
       leftOut: keptKinds(streams, leftOutBy(pending)).filter((kind) => !kind.kept).map((kind) => kind.inSentence),
@@ -1296,7 +1300,7 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
   const own = rows(uniqueStreams.filter(stream => !account(stream.name)));
   const aboutAccount = rows(uniqueStreams.filter(stream => account(stream.name)));
-  const notKept = keptKinds(manifest.streams as StreamManifestEntry[], leftOut).filter((kind) => !kind.kept).map((kind) => kind.inSentence);
+  const notKept = choiceWaitsForCollector(model) ? [] : keptKinds(manifest.streams as StreamManifestEntry[], leftOut).filter((kind) => !kind.kept).map((kind) => kind.inSentence);
   if (!(own.length || aboutAccount.length || emptyLine || notKept.length || action || children)) return null;
   return <RowGroup action={action} label="What is here">
     {own}

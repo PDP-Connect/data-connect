@@ -12,6 +12,7 @@ import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connecto
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { foldConnectorSummaryStreamFacts } from "../server/connector-summary-read-model.ts";
 import { systemScope } from "../server/person-scope.ts";
+import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { getDefaultConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
@@ -668,6 +669,19 @@ test("a kind of data the owner left out is in no report and holds nothing back; 
     const connectorInstanceId = makeDefaultAccountConnectorInstanceId("owner_local", connectorId);
     const store = getDefaultConnectorInstanceConfigStore();
     const at = "2026-12-27T12:00:00.000Z";
+    // A detail of the kind waits, from before it is left out.
+    const details = getDefaultConnectorDetailGapStore() as { upsertPendingGap: (gap: Record<string, unknown>) => Promise<unknown> };
+    await details.upsertPendingGap({
+      connectorId,
+      connectorInstanceId,
+      detailLocator: { item: "o9", kind: "test.item" },
+      grantId: null,
+      now: at,
+      reason: "temporary_unavailable",
+      recordKey: "o9",
+      retryable: true,
+      stream: "other_items",
+    });
     const { revision } = await store.propose({
       baseEpoch: 1,
       baseRevision: 0,
@@ -690,6 +704,15 @@ test("a kind of data the owner left out is in no report and holds nothing back; 
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.deepEqual(stored.body.data.map((record) => record.id), ["o1"], "what was stored stays, and nothing is added");
+    const places = await fetchJson<{ state: Record<string, unknown> }>(
+      `http://localhost:${server.rsPort}/v1/state/${encodeURIComponent(connectorId)}`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    assert.deepEqual(
+      places.body.state,
+      { items: { last: "i1" }, other_items: { last: "o2" } },
+      "a connector may keep the place of a kept kind under the left-out one"
+    );
   } finally {
     await closeServer(server);
   }

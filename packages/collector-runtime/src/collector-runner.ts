@@ -708,6 +708,8 @@ interface CollectorConnectorSpecExtra {
   readonly enforcesSourceRoots?: boolean;
   /** Optional extra env passed to the connector child process. */
   readonly env?: NodeJS.ProcessEnv;
+  /** Streams the owner left out of this source. A record of one is not stored, also when the connector sends it. */
+  readonly leftOutStreams?: readonly string[];
   /** Fingerprint of the verified manifest used for this run. */
   readonly manifestFingerprint?: string;
   /** The settings the connector takes from its environment (see `LocalCollectorDefinition.option_names`). */
@@ -724,8 +726,6 @@ interface CollectorConnectorSpecExtra {
   readonly scope?: CollectionScope | null;
   /** Streams whose enumeration honors source roots. */
   readonly sourceRootScopableStreams?: readonly string[];
-  /** Streams the owner left out of this source. A record of one is not stored, also when the connector sends it. */
-  readonly leftOutStreams?: readonly string[];
   /** Streams the collector should request from the connector. */
   readonly streams: readonly string[];
   /** Optional explicit stream backfills requested from the connector. */
@@ -1142,7 +1142,12 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     const declaredScope = readCollectionScopeFromState(priorState) ?? config.connector.scope ?? null;
     const scopedConfig: CollectorRunConfig = {
       ...config,
-      connector: { ...config.connector, leftOutStreams: priorStateProjection.leftOutStreams, scope: declaredScope, streams: priorStateProjection.streams },
+      connector: {
+        ...config.connector,
+        leftOutStreams: priorStateProjection.leftOutStreams,
+        scope: declaredScope,
+        streams: priorStateProjection.streams,
+      },
     };
     const streamResult = await streamConnectorIntoOutbox({
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
@@ -1956,7 +1961,7 @@ async function streamConnectorIntoOutbox(
   // START is built before spawn: a START the builder refuses starts no child.
   const startMessage = buildCollectorStartMessage(
     input.config.connector.streams,
-    input.config.connector.streamsToBackfill,
+    input.config.connector.streamsToBackfill?.filter((stream) => input.config.connector.streams.includes(stream)),
     input.priorState,
     input.config.connector.resources,
     resolveScopedStreamTimeRanges(input.config.connector.scope, input.config.connector.timeScopableStreams),
@@ -2208,7 +2213,9 @@ async function streamConnectorIntoOutbox(
     if (done !== null) {
       throw new Error(`${input.config.connector.connector_id} emitted ${message.type} after terminal DONE`);
     }
-    if ("stream" in message && message.stream && input.config.connector.leftOutStreams?.includes(message.stream)) {
+    const leftOut =
+      "stream" in message && Boolean(message.stream && input.config.connector.leftOutStreams?.includes(message.stream));
+    if (leftOut && message.type !== "STATE") {
       // Not asked for, sent anyway. DONE counts what the connector sent, stored or not.
       recordsObserved += message.type === "RECORD" ? 1 : 0;
       return;
@@ -2221,7 +2228,8 @@ async function streamConnectorIntoOutbox(
       return;
     }
     if (message.type === "STATE") {
-      if (!inScopeStreams.has(message.stream)) {
+      // The place of a left-out kind is saved: connectors keep the place of a kept kind there too.
+      if (!(leftOut || inScopeStreams.has(message.stream))) {
         process.stderr.write(
           `${input.config.connector.connector_id} dropped out-of-scope STATE for stream '${message.stream}'\n`
         );

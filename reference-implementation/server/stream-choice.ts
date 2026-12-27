@@ -11,41 +11,24 @@
  * stays.
  */
 
-import { resolveRunConfig, RunConfigBlockedError, STREAM_CHOICE_KEY } from "./connector-run-config.ts";
+import { leftOutStreams, resolveRunSettings, STREAM_CHOICE_KEY } from "./connector-run-config.ts";
 import { getDb } from "./db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
-import type { ConnectorInstanceConfigStore } from "./stores/connector-instance-config-store.ts";
 
 type Settings = Readonly<Record<string, unknown>> | null | undefined;
 
-/** The left-out streams in a source's settings, or null when what stands under the key is not a choice. */
-export function leftOutStreams(settings: Settings): ReadonlySet<string> | null {
-  const choice = settings?.[STREAM_CHOICE_KEY];
-  if (choice === undefined) {
-    return new Set();
-  }
-  if (typeof choice !== "object" || choice === null || Array.isArray(choice)) {
-    return null;
-  }
-  const entries = Object.entries(choice);
-  return entries.every(([, kept]) => typeof kept === "boolean")
-    ? new Set(entries.filter(([, kept]) => !kept).map(([stream]) => stream))
-    : null;
-}
-
 /**
- * The streams this source leaves out now. Settings that cannot be read are refused, as for a run's options: reading
- * them as "keep everything" would collect what the owner left out.
+ * The filter for a read of waiting details that a run could fetch: nobody fetches those of a left-out stream. Settings
+ * that cannot be read name none here: the run they are for is refused and says so.
  */
-export async function resolveLeftOutStreams(
-  connectorInstanceId: string,
-  store?: Pick<ConnectorInstanceConfigStore, "getActiveRevision">
-): Promise<ReadonlySet<string>> {
-  const leftOut = leftOutStreams(await resolveRunConfig({ connectorInstanceId, ...(store ? { store } : {}) }));
-  if (leftOut === null) {
-    throw new RunConfigBlockedError("invalid_active_config");
-  }
-  return leftOut;
+export async function withoutLeftOutStreams(
+  connectorInstanceId: string
+): Promise<{ readonly excludeStreams?: readonly string[] }> {
+  const leftOut = await resolveRunSettings({ connectorInstanceId }).then(
+    (settings) => settings.leftOut,
+    () => new Set<string>()
+  );
+  return leftOut.size > 0 ? { excludeStreams: [...leftOut] } : {};
 }
 
 const ACTIVE_CHOICES_SQL = `SELECT r.connector_instance_id, r.config_json

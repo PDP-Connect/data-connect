@@ -40,8 +40,7 @@ import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-n
 import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
-import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
-import { resolveLeftOutStreams } from "../server/stream-choice.ts";
+import { resolveRunSettings } from "../server/connector-run-config.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { subMillisecondDigits } from "../server/record-filters.ts";
@@ -1878,11 +1877,11 @@ function validateStartState(state: unknown): Record<string, unknown> | null {
   throw new Error("START.state must be an object or null");
 }
 
-function validateStateMessage(msg: ConnectorMessage, scopeByStream: ScopeByStream): void {
+function validateStateMessage(msg: ConnectorMessage, scopeByStream: ScopeByStream, leftOut: ReadonlySet<string>): void {
   if (typeof msg.stream !== "string" || !msg.stream.trim()) {
     throw new Error("Connector emitted invalid STATE.stream: expected non-empty string");
   }
-  if (!scopeByStream.has(msg.stream)) {
+  if (!(scopeByStream.has(msg.stream) || leftOut.has(msg.stream))) {
     throw new Error(`Connector emitted STATE for undeclared stream: ${msg.stream}`);
   }
   if (!isNullish(msg.cursor) && (typeof msg.cursor !== "object" || Array.isArray(msg.cursor))) {
@@ -3227,24 +3226,23 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
   const explicitlyRequestedStreams = requestedRuntimeStreams(providedScope);
   const declaredCollectionScope = readStoredCollectionScope(state).scope;
-  // Read before the scope is built: a stream the owner left out is not asked for, also when a caller names it.
-  const leftOut = await resolveLeftOutStreams(resolvedConnectorInstanceId, opts.connectorConfigStore);
-  const startScope = withoutLeftOut(
-    buildStartScope(manifest, providedScope, declaredCollectionScope?.since ?? null),
-    leftOut
-  );
   // The connection's owner-CONFIRMED connector configuration, read from the
-  // propose/confirm revision spine. `resolveRunConnectorOptions` returns a
+  // propose/confirm revision spine. `resolveRunSettings` returns a
   // config only for a revision the store reports `active`; a `proposed`
   // (unconfirmed) collection_scope revision resolves to null and this run
   // collects against manifest defaults instead. This is the only read path
   // from that spine into a run — see server/connector-run-config.ts for why it
   // fails closed and why it does not ride in on `state`.
-  const startConnectorOptions = await resolveRunConnectorOptions({
+  const { connectorOptions: startConnectorOptions, leftOut } = await resolveRunSettings({
     connectorInstanceId: resolvedConnectorInstanceId,
     onDecision: (decision) => onProgress({ reference_only: true, type: "CONNECTOR_CONFIG_DECISION", ...decision }),
     ...(opts.connectorConfigStore ? { store: opts.connectorConfigStore } : {}),
   });
+  // A stream the owner left out is not asked for, also when a caller names it.
+  const startScope = withoutLeftOut(
+    buildStartScope(manifest, providedScope, declaredCollectionScope?.since ?? null),
+    leftOut
+  );
   const startCollectionMode = validateCollectionMode(collectionMode);
   const startState = persistState ? validateStartState(state) : null;
   // §4.3: validate and normalize recoveryOnly — must be a boolean if provided
@@ -6255,8 +6253,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
 
     async function handleStateMessage(msg: ConnectorMessage): Promise<void> {
-      validateStateMessage(msg, scopeByStream);
-      // Proven a non-empty, in-scope stream name by the validator above.
+      validateStateMessage(msg, scopeByStream, leftOut);
+      // Proven a non-empty stream name, in scope or left out, by the validator above.
       const stateStream = msg.stream as string;
 
       // The staged cursor vouches for every record already buffered on this
@@ -7582,8 +7580,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         enforceHostBlobDecision(hostBlobAcceptance.decide({ kind: "message", type: msg.type }));
       }
       const handler = msg.type ? protocolHandlers[msg.type] : undefined;
-      if (handler && typeof msg.stream === "string" && leftOut.has(msg.stream)) {
-        // Not asked for, sent anyway: nothing of it is stored, and the kinds the owner keeps still arrive.
+      if (handler && msg.type !== "STATE" && typeof msg.stream === "string" && leftOut.has(msg.stream)) {
+        // Not asked for, sent anyway: nothing of it is stored, and the kinds the owner keeps still arrive. Only its
+        // place is saved: connectors keep the place of a kept kind there too (threads under `messages`).
         // DONE counts what the connector sent, stored or not.
         totalEmitted += msg.type === "RECORD" ? 1 : 0;
         return;

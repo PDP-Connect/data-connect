@@ -45,8 +45,7 @@ import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../
 import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
-import { resolveRunConnectorOptions, RunConfigBlockedError } from "../connector-run-config.ts";
-import { resolveLeftOutStreams } from "../stream-choice.ts";
+import { resolveRunSettings, RunConfigBlockedError } from "../connector-run-config.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
@@ -3048,11 +3047,8 @@ async function ownerOptionsForCollector(
   { connector_options: Record<string, unknown> | null; left_out_streams: string[] } | { connector_options_blocked: string }
 > {
   try {
-    const [options, leftOut] = await Promise.all([
-      resolveRunConnectorOptions({ connectorInstanceId }),
-      resolveLeftOutStreams(connectorInstanceId),
-    ]);
-    return { connector_options: options, left_out_streams: [...leftOut].sort() };
+    const { connectorOptions, leftOut } = await resolveRunSettings({ connectorInstanceId });
+    return { connector_options: connectorOptions, left_out_streams: [...leftOut].sort() };
   } catch (error) {
     if (error instanceof RunConfigBlockedError) {
       return { connector_options_blocked: error.reason };

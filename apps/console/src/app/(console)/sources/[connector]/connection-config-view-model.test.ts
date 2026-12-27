@@ -458,7 +458,7 @@ test("history answers what changed, why, and by whom before any machine field", 
   const entries = buildHistory(
     [
       revision({ config: { LOOKBACK_DAYS: 30, SKIP_FILES: false }, revision: 8, source_of_change: "Include the launch period" }),
-      revision({ config: { SKIP_FILES: false }, revision: 7, status: "superseded" }),
+      revision({ config: { SKIP_FILES: false }, confirmed_at: "2026-08-23T14:00:00.000Z", revision: 7, status: "superseded" }),
     ],
     schema(),
     8

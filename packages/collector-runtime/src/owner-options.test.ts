@@ -40,7 +40,13 @@ async function startFixture(t: TestContext) {
   const startsPath = join(root, "starts.jsonl");
   await writeFile(connectorPath, CONNECTOR_SCRIPT);
   await writeFile(startsPath, "");
-  const server = { answer: {} as Record<string, unknown>, follows: [] as unknown[], sent: [] as string[], statuses: [] as string[] };
+  const server = {
+    answer: {} as Record<string, unknown>,
+    follows: [] as unknown[],
+    places: [] as unknown[],
+    sent: [] as string[],
+    statuses: [] as string[],
+  };
   const http = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) {
@@ -48,6 +54,9 @@ async function startFixture(t: TestContext) {
     }
     const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
     const url = req.url ?? "";
+    if (body.state_delta) {
+      server.places.push(body.state_delta);
+    }
     let answer: unknown = { status: "accepted" };
     if (url.endsWith("/state")) {
       answer = { connector_instance_id: "cin-1", state: {}, ...server.answer };
@@ -173,6 +182,11 @@ test("a kind that the owner left out is not stored either when the connector sen
   server.answer = { connector_options: null, left_out_streams: ["tool_calls"] };
   await run(["messages", "tool_calls"], { FIXTURE_UNASKED: "1" });
   assert.deepEqual(server.sent, ["private"], "what the owner keeps still arrives");
+  assert.deepEqual(
+    server.places[0],
+    { tool_calls: { at: 1 } },
+    "a connector may keep the place of a kept kind under the left-out one"
+  );
   server.answer = { connector_options: null, left_out_streams: [] };
   await run(["messages", "tool_calls"], { FIXTURE_UNASKED: "1" });
   assert.ok(server.sent.includes("unasked"));
