@@ -160,6 +160,8 @@ export interface RunRecord {
   readonly factsJson?: Record<string, unknown> | null;
   readonly knownGaps: readonly Record<string, unknown>[];
   readonly recordsEmitted: number;
+  /** Managed terminal events may omit the count; history must not overwrite a known count with zero. */
+  readonly recordsEmittedUnknown?: true;
   /** The run only fetched details an earlier run left. It says nothing about when, or whether, the source was read. */
   readonly recoveryOnly?: boolean;
   readonly reportedRecordsEmitted?: number | null;
@@ -404,6 +406,7 @@ interface ManagedConnectorRun {
   readonly failure_message?: string | null;
   readonly failure_reason?: string | null;
   readonly known_gaps?: readonly Record<string, unknown>[] | null;
+  readonly records_emitted?: number;
   readonly run_id: string;
   /**
    * The runtime's own retry verdict, present when the run has no connector

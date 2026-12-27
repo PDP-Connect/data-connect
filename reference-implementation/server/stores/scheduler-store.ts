@@ -25,6 +25,7 @@
 // is the persistence seam only.
 
 import { randomUUID } from "node:crypto";
+import { historyCountParameter } from "../../runtime/scheduler/history-count.ts";
 
 import {
   allowUnboundedReadAcknowledged,
@@ -178,6 +179,8 @@ export interface SchedulerRunHistoryRecord {
   /** Set on append for a run that was for left-over details only; stored as `facts_json.recovery_only`. */
   readonly recoveryOnly?: boolean;
   readonly recordsEmitted: number;
+  /** Only set on append when the managed terminal event contained no count. */
+  readonly recordsEmittedUnknown?: true;
   readonly reportedRecordsEmitted?: number | null;
   readonly runId?: string | null;
   /**
@@ -857,7 +860,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         record.connectorId,
         JSON.stringify(record.source),
         record.status,
-        record.recordsEmitted,
+        historyCountParameter(record),
         record.reportedRecordsEmitted ?? null,
         serializeJson(record.checkpointSummary ?? null),
         JSON.stringify(record.knownGaps),
@@ -871,6 +874,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         record.error ?? null,
         record.attempt,
         serializeJson(appendedFacts(record)),
+        historyCountParameter(record),
       ]);
     },
 
@@ -1434,11 +1438,11 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            facts_json,
            scheduler_managed,
            actor_type
-         ) VALUES($1, $2, $3::jsonb, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, true, 'runtime')
+         ) VALUES($1, $2, $3::jsonb, $4, COALESCE($5::integer, 0), $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, true, 'runtime')
          ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SET
            source_json = excluded.source_json,
            status = excluded.status,
-           records_emitted = excluded.records_emitted,
+           records_emitted = COALESCE($5::integer, run_history.records_emitted),
            reported_records_emitted = excluded.reported_records_emitted,
            checkpoint_summary_json = excluded.checkpoint_summary_json,
            known_gaps_json = excluded.known_gaps_json,
@@ -1461,7 +1465,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           record.connectorId,
           JSON.stringify(record.source),
           record.status,
-          record.recordsEmitted,
+          historyCountParameter(record),
           record.reportedRecordsEmitted ?? null,
           serializeJson(record.checkpointSummary ?? null),
           JSON.stringify(record.knownGaps),

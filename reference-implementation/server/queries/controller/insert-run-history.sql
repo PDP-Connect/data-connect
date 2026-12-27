@@ -25,6 +25,9 @@
 -- kept; only a NULL is filled. The same holds for `facts_json`: the row of a run
 -- that started carries its own facts; a run that never started has no other
 -- writer, and its row must still say that it was for left-over details only.
+-- `records_emitted` is bound twice, fifth and last. It is NULL when nobody said
+-- how many records were copied: a new row then shows zero, and an existing row
+-- keeps the count it has.
 INSERT INTO run_history(
   connector_instance_id,
   connector_id,
@@ -46,11 +49,11 @@ INSERT INTO run_history(
   facts_json,
   scheduler_managed,
   actor_type
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'runtime')
+) VALUES(?, ?, ?, ?, COALESCE(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'runtime')
 ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SET
   source_json = excluded.source_json,
   status = excluded.status,
-  records_emitted = excluded.records_emitted,
+  records_emitted = COALESCE(?, run_history.records_emitted),
   reported_records_emitted = excluded.reported_records_emitted,
   checkpoint_summary_json = excluded.checkpoint_summary_json,
   known_gaps_json = excluded.known_gaps_json,

@@ -44,6 +44,7 @@ import {
 import { type MarkKeyIfRefused, noteSavedKey, type SavedKeyStore } from "../refused-saved-key.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER, type RunBaseLogger } from "../run-logger.ts";
 import type { DispatchTicket } from "./admission.ts";
+import { managedHistoryCount } from "./history-count.ts";
 import type {
   AdmitSchedulerLaunch,
   RefreshOwnerToken,
@@ -336,6 +337,7 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
     ...(record.factsJson === undefined ? {} : { factsJson: record.factsJson }),
     knownGaps: record.knownGaps,
     recordsEmitted: record.recordsEmitted,
+    ...(record.recordsEmittedUnknown ? { recordsEmittedUnknown: true } : {}),
     reportedRecordsEmitted: record.reportedRecordsEmitted ?? null,
     runId: record.runId ?? null,
     source: { ...record.source },
@@ -1623,7 +1625,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       ...(runNowResult.failure_message ? { error: runNowResult.failure_message } : {}),
       failureReason: runNowResult.failure_reason || null,
       knownGaps: runNowResult.known_gaps || [],
-      recordsEmitted: 0,
+      ...managedHistoryCount(runNowResult.records_emitted),
       runId: runNowResult.run_id ?? null,
       source: buildScheduledRunSource(connectorId),
       startedAt,

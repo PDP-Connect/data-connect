@@ -317,6 +317,7 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
     knownGaps: record.knownGaps,
     ...(record.recoveryOnly ? { recoveryOnly: true } : {}),
     recordsEmitted: record.recordsEmitted,
+    ...(record.recordsEmittedUnknown ? { recordsEmittedUnknown: true } : {}),
     reportedRecordsEmitted: record.reportedRecordsEmitted ?? null,
     runId: record.runId ?? null,
     source: { ...record.source },
