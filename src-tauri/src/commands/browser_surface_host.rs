@@ -3566,6 +3566,9 @@ trap 'echo "display ended" >> "$here/events"; exit 0' TERM
 {answer}
 sleep 60 &
 wait $!
+# The helper can end before the signal arrives here, so the end is written on both ways out, once.
+trap '' TERM
+echo "display ended" >> "$here/events"
 "#
                 ),
             );
