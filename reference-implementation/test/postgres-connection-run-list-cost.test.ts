@@ -38,6 +38,7 @@ import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { readRsFreshness } from "../server/rs-freshness.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+import { learnRunHistoryMissing } from "../server/stores/run-history-freshness-ready.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -451,6 +452,43 @@ test("one connection's runs are found by status without reading its whole histor
           const [entry] = await readRsFreshness({ audience: "owner", connectorId: CONNECTOR, instanceIds: [MIXED], person, stream: { name: STREAM } });
           assert.ok(entry?.last_success_at);
           assert.equal(entry.last_failure_at, null);
+        });
+
+        // Last, because what is learned here holds for the rest of the process.
+        await t.test("the table of finished syncs gives the owner and an app the answers of the event log", async () => {
+          const source = "cin_freshness_gap";
+          await postgresQuery(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+            source_binding_key, source_binding_json, created_at, updated_at)
+            VALUES ($1, $2, $3, $1, 'active', 'account', $1, '{}'::jsonb, $4, $4)`, [source, OWNER, CONNECTOR, NOW]);
+          // The first sync has no row. The last one ended in the hour that is still open at `now`.
+          await insertEvents(`SELECT * FROM (VALUES
+            ('${source}','gap_missing',1,'run.started','started',10), ('${source}','gap_missing',2,'run.completed','succeeded',11),
+            ('${source}','gap_done',1,'run.started','started',20), ('${source}','gap_done',2,'run.completed','succeeded',21),
+            ('${source}','gap_failed',1,'run.started','started',30), ('${source}','gap_failed',2,'run.failed','failed',31),
+            ('${source}','gap_open',1,'run.started','started',70), ('${source}','gap_open',2,'run.completed','succeeded',71)
+          ) AS e(connection, run, step, type, status, minute)`, []);
+          await postgresQuery(`INSERT INTO run_history(run_id,connector_instance_id,connector_id,source_json,status,started_at,completed_at,actor_type)
+            SELECT run, $1, $2, '{}'::jsonb, status, ${at("ended - 1")}, ${at("ended")}, 'runtime'
+            FROM (VALUES ('gap_done','succeeded',21), ('gap_failed','failed',31), ('gap_open','succeeded',71)) AS h(run, status, ended)`, [source, CONNECTOR]);
+          const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
+          const read = (audience: "client" | "owner", name: string) =>
+            readRsFreshness({ audience, connectorId: CONNECTOR, instanceIds: [source], now: Date.parse("2026-01-01T01:30:00.000Z"), person, stream: { name } });
+          const answers = async () => [await read("owner", STREAM), await read("client", STREAM), await read("owner", "never_synced"), await read("client", "never_synced")];
+          const fromLog = await answers();
+          assert.deepEqual(fromLog.slice(0, 2), [
+            [{ instance_id: source, last_failure_at: "2026-01-01T00:31:00.000Z", last_success_at: "2026-01-01T01:11:00.000Z" }],
+            [{ instance_id: source, last_success_at: "2026-01-01T00:00:00.000Z" }],
+          ]);
+
+          const missing = await postgresQuery<{ seq: string }>("SELECT MAX(event_seq)::text AS seq FROM spine_events WHERE run_id = 'gap_missing'");
+          await learnRunHistoryMissing(() => Promise.resolve(new Map([[source, Number(missing.rows[0]?.seq)]])));
+          assert.deepEqual(await answers(), fromLog);
+          assert.deepEqual(
+            await capture("WITH batch AS", async () => [await read("owner", STREAM), await read("client", STREAM)]),
+            [],
+            "the event log is not searched for these"
+          );
+          assert.ok((await capture("WITH batch AS", () => read("client", "never_synced"))).length > 0, "a missing sync could be the answer here");
         });
       } finally {
         await closePostgresStorage();

@@ -40,6 +40,7 @@ import {
   postgresListAppAccess,
   postgresListRunSummariesByConnectorIds,
   postgresListSpineCorrelations,
+  type EndedRun,
   postgresOwnerFreshnessRuns,
   postgresListSpineEventsPage,
   postgresSearchSpine,
@@ -49,7 +50,7 @@ import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
 import { wantedStatuses } from "./wanted-statuses.ts";
-import { runHistoryFreshnessReady } from "../server/stores/run-history-freshness-ready.ts";
+import { runHistoryMissingUpTo } from "../server/stores/run-history-freshness-ready.ts";
 
 /**
  * Narrow shape of the `better-sqlite3` database the spine module actually
@@ -1747,13 +1748,19 @@ export function listSpineCorrelations(
   return Promise.resolve(listSpineCorrelationsSqlite(key, filters));
 }
 
-/** Null means use the original event scan. SQLite keeps that path until atomic writer coverage is established. */
-export async function listOwnerFreshnessRuns(scope: PersonScope, filters: Omit<SpineCorrelationFilters, "subjectId">, limit: number): Promise<readonly Pick<SpineSummary, "last_at" | "status" | "run_scope">[] | null> {
-  if (!isPostgresStorageBackend() || !runHistoryFreshnessReady()) return null;
+/** The newest finished runs of one source, from `run_history`. */
+export interface EndedRuns {
+  /** Runs recorded up to this place in the event log can be missing here. */
+  readonly missingUpTo: number;
+  readonly runs: readonly Pick<EndedRun, "last_at" | "last_seq" | "run_scope" | "status">[];
+}
+
+/** Null means read the event log. SQLite keeps that path until atomic writer coverage is established. */
+export async function listEndedRuns(scope: PersonScope, filters: Omit<SpineCorrelationFilters, "subjectId">, limit: number): Promise<EndedRuns | null> {
+  const missingUpTo = isPostgresStorageBackend() && filters.connectorInstanceId ? runHistoryMissingUpTo(filters.connectorInstanceId) : null;
+  if (missingUpTo === null) return null;
   const runs = await postgresOwnerFreshnessRuns(scope, filters, limit);
-  if (!runs) return null;
-  if (runs.some(run => !run.last_at)) return [];
-  return runs.map(run => ({last_at: run.last_at!, status: run.status, ...(run.run_scope ? {run_scope: run.run_scope} : {})}));
+  return runs && { missingUpTo, runs };
 }
 
 /**
