@@ -263,11 +263,30 @@ test("finished Update all summarizes all-success or partial results without stal
     });
     return renderToStaticMarkup(createElement(PackageTable, { rows: [a, b], initialBatch }));
   };
-  assert.match(render([one, two]), /All 2 data sources are up to date\./);
+  assert.match(render([one, two]), /2 services updated\./);
   const html = render([{ ...one, status: "failed", reason: "unknown" }, { ...two, status: "failed", reason: "server" }]);
-  assert.match(html, /0 updated\. 2 couldn’t update\./);
+  assert.match(html, /0 services updated\. 2 couldn’t update\./);
   assert.doesNotMatch(html, /Old error must not leak|couldn’t determine/);
   assert.match(html, /The connection dropped while updating Other\./);
   assert.match(html, /aria-label="Try again Other"/);
-  assert.match(render([one, { ...two, status: "failed", reason: "timeout" }]), /1 updated\. 1 couldn’t update\./);
+  assert.match(render([one, { ...two, status: "failed", reason: "timeout" }]), /1 service updated\. 1 couldn’t update\./);
+});
+
+test("a finished batch does not say every data source is up to date while another update still waits", async () => {
+  const { PackageTable } = await tableModule;
+  const base = rows.find((row) => row.connectorKey === "chase");
+  assert.ok(base?.updateDigest);
+  const validDigest = `sha256:${"a".repeat(64)}`;
+  const current = { ...base, updateDigest: validDigest };
+  const held = { ...current, connectorId: "held", connectorKey: "held", displayName: "Held", held: {
+    at: "2026-12-08T00:00:00Z", digest: validDigest, version: "1.3.0", kinds: [], reason: "sign_in" as const,
+  } };
+  const initialBatch = parseConnectorUpdateBatch({
+    object: "connector_update_batch",
+    data: { id: "done-batch", rows: [{ connector_id: current.connectorId, digest: validDigest, status: "done" }] },
+  });
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [current, held], initialBatch }));
+  assert.match(html, /aria-label="Update Held"/, "the held update is still offered");
+  assert.doesNotMatch(html, /up to date\./);
+  assert.match(html, /1 service updated\. Updates still wait\./);
 });

@@ -93,7 +93,8 @@ function SourceUpdateSection({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [updated, setUpdated] = useState(false);
+  const [updatedOffer, setUpdatedOffer] = useState<{ connectorKey: string; targetDigest: string } | null>(null);
+  const updated = model !== null && updatedOffer?.connectorKey === model.connectorKey && updatedOffer.targetDigest === model.targetDigest;
   // Until the page shows a different, confirmed release than the refused one, the button would ask for the refused
   // release again, or for one nobody has confirmed: it waits.
   const awaitingCurrentOffer = model !== null && refused !== null && (model === refused.offer || !model.confirmed);
@@ -109,11 +110,12 @@ function SourceUpdateSection({
       {model ? <div className="mt-3 flex flex-col items-start gap-2">
         <Button tone="outlined"
           aria-label={`Update ${displayName}`}
-          disabled={pending || awaitingCurrentOffer}
+          disabled={pending || awaitingCurrentOffer || updated}
           onClick={() => {
+            if (pending || awaitingCurrentOffer || updated) return;
             setError(null);
             onRefused(null);
-            setUpdated(false);
+            setUpdatedOffer(null);
             startTransition(async () => {
               const result = await updateConnectorAction(model.connectorKey, model.targetDigest);
               if (!result.ok) {
@@ -125,7 +127,7 @@ function SourceUpdateSection({
                 setError(result.message);
                 return;
               }
-              setUpdated(true);
+              setUpdatedOffer({ connectorKey: model.connectorKey, targetDigest: model.targetDigest });
               router.refresh();
             });
           }}

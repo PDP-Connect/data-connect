@@ -144,3 +144,27 @@ test("a release that was refused and is then confirmed current again by a newer 
     await done();
   }
 });
+
+test("after an update succeeds, the same release cannot be asked for again while the page re-reads", async () => {
+  asked.length = 0;
+  answers = [{ ok: true, version: "1.5.0" }, { ok: true, version: "1.5.0" }];
+  const { container, done, render } = await mount();
+  try {
+    await render(offer("1.5.0", "b"));
+    const button = () => container.querySelector<HTMLButtonElement>("button[aria-label^=\"Update\"]")!;
+    await act(async () => button().click());
+    assert.match(container.textContent ?? "", /Updated\./);
+    await act(async () => button().click());
+    assert.equal(asked.length, 1, "one press asks for the update once");
+    assert.equal(button().disabled, true, "same offer stays disabled");
+    await render(offer("1.5.0", "b"));
+    assert.equal(button().disabled, true, "a re-render of the same digest is not a new offer");
+    await render(offer("1.6.0", "c"));
+    assert.equal(button().disabled, false, "a different offer is immediately available");
+    await act(async () => button().click());
+    assert.equal(asked.length, 2);
+    assert.equal(asked.at(-1)?.[1], `sha256:${"c".repeat(64)}`);
+  } finally {
+    await done();
+  }
+});
