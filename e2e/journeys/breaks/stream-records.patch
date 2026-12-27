@@ -1,0 +1,18 @@
+Break: The list of records leaves out the newest one.
+Journey: sources-list-and-detail
+Claim: records
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
+index cbcbe17fc9..031a838995 100644
+--- a/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
++++ b/apps/console/src/app/(console)/data-sources/[connector]/[stream]/page.tsx
+@@ -419,7 +419,7 @@ export default async function StreamPage({
+         <EmptyRows note={emptyListNote(page.warnings)} />
+       ) : (
+         (() => {
+-          const listed = page.data.map((record) => {
++          const listed = page.data.slice(1).map((record) => {
+             const preview = recordPreviewFor(record);
+             const displayAt = record.placement === undefined
+               ? primaryTimestamp(pickSemanticTimestamp(listStreamMetadata, record.data), record.emitted_at).value

@@ -1384,12 +1384,11 @@ function isSqliteLexicalRowCanonical(
  * same transaction as the page's index write, so an interrupted attempt
  * continues from the last finished page.
  *
- * A full pass (`fullPassFingerprint` set) writes no position while it runs and
- * does not publish: it returns the version it read through, and the caller
- * publishes the field fingerprint and that position together (`publishLexicalPass`)
- * only after the leftover-row sweep has finished. An aborted pass, or one that
- * dies between its last page and the end of the sweep, leaves the old pair, so
- * the next pass starts the full pass again, sweep included.
+ * A full pass (`fullPassFingerprint` set) runs under an unfinished metadata
+ * marker and writes no incremental position. The caller publishes the field
+ * fingerprint and completed position together (`publishLexicalPass`) only
+ * after the leftover-row sweep has finished. An aborted pass leaves the
+ * unfinished marker, so either field declaration requires a full pass again.
  *
  * Every write is fenced by `resetEpoch`, the reset generation the pass began under.
  */
@@ -1398,7 +1397,7 @@ interface LexicalPassResult {
   throughVersion: number;
 }
 
-/** Publish a finished full pass: the new field fingerprint and the position, in one fenced statement. */
+/** Mark a full pass as unfinished (`throughVersion` null), or publish a finished one: field fingerprint and position in one fenced statement. */
 async function publishLexicalPass({
   connectorId,
   connectorInstanceId,
@@ -1416,7 +1415,7 @@ async function publishLexicalPass({
   mStream: LexicalBackfillManifestStream;
   resetEpoch: string;
   stream: string;
-  throughVersion: number;
+  throughVersion: number | null;
 }): Promise<void> {
   const updatedAt = new Date().toISOString();
   await withLexicalBackfillWrite(
@@ -1647,8 +1646,13 @@ async function indexLexicalChangesForStream({
 }
 
 /** Do one write of a pass that has no size of its own, with the same second tries as a page. */
-async function writeWithRetries(pages: PageTurns, write: () => Promise<void>): Promise<void> {
-  await runWithinStatementBudget({ chunkSize: 1 }, 1, write, (failures) => waitToRetryPage(pages, failures));
+async function writeWithRetries(pages: PageTurns, write: () => Promise<void>, losesWork = true): Promise<void> {
+  await runWithinStatementBudget(
+    { chunkSize: 1 },
+    1,
+    write,
+    async (failures, refusal) => (refusal === "too_slow" || losesWork) && (await waitToRetryPage(pages, failures))
+  );
 }
 
 /**
@@ -2137,6 +2141,27 @@ async function backfillLexicalStream({
             `(saved=${savedPosition ?? "none"}, newest=${newestVersion}) — rebuilding once`
     );
     await maybeLexicalBackfillPhaseForTest("before-meta-publication", { connectorInstanceId, stream });
+    // No declaration has this fingerprint, so a start after an interruption runs
+    // the full pass again, with the earlier fields as with the new ones. It is
+    // written before the first page replaces an entry.
+    const unfinishedFingerprint = "lexical-rebuild-incomplete";
+    if (persistedFingerprint !== unfinishedFingerprint || savedPosition !== null) {
+      await writeWithRetries(pages, () =>
+        publishLexicalPass({
+          connectorId,
+          connectorInstanceId,
+          fieldsFingerprint: unfinishedFingerprint,
+          generation,
+          mStream,
+          resetEpoch,
+          stream,
+          // As everywhere: a stream without a position was never complete.
+          throughVersion: null,
+        }),
+        // The first write of the pass: behind a busy source it ends here, as a first page does.
+        isPostgresStorageBackend() && checksContent
+      );
+    }
   }
 
   const { indexedRows, throughVersion } = await indexLexicalChangesForStream({
@@ -2159,9 +2184,9 @@ async function backfillLexicalStream({
   // A full pass trusts no earlier index state, so rows left for records removed
   // without a tombstone (or for fields no longer declared) go now, in pieces. A
   // catch-up needs no sweep: its deletes arrive as tombstones through the position.
-  // The fingerprint and position are published only after the sweep finished: a
-  // crash between the pages and the end of the sweep leaves the old pair, so the
-  // next pass runs the full pass and the sweep again.
+  // The completed fingerprint and position are published only after the sweep:
+  // an interruption before then leaves the unfinished marker, and the next
+  // pass runs the full pass and the sweep again.
   if (fullPass) {
     await sweepLexicalOrphans({
       connectorId,

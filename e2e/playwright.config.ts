@@ -5,6 +5,9 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
 	testDir: ".",
 	testMatch: "**/*.spec.ts",
+	// The journeys run through verify-journeys.mjs, on an app with the local registry (see journeys.spec.ts). Any other run
+	// must not even load them: a file is loaded before --grep-invert leaves out its tests.
+	testIgnore: process.env.E2E_WORLD_DIR ? [] : ["**/journeys.spec.ts"],
 	// A fresh dev console compiles owner routes on the first request.
 	timeout: 120_000,
 	fullyParallel: false,

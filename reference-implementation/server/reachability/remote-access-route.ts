@@ -61,6 +61,13 @@ type Held = { since: string; cause: string; oldAddress: string | null };
 
 /** The gates that mean the owner, or this computer's settings, no longer allow a route: the choice is forgotten. */
 const REFUSALS = new Set(["owner_password_required", "host_policy_denied"]);
+/** Library codes for a start that ended for a passing cause: the way or the check did not answer, or a removal is not confirmed yet. */
+const PASSING = new Set(["busy", "cleanup_debt", "provider_unavailable", "verification_failed"]);
+/**
+ * After a restart the session of the last run, or of a try just before, can still be closing: the library then says that
+ * it has another owner. That passes within minutes; an owner that stays is a cause to read, so these tries are counted.
+ */
+const CONFLICT_TRIES = 8;
 const codeOf = (error: unknown): string | null => {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : null;
@@ -83,6 +90,8 @@ export type RemoteAccessRouteOptions = {
    * start after this server. Default: 30 tries, 2 s apart.
    */
   targetWait?: { attempts: number; pauseMs: number };
+  /** The pause before a restart tries again to bring the route back: doubled after every try, up to `mostMs`. */
+  returnPause?: { firstMs: number; mostMs: number };
 };
 
 const portOf = (target: string): number => {
@@ -92,6 +101,16 @@ const portOf = (target: string): number => {
 };
 
 const isReach = (value: unknown): value is WayReach => (WAY_REACHES as readonly unknown[]).includes(value);
+
+/**
+ * The library ended this start for a passing cause, after `tries` tries of this restart. It tries again by itself only
+ * for a route that was on before.
+ */
+const endedForNow = (route: RouteSnapshot, tries: number): boolean => {
+  const code = route.error?.code ?? "";
+  return route.intent === "on" && (route.status === "off" || route.status === "cleanup-unconfirmed") &&
+    (PASSING.has(code) || (code === "route_conflict" && tries < CONFLICT_TRIES));
+};
 
 const haltedRoute = (route: RouteSnapshot): boolean =>
   route.intent === "on" && route.status === "down" && route.down?.retrying === false;
@@ -135,6 +154,8 @@ export class RemoteAccessRoute {
   private booting: Promise<unknown> | null = null;
   /** A restart could not bring the route back: it is off since then, and the owner's way is kept. */
   private held: Held | null = null;
+  /** A restart is bringing back a route the owner left on: until it is on or needs the owner, a passing failure is tried again. */
+  private comingBack: { failures: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
   private readonly library: ManagedRouteLibrary;
   private readonly options: RemoteAccessRouteOptions;
@@ -193,8 +214,10 @@ export class RemoteAccessRoute {
       if (this.released || this.offAsked) return this.snapshot();
       await this.waitForTarget();
       if (this.released || this.offAsked) return this.snapshot();
+      this.comingBack = { failures: 0, timer: null };
       await this.open(chosen);
     } catch (error) {
+      this.endComingBack();
       // Shutting down, or the owner turned it off meanwhile: that decides, not this restart.
       if (this.released || this.offAsked) return this.snapshot();
       const code = codeOf(error);
@@ -205,6 +228,36 @@ export class RemoteAccessRoute {
       else await this.hold(chosen, code ?? "host_supervisor_unavailable");
     }
     return this.snapshot();
+  }
+
+  /** The restart is over: the route is on, the owner decides from here, or the app is shutting down. */
+  private endComingBack(): void {
+    if (this.comingBack?.timer) clearTimeout(this.comingBack.timer);
+    this.comingBack = null;
+  }
+
+  /** Nobody may be at this computer to press Turn on again, so one failed try after a restart is not the last. */
+  private tryAgainLater(route: ManagedRoute): void {
+    const comingBack = this.comingBack;
+    if (!comingBack || comingBack.timer) return;
+    const { firstMs, mostMs } = this.options.returnPause ?? { firstMs: 2000, mostMs: 60_000 };
+    const current = () => this.comingBack === comingBack && this.route === route && !this.released;
+    comingBack.timer = setTimeout(() => {
+      void this.exclusive(async () => {
+        const chosen = this.chosen;
+        if (!current() || !chosen) return;
+        comingBack.timer = null;
+        try {
+          await this.options.gate.prepare();
+          if (current()) await this.open(chosen);
+        } catch (error) {
+          if (!current()) return;
+          if (REFUSALS.has(codeOf(error) ?? "")) await this.stopRoute();
+          else this.tryAgainLater(route);
+        }
+      }).catch(() => undefined);
+    }, Math.min(mostMs, firstMs * 2 ** Math.min(comingBack.failures++, 30)));
+    comingBack.timer.unref?.();
   }
 
   /** The listener can start after this server: ask again, bounded, unless a gate refuses or the wait is ended. */
@@ -280,7 +333,12 @@ export class RemoteAccessRoute {
 
   /** The current status object, or null before the first settle. */
   snapshot(): RouteSnapshot | null {
-    return this.route?.snapshot() ?? this.settled;
+    const snapshot = this.route?.snapshot() ?? this.settled;
+    // Between two tries after a restart the library says off. The owner reads what is true: down, and tried again.
+    if (!this.comingBack || snapshot?.status !== "off") return snapshot;
+    if (!this.comingBack.timer && !endedForNow(snapshot, this.comingBack.failures)) return snapshot;
+    const down = { cause: "unknown" as const, retrying: true, since: this.memory.seenAt, words: "Not reachable right now. DataConnect keeps trying." };
+    return { ...snapshot, down, error: null, status: "down" };
   }
 
   /** Subscribe to every new status of the current route. */
@@ -293,6 +351,8 @@ export class RemoteAccessRoute {
         this.lastStatus = snapshot.status;
         this.memory.seenAt = new Date().toISOString();
       }
+      if (snapshot.status === "on" || snapshot.status === "needs-you") this.endComingBack();
+      else if (endedForNow(snapshot, this.comingBack?.failures ?? 0)) this.tryAgainLater(route);
       const url = provenOn(snapshot, Date.now(), this.upMs()) ? httpsOrigin(snapshot.address?.url) : null;
       if (!url) return;
       // The proven address is the one the server answers for from now on.
@@ -454,6 +514,7 @@ export class RemoteAccessRoute {
    * opens nothing more, and the route stays off.
    */
   async stop(): Promise<RouteSnapshot> {
+    this.endComingBack();
     // Before the first check starts the page already says "Checking", so Turn off in that window wins too: it
     // starts the check with `offAsked` set, which settles what was left and opens nothing.
     if ((this.recovering || !this.booted) && !this.released) {
@@ -470,6 +531,7 @@ export class RemoteAccessRoute {
 
   private async stopRoute(): Promise<RouteSnapshot> {
     const route = this.route;
+    this.endComingBack();
     this.unfollow?.();
     this.unfollow = null;
     await this.saving;
@@ -500,6 +562,7 @@ export class RemoteAccessRoute {
   /** The app is shutting down: the route and its intent stay for the next start. Snapshot listeners end with it. */
   async release(deadlineMs: number): Promise<RouteSnapshot | null> {
     this.released = true;
+    this.endComingBack();
     const route = this.route;
     if (!route) return this.settled;
     let timer: ReturnType<typeof setTimeout> | undefined;

@@ -100,8 +100,8 @@ test("the list page passes the update read through the safe wrapper", async () =
   const { readFile } = await import("node:fs/promises");
   const page = await readFile(new URL("../data-sources/page.tsx", import.meta.url), "utf8");
   // The page reads the person's install permission once; the updates list and each row's Update follow it.
-  assert.match(page, /const viewerCanUpdateConnectors = await personMayChangeInstall\(\);/);
-  assert.match(page, /const updatesReady = !viewerCanUpdateConnectors \? undefined : readUpdatesReadySafely\(\(\) => withinDeadline\(readAddSourceCatalog\(\{ withAccounts: false, withAutoUpdate: true \}\), UPDATES_READ_DEADLINE_MS\)\);/);
+  assert.match(page, /const \[viewerCanUpdateConnectors, [^\]]*\] = await Promise\.all\(\[personMayChangeInstall\(\), /);
+  assert.match(page, /const updatesReady = !viewerCanUpdateConnectors \? undefined : readUpdatesReadySafely\(\(\) => withinDeadline\(readCatalog\(\), UPDATES_READ_DEADLINE_MS\)\);/);
   assert.doesNotMatch(page, /await readAddSourceCatalog/);
 });
 

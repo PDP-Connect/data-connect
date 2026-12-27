@@ -142,7 +142,7 @@ export function AppPage({
     // A question that ends several approvals names them all.
     const effect = [allowedDaysLine(moments, approvedAt, language), sentence].filter(Boolean).join(" ");
     return (
-    <InlineQuestion title={title} onCancel={() => { setEnding(null); cancel(); }} returnFocus={() => document.getElementById(menuId(key))}>
+    <InlineQuestion title={title} onCancel={() => { setEnding(null); cancel(); }} returnFocus={() => document.getElementById(menuId(key))} submitting={removal.submitting}>
       {(close) => <>
       {effect ? <p className="rr-g-second">{effect}</p> : null}
       <EndingChoice
@@ -162,7 +162,7 @@ export function AppPage({
         >
           {label}
         </Button>
-        <Button tone="outlined" onClick={close}>
+        <Button tone="outlined" disabled={removal.busy} onClick={close}>
           Cancel
         </Button>
       </div>

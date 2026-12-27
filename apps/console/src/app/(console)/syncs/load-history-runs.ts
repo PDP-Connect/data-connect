@@ -1,11 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import {
-  listSyncHistory,
-  type SyncDay,
-  type SyncEntry,
-} from "../lib/ref-client.ts"
-import { historyQueryZone, type PersonZone } from "../history/day-cut.ts"
+import type { SyncDay, SyncEntry } from "../lib/ref-client.ts"
 import {
   practiceEnabled,
   practiceNow,
@@ -16,41 +11,25 @@ function syncProblem(run: SyncEntry): boolean {
   return ["failed", "stopped", "interrupted", "could_not_start"].includes(run.outcome) || Boolean(run.missing?.length)
 }
 
-/** The syncs of these days. With `onlyProblems`, a day with one problem keeps only that sync, and a day left with none is dropped from `days`. */
-export async function loadHistoryRuns<Day extends SyncDay>(
+/** The syncs that these days carry (`with_syncs`). With `onlyProblems`, a day with one problem keeps only that sync, and a day left with none is dropped from `days`. */
+export function loadHistoryRuns<Day extends SyncDay>(
   days: Day[],
   offset: number,
   demo?: string,
-  zone: PersonZone = offset,
   onlyProblems = false
 ) {
-  const loaded = await Promise.all(
-    days.map(async row => ({
-      row,
-      history: practiceEnabled(demo)
-        ? syncDayPractice(
-            "history-day",
-            offset,
-            practiceNow(row.day, offset),
-            row.connection_id,
-            demo
-          )
-        : await listSyncHistory({
-            day: row.day,
-            first: row.day,
-            last: row.day,
-            ...historyQueryZone(offset, zone),
-            connection_id: row.connection_id,
-            limit: 50,
-          }),
-    }))
-  )
-  const pages = loaded
-    .map(({ row, history }) => ({
-      row,
-      runs: (history.mode === "syncs" ? history.data : []).filter(run => !onlyProblems || syncProblem(run)),
-      more: history.has_more,
-    }))
+  const pages = days
+    .map((row) => {
+      const practice = practiceEnabled(demo)
+        ? syncDayPractice("history-day", offset, practiceNow(row.day, offset), row.connection_id, demo)
+        : null
+      const syncs = practice ? (practice.mode === "syncs" ? practice.data : []) : row.syncs ?? []
+      return {
+        row,
+        runs: syncs.filter((run) => !onlyProblems || syncProblem(run)),
+        more: practice ? practice.has_more : row.more_syncs === true,
+      }
+    })
     .filter(({ runs, more }) => !onlyProblems || runs.length > 0 || more)
   return {
     days: pages.map(({ row }) => row),

@@ -1344,7 +1344,8 @@ export async function postgresOwnerFreshnessRuns(
               WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}
                 AND e.source_kind = 'connector' AND e.source_id = $2) AS last_at,
             (SELECT MAX(e.event_seq) FROM spine_events e
-              WHERE e.run_id = h.run_id AND e.connector_instance_id = $1)::text AS last_seq,
+              WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}
+                AND e.source_kind = 'connector' AND e.source_id = $2)::text AS last_seq,
             (SELECT json_agg(json_build_object('event_type', e.event_type, 'data', e.data_json) ORDER BY e.event_seq)::text
                FROM spine_events e
               WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[])

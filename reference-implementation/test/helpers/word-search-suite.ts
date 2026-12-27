@@ -277,16 +277,135 @@ export function defineWordSearchTests({
       assert.deepEqual(withoutSnippets(await searchWords(connector, "ostrich")), exact("a"));
 
       const during: ReturnType<typeof withoutSnippets>[] = [];
+      const markers: Array<string | undefined> = [];
       __setLexicalBackfillPhaseHookForTest(async (phase) => {
         if (phase === "before-meta-publication") {
           during.push(withoutSnippets(await searchWords(connector, "ostrich")));
+        }
+        if (phase === "after-page-upsert") {
+          const meta = isPostgresStorageBackend()
+            ? (await postgresQuery<{ fields_fingerprint: string }>(
+                "SELECT fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = $2",
+                [instanceOf(connector), STREAM]
+              )).rows[0]
+            : getDb().prepare("SELECT fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = ? AND stream = ?")
+                .get(instanceOf(connector), STREAM) as { fields_fingerprint: string } | undefined;
+          markers.push(meta?.fields_fingerprint);
         }
       });
       await declare(connector, ["title", "body"]);
       await finishIndexes(connector);
       __setLexicalBackfillPhaseHookForTest(null);
       assert.deepEqual(during, [atLeast("a")]);
+      assert.ok(markers.length > 0);
+      assert.ok(markers.every((marker) => marker === "lexical-rebuild-incomplete"));
       assert.deepEqual(withoutSnippets(await searchWords(connector, "ostrich")), exact("a", "b"));
+    });
+  });
+
+  async function interruptedWordRebuild(connector: string) {
+    await declare(connector, ["title"]);
+    const keys = Array.from({ length: 1100 }, (_, index) => `entry-${String(index).padStart(4, "0")}`);
+    const first = keys[0];
+    const last = keys[keys.length - 1];
+    assert.ok(first && last);
+    await saveTexts(
+      connector,
+      Object.fromEntries(
+        keys.map((key) => [
+          key,
+          {
+            title: key === first ? "firstcrane" : key === last ? "lastcrane" : "ordinary",
+            body: key === last ? "bodyheron" : "ordinary",
+          },
+        ])
+      )
+    );
+    await finishIndexes(connector);
+    assert.deepEqual(withoutSnippets(await searchWords(connector, "firstcrane")), exact(first));
+    assert.deepEqual(withoutSnippets(await searchWords(connector, "lastcrane")), exact(last));
+    const stopped = new Error("pause the synthetic word rebuild");
+    let interrupted = false;
+    __setLexicalBackfillPhaseHookForTest(async (phase) => {
+      if (phase === "after-page-upsert") {
+        interrupted = true;
+        throw stopped;
+      }
+    });
+    try {
+      // The registration rebuilds at once on SQLite and leaves the work to the queue on PostgreSQL.
+      await assert.rejects(async () => {
+        await declare(connector, ["title", "body"]);
+        await lexicalIndexBackfillForManifest({ manifest: wordManifest(connector, ["title", "body"]) as never });
+      }, (error: unknown) => error === stopped);
+    } finally {
+      __setLexicalBackfillPhaseHookForTest(null);
+    }
+    assert.equal(interrupted, true, "the rebuild reached its first completed page");
+    return { first, last };
+  }
+
+  async function lexicalMeta(connector: string) {
+    const params = [instanceOf(connector), STREAM];
+    if (isPostgresStorageBackend()) {
+      return (await postgresQuery("SELECT * FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = $2", params)).rows[0];
+    }
+    return getDb().prepare("SELECT * FROM lexical_search_meta WHERE connector_instance_id = ? AND stream = ?").get(...params);
+  }
+
+  test(`${database}: going back after an interrupted field change rebuilds the whole word index`, options, async () => {
+    await run(async () => {
+      const connector = "word-return";
+      const { first, last } = await interruptedWordRebuild(connector);
+      await declare(connector, ["title"]);
+      await finishIndexes(connector);
+      assert.deepEqual(withoutSnippets(await searchWords(connector, "firstcrane")), exact(first));
+      assert.deepEqual(withoutSnippets(await searchWords(connector, "lastcrane")), exact(last));
+    });
+  });
+
+  test(`${database}: an interrupted rebuild never claims exact recall while returning to the old fields`, options, async () => {
+    await run(async () => {
+      const connector = "word-stopped";
+      const { last } = await interruptedWordRebuild(connector);
+      const stopped = withoutSnippets(await searchWords(connector, "bodyheron"));
+      assert.deepEqual(stopped, atLeast(...stopped.keys));
+      // Going back rebuilds at once on SQLite and later on PostgreSQL: "exact" is said only with the whole answer.
+      await declare(connector, ["title"]);
+      const answer = withoutSnippets(await searchWords(connector, "lastcrane"));
+      assert.deepEqual(answer, answer.accuracy === "exact" ? exact(last) : atLeast(...answer.keys));
+    });
+  });
+
+  test(`${database}: continuing an interrupted field change indexes the newly declared words`, options, async () => {
+    await run(async () => {
+      const connector = "word-continue";
+      const { last } = await interruptedWordRebuild(connector);
+      // The pass of the next start.
+      await lexicalIndexBackfillForManifest({ manifest: wordManifest(connector, ["title", "body"]) as never });
+      await finishIndexes(connector);
+      assert.deepEqual(withoutSnippets(await searchWords(connector, "bodyheron")), exact(last));
+    });
+  });
+
+  test(`${database}: unchanged fields and records leave the word-index metadata row untouched`, options, async () => {
+    await run(async () => {
+      const connector = "word-unchanged";
+      await declare(connector, ["title"]);
+      await saveTexts(connector, { a: { title: "ostrich" } });
+      await finishIndexes(connector);
+      assert.ok(await lexicalMeta(connector), "the index has published metadata");
+      // A distinct fixture timestamp detects a rewrite even within the same clock tick.
+      const params = ["2026-01-01T00:00:00.000Z", instanceOf(connector), STREAM];
+      if (isPostgresStorageBackend()) {
+        await postgresQuery("UPDATE lexical_search_meta SET updated_at = $1 WHERE connector_instance_id = $2 AND stream = $3", params);
+      } else {
+        getDb().prepare("UPDATE lexical_search_meta SET updated_at = ? WHERE connector_instance_id = ? AND stream = ?").run(...params);
+      }
+      const before = await lexicalMeta(connector);
+      assert.ok(before);
+      await lexicalIndexBackfillForManifest({ manifest: wordManifest(connector, ["title"]) as never });
+      assert.deepEqual(await lexicalMeta(connector), before);
     });
   });
 

@@ -84,6 +84,7 @@ reports/mutation/
 
 # Playwright e2e run output
 e2e/test-results/
+.verify-journeys/
 e2e/playwright-report/
 
 # Manual synthetic Ask evaluation output

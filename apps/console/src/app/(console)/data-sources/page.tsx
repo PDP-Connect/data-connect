@@ -192,10 +192,13 @@ export default async function RecordsIndexPage({
   const summaries = [...page.items];
   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
   // Updating a data source changes it for everyone on the install: only a person who may do that is offered it, here and in each row.
-  const viewerCanUpdateConnectors = await personMayChangeInstall();
-  const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }));
-  const instances = toSourcesView(summaries, { connectorIcons, manifests, inventoryComplete: !isPagedRequest(pageState) && !page.hasMore,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors });
-  const updatesReady = !viewerCanUpdateConnectors ? undefined : readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), UPDATES_READ_DEADLINE_MS));
+  const [viewerCanUpdateConnectors, language, offset, zone] = await Promise.all([personMayChangeInstall(), readPersonLanguage(), readPersonOffset(), readPersonZone()]);
+  // The rows and the updates line ask for the same catalog: one read for both, and none when neither asks.
+  let catalogRead: ReturnType<typeof readAddSourceCatalog> | undefined;
+  const readCatalog = () => catalogRead ??= readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true });
+  const updateReadyFor = await readUpdateReadyFor(summaries, readCatalog);
+  const updatesReady = !viewerCanUpdateConnectors ? undefined : readUpdatesReadySafely(() => withinDeadline(readCatalog(), UPDATES_READ_DEADLINE_MS));
+  const instances = toSourcesView(summaries, { connectorIcons, manifests, inventoryComplete: !isPagedRequest(pageState) && !page.hasMore, language, offset, zone, updateReadyFor, viewerCanUpdateConnectors });
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
   // the records-poller mount invariant.

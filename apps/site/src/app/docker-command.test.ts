@@ -18,6 +18,16 @@ test("the page's server command is the README's own", () => {
   assert.equal(command?.trimEnd(), DOCKER_LINES.join("\n"));
 });
 
+test("the README section the page links to for a server elsewhere brings the same port over SSH", () => {
+  const page = readFileSync(new URL("(site)/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /README\.md#run-on-your-own-server`/);
+  const section = read("README.md").split(/^## /m).find((part) => part.startsWith("Run on your own server\n"));
+  const port = /-p 127\.0\.0\.1:(\d+):/.exec(DOCKER_LINES.join("\n"))?.[1];
+  assert.ok(port, "the command says on which port the server listens");
+  assert.ok(section?.includes(`\nssh -L ${port}:localhost:${port} `), "the SSH command brings that port");
+  assert.ok(page.includes(`localhost:${port}/setup`), "the page opens that port");
+});
+
 test("the copy button gives the same words on one line", () => {
   assert.equal(oneLine(["docker run \\", "  -e A=1 \\", "  image && docker logs"]), "docker run -e A=1 image && docker logs");
   assert.doesNotMatch(oneLine(DOCKER_LINES), /[\\\n]/);

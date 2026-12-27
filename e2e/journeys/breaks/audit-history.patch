@@ -1,0 +1,17 @@
+Break: An app that read your data once is missing from Activity.
+Journey: audit-history
+Claim: read
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/activity/activity-view.tsx b/apps/console/src/app/(console)/activity/activity-view.tsx
+--- a/apps/console/src/app/(console)/activity/activity-view.tsx
++++ b/apps/console/src/app/(console)/activity/activity-view.tsx
+@@ -109,7 +109,7 @@
+   const refusals = rows.filter(row => row.permission_refusals).map(row => ({ day: row.day, at: row.last_refusal_at ?? row.last_at ?? "", key: `refused-${row.app.hrefId}`, refusal: row }));
+   if (params.only_failed === "true") return refusals.sort((a,b) => newestFirst(a.at, b.at));
+   return [
+-    ...rows.filter(row => params.only_access !== "true" && row.reads).map(row => ({ day: row.day, at: row.last_at ?? "", key: `read-${row.app.hrefId}`, row })),
++    ...rows.filter(row => params.only_access !== "true" && row.reads > 1).map(row => ({ day: row.day, at: row.last_at ?? "", key: `read-${row.app.hrefId}`, row })),
+     ...refusals,
+     ...[...repeats.values()].map(change => ({ day: change.day, at: change.at, key: change.id, change })),
+     // An app that asked what it can read read no records, and it is not a change to access: only the plain list shows it.

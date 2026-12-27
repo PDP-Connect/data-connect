@@ -46,6 +46,36 @@ For fixture data, the capture logs in through the owner screen, requests a devic
 
 Use the page the way a person does. Open navigation links and click the visible list row. Do not call server actions directly, write rows into SQLite, or use test-only endpoints to create product state. Seed connector records are fictional fixture data; do not use a real company login.
 
+## Person journeys
+
+```sh
+node e2e/verify-journeys.mjs                 # every journey in e2e/journeys/*.journey.ts
+node e2e/verify-journeys.mjs --only search   # one journey
+node e2e/verify-journeys.mjs --prove --only search
+```
+
+Each journey does what a person does in a real browser — press, type, wait for the result, close the
+page and come back later — on its own fresh app with made-up data, through `e2e/harness.mjs`, which
+starts the app only inside `scripts/test-sandbox --net none --pidns`: the closed test space above, no
+network. The answer is the program's, from what the browser saw: **works** (exit 0), **broken**
+(exit 1, the named claim did not hold), or **could not tell** (exit 2). Could not tell counts as a
+failure in every check that runs this; never report it as a pass. Evidence for a journey is under
+`.verify-journeys/journeys/<id>/` (`run.log`, `browser/<id>.answer.json`, and the page at every claim
+as a picture and as text under `browser/seen/<id>/`).
+
+`--prove` plants every break in `e2e/journeys/breaks/`, one at a time, in a private copy of the
+checkout made of real copies — no hard links into ignored folders, so a break or a build in the copy
+cannot write through into this checkout — and requires that its journey answers broken at the claim
+the break is about. A break that no longer applies gives could not tell, which fails: plant the same
+fault in the new code, do not delete the break. Run `--prove --only <id>` for a journey you add or
+change, and for all of them when you change `e2e/journeys/person.ts` or `e2e/journeys.spec.ts`.
+
+To add a journey: write `e2e/journeys/<id>.journey.ts` (copy a short one, such as `search`), put in
+data whose names come from `word(…)` so an empty or example page cannot pass, make each `claim` one
+sentence the person would say, come back later (`me.comeBack()`) for anything the app should keep,
+wait for results rather than by the clock, and save its break in `e2e/journeys/breaks/`. Never widen
+a claim to make a run pass.
+
 ## Evidence
 
 Evidence is written to `$VERIFY_DIR/evidence`, beside the harness scratch, so cleanup cannot remove it. Journey evidence uses `evidence/<journey-id>/<timestamp>/`. Each route baseline uses `evidence/baseline-<local-date>/`.

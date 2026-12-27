@@ -132,6 +132,85 @@ test("a restart brings back only what the owner left on, through the way they ch
   }, "a new address is never silent: the one apps had is named beside it");
 });
 
+/** A restart of a route left on, whose every start ends with `code` until the test says otherwise. */
+async function restartEnding(t: TestContext, code: string, options: { firstMs?: number; prepare?: () => Promise<void> } = {}) {
+  const ended = { error: { code, message: "" } as never, intent: "on", status: "off" } as const;
+  const script = { now: ended as Partial<RouteSnapshot> };
+  const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }), started: () => script.now }, options.prepare ? { prepare: options.prepare } : {});
+  mkdirSync(join(world.file, ".."), { recursive: true });
+  writeFileSync(world.file, JSON.stringify({ address: "https://old.example", need: "internet", way: WAY }));
+  const route = world.open(world.library, { ...world.options, returnPause: { firstMs: options.firstMs ?? 1, mostMs: 4 } });
+  await route.boot();
+  return { ...world, route, script };
+}
+
+const startsReach = async (world: { routes: unknown[] }, count: number) => {
+  // Exception: the next try is a timer of the route itself; the test's own limit bounds the wait.
+  while (world.routes.length < count) await new Promise((resolve) => setTimeout(resolve, 1));
+};
+
+test("a restart whose start ends for a passing cause is tried again until the route is on", async (t) => {
+  for (const code of ["verification_failed", "provider_unavailable", "busy", "route_conflict"]) {
+    const world = await restartEnding(t, code);
+    assert.equal(world.route.stayOn().state, "returning", "the owner reads Turning on again, not Off since");
+    assert.equal(world.route.snapshot()?.down?.retrying, true, "Settings says the same");
+    await startsReach(world, 3);
+    world.script.now = onAt("https://new.example");
+    await startsReach(world, world.routes.length + 1);
+    assert.equal(world.route.stayOn().state, "on");
+    const tries = world.routes.length;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(world.routes.length, tries, "once it is on, nothing starts it again");
+  }
+});
+
+test("a session of an earlier run that never closes ends the tries after a restart", async (t) => {
+  const world = await restartEnding(t, "route_conflict");
+  await startsReach(world, 9);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(world.routes.length, 9, "the first start and eight more");
+  assert.equal(world.route.stayOn().state, "off-since", "the owner reads that it is off");
+  assert.equal(world.route.snapshot()?.error?.code, "route_conflict", "and why");
+  assert.equal(existsSync(world.file), true, "the choice stays for the next start");
+});
+
+test("Turn off, a password that is gone and a shutdown each end the tries after a restart", async (t) => {
+  const off = await restartEnding(t, "verification_failed", { firstMs: 4 });
+  await off.route.stop();
+  const tries = off.routes.length;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(off.routes.length, tries);
+  assert.equal(off.route.stayOn().state, "off");
+  assert.equal(existsSync(off.file), false);
+
+  let asked = 0;
+  const locked = await restartEnding(t, "verification_failed", { prepare: async () => (++asked > 1 ? refused() : undefined) });
+  while (locked.route.snapshot()?.intent !== "off") await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(locked.routes.length, 1, "no route is started without a password");
+  assert.equal(existsSync(locked.file), false);
+
+  const closed = await restartEnding(t, "verification_failed", { firstMs: 4 });
+  await closed.route.release(0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(closed.routes.length, 1);
+  assert.equal(existsSync(closed.file), true, "the choice stays for the next start");
+});
+
+test("a start the library refuses for good, or one the owner made, is not tried again", async (t) => {
+  const world = await restartEnding(t, "invalid_input");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(world.routes.length, 1);
+  assert.equal(world.route.stayOn().state, "off-since");
+
+  const first = routeOver(t, { started: () => ({ error: { code: "verification_failed", message: "" } as never, intent: "on", status: "off" }) });
+  const route = first.open(first.library, { ...first.options, returnPause: { firstMs: 1, mostMs: 4 } });
+  await route.boot();
+  await route.start({ need: "internet", way: WAY });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(first.routes.length, 1, "the owner is there and reads why");
+  assert.equal(route.stayOn().state, "off-since");
+});
+
 test("left on, but it cannot come back through the gates: it is taken down instead", async (t) => {
   for (const [label, setup] of [
     ["no saved way", () => undefined],

@@ -531,9 +531,8 @@ export async function postgresLexicalMetaUpsertFingerprintWithClient(
 }
 
 /**
- * A full pass finished: publish the field fingerprint and the saved position in
- * one statement. Neither is written before, so an aborted pass leaves the old
- * pair and the next pass sees the same mismatch again.
+ * Mark a full pass as unfinished (no position), or publish the field
+ * fingerprint and the saved position of a finished one, in one statement.
  */
 export async function postgresLexicalMetaPublishPassWithClient(
   client: PostgresTransactionClient,
@@ -547,7 +546,7 @@ export async function postgresLexicalMetaPublishPassWithClient(
   }: ConnectorStreamScope & {
     connectorInstanceId: string;
     fieldsFingerprint: string;
-    throughVersion: number;
+    throughVersion: number | null;
     updatedAt: string;
   }
 ): Promise<void> {

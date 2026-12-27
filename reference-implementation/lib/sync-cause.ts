@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { isSlowedDownReason } from "../runtime/recovery-reason-codes.ts";
 /** needsPerson: the owner must act (sign in, finish a check); a retry cannot happen by itself. Separate from the button label, which depends on the kind of source. */
 /** The one label for running a sync again after a failure, on every page that offers it. */
 export const RETRY_AFTER_FAILURE_LABEL = "Try again";
@@ -535,7 +536,7 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
     if (!typedRecovery && /\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn’t let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
     if (!typedRecovery && /\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn’t finished.", action: "Try again", known: true, needsPerson: true };
     if (/\bupstream_unavailable\b/.test(text)) return ordinaryCause({ fact: `${name} was not available.` }, { action: "Try again", known: true, needsPerson: false, unavailable: true });
-    if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return ordinaryCause({ fact: `${name} asked DataConnect to slow down.` }, { action: null, known: true, needsPerson: false, slowDown: true });
+    if ((text.match(/[a-z0-9_]+/g) ?? []).some(isSlowedDownReason)) return ordinaryCause({ fact: `${name} asked DataConnect to slow down.` }, { action: null, known: true, needsPerson: false, slowDown: true });
     if (!typedRecovery && /\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
     if (new RegExp(`\\b${PRIVATE_DISPLAY_UNAVAILABLE}\\b`).test(text)) return ordinaryCause(DISPLAY_WORDS, { action: null, known: true, needsPerson: true });
     if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return ordinaryCause({ fact: "DataConnect could not start its browser." }, { action: null, known: true, needsPerson: false });

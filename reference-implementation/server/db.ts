@@ -7877,6 +7877,13 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   migrateSchedulerInstanceColumns(scope, raw);
   migrateRunHistoryRename(scope, raw);
   migrateRunHistoryCompletedAtNullable(raw);
+  // Build after both legacy run_history rebuilds, which create the old indexes.
+  // No JSON expression in this index: it changes no admission or write semantics.
+  notePendingIndexBuild(raw, opts, "idx_run_history_scheduled_status_completed", "run_history");
+  raw.exec(`
+CREATE INDEX IF NOT EXISTS idx_run_history_scheduled_status_completed
+  ON run_history(connector_instance_id, status, completed_at DESC, id DESC) WHERE scheduler_managed;
+`);
   // After both run_history rebuilds above: they copy an explicit column list
   // and would drop a column added earlier. Additive and nullable; rows that
   // predate it read NULL until the startup actor backfill reaches them.
@@ -8035,6 +8042,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
       ON spine_events(connector_instance_id, event_seq)
       WHERE connector_instance_id IS NOT NULL`
   );
+  ensureAppHistoryIndex(raw);
   // Backfill connector_instance_id for pre-existing TERMINAL rows whose
   // identity already lives in data_json (Sol fourth-verdict P1.1): the
   // scoped fold filters exclusively on the new column, so a legacy
@@ -8213,6 +8221,27 @@ function stampVectorIndexKind(raw: SqliteDatabase, vectorIndexKind: VectorIndexK
     value: vectorIndexKind,
     writable: false,
   });
+}
+
+/**
+ * The Activity page finds its days in the whole history of what apps read. This index holds every column that search
+ * needs, so SQLite never opens the events themselves, most of whose size is `data_json`. The expressions are the ones
+ * `lib/app-history.ts` writes: SQLite reads them from the index only when the text is the same.
+ */
+export const SQLITE_APP_HISTORY_INDEX = "idx_spine_events_app_history";
+
+function ensureAppHistoryIndex(raw: SqliteDatabase): void {
+  try {
+    raw.exec(
+      `CREATE INDEX IF NOT EXISTS ${SQLITE_APP_HISTORY_INDEX}
+        ON spine_events(occurred_at, event_type, client_id, grant_id, subject_id,
+          json_extract(data_json, '$.query_shape'), json_extract(data_json, '$.error.code'), trace_id)
+        WHERE event_type IN ('disclosure.served','query.rejected','consent.approved','consent.denied','grant.issued','grant.revoked','grant_package.issued','grant_package.revoked','client.deleted')`
+    );
+  } catch (error) {
+    // One old event whose data is not JSON stops the build. The page then reads as slowly as before; the server starts.
+    console.warn(`[PDPP] Could not build ${SQLITE_APP_HISTORY_INDEX}; the Activity page stays slow: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHandle {

@@ -262,6 +262,19 @@ test("one connection's runs are found by status without reading its whole histor
           ]);
           assert.deepEqual((await postgresOwnerFreshnessRuns(scope,{...filters,status:["failed","cancelled","abandoned"]},5))?.map(row=>row.run_id),["fresh_fail"]);
           assert.deepEqual(await postgresOwnerFreshnessRuns(scope,{...filters,status:"abandoned"},5),[]);
+
+          // A run closed after a restart: the closing event names no source, so neither its time nor its place in the
+          // event log is the run's own. The place decides whether a run that ended later can be missing here.
+          await insertEvents(`SELECT * FROM (VALUES
+            ('${a}','fresh_closed',1,'run.started','started',200),
+            ('${a}','fresh_closed',2,'run.abandoned','abandoned',300)
+          ) AS e(connection,run,step,type,status,minute)`,[]);
+          await postgresQuery("UPDATE spine_events SET source_kind = NULL, source_id = NULL WHERE event_id = 'fresh_closed_2'");
+          await postgresQuery(`INSERT INTO run_history(run_id,connector_instance_id,connector_id,source_json,status,started_at,completed_at,actor_type)
+            VALUES ('fresh_closed',$1,$2,'{}'::jsonb,'abandoned',${at("200")},${at("300")},'runtime')`,[a,CONNECTOR]);
+          const own=await postgresQuery("SELECT event_seq FROM spine_events WHERE event_id = 'fresh_closed_1'");
+          assert.deepEqual((await postgresOwnerFreshnessRuns(scope,{...filters,status:"abandoned"},5))?.map(row=>[row.last_at,row.last_seq]),
+            [["2026-01-01T03:20:00.000Z",Number(own.rows[0]?.event_seq)]]);
         });
 
         await t.test("a status the connection never had is answered by the first page", async () => {

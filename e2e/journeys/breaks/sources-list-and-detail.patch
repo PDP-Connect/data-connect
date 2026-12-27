@@ -1,0 +1,18 @@
+Break: Pressing a data source in the list opens a page that says it is not there.
+Journey: sources-list-and-detail
+Claim: list
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/sources/sources-view-model.ts b/apps/console/src/app/(console)/sources/sources-view-model.ts
+index e55a41b8ca..060da5806c 100644
+--- a/apps/console/src/app/(console)/sources/sources-view-model.ts
++++ b/apps/console/src/app/(console)/sources/sources-view-model.ts
+@@ -833,7 +833,7 @@ export function toSourceInstanceView(
+     manualStartWithheld: manualStartWithheld(summary),
+     manualStartNote: manualStartWithheldWords(summary, { now: listNow, language, zone: options.zone ?? options.offset }, service),
+     unmeasuredCompleteness: onlyUnmeasuredCompleteness(summary),
+-    detailHref: sourceDetailHrefFor(routeId, summary),
++    detailHref: `${sourceDetailHrefFor(routeId, summary)}-`,
+     displayName,
+     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,
+     id: routeId,

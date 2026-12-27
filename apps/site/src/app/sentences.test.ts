@@ -32,7 +32,6 @@ const wallAfterNewer = (builtWith: Catalog, newer: Catalog): string => {
 const setUp = (catalog: Catalog, setup: Setup, keys: readonly string[]): Catalog => ({ ...catalog, connectors: catalog.connectors.map((entry) => (keys.includes(entry.key) ? { ...entry, setup } : entry)) });
 
 const NEWER = "2027-01-01T00:00:00.000Z";
-const FIVE = ["chatgpt", "amazon", "whatsapp", "reddit", "uber"];
 const paragraphFor = (catalog: Catalog): string => openingParagraph(servicesOf(catalog), stateOf(catalog).counts.offered);
 
 test("the opening paragraph names the kinds of data a person can add, and how many services there are", () => {

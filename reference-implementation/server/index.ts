@@ -16,6 +16,7 @@ import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
  */
 import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./startup-search-index-retry.ts";
 import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile.ts";
+import { startupFailureMessage } from "./startup-failure-message.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -13121,7 +13122,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
       // Both errors are kept: the startup failure, and a storage close that also failed.
       cliLogger.fatal(
         { closeErr: closeOutcome.closed ? undefined : closeOutcome.err, err, storageClosed: closeOutcome.closed },
-        "startup failed"
+        startupFailureMessage(err)
       );
       process.nextTick(() => process.exit(1));
     },

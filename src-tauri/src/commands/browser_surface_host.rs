@@ -3033,6 +3033,16 @@ exit 133
                 .stdin(Stdio::piped())
                 .spawn()
                 .expect("start isolated fake profile owner");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let cmdline = format!("/proc/{}/cmdline", owner.id());
+            while !fs::read(&cmdline).is_ok_and(|bytes| !bytes.is_empty()) {
+                if Instant::now() >= deadline {
+                    let _ = owner.kill();
+                    let _ = owner.wait();
+                    panic!("fake profile owner did not publish its command line before the deadline");
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
             symlink(format!("{}-{}", hostname(), owner.id()), &lock).expect("write fake Chromium lock");
 
             let refused = host
@@ -3578,8 +3588,12 @@ printf '%s\n' "$@" > "$profile/args.txt"
 env > "$profile/env.txt"
 python3 "$here/fake-devtools.py" "$profile" &
 server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null; echo "browser ended" >> "$here/xvfb/events"; exit 0' TERM INT
+# The helper can end before the signal arrives here, so the end is written on both ways out.
+trap ':' TERM INT
 wait "$server_pid"
+kill "$server_pid" 2>/dev/null
+wait "$server_pid" 2>/dev/null
+echo "browser ended" >> "$here/xvfb/events"
 "#,
             );
             path

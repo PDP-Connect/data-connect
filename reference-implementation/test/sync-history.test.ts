@@ -245,3 +245,85 @@ test("a day whose newest sync finished carries no failure reason from an earlier
     assert.equal(days.data[0]?.cause ?? null, null, "the day ended fine, so it names no failure reason");
   } finally { closeDb(); }
 });
+
+/** A small seeded generator, so a failure can be repeated. */
+function seeded(seed: number) {
+  let state = seed;
+  return (below: number) => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return state % below;
+  };
+}
+
+/** Risk: the Sync history page asked once for each day and connection. The one answer must hold exactly what those requests gave. */
+async function checkDaysCarryTheirSyncs(backend: "sqlite" | "postgres", write: Write) {
+  await seedHistoryConnections(write, [["a", "owner_local"], ["b", "owner_local"], ["theirs", "person_b"]]);
+  const next = seeded(20261227);
+  const statuses = ["succeeded", "failed", "cancelled", "abandoned", "skipped", "surface_failed", "running"];
+  const add = (id: string, connection: string, status: string, at: string, reason: string | null = null) =>
+    write(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, trigger_kind, failure_reason, known_gaps_json)
+      VALUES (?, ?, 'mail', '{}', ?, ?, ?, ?, 'scheduled', ?, ?)`, [id, connection, status, next(9), at, status === "running" ? null : at, reason,
+      JSON.stringify(next(4) ? [] : [{ kind: "coverage", reason: "unavailable", stream: "messages" }])]);
+  // Both clock changes of the year, for a zone west and one east of UTC, by the half hour.
+  for (const [season, start] of [["spring", "2026-03-07T00:00:00.000Z"], ["summer", "2026-03-28T00:00:00.000Z"], ["autumn", "2026-10-24T00:00:00.000Z"], ["winter", "2026-10-31T00:00:00.000Z"]] as const) {
+    for (let index = 0; index < 60; index += 1) {
+      const at = new Date(Date.parse(start) + next(4 * 48) * 1_800_000).toISOString();
+      const status = statuses[next(statuses.length)] ?? "failed";
+      await add(`${season}-${index}`, ["a", "b", "theirs"][next(3)] ?? "a", status, at, status === "failed" ? "auth_failed" : null);
+    }
+  }
+  for (const [connection, count] of [["a", 51], ["b", 50]] as const) {
+    for (let index = 0; index < count; index += 1) await add(`full-${connection}-${index}`, connection, "succeeded", new Date(Date.parse("2026-06-10T00:00:00.000Z") + index * 60_000).toISOString());
+  }
+  // Ended in the same moment, and named against the order in which they were written.
+  for (const id of ["tie-z", "tie-m", "tie-b"]) await add(id, "a", "succeeded", "2026-06-11T12:00:00.000Z");
+  const scope = personScopeFromCheckedSubject("owner_local", "owner_session");
+  const tied: (string | null)[] = [];
+  for (let cursor: string | null | undefined; cursor !== null; ) {
+    const page = await readSyncHistory({ day: "2026-06-11", first: "2026-06-11", last: "2026-06-11", offset: 0, connection_id: "a", limit: 1, scope, ...(cursor ? { cursor } : {}) }, backend);
+    assert.ok(page.mode === "syncs");
+    tied.push(...page.data.map((row) => row.id));
+    cursor = page.next_cursor;
+  }
+  assert.deepEqual(tied, ["tie-b", "tie-m", "tie-z"], "page by page, every sync of one moment comes once");
+  let compared = 0;
+  for (const zone of [{ offset: 0 }, { offset: -330 }, { offset: 0, time_zone: "America/Chicago" }, { offset: 0, time_zone: "Europe/Berlin" }]) {
+    for (const [first, last] of [["2026-03-05", "2026-03-13"], ["2026-03-26", "2026-04-02"], ["2026-10-22", "2026-10-29"], ["2026-10-30", "2026-11-05"], ["2026-06-09", "2026-06-11"]] as const) {
+      for (const one of [{}, { connection_id: "a" }]) {
+        const input = { ...zone, ...one, first, last, scope };
+        const together = await readSyncHistory({ ...input, days: 7, with_syncs: true }, backend);
+        const plain = await readSyncHistory({ ...input, days: 7 }, backend);
+        assert.ok(together.mode === "days" && plain.mode === "days");
+        assert.deepEqual(together.data.map((row) => { const bare = { ...row }; delete bare.syncs; delete bare.more_syncs; return bare; }), plain.data, "without its syncs the answer is the usual one");
+        for (const row of together.data) {
+          const alone = await readSyncHistory({ ...zone, day: row.day, first: row.day, last: row.day, connection_id: row.connection_id, limit: 50, scope }, backend);
+          assert.deepEqual(row.syncs, alone.data);
+          assert.equal(row.more_syncs, alone.has_more);
+          assert.notEqual(row.connection_id, "theirs");
+          compared += row.syncs?.length ?? 0;
+        }
+        if (first === "2026-06-09" && zone.offset === 0 && !zone.time_zone) assert.equal(together.data.find((row) => row.connection_id === "a" && row.day === "2026-06-10")?.more_syncs, true);
+      }
+    }
+  }
+  assert.ok(compared > 500, `compared ${compared} syncs`);
+  for (const wrong of [{ day: "2026-06-10", connection_id: "a" }, { run_id: "full-a-1" }, { each_sync: true, connection_id: "a" }, { days: 32 }]) {
+    await assert.rejects(() => readSyncHistory({ first: "2026-06-10", last: "2026-06-10", offset: 0, scope, days: 7, with_syncs: true, ...wrong }, backend), RangeError);
+  }
+  await assert.rejects(() => readSyncHistory({ first: "2026-06-10", last: "2026-06-10", offset: 0, scope, with_syncs: true }, backend), RangeError, "without a number of days");
+}
+
+test("SQLite: days that carry their syncs hold what one request for each day and connection gives", async () => {
+  initDb(":memory:");
+  try { await checkDaysCarryTheirSyncs("sqlite", sqliteWrite); } finally { closeDb(); }
+});
+test("Postgres: days that carry their syncs hold what one request for each day and connection gives", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  await withTemporaryPostgresDatabase({
+    connectionString: configuredPostgresTestUrl as string,
+    databaseName: `dc_hist_days_${randomUUID().replaceAll("-", "")}`,
+    closeConnections: closePostgresStorage,
+  }, async (databaseUrl) => {
+    await initPostgresStorage({ backend: "postgres", databaseUrl });
+    await checkDaysCarryTheirSyncs("postgres", async (sql, values) => { let n = 0; return postgresQuery(sql.replaceAll("?", () => `$${++n}`), values); });
+  });
+});
