@@ -51,55 +51,64 @@ export function useReadingPlace(shown: boolean): void {
     const entry = () => historyEntryKey() ?? page;
     const kept = readPlaces();
     if (historyEntryKey() === null) for (const other of [...kept.keys()]) if (other !== page) kept.delete(other);
-    let target: number | undefined;
+    /** The place of one entry that its page is still too short for. */
+    let waiting: { key: string; top: number } | null = null;
     let growth: MutationObserver | null = null;
-    const settle = () => {
-      target = undefined;
+    const end = () => content.scrollHeight - content.clientHeight;
+    let reach = end();
+    const stopWaiting = () => {
+      waiting = null;
       growth?.disconnect();
     };
     const restore = () => {
-      if (target === undefined) return;
-      content.scrollTop = target;
-      if (Math.abs(content.scrollTop - target) <= 1) settle();
+      if (!waiting) return;
+      if (window.location.pathname !== page || entry() !== waiting.key) return stopWaiting();
+      content.scrollTop = waiting.top;
+      if (Math.abs(content.scrollTop - waiting.top) <= 1) stopWaiting();
     };
-    const returnToEntry = () => {
-      settle();
-      if (window.location.pathname !== page) return;
-      target = kept.get(entry());
+    const returnToPlace = () => {
+      stopWaiting();
+      const key = entry();
+      const top = kept.get(key);
+      if (window.location.pathname !== page || top === undefined) return;
+      waiting = { key, top };
       restore();
-      if (target === undefined) return;
-      // The rest of the page can still be on its way.
+      if (!waiting) return;
       growth = new MutationObserver(restore);
       growth.observe(content, { childList: true, subtree: true });
     };
-    const remember = () => {
+    const onScroll = () => {
       // The address changes before the page does: that scroll still belongs to the page before.
       if (window.location.pathname !== page) return;
-      if (target !== undefined) {
-        // At its end, a page that is still too short stopped there. Anywhere else, somebody moved it.
-        if (content.scrollTop >= content.scrollHeight - content.clientHeight - 1) return;
-        settle();
-      }
       const key = entry();
+      const top = content.scrollTop;
+      const before = reach;
+      reach = end();
+      if (top >= reach - 1) {
+        if (waiting?.key === key) return;
+        // The page got shorter under the reader, as when it loads again: that is not their move.
+        if (reach < before && (kept.get(key) ?? 0) > top) return returnToPlace();
+      }
+      stopWaiting();
       kept.delete(key);
-      kept.set(key, content.scrollTop);
+      kept.set(key, top);
       for (const oldest of kept.keys()) {
         if (kept.size <= PLACES_KEPT) break;
         kept.delete(oldest);
       }
     };
-    returnToEntry();
-    content.addEventListener("scroll", remember, { passive: true });
+    returnToPlace();
+    content.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("pagehide", storePlaces);
     document.addEventListener("visibilitychange", storePlaces);
     // Back between two views of one page (another filter) changes only the entry.
-    window.addEventListener("popstate", returnToEntry);
+    window.addEventListener("popstate", returnToPlace);
     return () => {
-      settle();
-      content.removeEventListener("scroll", remember);
+      stopWaiting();
+      content.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", storePlaces);
       document.removeEventListener("visibilitychange", storePlaces);
-      window.removeEventListener("popstate", returnToEntry);
+      window.removeEventListener("popstate", returnToPlace);
       storePlaces();
     };
   }, [shown, pathname]);
