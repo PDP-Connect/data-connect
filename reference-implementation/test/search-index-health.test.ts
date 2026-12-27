@@ -181,6 +181,19 @@ test("no embedding backend is broken with its cause", () => {
   assert.deepEqual(classifySearchIndexHealth({ ...healthy, backendConfigured: false }), { cause: "no_backend", kind: "broken" });
 });
 
+test("without a search model, words that repeatedly fail to be indexed are named", () => {
+  const noModel = { ...healthy, backendConfigured: false };
+  const health = classifySearchIndexHealth({ ...noModel, backlog: [failing("alpha", "database is locked"), row("gamma")] });
+  assert.ok(health.kind === "behind");
+  assert.deepEqual(health.connector_ids, ["alpha"]);
+  assert.equal(health.last_reason?.category, "storage");
+  assert.deepEqual(
+    classifySearchIndexHealth({ ...noModel, backlog: [failing("alpha", "no semantic backend is currently configured"), row("gamma")] }),
+    { cause: "no_backend", kind: "broken" },
+    "the missing model alone is the normal state"
+  );
+});
+
 test("health preserves distinct failure reasons and excludes sources just waiting", () => {
   const health = classifySearchIndexHealth({
     ...healthy,

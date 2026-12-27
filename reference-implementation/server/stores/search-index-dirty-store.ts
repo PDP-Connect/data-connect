@@ -459,9 +459,10 @@ export interface SearchIndexBacklogRow {
  * Per connector with dirty scopes: waiting, failed (this many failures in a
  * row, not parked) and parked groups, plus the message of the most recently
  * retried failed one. Ordered by connector id. Read-only; feeds the search
- * status on the deployment page.
+ * status on the deployment page. `wordsOnly` leaves out scopes whose words are
+ * proven and that wait only for search by meaning.
  */
-export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]> {
+export async function listSearchIndexBacklog({ wordsOnly = false }: { wordsOnly?: boolean } = {}): Promise<SearchIndexBacklogRow[]> {
   type Row = {
     connector_id: string;
     dirty_groups: string | number;
@@ -472,7 +473,7 @@ export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]>
   };
   let rows: readonly Row[];
   if (isPostgresStorageBackend()) {
-    // Same statement as queries/search/index-dirty/backlog-by-connector.sql, with $1 for the threshold.
+    // Same statement as queries/search/index-dirty/backlog-by-connector.sql, with $1 for the threshold and $2 for the words-only flag.
     const result = await postgresQuery<Row>(
       `SELECT d.connector_id AS connector_id,
               COUNT(*) AS dirty_groups,
@@ -481,25 +482,31 @@ export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]>
               (SELECT e.last_error FROM search_index_dirty e
                 WHERE e.connector_id = d.connector_id AND e.dirty <> 0
                   AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                  AND (NOT $2::boolean OR e.words_checked_revision IS DISTINCT FROM e.revision)
                 ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error,
               (SELECT e.next_attempt_at FROM search_index_dirty e
                 WHERE e.connector_id = d.connector_id AND e.dirty <> 0
                   AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                  AND (NOT $2::boolean OR e.words_checked_revision IS DISTINCT FROM e.revision)
                 ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error_at
        FROM search_index_dirty d
-       WHERE d.dirty <> 0
+       WHERE d.dirty <> 0 AND (NOT $2::boolean OR d.words_checked_revision IS DISTINCT FROM d.revision)
        GROUP BY d.connector_id
        ORDER BY d.connector_id ASC
        LIMIT 1024`,
-      [SEARCH_INDEX_BLOCKED_AFTER_FAILURES]
+      [SEARCH_INDEX_BLOCKED_AFTER_FAILURES, wordsOnly]
     );
     rows = result.rows;
   } else {
+    const wordsOnlyFlag = wordsOnly ? 1 : 0;
     // REVIEWED-BOUNDED: small_enumeration_table — one row per connector.
     rows = allowUnboundedReadAcknowledged<Row>(referenceQueries.searchIndexDirtyBacklogByConnector, [
       SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
       SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      wordsOnlyFlag,
       SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      wordsOnlyFlag,
+      wordsOnlyFlag,
     ]);
   }
   return rows.map((row) => ({

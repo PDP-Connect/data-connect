@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 
 import { closeDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   listSearchIndexBacklog,
@@ -20,6 +21,7 @@ import {
   parkSearchIndexDirtyScope,
   recordSearchIndexDirtyEvidence,
   recordSearchIndexDirtyFailure,
+  recordSearchIndexWordsChecked,
   SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
 } from "../server/stores/search-index-dirty-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -28,6 +30,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
+const CHECK_SCOPE = systemScope("test: the words of a scope are proven");
 const MARKED_AT = "2026-11-29T10:00:00.000Z";
 
 async function assertBlockedConnectors(mark: (connector: string, instance: string) => Promise<void>): Promise<void> {
@@ -84,6 +87,18 @@ async function assertBlockedConnectors(mark: (connector: string, instance: strin
     { connectorId: "parked", dirtyGroups: 1, failedGroups: 0, lastError: null, lastErrorAt: null, parkedGroups: 1 },
     { connectorId: "zzz", dirtyGroups: 1, failedGroups: 1, lastError: "reason zzz", lastErrorAt: null, parkedGroups: 0 },
   ]);
+
+  // Without a search model only the words count: a group whose words are proven at its mark is not behind,
+  // and it does not lend its reason to its connector.
+  const wordsProven = (connectorInstanceId: string) =>
+    recordSearchIndexWordsChecked(CHECK_SCOPE, { connectorInstanceId, stream: "items" }, 1);
+  await wordsProven("cin_failing");
+  await wordsProven("cin_multi_b");
+  const words = await listSearchIndexBacklog({ wordsOnly: true });
+  assert.equal(words.find((r) => r.connectorId === "failing"), undefined);
+  const multi = words.find((r) => r.connectorId === "multi");
+  assert.deepEqual([multi?.dirtyGroups, multi?.failedGroups, multi?.lastError], [3, 1, "reason A"]);
+  assert.equal((await listSearchIndexBacklog()).find((r) => r.connectorId === "failing")?.failedGroups, 1);
 }
 
 test("search backlog: waiting, failing repeatedly and parked (SQLite)", async () => {
