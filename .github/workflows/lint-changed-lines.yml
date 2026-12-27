@@ -1,5 +1,7 @@
 name: lint changed lines
 
+# Also says before a merge into main when it would build no version (job builds-a-version).
+#
 # Runs eslint on the TypeScript files a pull request changes and fails only on findings that sit on lines the pull request
 # added or changed (scripts/lint-changed-lines.mjs). Findings on other lines are counted and ignored.
 #
@@ -57,6 +59,26 @@ jobs:
           LINT_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || inputs.base_ref }}
         run: node scripts/lint-changed-lines.mjs "${LINT_BASE_REF:?Missing target ref}"
 
+  # scripts/desktop-release.mjs builds a version only for some commit titles. Without this, a repair whose commits have
+  # no type merges, the release run ends green, and nobody gets it.
+  builds-a-version:
+    name: builds a version or says that none is meant
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the commit titles as the release does
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/desktop-release.mjs check "$BASE" "$HEAD"
+
   # The one check of this workflow that the branch rules require
   # (.github/required-checks.json). It runs whatever happened above and passes
   # only when every job passed or was skipped.
@@ -64,6 +86,7 @@ jobs:
     name: lint changed lines passed
     needs:
       - lint-changed-lines
+      - builds-a-version
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

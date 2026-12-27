@@ -18,11 +18,14 @@ export function compareVersions(a, b) {
   return 0
 }
 
+// type(scope)!: words, as Conventional Commits writes a title.
+const TYPED = /^([a-z]+)(?:\([^\r\n]+\))?(!)?: .+/
+
 export function nextVersion(base, messages) {
   compareVersions(base, base)
   let bump = 0
   for (const message of messages) {
-    const header = /^([a-z]+)(?:\([^\r\n]+\))?(!)?: .+/.exec(message)
+    const header = TYPED.exec(message)
     if (!header) continue
     // Explicit breaking markers override the ordinary non-release types.
     if (header[2] || /^BREAKING[ -]CHANGE: \S/m.test(message)) bump = 3
@@ -181,11 +184,40 @@ function plan(ref = "origin/main") {
 
 // What a change of the website's words or looks touches, and no installer or image is made from.
 const WEBSITE = ["apps/site", "README.md", ".github/workflows/site-follow.yml"]
+const outsideWebsite = ["--", ".", ...WEBSITE.map(path => `:(exclude,top)${path}`)]
 
 // The newest commit of main that changes more than the website. A merge that changes only the website releases nothing,
 // and the commit before it stays the one to release.
 export const newestAppCommit = (main, run = git) =>
-  run(["rev-list", "-1", "--first-parent", main, "--", ".", ...WEBSITE.map(path => `:(exclude,top)${path}`)])
+  run(["rev-list", "-1", "--first-parent", main, ...outsideWebsite])
+
+// Before a merge into main: says so when nobody would get what it changes. Null means that a version is built, that only
+// the website changed, or that every commit says with its type (chore:, docs:, ci:, test: …) that no version is meant.
+export function buildsNoVersion(base, head, run = git) {
+  const range = `${base}..${head}`
+  const messages = (...options) =>
+    run(["log", ...options, "--format=%B%x00", range]).split("\0").map(s => s.trim()).filter(Boolean)
+  if (nextVersion("0.0.0", messages())) return null
+  if (!run(["diff", "--name-only", `${base}...${head}`, ...outsideWebsite])) return null
+  const untyped = messages("--no-merges").filter(message => !TYPED.test(message))
+  if (!untyped.length) return null
+  return [
+    "Merging this builds no new version of DataConnect, so nobody gets the change. " +
+      "Title one commit fix:, feat: or perf:, or every commit chore:, docs:, ci: or test: if no version is meant.",
+    "Commits without a type:",
+    ...untyped.map(message => `  ${message.split("\n", 1)[0]}`),
+  ].join("\n")
+}
+
+function checkPullRequest(base, head) {
+  if (!base || !head) throw new Error("Usage: desktop-release.mjs check BASE HEAD")
+  const problem = buildsNoVersion(base, head)
+  if (!problem) return console.log("A version is built, or none is meant.")
+  const [first, ...rest] = problem.split("\n")
+  console.log(`::error::${first}`)
+  console.log(rest.join("\n"))
+  process.exitCode = 1
+}
 
 function prepare() {
   const repo = process.env.GITHUB_REPOSITORY
@@ -286,6 +318,7 @@ if (
   else if (process.argv[2] === "prepare") prepare()
   else if (process.argv[2] === "publish") publish(process.argv[3])
   else if (process.argv[2] === "plan") plan(process.argv[3])
+  else if (process.argv[2] === "check") checkPullRequest(process.argv[3], process.argv[4])
   else
-    throw new Error("Usage: desktop-release.mjs plan [ref] | prepare | publish vX.Y.Z | set-version vX.Y.Z")
+    throw new Error("Usage: desktop-release.mjs plan [ref] | check BASE HEAD | prepare | publish vX.Y.Z | set-version vX.Y.Z")
 }
