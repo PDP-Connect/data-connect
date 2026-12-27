@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { acquireCollectorRunLock, collectorRunLockPath } from "./collector-run-lock.ts";
@@ -220,10 +221,7 @@ test("the limit for one start leaves room for the drains after a late scan befor
 });
 
 test("a stop signal confirms the batch under way or keeps it, and the next start finishes", async (t) => {
-  const { batches, config, driverPath, server, taken } = await startFixture(t, 30, {
-    leaseMs: 1500,
-    maxDrainDurationMs: 5000,
-  });
+  const { batches, config, driverPath, queuePath, server, taken } = await startFixture(t, 30, {});
   server.answerMs = 100;
   const child = spawn(process.execPath, [driverPath, JSON.stringify(config)], { stdio: "ignore" });
   t.after(() => child.kill("SIGKILL"));
@@ -236,7 +234,9 @@ test("a stop signal confirms the batch under way or keeps it, and the next start
   assert.deepEqual(batches(), { confirmed: 6, waiting: 24 });
 
   // A batch that was claimed and not sent is free again when its lease is over.
-  await new Promise((resolve) => setTimeout(resolve, 1600));
+  const queue = new DatabaseSync(queuePath);
+  queue.exec("UPDATE local_device_outbox SET lease_until = '2000-01-01T00:00:00.000Z' WHERE status = 'leased'");
+  queue.close();
   server.answerMs = 0;
   await runCollectorConnector(config);
   assert.equal(new Set(taken()).size, 30);
@@ -288,8 +288,8 @@ test("a small sync ends as soon as its work is done", async (t) => {
 });
 
 test("a second start of the same source sends nothing while the first is at work", async (t) => {
-  // The lease is far shorter than the first run: only the lock can keep the second one out.
-  const { config, driverPath, server, taken } = await startFixture(t, 30, { leaseMs: 1000, maxDrainDurationMs: 5000 });
+  // Row leases would let the second one send other rows side by side: only the lock keeps it out.
+  const { config, driverPath, server, taken } = await startFixture(t, 30, {});
   server.answerMs = 50;
   const first = spawn(process.execPath, [driverPath, JSON.stringify(config)], { stdio: "ignore" });
   t.after(() => first.kill("SIGKILL"));
