@@ -60,7 +60,7 @@ async function startFixture(t: TestContext, records: number, policy: Partial<Col
     answerMs: 0,
     arrivals: [] as Arrival[],
     /** The answer for the batch with this position in the order of arrival, when it is not taken. */
-    refuse: (_index: number): { retryAfter?: string; status: number } | null => null,
+    refuse: null as ((index: number) => { retryAfter?: string; status: number } | null) | null,
     atOnce: 0,
     peakAtOnce: 0,
     requests: 0,
@@ -78,7 +78,7 @@ async function startFixture(t: TestContext, records: number, policy: Partial<Col
     };
     if (url.includes("/ingest-batches")) {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { records: { record_key: string }[] };
-      const refusal = server.refuse(server.arrivals.length);
+      const refusal = server.refuse?.(server.arrivals.length);
       server.arrivals.push({
         at: performance.now(),
         key: String(body.records[0]?.record_key),
