@@ -129,19 +129,22 @@ test("SQLite: model readiness rearms only deferred meanings, once, without undoi
   }
 });
 
-test("SQLite: a ready restart releases previously recorded missing-model pauses but not a disabled backend", async () => {
+test("SQLite: a ready restart releases previously recorded pauses, and a disabled backend releases none", async () => {
   const { configureSemanticBackend, makeStubBackend, observeSemanticModelReadiness } = await import("../server/search-semantic.ts");
-  const { SEMANTIC_MODEL_UNAVAILABLE_ERROR, listDirtySearchIndexScopes } = await import("../server/stores/search-index-dirty-store.ts");
+  const { SEMANTIC_BACKEND_ABSENT_ERROR, SEMANTIC_MODEL_UNAVAILABLE_ERROR, listDirtySearchIndexScopes } = await import("../server/stores/search-index-dirty-store.ts");
   initDb(":memory:");
   try {
     const key={connectorInstanceId:"cin_previous_model_pause",stream:"items"};
     markSearchIndexDirtySqlite({...key,connectorId:"fixture"},new Date().toISOString());
     await recordSearchIndexDirtyFailure(key,1,SEMANTIC_MODEL_UNAVAILABLE_ERROR);
+    const whileOff={connectorInstanceId:"cin_search_by_meaning_off",stream:"items"};
+    markSearchIndexDirtySqlite({...whileOff,connectorId:"fixture"},new Date().toISOString());
+    await recordSearchIndexDirtyFailure(whileOff,1,SEMANTIC_BACKEND_ABSENT_ERROR);
     configureSemanticBackend(null);
     await observeSemanticModelReadiness(ROUND_SCOPE);
     assert.equal((await listDirtySearchIndexScopes(10)).length,0);
     configureSemanticBackend(makeStubBackend({dimensions:8}));
     await observeSemanticModelReadiness(ROUND_SCOPE);
-    assert.deepEqual((await listDirtySearchIndexScopes(10)).map(k=>k.connectorInstanceId),[key.connectorInstanceId]);
+    assert.deepEqual((await listDirtySearchIndexScopes(10)).map(k=>k.connectorInstanceId).sort(),[key.connectorInstanceId,whileOff.connectorInstanceId]);
   } finally { configureSemanticBackend(null); closeDb(); }
 });

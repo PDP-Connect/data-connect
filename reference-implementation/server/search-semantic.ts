@@ -1431,8 +1431,11 @@ export function isSemanticCapabilityAvailable() {
  */
 export function canDeferUnavailableDeviceSemanticWork(): boolean {
   const configured = backend ?? unsupportedBackend;
+  // Search by meaning is off. Nothing here will index meanings, so waiting for it
+  // would refuse the history for good. The list stays marked, as after any sync.
+  if (!configured) return true;
   try {
-    return configured?.supportsDeviceAttemptDeadline?.() === true && configured.deviceIngestMayDeferSemantic?.() === true;
+    return configured.supportsDeviceAttemptDeadline?.() === true && configured.deviceIngestMayDeferSemantic?.() === true;
   } catch {
     return false;
   }

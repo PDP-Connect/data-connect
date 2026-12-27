@@ -522,7 +522,9 @@ function setMessagesSemanticFields(fields: string[]): void {
 }
 
 test("semantic-required device preflight is retryable, reservation-free, and privacy-safe without a bounded backend", async () => {
-  await withServer({ semanticRetrievalSupported: false }, async ({ asUrl }) => {
+  // On, but with no way to stop an attempt in time.
+  const unbounded = { ...deterministicAttemptBackend({ document: () => undefined, model: () => "unbounded" }), supportsDeviceAttemptDeadline: () => false };
+  await withServer({ semanticRetrievalBackend: unbounded }, async ({ asUrl }) => {
     const device = await enrollDevice(asUrl, "semantic-preflight-unavailable");
     setMessagesSemanticFields(["content"]);
     const batch = makeBatch(device, "batch-semantic-preflight-unavailable", "unused");
@@ -546,6 +548,29 @@ test("semantic-required device preflight is retryable, reservation-free, and pri
       0,
       "failed semantic preflight must occur before a processing reservation"
     );
+  });
+});
+
+test("with search by meaning off, another computer's history is stored and found by its words", async () => {
+  await withServer({ semanticRetrievalSupported: false }, async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "semantic-off");
+    setMessagesSemanticFields(["content"]);
+    const batch = makeBatch(device, "batch-semantic-off", "record");
+    firstRecord(batch).data.content = "synthetic history";
+    batch.body_hash = bodyHash(batch.records);
+    const url = `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`;
+    const headers = authHeaders(device.device_token);
+    assert.equal((await postJson(url, batch, headers)).status, 201);
+    await drainConnectorInstanceIndexWorkForTests();
+    const count = (sql: string) => selectRow<{ count: number }>(sql, device.connector_instance_id).count;
+    assert.equal(count("SELECT COUNT(*) AS count FROM records WHERE connector_instance_id = ?"), 1);
+    assert.ok(count("SELECT COUNT(*) AS count FROM lexical_search_index WHERE connector_instance_id = ?") > 0);
+    assert.equal(
+      count("SELECT COUNT(*) AS count FROM search_index_dirty WHERE connector_instance_id = ? AND dirty <> 0"),
+      1,
+      "the list stays marked for the day search by meaning is on"
+    );
+    assert.equal((await postJson(url, batch, headers)).status, 201, "the same batch sent again counts as done");
   });
 });
 

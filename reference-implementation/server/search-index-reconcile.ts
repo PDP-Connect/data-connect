@@ -58,6 +58,7 @@ import {
   recordSearchIndexDirtyEvidence,
   recordSearchIndexDirtyFailure,
   recordSearchIndexWordsChecked,
+  SEMANTIC_BACKEND_ABSENT_ERROR,
   SEMANTIC_MODEL_UNAVAILABLE_ERROR,
 } from "./stores/search-index-dirty-store.ts";
 
@@ -252,7 +253,7 @@ async function runScopeBackfills(
       generation,
       semanticBackend
         ? SEMANTIC_MODEL_UNAVAILABLE_ERROR
-        : "semantic_fields is declared for this stream but no semantic backend is currently configured; semantic sync is unproven, dirty flag retained"
+        : SEMANTIC_BACKEND_ABSENT_ERROR
     );
     return { connectorId, connectorInstanceId, outcome: "failed", stream };
   }

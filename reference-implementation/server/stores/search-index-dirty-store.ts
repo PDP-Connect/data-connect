@@ -258,7 +258,11 @@ export async function recordSearchIndexDirtyFailure(
 export const SEMANTIC_MODEL_UNAVAILABLE_ERROR =
   "semantic_fields is declared for this stream but the configured model cannot load; semantic sync is unproven, dirty flag retained";
 
-/** On a readiness edge, release only automatic pauses caused by that model.
+/** Exact persisted reason while search by meaning is off for the whole server. */
+export const SEMANTIC_BACKEND_ABSENT_ERROR =
+  "semantic_fields is declared for this stream but no semantic backend is currently configured; semantic sync is unproven, dirty flag retained";
+
+/** On a readiness edge, release only automatic pauses caused by a missing model or by search by meaning being off.
  * Advance the revision to fence stale failures, while carrying forward the
  * proof of words for this same revision. No new content mark was made.
  */
@@ -270,12 +274,15 @@ export async function rearmUnavailableSemanticModelScopes(_scope: SystemScope, g
        SET attempts = 0, next_attempt_at = NULL, last_error = NULL,
            words_checked_revision = CASE WHEN words_checked_revision = revision THEN revision + 1 ELSE words_checked_revision END,
            revision = revision + 1
-       WHERE dirty <> 0 AND operator_parked = 0 AND next_attempt_at IS NOT NULL AND last_error = $1`,
-      [SEMANTIC_MODEL_UNAVAILABLE_ERROR]
+       WHERE dirty <> 0 AND operator_parked = 0 AND next_attempt_at IS NOT NULL AND last_error IN ($1, $2)`,
+      [SEMANTIC_MODEL_UNAVAILABLE_ERROR, SEMANTIC_BACKEND_ABSENT_ERROR]
     );
     return result.rowCount ?? 0;
   }
-  return exec(referenceQueries.searchIndexDirtyRearmSemanticModel, [SEMANTIC_MODEL_UNAVAILABLE_ERROR]).changes;
+  return exec(referenceQueries.searchIndexDirtyRearmSemanticModel, [
+    SEMANTIC_MODEL_UNAVAILABLE_ERROR,
+    SEMANTIC_BACKEND_ABSENT_ERROR,
+  ]).changes;
 }
 
 /**
