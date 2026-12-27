@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { mapWithConcurrency } from "../server/concurrency.ts";
+import { createTurns, mapWithConcurrency } from "../server/concurrency.ts";
 
 test("mapWithConcurrency preserves order, bounds concurrency, and accepts undefined values", async () => {
   let peakInFlight = 0;
@@ -45,4 +45,29 @@ test("mapWithConcurrency reports the lowest input-index failure deterministicall
       }),
     firstError
   );
+});
+
+test("createTurns runs work from different callers in order, never more than the limit, and goes on after a failure", async () => {
+  const inTurn = createTurns(2);
+  const started: number[] = [];
+  let running = 0;
+  let most = 0;
+  const work = (index: number) =>
+    inTurn(async () => {
+      started.push(index);
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setImmediate(resolve));
+      running -= 1;
+      if (index === 1) throw new Error("one failed");
+      return index;
+    });
+  const first = await Promise.allSettled([0, 1, 2, 3, 4].map(work));
+  assert.deepEqual(first.map((result) => result.status), ["fulfilled", "rejected", "fulfilled", "fulfilled", "fulfilled"]);
+  assert.deepEqual(started, [0, 1, 2, 3, 4]);
+  assert.equal(most, 2);
+  // The places are free again.
+  most = 0;
+  assert.deepEqual(await Promise.all([5, 6, 7].map(work)), [5, 6, 7]);
+  assert.equal(most, 2);
 });

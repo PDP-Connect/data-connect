@@ -15,6 +15,8 @@
  *   - no read goes through the list of ended runs again for each event, however long that list is;
  *   - whether a run ended another way is checked once per run, not on each of its events;
  *   - a run closed unfinished ("abandoned") counts as ended, so many of them do not fill the pages of another status;
+ *   - runs whose browser never came up do not fill the pages of another status either;
+ *   - an answer about several streams reads each page of a connection's runs once, and two pages at a time at most;
  *   - the newest-first scan is not compiled (PostgreSQL's JIT), which cost half a second per read;
  *   - a read that takes too long is stopped, and its answer is "unknown": no error, and no older time in its place.
  */
@@ -23,7 +25,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import pg from "pg";
 import { listSpineCorrelations, type SpineCorrelationPage } from "../lib/spine.ts";
-import { getLatestConnectorRunSummaryBefore } from "../server/connector-run-evidence.ts";
+import {
+  getLatestConnectorRunSummaryBefore,
+  RUN_PAGE_READS_AT_ONCE,
+  type RunPageReader,
+  sharedRunPages,
+} from "../server/connector-run-evidence.ts";
 import { buildConnectorAwareFreshness, getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
@@ -39,6 +46,7 @@ const CONNECTOR = "run-list-cost";
 const BUSY = "cin_run_list_busy";
 const MIXED = "cin_run_list_mixed";
 const ABANDONED = "cin_run_list_abandoned";
+const NO_BROWSER = "cin_run_list_no_browser";
 const STREAM = "messages";
 const NOW = "2026-10-01T00:00:00.000Z";
 /** More successes than the 2,020 runs the freshness read looks at before it gives up, and too many to hash in 64 kB. */
@@ -86,7 +94,7 @@ async function seed(): Promise<void> {
     `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
        source_binding_key, source_binding_json, created_at, updated_at)
      SELECT id, $2, $3, id, 'active', 'account', id, '{}'::jsonb, $4, $4 FROM unnest($1::text[]) AS id`,
-    [[BUSY, MIXED, ABANDONED], OWNER, CONNECTOR, NOW]
+    [[BUSY, MIXED, ABANDONED, NO_BROWSER], OWNER, CONNECTOR, NOW]
   );
   // The busy connection: one failure, then only successes.
   await insertEvents(
@@ -111,6 +119,19 @@ async function seed(): Promise<void> {
     `SELECT '${ABANDONED}', 'abandoned_' || run, step, CASE step WHEN 1 THEN 'run.started' ELSE 'run.abandoned' END,
             CASE step WHEN 1 THEN 'started' ELSE 'abandoned' END, run * 10 + step
        FROM generate_series(1, 30) run CROSS JOIN generate_series(1, 2) step`,
+    []
+  );
+  // One success, then 30 runs whose browser never came up: they never started, and this is their only end. The newest
+  // two also have an end of their own, which decides their status.
+  await insertEvents(
+    `SELECT '${NO_BROWSER}', 'no_browser_' || lpad(run::text, 2, '0'), step,
+            CASE WHEN run = 0 THEN (ARRAY['run.started', 'run.completed'])[step]
+                 WHEN step = 1 THEN 'run.browser_surface_requested' WHEN step = 2 THEN 'run.browser_surface_failed'
+                 WHEN run = 31 THEN 'run.failed' ELSE 'run.cancelled' END,
+            CASE WHEN run = 0 THEN (ARRAY['started', 'succeeded'])[step]
+                 WHEN step = 1 THEN 'starting_surface' WHEN step = 2 THEN 'surface_failed'
+                 WHEN run = 31 THEN 'failed' ELSE 'cancelled' END, run * 10 + step
+       FROM generate_series(0, 32) run CROSS JOIN generate_series(1, 3) step WHERE step < 3 OR run > 30`,
     []
   );
   await postgresQuery("ANALYZE spine_events");
@@ -300,6 +321,42 @@ test("one connection's runs are found by status without reading its whole histor
           assert.deepEqual(page.summaries, []);
           assert.equal(page.hasMore, false, "every run is known to have ended another way");
           assert.equal((await everyRun(ABANDONED, "abandoned")).length, 30);
+        });
+
+        await t.test("runs whose browser never came up do not fill the pages of another status", async () => {
+          const all = await everyRun(NO_BROWSER);
+          assert.equal(all.length, 33);
+          for (const status of ["succeeded", "failed", "cancelled", "abandoned", "surface_failed"]) {
+            assert.deepEqual(await everyRun(NO_BROWSER, status), all.filter((run) => run.status === status), status);
+          }
+          const page = await runs(NO_BROWSER, { limit: 5, status: "abandoned" });
+          assert.equal(page.hasMore, false, "every run is known to have ended another way");
+        });
+
+        await t.test("streams that share an answer share its reads, and the answers stay the same", async () => {
+          const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
+          const instanceIds = [BUSY, MIXED, ABANDONED, NO_BROWSER];
+          const freshness = (name: string, runs?: RunPageReader) =>
+            readRsFreshness({ audience: "owner", connectorId: CONNECTOR, instanceIds, person, ...(runs ? { runs } : {}), stream: { name } });
+          const names = [STREAM, "never collected"];
+          const alone = [await freshness(STREAM), await freshness("never collected")];
+          assert.ok(alone[0]?.some((entry) => entry.last_success_at && entry.last_failure_at));
+          const keys: string[] = [];
+          let atOnce = 0;
+          let most = 0;
+          const pages = sharedRunPages(async (kind, filters) => {
+            keys.push(JSON.stringify(filters));
+            atOnce += 1;
+            most = Math.max(most, atOnce);
+            try {
+              return await listSpineCorrelations(kind, filters);
+            } finally {
+              atOnce -= 1;
+            }
+          });
+          assert.deepEqual(await Promise.all(names.map((name) => freshness(name, pages))), alone);
+          assert.equal(new Set(keys).size, keys.length, "no page is read twice");
+          assert.equal(most, RUN_PAGE_READS_AT_ONCE);
         });
 
         await t.test("a failure time is unknown, not an older one, when one of its reads is stopped", async () => {

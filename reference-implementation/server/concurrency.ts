@@ -2,6 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
+ * Runs work handed over from anywhere, at most `limit` pieces at a time, in the order it came. Unlike
+ * `mapWithConcurrency` the pieces need not be known together, so one limit can cover several requests.
+ */
+export function createTurns(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  return async (work) => {
+    if (running >= limit) {
+      // The one that ends hands its place over, so `running` stays as it is.
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    } else {
+      running += 1;
+    }
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
+}
+
+/**
  * Bounded parallel map. Preserves input order in the output, runs at most
  * `limit` workers at a time, and exposes an in-flight counter via the optional
  * `onInFlightChange` hook so tests can prove the bound holds.

@@ -121,6 +121,7 @@ import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
 import { clampRecordsPageLimit } from "../connection-id-request.ts";
 import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
+import { sharedRunPages } from "../connector-run-evidence.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
 import { filteredChangesFeedError, rejectUnsupportedClientQuery } from "../record-filters.ts";
@@ -2251,6 +2252,7 @@ function ownerFreshnessReader(
   person: PersonScope,
   defaultConnectorId: string | null
 ): StreamsListPlan["freshnessEntries"] {
+  const runs = sharedRunPages();
   return async (summary) => {
     const connectorId = typeof summary.connector_id === "string" ? summary.connector_id : defaultConnectorId;
     if (!connectorId || typeof summary.name !== "string") {
@@ -2263,7 +2265,7 @@ function ownerFreshnessReader(
     });
     return instanceIds.length === 0
       ? null
-      : readRsFreshness({ audience: "owner", connectorId, instanceIds, person, stream: { name: summary.name } });
+      : readRsFreshness({ audience: "owner", connectorId, instanceIds, person, runs, stream: { name: summary.name } });
   };
 }
 
@@ -2460,6 +2462,7 @@ async function buildStreamsListClientPlan(
   queryContext.sourceDescriptor = grantResolved.source;
   queryContext.queryData.stream_count_limit = streamCountLimit;
   const person = personScopeFromBearer(tokenInfo);
+  const runs = sharedRunPages();
   const requestParams = (req.query as Record<string, unknown>) || {};
   return {
     dependencies: {
@@ -2517,6 +2520,7 @@ async function buildStreamsListClientPlan(
             connectorId: (grantResolved.storageBinding as { connector_id?: string | null }).connector_id ?? null,
             instanceIds,
             person,
+            runs,
             stream: grantReadScope(String(summary.name), streamGrant),
           });
     },
