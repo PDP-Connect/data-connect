@@ -61,6 +61,12 @@ ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SE
   completed_at = excluded.completed_at,
   error = excluded.error,
   attempt = excluded.attempt,
-  facts_json = COALESCE(run_history.facts_json, excluded.facts_json),
+  facts_json = CASE
+    WHEN run_history.facts_json IS NULL THEN excluded.facts_json
+    WHEN json_type(run_history.facts_json, '$.ordinary_schedule_read') IS NULL
+      AND json_type(excluded.facts_json, '$.ordinary_schedule_read') IN ('true', 'false')
+      THEN json_set(run_history.facts_json, '$.ordinary_schedule_read',
+                    json(excluded.facts_json -> '$.ordinary_schedule_read'))
+    ELSE run_history.facts_json END,
   scheduler_managed = 1,
   actor_type = COALESCE(run_history.actor_type, 'runtime')

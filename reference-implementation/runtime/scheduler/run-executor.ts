@@ -331,6 +331,7 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
     connectorId: record.connectorId,
     connectorInstanceId: record.connectorInstanceId ?? null,
     failureReason: record.failureReason ?? null,
+    ...(record.factsJson === undefined ? {} : { factsJson: record.factsJson }),
     knownGaps: record.knownGaps,
     recordsEmitted: record.recordsEmitted,
     reportedRecordsEmitted: record.reportedRecordsEmitted ?? null,
@@ -647,6 +648,7 @@ function buildSuccessOrFailureRecord({
        isSignInPageUnexpected(result.connector_error?.code, result.failure_message))
         ? SIGN_IN_PAGE_UNEXPECTED : result.failure_message || null,
     knownGaps: result.known_gaps || [],
+    ...(typeof result.ordinary_schedule_read === "boolean" ? { factsJson: { ordinary_schedule_read: result.ordinary_schedule_read } } : {}),
     recordsEmitted: result.records_emitted || 0,
     reportedRecordsEmitted: result.reported_records_emitted ?? null,
     runId: result.run_id || null,

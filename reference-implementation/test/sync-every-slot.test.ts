@@ -62,6 +62,13 @@ interface World {
   readonly minimumIntervalSeconds?: number;
   /** A process restart at this instant; a run going at that instant is cut. */
   readonly restartAt?: number;
+  readonly restartsAt?: readonly number[];
+  readonly startAt?: number;
+  readonly tickMs?: number;
+  readonly downtime?: { readonly from: number; readonly until: number };
+  readonly restartAfterEndAt?: number;
+  readonly ordinaryFailure?: boolean;
+  readonly manualAt?: number;
   readonly pending?: Detail[];
   readonly pressure?: (now: number) => { attemptCount: number; lastPressureAt: string; nextAttemptAfter: string; reason: string }[];
   readonly status?: (recovery: boolean, now: number) => "failed" | "succeeded";
@@ -78,20 +85,29 @@ function freshRuntime(): DispatchGovernorRuntimeState {
   };
 }
 
-async function simulate(world: World): Promise<{ readonly pending: Detail[]; readonly runs: SimulatedRun[] }> {
-  const { days = 7, intervalMs = 6 * HOUR, restartAt = Number.POSITIVE_INFINITY } = world;
+async function simulate(world: World): Promise<{ readonly pending: Detail[]; readonly runs: SimulatedRun[]; readonly starts: number[]; readonly notices: number }> {
+  const { days = 7, intervalMs = 6 * HOUR, startAt = START, tickMs = MIN } = world;
+  const restarts = [...(world.restartsAt ?? []), ...(world.restartAt === undefined ? [] : [world.restartAt])].sort((a,b)=>a-b);
+  let restartAfterEnd = world.restartAfterEndAt;
   let pending = [...(world.pending ?? [])];
   let runtime = freshRuntime();
   // What the database keeps.
   const stored: HistoryImportRun[] = [];
+  const dailyRows: Array<{runId: string; status: string; startedAt: string; completedAt: string; triggerKind: string; ordinaryRead: boolean; marker: { count: number; at: string; failureClass: string } | null; recoveryOnly: boolean}> = [];
+  let manualAt = world.manualAt;
   let storedHistory: RunRecord[] = [];
   let storedLastRun = 0;
   const runs: SimulatedRun[] = [];
+  const starts: number[] = [];
+  let notices = 0;
+  const noticeEvents: Array<{ error:string; at:number }> = [];
 
   const governorFor = (state: DispatchGovernorRuntimeState) =>
     createDispatchGovernor({
       getHistoryImport: () => stored.slice(0, HISTORY_IMPORT_ROWS),
+      getDailySlotHistory: () => dailyRows.slice(0, HISTORY_IMPORT_ROWS),
       getSourcePressureGaps: () => world.pressure?.(clock) ?? [],
+      hasLegacySchedulerEventMarker: (_id,_instance,prefix,reason,since) => noticeEvents.some(event=>event.error.startsWith(prefix) && event.error.includes('"reason_class":"'+reason+'"') && event.at>(since ? Date.parse(since) : -Infinity)),
       getNextDetailTurnAt: (_connectorId, _connectorInstanceId, turn, nowMs) =>
         nextDetailTurnAt(
           ({ after, limit }) => {
@@ -104,16 +120,27 @@ async function simulate(world: World): Promise<{ readonly pending: Detail[]; rea
       runtime: state,
     });
 
-  let clock = START;
+  let clock = startAt;
   let governor = governorFor(runtime);
-  let restarted = false;
-  while (clock < START + days * DAY) {
-    if (!restarted && clock >= restartAt) {
-      restarted = true;
+  const restart = () => {
       runtime = freshRuntime();
       runtime.history.push(...storedHistory);
       runtime.lastRunTime.set(SOURCE, storedLastRun);
       governor = governorFor(runtime);
+  };
+  while (clock < startAt + days * DAY) {
+    if (world.downtime && clock >= world.downtime.from && clock < world.downtime.until) {
+      clock = world.downtime.until;
+      restart();
+    }
+    if (clock >= (restarts[0] ?? Infinity)) {
+      while (clock >= (restarts[0] ?? Infinity)) restarts.shift();
+      restart();
+    }
+    if (manualAt !== undefined && clock >= manualAt) {
+      dailyRows.unshift({runId: "manual", status: "succeeded", startedAt: iso(clock), completedAt: iso(clock), triggerKind: "manual", ordinaryRead: false, marker: null, recoveryOnly: false});
+      stored.unshift({askedPerson: false, completedAt: iso(clock), continuation: null, recoveryOnly: false, startedAt: iso(clock), status: "succeeded", terminalReason: null});
+      manualAt = undefined;
     }
     const tick = await governor.evaluateBackoffDispatch(
       {
@@ -127,15 +154,29 @@ async function simulate(world: World): Promise<{ readonly pending: Detail[]; rea
       },
       clock
     );
-    tick.commit();
+    const committed=tick.commit();
+    for(const event of committed.eventsToEmit) {
+      if(event.error) {
+        noticeEvents.push({error:event.error,at:clock});
+        if(event.error.startsWith("schedule.gave_up:")) notices++;
+      }
+    }
     if (!tick.eligible) {
-      clock += MIN;
+      clock += tickMs;
       continue;
     }
+    if (tick.dailySlot?.reservation) {
+      const {runId, ...marker} = tick.dailySlot.reservation;
+      const preceding = dailyRows.find(row => row.runId === runId);
+      assert.ok(preceding && !preceding.marker, "slot must reserve its actual preceding failure once");
+      preceding.marker = marker;
+    }
     const startedAt = clock;
+    starts.push(startedAt);
     const recovery = tick.recoveryOnly;
-    const cut = !restarted && startedAt + RUN_LENGTH > restartAt;
-    clock = cut ? restartAt : startedAt + RUN_LENGTH;
+    const nextRestart = restarts[0] ?? Infinity;
+    const cut = startedAt + RUN_LENGTH > nextRestart;
+    clock = cut ? nextRestart : startedAt + RUN_LENGTH;
     const status = world.status?.(recovery, startedAt) ?? "succeeded";
     const outcome = cut || status === "failed" ? { recovered: [], tried: [] } : (world.attempt?.(pending, recovery, startedAt) ?? { recovered: [], tried: [] });
     for (const row of outcome.tried) {
@@ -155,6 +196,12 @@ async function simulate(world: World): Promise<{ readonly pending: Detail[]; rea
       status: cut ? "abandoned" : status,
       terminalReason: cut ? "controller_restarted" : null,
     });
+    dailyRows.unshift({
+      runId: `fake-${starts.length}`, status: cut ? "abandoned" : status,
+      startedAt: iso(startedAt), completedAt: iso(clock), triggerKind: "scheduled",
+      ordinaryRead: !cut && !recovery && status === "failed" && world.ordinaryFailure === true,
+      marker: null, recoveryOnly: recovery,
+    });
     if (cut) {
       continue;
     }
@@ -173,6 +220,13 @@ async function simulate(world: World): Promise<{ readonly pending: Detail[]; rea
       status,
       terminalReason: status === "failed" ? "connector_reported_failed" : null,
     };
+    if (restartAfterEnd !== undefined && clock >= restartAfterEnd && !recovery && status === "succeeded") {
+      // The terminal event was persisted above, but the scheduler's note
+      // and in-memory history did not happen before this process cut.
+      restartAfterEnd = undefined;
+      restart();
+      continue;
+    }
     runtime.history.push(record);
     if (recovery) {
       runtime.lastRecoveryTime.set(SOURCE, clock);
@@ -182,7 +236,7 @@ async function simulate(world: World): Promise<{ readonly pending: Detail[]; rea
       runtime.lastRunTime.set(SOURCE, clock);
     }
   }
-  return { pending, runs };
+  return { pending, runs, starts, notices };
 }
 
 const reading = (runs: readonly SimulatedRun[]) => runs.filter((run) => !run.recovery);
@@ -352,4 +406,114 @@ test("what a run says about the details it was asked to fetch", () => {
   assert.equal(lastRecoveryTurn([run({ status: "abandoned", terminalReason: "controller_restarted" })]), null);
   assert.equal(lastRecoveryTurn([run({})])?.streams, null, "a run stored before the fact existed says nothing");
   assert.equal(lastRecoveryTurn([run({ status: "failed" }), run({ status: "failed" }), run({})])?.failures, 2);
+});
+
+const offsetAt = (at: number) => new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago", timeZoneName: "longOffset",
+}).formatToParts(new Date(at)).find(part=>part.type === "timeZoneName")?.value;
+const healthyStarts = (runs: readonly SimulatedRun[]) => reading(runs).filter(run=>run.status==="succeeded").map(run=>run.at);
+
+test("daily reading through a year has elapsed-time slots, not DST catch-up bursts", async () => {
+  const tickMs = 5 * MIN;
+  const down = { from: START + 120 * DAY, until: START + 122 * DAY };
+  const { runs, starts: attempts } = await simulate({
+    days: 365, intervalMs: DAY, tickMs,
+    restartsAt: [START, START + 2 * MIN, START + 40 * DAY + MIN],
+    restartAfterEndAt: START + 80 * DAY,
+    downtime: down,
+  });
+  const starts = healthyStarts(runs);
+  assert.ok(starts.length >= 358, `only ${starts.length} reading syncs in a year`);
+  assert.equal(new Set(attempts).size, attempts.length, "attempts have unique start instants");
+  assert.equal(new Set(starts).size, starts.length);
+  assert.ok(starts.every(at=>at<down.from || at>=down.until), "there is no dispatch while the process is down");
+  for (let i=1; i<starts.length; i++) {
+    const before = starts[i-1]!, after = starts[i]!, elapsed = after-before;
+    assert.ok(elapsed >= DAY, "missed slots are not reissued in a burst");
+    if (before < down.from && after >= down.until) {
+      assert.ok(after-down.until <= DAY+RUN_LENGTH+tickMs, "the next due read resumes after downtime");
+    } else {
+      assert.ok(elapsed <= DAY+RUN_LENGTH+tickMs+2*MIN, `lost a healthy daily interval: ${elapsed / HOUR} hours`);
+    }
+  }
+  assert.ok(new Set(starts.map(offsetAt)).size===2, "both Chicago daylight offsets were encountered");
+  const changes = starts.slice(1).filter((at,i)=>offsetAt(at)!==offsetAt(starts[i]!));
+  assert.equal(changes.length,2,"spring and autumn both occurred within the simulated year");
+});
+
+for (const [label, startAt] of [
+  ["spring", Date.parse("2027-03-13T00:00:00Z")],
+  ["autumn", Date.parse("2027-11-06T00:00:00Z")],
+] as const) {
+  test(`15 minute reading crosses the ${label} clock change without an extra or missing elapsed-time slot`, async () => {
+    const intervalMs=15*MIN;
+    const {runs}=await simulate({startAt,days:3,intervalMs,minimumIntervalSeconds:900,restartsAt:[startAt+2*MIN]});
+    const starts=healthyStarts(runs);
+    assert.ok(starts.length>200);
+    assert.equal(new Set(starts).size,starts.length);
+    assert.ok(starts.slice(1).every((at,i)=>at-starts[i]!>=intervalMs));
+    assertEverySlotReads(runs,intervalMs);
+    assert.equal(new Set(starts.map(offsetAt)).size,2);
+  });
+}
+
+test("ordinary outage recovers on the third daily slot without catching up missed reads", async () => {
+  const failFrom = START+2*DAY, recoverAt = failFrom+3*DAY;
+  const {runs,pending}=await simulate({
+    days: 12, intervalMs: 15*MIN, pending: details(40), ordinaryFailure: true,
+    restartsAt:[failFrom+3*HOUR, failFrom+2*DAY],
+    status: (_recovery,now)=> now>=failFrom && now<recoverAt ? "failed" : "succeeded",
+    attempt: (rows,_recovery,now)=>({recovered:now>=recoverAt?rows.slice(0,5):[],tried:[]}),
+  });
+  const bad=reading(runs).filter(run=>run.at>=failFrom && run.at<recoverAt);
+  assert.ok(bad.length>=9 && bad.length<=10, `bounded attempts, got ${bad.length}`);
+  assert.ok(bad.slice(7).every((run,i)=>run.at-bad[i+6]!.at>=DAY));
+  const recovered=healthyStarts(runs).filter(at=>at>=recoverAt);
+  assert.ok(recovered.length>0,`no automatic reading resumed after the source returned; ${pending.length} waiting details remain`);
+  assertEverySlotReads(runs.filter(run=>run.at>=recovered[0]!),15*MIN);
+  assert.equal(pending.length,0,"waiting details are fetched after recovery");
+});
+
+test("seven daily slots are consumed after the initial blocked threshold, then manual success restores normal cadence", async () => {
+  const manualAt = START+12*DAY;
+  const {runs,notices}=await simulate({
+    days: 15, intervalMs: 15*MIN, ordinaryFailure: true, manualAt,
+    restartsAt:[START+DAY, START+3*DAY, START+6*DAY, START+7*DAY],
+    status: (_recovery,now)=>now<manualAt ? "failed" : "succeeded",
+  });
+  const bad=reading(runs).filter(run=>run.at<manualAt);
+  assert.equal(bad.length,14, "seven initial failures, seven additional daily slots");
+  assert.equal(notices,1,"one durable attention notice across restarts and daily failures");
+  for(let i=7;i<bad.length;i++) assert.ok(bad[i]!.at-bad[i-1]!.at>=DAY, "one daily elapsed slot");
+  assert.ok(healthyStarts(runs).some(at=>at>=manualAt));
+  assertEverySlotReads(runs.filter(run=>run.at>=manualAt),15*MIN);
+});
+
+test("a year of failed ordinary reads without a positive runtime fact never enters the daily schedule",async()=>{
+  const {runs,notices}=await simulate({days:365,intervalMs:HOUR,tickMs:6*HOUR,ordinaryFailure:false,
+    restartsAt:[START+7*DAY,START+30*DAY,START+180*DAY],
+    status:()=> "failed"});
+  assert.equal(reading(runs).length,7);
+  assert.equal(notices,1);
+});
+
+test("recovery-only work that becomes available after a long temporary pressure hold comes home once",async()=>{
+  const until=START+21*DAY;
+  const rows=details(20);
+  const desired=rows.map(row=>row.gap_id).sort();
+  const ledger:string[]=[];
+  const {runs,pending}=await simulate({
+    days:24, intervalMs: DAY, tickMs: 5*MIN, pending:rows, restartsAt:[START+10*DAY],
+    pressure:now=>now<until?[{attemptCount:1,lastPressureAt:iso(now-MIN),nextAttemptAfter:iso(until),reason:"rate_limited"}]:[],
+    attempt:(available,_recovery,now)=>{
+      if(now<until)return {recovered:[],tried:[]};
+      const recovered=available.slice(0,10);
+      ledger.push(...recovered.map(row=>row.gap_id!));
+      return {recovered,tried:[]};
+    }
+  });
+  assert.equal(pending.length,0);
+  assert.equal(new Set(ledger).size,ledger.length);
+  assert.deepEqual(ledger.sort(),desired);
+  assert.ok(healthyStarts(runs).some(at=>at>=until));
 });

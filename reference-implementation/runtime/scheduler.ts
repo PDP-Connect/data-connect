@@ -28,6 +28,7 @@ import {
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER } from "./run-logger.ts";
+import type { DailySlotStart } from "./scheduler-daily-slot.ts";
 import { SOURCE_HISTORY_ROWS } from "./scheduler-backoff.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
 import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
@@ -312,6 +313,7 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
     connectorId: record.connectorId,
     connectorInstanceId: record.connectorInstanceId ?? null,
     failureReason: record.failureReason ?? null,
+    ...(record.factsJson === undefined ? {} : { factsJson: record.factsJson }),
     knownGaps: record.knownGaps,
     ...(record.recoveryOnly ? { recoveryOnly: true } : {}),
     recordsEmitted: record.recordsEmitted,
@@ -341,6 +343,7 @@ function fromStoredRunRecord(record: SchedulerRunHistoryRecord): RunRecord {
     connectorId: record.connectorId,
     connectorInstanceId: record.connectorInstanceId ?? null,
     failureReason: record.failureReason ?? null,
+    ...(record.factsJson === undefined ? {} : { factsJson: record.factsJson }),
     knownGaps: record.knownGaps,
     recordsEmitted: record.recordsEmitted,
     reportedRecordsEmitted: record.reportedRecordsEmitted ?? null,
@@ -399,7 +402,7 @@ import { defaultReadinessChecker } from "./scheduler-readiness.ts";
  * directories; without it the runtime refuses the launch.
  */
 export function createProductionScheduler(
-  opts: SchedulerOptions & { readonly admitLaunch: AdmitSchedulerLaunch }
+  opts: SchedulerOptions & { readonly admitLaunch: AdmitSchedulerLaunch; readonly dailySlotScope: NonNullable<SchedulerOptions["dailySlotScope"]> }
 ): Scheduler {
   return createScheduler(opts);
 }
@@ -430,6 +433,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // no-op
     },
     schedulerStore,
+    dailySlotScope,
     readinessChecker = (schedule) => defaultReadinessChecker(schedule, approvedEnvironmentBindings),
     getState = async () => null,
     setState = async () => {
@@ -799,7 +803,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
-    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket; dailySlot?: DailySlotStart & { runId: string } } = {}
   ): Promise<RunRecord | null> {
     const { connectorInstanceId, manifest } = schedule;
     if (!connectorInstanceId) {
@@ -831,9 +835,14 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
           runtime.markedRun = key;
         }
       }
+      if (options.dailySlot) {
+        const { runId, ...marker } = options.dailySlot;
+        if (!dailySlotScope || !options.ticket || !(await dispatchStillValid(options.ticket)) ||
+            !(await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker))) return null;
+      }
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
-      const record = await runExecutor.launchRun(schedule, isManual, automationPolicy, {
+      const record = await runExecutor.launchRun(options.dailySlot ? { ...schedule, maxRetries: 0 } : schedule, isManual, automationPolicy, {
         recoveryOnly,
         ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
         ...(options.ticket ? { ticket: options.ticket } : {}),
@@ -946,6 +955,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   const dispatchGovernor = createDispatchGovernor({
+    ...(dailySlotScope && schedulerStore?.listDailySlotHistory ? { getDailySlotHistory: (key: string) => schedulerStore.listDailySlotHistory!(dailySlotScope, key) } : {}),
     getSavingStop,
     getHistoryImport,
     getNextDetailTurnAt,
@@ -999,12 +1009,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (!(await dispatchStillValid(ticket))) {
         return;
       }
-      const { eligible, recoveryOnly, savingResumeTry } = dispatch;
+      const { eligible, recoveryOnly, savingResumeTry, dailySlot } = dispatch;
       if (await emitGovernorOutputs(ticket, dispatch)) {
         return;
       }
       if (eligible) {
-        executeRun(schedule, false, { recoveryOnly, ...(savingResumeTry ? { savingResumeTry } : {}), ticket }).catch(() => {
+        executeRun(schedule, false, { recoveryOnly, ...(savingResumeTry ? { savingResumeTry } : {}), ...(dailySlot?.reservation ? { dailySlot: dailySlot.reservation } : {}), ticket }).catch(() => {
           // Errors are already surfaced into the run record via onRunComplete;
           // swallow here so the scheduler loop doesn't bubble an unhandled
           // rejection out of the interval callback.

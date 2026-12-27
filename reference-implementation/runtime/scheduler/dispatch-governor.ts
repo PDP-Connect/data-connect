@@ -32,6 +32,7 @@ import {
   lastSuccessfulReadingAt,
   newestRun,
 } from "../../lib/history-import.ts";
+import { planDailySlot, type DailySlotHistoryRow, type DailySlotPlan } from "../scheduler-daily-slot.ts";
 import { RESTART_TERMINAL_REASONS } from "../../lib/restart-reasons.ts";
 import { savingStopStep } from "../../lib/sync-cause.ts";
 import { QUEUED_BEFORE_UPGRADE_REASON } from "../../server/schedule-generation.ts";
@@ -93,6 +94,7 @@ export interface DispatchGovernorDeps {
   getSavingStop?: GetSavingStopHandler;
   /** The source's newest runs. Absent means only the schedule starts runs. */
   getHistoryImport?: GetHistoryImportHandler;
+  getDailySlotHistory?: (connectorInstanceId: string) => Promise<readonly DailySlotHistoryRow[]> | readonly DailySlotHistoryRow[];
   /** Absent means left-over details get no run of their own. */
   getNextDetailTurnAt?: GetNextDetailTurnAtHandler;
   getSourcePressureGaps: GetSourcePressureGapsHandler;
@@ -531,6 +533,7 @@ export interface EvaluateBackoffDispatchResult {
    */
   commit: () => GovernorEmission;
   decision: BackoffDecision;
+  dailySlot?: DailySlotPlan | null;
   eligible: boolean;
   /** Preview: what committing now would emit. Nothing has been marked or raised. */
   eventsToEmit: RunRecord[];
@@ -582,6 +585,8 @@ interface TickInputs {
   readonly cooldown: SourcePressureCooldownDecision;
   readonly cooldownDefers: boolean;
   readonly decision: BackoffDecision;
+  readonly dailySlot: DailySlotPlan | null;
+  readonly dailySlotProbeFailed: boolean;
   /** Forward-walk eligibility BEFORE the blocked override. */
   readonly eligible: boolean;
   readonly history: readonly RunRecord[];
@@ -613,6 +618,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     escalationLedger: ledger = createEscalationLedger(),
     getSavingStop,
     getHistoryImport,
+    getDailySlotHistory,
     getNextDetailTurnAt,
     getSourcePressureGaps,
     hasLegacySchedulerEventMarker = async () => false,
@@ -809,8 +815,8 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       backoffApplied: decision.backoffApplied,
       blocked: decision.recommendedHealthState === "blocked",
       eligible: tick.eligible,
-      persistedBackoffStarted: markerEvidence.backoffStarted,
-      persistedGaveUp: markerEvidence.gaveUp,
+      persistedBackoffStarted: markerEvidence.backoffStarted || (tick.dailySlot?.count ?? 0) > 0,
+      persistedGaveUp: markerEvidence.gaveUp || (tick.dailySlot?.count ?? 0) > 0,
       reasonClass: decision.reasonClass,
       recoveryOnly: tick.recoveryOnly,
     });
@@ -848,10 +854,10 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
           applyCooldownPlan(key, cooldownPlan);
         }
       },
-      eligible: backoffDecision.eligible,
+      eligible: !tick.dailySlotProbeFailed && (tick.dailySlot ? Boolean(tick.dailySlot.reservation) && !cooldownDefers : backoffDecision.eligible),
       escalate,
       eventsToEmit,
-      recoveryOnly: backoffDecision.recoveryOnly,
+      recoveryOnly: tick.dailySlot ? false : backoffDecision.recoveryOnly,
       skipToEmit: cooldownPlan ? cooldownPlan.skip : backoffSkip,
     };
   }
@@ -957,7 +963,27 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // otherwise-immortal failure streak so automation resumes — the live wedge.
     const runs = await probeNewestRuns(key, schedule);
     const lastSuccessAtMs = lastSuccessfulReadingAt(runs);
-    const decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
+    let decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
+    let dailySlot: DailySlotPlan | null = null;
+    let dailySlotProbeFailed = false;
+    if (getDailySlotHistory) {
+      try {
+        dailySlot = planDailySlot({
+          rows: await getDailySlotHistory(key),
+          blocked: decision.recommendedHealthState === "blocked",
+          failureClass: decision.reasonClass,
+          baseIntervalMs: scheduleIntervalMs,
+          now,
+        });
+      } catch {
+        // Missing history is not proof that a previously reserved slot is absent.
+        dailySlotProbeFailed = true;
+      }
+    }
+    if (dailySlot) {
+      decision = { ...decision, backoffApplied: true, recommendedHealthState: "blocked",
+        reasonClass: dailySlot.failureClass, nextRunAt: dailySlot.nextAt ?? decision.nextRunAt };
+    }
     const scheduleAnchor = resolveScheduleAnchor(lastRun, lastSuccessAtMs, now);
 
     // Cross-run source-pressure cooldown. Independent of failure back-off: a
@@ -1066,6 +1092,8 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       cooldown,
       cooldownDefers,
       decision,
+      dailySlot,
+      dailySlotProbeFailed,
       eligible,
       history,
       key,
@@ -1077,10 +1105,11 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     return {
       commit: () => commitTick(tick, ticket),
       decision,
+      dailySlot,
       eligible: preview.eligible,
       eventsToEmit: preview.eventsToEmit,
       recoveryOnly: preview.recoveryOnly,
-      ...(preview.eligible && savingResumeTry > 0 ? { savingResumeTry } : {}),
+      ...(preview.eligible && !dailySlot && savingResumeTry > 0 ? { savingResumeTry } : {}),
       skipToEmit: preview.skipToEmit,
     };
   }

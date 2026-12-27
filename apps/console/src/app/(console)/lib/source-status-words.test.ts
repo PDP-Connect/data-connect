@@ -2451,3 +2451,36 @@ test("a limit at the service: with a sync coming there is no retry to press, wit
   assert.equal(waiting.words, "Steam asked DataConnect to slow down. Wait a while, then try again.");
   assert.equal(waiting.action?.label, "Try again");
 });
+
+test("an ordinary blocked schedule describes daily checks and the seven-slot stop without promising a successful sync", () => {
+  const base = unknownFailure(7, true);
+  const schedule = {
+    ...base.schedule!,
+    enabled: true,
+    effective_mode: "automatic" as const,
+    human_attention_needed: false,
+    ineligibility_reason: null,
+    active_run_id: null,
+    scheduler_backoff: {
+      backoff_applied: true, consecutive_failures: 7, reason_class: "retry",
+      next_run_at: "2026-11-25T12:00:00Z", recommended_health_state: "blocked" as const,
+      daily_slot: { state: "waiting" as const, interval_seconds: 86400, slots_started: 2 },
+    },
+  };
+  const waiting = sourceAnswer({ ...base, schedule }, { now: NOW });
+  assert.match(waiting.sentence.text, /will try once a day/);
+  assert.equal(waiting.action?.label, "Sync now");
+  assert.equal(waiting.problem, true);
+  const busy = sourceAnswer({ ...base, schedule, manual_start: { admitted: false, reason: "run_already_active", until: null } }, { now: NOW });
+  assert.equal(busy.action, null, "ordinary daily copy cannot override the existing manual-start admission");
+  const slower = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff,
+    daily_slot: { ...schedule.scheduler_backoff.daily_slot, interval_seconds: 604800 } } } }, { now: NOW });
+  assert.match(slower.sentence.text, /usual schedule/);
+  assert.doesNotMatch(slower.sentence.text, /once a day/);
+  const exhausted = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff, next_run_at: null,
+    daily_slot: { ...schedule.scheduler_backoff.daily_slot, state: "exhausted", slots_started: 7 } } } }, { now: NOW });
+  assert.match(exhausted.sentence.text, /Syncs have stopped until you start one/);
+  assert.equal(exhausted.action?.label, "Sync now");
+  const switchedOff = sourceAnswer({ ...base, schedule: { ...schedule, enabled: false } }, { now: NOW });
+  assert.doesNotMatch(switchedOff.sentence.text, /once a day/);
+});

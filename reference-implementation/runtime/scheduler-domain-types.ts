@@ -18,6 +18,7 @@
 
 import type { HistoryImportRun } from "../lib/history-import.ts";
 import type { SourceHold } from "../lib/source-hold.ts";
+import type { SystemScope } from "../server/person-scope.ts";
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
@@ -112,6 +113,7 @@ export interface RunConnectorResult {
   readonly run_id?: string | null;
   /** Runtime-owned network diagnostic verdict, if the connector supplied no error. */
   readonly runtime_retryable?: boolean | null;
+  readonly ordinary_schedule_read?: boolean;
   readonly state?: unknown;
   readonly status: RunStatus;
   readonly terminal_reason?: TerminalReason | null;
@@ -155,6 +157,7 @@ export interface RunRecord {
   readonly connectorInstanceId?: string | null;
   readonly error?: string;
   readonly failureReason?: string | null;
+  readonly factsJson?: Record<string, unknown> | null;
   readonly knownGaps: readonly Record<string, unknown>[];
   readonly recordsEmitted: number;
   /** The run only fetched details an earlier run left. It says nothing about when, or whether, the source was read. */
@@ -602,6 +605,8 @@ export interface SchedulerOptions {
    * Absent: the child gets no blob upload credential.
    */
   blobUploadCredentialHooks?: import("../server/run-blob-upload-credentials.ts").RunBlobUploadCredentialHooks | null;
+  /** Install-wide scheduler capability, injected only by the server composition root. */
+  dailySlotScope?: SystemScope;
   schedulerStore?: Pick<
     SchedulerStore,
     | "appendRunHistory"
@@ -621,6 +626,8 @@ export interface SchedulerOptions {
         | "bumpScheduleGenerations"
         | "getLatestSettledRunHistoryForProductByConnectionId"
         | "getSchedule"
+        | "listDailySlotHistory"
+        | "reserveDailySlot"
         | "reconcileScheduleInvalidations"
       >
     >;

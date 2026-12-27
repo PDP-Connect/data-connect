@@ -488,6 +488,7 @@ export interface RefSchedule {
     next_run_at: string | null;
     reason_class: string | null;
     recommended_health_state: "blocked" | "cooling_off" | null;
+    daily_slot?: { state: "waiting" | "exhausted"; interval_seconds: number; slots_started: number };
   } | null;
   trigger_kind: "scheduled";
   updated_at: string;

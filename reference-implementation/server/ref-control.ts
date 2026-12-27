@@ -5933,6 +5933,7 @@ interface BackoffEvidenceProjection {
     readonly consecutiveFailures: number;
     readonly nextRunAt: string | null;
     readonly reasonClass: string | null;
+    readonly dailySlotBlocked?: boolean;
   } | null;
   readonly schedulerFailureStatus: "failed" | null;
 }
@@ -5959,7 +5960,11 @@ function projectConnectionHealthScheduleEvidence(
   activeRunId: string | null
 ): ConnectionHealthScheduleEvidence {
   const schedulerBackoff = asBackoffRecord(schedule);
-  const staleSchedulerBackoff = succeededRunSupersedesSchedulerBackoff(lastRun, schedule);
+  // The explicit ordinary daily stint has already resolved its own durable
+  // success/reset boundary by insertion order. A timestamp-based success
+  // from another run (e.g. recovery-only) must not clear it.
+  const staleSchedulerBackoff = schedulerBackoff?.daily_slot_blocked !== true &&
+    succeededRunSupersedesSchedulerBackoff(lastRun, schedule);
   const effectiveSchedulerBackoff = staleSchedulerBackoff ? null : schedulerBackoff;
   const scheduleActiveRunId =
     typeof schedule?.active_run_id === "string" && schedule.active_run_id ? schedule.active_run_id : null;
@@ -6369,6 +6374,7 @@ function projectSchedulerBackoffEvidence(input: {
       consecutiveFailures: backoffConsecutiveFailures,
       nextRunAt: backoffNextRunAt,
       reasonClass: backoffReasonClass,
+      ...(effectiveSchedulerBackoff?.daily_slot_blocked === true ? { dailySlotBlocked: true } : {}),
     },
     schedulerFailureStatus: "failed",
   };

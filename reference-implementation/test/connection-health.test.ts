@@ -2777,3 +2777,19 @@ function findCondition(snap: ConnectionHealthSnapshot, type: ConnectionHealthCon
   assert.ok(Array.isArray(snap.conditions), "conditions must be present on health snapshot");
   return snap.conditions.find((condition) => condition.type === type);
 }
+
+test("ordinary daily stint remains blocked when today's slot becomes due or the failure class changes", () => {
+  for (const nextRunAt of [OLD, NOW, null]) {
+    const snap = computeConnectionHealth(input({
+      backoff: backoff({ dailySlotBlocked: true, consecutiveFailures: 1, nextRunAt,
+        reasonClass: "terminal:connector_reported_failed" }),
+      run: run({ latestStatus: "failed", reasonCode: "connector_reported_failed" }),
+      observedAt: NOW,
+    }));
+    assert.equal(findCondition(snap, "RetryPolicyClear")?.status, "false");
+    assert.equal(findCondition(snap, "RetryPolicyClear")?.severity, "blocked");
+    assert.equal(snap.state, "blocked");
+  }
+  const cleared = computeConnectionHealth(input({ backoff: null, observedAt: NOW, run: run({ latestStatus: "succeeded" }) }));
+  assert.equal(findCondition(cleared, "RetryPolicyClear")?.status, "true");
+});
