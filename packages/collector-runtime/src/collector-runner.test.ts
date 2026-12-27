@@ -768,41 +768,62 @@ for (const [label, connectorInstanceId, plainWrites] of [
   });
 }
 
-test("a stream too large for any message leaves the whole place in the terminal record, which stops no later read", async () => {
-  const harness = await startCollectorHarness({ priorState: {} });
-  try {
-    const fixture = await writeFixtureConnector({
-      script: `
-        await new Promise((r) => process.stdin.once("data", r));
-        for (const [stream, size] of [["sessions", 90], ["messages", 10]]) {
-          process.stdout.write(JSON.stringify({ type: "STATE", stream, cursor: "s".repeat(size) }) + "\\n");
-        }
-        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 0 }) + "\\n");
-      `,
+for (const [label, connectorInstanceId] of [
+  ["with a terminal record", undefined],
+  ["without a terminal record", ""],
+] as const) {
+  test(`a saved place the server refuses as too large stops no later read and leaves nothing behind, ${label}`, async () => {
+    const harness = await startCollectorHarness({
+      ...(connectorInstanceId === undefined ? {} : { connectorInstanceId }),
+      largestStateWrite: 80,
+      priorState: {},
     });
-    await runCollectorConnector({
-      baseUrl: harness.url,
-      connector: {
-        args: [fixture],
-        command: "node",
-        connector_id: "fixture-oversized-state",
-        protocol_capabilities: [],
-        runtime_requirements: { bindings: {} },
-        streams: ["sessions", "messages"],
-      },
-      deviceId: "device-1",
-      deviceToken: "device-token",
-      executionRoot: TEST_EXECUTION_ROOT,
-      outboxPolicy: { maxStateMessageBytes: 40, maxStreamStateBytes: 80 },
-      queuePath: await tempQueuePath(),
-      sourceInstanceId: "src-1",
-    });
-    assert.equal(harness.stateOps.filter((op) => op.method === "PUT").length, 0);
-    assert.deepEqual(Object.keys(harness.terminalCommits[0]?.state_delta ?? {}), ["sessions", "messages"]);
-  } finally {
-    await harness.close();
-  }
-});
+    try {
+      const queuePath = await tempQueuePath();
+      const fixture = await writeFixtureConnector({
+        script: `
+          await new Promise((r) => process.stdin.once("data", r));
+          for (const [stream, size] of [["messages", 30], ["sessions", 90]]) {
+            process.stdout.write(JSON.stringify({ type: "STATE", stream, cursor: "s".repeat(size) }) + "\\n");
+          }
+          process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 0 }) + "\\n");
+        `,
+      });
+      const run = async (attempt: string) => {
+        const result = await runCollectorConnector({
+          baseUrl: harness.url,
+          connector: {
+            args: [fixture],
+            command: "node",
+            connector_id: "fixture-refused-state",
+            protocol_capabilities: [],
+            runtime_requirements: { bindings: {} },
+            streams: ["messages", "sessions"],
+          },
+          deviceId: "device-1",
+          deviceToken: "device-token",
+          executionRoot: TEST_EXECUTION_ROOT,
+          outboxPolicy: { maxStateMessageBytes: 60 },
+          queuePath,
+          sourceInstanceId: "src-1",
+        });
+        assert.equal(result.done?.status, "succeeded", `the ${attempt} run read the source`);
+        assert.equal(result.statePutFailed, true);
+        assert.equal(result.outboxSummary.deadLetter + result.outboxSummary.ready + result.outboxSummary.leased, 0);
+      };
+      await run("first");
+      await run("second");
+      const writes = harness.stateOps.filter((op) => op.method === "PUT");
+      assert.deepEqual(
+        writes.map((op) => Object.keys((op.body as PutSourceInstanceStateRequest).state)),
+        [["messages"], ["sessions"], ["messages"], ["sessions"]],
+        "the part that fits is saved, and the refused one is tried once in each run"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+}
 
 for (const [label, scope, expectedScope] of [
   [
@@ -4024,6 +4045,9 @@ interface CollectorHarnessOptions {
   /** Per-heartbeat status overrides. Entries are consumed in request order. */
   heartbeatStatuses?: number[];
   ingestFailureMode?: "always-400" | "always-503" | "rejected-receipt";
+  /** When set, a checkpoint STATE PUT returns this status without persisting. */
+  /** Refuse a state write whose state is longer than this, as a server or proxy with a size limit does. */
+  largestStateWrite?: number;
   priorState?: Record<string, unknown> | null;
   /**
    * Make the ingest route enforce what the reference server enforces once
@@ -4035,7 +4059,6 @@ interface CollectorHarnessOptions {
   requiredConnectorId?: string;
   /** When set, the GET state endpoint returns this status instead of 200. */
   stateReadStatus?: number;
-  /** When set, a checkpoint STATE PUT returns this status without persisting. */
   stateWriteStatus?: number;
 }
 
@@ -4131,6 +4154,10 @@ async function startCollectorHarness(options: CollectorHarnessOptions): Promise<
       }
       if (parsed && typeof parsed === "object" && "state" in parsed) {
         const next = (parsed as { state: Record<string, unknown> }).state;
+        if (options.largestStateWrite && JSON.stringify(next).length > options.largestStateWrite) {
+          sendJson(res, 413, { error: { code: "request_too_large" } });
+          return;
+        }
         persistedState = { ...persistedState, ...next };
       }
       sendJson(res, 200, {

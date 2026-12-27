@@ -297,8 +297,6 @@ export interface CollectorOutboxPolicy {
   maxRunDurationMs?: number;
   /** Above this size, the saved place of the streams goes out in messages of its own. The server takes 50 MB at most. */
   maxStateMessageBytes?: number;
-  /** A stream's saved place above this size is never sent alone: the server would refuse it, and that stops later reads. */
-  maxStreamStateBytes?: number;
   retryBackoffMs: number;
 }
 
@@ -326,7 +324,6 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
   maxRetryAfterMs: 60_000,
   maxRunDurationMs: 600_000,
   maxStateMessageBytes: 32_000_000,
-  maxStreamStateBytes: 52_000_000,
   retryBackoffMs: 30_000,
 });
 
@@ -2573,25 +2570,17 @@ function hasCheckpointWork(
 }
 
 /**
- * The state in messages of at most `maxStateMessageBytes`: a stream is never divided, so one that is larger goes alone.
+ * The state in messages of at most `maxBytes`: a stream is never divided, so one that is larger goes alone.
  * The server stores each stream's state in its own row, so the streams can arrive one after the other.
- * With a stream that no server takes, the state stays whole: a refused checkpoint stops all later reads, a refused
- * terminal record does not.
  */
 function splitStateByStream(
   state: Readonly<Record<string, unknown>>,
-  {
-    maxStateMessageBytes: maxBytes = Number.POSITIVE_INFINITY,
-    maxStreamStateBytes = Number.POSITIVE_INFINITY,
-  }: CollectorOutboxPolicy
+  maxBytes: number
 ): Readonly<Record<string, unknown>>[] {
   const parts: Record<string, unknown>[] = [];
   let size = 0;
   for (const [stream, cursor] of Object.entries(state)) {
     const bytes = Buffer.byteLength(JSON.stringify(cursor) ?? "") + stream.length;
-    if (bytes > maxStreamStateBytes) {
-      return [state];
-    }
     if (parts.length === 0 || size + bytes > maxBytes) {
       parts.push({});
       size = 0;
@@ -2723,7 +2712,10 @@ function queueRunPosition(
   const changes = input.stateBase ? stateChangesSince(state, input.stateBase, input.policy) : null;
   const changeIds =
     changes && input.stateBase ? enqueueStateChanges(input, changes.parts, input.stateBase.version) : [];
-  const parts = splitStateByStream(changes?.whole ?? state, input.policy);
+  const parts = splitStateByStream(
+    changes?.whole ?? state,
+    input.policy.maxStateMessageBytes ?? Number.POSITIVE_INFINITY
+  );
   // The last message carries the state itself when that fits; a terminal record goes without it when it must not
   // carry it or when it is too large.
   const inLast = input.withheldState || (input.terminalEvidence && parts.length > 1) ? {} : (parts.pop() ?? {});
@@ -2788,11 +2780,9 @@ async function maybeCommitCheckpoint(input: {
   });
   const checkpointAfter = queuedCheckpoint ? input.outbox.get(queuedCheckpoint.id) : null;
   // The terminal record can be acknowledged while the server refused a
-  // position in its own row. The run is committed only when all are. A part
-  // of a change that the server refused is no longer in the queue.
-  const notAccepted = aheadIds.filter((id) => input.outbox.get(id)?.status !== "succeeded");
-  const refusedAhead = notAccepted.length > 0;
-  const firstRefused = refusedAhead ? input.outbox.get(notAccepted[0] as string) : null;
+  // position in its own row. The run is committed only when all are. A part of a change that the server refused is
+  // no longer in the queue.
+  const openAhead = aheadIds.map((id) => input.outbox.get(id)).filter((item) => item?.status !== "succeeded");
   const accepted = !queuedCheckpoint || checkpointAfter?.status === "succeeded";
   if (accepted) {
     if (queuedCheckpoint?.kind === "terminal_run_commit") {
@@ -2807,15 +2797,15 @@ async function maybeCommitCheckpoint(input: {
         sourceInstanceId: input.config.sourceInstanceId,
       });
     }
-    if (!refusedAhead) {
+    if (openAhead.length === 0) {
       return { flushedState: Object.freeze({ ...state }), statePutFailed: false };
     }
   }
-  const waiting = checkpointAfter ?? firstRefused;
+  const waiting = checkpointAfter ?? openAhead[0];
   if (waiting && hasCheckpointPredecessorBlockingWork(input.outbox, waiting)) {
     return { flushedState: null, statePutFailed: false };
   }
-  await reportUncommittedCheckpoint(input, checkpointDrain.sent, accepted ? firstRefused : checkpointAfter);
+  await reportUncommittedCheckpoint(input, checkpointDrain.sent, accepted ? (openAhead[0] ?? null) : checkpointAfter);
   return { flushedState: null, statePutFailed: true };
 }
 
@@ -3506,6 +3496,7 @@ function dropStateChange(
   changeId: string,
   reason: string
 ): void {
+  input.outbox.discardRefused({ holder: input.holderId, id: item.id, leaseEpoch: item.lease_epoch });
   input.outbox.deleteUnsentStateChanges({ changeId, sourceInstanceId: item.source_instance_id });
   process.stderr.write(
     `${input.connectorId} the server did not save the place (${reason}); the next run reads it again\n`
@@ -3902,6 +3893,18 @@ function giveUpOutboxItem(
   result.deadLettered += 1;
 }
 
+function isTerminalCommitRejection(item: LocalDeviceOutboxItem, error: unknown): boolean {
+  return (
+    item.kind === "terminal_run_commit" &&
+    ((error instanceof LocalDeviceHttpError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.status !== 408 &&
+      error.status !== 429) ||
+      error instanceof LocalDeviceReceiptValidationError)
+  );
+}
+
 function failOutboxItem(
   input: DrainCollectorOutboxInput,
   item: LocalDeviceOutboxItem,
@@ -3929,15 +3932,23 @@ function failOutboxItem(
       result.failed += 1;
       return;
     }
+    // A part of a state change is left to `giveUpOutboxItem`, which removes the other parts too.
+    if (
+      item.kind === "checkpoint" &&
+      error instanceof LocalDeviceHttpError &&
+      error.status === 413 &&
+      !queuedStateChanges(item)
+    ) {
+      // Sent again it would be refused again, and a checkpoint left in the queue stops every later read. Without it the
+      // server keeps the earlier place, so the next run reads that part again and nothing is lost.
+      input.outbox.discardRefused({ holder: input.holderId, id: item.id, leaseEpoch: item.lease_epoch });
+      process.stderr.write(
+        `The server refused a saved place as too large; the next run reads that part again. ${message}\n`
+      );
+      result.failed += 1;
+      return;
+    }
     const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
-    const isTerminalCommitRejection =
-      item.kind === "terminal_run_commit" &&
-      ((error instanceof LocalDeviceHttpError &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 408 &&
-        error.status !== 429) ||
-        error instanceof LocalDeviceReceiptValidationError);
     const isTerminal =
       isRefusedStateChange(item, error) ||
       error instanceof OutboxPayloadShapeError ||
@@ -3945,7 +3956,7 @@ function failOutboxItem(
       // to a dead-letter where the loss is visible and attributable rather
       // than burning attempts against an absent path.
       error instanceof LocalDeviceBlobSpoolMissingError ||
-      isTerminalCommitRejection ||
+      isTerminalCommitRejection(item, error) ||
       (!isExplicitTransient && item.attempt_count + 1 >= input.policy.maxAttempts);
     if (isTerminal) {
       giveUpOutboxItem(input, item, message, result);
