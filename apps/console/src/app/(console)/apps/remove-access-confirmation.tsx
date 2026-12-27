@@ -183,16 +183,15 @@ export function TechnicalRemovePackage({ action, app, retention, packageId, chil
   </form>;
 }
 
-const NEVER_SUBMITTING = { current: false };
-
 /** A question that opens in its row: its title takes the focus, and Escape or Cancel gives it back. */
-export function InlineQuestion({ title, onCancel, returnFocus, children }: {
+export function InlineQuestion({ title, onCancel, returnFocus, submitting, children }: {
   title: string;
   onCancel: () => void;
   returnFocus: ReturnFocus;
+  submitting: { current: boolean };
   children: (close: () => void) => ReactNode;
 }) {
-  const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, NEVER_SUBMITTING, returnFocus);
+  const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, submitting, returnFocus);
   return (
     <div aria-label={title} className="rr-g-stack rr-a-question" onKeyDown={onKeyDown} role="alertdialog">
       <p ref={sentenceRef} tabIndex={-1}><strong>{title}</strong></p>

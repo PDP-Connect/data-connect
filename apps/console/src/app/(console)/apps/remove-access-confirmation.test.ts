@@ -8,7 +8,7 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RemoveAccessConfirmation, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
+import { InlineQuestion, RemoveAccessConfirmation, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
 
 // The vendored button compiles with the classic JSX runtime under tests.
 (globalThis as { React?: typeof React }).React = React;
@@ -153,6 +153,32 @@ test("full-app review submits only explicit per-row choices and clears them when
     assert.equal(doc.querySelector<HTMLButtonElement>("[data-ending-submit]")!.disabled, true);
     assert.equal(doc.querySelectorAll("input:checked").length, 0);
     assert.match(doc.querySelector('[role="alert"]')!.textContent!, /New access was given while you were deciding\. Check the list again\./);
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+});
+
+test("an inline removal question cannot close while its removal is pending", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, IS_REACT_ACT_ENVIRONMENT: true });
+  const doc = dom.window.document;
+  const root = createRoot(doc.getElementById("root")!);
+  const submitting = { current: false };
+  let cancelled = 0;
+  const escape = () => doc.querySelector('[role="alertdialog"]')!.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  try {
+    await act(async () => root.render(React.createElement(InlineQuestion, {
+      title: "Remove access?", onCancel: () => { cancelled++; }, returnFocus: () => null, submitting,
+      children: (close) => React.createElement("button", { onClick: close, type: "button" }, "Cancel"),
+    })));
+    const cancel = () => doc.querySelector("button")!.click();
+    await act(async () => { escape(); cancel(); });
+    assert.equal(cancelled, 2);
+    submitting.current = true;
+    await act(async () => { escape(); cancel(); });
+    assert.equal(cancelled, 2, "the question remains open during removal");
+    submitting.current = false;
+    await act(async () => { escape(); cancel(); });
+    assert.equal(cancelled, 4, "the question can close again after removal settles");
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
 });
 

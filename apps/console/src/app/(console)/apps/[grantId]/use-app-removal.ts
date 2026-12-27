@@ -3,7 +3,7 @@ import type { AppAccessRemovalFailure } from "../app-action-words.ts";
 import { useRouter } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AppAccessSourceIdentity, EndingDisposition } from "../../lib/ref-client.ts";
 import { removeAppAction, type RemoveAppInput } from "../remove-app-action.ts";
 
@@ -35,6 +35,7 @@ export function useAppRemoval(
   );
   const [removed, setRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   const [earlierRemovals, setEarlierRemovals] = useState<ReadonlyMap<string, EarlierRemoval>>(() => new Map());
 
   function setQuestion(key: string | null) {
@@ -46,17 +47,22 @@ export function useAppRemoval(
     input: RemoveAppInput,
     onResult: (result: { ok: boolean; failureReason?: AppAccessRemovalFailure | null }) => void,
   ) {
+    submitting.current = true;
     setBusy(true);
-    const result = practice
-      ? { ok: true }
-      : await removeAppAction(input).catch(() => ({
-          ok: false,
-          failureReason: "unknown" as const,
-        }));
-    onResult(result);
-    setBusy(false);
-    if (!practice) router.refresh();
-    return "failureReason" in result ? result.failureReason : null;
+    try {
+      const result = practice
+        ? { ok: true }
+        : await removeAppAction(input).catch(() => ({
+            ok: false,
+            failureReason: "unknown" as const,
+          }));
+      onResult(result);
+      if (!practice) router.refresh();
+      return "failureReason" in result ? result.failureReason : null;
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   }
 
   /** `only` narrows the removal to some of this app's registrations. */
@@ -118,7 +124,7 @@ export function useAppRemoval(
 
   return {
     completeReviewedRemoval, completeRecordedAnswer,
-    question, setQuestion, error, removed, busy, remove,
+    question, setQuestion, error, removed, busy, submitting, remove,
     earlierRemovals, confirmEarlier, cancelEarlier: () => setEarlierRemovals(closeEarlierConfirmations), removeEarlier,
   };
 }
