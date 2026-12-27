@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 export interface CollectorRunLock {
-  release(): void;
+  release: () => void;
 }
 
 /** SQLITE_BUSY, possibly with extended bits above the low byte. */

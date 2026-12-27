@@ -3372,25 +3372,12 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
     iterationsLeft -= 1;
     throwIfAborted(input.abortSignal);
     const remainingMs = Math.min(endsAtMs, idleEndsAtMs) - Date.now();
-    if (remainingMs <= 0) {
-      result.durationBudgetExceeded = true;
+    const claimed = remainingMs > 0 ? await claimOrWait(input, remainingMs) : "out_of_time";
+    if (typeof claimed === "string") {
+      result.durationBudgetExceeded = claimed === "out_of_time";
       return result;
     }
-    const pauseMs = input.pacing.resumeAtMs - Date.now();
-    const claimed = pauseMs > 0 ? [] : claimReadyOutboxItems(input);
     if (claimed.length === 0) {
-      const outcome =
-        pauseMs > 0 ? resolvePauseOutcome(input, pauseMs, remainingMs) : resolveEmptyClaimOutcome(input, remainingMs);
-      if (outcome.kind === "exit") {
-        return result;
-      }
-      if (outcome.kind === "budget_exceeded") {
-        result.durationBudgetExceeded = true;
-        return result;
-      }
-      if (outcome.kind === "wait") {
-        await waitMs_(outcome.waitMs, input.abortSignal);
-      }
       continue;
     }
     result.iterations += 1;
@@ -3404,6 +3391,30 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
     }
   }
   return result;
+}
+
+/** The rows to send now. None when it waited for the next ones: ask again. A word when the drain ends. */
+async function claimOrWait(
+  input: DrainRun,
+  remainingMs: number
+): Promise<LocalDeviceOutboxItem[] | "nothing_left" | "out_of_time"> {
+  const pauseMs = input.pacing.resumeAtMs - Date.now();
+  const claimed = pauseMs > 0 ? [] : claimReadyOutboxItems(input);
+  if (claimed.length > 0) {
+    return claimed;
+  }
+  const outcome =
+    pauseMs > 0 ? resolvePauseOutcome(input, pauseMs, remainingMs) : resolveEmptyClaimOutcome(input, remainingMs);
+  if (outcome.kind === "exit") {
+    return "nothing_left";
+  }
+  if (outcome.kind === "budget_exceeded") {
+    return "out_of_time";
+  }
+  if (outcome.kind === "wait") {
+    await waitMs_(outcome.waitMs, input.abortSignal);
+  }
+  return [];
 }
 
 type EmptyClaimOutcome =
