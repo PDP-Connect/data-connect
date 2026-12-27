@@ -557,7 +557,7 @@ export interface MountRsMutationContext {
   readonly resolveOwnerConnectorNamespace: (
     req: RouteRequest,
     connectorId: string | null,
-    opts?: { allowStatuses?: readonly string[]; connectorInstanceId?: string | null }
+    opts?: { allowDefaultAccount?: boolean; allowStatuses?: readonly string[]; connectorInstanceId?: string | null }
   ) => Promise<ConnectorNamespaceLike>;
 
   // Capability: resolve a connector manifest by id
