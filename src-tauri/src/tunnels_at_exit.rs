@@ -10,6 +10,8 @@
 //! The list holds process ids and not the provider, because a tunnel that is
 //! still connecting keeps its provider busy for up to 30 seconds. Windows
 //! needs none of this: there a job object ends the program with the app.
+//!
+//! A tunnel that starts while the app closes is ended as soon as it is known.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -20,7 +22,14 @@ const GRACE: Duration = Duration::from_secs(2);
 
 static RUNNING: RunningTunnels = RunningTunnels::new();
 
-struct RunningTunnels(Mutex<Vec<libc::pid_t>>);
+struct Tunnels {
+    pids: Vec<libc::pid_t>,
+    /// The app is closing. Set under the same lock as the list, so a tunnel is
+    /// either in the list that `stop_all` reads or sees this.
+    closing: bool,
+}
+
+struct RunningTunnels(Mutex<Tunnels>);
 
 /// Keeps one tunnel in the list until its owner has seen it end.
 pub(crate) struct RunningTunnel {
@@ -39,26 +48,39 @@ pub(crate) fn stop_all() {
 
 #[cfg(test)]
 pub(crate) fn ends_with_the_app(pid: u32) -> bool {
-    RUNNING.pids().contains(&(pid as libc::pid_t))
+    RUNNING.tunnels().pids.contains(&(pid as libc::pid_t))
 }
 
 impl RunningTunnels {
     const fn new() -> Self {
-        Self(Mutex::new(Vec::new()))
+        Self(Mutex::new(Tunnels {
+            pids: Vec::new(),
+            closing: false,
+        }))
     }
 
-    fn pids(&self) -> MutexGuard<'_, Vec<libc::pid_t>> {
+    fn tunnels(&self) -> MutexGuard<'_, Tunnels> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn register(&'static self, pid: u32) -> RunningTunnel {
         let pid = pid as libc::pid_t;
-        self.pids().push(pid);
+        let mut tunnels = self.tunnels();
+        tunnels.pids.push(pid);
+        // Nobody would wait for it to sign off any more.
+        if tunnels.closing && runs(pid) {
+            signal_group(pid, libc::SIGKILL);
+        }
+        drop(tunnels);
         RunningTunnel { list: self, pid }
     }
 
     fn stop_all(&self, grace: Duration) {
-        let mut left = self.pids().clone();
+        let mut left = {
+            let mut tunnels = self.tunnels();
+            tunnels.closing = true;
+            tunnels.pids.clone()
+        };
         left.retain(|&pid| runs(pid));
         for &pid in &left {
             signal_group(pid, libc::SIGTERM);
@@ -76,7 +98,7 @@ impl RunningTunnels {
 
 impl Drop for RunningTunnel {
     fn drop(&mut self) {
-        self.list.pids().retain(|&pid| pid != self.pid);
+        self.list.tunnels().pids.retain(|&pid| pid != self.pid);
     }
 }
 
@@ -145,6 +167,15 @@ mod tests {
         let mut child = program(&format!("trap '' TERM; {WAITS}"));
         let _running = list.register(child.id());
         list.stop_all(Duration::from_millis(200));
+        assert_eq!(child.wait().expect("its end").signal(), Some(libc::SIGKILL));
+    }
+
+    #[test]
+    fn a_tunnel_that_starts_while_the_app_closes_is_ended() {
+        let list = list();
+        list.stop_all(Duration::ZERO);
+        let mut child = program(WAITS);
+        let _running = list.register(child.id());
         assert_eq!(child.wait().expect("its end").signal(), Some(libc::SIGKILL));
     }
 
