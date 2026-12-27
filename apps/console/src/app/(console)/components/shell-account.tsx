@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
@@ -46,12 +46,32 @@ function serverConfirmedAccount(answer: unknown, scope: AccountScope | null): Ow
   return account.preferencesScope === scope.preferencesScope && kind === scope.kind ? account : null;
 }
 
+/**
+ * The shell's content area scrolls, not the window, so the browser does not keep its place. When the gate
+ * stands in for the page the area is short and falls back to its top. Once the same page is shown again,
+ * put the reader back where they were.
+ */
+function useKeptReadingPlace(shown: boolean) {
+  const place = useRef<{ page: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const content = document.querySelector<HTMLElement>(".rr-content");
+    if (!shown || !content) return;
+    if (place.current?.page === window.location.pathname) content.scrollTop = place.current.top;
+    const remember = () => {
+      place.current = { page: window.location.pathname, top: content.scrollTop };
+    };
+    content.addEventListener("scroll", remember, { passive: true });
+    return () => content.removeEventListener("scroll", remember);
+  }, [shown]);
+}
+
 export function OwnerAccountGate({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
   const status = useContext(OwnerAccountStatusContext);
   const account = useContext(OwnerAccountContext);
   const expectedScope = useContext(OwnerAccountScopeContext);
   const kind = account?.csrfToken === null ? "open" : account ? "signed" : null;
   const scopeConfirmed = Boolean(account && expectedScope && account.preferencesScope === expectedScope.preferencesScope && kind === expectedScope.kind);
+  useKeptReadingPlace(scopeConfirmed && !status.signedOut && !status.rememberedView && !status.unavailable && !status.checking);
   if (status.signedOut) return <section><a className={buttonClass({ tone: "filled" })} href="/owner/login">Sign in</a></section>;
   if (status.rememberedView) return <section><a href="/explore">Explore</a></section>;
   if (status.unavailable) {
@@ -103,7 +123,15 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
-  const expectedScope = useContext(OwnerAccountScopeContext);
+  // Every refresh of the page hands the scope down as a new object. Only a scope that says something else
+  // starts the check below again: a restart can take the page away while it asks.
+  const scope = useContext(OwnerAccountScopeContext);
+  const scopeKind = scope?.kind;
+  const scopeName = scope?.preferencesScope;
+  const expectedScope = useMemo<AccountScope | null>(
+    () => scopeKind && scopeName ? { kind: scopeKind, preferencesScope: scopeName } : null,
+    [scopeKind, scopeName],
+  );
   const confirmed = useContext(ConfirmedOwnerAccountContext);
   const serverAnswer = useContext(ServerAccountAnswerContext);
   // The server's own read of this request's session. The page is drawn from it, and the first check

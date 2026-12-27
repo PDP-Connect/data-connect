@@ -46,10 +46,15 @@ function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kin
   previousFetch = globalThis.fetch;
   globalThis.fetch = fetcher;
   root = createRoot(host);
+  draw(scope, answer, onSessionChange);
+  return dom.window;
+}
+
+function draw(scope: { kind: "open" | "signed"; preferencesScope: string } | null, answer: unknown, onSessionChange?: () => void) {
   act(() => root?.render(
     <OwnerAccountScopeBoundary answer={answer} scope={scope}>
       <OwnerAccountProvider onSessionChange={onSessionChange}>
-        <main>
+        <main className="rr-content">
           <OwnerAccountGate onRetry={() => undefined}>
             <h1>Home content</h1>
             <PreferenceScopeProbe />
@@ -61,7 +66,6 @@ function mount(fetcher: typeof fetch, onSessionChange?: () => void, scope: { kin
       </OwnerAccountProvider>
     </OwnerAccountScopeBoundary>
   ));
-  return dom.window;
 }
 
 function changeVisibility(state: "hidden" | "visible") {
@@ -167,6 +171,80 @@ test("a signed-in browser with no CSRF cookie starts from no answer and reaches 
   assert.equal(requests, 2, "the account is checked again when the page returns");
   assert.match(host?.textContent ?? "", /Home content/);
   assert.equal(changed, 0, "no reload: both answers carry the token the browser now holds");
+});
+
+test("a page opened without a CSRF cookie stays drawn through every refresh of its data", async () => {
+  // The page has no starting account, so its first check is a foreground one. Each refresh then hands down
+  // the same scope as a new object, which is not a reason to check from the start and take the page away.
+  let requests = 0;
+  mount((async () => {
+    requests += 1;
+    return Response.json(mayaAnswer);
+  }) as typeof fetch);
+  await flush();
+  const drawn = host?.querySelector("h1");
+  assert.ok(drawn);
+  for (let refresh = 0; refresh < 3; refresh += 1) {
+    draw({ kind: "signed", preferencesScope: "scope-maya" }, mayaAnswer);
+    assert.equal(host?.querySelector("h1"), drawn, "the page is still there, not drawn again");
+    await flush();
+  }
+  assert.equal(host?.querySelector("h1"), drawn);
+  assert.equal(requests, 1);
+});
+
+test("a refresh that names another account still takes the page away", async () => {
+  let changed = 0;
+  mount((async () => Response.json(mayaAnswer)) as typeof fetch, () => { changed += 1; });
+  await flush();
+  assert.match(host?.textContent ?? "", /Home content/);
+  draw({ kind: "signed", preferencesScope: "scope-noor" }, null, () => { changed += 1; });
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+  await flush();
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+  assert.equal(changed, 1);
+});
+
+test("a page taken away while its tab slept comes back at the place it was read", async () => {
+  const browser = mount((async () => Response.json(mayaAnswer)) as typeof fetch);
+  await flush();
+  const content = host?.querySelector("main");
+  assert.ok(content);
+  act(() => {
+    content.scrollTop = 640;
+    content.dispatchEvent(new browser.Event("scroll"));
+  });
+  changeVisibility("hidden");
+  act(() => { document.dispatchEvent(new Event("freeze")); });
+  assert.doesNotMatch(host?.textContent ?? "", /Home content/);
+  // A browser moves a content area that became short to its top, and says so.
+  act(() => {
+    content.scrollTop = 0;
+    content.dispatchEvent(new browser.Event("scroll"));
+  });
+  changeVisibility("visible");
+  await flush();
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(content.scrollTop, 640);
+});
+
+test("a page reached while the account was checked starts at its own top", async () => {
+  const browser = mount((async () => Response.json(mayaAnswer)) as typeof fetch);
+  await flush();
+  const content = host?.querySelector("main");
+  assert.ok(content);
+  act(() => {
+    content.scrollTop = 640;
+    content.dispatchEvent(new browser.Event("scroll"));
+  });
+  changeVisibility("hidden");
+  act(() => { document.dispatchEvent(new Event("freeze")); });
+  content.scrollTop = 0;
+  browser.history.pushState(null, "", "/another-page");
+  changeVisibility("visible");
+  await flush();
+  assert.match(host?.textContent ?? "", /Home content/);
+  assert.equal(content.scrollTop, 0);
 });
 
 test("a confirming check that finds a different session replaces the page the server drew", async () => {
