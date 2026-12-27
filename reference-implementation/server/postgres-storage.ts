@@ -10348,20 +10348,26 @@ export async function ensurePostgresRecordsPlacementStatistics(
   client: PoolClient,
   log: StorageLog = NOOP_STORAGE_LOG
 ): Promise<void> {
-  const existing = await client.query<{ filled: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM pg_stats_ext s
-                     WHERE s.statistics_schemaname = current_schema()
-                       AND s.statistics_name = 'records_placement_time_stats') AS filled`
+  const existing = await client.query<{ filled: boolean; made: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_statistic_ext
+                     WHERE stxnamespace = current_schema()::regnamespace
+                       AND stxname = 'records_placement_time_stats') AS made,
+            EXISTS (SELECT 1 FROM pg_stats_ext
+                     WHERE statistics_schemaname = current_schema()
+                       AND statistics_name = 'records_placement_time_stats') AS filled`
   );
-  if (existing.rows[0]?.filled) {
+  const { filled = false, made = false } = existing.rows[0] ?? {};
+  if (filled) {
     return;
   }
   const startedAt = Date.now();
   try {
-    await inBoundedTransaction(client, [
-      `CREATE STATISTICS IF NOT EXISTS records_placement_time_stats
-         ON (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) FROM records`,
-    ]);
+    if (!made) {
+      await inBoundedTransaction(client, [
+        `CREATE STATISTICS IF NOT EXISTS records_placement_time_stats
+           ON (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) FROM records`,
+      ]);
+    }
     await inBoundedTransaction(client, ["ANALYZE records"]);
     log(`[PDPP] Record time statistics ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
   } catch (error) {
