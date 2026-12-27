@@ -32,6 +32,8 @@ import { ThemeToggle } from "../theme-toggle.tsx";
 const REPO = "https://github.com/PDP-Connect/data-connect";
 const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
 const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
+/** The README's own steps for a server on another machine: the SSH command that brings its address to this computer. */
+const SERVER_ELSEWHERE = `${REPO}/blob/main/README.md#run-on-your-own-server`;
 const CONFORMANCE = `${REPO}/blob/main/conformance/reports/assessment.md`;
 
 /** The pages of the app the site shows, from the practice scene for Sam (apps/site/notes/shots.md). */
@@ -492,7 +494,10 @@ export default async function Page() {
                 </code>
               </pre>
               <p className="site-terminal__next">
-                Then open <code>localhost:7662/setup</code> and enter the <code>setupToken</code> it printed.
+                Then open <code>localhost:7662/setup</code> and enter the <code>setupToken</code> it printed. On another machine?{" "}
+                <a className="site-inline" href={SERVER_ELSEWHERE}>
+                  Reach it over SSH
+                </a>
               </p>
             </div>
           </div>
