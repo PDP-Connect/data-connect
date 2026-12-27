@@ -373,12 +373,9 @@ function assertOwnerSubjectMatches(
 
 /**
  * A proposal carries the whole settings as they were when it was made. Once other settings take effect, confirming it
- * would undo them, so every proposal that still waits is closed with that change.
+ * would undo them, so every change of the settings in force also closes the proposals that still wait. This refuses a
+ * proposal closed that way, or one that an earlier version of this store left waiting.
  */
-const CLOSE_WAITING_SQL = `UPDATE connector_instance_config_revisions SET status = 'superseded'
-  WHERE status = 'proposed' AND connector_instance_id = `;
-
-/** Refuses a proposal that was closed that way, or that an earlier version of this store left waiting. */
 function assertNotOutdated(target: RevisionRow, pointer: CurrentPointer | null): void {
   const replaced = target.status === "superseded" || (target.status === "proposed" && Number(target.revision) < (pointer?.activeRevision ?? 0));
   if (pointer && replaced) {
@@ -413,12 +410,9 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         db.prepare(
           "UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ?"
         ).run(authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision);
-        db.prepare(`${CLOSE_WAITING_SQL}?`).run(connectorInstanceId);
-        if (pointer) {
-          db.prepare(
-            "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
-          ).run(connectorInstanceId, pointer.activeRevision);
-        }
+        db.prepare(
+          "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND (status = 'proposed' OR revision = ?)"
+        ).run(connectorInstanceId, pointer?.activeRevision ?? null);
         db.prepare(
           `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
            VALUES (?, ?, ?, ?)
@@ -505,12 +499,9 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         );
 
         if (status === "active") {
-          db.prepare(`${CLOSE_WAITING_SQL}?`).run(connectorInstanceId);
-          if (existingPointer) {
-            db.prepare(
-              "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
-            ).run(connectorInstanceId, existingPointer.activeRevision);
-          }
+          db.prepare(
+            "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND (status = 'proposed' OR revision = ?)"
+          ).run(connectorInstanceId, existingPointer?.activeRevision ?? null);
           db.prepare(
             `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
              VALUES (?, ?, ?, ?)
@@ -669,14 +660,11 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
              WHERE connector_instance_id = $3 AND revision = $4`,
             [authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision]
           );
-          await client.query(`${CLOSE_WAITING_SQL}$1`, [connectorInstanceId]);
-          if (pointer) {
-            await client.query(
-              `UPDATE connector_instance_config_revisions SET status = 'superseded'
-               WHERE connector_instance_id = $1 AND revision = $2`,
-              [connectorInstanceId, pointer.activeRevision]
-            );
-          }
+          await client.query(
+            `UPDATE connector_instance_config_revisions SET status = 'superseded'
+             WHERE connector_instance_id = $1 AND (status = 'proposed' OR revision = $2)`,
+            [connectorInstanceId, pointer?.activeRevision ?? null]
+          );
           await client.query(
             `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
              VALUES ($1, $2, $3, $4)
@@ -772,14 +760,11 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
           );
 
           if (status === "active") {
-            await client.query(`${CLOSE_WAITING_SQL}$1`, [connectorInstanceId]);
-            if (existingPointer) {
-              await client.query(
-                `UPDATE connector_instance_config_revisions SET status = 'superseded'
-                 WHERE connector_instance_id = $1 AND revision = $2`,
-                [connectorInstanceId, existingPointer.activeRevision]
-              );
-            }
+            await client.query(
+              `UPDATE connector_instance_config_revisions SET status = 'superseded'
+               WHERE connector_instance_id = $1 AND (status = 'proposed' OR revision = $2)`,
+              [connectorInstanceId, existingPointer?.activeRevision ?? null]
+            );
             await client.query(
               `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
                VALUES ($1, $2, $3, $4)
