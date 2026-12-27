@@ -14,18 +14,16 @@ const onGitHub = (name: string, version = "0.10.0") => `${RELEASES}/download/v${
 const PUBLISHED = ["aarch64.dmg", "x86_64.dmg", "x64-setup.exe", "amd64.deb", "amd64.AppImage"];
 const SIGNED = ["aarch64_signed.dmg", "x86_64_signed.dmg"];
 
-const feed = (tags: readonly string[]) =>
-  `<feed>${tags.map((tag) => `<entry><link rel="alternate" type="text/html" href="${RELEASES}/tag/${tag}"/><content type="html">See &lt;a href=&quot;${RELEASES}/tag/v0.1.0&quot;&gt;</content></entry>`).join("")}</feed>`;
-
 /**
- * GitHub's public release addresses: the latest release (v0.10.0, with `names`) redirects to its tag; a file redirects when it exists; the feed names every
- * release. `odd` replaces the answer for one file of v0.10.0, for "latest" or for "feed". `others` are the other releases' files, by tag, in the feed's order.
+ * GitHub's public release addresses: the latest release (v0.10.0, with `names`) redirects to its tag; a file redirects when it exists; the fallback history API names every
+ * release. `odd` replaces the answer for one file of v0.10.0, for "latest" or for "feed". `others` are the other releases' files, by tag, in the history's order.
  */
-function github(names: readonly string[], odd: Readonly<Record<string, number>> = {}, others: Readonly<Record<string, readonly string[]>> = {}): { calls: string[]; fetch: FetchFn } {
+function github(names: readonly string[], odd: Readonly<Record<string, number>> = {}, others: Readonly<Record<string, readonly string[]>> = {}, prereleases: readonly string[] = []): { calls: string[]; fetch: FetchFn } {
   const calls: string[] = [];
   const fetch: FetchFn = async (url, init) => {
     calls.push(url);
-    if (url === `${RELEASES}.atom`) return odd.feed ? new Response(null, { status: odd.feed }) : new Response(feed(["v0.10.0", ...Object.keys(others)]));
+    if (url === "https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=10")
+      return odd.feed ? new Response(null, { status: odd.feed }) : Response.json(["v0.10.0", ...Object.keys(others)].map((tag_name) => ({ tag_name, draft: false, prerelease: prereleases.includes(tag_name) })));
     assert.deepEqual(init, { method: "HEAD", redirect: "manual" }, "a file is never downloaded to see whether it exists");
     const to = (location: string) => new Response(null, { headers: { Location: location }, status: 302 });
     if (url === `${RELEASES}/latest`) return odd.latest ? new Response(null, { status: odd.latest }) : to(`${RELEASES}/tag/v0.10.0`);
@@ -45,7 +43,7 @@ const mac = (version: string) => ({ macApple: { url: file("aarch64_signed.dmg", 
 test("a release with its signed Mac files gives everything itself, and the releases before it are not read", async () => {
   const upstream = github(ALL, { feed: 429 });
   assert.deepEqual(await fetchDownloads(upstream.fetch), { ...OTHERS, ...mac("0.10.0") });
-  assert.ok(!upstream.calls.includes(`${RELEASES}.atom`));
+  assert.ok(!upstream.calls.includes("https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=10"));
 });
 
 test("until a release is signed a Mac gets the newest signed files, and the others the new release", async () => {
@@ -197,4 +195,9 @@ test("a download address that names none of our files is the site's own answer, 
 
 test("behind the password a download address needs it too", async () => {
   assert.equal((await follow(file("aarch64.dmg"), () => assert.fail("not asked"), { ...env, SITE_GATE: "password", SITE_PASSWORD: "open sesame" })).status, 401);
+});
+
+test("the signed fallback never selects a waiting or historical prerelease", async () => {
+  const upstream = github(PUBLISHED, {}, { "v0.9.10": ALL, "v0.9.9": ALL }, ["v0.9.10"]);
+  assert.deepEqual(await fetchDownloads(upstream.fetch), { ...OTHERS, ...mac("0.9.9") });
 });

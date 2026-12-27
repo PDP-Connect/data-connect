@@ -36,6 +36,8 @@ function world({ alreadySigned = false } = {}) {
         asset(ARM, digest(1)),
         asset(INTEL, digest(2)),
         asset("DataConnect_1.2.3_amd64.deb", digest(3)),
+        asset("app.AppImage",digest(6)),
+        asset("app-setup.exe",digest(7)),
       ],
     },
     signed: {
@@ -75,6 +77,10 @@ function world({ alreadySigned = false } = {}) {
     },
     publicDigest: async url =>
       w.ours.assets.find(a => a.browser_download_url === url).digest,
+    releases:()=>[structuredClone(w.ours)],
+    latest:()=>w.ours.tag_name,
+    setLatest(){throw Error("unexpected Latest change")},
+    updateSite(){},
   }
   return w
 }
@@ -90,7 +96,7 @@ test("signs, then adds both files and keeps the originals", async () => {
     `add ${ARM_SIGNED}`,
     `add ${INTEL_SIGNED}`,
   ])
-  assert.deepEqual(w.ours.assets.slice(0, 3), originals)
+  assert.deepEqual(w.ours.assets.slice(0, originals.length), originals)
 })
 
 test("a second run changes nothing and starts no signing", async () => {
@@ -231,3 +237,119 @@ test("fails when an original file changed meanwhile", async () => {
 for (const tag of ["", "1.2.3", "main", "v1.2.3; echo"])
   test(`refuses the tag ${JSON.stringify(tag)}`, () =>
     assert.rejects(publishSignedMacos(tag, world().io), /Expected a tag/))
+
+const waitingMarker = "<!-- dataconnect:waiting-for-signed-macos -->"
+function waitingWorld() {
+  const w = world({ alreadySigned: true })
+  Object.assign(w.ours, { prerelease: true, body: "Notes\n\n" + waitingMarker })
+  const prior = {
+    ...structuredClone(w.ours),
+    tag_name: "v1.2.2",
+    prerelease: false,
+    body: "Old",
+    assets: [
+      ...w.ours.assets,
+      w.asset(ARM_SIGNED.replace("1.2.3", "1.2.2"), digest(4)),
+      w.asset(INTEL_SIGNED.replace("1.2.3", "1.2.2"), digest(5)),
+    ],
+  }
+  w.other = [prior]
+  w.latest = "v1.2.2"
+  w.finalizations = []
+  Object.assign(w.io, {
+    releases: () => structuredClone([w.ours, ...w.other]),
+    completeRelease(tag, body) {
+      assert.equal(tag, w.ours.tag_name)
+      w.ours.prerelease = false
+      w.ours.body = body
+      w.finalizations.push("full " + tag)
+    },
+    latest: () => w.latest,
+    setLatest(tag) {
+      w.latest = tag
+      w.finalizations.push("latest " + tag)
+    },
+    updateSite() {
+      w.finalizations.push("site")
+    },
+  })
+  return w
+}
+test("a marked waiting version becomes full only after signed files verify, then Latest and site", async () => {
+  const w = waitingWorld()
+  await publishSignedMacos(w.ours.tag_name, w.io)
+  assert.deepEqual(w.finalizations, ["full v1.2.3", "latest v1.2.3", "site"])
+  assert.equal(w.ours.prerelease, false)
+  assert.equal(w.ours.body, "Notes")
+})
+test("crash after making full, before Latest, is repaired by the next invocation", async () => {
+  const w = waitingWorld(),
+    setLatest = w.io.setLatest
+  w.io.setLatest = () => {
+    throw Error("interruption")
+  }
+  await assert.rejects(
+    publishSignedMacos(w.ours.tag_name, w.io),
+    /interruption/
+  )
+  assert.equal(w.ours.prerelease, false)
+  assert.equal(w.latest, "v1.2.2")
+  w.io.setLatest = setLatest
+  await publishSignedMacos(w.ours.tag_name, w.io)
+  assert.equal(w.latest, w.ours.tag_name)
+  assert.equal(w.finalizations.filter(x => x.startsWith("full")).length, 1)
+})
+test("late signing of N never replaces signed full N+1; unmarked historical pre-release excluded", async () => {
+  const w = waitingWorld()
+  const newer = { ...structuredClone(w.other[0]), tag_name: "v1.2.4" }
+  for (const asset of newer.assets)
+    asset.name = asset.name.replace("1.2.2", "1.2.4")
+  w.other.push(newer, {
+    ...structuredClone(newer),
+    tag_name: "v9.0.0",
+    prerelease: true,
+  })
+  w.latest = "v1.2.4"
+  await publishSignedMacos(w.ours.tag_name, w.io)
+  assert.equal(w.ours.prerelease, false)
+  assert.equal(w.latest, "v1.2.4")
+  assert.ok(!w.finalizations.includes("latest v1.2.3"))
+})
+test("an old unmarked pre-release is not promoted", async () => {
+  const w = waitingWorld()
+  w.ours.body = "Historic release"
+  await assert.rejects(
+    publishSignedMacos(w.ours.tag_name, w.io),
+    /unmarked|waiting/i
+  )
+  assert.equal(w.ours.prerelease, true)
+  assert.deepEqual(w.finalizations, [])
+})
+
+test("a concurrent Latest change is corrected once, then an error asks for a rerun", async () => {
+  const w = waitingWorld()
+  const real = w.io.setLatest
+  let changes = 0
+  w.io.setLatest = tag => {
+    changes++
+    real(tag)
+    w.latest = "v1.2.2"
+  }
+  await assert.rejects(
+    publishSignedMacos(w.ours.tag_name, w.io),
+    /run finalize again/
+  )
+  assert.equal(changes, 2)
+  assert.ok(!w.finalizations.includes("site"))
+})
+test("failed public digest leaves the marked waiting version and old Latest", async () => {
+  const w = waitingWorld()
+  w.io.publicDigest = async () => digest(9)
+  await assert.rejects(
+    publishSignedMacos(w.ours.tag_name, w.io),
+    /downloads as/
+  )
+  assert.equal(w.ours.prerelease, true)
+  assert.equal(w.latest, "v1.2.2")
+  assert.deepEqual(w.finalizations, [])
+})
