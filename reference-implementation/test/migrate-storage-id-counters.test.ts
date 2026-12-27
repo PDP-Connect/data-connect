@@ -10,6 +10,7 @@ import {
   discoverCopiedIdCounters,
   type IdCounter,
 } from "../scripts/migrate-storage/id-counters.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const ident = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const key = (table: string, column: string) => JSON.stringify([table, column]);
@@ -76,18 +77,17 @@ test("an unowned nextval generator fails before any sequence is modified", async
   await assert.rejects(alignCopiedIdCounters(client, ["copied"]), /No owned sequence found/);
 });
 
-const postgresSkip = process.env.PDPP_TEST_POSTGRES_URL
+const postgresSkip = configuredPostgresTestUrl
   ? false : "requires the dedicated PostgreSQL test runner";
 
-async function testUrl(): Promise<string> {
-  const { configuredPostgresTestUrl } = await import("./helpers/postgres-test-urls.ts");
+function testUrl(): string {
   assert.ok(configuredPostgresTestUrl, "verified dedicated test database");
   return configuredPostgresTestUrl;
 }
 
 test("real PostgreSQL: copied serial and identities, quoted schemas, high/empty counter, retry", { skip: postgresSkip }, async () => {
   const { Pool } = await import("pg");
-  const pool = new Pool({ connectionString: await testUrl() });
+  const pool = new Pool({ connectionString: testUrl() });
   const client = await pool.connect();
   const schema = 'counter "fixture ' + randomUUID();
   const other = 'untouched "fixture ' + randomUUID();
@@ -160,7 +160,7 @@ test("real PostgreSQL: copied serial and identities, quoted schemas, high/empty 
 });
 
 test("real created DataConnect schema: catalog discovery covers every serial/default-nextval and identity column", { skip: postgresSkip }, async () => {
-  const url = await testUrl();
+  const url = testUrl();
   // Use the repository's canonical schema bootstrap on the verified dedicated
   // test database. Only read catalog metadata; never reset its actual counters.
   const { initDb, closeDb } = await import("../server/db.ts");
