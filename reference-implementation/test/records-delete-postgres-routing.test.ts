@@ -46,6 +46,9 @@ import {
 } from "../server/postgres-storage.ts";
 import { deleteAllRecords, deleteAllRecordsForConnector } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -116,7 +119,7 @@ if (POSTGRES_URL) {
 
       // Seed two streams under the same connector. The connector-wide
       // invalidation must reach both.
-      await postgresIngestRecord(storageTarget, {
+      await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: {
           id: "spotify:artist:owner-real-1",
           name: "Real Owner Artist 1",
@@ -127,7 +130,7 @@ if (POSTGRES_URL) {
         op: "upsert",
         stream: streamA,
       });
-      await postgresIngestRecord(storageTarget, {
+      await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: {
           id: "spotify:artist:owner-real-2",
           name: "Real Owner Artist 2",
@@ -138,7 +141,7 @@ if (POSTGRES_URL) {
         op: "upsert",
         stream: streamA,
       });
-      await postgresIngestRecord(storageTarget, {
+      await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: {
           id: "spotify:track:owner-real-1",
           name: "Saved Track 1",
@@ -237,21 +240,21 @@ if (POSTGRES_URL) {
 
       // Seed two streams. The per-stream delete must drop the target and
       // leave the sibling untouched.
-      await postgresIngestRecord(storageTarget, {
+      await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: { id: "a-1", name: "Target A1", source_updated_at: "2026-04-25T00:00:00.000Z" },
         emitted_at: "2026-04-25T00:00:00.000Z",
         key: "a-1",
         op: "upsert",
         stream: streamTarget,
       });
-      await postgresIngestRecord(storageTarget, {
+      await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: { id: "a-2", name: "Target A2", source_updated_at: "2026-04-25T00:00:00.000Z" },
         emitted_at: "2026-04-25T00:00:00.000Z",
         key: "a-2",
         op: "upsert",
         stream: streamTarget,
       });
-      await postgresIngestRecord(storageTarget, {
+      await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: { id: "s-1", name: "Sibling S1", saved_at: "2026-04-25T00:00:00.000Z" },
         emitted_at: "2026-04-25T00:00:00.000Z",
         key: "s-1",

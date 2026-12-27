@@ -4161,6 +4161,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     if (startRecoveryOnly) {
       data.recovery_only = true;
     }
+    if (startScope.streams.some((stream) => stream.resources?.length)) {
+      data.named_records_only = true;
+    }
     if (reason) {
       data.reason = reason;
     }

@@ -242,6 +242,9 @@ function deviceRecord(
   };
 }
 
+/** A deletion that names a stored record as its new form applies at once; any other waits for the end of the sync. */
+const replacedBy = (key: string, record: DeviceRecord) => ({ ...record, replaced_by: [key] });
+
 interface DirectRecord {
   data: Record<string, unknown>;
   emitted_at: string;
@@ -2009,13 +2012,18 @@ async function runDuplicateAndNewerWriterOracle(driver: Driver): Promise<void> {
       "upsert-to-delete",
       [
         deviceRecord("duplicate-delete", "A"),
-        deviceRecord("duplicate-delete", "", { op: "delete", timestamp: "2026-07-16T12:00:01.000Z" }),
+        replacedBy("new-form", deviceRecord("duplicate-delete", "", { op: "delete", timestamp: "2026-07-16T12:00:01.000Z" })),
       ],
       { content: null, deleted: true, key: "duplicate-delete", newerContent: "newer direct revival" },
     ],
   ];
   await runSerial(cases, async ([label, records, expected]) => {
     const device = await enrollConfiguredDevice(driver, `duplicate-${label}`);
+    const before = expected.deleted ? 1 : 0;
+    if (before) {
+      await ingestRecord(driver.target(device.connector_instance_id), directRecord("new-form", "new form"));
+      await within(waitForDeferredIndexWorkToDrain(), "the new form is indexed");
+    }
     const request = batch(device, nextId(`duplicate-${label}`), records);
     const notifications: ClientEventNotification[] = [];
     const failurePoints = ["after-lexical-index", "after-semantic-index"];
@@ -2047,9 +2055,9 @@ async function runDuplicateAndNewerWriterOracle(driver: Driver): Promise<void> {
       "the durable record must exist before the newer write"
     );
     assert.equal(beforeNewer.deleted, expected.deleted);
-    assert.equal(beforeNewer.version, 2);
+    assert.equal(beforeNewer.version, before + 2);
     assert.equal(await driver.changes(device.connector_instance_id, expected.key), 2);
-    assert.deepEqual(notificationVersions(notifications), [1, 2]);
+    assert.deepEqual(notificationVersions(notifications), [before + 1, before + 2]);
     // Lexical and semantic publish inside ONE atomic version-gated
     // transaction per record (see harden-connector-instance-write-fence-
     // transaction-native): the injected fault fires during the UNLOCKED
@@ -2081,7 +2089,7 @@ async function runDuplicateAndNewerWriterOracle(driver: Driver): Promise<void> {
         await driver.record(device.connector_instance_id, expected.key),
         "record must exist after the newer write"
       ).version,
-      3
+      before + 3
     );
     for (let round = 0; round < 20; round += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: bounded reconcile rounds intentionally observe prior state.
@@ -2112,11 +2120,11 @@ async function runDuplicateAndNewerWriterOracle(driver: Driver): Promise<void> {
         deleted: final.deleted,
         version: final.version,
       },
-      { changes: 3, content: expected.newerContent, deleted: false, version: 3 }
+      { changes: 3, content: expected.newerContent, deleted: false, version: before + 3 }
     );
     assert.deepEqual(
       notificationVersions(notifications),
-      [1, 2, 3],
+      [before + 1, before + 2, before + 3],
       "the accepted batch's replay and reconcile emit no duplicate notification"
     );
     assert.deepEqual(await driver.lexical(device.connector_instance_id, expected.key), [
@@ -3427,6 +3435,7 @@ async function runVersionCasOracle(driver: Driver): Promise<void> {
         // direct upsert lands inside the gap. The device's stale
         // delete-publish must not remove the direct writer's live content.
         await ingestRecord(target(device), directRecord(key, "seed"));
+        await ingestRecord(target(device), directRecord("new-form", "new form"));
         await within(waitForDeferredIndexWorkToDrain(), "seed publish drains");
         const devicePausedAfterDurablePhase = deferred<void>();
         const releaseDevice = deferred<void>();
@@ -3438,7 +3447,7 @@ async function runVersionCasOracle(driver: Driver): Promise<void> {
         });
         let deviceResult: JsonResponse | undefined;
         try {
-          const request = batch(device, nextId(`${caseName}`), [deviceRecord(key, "", { op: "delete" })]);
+          const request = batch(device, nextId(`${caseName}`), [replacedBy("new-form", deviceRecord(key, "", { op: "delete" }))]);
           const devicePromise = driver.ingest(device, request).then((result) => {
             deviceResult = result;
             return result;
@@ -3941,7 +3950,7 @@ function mixedGroupBatch(): DeviceRecord[] {
     ...Array.from({ length: 13 }, (_, index) => deviceRecord(`old-${index + 7}`, `changed text ${index}`, at(index))),
     ...fresh.slice(0, 90),
     deviceRecord("new-3", "a second text for the same key", at(200)),
-    deviceRecord("new-4", null, { ...at(201), op: "delete" }),
+    replacedBy("old-0", deviceRecord("new-4", null, { ...at(201), op: "delete" })),
     deviceRecord("new-5", "", at(202)),
     ...fresh.slice(90),
     deviceRecord("new-4", "back again", at(203)),
@@ -3951,7 +3960,7 @@ function mixedGroupBatch(): DeviceRecord[] {
 async function groupSeed(driver: Driver, device: EnrolledDevice): Promise<void> {
   const seed = Array.from({ length: 20 }, (_, index) => deviceRecord(`old-${index}`, `old text ${index}`));
   assert.equal((await driver.ingest(device, batch(device, nextId("seed"), seed))).status, 201);
-  const gone = deviceRecord("old-5", null, { op: "delete", timestamp: "2026-07-16T13:00:00.000Z" });
+  const gone = replacedBy("old-0", deviceRecord("old-5", null, { op: "delete", timestamp: "2026-07-16T13:00:00.000Z" }));
   assert.equal((await driver.ingest(device, batch(device, nextId("seed"), [gone], 2))).status, 201);
   await deleteRecord(driver.target(device.connector_instance_id), "messages", "old-6");
 }

@@ -475,6 +475,33 @@ restore the backup you made before the upgrade,
 What was synced after that backup is not in it. Access you ended and data you deleted after
 that backup come back too: end or delete them again.
 
+### Moving from PostgreSQL 16 to 18
+
+For a new server the example `.env` chooses 18. A server whose existing
+`.env` has no `PDPP_POSTGRES_IMAGE` stays on 16; keep the old file.
+PostgreSQL 16 is supported until [November 2028](https://www.postgresql.org/support/versioning/).
+
+Use the [backup and restore steps](../../README.md#update-a-docker-compose-server)
+to restore into a new Compose project, with the current Compose file and
+`PDPP_POSTGRES_IMAGE=pgvector/pgvector:pg18` in its new `.env`. The data volume
+name and mount path have not changed. Leave the previous project and its
+volume intact; allow enough disk for two copies of the database and its backup.
+The restore into a fresh database was tried on disposable machines, not timed
+on a large database. Verify the restored records, files and access settings.
+
+For an early rollback, stop the new project, restore the old settings and
+start the old project on its untouched volume. Follow
+[After you restore a backup](#after-you-restore-a-backup). Data collected only
+on the new project is not in that volume.
+
+For a later rollback, PostgreSQL cannot open its newer data directory with
+version 16. The tested small-database path was a **plain text** dump made by
+PostgreSQL 18, removing the `SET transaction_timeout` line, and restoring
+into an empty 16 database (a separately named project). This is not a
+general backwards-compatibility guarantee: keep the 18 backup and volume,
+check the dump and restore errors, and verify the data before using it.
+Do not restore over an existing database.
+
 ### Back up regularly
 
 Updates are not the only risk: a disk can fail. Make a backup with step 2 of the update

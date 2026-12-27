@@ -166,7 +166,8 @@ test("the START envelope is readable only after its complete write", () => {
 
 // A connector that completes immediately on START so run-now returns a 202
 // handle and the run drains without lingering on teardown.
-function buildImmediateConnectorFixture(tmpDir: string, emitRecord = false): ConnectorFixture {
+// `waits` leaves the run going, so a test can stop it. It ends by itself in the end: a stop that fails must not hang the suite.
+function buildImmediateConnectorFixture(tmpDir: string, emitRecord = false, waits = false): ConnectorFixture {
   const path = join(tmpDir, "connector.mjs");
   const startPath = join(tmpDir, "start.json");
   const record = emitRecord
@@ -187,6 +188,7 @@ rl.on('line', (line) => {
   if (msg.type === 'START') {
     publishStartEnvelope(${JSON.stringify(startPath)}, msg, { writeFileSync, renameSync });
     ${record}
+    if (${waits}) { setTimeout(() => process.exit(1), 20000); return; }
     process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: ${emitRecord ? 1 : 0} }) + '\\n');
     rl.close();
     process.exit(0);
@@ -206,10 +208,10 @@ interface ServerHandles {
 
 async function withServer(
   fn: (handles: ServerHandles) => Promise<void>,
-  options: { emitRecord?: boolean; ownerAuthPassword?: string; reachabilityContract?: ReachabilityContract } = {}
+  options: { emitRecord?: boolean; ownerAuthPassword?: string; reachabilityContract?: ReachabilityContract; waits?: boolean } = {}
 ): Promise<void> {
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-owner-run-"));
-  const connectorFixture = buildImmediateConnectorFixture(tmpDir, options.emitRecord);
+  const connectorFixture = buildImmediateConnectorFixture(tmpDir, options.emitRecord, options.waits);
   const server = await startServer({
     asPort: 0,
     connectorPathResolver: () => connectorFixture.path,
@@ -780,6 +782,41 @@ test("/mcp continues to reject owner-agent bearers after run control lands", asy
     assert.equal(body?.error?.code, "permission_error");
     assert.match(body?.error?.message ?? "", REGEXP_1);
   });
+});
+
+test("an owner agent starts a sync, watches it, stops it and reads that it was stopped", async () => {
+  await withServer(async ({ asUrl, rsUrl, startPath }) => {
+    const spotify = await registerConnector(asUrl, loadReferenceManifest("spotify"));
+    await seedInstance({
+      connectorId: mustCanonicalConnectorKey(spotify.connector_id),
+      connectorInstanceId: "cin_stop",
+      displayName: "Spotify to stop",
+      sourceBindingKey: "stop",
+    });
+    const ownerToken = await issueOwnerToken(asUrl);
+    const started = await postRun(rsUrl, ownerToken, "/v1/owner/connections/cin_stop/run");
+    assert.equal(started.status, 202, JSON.stringify(started.body));
+    const path = `/v1/owner/runs/${started.body?.run_id}`;
+    const read = async () =>
+      (await fetchJson(`${rsUrl}${path}`, { headers: { Authorization: `Bearer ${ownerToken}` } })).body as unknown as {
+        cause: { reason: string; sentence: string } | null;
+        status: string;
+      };
+    for (let i = 0; i < 200 && !existsSync(startPath); i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal((await read()).status, "active");
+    assert.equal((await postRun(rsUrl, ownerToken, `${path}/cancel`)).status, 202);
+    let after = await read();
+    for (let i = 0; i < 400 && after.status === "active"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      after = await read();
+    }
+    assert.equal(after.status, "cancelled");
+    assert.match(after.cause?.reason ?? "", /^owner_cancel/u);
+    assert.equal(after.cause?.sentence, "This sync was stopped.");
+    const again = await postRun(rsUrl, ownerToken, `${path}/cancel`);
+    assert.equal(again.status, 409, "a second stop finds it ended");
+    assert.equal(again.body?.error?.code, "run_already_terminal");
+  }, { waits: true });
 });
 
 test("owner-agent control document advertises run_connection as supported with a run URL", async () => {

@@ -2282,7 +2282,7 @@ function buildOwnerReadGrantForManifest(manifest: ManifestLike): GrantLike {
 }
 
 /** The person of an owner's request, from the token that was checked. The only place here that makes this scope. */
-function ownerTokenScope(req: RouteRequest): PersonScope {
+export function ownerTokenScope(req: Pick<RouteRequest, "tokenInfo">): PersonScope {
   return personScopeFromOwnerToken(req);
 }
 

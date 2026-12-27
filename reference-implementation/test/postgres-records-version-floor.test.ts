@@ -38,6 +38,9 @@ import { closeDb, initDb } from "../server/db.ts";
 import { postgresIngestRecord } from "../server/postgres-records.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -144,7 +147,7 @@ if (POSTGRES_URL) {
       // A genuinely changed write. With the pre-fix allocator this would
       // return laggingCounter + 1 === terminalVersion, colliding with the
       // existing record_changes anchor on the PK and rejecting the row.
-      const changed = await postgresIngestRecord(storageTarget, {
+      const changed = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: { ...data, state: "closed" },
         emitted_at: "2026-05-26T13:00:00.000Z",
         key: recordKey,
@@ -262,7 +265,7 @@ if (POSTGRES_URL) {
       );
 
       // Source resends cold's byte-identical payload → unanchored self-heal.
-      const healed = await postgresIngestRecord(storageTarget, {
+      const healed = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: coldData,
         emitted_at: "2026-05-26T11:00:00.000Z",
         key: coldKey,
@@ -316,7 +319,7 @@ if (POSTGRES_URL) {
       const storageTarget = { connectorId, connectorInstanceId };
       const base = { id: recordKey, n: 0 };
 
-      const first = await postgresIngestRecord(storageTarget, {
+      const first = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: base,
         emitted_at: "2026-05-26T12:00:00.000Z",
         key: recordKey,
@@ -326,7 +329,7 @@ if (POSTGRES_URL) {
       assert.equal(first.changed, true);
       assert.equal(await readCurrentVersion(connectorInstanceId, stream, recordKey), 1, "first allocation is 1");
 
-      const second = await postgresIngestRecord(storageTarget, {
+      const second = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: { ...base, n: 1 },
         emitted_at: "2026-05-26T12:01:00.000Z",
         key: recordKey,
@@ -336,7 +339,7 @@ if (POSTGRES_URL) {
       assert.equal(second.changed, true);
       assert.equal(await readCurrentVersion(connectorInstanceId, stream, recordKey), 2, "monotonic +1");
 
-      const third = await postgresIngestRecord(storageTarget, {
+      const third = await postgresIngestRecord(TEST_SCOPE, storageTarget, {
         data: { ...base, n: 2 },
         emitted_at: "2026-05-26T12:02:00.000Z",
         key: recordKey,

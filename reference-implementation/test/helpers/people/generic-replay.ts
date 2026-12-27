@@ -1578,6 +1578,8 @@ function build(
 			cause: "provider_deleted_upstream",
 			scope: "total",
 		};
+	if (template.endsWith("/requested-deletions"))
+		body = { answer: "remove", shown_until: "2100-01-01T00:00:00.000Z" };
 	if (template.endsWith("/coverage-horizon"))
 		body = { basis: "provider_confirmed", reason: "provider_retention_policy" };
 	if (/\/state$/.test(template) && method === "PUT")

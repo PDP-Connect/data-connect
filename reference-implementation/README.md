@@ -670,7 +670,7 @@ The supported Docker path is a root-level Compose assembly for the live
 reference stack. The quickest self-hosted path uses the public GHCR images:
 
 ```bash
-cp .env.docker.example .env.docker
+cp -n .env.docker.example .env.docker  # -n keeps the settings of a server that you already have
 # Set PDPP_OWNER_PASSWORD and PDPP_CREDENTIAL_ENCRYPTION_KEY in .env.docker
 # set PDPP_REFERENCE_ORIGIN in .env.docker to your deployment URL
 docker compose --env-file .env.docker pull
@@ -856,8 +856,9 @@ Alternatively, place or symlink an alternative executable at
 runtime directory is gitignored and is the default compose mount source.
 
 Update public-image deployments by pulling newer images and restarting the
-stack. This keeps the persisted SQLite DB, embedding cache, and browser profile
-volumes in place:
+stack. Keep your `.env.docker`: it holds your encryption key and the PostgreSQL
+version that wrote your data. This keeps the database, embedding cache, and
+browser profile volumes in place:
 
 ```bash
 docker compose --env-file .env.docker pull

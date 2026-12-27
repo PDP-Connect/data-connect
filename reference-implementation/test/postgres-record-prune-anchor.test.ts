@@ -12,6 +12,9 @@ import {
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -39,7 +42,7 @@ test("PostgreSQL live history pruning retains the anchor for a cold current reco
 						connectorInstanceId: "cin_gap_anchor_prune",
 					};
 					const ingest = (key: string, value: number) =>
-						postgresIngestRecord(storageTarget, {
+						postgresIngestRecord(TEST_SCOPE, storageTarget, {
 							data: { id: key, value },
 							emitted_at: "2026-10-17T00:00:00.000Z",
 							key,

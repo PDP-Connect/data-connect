@@ -833,6 +833,12 @@ export interface RefConnectorSummary {
    * `deleted_record_count` of those were deleted by the person and may come back.
    */
   records_renamed?: { readonly deleted_record_count: number };
+  /** Deletions the source asked for that are not carried out: `held` waits for the person's answer, `waiting` for the end of a complete sync. */
+  requested_deletions?: {
+    readonly decided_at: string | null;
+    readonly held: readonly { readonly count: number; readonly stored: number; readonly stream: string }[];
+    readonly waiting: number;
+  };
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;
