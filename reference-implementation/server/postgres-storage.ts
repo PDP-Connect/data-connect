@@ -15,6 +15,7 @@
 import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { statfs } from "node:fs/promises";
 import { Client, type Pool as PgPool, Pool, type PoolClient, type QueryResultRow } from "pg";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -7183,7 +7184,8 @@ async function retireGlobalSemanticEmbeddingHnswIndex(
   client: PoolClient,
   log: StorageLog,
   metadataBudgetMs: number,
-  initialRowsPerSecond: number | null
+  initialRowsPerSecond: number | null,
+  buildFailures: SemanticHnswBuildFailures
 ): Promise<void> {
   let deadline = Date.now() + metadataBudgetMs;
   await setSemanticHnswStatementTimeout(client, deadline);
@@ -7254,6 +7256,7 @@ async function retireGlobalSemanticEmbeddingHnswIndex(
           estimatedRows: row.indexed_rows,
           metadataBudgetMs,
           rowsPerSecond,
+          buildFailures,
           nameCollision: (names.get(semanticHotHnswIndexName(row.connector_instance_id)) ?? 0) > 1,
         });
       } catch (error) {
@@ -7337,9 +7340,279 @@ function semanticHotWorkMemKiB(rows: number): number {
   return Math.min(Math.max(estimate, 256 * 1024), ceiling);
 }
 
+const SEMANTIC_HNSW_BUILD_BUDGET_CAP_MS = 12 * 60 * 60 * 1_000;
+
 export function semanticHnswCandidateBudgetMs(rows: number, measured: number | null, floor: number): number {
   const rate = measured !== null && Number.isFinite(measured) && measured > 0 ? Math.max(1, measured) : 400;
-  return Math.min(12 * 60 * 60 * 1_000, Math.max(floor, Math.ceil((Math.max(0, rows) / rate) * 2_000)));
+  return Math.min(SEMANTIC_HNSW_BUILD_BUDGET_CAP_MS, Math.max(floor, Math.ceil((Math.max(0, rows) / rate) * 2_000)));
+}
+
+/** One connection's remembered build timeouts: how many, and when the next try may start. */
+export interface SemanticHnswBuildFailure {
+  failures: number;
+  nextAttemptAtMs: number;
+}
+
+type SemanticHnswBuildFailures = Map<string, SemanticHnswBuildFailure>;
+
+const SEMANTIC_HNSW_TIMEOUT_WAIT_BASE_MS = 60 * 60 * 1_000;
+const SEMANTIC_HNSW_TIMEOUT_WAIT_CAP_MS = 7 * 24 * 60 * 60 * 1_000;
+
+/**
+ * After `failures` builds that ran out of time, how long to wait before the
+ * next try and how long that try may take. The wait doubles from an hour to
+ * a week; the budget doubles from the row-sized budget until the cap (an
+ * explicit operator timeout is that cap, so then only the wait grows). A
+ * build that is cancelled at the same budget at every start otherwise burns
+ * the same hours at every start and can never finish.
+ */
+export function semanticHnswBuildRetryPlan({
+  baseBudgetMs,
+  capMs,
+  failures,
+}: {
+  baseBudgetMs: number;
+  capMs: number;
+  failures: number;
+}): { budgetMs: number; waitMs: number } {
+  const count = Number.isFinite(failures) ? Math.max(0, Math.floor(failures)) : 0;
+  return {
+    budgetMs: Math.min(capMs, baseBudgetMs * 2 ** Math.min(count, 20)),
+    waitMs:
+      count === 0
+        ? 0
+        : Math.min(
+            SEMANTIC_HNSW_TIMEOUT_WAIT_CAP_MS,
+            SEMANTIC_HNSW_TIMEOUT_WAIT_BASE_MS * 2 ** Math.min(count - 1, 20)
+          ),
+  };
+}
+
+function isSemanticHnswStatementTimeout(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  const message = error instanceof Error ? error.message : String(error);
+  return code === "57014" || /statement timeout|canceling statement/i.test(message);
+}
+
+/**
+ * The timeout memory lives in one JSONB column on the existing
+ * `semantic_hnsw_index_build` row, added by the same ensure-columns step
+ * that added `build_rows_per_second`; no new table.
+ */
+async function readSemanticHnswBuildFailures(client: PoolClient): Promise<SemanticHnswBuildFailures> {
+  const result = await client.query<{ build_failures: unknown }>(
+    "SELECT build_failures FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'"
+  );
+  const raw = result.rows[0]?.build_failures;
+  const failures: SemanticHnswBuildFailures = new Map();
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [instance, entry] of Object.entries(raw as Record<string, unknown>)) {
+      if (entry && typeof entry === "object") {
+        const { failures: count, nextAttemptAtMs } = entry as { failures?: unknown; nextAttemptAtMs?: unknown };
+        if (
+          typeof count === "number" &&
+          Number.isFinite(count) &&
+          count > 0 &&
+          typeof nextAttemptAtMs === "number" &&
+          Number.isFinite(nextAttemptAtMs)
+        ) {
+          failures.set(instance, { failures: Math.floor(count), nextAttemptAtMs });
+        }
+      }
+    }
+  }
+  return failures;
+}
+
+async function writeSemanticHnswBuildFailures(
+  client: PoolClient,
+  failures: SemanticHnswBuildFailures
+): Promise<void> {
+  await client.query(
+    "UPDATE semantic_hnsw_index_build SET build_failures = $1::jsonb WHERE build_key = 'semantic_hnsw'",
+    [JSON.stringify(Object.fromEntries(failures))]
+  );
+}
+
+/** Bytes one indexed vector takes in the new index, the work-memory estimate's per-row figure. */
+const SEMANTIC_HNSW_INDEX_BYTES_PER_ROW = 3720;
+
+/**
+ * Room for the new index beside the old one, which stays until the new one
+ * verifies. `freeBytes` is null when the volume cannot be measured from
+ * here; then nothing changes but one log line, because a build that might
+ * fit is better than no index for certain.
+ */
+export function semanticHnswDiskRoomDecision({
+  estimatedRows,
+  freeBytes,
+}: {
+  estimatedRows: number;
+  freeBytes: number | null;
+}): { action: "build" | "defer" | "unknown"; requiredBytes: number } {
+  const requiredBytes = Math.ceil(Math.max(0, estimatedRows) * SEMANTIC_HNSW_INDEX_BYTES_PER_ROW);
+  if (freeBytes === null || !Number.isFinite(freeBytes)) {
+    return { action: "unknown", requiredBytes };
+  }
+  return { action: freeBytes >= requiredBytes ? "build" : "defer", requiredBytes };
+}
+
+/**
+ * Free bytes on the database's data volume, as far as this process can
+ * tell: `PDPP_PG_DISK_PATH` when set, else the server's `data_directory`
+ * when the server shows it and the path is visible here (the relation-key
+ * builder measures the same way). Null when it cannot be told.
+ */
+async function semanticHnswFreeDiskBytes(client: PoolClient): Promise<number | null> {
+  let dataDir = process.env.PDPP_PG_DISK_PATH ?? null;
+  if (!dataDir) {
+    const shown = await client
+      .query<{ data_directory: string }>("SHOW data_directory")
+      .catch(() => null);
+    dataDir = shown?.rows[0]?.data_directory ?? null;
+  }
+  if (!dataDir) {
+    return null;
+  }
+  try {
+    const stats = await statfs(dataDir);
+    return stats.bavail * stats.bsize;
+  } catch {
+    return null;
+  }
+}
+
+/** The catalog facts the orphan sweep judges one hot-prefix index by. */
+export interface SemanticHnswHotIndexCatalogRow {
+  accessMethod: string;
+  indexExpression: string | null;
+  keyColumnCount: number;
+  name: string;
+  operatorClass: string | null;
+  predicate: string | null;
+  tableName: string;
+  totalColumnCount: number;
+}
+
+function semanticHotHnswPredicateInstance(predicate: string | null): string | null {
+  if (!predicate) {
+    return null;
+  }
+  const match = new RegExp(
+    `^\\(\\(connector_instance_id = '((?:[^']|'')*)'::text\\) AND \\(vector_dims\\(embedding\\) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}\\)\\)$`
+  ).exec(predicate);
+  return match?.[1] ? match[1].replaceAll("''", "'") : null;
+}
+
+/**
+ * Hot indexes this builder made for a connection that no longer exists.
+ * Only an index whose name, table, method, expression, operator class and
+ * predicate are exactly the builder's own for that connection is named;
+ * anything else is left alone. A connection that only shrank is still in
+ * `existingInstanceIds`, so its index stays: it may grow again.
+ */
+export function semanticHnswOrphanHotIndexNames(
+  rows: readonly SemanticHnswHotIndexCatalogRow[],
+  existingInstanceIds: ReadonlySet<string>
+): string[] {
+  return rows.flatMap((row) => {
+    const instance = semanticHotHnswPredicateInstance(row.predicate);
+    if (!instance || existingInstanceIds.has(instance)) {
+      return [];
+    }
+    const expected = semanticHotHnswIndexName(instance);
+    const builderMade =
+      (row.name === expected || row.name === `${expected}_dense`) &&
+      row.tableName === "semantic_search_blob" &&
+      row.accessMethod === "hnsw" &&
+      row.keyColumnCount === 1 &&
+      row.totalColumnCount === 1 &&
+      row.operatorClass === SEMANTIC_HNSW_CANONICAL_OPERATOR_CLASS &&
+      row.indexExpression === SEMANTIC_HNSW_CANONICAL_EXPRESSION &&
+      row.predicate === semanticHotHnswPredicate(instance);
+    return builderMade ? [row.name] : [];
+  });
+}
+
+const SEMANTIC_HNSW_ORPHAN_DROP_LIMIT = 50;
+
+/**
+ * Remove hot indexes whose connection is gone, a bounded number per start.
+ * A connection counts as existing while it is in the instance or size
+ * tables or still has stored rows; only when none of those knows it is the
+ * index dropped, so an uncertain case keeps its index.
+ */
+async function sweepOrphanSemanticHotHnswIndexes(
+  scope: SystemScope,
+  client: PoolClient,
+  log: StorageLog,
+  metadataBudgetMs: number
+): Promise<unknown[]> {
+  requireSystemScope(scope);
+  const failures: unknown[] = [];
+  await setSemanticHnswStatementTimeout(client, Date.now() + metadataBudgetMs);
+  const catalog = await client.query(
+    `${SEMANTIC_HNSW_INDEX_SHAPE_SELECT} AND left(idx.relname, length($1)) = $1 ORDER BY idx.relname`,
+    [SEMANTIC_HOT_HNSW_INDEX_PREFIX]
+  );
+  if (catalog.rows.length === 0) {
+    return failures;
+  }
+  await setSemanticHnswStatementTimeout(client, Date.now() + metadataBudgetMs);
+  const known = await client.query<{ connector_instance_id: string }>(
+    `SELECT connector_instance_id FROM connector_instances
+     UNION SELECT connector_instance_id FROM retained_size_stream
+     UNION SELECT connector_instance_id FROM retained_size_connection`
+  );
+  const existing = new Set(known.rows.map((row) => row.connector_instance_id));
+  const rows: SemanticHnswHotIndexCatalogRow[] = catalog.rows.map((row) => {
+    const shape = readSemanticHnswIndexShape(row);
+    return {
+      accessMethod: shape?.accessMethod ?? "",
+      indexExpression: shape?.indexExpression ?? null,
+      keyColumnCount: shape?.keyColumnCount ?? 0,
+      name: String(row.index_name),
+      operatorClass: shape?.operatorClass ?? null,
+      predicate: shape?.indexPredicate ?? null,
+      tableName: shape?.tableName ?? "",
+      totalColumnCount: shape?.totalColumnCount ?? 0,
+    };
+  });
+  const orphans: string[] = [];
+  await semanticHnswOrphanHotIndexNames(rows, existing).reduce(async (previous, name) => {
+    await previous;
+    const instance = semanticHotHnswPredicateInstance(rows.find((row) => row.name === name)?.predicate ?? null);
+    if (!instance) {
+      return;
+    }
+    await setSemanticHnswStatementTimeout(client, Date.now() + metadataBudgetMs);
+    const stored = await client.query("SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 LIMIT 1", [
+      instance,
+    ]);
+    if ((stored.rowCount ?? 0) === 0) {
+      orphans.push(name);
+    }
+  }, Promise.resolve());
+  const dropping = orphans.slice(0, SEMANTIC_HNSW_ORPHAN_DROP_LIMIT);
+  await dropping.reduce(async (previous, name) => {
+    await previous;
+    try {
+      await setSemanticHnswStatementTimeout(client, Date.now() + metadataBudgetMs);
+      log(`[PDPP] Semantic index maintenance: dropping hot-source index ${name}: its connection no longer exists`);
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(name)}`);
+    } catch (error) {
+      failures.push(error);
+      log(
+        `[PDPP] Semantic index maintenance: could not drop orphan hot-source index ${name}: ${postgresMaintenanceErrorMessage(error)}`
+      );
+    }
+  }, Promise.resolve());
+  if (orphans.length > dropping.length) {
+    log(
+      `[PDPP] Semantic index maintenance: ${orphans.length - dropping.length} more orphan hot-source indexes left for a later start (bounded sweep)`
+    );
+  }
+  return failures;
 }
 
 /**
@@ -7358,12 +7631,14 @@ async function ensureSemanticHotHnswIndex(
     estimatedRows,
     metadataBudgetMs,
     rowsPerSecond,
+    buildFailures,
     nameCollision,
   }: {
     instance: string;
     estimatedRows: string;
     metadataBudgetMs: number;
     rowsPerSecond: number | null;
+    buildFailures: SemanticHnswBuildFailures;
     nameCollision: boolean;
   }
 ): Promise<number | null> {
@@ -7373,6 +7648,16 @@ async function ensureSemanticHotHnswIndex(
   const wantsDense = estimated <= SEMANTIC_HNSW_DENSE_MAX_ROWS;
   const buildOptions = wantsDense ? SEMANTIC_HNSW_DENSE_OPTIONS : SEMANTIC_HNSW_ORDINARY_OPTIONS;
   let deadline = Date.now() + metadataBudgetMs;
+  // A verified index clears the timeout memory: the next build, if one is
+  // ever needed again, starts from the row-sized budget.
+  const clearFailure = async () => {
+    if (!buildFailures.delete(instance)) {
+      return;
+    }
+    deadline = Date.now() + metadataBudgetMs;
+    await setSemanticHnswStatementTimeout(client, deadline);
+    await writeSemanticHnswBuildFailures(client, buildFailures);
+  };
   await setSemanticHnswStatementTimeout(client, deadline);
   const readMatching = () => client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
   const candidates = await readMatching();
@@ -7391,6 +7676,7 @@ async function ensureSemanticHotHnswIndex(
   const replaced = "%, a denser one replaces it";
   if (usable.length > thin.length) {
     await dropAll(thin, replaced); // Left when the server stopped between a build and this drop.
+    await clearFailure();
     return rowsPerSecond; // A verified old name is already enough.
   }
   if (nameCollision) {
@@ -7412,18 +7698,55 @@ async function ensureSemanticHotHnswIndex(
   }
   await dropAll([...leftovers], "unusable % (shape or predicate mismatch)");
   if (thin.length > 0 && !wantsDense) {
+    await clearFailure();
     return rowsPerSecond;
   }
   const buildName = thin.includes(indexName) ? `${indexName}_dense` : indexName;
   const workMem = semanticHotWorkMemKiB(estimated);
-  log(`[PDPP] Semantic index maintenance: building hot-source index ${buildName} (${estimatedRows} rows, maintenance_work_mem=${workMem}kB)`);
+  const failure = buildFailures.get(instance);
+  if (failure && failure.nextAttemptAtMs > Date.now()) {
+    const message =
+      `hot-source index ${buildName} build ran out of time ${failure.failures} time(s); ` +
+      `not tried again until ${new Date(failure.nextAttemptAtMs).toISOString()}`;
+    log(`[PDPP] Semantic index maintenance: ${message}`);
+    throw new Error(message);
+  }
+  const configuredTimeout = configuredPostgresSemanticHnswBuildTimeoutMs();
+  const baseBudgetMs =
+    configuredTimeout ?? semanticHnswCandidateBudgetMs(estimated, rowsPerSecond, metadataBudgetMs);
+  const budgetCapMs = configuredTimeout ?? SEMANTIC_HNSW_BUILD_BUDGET_CAP_MS;
+  const budgetMs = semanticHnswBuildRetryPlan({
+    baseBudgetMs,
+    capMs: budgetCapMs,
+    failures: failure?.failures ?? 0,
+  }).budgetMs;
+  deadline = Date.now() + metadataBudgetMs;
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const disk = semanticHnswDiskRoomDecision({
+    estimatedRows: estimated,
+    freeBytes: await semanticHnswFreeDiskBytes(client),
+  });
+  if (disk.action === "unknown") {
+    log(
+      `[PDPP] Semantic index maintenance: free disk space for hot-source index ${buildName} cannot be told from here; building anyway`
+    );
+  } else if (disk.action === "defer") {
+    const message =
+      `hot-source index ${buildName} build put off: the new index beside the old one is estimated at ` +
+      `${disk.requiredBytes} bytes and less than that is free on the data volume`;
+    log(`[PDPP] Semantic index maintenance: ${message}`);
+    throw new Error(message);
+  }
+  log(
+    `[PDPP] Semantic index maintenance: building hot-source index ${buildName} (${estimatedRows} rows, maintenance_work_mem=${workMem}kB, budget=${budgetMs}ms)`
+  );
   let buildError: unknown;
   let buildElapsed = 0;
   try {
     await client.query(`SET maintenance_work_mem = '${workMem}kB'`);
     await client.query("SET max_parallel_maintenance_workers = 0");
     const buildStarted = Date.now();
-    await setSemanticHnswStatementTimeout(client, buildStarted + (configuredPostgresSemanticHnswBuildTimeoutMs() ?? semanticHnswCandidateBudgetMs(estimated, rowsPerSecond, metadataBudgetMs)));
+    await setSemanticHnswStatementTimeout(client, buildStarted + budgetMs);
     await client.query(
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(buildName)}
          ON semantic_search_blob
@@ -7442,6 +7765,26 @@ async function ensureSemanticHotHnswIndex(
       await client.query("RESET maintenance_work_mem");
     }
   }
+  if (buildError && isSemanticHnswStatementTimeout(buildError)) {
+    // Remember the timeout before anything else can fail: the next start
+    // waits, then tries with a longer budget if the cap allows.
+    const count = (failure?.failures ?? 0) + 1;
+    const waitMs = semanticHnswBuildRetryPlan({ baseBudgetMs, capMs: budgetCapMs, failures: count }).waitMs;
+    const nextAttemptAtMs = Date.now() + waitMs;
+    buildFailures.set(instance, { failures: count, nextAttemptAtMs });
+    deadline = Date.now() + metadataBudgetMs;
+    await setSemanticHnswStatementTimeout(client, deadline).catch(() => undefined);
+    await writeSemanticHnswBuildFailures(client, buildFailures).catch((error: unknown) => {
+      log(
+        `[PDPP] Semantic index maintenance: could not remember the timed-out build of ${buildName}: ${postgresMaintenanceErrorMessage(error)}`
+      );
+    });
+    log(
+      `[PDPP] Semantic index maintenance: hot-source index ${buildName} build ran out of time ` +
+        `(budget ${budgetMs}ms, failure ${count}); next try at ${new Date(nextAttemptAtMs).toISOString()} ` +
+        `with a longer budget if the cap allows`
+    );
+  }
   deadline = Date.now() + metadataBudgetMs;
   await setSemanticHnswStatementTimeout(client, deadline);
   const built = await readMatching();
@@ -7455,6 +7798,7 @@ async function ensureSemanticHotHnswIndex(
     throw buildError ?? new Error(`hot-source index ${buildName} did not pass the read gate after build`);
   }
   await dropAll(thin, replaced);
+  await clearFailure();
   if (buildElapsed > 0 && estimated > 0 && Number.isFinite(estimated)) {
     const measured = estimated / (buildElapsed / 1_000);
     // Keep the slower observed rate; a tiny build must not reset the
@@ -7472,7 +7816,8 @@ async function ensureSemanticHotHnswIndexes(
   client: PoolClient,
   log: StorageLog,
   metadataBudgetMs: number,
-  initialRowsPerSecond: number | null
+  initialRowsPerSecond: number | null,
+  buildFailures: SemanticHnswBuildFailures
 ): Promise<number | null> {
   requireSystemScope(scope);
   // An explicit zero is the off setting. A positive legacy count cap no longer limits coverage.
@@ -7480,28 +7825,72 @@ async function ensureSemanticHotHnswIndexes(
     return initialRowsPerSecond;
   }
   let rowsPerSecond = initialRowsPerSecond;
-  const deadline = Date.now() + metadataBudgetMs;
-  await setSemanticHnswStatementTimeout(client, deadline);
-  // Candidates come from the per-stream size table, not a count over
-  // semantic_search_blob: that count reads the whole vector table on every boot.
-  // Record counts bound the embedding rows, so they are a safe size estimate.
-  // A connection this estimate misses is still caught by the retirer's exact
-  // inventory when a global index remains to retire.
-  const hot = await client.query<{ connector_instance_id: string; indexed_rows: string }>(
-    `SELECT connector_instance_id, SUM(record_count)::text AS indexed_rows
-       FROM retained_size_stream
-      GROUP BY connector_instance_id
-     HAVING SUM(record_count) >= $1::bigint
-      ORDER BY SUM(record_count) ASC, connector_instance_id ASC`,
-    [semanticHotHnswMinRows()]
+  const failures: unknown[] = await sweepOrphanSemanticHotHnswIndexes(scope, client, log, metadataBudgetMs);
+  const minRows = semanticHotHnswMinRows();
+  await setSemanticHnswStatementTimeout(client, Date.now() + metadataBudgetMs);
+  // Candidates start from the per-stream size table, not a count over
+  // semantic_search_blob: that count reads the whole vector table on every
+  // boot. But the estimate can miss a connection (its size rows say 0 while
+  // its vectors are real), and when no global index remains the retirer
+  // never looks exactly, so "ready" rested on the estimate alone. Every
+  // known connection below the estimate threshold therefore gets one
+  // bounded exact look: is there a row number `minRows` of this connection,
+  // read through the existing scope index, never a count over everything.
+  // A look that cannot decide is a failure, not a quiet "ready". While a
+  // global index remains, the retirer's exact inventory already decides, so
+  // the probe runs only when no global index is left.
+  await setSemanticHnswStatementTimeout(client, Date.now() + metadataBudgetMs);
+  const globalIndex = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [SEMANTIC_HNSW_INDEX_NAME]);
+  const probeMissed = globalIndex.rows.length === 0;
+  const known = await client.query<{ connector_instance_id: string; indexed_rows: string }>(
+    `SELECT known.connector_instance_id,
+            COALESCE(SUM(rss.record_count), 0)::text AS indexed_rows
+       FROM (SELECT connector_instance_id FROM connector_instances
+             UNION SELECT connector_instance_id FROM retained_size_stream
+             UNION SELECT connector_instance_id FROM retained_size_connection) known
+       LEFT JOIN retained_size_stream rss
+         ON rss.connector_instance_id = known.connector_instance_id
+      GROUP BY known.connector_instance_id
+      ORDER BY COALESCE(SUM(rss.record_count), 0) ASC, known.connector_instance_id ASC`
+  );
+  const hot: { connector_instance_id: string; indexed_rows: string }[] = [];
+  await known.rows.reduce(async (previous, row) => {
+    await previous;
+    if (Number(row.indexed_rows) >= minRows) {
+      hot.push(row);
+      return;
+    }
+    if (!probeMissed) {
+      return;
+    }
+    try {
+      await setSemanticHnswStatementTimeout(client, Date.now() + metadataBudgetMs);
+      const probe = await client.query(
+        "SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 OFFSET $2 LIMIT 1",
+        [row.connector_instance_id, minRows - 1]
+      );
+      if ((probe.rowCount ?? 0) > 0) {
+        // The probe proves at least `minRows` rows; that lower bound sizes
+        // the build, and a timeout grows the budget from there.
+        hot.push({ connector_instance_id: row.connector_instance_id, indexed_rows: String(minRows) });
+      }
+    } catch (error) {
+      failures.push(error);
+      log(
+        `[PDPP] Semantic index maintenance: could not look exactly at connection ${row.connector_instance_id}: ${postgresMaintenanceErrorMessage(error)}`
+      );
+    }
+  }, Promise.resolve());
+  hot.sort(
+    (a, b) =>
+      Number(a.indexed_rows) - Number(b.indexed_rows) || a.connector_instance_id.localeCompare(b.connector_instance_id)
   );
   const names = new Map<string, number>();
-  for (const row of hot.rows) {
+  for (const row of hot) {
     const name = semanticHotHnswIndexName(row.connector_instance_id);
     names.set(name, (names.get(name) ?? 0) + 1);
   }
-  const failures: unknown[] = [];
-  await hot.rows.reduce(async (previous, row) => {
+  await hot.reduce(async (previous, row) => {
     await previous;
     try {
       rowsPerSecond = await ensureSemanticHotHnswIndex(client, log, {
@@ -7509,6 +7898,7 @@ async function ensureSemanticHotHnswIndexes(
         estimatedRows: row.indexed_rows,
         metadataBudgetMs,
         rowsPerSecond,
+        buildFailures,
         nameCollision: (names.get(semanticHotHnswIndexName(row.connector_instance_id)) ?? 0) > 1,
       });
     } catch (error) {
@@ -7603,10 +7993,19 @@ export async function runPostgresSemanticHnswMaintenance({
     if (vectorTable.rows[0]?.available !== true) throw new Error("relation semantic_search_blob does not exist");
     await ensurePostgresColumns(client, "semantic_hnsw_index_build", [
       { definition: "DOUBLE PRECISION", name: "build_rows_per_second" },
+      { definition: "JSONB", name: "build_failures" },
     ]);
     const measured = await client.query<{ build_rows_per_second: number | null }>("SELECT build_rows_per_second FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'");
-    const rowsPerSecond = await ensureSemanticHotHnswIndexes(scope, client, log, timeoutMs, measured.rows[0]?.build_rows_per_second ?? null);
-    await retireGlobalSemanticEmbeddingHnswIndex(client, log, timeoutMs, rowsPerSecond);
+    const buildFailures = await readSemanticHnswBuildFailures(client);
+    const rowsPerSecond = await ensureSemanticHotHnswIndexes(
+      scope,
+      client,
+      log,
+      timeoutMs,
+      measured.rows[0]?.build_rows_per_second ?? null,
+      buildFailures
+    );
+    await retireGlobalSemanticEmbeddingHnswIndex(client, log, timeoutMs, rowsPerSecond, buildFailures);
     await updateSemanticHnswBuildState(client, {
       completedAt: new Date().toISOString(),
       lastError: null,
