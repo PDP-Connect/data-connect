@@ -17,6 +17,7 @@ import {
 	type HistoryImportRun,
 	historyImport,
 	historyPauseMs,
+	newestRun,
 	readHistoryContinuation,
 } from "../lib/history-import.ts";
 import { isSlowedDownReason } from "../runtime/recovery-reason-codes.ts";
@@ -390,6 +391,7 @@ test("a source that may ask a person goes on early until a run does ask, and aga
 		).eligible;
 	assert.equal(await eligible(2 * MINIMUM, quiet), true);
 	assert.equal(await eligible(2 * MINIMUM, asked, quiet), false);
+	assert.equal(newestRun([quietDetails, askedDetails])?.askedPerson, true, "no reading among them: the question still counts");
 	assert.equal(
 		await eligible(2 * MINIMUM, quietDetails, asked),
 		false,

@@ -168,7 +168,8 @@ export function newestRun(runs: readonly HistoryImportRun[]): NewestRun | null {
 	);
 	return {
 		askedPerson: finished
-			.slice(0, lastReading + 1)
+			// No reading among them: a question in any of them still counts.
+			.slice(0, lastReading === -1 ? undefined : lastReading + 1)
 			.some(
 				(run) =>
 					run.askedPerson || run.terminalReason === CUT_WHILE_ASKING_REASON,

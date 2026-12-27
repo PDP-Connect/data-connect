@@ -1024,6 +1024,11 @@ async function assertDetailRunsSayNothingAboutReading(store: SchedulerStore) {
   await append(4, { error: "controller_run_now_failed: refused", recoveryOnly: true, status: "failed" });
   assert.deepEqual((await store.listRunHistory(10, [DETAIL_RUNS_ID])).map((run) => run.runId), ["reading-1", "reading-2"], "what the back-off counts after a restart");
   assert.deepEqual(
+    (await store.listRunHistory(500)).filter((run) => run.connectorInstanceId === DETAIL_RUNS_ID).map((run) => run.runId),
+    ["reading-1", "reading-2"],
+    "what the last sync of a source is read from"
+  );
+  assert.deepEqual(
     (await store.listScheduledFailureStreaks!([DETAIL_RUNS_ID])).map((row) => [row.failures, row.latestRunId]),
     [[2, "reading-2"]],
     "details that arrive do not hide that reading fails, and details that fail do not add to it"

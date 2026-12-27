@@ -1925,6 +1925,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            FROM run_history
            WHERE status <> 'running'
              AND scheduler_managed
+             AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
            ORDER BY completed_at DESC, id DESC
            LIMIT $1
          ) rows
