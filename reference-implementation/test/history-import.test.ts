@@ -433,3 +433,48 @@ test("left-over details take every second run, so neither they nor the history s
 		[true, false],
 	);
 });
+
+test("one account's waiting details do not hold back another account of the same source", async () => {
+	// Both accounts last ran at the same time. The first account's details all
+	// wait until tomorrow; the second account's are due now and must still get
+	// their run between the slots, not wait for the first account's turn.
+	const completedAt = new Date(NOW - 40 * MIN).toISOString();
+	const governor = createDispatchGovernor({
+		getHistoryImport: () => [run({ completedAt, continuation: null })],
+		getNextDetailTurnAt: (_connectorId, connectorInstanceId) =>
+			connectorInstanceId === "long-history-a" ? NOW + DAY : NOW,
+		getSourcePressureGaps: () => [],
+		onHumanRequiredStateEscalation: () => undefined,
+		runtime: {
+			announcedBackoffClass: new Map(),
+			announcedBlockedClass: new Map(),
+			history: [],
+			lastRecoveryTime: new Map(),
+			lastRunTime: new Map([
+				["long-history-a", NOW - 40 * MIN],
+				["long-history-b", NOW - 40 * MIN],
+			]),
+			notifiedCooldownIdentity: new Map(),
+		},
+	});
+	const evaluate = (connectorInstanceId: string) =>
+		governor.evaluateBackoffDispatch(
+			{
+				...schedule,
+				connectorInstanceId,
+				manifest: {
+					capabilities: {
+						refresh_policy: { minimum_interval_seconds: MINIMUM / 1000 },
+					},
+				},
+			},
+			NOW,
+		);
+	assert.equal((await evaluate("long-history-a")).eligible, false);
+	const second = await evaluate("long-history-b");
+	assert.deepEqual(
+		[second.eligible, second.recoveryOnly],
+		[true, true],
+		"the second account's due details get their own run",
+	);
+});

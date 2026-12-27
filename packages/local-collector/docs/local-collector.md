@@ -162,8 +162,11 @@ Advertise the runner capabilities before enrolling a device:
 npx -y @pdpp/local-collector advertise
 ```
 
-The output includes the collector protocol version, runner version, connector
-versions, and capabilities such as `network`, `filesystem`, and `local_device`.
+The JSON output includes the collector protocol version, connector protocol
+version, supported connector IDs, runtime bindings and protocol capabilities.
+It does not report the installed runner package version or individual connector
+release versions. For the installed runner package version, read
+`package.version` in the JSON from `status` (not `advertise`).
 Browser-bound connectors are intentionally not shipped in this package until
 each has its own publishability review.
 
@@ -351,7 +354,24 @@ The collector is intentionally not a custom scheduler daemon. Each invocation
 drains durable local outbox work, records honest backlog/health, then exits.
 Use the host supervisor for periodic execution, boot/login behavior, jitter,
 resource limits, and logs. That keeps the package small and lets each operating
-system own the lifecycle primitives it already provides.
+system own the lifecycle primitives it already provides. The examples below are
+for Linux/systemd and macOS/launchd; Windows also needs an external scheduler
+and this guide does not provide a Windows task configuration. The collector CLI
+does not install or configure any of these timers.
+
+While much is waiting, as in the first upload of a long history, one invocation
+goes on sending for up to ten minutes, and the next one continues from there.
+The limit is `maxRunDurationMs` in the collector runtime. It stays below the
+`TimeoutStartSec=900` of the systemd unit below, so keep that value or a higher
+one. Two invocations of one source never send side by side, whatever started
+them: the second one finds the first at work and exits without doing anything.
+
+A run that hangs therefore keeps its source from sending until it ends. Let your
+supervisor end a run after 15 minutes. The systemd unit below does. launchd, cron
+and Task Scheduler have no such limit by default: in Task Scheduler set "Stop the
+task if it runs longer than", and for the others start the command through a
+program that ends it, such as `timeout 900` from GNU coreutils. Ending a run
+loses nothing: what it had not sent stays in the queue.
 
 ### Persistent State And Scratch Paths
 
@@ -613,10 +633,13 @@ systemctl status pdpp-local-collector@claude-code.service
 
 #### Optional: surface a failed run on the host with `OnFailure=`
 
-`doctor --exit-code` exits 1 when the diagnostics roll up to `critical`, which
-makes the collector's own health readable by a supervisor rather than only by a
-human reading JSON. Paired with systemd's `OnFailure=`, a failed run can trigger
-a local desktop notification instead of sitting silent in the journal:
+`doctor --exit-code` exits 1 when the diagnostics roll up to `critical`, and
+0 for `ok` or `warning`, when the diagnostic command completes normally.
+Without this option, a completed diagnostic exits 0 and reports its status in
+JSON. Command errors can still exit nonzero. This makes the collector's own
+health readable by a supervisor rather than only by a human reading JSON.
+Paired with systemd's `OnFailure=`, a failed run can trigger a local desktop
+notification instead of sitting silent in the journal:
 
 ```ini
 # Drop-in for pdpp-local-collector@.service
@@ -753,7 +776,7 @@ If the reference deployment returns `409 collector_protocol_mismatch`, update
 the older side so the collector protocol versions match:
 
 ```bash
-# @pdpp/local-collector package, inspect local runner version/capabilities
+# @pdpp/local-collector package, inspect protocol versions/capabilities
 npx -y @pdpp/local-collector advertise
 ```
 

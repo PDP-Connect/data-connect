@@ -259,3 +259,17 @@ test("shouldRetryRunFailure still denies a real session_required/session_expired
     false
   );
 });
+
+test("a sync the person had to force-stop is not retried", () => {
+  assert.equal(
+    shouldRetryRunFailure({
+      connector_error: null,
+      failure_reason: null,
+      known_gaps: null,
+      runtime_retryable: null,
+      terminal_reason: "owner_cancel_forced",
+    }),
+    false,
+    "stopping a stubborn sync must end it, not start it again"
+  );
+});

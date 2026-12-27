@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { formatSourceRowSchedule } from "../lib/schedule-words.ts";
 import { buildSchedulePractice, scheduleChoices, scheduledSources, scheduleRefusalReason, scheduleSentence, scheduleSummaryLine, syncingOnSchedule } from "./schedule-presentation.ts";
 
 test("practice inputs cover mixed, 32 paused, and empty schedules", () => {
@@ -116,4 +117,25 @@ test("a schedule that is off reads as the person’s own choice", () => {
 test("a removed source is not counted as syncing on a schedule", () => {
   const removed = { source_kind: "account", status: "revoked", schedule: { enabled: true } } as never;
   assert.equal(syncingOnSchedule([removed]), 0);
+});
+
+test("a known scheduled time counts down and never becomes a future time after it passes", () => {
+  const due = Date.parse("2026-12-10T12:00:00Z");
+  const source = buildSchedulePractice("mixed")![0]!;
+  const displayed = { ...source, schedule: { ...source.schedule!, next_due_at: new Date(due).toISOString() } };
+  assert.equal(scheduleSentence(displayed, due - 2 * 3_600_000), "Every day · next sync in about 2 hours");
+  assert.equal(scheduleSentence(displayed, due - 15 * 60_000), "Every day · next sync due soon");
+  assert.equal(scheduleSentence(displayed, due), "Every day · next sync due soon");
+  assert.equal(scheduleSentence(displayed, due + 2 * 3_600_000), "Every day · next sync due soon");
+});
+
+test("known multi-day schedules use the same cadence on Schedules and Data sources", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const source = buildSchedulePractice("mixed")![0]!;
+  for (const days of [2, 3]) {
+    const schedule = { ...source.schedule!, interval_seconds: days * 86_400, next_due_at: new Date(now + 2 * 3_600_000).toISOString() };
+    const cadence = formatSourceRowSchedule(schedule);
+    assert.equal(cadence, `Every ${days} days`);
+    assert.equal(scheduleSentence({ ...source, schedule }, now), `${cadence} · next sync in about 2 hours`);
+  }
 });

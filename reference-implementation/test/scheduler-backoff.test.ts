@@ -409,3 +409,21 @@ test("lastSuccessAtMs after a streak that is UNDER threshold stays no-back-off a
   assert.equal(decision.backoffApplied, false);
   assert.equal(decision.consecutiveFailures, 0, "recovery reports a cleared streak");
 });
+
+test("failures with the same terminal reason back off even when each failure message differs", () => {
+  // The terminal reason is the stable class; the failure message is prose that
+  // can name a different page or moment on every try. Grouping by the message
+  // would restart the streak on each sync, so a source that keeps failing the
+  // same way would be copied again at the plain interval, never slowed.
+  const history = [
+    "the first page did not load",
+    "the second page did not load",
+    "the third page did not load",
+    "the fourth page did not load",
+  ].map((failureReason) => failedRun({ failureReason, terminalReason: "connector_reported_failed" }));
+  const decision = computeNextRunWithBackoff(history, BASE_INTERVAL_MS, T0);
+  assert.equal(decision.consecutiveFailures, 4);
+  assert.equal(decision.backoffApplied, true);
+  assert.equal(decision.reasonClass, "terminal:connector_reported_failed");
+  assert.equal(decision.effectiveIntervalMs, BASE_INTERVAL_MS * 2);
+});

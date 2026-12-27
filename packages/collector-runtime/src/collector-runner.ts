@@ -47,6 +47,8 @@ import {
   createCollectorObservation,
   MISSING_COLLECTOR_DONE,
 } from "./collector-observation.ts";
+import type { CollectorRunLock } from "./collector-run-lock.ts";
+import { acquireCollectorRunLock } from "./collector-run-lock.ts";
 import { compareStrings } from "./compare-strings.ts";
 import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
 import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
@@ -88,7 +90,7 @@ import type {
   RunStartPlace,
   TerminalRunAck,
 } from "./local-device-outbox.ts";
-import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
+import { buildLocalDeviceOutboxId, LocalDeviceOutbox, SERVER_PAUSE_MARK } from "./local-device-outbox.ts";
 import { LocalObservationStoreError } from "./observation-store.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
 import type { ConnectorPlacementInput, RuntimeBindingName } from "./runtime-capabilities.ts";
@@ -239,6 +241,14 @@ function classifyLocalDeviceFailure(error: unknown): boolean {
  *   remaining ready rows surface via the next runner invocation. Combined
  *   with `maxDrainIterations` this prevents a poisoned-but-fast outbox
  *   from monopolizing a runner invocation.
+ * - `maxRunDurationMs`: how long one runner invocation goes on sending while
+ *   much is waiting. Up to this limit a drain continues past
+ *   `maxDrainDurationMs` and `maxDrainIterations` for as long as the server
+ *   keeps taking work; both then count from the last row it took. Ten minutes,
+ *   because the documented systemd unit ends a run after 15
+ *   (`TimeoutStartSec=900`): when the limit falls just before a scan, the two
+ *   drains after the scan still have their usual two minutes each, 14 in all.
+ *   Without it, no drain outlasts `maxDrainDurationMs`.
  * - `retryBackoffMs`: bounded backoff base; per-attempt grows linearly.
  * - `maxAttempts`: after this many failed attempts, the row dead-letters
  *   so it stops occupying drain bandwidth. Does not apply to an error the
@@ -277,6 +287,7 @@ export interface CollectorOutboxPolicy {
   maxEnqueuedBatchesPerRun: number;
   maxQueueDepth: number;
   maxRetryAfterMs: number;
+  maxRunDurationMs?: number;
   retryBackoffMs: number;
 }
 
@@ -302,6 +313,7 @@ export const DEFAULT_COLLECTOR_OUTBOX_POLICY: Readonly<CollectorOutboxPolicy> = 
   maxEnqueuedBatchesPerRun: 10_000,
   maxQueueDepth: 10_000,
   maxRetryAfterMs: 60_000,
+  maxRunDurationMs: 600_000,
   retryBackoffMs: 30_000,
 });
 
@@ -816,6 +828,11 @@ export interface CollectorRunConfig {
 
 export interface CollectorRunResult {
   /**
+   * True when another run of the same source was still at work. This one then
+   * did nothing: it read no source, sent nothing and left the queue alone.
+   */
+  anotherRunActive?: true;
+  /**
    * Transient local-device request dead letters requeued before the pre-scan
    * drain. Terminal dead letters stay dead-lettered and are not counted here.
    */
@@ -907,7 +924,19 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
   const autoCompactPolicy = resolveCollectorAutoCompactPolicy(config.autoCompact);
   const holderId = config.collectorHolderId ?? randomUUID();
   const outboxPath = config.outboxPath ?? config.queuePath;
+  const startedAtMs = Date.now();
   const outbox = new LocalDeviceOutbox({ path: outboxPath });
+  let runLock: CollectorRunLock | null = null;
+  try {
+    runLock = acquireCollectorRunLock(outboxPath, config.sourceInstanceId);
+    if (!runLock) {
+      return anotherRunActiveResult(outbox, config.sourceInstanceId);
+    }
+  } finally {
+    if (!runLock) {
+      outbox.close();
+    }
+  }
   const client = new LocalDeviceClient({
     baseUrl: config.baseUrl,
     deviceId: config.deviceId,
@@ -1011,6 +1040,12 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       sourceInstanceId: config.sourceInstanceId,
     });
     let recordsRefused = 0;
+    // Shared by every drain of this run, so that a pause the server asked for
+    // in one of them also holds in the next.
+    // A pause that an earlier run was asked for holds in this one too.
+    const pacing: DrainPacing = {
+      resumeAtMs: Date.parse(outbox.serverPauseEndsAt(config.sourceInstanceId) ?? "") || 0,
+    };
     const drainOutbox = async () => {
       const drain = await drainCollectorOutbox({
         ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
@@ -1018,7 +1053,9 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         connectorId: config.connector.connector_id,
         holderId,
         outbox,
+        pacing,
         policy,
+        sendUntilMs: startedAtMs + (policy.maxRunDurationMs ?? 0),
         sourceInstanceId: config.sourceInstanceId,
       });
       recordsRefused += drain.recordsRefused;
@@ -1176,7 +1213,13 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       config,
       holderId,
       outbox,
-      policy,
+      pacing,
+      // Once the time for sending is over, the position is only queued: it
+      // cannot go out before the batches that still wait in front of it.
+      policy:
+        recordDrain.durationBudgetExceeded && afterRecordsSummary.ready + afterRecordsSummary.leased > 0
+          ? { ...policy, maxDrainDurationMs: 0 }
+          : policy,
       runId,
       terminalEvidence,
       terminalRunBoundary: collectorScopeFingerprint(declaredScope),
@@ -1314,9 +1357,37 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     try {
       observation?.close();
     } finally {
-      outbox.close();
+      try {
+        outbox.close();
+      } finally {
+        runLock.release();
+      }
     }
   }
+}
+
+/** What a run returns when it finds another run of its source at work. It writes nothing: the other run reports. */
+function anotherRunActiveResult(outbox: LocalDeviceOutbox, sourceInstanceId: string): CollectorRunResult {
+  const reading = outbox.readingDiagnostics(sourceInstanceId);
+  return {
+    anotherRunActive: true,
+    autoRecoveredTransientDeadLetters: 0,
+    done: null,
+    enqueuedBatches: 0,
+    flushedState: null,
+    outboxSummary: outbox.summary({ sourceInstanceId }),
+    priorState: Object.freeze({}),
+    prunedSent: { enabled: false, matched: 0, pruned: 0 },
+    ...(reading ? { reading } : {}),
+    recordsQueued: 0,
+    recoveredLeases: 0,
+    satisfiedBindings: [],
+    scanBudgetExceeded: false,
+    sentBatches: 0,
+    skippedScanForBacklog: false,
+    statePutFailed: false,
+    streamingBufferHighWaterMark: 0,
+  };
 }
 
 /**
@@ -2530,6 +2601,7 @@ async function maybeCommitCheckpoint(input: {
   config: CollectorRunConfig;
   holderId: string;
   outbox: LocalDeviceOutbox;
+  pacing: DrainPacing;
   policy: CollectorOutboxPolicy;
   runId: string;
   terminalEvidence: TerminalEvidence | null;
@@ -2567,6 +2639,7 @@ async function maybeCommitCheckpoint(input: {
     connectorId: input.config.connector.connector_id,
     holderId: input.holderId,
     outbox: input.outbox,
+    pacing: input.pacing,
     policy: input.policy,
     sourceInstanceId: input.config.sourceInstanceId,
   });
@@ -3086,6 +3159,11 @@ function sanitizeCollectorGapDetails(value: string): string {
   return next;
 }
 
+/** When the server takes requests again, as learned from its last 429 or 503. */
+export interface DrainPacing {
+  resumeAtMs: number;
+}
+
 export interface DrainCollectorOutboxInput {
   abortSignal?: AbortSignal;
   /**
@@ -3100,7 +3178,11 @@ export interface DrainCollectorOutboxInput {
   connectorId: string;
   holderId: string;
   outbox: LocalDeviceOutbox;
+  /** Pass the same object to several drains to keep a pause across them. */
+  pacing?: DrainPacing;
   policy: CollectorOutboxPolicy;
+  /** Until this time (epoch ms) the drain goes on while the server keeps taking rows. See `maxRunDurationMs`. */
+  sendUntilMs?: number;
   sourceInstanceId?: string;
   /** Content-addressed local store holding the bytes `blob_upload` rows name. */
   spool?: LocalDeviceBlobSpool;
@@ -3174,8 +3256,11 @@ const NOTHING_DRAINED: DrainCollectorOutboxResult = Object.freeze({
  * so it stops occupying drain bandwidth.
  *
  * Iterates at most `policy.maxDrainIterations` times so a single
- * invocation cannot spin. Remaining ready rows surface via the next
- * runner pass.
+ * invocation cannot spin; until `sendUntilMs`, only iterations since the last
+ * sent row count. Remaining ready rows surface via the next runner pass.
+ *
+ * After a 429 or 503 nothing is sent until the server's `Retry-After` is over,
+ * or the row's own backoff when it named none.
  */
 export async function drainCollectorOutbox(input: DrainCollectorOutboxInput): Promise<DrainCollectorOutboxResult> {
   try {
@@ -3231,6 +3316,7 @@ async function reclaimDrainedBlobSpool(input: DrainCollectorOutboxInput): Promis
 interface DrainRun extends DrainCollectorOutboxInput {
   /** Sources whose server said in this drain that it applies conditions. */
   conditionsStoredFor: Set<string>;
+  pacing: DrainPacing;
 }
 
 /**
@@ -3262,7 +3348,11 @@ class ServerLacksConditionsError extends Error {
 }
 
 async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promise<DrainCollectorOutboxResult> {
-  const input: DrainRun = { ...given, conditionsStoredFor: new Set() };
+  const input: DrainRun = {
+    ...given,
+    conditionsStoredFor: new Set(),
+    pacing: given.pacing ?? { resumeAtMs: 0 },
+  };
   const sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>> = {};
   const result: DrainCollectorOutboxResult = {
     deadLettered: 0,
@@ -3273,39 +3363,74 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
     sent: 0,
     sentByKind,
   };
-  const startedAt = Date.now();
-  for (let i = 0; i < input.policy.maxDrainIterations; i += 1) {
+  const { maxDrainDurationMs, maxDrainIterations } = input.policy;
+  // Every drain has its usual time, also when the run's own time is over.
+  const endsAtMs = Math.max(Date.now() + maxDrainDurationMs, input.sendUntilMs ?? 0);
+  let idleEndsAtMs = Date.now() + maxDrainDurationMs;
+  let iterationsLeft = maxDrainIterations;
+  while (iterationsLeft > 0) {
+    iterationsLeft -= 1;
     throwIfAborted(input.abortSignal);
-    const elapsedMs = Date.now() - startedAt;
-    if (elapsedMs >= input.policy.maxDrainDurationMs) {
-      result.durationBudgetExceeded = true;
+    const remainingMs = Math.min(endsAtMs, idleEndsAtMs) - Date.now();
+    const claimed = remainingMs > 0 ? await claimOrWait(input, remainingMs) : "out_of_time";
+    if (typeof claimed === "string") {
+      result.durationBudgetExceeded = claimed === "out_of_time";
       return result;
     }
-    const claimed = claimReadyOutboxItems(input);
     if (claimed.length === 0) {
-      const outcome = resolveEmptyClaimOutcome(input, elapsedMs);
-      if (outcome.kind === "exit") {
-        return result;
-      }
-      if (outcome.kind === "budget_exceeded") {
-        result.durationBudgetExceeded = true;
-        return result;
-      }
-      if (outcome.kind === "wait") {
-        await waitMs_(outcome.waitMs, input.abortSignal);
-      }
       continue;
     }
     result.iterations += 1;
-    if (await sendClaimedUntilInactive(input, claimed, result, sentByKind)) {
+    const sentBefore = result.sent;
+    if (await sendClaimedUntilRefused(input, claimed, result, sentByKind, endsAtMs)) {
       return result;
+    }
+    if (result.sent > sentBefore && Date.now() < (input.sendUntilMs ?? 0)) {
+      idleEndsAtMs = Date.now() + maxDrainDurationMs;
+      iterationsLeft = maxDrainIterations;
     }
   }
   return result;
 }
 
+/** The rows to send now. None when it waited for the next ones: ask again. A word when the drain ends. */
+async function claimOrWait(
+  input: DrainRun,
+  remainingMs: number
+): Promise<LocalDeviceOutboxItem[] | "nothing_left" | "out_of_time"> {
+  const pauseMs = input.pacing.resumeAtMs - Date.now();
+  const claimed = pauseMs > 0 ? [] : claimReadyOutboxItems(input);
+  if (claimed.length > 0) {
+    return claimed;
+  }
+  const outcome =
+    pauseMs > 0 ? resolvePauseOutcome(input, pauseMs, remainingMs) : resolveEmptyClaimOutcome(input, remainingMs);
+  if (outcome.kind === "exit") {
+    return "nothing_left";
+  }
+  if (outcome.kind === "budget_exceeded") {
+    return "out_of_time";
+  }
+  if (outcome.kind === "wait") {
+    await waitMs_(outcome.waitMs, input.abortSignal);
+  }
+  return [];
+}
+
 type EmptyClaimOutcome =
   { kind: "budget_exceeded" } | { kind: "exit" } | { kind: "recheck" } | { kind: "wait"; waitMs: number };
+
+/** Wait out a pause the server asked for, unless nothing waits to be sent or the pause outlasts the drain. */
+function resolvePauseOutcome(
+  input: DrainCollectorOutboxInput,
+  pauseMs: number,
+  remainingMs: number
+): EmptyClaimOutcome {
+  if (resolveEmptyClaimOutcome(input, Number.POSITIVE_INFINITY).kind === "exit") {
+    return { kind: "exit" };
+  }
+  return pauseMs >= remainingMs ? { kind: "budget_exceeded" } : { kind: "wait", waitMs: pauseMs };
+}
 
 /**
  * Decide how the drain loop proceeds when no ready row was claimable.
@@ -3321,7 +3446,7 @@ type EmptyClaimOutcome =
  * checkpoint held back by a dead-lettered predecessor) still exits
  * instead of spinning out the iteration budget.
  */
-function resolveEmptyClaimOutcome(input: DrainCollectorOutboxInput, elapsedMs: number): EmptyClaimOutcome {
+function resolveEmptyClaimOutcome(input: DrainCollectorOutboxInput, remainingMs: number): EmptyClaimOutcome {
   const nextRetry = input.outbox.nextRetryTime(
     input.sourceInstanceId ? { sourceInstanceId: input.sourceInstanceId } : {}
   );
@@ -3334,8 +3459,7 @@ function resolveEmptyClaimOutcome(input: DrainCollectorOutboxInput, elapsedMs: n
     return { kind: "recheck" };
   }
   const waitMs = nextRetryMs - nowMs;
-  const remainingBudgetMs = input.policy.maxDrainDurationMs - elapsedMs;
-  if (waitMs >= remainingBudgetMs) {
+  if (waitMs >= remainingMs) {
     return { kind: "budget_exceeded" };
   }
   return { kind: "wait", waitMs };
@@ -3428,28 +3552,75 @@ function hasCheckpointPredecessorBlockingWork(outbox: LocalDeviceOutbox, checkpo
 
 /**
  * Sends the claimed rows in order. After a refusal because the source is not
- * active, the rest go back to the queue without asking the server again.
- * Returns true in that case, so that the drain ends.
+ * active, or a 429 or 503, the rest go back to the queue without asking the
+ * server again. So do the rows that are left when the drain's time is over.
+ * Returns true when the source is not active, so that the drain ends.
  */
-async function sendClaimedUntilInactive(
+async function sendClaimedUntilRefused(
   input: DrainRun,
   claimed: readonly LocalDeviceOutboxItem[],
   result: DrainCollectorOutboxResult,
-  sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>
+  sentByKind: Partial<Record<LocalDeviceOutboxItem["kind"], number>>,
+  endsAtMs: number
 ): Promise<boolean> {
   let refusal: LocalDeviceHttpError | null = null;
-  for (const item of claimed) {
-    if (refusal) {
-      failOutboxItem(input, item, refusal, result);
-    } else {
+  for (const [index, item] of claimed.entries()) {
+    const serverNamedPause = refusal !== null && refusal.retryAfterMs !== null;
+    if (!refusal && index > 0 && Date.now() >= endsAtMs) {
+      putBackUnsent(input, item, "not sent yet: the time for sending was over");
+    } else if (!refusal) {
       // biome-ignore lint/performance/noAwaitInLoops: rows go out one after the other, in queue order.
       refusal = await drainClaimedOutboxItem(input, item, result, sentByKind);
+    } else if (isInactiveSourceRefusal(refusal)) {
+      failOutboxItem(input, item, refusal, result);
+    } else {
+      putBackUnsent(
+        input,
+        item,
+        serverNamedPause ? `${SERVER_PAUSE_MARK}not sent yet` : "not sent yet: the server asked to slow down"
+      );
     }
   }
-  return refusal !== null;
+  return refusal !== null && isInactiveSourceRefusal(refusal);
 }
 
-/** Sends one claimed row. Returns the refusal when it came because the source is not active. */
+/** A server that names more than a day has most likely made a mistake; a source must not stay silent for that. */
+const LONGEST_SERVER_PAUSE_MS = 24 * 60 * 60_000;
+
+function isSlowDownRefusal(error: unknown): error is LocalDeviceHttpError {
+  return error instanceof LocalDeviceHttpError && (error.status === 429 || error.status === 503);
+}
+
+/**
+ * How long nothing is sent after a 429 or 503. The server's own `Retry-After`
+ * counts, up to a day. `maxRetryAfterMs` bounds only a pause it did not name.
+ */
+function slowDownPauseMs(input: DrainRun, item: LocalDeviceOutboxItem, refusal: LocalDeviceHttpError): number {
+  return refusal.retryAfterMs === null
+    ? Math.min(input.policy.retryBackoffMs * (item.attempt_count + 1), input.policy.maxRetryAfterMs)
+    : Math.min(refusal.retryAfterMs, LONGEST_SERVER_PAUSE_MS);
+}
+
+/** Gives back a claimed row that was never sent. It uses up no attempt. */
+function putBackUnsent(input: DrainRun, item: LocalDeviceOutboxItem, reason: string): void {
+  try {
+    input.outbox.failRetryable({
+      countsAttempt: false,
+      error: reason,
+      holder: input.holderId,
+      id: item.id,
+      leaseEpoch: item.lease_epoch,
+      retryBackoffMs: Math.max(0, input.pacing.resumeAtMs - Date.now()),
+    });
+  } catch (error) {
+    // The lease ran out during a slow request. The row stays in the queue and is recovered like any other.
+    if (!isLeaseNotCurrentError(error)) {
+      throw error;
+    }
+  }
+}
+
+/** Sends one claimed row. Returns the refusal when it speaks for the rows after it too. */
 async function drainClaimedOutboxItem(
   input: DrainRun,
   item: LocalDeviceOutboxItem,
@@ -3480,6 +3651,10 @@ async function drainClaimedOutboxItem(
     sentByKind[current.kind] = (sentByKind[current.kind] ?? 0) + 1;
   } catch (error) {
     failOutboxItem(input, item, error, result);
+    if (isSlowDownRefusal(error)) {
+      input.pacing.resumeAtMs = Date.now() + slowDownPauseMs(input, item, error);
+      return error;
+    }
     return isInactiveSourceRefusal(error) ? error : null;
   }
   return null;
@@ -3540,12 +3715,13 @@ function failOutboxItem(
       return;
     }
     const serverRetryAfterMs = error instanceof LocalDeviceHttpError ? error.retryAfterMs : null;
+    const serverPause = isSlowDownRefusal(error) && serverRetryAfterMs !== null;
     const retryBackoffMs =
       isExplicitTransient && serverRetryAfterMs !== null
-        ? Math.min(serverRetryAfterMs, input.policy.maxRetryAfterMs)
+        ? Math.min(serverRetryAfterMs, serverPause ? LONGEST_SERVER_PAUSE_MS : input.policy.maxRetryAfterMs)
         : input.policy.retryBackoffMs * (item.attempt_count + 1);
     input.outbox.failRetryable({
-      error: message,
+      error: serverPause ? `${SERVER_PAUSE_MARK}${message}` : message,
       holder: input.holderId,
       id: item.id,
       leaseEpoch: item.lease_epoch,

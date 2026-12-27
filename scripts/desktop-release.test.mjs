@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
+  buildsNoVersion,
   nextVersion,
   desktopBase,
   newestAppCommit,
@@ -382,6 +383,47 @@ test("a merge that changes only the website is not the commit to release", t => 
   assert.equal(newest(), readme, "only the README of the repository belongs to the website")
   const both = merge("apps/site/page.tsx", "package.json")
   assert.equal(newest(), both)
+})
+
+test("a pull request that changes the app says before the merge when it builds no version", t => {
+  const dir = mkdtempSync(join(tmpdir(), "desktop-check-"))
+  t.after(() => rmSync(dir, { recursive: true }))
+  const git = (...args) => {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  git("init", "-q", "-b", "main")
+  git("commit", "-q", "--allow-empty", "-m", "start")
+  const change = (file, title) => {
+    mkdirSync(join(dir, file, ".."), { recursive: true })
+    writeFileSync(join(dir, file), String(Math.random()))
+    git("add", file)
+    git("commit", "-q", "-m", title)
+  }
+  /** The answer for one pull request with these [file, title] commits, while main went on without it. */
+  const answer = (...commits) => {
+    git("switch", "-q", "-c", "change", "main")
+    for (const [file, title] of commits) change(file, title)
+    git("switch", "-q", "main")
+    change("apps/console/other.ts", "fix: something else on main")
+    git("switch", "-q", "change")
+    git("merge", "-q", "--no-ff", "-m", "Merge main", "main")
+    const result = buildsNoVersion("main", "change", args => git(...args))
+    git("switch", "-q", "main")
+    git("branch", "-q", "-D", "change")
+    return result
+  }
+  const app = "reference-implementation/server.ts"
+  const silent = answer([app, "Show the list at once"], [app, "test: the list"])
+  assert.match(silent, /builds no new version/)
+  assert.match(silent, /fix:, feat: or perf:.*chore:, docs:, ci: or test:/)
+  assert.match(silent, /^ {2}Show the list at once$/m)
+  assert.doesNotMatch(silent, /the list$|Merge main/m, "names only the commits without a type")
+  assert.equal(answer([app, "Show the list at once"], [app, "fix(list): show it"]), null, "one fix builds a version")
+  assert.equal(answer([app, "chore: tidy"], ["docs/a.md", "docs: say it"]), null, "no version is meant")
+  assert.equal(answer(["apps/site/page.tsx", "New words"], ["README.md", "More words"]), null, "the website goes out by itself")
+  assert.match(answer(["apps/site/page.tsx", "docs: words"], [app, "Show it"]), /Show it/)
 })
 
 test("after a merge that changes only the website, the app's commit is released and the website's is not", t => {

@@ -318,6 +318,9 @@ export interface RunStartPlace {
   storageEpoch: number;
 }
 
+/** Begins the `last_error` of a row that waits because the server named a time to wait. The next run reads it back. */
+export const SERVER_PAUSE_MARK = "the server asked to wait: ";
+
 export class LocalDeviceOutbox {
   readonly #clock: () => Date;
   readonly #db: DatabaseSync;
@@ -512,6 +515,18 @@ export class LocalDeviceOutbox {
       return null;
     }
     return row.next_time;
+  }
+
+  /** Until when a server asked this source to wait, as kept with the rows it refused; null when it did not. */
+  serverPauseEndsAt(sourceInstanceId: string): string | null {
+    const row = this.#db
+      .prepare(
+        `SELECT MAX(next_attempt_at) AS ends_at FROM local_device_outbox
+         WHERE source_instance_id = ? AND status = 'ready' AND next_attempt_at > ?
+           AND substr(last_error, 1, ${SERVER_PAUSE_MARK.length}) = ?`
+      )
+      .get(sourceInstanceId, this.#now(), SERVER_PAUSE_MARK);
+    return isRecord(row) && typeof row.ends_at === "string" ? row.ends_at : null;
   }
 
   acknowledge(input: LocalDeviceOutboxLeaseInput & { readonly terminalAck?: TerminalRunAck }): void {

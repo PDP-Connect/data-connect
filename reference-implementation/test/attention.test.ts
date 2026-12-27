@@ -675,3 +675,31 @@ test("lifecycle transition to resolved does NOT touch notification state", () =>
   const resolved = transition(withDelivery, { now: "2026-05-19T12:06:00.000Z", to: "resolved" });
   assert.equal(resolved.notification_state, "sent", "sent state survives resolution for audit");
 });
+
+test("dedupe — a second need with only the reason changed supersedes the open note", () => {
+  const existing = createAttention(
+    input({
+      dedupe_key: "conn_a:manual_action",
+      owner_action: "operate_attachment",
+      reason_code: "manual_action_required",
+      sensitivity: "non_secret",
+    })
+  );
+  const out = decideDedupe({
+    cooldown_seconds: 60,
+    existing,
+    proposed: input({
+      dedupe_key: "conn_a:manual_action",
+      id: "att_2",
+      now: "2026-05-19T12:05:00.000Z",
+      owner_action: "operate_attachment",
+      reason_code: "local_device_unavailable",
+      sensitivity: "non_secret",
+    }),
+  });
+  assert.deepEqual(
+    out,
+    { existing_id: existing.id, kind: "supersede" },
+    "the person must be told the new reason, not left with the old note"
+  );
+});

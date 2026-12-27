@@ -196,3 +196,52 @@ test("a legacy row with only raw error text keeps it out of the typed reason, in
     }
   } finally { closeDb(); }
 });
+
+test("the only-problems list keeps a day whose only problem is missing data", async () => {
+  initDb();
+  try {
+    await seedHistoryConnections(sqliteWrite, [["gap_account", ownerDay.scope.personId]]);
+    getDb()
+      .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, known_gaps_json) VALUES ('gap', 'gap_account', 'mail', '{}', 'succeeded', 4, '2026-11-25T01:00:00.000Z', '2026-11-25T01:00:00.000Z', ?)`)
+      .run(JSON.stringify([{ kind: "coverage", reason: "unavailable", stream: "messages", recovery_hint: { retryable: true } }]));
+    const problems = await readSyncHistory({ ...ownerDay, only_problems: true }, "sqlite");
+    if (problems.mode !== "days") throw new Error("wrong response");
+    assert.equal(problems.data.length, 1, "a day with missing data is a problem day");
+    assert.deepEqual(problems.data[0]?.missing, [{ stream: "messages", retryable: true }]);
+  } finally { closeDb(); }
+});
+
+test("a sync finishing exactly at midnight belongs to the new day only", async () => {
+  initDb();
+  try {
+    await seedHistoryConnections(sqliteWrite, [["midnight_account", ownerDay.scope.personId]]);
+    getDb()
+      .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at) VALUES ('midnight', 'midnight_account', 'mail', '{}', 'succeeded', 1, '2026-11-25T23:59:00.000Z', '2026-11-26T00:00:00.000Z')`)
+      .run();
+    const before = await readSyncHistory(ownerDay, "sqlite");
+    if (before.mode !== "days") throw new Error("wrong response");
+    assert.equal(before.data.length, 0, "the midnight sync is not in the day before");
+    const after = await readSyncHistory({ ...ownerDay, first: "2026-11-26", last: "2026-11-26" }, "sqlite");
+    if (after.mode !== "days") throw new Error("wrong response");
+    assert.deepEqual(after.data.map((row) => [row.day, row.finished]), [["2026-11-26", 1]]);
+  } finally { closeDb(); }
+});
+
+test("a day whose newest sync finished carries no failure reason from an earlier sync", async () => {
+  initDb();
+  try {
+    await seedHistoryConnections(sqliteWrite, [["recovered_account", ownerDay.scope.personId]]);
+    for (const [id, status, time, reason] of [
+      ["early_fail", "failed", "2026-11-25T01:00:00.000Z", "auth_failed"],
+      ["later_ok", "succeeded", "2026-11-25T02:00:00.000Z", null],
+    ]) {
+      getDb()
+        .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, failure_reason) VALUES (?, 'recovered_account', 'mail', '{}', ?, 0, ?, ?, ?)`)
+        .run(id, status, time, time, reason);
+    }
+    const days = await readSyncHistory(ownerDay, "sqlite");
+    if (days.mode !== "days") throw new Error("wrong response");
+    assert.equal(days.data[0]?.last_outcome, "finished");
+    assert.equal(days.data[0]?.cause ?? null, null, "the day ended fine, so it names no failure reason");
+  } finally { closeDb(); }
+});

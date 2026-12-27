@@ -229,7 +229,7 @@ async function startFixture(t: TestContext) {
       }
       if (server.refuseOnce?.(records)) {
         server.refuseOnce = null;
-        answer(503, { error: { code: "synthetic" } });
+        answer(500, { error: { code: "synthetic" } });
         return;
       }
       const apply = () => {
@@ -762,6 +762,7 @@ const SLOW_POLICY = {
   maxAttempts: 1,
   maxDrainIterations: 2,
   maxEnqueuedBatchesPerRun: 100,
+  maxRunDurationMs: 0,
 };
 const COVERAGE_SPEC = {
   artifactDigest: `sha256:${"b".repeat(64)}`,

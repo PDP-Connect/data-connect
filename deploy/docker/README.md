@@ -247,9 +247,17 @@ pages open there and owner-session cookies and OAuth metadata are correct. Set
 you can also sign in at `localhost` on the server itself. An image from before
 pages opened at the advertised origin needs the hostname there too.
 
+Changing either setting in `.env` does nothing until Core is recreated with
+the new values: run `docker compose up -d` in the folder with the Compose
+file. With `docker run`, recreate the container with the new `-e` values
+instead. Until then the old origin and host list still apply.
+
 The proxy must pass on the original `Host` header, set `X-Forwarded-Proto`, and
 report the visitor's address in `X-Forwarded-For`. Caddy and Traefik do this by
-default. For nginx, put this in the `server` block:
+default. For nginx, put this in the `server` block that already serves your
+domain over HTTPS (`listen 443 ssl;`, `server_name your-domain;`, and your
+certificate lines). If no such block exists yet, create one with those lines
+first; the lines below alone do not make nginx answer for the domain:
 
 ```nginx
 proxy_set_header Host $host;
@@ -317,7 +325,22 @@ docker network connect pdpp_default your-proxy-container
 
 Then point the proxy at `http://core:3000`. To keep the connection when the proxy
 container is replaced, add `pdpp_default` as an external network in the proxy's
-own Compose file. For a quickstart container, make a network with
+own Compose file, and put the proxy service on it:
+
+```yaml
+services:
+  proxy:
+    networks:
+      - pdpp
+networks:
+  pdpp:
+    external: true
+    name: pdpp_default
+```
+
+In that container the upstream is `core:3000`, not `127.0.0.1:7662`: for
+Caddy, `reverse_proxy core:3000`; for nginx, `proxy_pass http://core:3000;`
+in both `location` blocks above. For a quickstart container, make a network with
 `docker network create`, connect both containers to it, and use
 `http://pdpp:3000`.
 
@@ -336,10 +359,11 @@ Next, [connect an assistant](../../README.md#connect-an-assistant).
 
 ## Logs
 
-Docker keeps a container's output in a log file that is never rotated unless
-you ask for rotation. Every command and Compose file in this repository asks
-for it: the `json-file` driver, rotated at 10 MiB across 5 files (50 MiB per
-container). The Neko allocator applies the same limit to the browser
+Docker's `json-file` logs grow without a bound unless rotation is configured.
+The Quickstart command and the Production Compose services in this guide
+explicitly configure it: 10 MiB across 5 files (50 MiB per container).
+Other containers may use different logging settings. The Neko allocator
+applies the same limit to the browser
 containers it creates, and the canary deploy script applies it to the
 replacement container it starts.
 

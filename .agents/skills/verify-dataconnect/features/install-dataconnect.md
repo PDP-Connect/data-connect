@@ -45,7 +45,7 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
    Leave `PDPP_OWNER_PASSWORD` empty to claim at `/setup` with the token in `docker compose --env-file .env logs core`; or set the password before start to skip the wizard. Keep `.env` and backups safe. [deploy/docker/README.md:146-150]
 
-7. [V] **Fly.io.** The selected image-backed path needs a Fly organization with a payment method. In a terminal, type the documented command. It creates the app, provisions Postgres, deploys the Core image, prints its origin, and follows logs. Use the setup token from `fly logs` at `/setup`. [deploy/flyio/README.md:30-40]
+7. [V] **Fly.io.** The selected image-backed path needs a Fly organization with a payment method. In a terminal, type the documented command. It creates the app, provisions Postgres, deploys the Core image, prints its origin, and follows logs. Then set `PDPP_CREDENTIAL_ENCRYPTION_KEY` with the documented `fly secrets import` step and keep its file. Use the setup token from `fly logs` at `/setup`. [deploy/flyio/README.md:30-40]
 
    ```sh
    APP="pdpp-core-$(openssl rand -hex 3)"
@@ -54,6 +54,10 @@ This feature is the complete user flow below. The source map's steps, branches, 
      --name "$APP" \
      --region iad \
      --internal-port 3000 \
+     --volume pdpp_data:/var/lib/pdpp \
+     --volume-initial-size 10 \
+     --ha=false \
+     --auto-stop off \
      --db \
      --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" \
      --no-github-workflow \
@@ -65,7 +69,7 @@ This feature is the complete user flow below. The source map's steps, branches, 
    fly logs --app "$APP"
    ```
 
-   The slower source-build path uses `fly launch --from https://github.com/PDP-Connect/data-connect --config deploy/flyio/fly.toml --name "$APP" --region iad --copy-config --build-target core --db --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" --no-github-workflow --no-object-storage --no-redis --now --yes`, then prints the origin and follows logs. [deploy/flyio/README.md:42-83]
+   The slower source-build path uses `fly launch --from https://github.com/PDP-Connect/data-connect --config deploy/flyio/fly.toml --name "$APP" --region iad --copy-config --build-target core --ha=false --db --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" --no-github-workflow --no-object-storage --no-redis --now --yes`, then prints the origin and follows logs. [deploy/flyio/README.md:42-83]
 
 8. [V] **Railway.** Click the published “Deploy on Railway” template button, or create the documented Core + Postgres services. The published template uses the bundled `core:latest` image. Generate the public domain; first deployment logs contain the setup token; open the resulting origin at `/setup`. An operator can set `PDPP_OWNER_PASSWORD` as a Railway secret to bypass setup. [deploy/railway/README.md:16-38,73-89,136-145,169-182]
 9. [V] **From source.** Clone, install, run Tauri dev. To package, run `pnpm run tauri:build`. Requirements: Node.js 24.15+, Rust stable, Tauri OS prerequisites, network. [README.md:47-82]

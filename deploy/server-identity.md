@@ -20,8 +20,8 @@ every start the server compares it with the file:
   file it has (or makes one).
 
 Keep the data folder on a volume that survives a redeploy, and give every server process that
-uses one database the same folder. How to mount it: `deploy/docker/README.md` and
-`deploy/railway/README.md`.
+uses one database the same folder. How to mount it: `deploy/docker/README.md`,
+`deploy/flyio/README.md` and `deploy/railway/README.md`.
 
 ## Accepting a new identity on purpose
 

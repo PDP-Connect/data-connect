@@ -466,6 +466,8 @@ test("one connection's runs are found by status without reading its whole histor
             ('${source}','gap_done',1,'run.started','started',20), ('${source}','gap_done',2,'run.completed','succeeded',21),
             ('${source}','gap_failed',1,'run.started','started',30), ('${source}','gap_failed',2,'run.progress_reported','in_progress',31),
             ('${source}','gap_failed',3,'run.abandoned','abandoned',50),
+            ('${source}','gap_lost_browser',1,'run.started','started',52), ('${source}','gap_lost_browser',2,'run.browser_surface_failed','surface_failed',55),
+            ('${source}','gap_unnamed_end',1,'run.started','started',56), ('${source}','gap_unnamed_end',2,'run.completed','unknown',57),
             ('${source}','gap_no_browser',1,'run.browser_surface_requested','starting_surface',60),
             ('${source}','gap_no_browser',2,'run.browser_surface_failed','surface_failed',61),
             ('${source}','gap_open',1,'run.started','started',70), ('${source}','gap_open',2,'run.completed','succeeded',71)
@@ -474,14 +476,15 @@ test("one connection's runs are found by status without reading its whole histor
           await postgresQuery("UPDATE spine_events SET source_kind = NULL, source_id = NULL WHERE run_id = 'gap_failed' AND event_type = 'run.abandoned'");
           await postgresQuery(`INSERT INTO run_history(run_id,connector_instance_id,connector_id,source_json,status,started_at,completed_at,actor_type)
             SELECT run, $1, $2, '{}'::jsonb, status, ${at("ended - 1")}, ${at("ended")}, 'runtime'
-            FROM (VALUES ('gap_done','succeeded',21), ('gap_failed','abandoned',50), ('gap_no_browser','failed',61), ('gap_open','succeeded',71)) AS h(run, status, ended)`, [source, CONNECTOR]);
+            FROM (VALUES ('gap_done','succeeded',21), ('gap_failed','abandoned',50), ('gap_lost_browser','surface_failed',55),
+              ('gap_unnamed_end','unknown',57), ('gap_no_browser','surface_failed',61), ('gap_open','succeeded',71)) AS h(run, status, ended)`, [source, CONNECTOR]);
           const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
           const read = (audience: "client" | "owner", name: string) =>
             readRsFreshness({ audience, connectorId: CONNECTOR, instanceIds: [source], now: Date.parse("2026-01-01T01:30:00.000Z"), person, stream: { name } });
           const answers = async () => [await read("owner", STREAM), await read("client", STREAM), await read("owner", "never_synced"), await read("client", "never_synced")];
           const fromLog = await answers();
           assert.deepEqual(fromLog.slice(0, 2), [
-            [{ instance_id: source, last_failure_at: "2026-01-01T00:31:00.000Z", last_success_at: "2026-01-01T01:11:00.000Z" }],
+            [{ instance_id: source, last_failure_at: "2026-01-01T00:57:00.000Z", last_success_at: "2026-01-01T01:11:00.000Z" }],
             [{ instance_id: source, last_success_at: "2026-01-01T00:00:00.000Z" }],
           ]);
 
@@ -494,6 +497,12 @@ test("one connection's runs are found by status without reading its whole histor
             "the event log is not searched for these"
           );
           assert.ok((await capture("WITH batch AS", () => read("client", "never_synced"))).length > 0, "a missing sync could be the answer here");
+          const failed = { connectorInstanceId: source, sourceKind: "connector", sourceId: CONNECTOR, status: ["failed", "cancelled", "abandoned"] };
+          assert.deepEqual((await postgresOwnerFreshnessRuns(person, failed, 5))?.map((run) => [run.run_id, run.status, run.last_at]), [
+            ["gap_unnamed_end", "failed", "2026-01-01T00:57:00.000Z"],
+            ["gap_lost_browser", "failed", "2026-01-01T00:55:00.000Z"],
+            ["gap_failed", "abandoned", "2026-01-01T00:31:00.000Z"],
+          ]);
         });
       } finally {
         await closePostgresStorage();

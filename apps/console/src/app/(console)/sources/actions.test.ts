@@ -74,3 +74,15 @@ test("run-now preserves already-running identity for the owner link", async () =
     run_id: "run_123",
   });
 });
+
+test("run-now forwards a retry-older-items press, and only that press, to the connection helper", async () => {
+  const { runConnectorNowAction } = await action;
+  calls.length = 0;
+  nextError = null;
+  await runConnectorNowAction("gmail", "cin_1", { retryOlderItems: true });
+  await runConnectorNowAction("gmail", "cin_1");
+  assert.deepEqual(calls, [
+    ["cin_1", { force: false, retryOlderItems: true, runAdmission: "setup" }],
+    ["cin_1", { force: false, runAdmission: "setup" }],
+  ]);
+});

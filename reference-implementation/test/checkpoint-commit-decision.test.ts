@@ -562,3 +562,58 @@ test("a STATE vouches for its own stream and every stream it owns, in manifest o
   assert.deepEqual(streamsCheckpointedBy("returns", manifestStreams, ownership), ["returns", "shared_detail"]);
   assert.deepEqual(streamsCheckpointedBy("items", manifestStreams, ownership), ["items"]);
 });
+
+test("an empty declared parent list does not shadow the static state_stream that owns a child omission", () => {
+  const decision = decideCheckpointCommits(
+    input({
+      detailParentsByStream: new Map([["bodies", new Set<string>()]]),
+      omissions: [{ source: "stream_collection_failed", stream: "bodies" }],
+      stagedStateStreams: ["messages"],
+      stateStreamByStream: new Map([["bodies", "messages"]]),
+    })
+  );
+  assert.deepEqual(decision.commit, [], "the messages place must not move past the omitted bodies");
+  assert.deepEqual(decision.withheld, [
+    {
+      kind: "reported_omission",
+      source: "stream_collection_failed",
+      stateStream: "messages",
+      stream: "bodies",
+    },
+  ]);
+});
+
+test("a coverage report under one declared parent does not answer for another parent", () => {
+  const decision = decideCheckpointCommits(
+    input({
+      coverageByStateStream: new Map([["returns", [report({ requiredKeys: [] })]]]),
+      detailParentsByStream: new Map([["details", new Set(["orders", "returns"])]]),
+      inScopeStreams: new Set(["orders", "returns", "details"]),
+      stagedStateStreams: ["orders", "returns"],
+    })
+  );
+  assert.deepEqual(decision.commit, ["returns"], "only the parent that got a report may move its place");
+  assert.deepEqual(decision.withheld, [
+    {
+      kind: "coverage_report_missing",
+      stateStream: "orders",
+      stream: "details",
+    },
+  ]);
+});
+
+test("a durable gap for record key 0 credits that key, so the place can move", () => {
+  const decision = decideCheckpointCommits(
+    detailInput(report({ requiredKeys: ["0"] }), {
+      durableGaps: [
+        {
+          parent_stream: "orders",
+          record_key: 0,
+          status: "pending",
+          stream: "details",
+        },
+      ],
+    })
+  );
+  assert.deepEqual(decision, { commit: ["orders"], withheld: [] }, "key 0 is owed by the gap, not missing");
+});

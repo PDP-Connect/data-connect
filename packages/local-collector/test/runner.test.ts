@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox } from "@pdpp/collector-runtime/collector-runner";
 import { hashCanonicalJson } from "@pdpp/collector-runtime";
+import { acquireCollectorRunLock } from "../../collector-runtime/src/collector-run-lock.ts";
 import { LocalDeviceClient, type TerminalRunCommitRequest } from "@pdpp/collector-runtime/local-device-client";
 import { canonicalTerminalRunCommitEnvelope } from "@pdpp/collector-runtime/local-device-envelope";
 import {
@@ -2389,6 +2390,15 @@ test("local collector recover apply keeps draining while the backlog shrinks", a
   });
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(stopped.note, /More history is still to come/);
+
+  const besideAnother = await recoverLocalCollector(parseArgs(["recover", "--source-instance-id", "dsrc_laptop", "--queue", "/tmp/pdpp-test-collector.sqlite", "--apply"]), {
+    inspectStatus: () => status(24),
+    // biome-ignore lint/suspicious/useAwait: RecoverLocalCollectorDeps.runOnce is typed Promise<CollectorRunResult>.
+    runOnce: async () => ({ ...drainOnlyRunResult({ ready: 24, succeeded: 10, total: 34 }), anotherRunActive: true }),
+  });
+  assert.equal(besideAnother.drain_attempts, 1);
+  assert.equal(besideAnother.drain_stopped_reason, "another_run_active");
+  assert.equal(besideAnother.note.includes("still at work"), true);
 });
 
 test("local collector recover apply stops honestly when a drain pass makes no progress", async () => {
@@ -4814,10 +4824,10 @@ async function writeCountingFixtureConnector(count: number): Promise<string> {
   return path;
 }
 
-async function runFixtureSample(emit: number, sample: number) {
+async function runFixtureSample(emit: number, sample: number, queuePath?: string) {
   const previous = process.env[ALLOW_CUSTOM_COMMAND_ENV];
   process.env[ALLOW_CUSTOM_COMMAND_ENV] = "1";
-  const server = await startSampleTestServer();
+  const server = await startAcceptingDeviceServer();
   try {
     const fixture = await writeCountingFixtureConnector(emit);
     return await runCollectorSample({
@@ -4829,7 +4839,7 @@ async function runFixtureSample(emit: number, sample: number) {
       deviceToken: "token-1",
       entrypointCommand: "node",
       quiet: true,
-      queuePath: await tempOutboxPath(),
+      queuePath: queuePath ?? (await tempOutboxPath()),
       sample,
       sourceInstanceId: "dsrc-1",
       streams: ["messages"],
@@ -4862,6 +4872,19 @@ test("runCollectorSample reports a complete pass when the source finishes under 
   assert.equal(result.records_seen, 2, "the connector only had 2 records to emit, under the 10-record limit");
   assert.equal(result.sample_limit, 10);
   assert.match(result.note, SAMPLE_COMPLETE_NOTE_PATTERN);
+});
+
+test("runCollectorSample says that another run is at work instead of reporting a complete pass", async () => {
+  const queuePath = await tempOutboxPath();
+  const lock = acquireCollectorRunLock(queuePath, "dsrc-1");
+  assert.ok(lock);
+  try {
+    const result = await runFixtureSample(2, 10, queuePath);
+    assert.equal(result.records_seen, 0);
+    assert.equal(result.note.includes("still at work"), true);
+  } finally {
+    lock.release();
+  }
 });
 
 test("runSetup enrolls, writes a local profile, then runs a sample using the freshly enrolled credentials (not the caller's), in that order", async () => {

@@ -13,9 +13,9 @@ Scope of this first slice:
 - In scope: one public Core app, Fly Postgres, owner gating, an authenticated MCP
   query against a small hand-imported record set, and restart-survival proof.
 - The public `core` image includes browser-backed collection and semantic
-  retrieval with its model cache under `/var/lib/pdpp`; that cache is durable
-  only when the operator mounts persistent storage there. n.eko remains an
-  optional separate headed/X11/WebRTC backend.
+  retrieval with its model cache under `/var/lib/pdpp`, on the volume that both
+  launch paths create. n.eko remains an optional separate headed/X11/WebRTC
+  backend.
 
 The bundled browser is full Patchright Chromium. Core starts managed Xvfb and
 defaults every local browser session to headed mode while preserving direct-CDP
@@ -59,6 +59,10 @@ fly launch \
   --name "$APP" \
   --region iad \
   --internal-port 3000 \
+  --volume pdpp_data:/var/lib/pdpp \
+  --volume-initial-size 10 \
+  --ha=false \
+  --auto-stop off \
   --db \
   --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" \
   --no-github-workflow \
@@ -69,6 +73,15 @@ fly launch \
 
 printf 'Origin: https://%s.fly.dev\n' "$APP"
 fly logs --app "$APP"
+```
+
+The server stores a source's password or token only when it has a key to seal it
+with. Give it one now, and keep the file in a safe place: Fly never shows a
+secret again, and without the key the stored sign-ins cannot be opened.
+
+```sh
+(umask 077; printf 'PDPP_CREDENTIAL_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" > "$APP.env")
+fly secrets import --app "$APP" < "$APP.env"
 ```
 
 Use the one-time setup token in the Core logs at `https://$APP.fly.dev/setup`
@@ -95,6 +108,7 @@ fly launch \
   --region iad \
   --copy-config \
   --build-target core \
+  --ha=false \
   --db \
   --env "PDPP_REFERENCE_ORIGIN=https://$APP.fly.dev" \
   --no-github-workflow \
@@ -108,8 +122,8 @@ fly logs --app "$APP"
 ```
 
 This is the honest Fly equivalent to the Railway button today: one command that
-creates the app, provisions Postgres, and deploys the Core runtime. Use the
-one-time setup token from `fly logs` to choose the owner password at `/setup`.
+creates the app, provisions Postgres, and deploys the Core runtime. Then give the
+server its key, as after the first path. Use the one-time setup token from `fly logs` to choose the owner password at `/setup`.
 
 If `fly launch --from` cannot read the config path in your local flyctl version,
 clone the repository and run the same command from the checkout without the
@@ -147,6 +161,9 @@ Set or let `fly launch` set:
 PDPP_REFERENCE_ORIGIN=https://<app-name>.fly.dev
 DATABASE_URL=<created by fly launch --db>
 ```
+
+`PDPP_CREDENTIAL_ENCRYPTION_KEY` is needed for sources with a password or token;
+the launch steps above set it. Do not change it later.
 
 `PDPP_OWNER_PASSWORD` is optional. Leave it unset to use the setup wizard, or
 set it as a Fly secret for scripted deployment.
@@ -227,13 +244,73 @@ backups, failover posture, and version upgrades. For a Core query test this is
 acceptable; for production use, evaluate the current Fly Managed Postgres option
 or an external managed Postgres provider.
 
+### The volume at `/var/lib/pdpp`
+
+Postgres holds the records. The volume `pdpp_data` holds the files the server
+needs beside them: its identity (`instance-identity.json`), browser profiles and
+installed connectors. Back up both together, and keep the file with
+`PDPP_CREDENTIAL_ENCRYPTION_KEY` beside the backup: without that key nobody can
+open the stored sign-ins.
+
+**Back up before every update.** Stop the server, so that both copies are from
+the same moment, then take a snapshot of its volume and of the one your Postgres
+app uses:
+
+```sh
+fly machine list --app "$APP"
+fly machine stop <machine-id> --app "$APP"
+fly volumes list --app "$APP"
+fly volumes list --app <postgres-app>
+fly volumes snapshots create <volume-id>   # once for each of the two volumes
+fly volumes snapshots list <volume-id>     # wait until both are finished, not only listed
+```
+
+The update starts the server again; without one, use `fly machine start`. Fly also
+takes a snapshot of every volume each day and keeps it for five days unless you
+change that ([Fly's page](https://docs.fly.io/volumes/snapshots)). If your database is a Managed
+Postgres or runs elsewhere, use that provider's backup instead. Snapshots stay with
+Fly: for a copy of your own, save a `pg_dump` and the folder as well.
+
+Run one machine. A Fly volume belongs to one machine, so a second one would
+start with an empty folder and refuse to run (see
+[`server-identity.md`](../server-identity.md)). The machine also stays on
+without visitors, because syncs run on a schedule.
+
+Give the machine 2 GB of memory. With 512 MB the server runs out of memory at the
+first sign-in, and 1 GB leaves nothing to spare once a data source opens a browser.
+An app that was launched with less gets it with
+`fly scale memory 2048 --app "$APP"`; change `memory` in your own `fly.toml` too, or
+the next deploy sets the old size again.
+
+**An app launched without the volume** loses these files at its next deploy.
+Give it one before you deploy again:
+
+```sh
+fly scale count 1 --app "$APP"
+fly volumes create pdpp_data --app "$APP" --region <the machine's region> --size 10
+```
+
+Add the `[mounts]` section of [`fly.toml`](./fly.toml) to your own `fly.toml`,
+set `auto_stop_machines = "off"`, and deploy. The volume is empty, so the server
+refuses to start once and the log names the fingerprint the database expects.
+[Accept the new identity](../server-identity.md#accepting-a-new-identity-on-purpose)
+with `fly secrets set`. Then attach your desktops again, and sign in again to the
+sources that run in the server's browser. Your records stay in Postgres.
+
+The Fly commands on this page are not run by any test.
+
 ## Rollback and Teardown
 
-Rollback:
+Rollback: an older version cannot safely use data that a newer one has opened
+([why](../docker/README.md#storage-and-upgrades)), so deploying the prior image
+alone is not enough. Restore the snapshots you took before the update, Postgres and
+`pdpp_data`, into new volumes, and then deploy the version they belong to:
 
 ```sh
 fly deploy --config deploy/flyio/fly.toml --app "$APP" --image <prior-image>
 ```
+
+After that, follow [After you restore a backup](../docker/README.md#after-you-restore-a-backup).
 
 Teardown:
 
@@ -243,8 +320,8 @@ fly postgres list
 fly postgres destroy <postgres-app>
 ```
 
-Destroying Postgres deletes stored data. Back up first if the node contains data
-you need to keep.
+Destroying the app deletes its volume, and destroying Postgres deletes the
+records. Back up both first if the node contains data you need to keep.
 
 ## Related
 

@@ -172,3 +172,15 @@ test("PostgreSQL atomically consumes one of eight simultaneous daily reservation
     }
   });
 });
+
+test("the next daily try waits a day after a long daily run ends, not after it starts", () => {
+  const slot = plan([failed(0)], START + DAY)?.reservation;
+  assert.ok(slot);
+  const marked = {...failed(0), marker: slot};
+  // The daily try itself took twelve hours before it failed.
+  const longRun = failed(DAY, {completedAt: iso(START + DAY + 12 * 60 * 60_000)});
+  const early = plan([longRun, marked], START + 2 * DAY + 60_000);
+  assert.equal(early?.reservation, null, "no second try twelve hours after the long one ended");
+  assert.equal(early?.nextAt, iso(START + 2 * DAY + 12 * 60 * 60_000));
+  assert.equal(plan([longRun, marked], START + 2 * DAY + 12 * 60 * 60_000)?.reservation?.count, 2);
+});

@@ -2117,3 +2117,130 @@ test("requeueDeadLetters requeues a backlog larger than the per-statement variab
     outbox.close();
   }
 });
+
+test("clearing delivered records keeps a batch that still waits ahead of a later delete", () => {
+  const outbox = new LocalDeviceOutbox({ path: ":memory:" });
+  try {
+    const record = (text: string) => ({ data: { text }, record_key: "kept", stream: "notes" });
+    const send = () => {
+      const [item] = outbox.claimReady({ holder: "worker", leaseMs: 60_000, limit: 10 });
+      if (item) {
+        outbox.acknowledge({ holder: "worker", id: item.id, leaseEpoch: item.lease_epoch });
+      }
+      return item?.id;
+    };
+    outbox.enqueue({
+      id: "delivered",
+      kind: "record_batch",
+      payload: { records: [record("a")] },
+      sourceInstanceId: "source-1",
+    });
+    assert.equal(send(), "delivered");
+    outbox.enqueue({
+      id: "waiting",
+      kind: "record_batch",
+      payload: { records: [record("b")] },
+      sourceInstanceId: "source-1",
+    });
+
+    // A completed import forgets what was delivered, but the waiting batch
+    // has not reached the server yet, so it is not forgotten with it.
+    outbox.clearDeliveredRecords({ sourceInstanceId: "source-1" });
+    assert.equal(
+      outbox.deliveryStatus({ digests: recordDeliveryDigests(record("b")), sourceInstanceId: "source-1" }),
+      "changed",
+      "the waiting content is still known to be on its way, not read as never sent"
+    );
+
+    outbox.enqueue({
+      id: "removal",
+      kind: "record_batch",
+      payload: { records: [{ data: {}, op: "delete", record_key: "kept", stream: "notes" }] },
+      sourceInstanceId: "source-1",
+    });
+    assert.equal(send(), "waiting", "the delete does not overtake the batch that still waits");
+    assert.equal(send(), "removal");
+  } finally {
+    outbox.close();
+  }
+});
+
+test("a refusal that says nothing about the row does not burn one of its attempts", () => {
+  let now = new Date("2026-05-19T12:00:00.000Z");
+  const outbox = new LocalDeviceOutbox({ clock: () => now, path: ":memory:" });
+  try {
+    outbox.enqueue({
+      id: "batch-1",
+      kind: "record_batch",
+      payload: { records: [{ key: "m-1" }] },
+      sourceInstanceId: "src-1",
+    });
+    const [claim] = outbox.claimReady({ holder: "worker-a", leaseMs: 60_000 });
+    assert.ok(claim);
+    // The source is not active: the refusal is about the source, not this
+    // row, so the row keeps all of its attempts for when sending resumes.
+    outbox.failRetryable({
+      countsAttempt: false,
+      error: "source not active",
+      holder: "worker-a",
+      id: claim.id,
+      leaseEpoch: claim.lease_epoch,
+      retryBackoffMs: 60_000,
+    });
+    assert.equal(outbox.get("batch-1")?.status, "ready");
+    assert.equal(outbox.get("batch-1")?.attempt_count, 0);
+    assert.equal(outbox.summary({ sourceInstanceId: "src-1" }).oldestRetryingAt, null);
+
+    now = new Date("2026-05-19T12:02:00.000Z");
+    const [retryClaim] = outbox.claimReady({ holder: "worker-a", leaseMs: 60_000 });
+    assert.ok(retryClaim);
+    outbox.failRetryable({
+      error: "temporary 503",
+      holder: "worker-a",
+      id: retryClaim.id,
+      leaseEpoch: retryClaim.lease_epoch,
+      retryBackoffMs: 60_000,
+    });
+    assert.equal(outbox.get("batch-1")?.attempt_count, 1, "a real failure still counts as the first attempt");
+  } finally {
+    outbox.close();
+  }
+});
+
+test("a moved server drops a leased position, not only a ready one", () => {
+  const outbox = new LocalDeviceOutbox({ path: ":memory:" });
+  try {
+    const bind = (runId: string, runSequence: number, storageEpoch: number) =>
+      outbox.bindDeliveredRecords({
+        connectorInstanceId: "connection-1",
+        runId,
+        sourceInstanceId: "source-1",
+        start: { runSequence, storageEpoch },
+      });
+    assert.equal(bind("run-a", 1, 1), "same");
+    outbox.enqueue({
+      id: "position",
+      kind: "checkpoint",
+      payload: { connectorId: "connector-1", sourceInstanceId: "source-1", state: { messages: "end" } },
+      sourceInstanceId: "source-1",
+    });
+    outbox.enqueue({
+      id: "commit",
+      kind: "terminal_run_commit",
+      payload: { connector_id: "connector-1", sourceInstanceId: "source-1" },
+      sourceInstanceId: "source-1",
+    });
+    // Both rows are leased to a drain that is about to send them when the
+    // next run learns the server was restored to an earlier storage.
+    const claimed = outbox.claimReady({ holder: "worker", leaseMs: 60_000, limit: 10 });
+    assert.deepEqual(
+      claimed.map((item) => item.id),
+      ["position", "commit"]
+    );
+    assert.equal(bind("run-b", 2, 2), "moved");
+    assert.equal(outbox.get("position"), null, "a leased position for the earlier storage goes too");
+    assert.equal(outbox.get("commit"), null, "a leased commit for the earlier storage goes too");
+  } finally {
+    outbox.close();
+  }
+});

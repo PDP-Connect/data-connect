@@ -16,6 +16,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 function validCoreEnv(overrides: Partial<EnvMap> = {}): EnvMap {
   return {
     PDPP_REFERENCE_ORIGIN: "https://pdpp-core.fly.dev",
+    PDPP_CREDENTIAL_ENCRYPTION_KEY: "ab".repeat(32),
     PDPP_OWNER_PASSWORD: "s3cret-owner-pw",
     PDPP_DATABASE_URL: "postgres://user:pass@host:5432/pdpp",
     ...overrides,
@@ -159,6 +160,7 @@ test("CLI reports a valid dotenv file as structured JSON without deployment outp
         "# synthetic values; no connection is made",
         'PDPP_REFERENCE_ORIGIN = "https://core.example.invalid"',
         'DATABASE_URL = "postgres://db.example.invalid/core?application_name=preflight"',
+        `PDPP_CREDENTIAL_ENCRYPTION_KEY = "${"ab".repeat(32)}"`,
         "",
       ].join("\n")
     );
@@ -186,4 +188,10 @@ test("CLI fails without a JSON verdict when the supplied dotenv file cannot be r
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a missing key for stored sign-ins is a violation, because Postgres deployments make none themselves", () => {
+  const violations = evaluateFlyioCoreEnv(validCoreEnv({ PDPP_CREDENTIAL_ENCRYPTION_KEY: "" }));
+  assert.equal(violations.length, 1);
+  assert.match(violations[0] ?? "", /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
 });

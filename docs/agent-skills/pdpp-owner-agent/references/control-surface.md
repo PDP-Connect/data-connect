@@ -281,3 +281,6 @@ grant-scoped agent: stop and use `pdpp-data-access`.
 - `pdpp owner-agent control` and `pdpp owner-agent status` are safe by
   construction: they emit only non-secret capability, connection, and
   introspection metadata.
+- `pdpp owner-agent export --to <new-folder>` writes ALL of the owner's records
+  to disk. Run it only when the owner asks for a copy of their data, and leave
+  the folder where they want it.
