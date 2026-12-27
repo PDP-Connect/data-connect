@@ -305,7 +305,7 @@ function coreImageScanGaps(workflow: string) {
   return scannedPublishGaps({
     job: workflow.slice(
       workflow.indexOf("  publish-core-image:"),
-      workflow.indexOf("  promote-core-latest:")
+      workflow.indexOf("  clean-install:")
     ),
     build: "Build Core image without pushing",
     scan: "Scan every layer of the built Core image for secret files",
@@ -1462,7 +1462,6 @@ describe("release workflow", () => {
           "add-a-source",
           "publish",
           "publish-core-image",
-          "promote-core-latest",
         ],
       ],
       [
@@ -1472,7 +1471,6 @@ describe("release workflow", () => {
           "add-a-source",
           "publish",
           "publish-core-image",
-          "promote-core-latest",
         ],
       ],
     ]
@@ -1481,7 +1479,6 @@ describe("release workflow", () => {
       "add-a-source",
       "publish",
       "publish-core-image",
-      "promote-core-latest",
       "clean-install",
     ]
     for (const [trigger, expected] of scenarios) {
@@ -1765,7 +1762,7 @@ describe("release workflow", () => {
     it("pulls the pinned skopeo image before the Core build, in the release workflow", () => {
       const job = readReleaseWorkflow().slice(
         readReleaseWorkflow().indexOf("  publish-core-image:"),
-        readReleaseWorkflow().indexOf("  promote-core-latest:")
+        readReleaseWorkflow().indexOf("  clean-install:")
       )
       const pullAt = job.indexOf("- name: Pull pinned skopeo image")
       const buildAt = job.indexOf("- name: Build Core image without pushing")
@@ -1791,59 +1788,66 @@ describe("release workflow", () => {
     })
   })
 
-  it("pushes only versioned Core tags and serializes only latest promotion", () => {
+  it("publishes only versioned Core tags; no build job moves latest", () => {
     const workflow = readReleaseWorkflow()
     const publishCoreImage = workflow.slice(
       workflow.indexOf("  publish-core-image:"),
-      workflow.indexOf("  promote-core-latest:")
+      workflow.indexOf("  clean-install:")
     )
-    const promoter = workflow.slice(workflow.indexOf("  promote-core-latest:"))
 
     expect(publishCoreImage).not.toContain("concurrency")
-    expect(publishCoreImage).not.toMatch(/:latest|value=latest/)
-    expect(publishCoreImage).toContain(
-      "outputs:\n      digest: ${{ steps.push-core.outputs.digest }}\n      version: ${{ steps.meta.outputs.version }}"
-    )
     expect(readWorkflowStep(workflow, "Push the scanned Core image")).toContain(
       "id: push-core"
     )
+    expect(workflow).not.toMatch(/:latest\b|value=latest|imagetools create/)
+    expect(workflow).toContain("latest=false")
     // Job-level only; the workflow-level group queues integration builds.
-    expect(workflow.match(/^ {4}concurrency:/gm)).toHaveLength(1)
-    expect(promoter).toContain(
-      "promote-core-latest:\n    if: inputs.publish_tag != '' || (github.event_name == 'release' && !github.event.release.prerelease)\n    needs: publish-core-image"
-    )
-    expect(promoter).toContain(
-      "concurrency:\n      group: core-image-latest-promotion\n      cancel-in-progress: false"
-    )
-    expect(promoter).toContain(
-      "permissions:\n      contents: read\n      packages: write\n    steps:"
-    )
-    expect(promoter).toContain(
-      "CANDIDATE_DIGEST: ${{ needs.publish-core-image.outputs.digest }}"
-    )
+    expect(workflow).not.toMatch(/^ {4}concurrency:/m)
   })
 
-  describe("latest promotion script", () => {
+  describe("core:latest follows GitHub's Latest release", () => {
+    const workflow = readFileSync(
+      join(dirname(releaseWorkflowPath), "core-latest.yml"),
+      "utf8"
+    )
     const repository = ACTIONS_EXPRESSION_VALUES["github.repository"]
     const image = `ghcr.io/${repository.toLowerCase()}/core`
     const digest = `sha256:${"b".repeat(64)}`
-    const create = `CREATE=buildx imagetools create --tag ${image}:latest ${image}@${digest}`
+    const other = `sha256:${"c".repeat(64)}`
+    const create = `buildx imagetools create --tag ${image}:latest ${image}@${digest}`
+    // A registry of three references: the version tag, that image by digest, and latest.
+    // FX_LATEST is the version behind latest; FX_STUCK keeps latest unmoved by a create.
     const stubs = `
+gh() { [ "$*" = "api repos/${repository}/releases/latest --jq .tag_name" ] || return 1; printf '%s\\n' "$FX_RELEASE"; }
+labels() { printf '{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.version":"%s"}}},"linux/arm64":{"config":{"Labels":{"org.opencontainers.image.version":"%s"}}}}\\n' "$1" "\${2:-$1}"; }
 docker() {
-  if [ "$3" = create ]; then printf 'CREATE=%s\\n' "$*"; return; fi
-  [ "$4" = "${image}:latest" ] || { echo "unexpected docker $*" >&2; return 1; }
-  case "$FX_LATEST" in
-    MISSING) echo "ERROR: ${image}:latest: not found" >&2; return 1 ;;
-    DENIED) echo "ERROR: unexpected status 403 Forbidden" >&2; return 1 ;;
-    *) printf '{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.version":"%s"}}},"linux/arm64":{"config":{"Labels":{"org.opencontainers.image.version":"%s"}}}}\\n' "$FX_LATEST" "\${FX_LATEST_ARM64:-$FX_LATEST}" ;;
+  if [ "$3" = create ]; then
+    printf '%s\\n' "$*" >>"$RUNNER_TEMP/creates"
+    return
+  fi
+  case "$4 $6" in
+    "${image}:\${FX_RELEASE#v} {{json .Manifest}}")
+      [ "$FX_IMAGE" != MISSING ] || { echo "ERROR: $4: not found" >&2; return 1; }
+      printf '{"digest":"%s"}\\n' "$FX_DIGEST" ;;
+    "${image}@${digest} {{json .Image}}") labels "$FX_IMAGE" ;;
+    "${image}:latest {{json .Manifest}}")
+      if [ -e "$RUNNER_TEMP/creates" ] && [ -z "$FX_STUCK" ]; then printf '{"digest":"${digest}"}\\n'
+      else printf '{"digest":"${other}"}\\n'; fi ;;
+    "${image}:latest {{json .Image}}")
+      case "$FX_LATEST" in
+        MISSING) echo "ERROR: ${image}:latest: not found" >&2; return 1 ;;
+        DENIED) echo "ERROR: unexpected status 403 Forbidden" >&2; return 1 ;;
+        *) labels "$FX_LATEST" "$FX_LATEST_ARM64" ;;
+      esac ;;
+    *) echo "unexpected docker $*" >&2; return 1 ;;
   esac
 }
 `
 
-    function runPromote(candidate: string, latest: string, extra = {}) {
+    function runPromote(release: string, latest: string, extra = {}) {
       const script = readWorkflowRunScript(
-        readReleaseWorkflow(),
-        "Promote Core image to latest if newer"
+        workflow,
+        "Point core:latest at the Latest release"
       )
       const root = mkdtempSync(join(tmpdir(), "data-connect-promote-"))
       try {
@@ -1853,66 +1857,76 @@ docker() {
             ...process.env,
             REPOSITORY: repository,
             RUNNER_TEMP: root,
-            CANDIDATE_DIGEST: digest,
-            CANDIDATE_VERSION: candidate,
+            FX_RELEASE: release,
+            FX_IMAGE: release.slice(1),
+            FX_DIGEST: digest,
             FX_LATEST: latest,
+            FX_LATEST_ARM64: "",
+            FX_STUCK: "",
             ...extra,
           },
         })
+        const creates = join(root, "creates")
         return {
           status: result.status,
-          creates: result.stdout
-            .split("\n")
-            .filter(line => line.startsWith("CREATE=")),
+          output: result.stdout,
+          creates: existsSync(creates)
+            ? readFileSync(creates, "utf8").trim().split("\n")
+            : [],
         }
       } finally {
         rmSync(root, { force: true, recursive: true })
       }
     }
 
+    it("starts only by request, one at a time, with write access to packages alone", () => {
+      expect(workflow).toContain("\non:\n  workflow_dispatch:\n\n")
+      expect(workflow).toContain(
+        "concurrency:\n  group: core-image-latest-promotion\n  cancel-in-progress: false"
+      )
+      expect(workflow.match(/: write$/gm)).toEqual([": write"])
+      expect(workflow).toContain("packages: write")
+    })
+
     it.each([
-      ["1.5.1", "1.5.0"],
-      ["1.6.0", "1.5.9"],
-      ["2.0.0", "1.99.99"],
-      ["1.10.0", "1.9.0"],
-      ["1.5.1", "MISSING"],
-    ])("promotes %s over latest %s", (candidate, latest) => {
-      expect(runPromote(candidate, latest)).toEqual({
+      ["v1.5.1", "1.5.0"],
+      ["v1.6.0", "1.5.9"],
+      ["v2.0.0", "1.99.99"],
+      ["v1.10.0", "1.9.0"],
+      ["v1.5.1", "MISSING"],
+      // The same version again: the tag is copied from the same digest.
+      ["v1.5.1", "1.5.1"],
+    ])("points latest at the published image of %s when it was %s", (release, latest) => {
+      expect(runPromote(release, latest)).toMatchObject({
         status: 0,
         creates: [create],
       })
     })
 
     it.each([
-      ["1.5.1", "1.5.1"],
-      ["1.5.0", "1.5.1"],
-      ["1.9.0", "1.10.0"],
-      ["1.99.99", "2.0.0"],
-      ["1.6.0-rc.1", "1.5.0"],
-    ])("leaves latest alone for %s when latest is %s", (candidate, latest) => {
-      expect(runPromote(candidate, latest)).toEqual({ status: 0, creates: [] })
+      ["an older Latest release", "v1.5.0", "1.5.1", {}, "already 1.5.1"],
+      ["an older minor", "v1.9.0", "1.10.0", {}, "already 1.10.0"],
+      ["a prerelease", "v1.6.0-rc.1", "1.5.0", {}, "not a stable"],
+      ["no Latest release", "", "1.5.0", {}, "not a stable"],
+      ["a missing image", "v1.5.1", "1.5.0", { FX_IMAGE: "MISSING" }, "Cannot read"],
+      ["an image of another version", "v1.5.1", "1.5.0", { FX_IMAGE: "1.4.0" }, "says that it is version '1.4.0'"],
+      ["a malformed digest", "v1.5.1", "1.5.0", { FX_DIGEST: "sha256:x" }, "Unexpected digest"],
+      ["an unreadable latest", "v1.5.1", "DENIED", {}, "Cannot inspect"],
+      ["an unlabelled latest", "v1.5.1", "", {}, "Cannot identify"],
+      ["a prerelease latest", "v1.5.1", "1.5.0-rc.1", {}, "Cannot identify"],
+      ["mixed platform versions", "v1.5.1", "1.5.0", { FX_LATEST_ARM64: "1.4.0" }, "Cannot identify"],
+    ])("fails and moves nothing on %s", (_name, release, latest, extra, message) => {
+      const run = runPromote(release, latest, extra)
+      expect(run.status).not.toBe(0)
+      expect(run.output).toContain("::error::")
+      expect(run.output).toContain(message)
+      expect(run.creates).toEqual([])
     })
 
-    it.each([
-      ["an unreadable latest", "1.5.1", "DENIED", {}],
-      ["an unlabelled latest", "1.5.1", "", {}],
-      ["a prerelease latest", "1.5.1", "1.5.0-rc.1", {}],
-      [
-        "mixed platform versions",
-        "1.5.1",
-        "1.5.0",
-        { FX_LATEST_ARM64: "1.4.0" },
-      ],
-      [
-        "a malformed digest",
-        "1.5.1",
-        "1.5.0",
-        { CANDIDATE_DIGEST: "sha256:x" },
-      ],
-    ])("fails closed on %s", (_name, candidate, latest, extra) => {
-      const run = runPromote(candidate, latest, extra)
+    it("fails when latest reads back as another image", () => {
+      const run = runPromote("v1.5.1", "1.5.0", { FX_STUCK: "1" })
       expect(run.status).not.toBe(0)
-      expect(run.creates).toEqual([])
+      expect(run.output).toContain(`${image}:latest is ${other} after the change`)
     })
   })
 
