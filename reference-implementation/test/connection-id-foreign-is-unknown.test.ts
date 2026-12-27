@@ -31,6 +31,7 @@ type Route = readonly [door: "rs" | "as", method: string, path: string, body?: R
 const routes = (id: string): readonly Route[] => [
 	["rs", "PATCH", `/v1/owner/connections/${id}`, { display_name: "taken over" }],
 	["rs", "DELETE", `/v1/owner/connections/${id}`],
+	["rs", "GET", `/v1/owner/connections/${id}/runs`],
 	["rs", "GET", `/v1/owner/connections/${id}/config`],
 	["rs", "GET", `/v1/owner/connections/${id}/config/revisions`],
 	["rs", "POST", `/v1/owner/connections/${id}/config/revisions`, { base_epoch: 1, base_revision: 0, config: {}, source_of_change: "taking over" }],
@@ -66,6 +67,7 @@ const routes = (id: string): readonly Route[] => [
 	["as", "POST", `/_ref/connections/${id}/browser-profile/purge`, {}],
 	["as", "POST", `/_ref/connections/${id}/acknowledge-loss`, {}],
 	["as", "POST", `/_ref/connections/${id}/coverage-horizon`, {}],
+	["as", "POST", `/_ref/connections/${id}/requested-deletions`, {}],
 	["as", "POST", `/_ref/connections/${id}/abandon-enrollment`, {}],
 	["as", "GET", `/_ref/connections/${id}/record-rejections`],
 	["as", "GET", `/_ref/connections/${id}/record-rejections/rej_1`],

@@ -14,6 +14,7 @@
 import { listSpineCorrelations, type SpineCorrelationPage, type SpineSummary } from "../lib/spine.ts";
 import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
+import { createTurns } from "./concurrency.ts";
 import type { PersonScope } from "./person-scope.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
@@ -120,6 +121,34 @@ const FIRST_RUN_PAGE_SIZE = 5;
  */
 export const CLOSED_INTERVAL_MAX_PAGES = 10;
 
+export type RunPageReader = typeof listSpineCorrelations;
+
+/**
+ * How many pages of runs are read at once for all answers together. The app's pages and sign-ins share the same eight
+ * database connections (POSTGRES_INTERACTIVE_POOL_MAX). The long reads of a page use up to two of them; for runs
+ * without an end it also sends short lease look-ups, which can fill the rest for a moment.
+ */
+export const RUN_PAGE_READS_AT_ONCE = 2;
+const newLine = createTurns(RUN_PAGE_READS_AT_ONCE);
+
+/**
+ * A page reader for one answer. The streams of a connection ask for the same pages of its runs and only then look at
+ * different parts of them, so each page is read once. Make a new one for each answer: it never reads a page again, and
+ * the answers take turns, so a read of one stream does not wait for a whole list of streams.
+ */
+export function sharedRunPages(readPage: RunPageReader = listSpineCorrelations): RunPageReader {
+  const pages = new Map<string, Promise<SpineCorrelationPage>>();
+  const inTurn = newLine();
+  return (kind, filters) => {
+    const key = JSON.stringify([kind, filters]);
+    const known = pages.get(key);
+    if (known) return known;
+    const page = inTurn(() => readPage(kind, filters));
+    pages.set(key, page);
+    return page;
+  };
+}
+
 /** The part of a stream a reader may see, as far as it bounds which collections matter to that reader. */
 export interface ReadStreamScope {
   readonly name: string;
@@ -165,7 +194,7 @@ export async function getLatestConnectorRunSummaryBefore(
   connectorInstanceId: string | null | undefined,
   beforeMs: number,
   read: ReadStreamScope,
-  readPage: typeof listSpineCorrelations = listSpineCorrelations
+  readPage: RunPageReader = sharedRunPages()
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;

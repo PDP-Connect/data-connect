@@ -13,43 +13,6 @@ interface CapabilityDocument {
   permissions: CapabilityPermission[]
 }
 
-describe("default desktop capabilities", () => {
-  it("keeps updater and process permissions out of the shared capability", () => {
-    const filePath = resolve(
-      process.cwd(),
-      "src-tauri/capabilities/default.json"
-    )
-    const document = JSON.parse(
-      readFileSync(filePath, "utf-8")
-    ) as CapabilityDocument
-
-    const stringPermissions = document.permissions.filter(
-      permission => typeof permission === "string"
-    )
-
-    expect(stringPermissions).not.toContain("updater:allow-check")
-    expect(stringPermissions).not.toContain("updater:allow-download")
-    expect(stringPermissions).not.toContain("updater:allow-install")
-    expect(stringPermissions).not.toContain("process:allow-restart")
-  })
-
-  it("allows clipboard manager text writes", () => {
-    const filePath = resolve(
-      process.cwd(),
-      "src-tauri/capabilities/default.json"
-    )
-    const document = JSON.parse(
-      readFileSync(filePath, "utf-8")
-    ) as CapabilityDocument
-
-    const hasWriteTextPermission = document.permissions.some(
-      permission => permission === "clipboard-manager:allow-write-text"
-    )
-
-    expect(hasWriteTextPermission).toBe(true)
-  })
-})
-
 describe("console window capabilities", () => {
   const filePath = resolve(
     process.cwd(),
@@ -187,16 +150,6 @@ describe("windowIsGranted window-pattern matching", () => {
 // that is no longer true.
 
 describe("capability scoping of app commands", () => {
-  // The windows that may call app commands under the shared capability. The
-  // attach window ("attach") is not among them: its commands check the window
-  // label themselves, and a label added here would widen who can reach them.
-  it("grants the shared capability to exactly the intended windows", () => {
-    const document = JSON.parse(
-      readFileSync(resolve(process.cwd(), "src-tauri/capabilities/default.json"), "utf-8")
-    ) as { windows?: string[] }
-    expect(document.windows).toEqual(["connector-*"])
-  })
-
   // Every capability file, the exact window patterns it may name, and the
   // exact permission entries it may grant: a string, or an object written out
   // in full with its `allow`/`deny` scope. A scope is part of the grant, so
@@ -215,44 +168,6 @@ describe("capability scoping of app commands", () => {
   }
 
   const ALLOWED_CAPABILITIES: Record<string, AllowedCapability> = {
-    "default.json": {
-      identifier: "default",
-      windows: ["connector-*"],
-      permissions: [
-        "core:default",
-        "core:window:allow-create",
-        "core:window:allow-close",
-        "core:window:allow-set-size",
-        "core:window:allow-set-position",
-        "core:window:allow-show",
-        "core:window:allow-hide",
-        "core:window:allow-start-dragging",
-        "core:webview:default",
-        "core:webview:allow-create-webview-window",
-        "core:event:default",
-        "core:event:allow-listen",
-        "core:event:allow-emit",
-        "core:path:default",
-        "fs:default",
-        "fs:allow-app-read-recursive",
-        "fs:allow-app-write-recursive",
-        "fs:allow-appdata-read-recursive",
-        "fs:allow-appdata-write-recursive",
-        "shell:default",
-        "shell:allow-open",
-        "deep-link:default",
-        "clipboard-manager:allow-write-text",
-        "http:default",
-        {
-          identifier: "http:allow-fetch",
-          allow: [
-            { url: "http://localhost:*" },
-            { url: "http://127.0.0.1:*" },
-            { url: "https://*" },
-          ],
-        },
-      ],
-    },
     "console.json": {
       identifier: "console",
       windows: ["console"],
@@ -268,14 +183,6 @@ describe("capability scoping of app commands", () => {
       identifier: "startup",
       windows: ["startup"],
       permissions: ["core:default", "core:event:allow-listen"],
-    },
-    "mcp-bridge.json": {
-      identifier: "mcp-bridge",
-      windows: ["connector-*"],
-      platforms: ["linux", "macOS"],
-      permissions: [
-        "mcp-bridge:default",
-      ],
     },
   }
 
@@ -439,7 +346,7 @@ describe("capability scoping of app commands", () => {
   it("no capability grants remote pages access to app commands", () => {
     const directory = resolve(process.cwd(), "src-tauri/capabilities")
     const files = readdirSync(directory).filter(name => name.endsWith(".json"))
-    expect(files).toContain("default.json")
+    expect(files).toContain("console.json")
     for (const name of files) {
       const document = JSON.parse(readFileSync(resolve(directory, name), "utf-8")) as { remote?: unknown }
       expect(document.remote, name).toBeUndefined()

@@ -29,7 +29,7 @@ Validate new behavior without overengineering; run the smallest test set that pr
 
 ## Commands
 
-- Root test file: `pnpm run test:unit src/lib/platform/registry.test.ts`
+- Root test file: `pnpm run test:unit src/lib/passphrase.test.ts`
 - Console test file: `pnpm --dir apps/console run test:files "**/settings/provider-setup.behavior.test.ts"`
 - Test name: `npx vitest run -t "hides tabs when browser is not ready"`
 

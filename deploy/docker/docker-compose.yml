@@ -104,6 +104,7 @@ services:
     image: ${PDPP_POSTGRES_IMAGE:-pgvector/pgvector:pg16}
     restart: unless-stopped
     environment:
+      PGDATA: /var/lib/postgresql/data
       POSTGRES_USER: pdpp
       POSTGRES_PASSWORD: ${PDPP_POSTGRES_PASSWORD:-pdpp}
       POSTGRES_DB: pdpp

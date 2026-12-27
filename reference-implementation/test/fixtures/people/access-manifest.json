@@ -999,6 +999,13 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
+		"AS POST /_ref/connections/:connectorInstanceId/requested-deletions": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /_ref/connections/:connectorInstanceId/reset-state": {
 			"class": "person",
 			"evidence": "replayed",
@@ -2175,6 +2182,13 @@
 			"status": 404,
 			"readAuthority": "pending:S2"
 		},
+		"RS GET /v1/owner/connections/:connectionId/runs": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"RS GET /v1/owner/connector-install/catalog": {
 			"class": "person",
 			"evidence": "replayed",
@@ -2301,6 +2315,13 @@
 			"result": "refused",
 			"status": 403,
 			"adminGate": "bearer"
+		},
+		"RS GET /v1/owner/runs/:runId": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"RS GET /v1/owner/show-on-today": {
 			"class": "person",
@@ -2811,6 +2832,13 @@
 			"result": "refused",
 			"status": 403,
 			"adminGate": "bearer"
+		},
+		"RS POST /v1/owner/runs/:runId/cancel": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"RS POST /v1/owner/show-on-today": {
 			"class": "person",
@@ -3375,6 +3403,13 @@
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), so it may call a route the map does not name."
+		},
+		"console action (console)/sources/[connector]/requested-deletions-action.ts#answerRequestedDeletionsAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /requested-deletions, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#answerRequestedDeletions), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/actions.ts#runConnectorNowAction": {
 			"class": "person",
@@ -4517,6 +4552,13 @@
 			"result": "not_applicable",
 			"reason": "Rebuilds derived summaries keyed by connection; no subject chosen.",
 			"kind": "search_index"
+		},
+		"job interval server/requested-deletions.ts#timer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Carries out deletions that a completed sync or the owner of the connection already approved, each through the ordinary deletion for its own connection; no subject chosen and nothing returned.",
+			"kind": "install_maintenance"
 		},
 		"job interval server/index.ts#manualImportCleanup": {
 			"class": "person",

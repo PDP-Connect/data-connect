@@ -12,9 +12,8 @@
  * here.
  *
  * Usage: node scripts/check-spdx-headers.mjs [--check]
- * The --check flag is accepted for consistency with this repo's other
- * scripts (see scripts/resolve-connectors.js) but is also the default
- * behavior: this script only ever reports, it never writes.
+ * The --check flag is accepted, and is also the default behavior: this
+ * script only ever reports, it never writes.
  */
 
 import { readFileSync } from "node:fs"

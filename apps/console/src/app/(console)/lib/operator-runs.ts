@@ -596,6 +596,23 @@ export async function confirmCoverageHorizon(
   return body;
 }
 
+/** The owner's answer when a sync asked to delete most of what is stored. It covers only what the page showed. */
+export async function answerRequestedDeletions(
+  connectionId: string,
+  answer: "remove" | "keep",
+  shownUntil: string
+): Promise<void> {
+  const response = await fetchAs(connectionControlPath(connectionId, "/requested-deletions"), {
+    body: asJson({ answer, shown_until: shownUntil }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  });
+  const body = await readBody(response);
+  if (response.status !== 200) {
+    throw new Error(describeError(body, `the answer was not saved (${response.status})`));
+  }
+}
+
 export interface AcknowledgeConnectionLossInput {
   readonly cause: "provider_access_withdrawn" | "provider_data_contradictory" | "provider_deleted_upstream";
   readonly scope: "partial" | "total";

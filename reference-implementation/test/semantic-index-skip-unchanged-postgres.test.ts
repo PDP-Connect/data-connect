@@ -19,6 +19,9 @@ import {
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const TEST_SCOPE = systemScope("test");
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const CONNECTOR_ID = "semantic-churn-fixture";
@@ -226,6 +229,7 @@ if (POSTGRES_URL) {
           // record_key, version) and requires a live row, so the fixture has to
           // seed a real record and backfill at its actual current version.
           await postgresIngestRecord(
+            TEST_SCOPE,
             { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID },
             {
               data: { body: "a stable body", id: RECORD_KEY, subject: "a stable subject" },

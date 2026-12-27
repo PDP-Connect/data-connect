@@ -6,7 +6,7 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
-import { readSyncHistory } from "../lib/sync-history.ts";
+import { readConnectionSyncs, readSyncHistory } from "../lib/sync-history.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -89,6 +89,23 @@ async function check(backend: "sqlite" | "postgres") {
   assert.deepEqual(next.data.map((row) => row.id), ["two", "one"]);
   assert.equal(next.has_more, false);
   assert.equal((await readSyncHistory({ ...input, connection_id: "absent" }, backend)).data.length, 0);
+  // The whole history of one connection, sync by sync, without naming a day; a page boundary neither skips nor repeats one.
+  const mail = { connection_id: "mail_account", scope: input.scope };
+  const every = await readConnectionSyncs(mail, backend);
+  assert.deepEqual(every.data.map((row) => row.id), ["four", "three", "two", "one", "five", "six"]);
+  assert.equal(every.has_more, false);
+  assert.deepEqual(every.data.map((row) => Number(row.records)), [0, 0, 2, 14, 3, 1]);
+  const paged: (string | null)[] = [];
+  for (let cursor: string | null | undefined; cursor !== null; ) {
+    const page = await readConnectionSyncs({ ...mail, limit: 4, ...(cursor ? { cursor } : {}) }, backend);
+    paged.push(...page.data.map((row) => row.id));
+    cursor = page.next_cursor;
+  }
+  assert.deepEqual(paged, every.data.map((row) => row.id));
+  assert.deepEqual((await readConnectionSyncs({ ...mail, run_id: "two" }, backend)).data.map((row) => row.id), ["two"]);
+  assert.deepEqual((await readConnectionSyncs({ ...mail, connection_id: "other_account" }, backend)).data.map((row) => row.outcome), ["syncing"], "a running sync is in the list");
+  assert.equal((await readConnectionSyncs({ ...mail, connection_id: "stranger_account" }, backend)).data.length, 0);
+  await assert.rejects(() => readConnectionSyncs({ ...mail, limit: 101 }, backend), RangeError);
   // Each person reads only the runs of connections they own.
   const stranger = await readSyncHistory({ ...input, scope: personScopeFromCheckedSubject("person_b", "owner_session") }, backend);
   if (stranger.mode !== "days") throw new Error("wrong response");
