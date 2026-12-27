@@ -97,6 +97,8 @@ export function useReadingPlace(shown: boolean): void {
         kept.delete(oldest);
       }
     };
+    // A page that is never scrolled has a place too.
+    if (!kept.has(entry())) kept.set(entry(), content.scrollTop);
     returnToPlace();
     content.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("pagehide", storePlaces);
