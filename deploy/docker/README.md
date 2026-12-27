@@ -574,7 +574,7 @@ release. Replacing a single bundled Core container stops its old services and
 starts the matched versions together.
 
 `:latest` is the released channel: it moves only when a stable release
-succeeds, and it always resolves to the same image as that release's own
+becomes GitHub's Latest, and it always resolves to the same image as that release's own
 version tag. Prefer it for a node you want to keep current.
 
 For a reproducible deployment — pinning a known-good build, or reproducing a

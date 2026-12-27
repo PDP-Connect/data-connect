@@ -82,6 +82,8 @@ function world({ alreadySigned = false } = {}) {
     latest:()=>w.ours.tag_name,
     setLatest(){throw Error("unexpected Latest change")},
     updateSite(){},
+    startCoreLatest: () => "88",
+    waitForCoreLatest(){},
   }
   return w
 }
@@ -283,13 +285,26 @@ function waitingWorld() {
     updateSite() {
       w.finalizations.push("site")
     },
+    startCoreLatest() {
+      w.finalizations.push("server image of " + w.latest)
+      return "88"
+    },
+    waitForCoreLatest(run) {
+      w.finalizations.push("wait " + run)
+    },
   })
   return w
 }
-test("a marked waiting version becomes full only after signed files verify, then Latest and site", async () => {
+test("a marked waiting version becomes full only after signed files verify, then Latest, site and server image", async () => {
   const w = waitingWorld()
   await publishSignedMacos(w.ours.tag_name, w.io)
-  assert.deepEqual(w.finalizations, ["full v1.2.3", "latest v1.2.3", "site"])
+  assert.deepEqual(w.finalizations, [
+    "full v1.2.3",
+    "latest v1.2.3",
+    "site",
+    "server image of v1.2.3",
+    "wait 88",
+  ])
   assert.equal(w.ours.prerelease, false)
   assert.equal(w.ours.body, "Notes")
 })
@@ -309,6 +324,22 @@ test("crash after making full, before Latest, is repaired by the next invocation
   await publishSignedMacos(w.ours.tag_name, w.io)
   assert.equal(w.latest, w.ours.tag_name)
   assert.equal(w.finalizations.filter(x => x.startsWith("full")).length, 1)
+})
+test("a failed move of the server image fails the command, and the next one starts it again", async () => {
+  const w = waitingWorld(),
+    wait = w.io.waitForCoreLatest
+  w.io.waitForCoreLatest = () => {
+    throw Error("not confirmed")
+  }
+  await assert.rejects(
+    publishSignedMacos(w.ours.tag_name, w.io),
+    /not confirmed/
+  )
+  assert.equal(w.latest, "v1.2.3")
+  w.io.waitForCoreLatest = wait
+  w.finalizations.length = 0
+  await publishSignedMacos(w.ours.tag_name, w.io)
+  assert.deepEqual(w.finalizations, ["site", "server image of v1.2.3", "wait 88"])
 })
 test("late signing of N never replaces signed full N+1; unmarked historical pre-release excluded", async () => {
   const w = waitingWorld()
@@ -352,6 +383,7 @@ test("a concurrent Latest change is corrected once, then an error asks for a rer
   )
   assert.equal(changes, 2)
   assert.ok(!w.finalizations.includes("site"))
+  assert.ok(!w.finalizations.includes("wait 88"))
 })
 test("failed public digest leaves the marked waiting version and old Latest", async () => {
   const w = waitingWorld()

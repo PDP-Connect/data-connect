@@ -1,0 +1,87 @@
+name: core-latest
+
+# Points the public server image `core:latest` at the version that GitHub shows as Latest.
+#
+# scripts/publish-signed-macos.mjs starts this right after it makes a version Latest, and waits for
+# it. release.yml publishes only the version tag, so a version that is still waiting for its signed
+# Mac installers never reaches people who follow `latest`.
+#
+# It takes no input: the version is always GitHub's own Latest. It copies the tag of the image that
+# is already published for exactly that version, never rebuilds it, and never moves `latest` to an
+# older version. Running it again is harmless, so it is also the repair:
+#   gh workflow run core-latest.yml
+
+on:
+  workflow_dispatch:
+
+# GitHub keeps one waiting run per group and cancels a replaced one. The newest run reads the newest
+# Latest, so nothing is lost.
+concurrency:
+  group: core-image-latest-promotion
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point core:latest at the Latest release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${REPOSITORY,,}/core"
+          stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          fail() { echo "::error::$1"; exit 1; }
+          digest_of() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
+          # The version every platform of the image carries; two different ones give "a,b".
+          version_of() { jq -r '[.[] | .config.Labels["org.opencontainers.image.version"] // ""] | unique | join(",")' "$1"; }
+
+          tag="$(gh api "repos/$REPOSITORY/releases/latest" --jq .tag_name)"
+          version="${tag#v}"
+          [[ "$tag" == v* && "$version" =~ $stable ]] || fail "GitHub's Latest release is '$tag', not a stable vX.Y.Z."
+          wanted=("${BASH_REMATCH[@]:1}")
+
+          digest="$(digest_of "$image:$version")" || fail "Cannot read $image:$version, the image of the Latest release."
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Unexpected digest for $image:$version: '$digest'."
+          docker buildx imagetools inspect "$image@$digest" --format '{{json .Image}}' >"$RUNNER_TEMP/core-wanted.json"
+          labelled="$(version_of "$RUNNER_TEMP/core-wanted.json")"
+          [[ "$labelled" == "$version" ]] || fail "$image:$version says that it is version '$labelled'."
+
+          if inspect_error="$(docker buildx imagetools inspect "$image:latest" --format '{{json .Image}}' 2>&1 >"$RUNNER_TEMP/core-latest.json")"; then
+            current="$(version_of "$RUNNER_TEMP/core-latest.json")"
+            [[ "$current" =~ $stable ]] || fail "Cannot identify the stable version behind $image:latest (got '$current')."
+            for part in 0 1 2; do
+              if (( wanted[part] > BASH_REMATCH[part + 1] )); then break; fi
+              if (( wanted[part] < BASH_REMATCH[part + 1] )); then
+                fail "$image:latest is already $current; not moving it back to $version."
+              fi
+            done
+          elif [[ "$inspect_error" == *"$image:latest: not found"* ]]; then
+            echo "No $image:latest yet; publishing it for the first time."
+          else
+            fail "Cannot inspect $image:latest: $inspect_error"
+          fi
+
+          docker buildx imagetools create --tag "$image:latest" "$image@$digest"
+          actual="$(digest_of "$image:latest")" || fail "Cannot read $image:latest back."
+          [[ "$actual" == "$digest" ]] || fail "$image:latest is $actual after the change, expected $digest ($version)."
+          echo "$image:latest is $version ($digest)."

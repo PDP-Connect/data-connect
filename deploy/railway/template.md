@@ -28,7 +28,7 @@ without asking the deploying operator for topology constants.
 Choose the image reference by intent:
 
 - `ghcr.io/pdp-connect/data-connect/core:latest` — the moving public image path. It
-  advances only when a release succeeds, and it always resolves to the same
+  advances only when a release becomes GitHub's Latest, and it always resolves to the same
   manifest as that release's own version tag. This is what a template should
   name when operators deployed from it should track releases.
 - `ghcr.io/pdp-connect/data-connect/core:<version-tag>` — a concrete immutable tag

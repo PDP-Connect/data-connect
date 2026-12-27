@@ -24,6 +24,7 @@ import { hasWaitingMarker, withoutWaitingMarker, isSignedDesktopRelease, highest
 const REPO = "PDP-Connect/data-connect"
 const SIGNER_REPO = "vana-com/unity-surfaces"
 const SIGNER_WORKFLOW = "sign-dataconnect-release.yml"
+const CORE_LATEST_WORKFLOW = "core-latest.yml"
 const TAG = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/
 const UNSIGNED_DMG = /^DataConnect_.+_(?:arm64|aarch64|x86_64)\.dmg$/
 const DIGEST = /^sha256:[0-9a-f]{64}$/
@@ -169,10 +170,23 @@ export async function publishSignedMacos(tag, io, runId) {
   // Reruns also re-request the site build: a prior dispatch may have failed
   // after Latest was repaired. The site reads the current Latest, not tag.
   io.updateSite()
+  // Last, because this one is waited for: people who follow `core:latest` get
+  // the version that is Latest now, and a failure stops this command loudly.
+  io.waitForCoreLatest(io.startCoreLatest())
 }
 
 const gh = (args, options) =>
   execFileSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...options })
+
+const startedRun = (output, hint) => {
+  const id = /\/actions\/runs\/(\d+)/.exec(output)?.[1]
+  if (!id) throw new Error(hint)
+  return id
+}
+const watchRun = (repo, id, seconds) =>
+  gh(["run", "watch", String(id), "-R", repo, "--exit-status", "--compact", "--interval", String(seconds)], {
+    stdio: "inherit",
+  })
 
 async function sha256(stream) {
   const hash = createHash("sha256")
@@ -201,6 +215,20 @@ export const githubIo = {
   },
   setLatest: tag => gh(["release", "edit", tag, "-R", REPO, "--latest=true"]),
   updateSite: () => gh(["workflow", "run", "site-follow.yml", "-R", REPO, "--ref", "main", "-f", "dry_run=false"]),
+  startCoreLatest: () =>
+    startedRun(
+      gh(["workflow", "run", CORE_LATEST_WORKFLOW, "-R", REPO, "--ref", "main"]),
+      `${CORE_LATEST_WORKFLOW} started, but gh did not report the run. Look at it in ${REPO}.`
+    ),
+  waitForCoreLatest(id) {
+    try {
+      watchRun(REPO, id, 10)
+    } catch {
+      throw new Error(
+        `The release is Latest, but core:latest was not confirmed. Read https://github.com/${REPO}/actions/runs/${id}, then run this again`
+      )
+    }
+  },
   commit: (repo, tag) =>
     gh(["api", `repos/${repo}/commits/tags/${tag}`, "--jq", ".sha"]).trim(),
   activeRuns: () =>
@@ -213,15 +241,9 @@ export const githubIo = {
     const output = gh([
       "workflow", "run", SIGNER_WORKFLOW, "-R", SIGNER_REPO, "--ref", "main", "-f", `tag=${tag}`,
     ])
-    const id = /\/actions\/runs\/(\d+)/.exec(output)?.[1]
-    if (!id)
-      throw new Error("Signing started, but gh did not report the run. Find its id and pass --run <id>.")
-    return id
+    return startedRun(output, "Signing started, but gh did not report the run. Find its id and pass --run <id>.")
   },
-  waitForRun: id =>
-    gh(["run", "watch", String(id), "-R", SIGNER_REPO, "--exit-status", "--compact", "--interval", "60"], {
-      stdio: "inherit",
-    }),
+  waitForRun: id => watchRun(SIGNER_REPO, id, 60),
   async copyAsset(fromTag, asset, toTag, name) {
     const dir = mkdtempSync(join(tmpdir(), "signed-macos-"))
     try {

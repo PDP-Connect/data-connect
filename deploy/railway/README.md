@@ -31,8 +31,8 @@ The published template uses:
 | `core` | `ghcr.io/pdp-connect/data-connect/core:latest` (or a pinned `<version-tag>`) | yes | Console on Railway `$PORT`; reference AS/RS and browser connectors inside the same container. |
 | `Postgres` | Railway plugin | no | Durable records, grants, runs, sessions, and tokens. |
 
-`core:latest` is the moving public image path: it advances only on a successful
-release and always resolves to the same manifest as that release's version tag.
+`core:latest` is the moving public image path: it advances only when a
+release becomes GitHub's Latest and always resolves to the same manifest as that release's version tag.
 Name a concrete immutable release tag instead (for example `core:1.5.1`) when a
 template revision must be reproducible. Manual diagnostic images use
 `core:dispatch-sha-<rev>` and are separate from the release channel.
