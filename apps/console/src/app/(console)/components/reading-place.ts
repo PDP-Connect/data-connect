@@ -8,8 +8,6 @@ import { useLayoutEffect } from "react";
 
 const STORAGE_KEY = "pdpp.readingPlaces";
 const PLACES_KEPT = 50;
-/** What a person does to move the page themselves. */
-const OWN_MOVES = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
 /** Scroll position by history entry, oldest first. */
 let places: Map<string, number> | null = null;
@@ -53,28 +51,35 @@ export function useReadingPlace(shown: boolean): void {
     const entry = () => historyEntryKey() ?? page;
     const kept = readPlaces();
     if (historyEntryKey() === null) for (const other of [...kept.keys()]) if (other !== page) kept.delete(other);
-    let target = kept.get(entry());
-
+    let target: number | undefined;
     let growth: MutationObserver | null = null;
     const settle = () => {
       target = undefined;
       growth?.disconnect();
     };
-    function restore() {
-      if (target === undefined || !content) return;
+    const restore = () => {
+      if (target === undefined) return;
       content.scrollTop = target;
       if (Math.abs(content.scrollTop - target) <= 1) settle();
-    }
-    restore();
-    // The rest of the page can still be on its way.
-    if (target !== undefined) {
+    };
+    const returnToEntry = () => {
+      settle();
+      if (window.location.pathname !== page) return;
+      target = kept.get(entry());
+      restore();
+      if (target === undefined) return;
+      // The rest of the page can still be on its way.
       growth = new MutationObserver(restore);
       growth.observe(content, { childList: true, subtree: true });
-    }
-
+    };
     const remember = () => {
       // The address changes before the page does: that scroll still belongs to the page before.
-      if (target !== undefined || window.location.pathname !== page) return;
+      if (window.location.pathname !== page) return;
+      if (target !== undefined) {
+        // At its end, a page that is still too short stopped there. Anywhere else, somebody moved it.
+        if (content.scrollTop >= content.scrollHeight - content.clientHeight - 1) return;
+        settle();
+      }
       const key = entry();
       kept.delete(key);
       kept.set(key, content.scrollTop);
@@ -83,16 +88,19 @@ export function useReadingPlace(shown: boolean): void {
         kept.delete(oldest);
       }
     };
+    returnToEntry();
     content.addEventListener("scroll", remember, { passive: true });
     window.addEventListener("pagehide", storePlaces);
     document.addEventListener("visibilitychange", storePlaces);
-    for (const move of OWN_MOVES) window.addEventListener(move, settle, { passive: true });
+    // Back between two views of one page (another filter) changes only the entry.
+    window.addEventListener("popstate", returnToEntry);
     return () => {
       settle();
       content.removeEventListener("scroll", remember);
       window.removeEventListener("pagehide", storePlaces);
       document.removeEventListener("visibilitychange", storePlaces);
-      for (const move of OWN_MOVES) window.removeEventListener(move, settle);
+      window.removeEventListener("popstate", returnToEntry);
+      storePlaces();
     };
   }, [shown, pathname]);
 }

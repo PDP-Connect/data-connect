@@ -35,6 +35,7 @@ function open(useHook = useReadingPlace, stored?: string) {
   reach = LONG;
   let top = 0;
   Object.defineProperty(content, "scrollTop", { get: () => top, set: (value: number) => { top = Math.min(Math.max(value, 0), reach); } });
+  Object.defineProperty(content, "scrollHeight", { get: () => reach });
   root = createRoot(dom.window.document.querySelector("div") as HTMLElement);
   show("list", "/data-sources", LONG, useHook);
 }
@@ -102,7 +103,6 @@ test("a reader who moves first is left where they are", async () => {
   scroll(1200);
   show("source", "/data-sources/one", 0);
   show("list", "/data-sources", 100);
-  dom.window.dispatchEvent(new dom.window.Event("wheel"));
   scroll(40);
   await grow(LONG);
   assert.equal(content.scrollTop, 40);
@@ -119,4 +119,19 @@ test("a reload keeps the place", async () => {
   const again = await import(`./reading-place.ts?${"reload"}`) as { useReadingPlace: typeof useReadingPlace };
   open(again.useReadingPlace, stored);
   assert.equal(content.scrollTop, 900);
+});
+
+test("Back between two views of one page returns to the place in each", () => {
+  open();
+  scroll(321);
+  show("filtered", "/data-sources?q=a", LONG);
+  scroll(987);
+  // The browser goes back first; the page follows, and its path is the same.
+  Object.defineProperty(dom.window, "navigation", { configurable: true, value: { currentEntry: { key: "list" } } });
+  dom.window.history.replaceState(null, "", "/data-sources");
+  dom.window.dispatchEvent(new dom.window.PopStateEvent("popstate"));
+  assert.equal(content.scrollTop, 321);
+  show("source", "/data-sources/one", 0);
+  show("filtered", "/data-sources?q=a", LONG);
+  assert.equal(content.scrollTop, 987);
 });
