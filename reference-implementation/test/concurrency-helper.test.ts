@@ -47,8 +47,8 @@ test("mapWithConcurrency reports the lowest input-index failure deterministicall
   );
 });
 
-test("createTurns runs work from different callers in order, never more than the limit, and goes on after a failure", async () => {
-  const inTurn = createTurns(2);
+test("createTurns runs the work of one line in order, never more than the limit, and goes on after a failure", async () => {
+  const inTurn = createTurns(2)();
   const started: number[] = [];
   let running = 0;
   let most = 0;

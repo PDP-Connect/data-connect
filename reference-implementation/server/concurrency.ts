@@ -2,26 +2,38 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Runs work handed over from anywhere, at most `limit` pieces at a time, in the order it came. Unlike
- * `mapWithConcurrency` the pieces need not be known together, so one limit can cover several requests.
+ * Runs work handed over from anywhere, at most `limit` pieces at a time. Each caller of the returned function gets a
+ * line of its own. Work in one line starts in the order it came, and the lines that wait are served in turn, so a
+ * line with one piece does not wait for all of a line with hundreds.
  */
-export function createTurns(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
-  const waiting: (() => void)[] = [];
+export function createTurns(limit: number): () => <T>(work: () => Promise<T>) => Promise<T> {
+  /** The lines in which work waits, the one to serve next first. */
+  const waiting: (() => void)[][] = [];
   let running = 0;
-  return async (work) => {
-    if (running >= limit) {
-      // The one that ends hands its place over, so `running` stays as it is.
-      await new Promise<void>((resolve) => waiting.push(resolve));
-    } else {
-      running += 1;
-    }
-    try {
-      return await work();
-    } finally {
-      const next = waiting.shift();
-      if (next) next();
-      else running -= 1;
-    }
+  const handOver = () => {
+    const line = waiting.shift();
+    const start = line?.shift();
+    if (line && line.length > 0) waiting.push(line);
+    // The one that ends hands its place over, so `running` stays as it is.
+    if (start) start();
+    else running -= 1;
+  };
+  return () => {
+    const line: (() => void)[] = [];
+    return async (work) => {
+      if (running >= limit) {
+        await new Promise<void>((resolve) => {
+          if (line.push(resolve) === 1) waiting.push(line);
+        });
+      } else {
+        running += 1;
+      }
+      try {
+        return await work();
+      } finally {
+        handOver();
+      }
+    };
   };
 }
 

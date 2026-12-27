@@ -24,6 +24,8 @@ import {
   getMaximumStalenessSeconds,
   getSavingStop,
   type NewestRunReader,
+  RUN_PAGE_READS_AT_ONCE,
+  sharedRunPages,
 } from "../server/connector-run-evidence.ts";
 import { getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
 import { closeDb, initDb } from "../server/db.ts";
@@ -265,4 +267,32 @@ test("getSavingStop is null while a run is going and once a later run succeeded,
     await emitRun("run_s4", "cin_busy_d", "2026-08-01T00:10:00.000Z", { event_type: "run.completed", status: "succeeded" });
     assert.equal(await getSavingStop("chatgpt", "cin_busy_d", runsOf("owner_local")), null, "a later success");
   });
+});
+
+test("a read of one stream gets its turns while a long list of streams is still being read", async () => {
+  const started: string[] = [];
+  let running = 0;
+  let most = 0;
+  const answer = (name: string) => {
+    const pages = sharedRunPages(async () => {
+      started.push(name);
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setImmediate(resolve));
+      running -= 1;
+      return { hasMore: false, nextCursor: null, summaries: [] };
+    });
+    return (count: number) =>
+      Promise.all(Array.from({ length: count }, (_, index) => pages("run", { cursor: String(index), subjectId: "owner_local" })));
+  };
+  const list = answer("list")(200);
+  while (started.length < 50) await new Promise((resolve) => setImmediate(resolve));
+  const before = started.length;
+  // One stream asks for its last success, failure, cancelled and abandoned sync.
+  await answer("one stream")(4);
+  const listPagesMeanwhile = started.slice(before).filter((name) => name === "list").length;
+  assert.ok(listPagesMeanwhile <= 4 + RUN_PAGE_READS_AT_ONCE, `the list started ${listPagesMeanwhile} pages before the one stream was done`);
+  await list;
+  assert.equal(started.length, 204);
+  assert.equal(most, RUN_PAGE_READS_AT_ONCE);
 });
