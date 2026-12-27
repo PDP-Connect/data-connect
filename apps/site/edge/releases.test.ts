@@ -22,7 +22,7 @@ function github(names: readonly string[], odd: Readonly<Record<string, number>> 
   const calls: string[] = [];
   const fetch: FetchFn = async (url, init) => {
     calls.push(url);
-    if (url === "https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=10")
+    if (url === "https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=30")
       return odd.feed ? new Response(null, { status: odd.feed }) : Response.json(["v0.10.0", ...Object.keys(others)].map((tag_name) => ({ tag_name, draft: false, prerelease: prereleases.includes(tag_name) })));
     assert.deepEqual(init, { method: "HEAD", redirect: "manual" }, "a file is never downloaded to see whether it exists");
     const to = (location: string) => new Response(null, { headers: { Location: location }, status: 302 });
@@ -43,7 +43,7 @@ const mac = (version: string) => ({ macApple: { url: file("aarch64_signed.dmg", 
 test("a release with its signed Mac files gives everything itself, and the releases before it are not read", async () => {
   const upstream = github(ALL, { feed: 429 });
   assert.deepEqual(await fetchDownloads(upstream.fetch), { ...OTHERS, ...mac("0.10.0") });
-  assert.ok(!upstream.calls.includes("https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=10"));
+  assert.ok(!upstream.calls.includes("https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=30"));
 });
 
 test("until a release is signed a Mac gets the newest signed files, and the others the new release", async () => {

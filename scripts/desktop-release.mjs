@@ -53,13 +53,13 @@ const DESKTOP_INSTALLERS = [
 
 export const WAITING_MARKER = "<!-- dataconnect:waiting-for-signed-macos -->"
 export const hasWaitingMarker = r =>
-  (r.body ?? "").split(/\r?\n/).includes(WAITING_MARKER)
+  (r.body ?? "").split(/\r?\n/).some(line => line.trim() === WAITING_MARKER)
 const withWaitingMarker = body =>
   [withoutWaitingMarker(body), WAITING_MARKER].filter(Boolean).join("\n\n")
 export const withoutWaitingMarker = body =>
   (body ?? "")
     .split(/\r?\n/)
-    .filter(line => line !== WAITING_MARKER)
+    .filter(line => line.trim() !== WAITING_MARKER)
     .join("\n")
     .trimEnd()
 const hasInstallers = r =>

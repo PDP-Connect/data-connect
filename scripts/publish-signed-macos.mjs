@@ -19,7 +19,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
 import { pathToFileURL } from "node:url"
-import { hasWaitingMarker, withoutWaitingMarker, isSignedDesktopRelease, highestSignedRelease } from "./desktop-release.mjs"
+import { hasWaitingMarker, withoutWaitingMarker, isSignedDesktopRelease, highestSignedRelease, WAITING_MARKER } from "./desktop-release.mjs"
 
 const REPO = "PDP-Connect/data-connect"
 const SIGNER_REPO = "vana-com/unity-surfaces"
@@ -93,7 +93,8 @@ export async function publishSignedMacos(tag, io, runId) {
   unsignedInstallers(before)
   if (before.prerelease && !hasWaitingMarker(before))
     throw new Error(
-      `${tag} is an unmarked historical prerelease; not finalizing it`
+      `${tag} is an unmarked historical prerelease; not finalizing it. ` +
+        `If it is a new build whose notes lost the line ${WAITING_MARKER}, put that line back and run this again`
     )
   const commit = io.commit(REPO, tag)
 
@@ -115,7 +116,16 @@ export async function publishSignedMacos(tag, io, runId) {
     if (!signed) throw new Error(`Run ${runId} did not publish ${signedTag}`)
   }
 
-  for (const asset of signedInstallers(signed, before, commit)) {
+  let assets
+  try {
+    assets = signedInstallers(signed, before, commit)
+  } catch (error) {
+    throw new Error(
+      `${error.message}. No rerun can use this signed release. Look at it in ${SIGNER_REPO}; ` +
+        `if no signing is running and it is from an earlier try, delete it there by hand and run this again to sign anew`
+    )
+  }
+  for (const asset of assets) {
     const name = signedName(asset.name)
     const find = () => publicRelease().assets.find(a => a.name === name)
     const existing = find()

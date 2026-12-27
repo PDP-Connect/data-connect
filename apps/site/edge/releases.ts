@@ -57,7 +57,7 @@ const byVersion = (a: string, b: string) => a.localeCompare(b, "en", { numeric: 
 /** The app's full releases before this one, newest first. The fallback is
  * exceptional: the ordinary signed Latest path never spends an API request. */
 async function releasesBefore(fetchFn: FetchFn, version: string): Promise<string[]> {
-  const response = await fetchFn("https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=10");
+  const response = await fetchFn("https://api.github.com/repos/PDP-Connect/data-connect/releases?per_page=30");
   if (!response.ok) throw new Error(`releases: the history API answered ${response.status}`);
   const releases = await response.json() as { tag_name: string; draft: boolean; prerelease: boolean }[];
   const versions = releases.flatMap(({ tag_name, draft, prerelease }) =>

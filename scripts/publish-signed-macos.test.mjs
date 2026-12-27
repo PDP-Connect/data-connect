@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { githubIo, publishSignedMacos } from "./publish-signed-macos.mjs"
+import { hasWaitingMarker, WAITING_MARKER, withoutWaitingMarker } from "./desktop-release.mjs"
 
 const COMMIT = "a".repeat(40)
 const digest = n => `sha256:${String(n).repeat(64)}`
@@ -158,9 +159,19 @@ for (const [label, change, message] of [
   test(`adds nothing when the signer's release ${label}`, async () => {
     const w = world({ alreadySigned: true })
     change(w)
-    await assert.rejects(publishSignedMacos("v1.2.3", w.io), message)
+    await assert.rejects(publishSignedMacos("v1.2.3", w.io), error => {
+      assert.match(error.message, message)
+      assert.match(error.message, /delete it there by hand and run this again/)
+      return true
+    })
     assert.deepEqual(w.calls, [])
   })
+
+test("a marker that a person left spaces around still counts, and goes when the release is full", () => {
+  const body = `Notes\n\n  ${WAITING_MARKER} `
+  assert.equal(hasWaitingMarker({ body }), true)
+  assert.equal(withoutWaitingMarker(body), "Notes")
+})
 
 test("never replaces a different file with the same name", async () => {
   const w = world({ alreadySigned: true })
