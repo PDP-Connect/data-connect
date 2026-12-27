@@ -114,7 +114,7 @@ import {
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
+import { gapDetailSentences, leftOutLine, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
@@ -139,7 +139,6 @@ import { RequestedDeletionsAnswer } from "./requested-deletions-answer.tsx";
 import type { ConfigRevisionWire, ConnectionConfigWire } from "./connection-config-view-model.ts";
 import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection-configuration.tsx";
 import { proposedBy } from "./connection-config-view-model.ts";
-import { joinHuman } from "../../lib/join-human.ts";
 import { hasOutdatedCollector, keptKinds, keptKindsProposal, leftOutBy } from "./kept-kinds.ts";
 import { WhatToKeep } from "./what-to-keep.tsx";
 import { FolderExportHelp } from "../add/folder-export-help.tsx";
@@ -1303,7 +1302,7 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
     {own}
     {aboutAccount.length ? <RowGroup label="About this account">{aboutAccount}</RowGroup> : null}
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
-    {notKept.length ? <p className="rr-g-second" data-testid="left-out-kinds">Not kept, by your choice: {joinHuman(notKept)}.</p> : null}
+    {notKept.length ? <p className="rr-g-second" data-testid="left-out-kinds">{leftOutLine(notKept)}</p> : null}
     {children}
   </RowGroup>;
 }

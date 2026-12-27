@@ -141,8 +141,8 @@ export async function resolveRunConnectorOptions(
   if (config === null || !Object.hasOwn(config, STREAM_CHOICE_KEY)) {
     return config;
   }
-  const { [STREAM_CHOICE_KEY]: _streams, ...options } = config;
-  return Object.keys(options).length > 0 ? options : null;
+  const options = Object.entries(config).filter(([key]) => key !== STREAM_CHOICE_KEY);
+  return options.length > 0 ? Object.fromEntries(options) : null;
 }
 
 /**

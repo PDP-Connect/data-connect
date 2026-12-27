@@ -9,6 +9,7 @@ import { Button } from "../../components/button.tsx";
 import { RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { joinHuman } from "../../lib/join-human.ts";
+import { leavingOutLine } from "../../lib/not-copied-words.ts";
 import { answerKeptKindsAction, saveKeptKindsAction } from "./config-actions.ts";
 import type { KeptKind } from "./kept-kinds.ts";
 
@@ -91,9 +92,7 @@ export function WhatToKeep({ base, connectionId, connectorId, kinds, outdatedCol
         </p>
       ) : null}
       {turnedOff.length ? (
-        <p className="rr-g-second" data-testid="kept-kinds-off">
-          From the next sync on, {joinHuman(turnedOff.map((kind) => kind.inSentence))} will not be copied. What is already here stays.
-        </p>
+        <p className="rr-g-second" data-testid="kept-kinds-off">{leavingOutLine(turnedOff.map((kind) => kind.inSentence))}</p>
       ) : null}
       {turnedOn.length ? (
         <p className="rr-g-second" data-testid="kept-kinds-on">
