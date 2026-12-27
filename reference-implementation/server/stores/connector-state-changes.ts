@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { applyStateOperations, StateOperationError, type StateChangesPart } from "@pdpp/collector-runtime/state-changes";
 import { execOn, iterate, referenceQueries } from "../../lib/db.ts";
+import { COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { storableText } from "../../lib/storable-text.ts";
 import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWrite } from "../connector-instance-admission.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
@@ -73,11 +74,11 @@ export interface PostgresStateAccess {
 
 /**
  * What identifies the state a reader saw: every row that is not reserved, with when and at which revision it was
- * written.
+ * written. The start date counts too: a place that was read under the earlier date must not stand under a new one.
  */
 export function stateVersion(rows: readonly StampRow[]): string {
   const stamps = rows
-    .filter((row) => !row.stream.startsWith("$"))
+    .filter((row) => !row.stream.startsWith("$") || row.stream === COLLECTION_SCOPE_STATE_KEY)
     .map((row) => [row.stream, row.updated_at, String(row.collection_revision ?? "")] as const)
     .sort(([a], [b]) => (a < b ? -1 : 1));
   return createHash("sha256")

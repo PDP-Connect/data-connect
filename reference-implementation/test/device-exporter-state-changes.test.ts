@@ -5,6 +5,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../server/local-collection-scope.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { putSyncState } from "../server/records.ts";
 import {
   type Answer,
   BACKENDS,
@@ -116,6 +119,27 @@ for (const backend of BACKENDS) {
         }
         assert.deepEqual((await read(device)).streams, AFTER);
         assert.deepEqual(await changeRows(backend, device), []);
+      });
+
+      await t.test("a start date moved back during the first read refuses the change, also when it is sent again", async () => {
+        const device = await pairDevice(asUrl, "moved-date");
+        const target = { connector_id: "codex", connector_instance_id: device.connectorInstanceId };
+        const moveTo = (since: string, at: string) =>
+          putSyncState(target, { [COLLECTION_SCOPE_STATE_KEY]: buildStoredCollectionScope({ since }, at) }, { person: personScopeFromCheckedSubject("owner_local", "owner_session") });
+        await moveTo("2026-06-01", "2026-12-01T00:00:00.000Z");
+        const first = [[{ op: "add" as const, path: "/sessions", value: { offset: 1 } }]];
+        const june = await read(device);
+        assert.deepEqual(june.streams, {});
+        await moveTo("2020-01-01", "2026-12-02T00:00:00.000Z");
+        assert.equal((await putPart(device, "early", june.version, 1, first)).status, 409);
+        assert.deepEqual((await read(device)).streams, {});
+
+        const next = await read(device);
+        assert.equal(applied(await putPart(device, "saved", next.version, 1, first)), true);
+        await moveTo("2019-01-01", "2026-12-03T00:00:00.000Z");
+        assert.deepEqual((await read(device)).streams, {}, "an earlier start date takes the positions away");
+        assert.equal((await putPart(device, "saved", next.version, 1, first)).status, 409);
+        assert.deepEqual((await read(device)).streams, {});
       });
 
       await t.test("parts arrive in any order", async () => {
