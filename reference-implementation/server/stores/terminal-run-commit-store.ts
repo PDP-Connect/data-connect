@@ -444,7 +444,7 @@ function legacyReportIdentity(data: unknown): string | null {
  * replay: it allocates no revision and so retires nothing. A different report
  * for the same run is a conflict. Neither writes anything.
  */
-export async function commitLegacyTerminalCollection(input: {
+async function commitLegacyTerminalCollection(input: {
   readonly connectorInstanceId: string;
   /** The run event, without `data.collection_revision`; the store adds the allocated revision. */
   readonly event: SpineEventInput &
@@ -471,7 +471,7 @@ export async function commitLegacyTerminalCollection(input: {
     return true;
   };
   if (isPostgresStorageBackend()) {
-    const commit = () => withPostgresTransaction(
+    return await withPostgresTransaction(
       async (client) => {
         const existing = await client.query<{ data_json: unknown }>(
           "SELECT data_json FROM spine_events WHERE event_id = $1",
@@ -490,8 +490,6 @@ export async function commitLegacyTerminalCollection(input: {
       },
       { lockConnectorInstanceId: input.connectorInstanceId }
     );
-    // The same place in the source's writer queue as `commitTerminalRun`, for the same reason.
-    return await withConnectorInstanceControlPlaneWrite(input.connectorInstanceId, commit);
   }
   const db = getDb();
   db.exec("BEGIN IMMEDIATE");
@@ -511,4 +509,16 @@ export async function commitLegacyTerminalCollection(input: {
     rollbackSqlite(db);
     throw error;
   }
+}
+
+/** `commitLegacyTerminalCollection`, taking the same place in the source's writer queue as `commitTerminalRun`. */
+export async function commitQueuedLegacyTerminalCollection(
+  input: Parameters<typeof commitLegacyTerminalCollection>[0]
+): Promise<{ readonly replayed: boolean }> {
+  if (!isPostgresStorageBackend()) {
+    return commitLegacyTerminalCollection(input);
+  }
+  return await withConnectorInstanceControlPlaneWrite(input.connectorInstanceId, () =>
+    commitLegacyTerminalCollection(input)
+  );
 }
