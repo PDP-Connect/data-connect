@@ -611,9 +611,16 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   let deleted = false;
   let purgeFailed = false;
   const language = await readPersonLanguage();
+  // A refused delete does not undo a stop that already happened, so the refusal says the sync was stopped.
+  let stopped = false;
+  const sayStopped = (text: string) => (stopped ? `The sync was stopped. ${text}` : text);
   try {
     const result = await deleteConnectionWithRunCancel(connectionId, cancelRunId, {
-      cancelRun,
+      cancelRun: async (runId) => {
+        const answer = await cancelRun(runId);
+        stopped = true;
+        return answer;
+      },
       deleteConnection: (id) => deleteConnection(id, { onlyIfEmpty: nothingToErase }),
     });
     if (result.status === "deleted") {
@@ -635,7 +642,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
       // A redirect would draw the form anew, and it would offer the same refused step again.
       if (inPlace) {
         revalidatePath("/data-sources");
-        return error;
+        return sayStopped(error);
       }
     } else if (result.status === "default_account") {
       error = "This data source can’t be erased from here. Remove it and keep its records to stop syncing.";
@@ -645,6 +652,8 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   } catch (err) {
     error = errorMessage(err);
   }
+  // A run that is still finishing already says it was asked to stop.
+  if (error && !blockingRunId) error = sayStopped(error);
 
   revalidatePath("/data-sources");
   if (!deleted && sayHere) return error;
