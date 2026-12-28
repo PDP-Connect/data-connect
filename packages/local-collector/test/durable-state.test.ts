@@ -441,6 +441,43 @@ test("an underscore-named queue that disappears with no usable queue at the cano
   });
 });
 
+// An older collector takes no handoff lock. A row it writes under the old name
+// while the queue is being moved must be refused or arrive at the new name.
+test("an older collector cannot write a row into the underscore-named queue while it is being moved", () => {
+  withTempRoot("pdpp-durable-state-underscore-late-write-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
+    let acknowledged: boolean | undefined;
+
+    resolveCollectorQueuePath({
+      afterUnderscoreQueueLink: () => {
+        // The writer dies without closing, so nothing checkpoints its row for it.
+        const writer = spawnSync(process.execPath, [
+          "--input-type=module",
+          "-e",
+          `import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync(${JSON.stringify(underscorePath)});
+db.exec("PRAGMA journal_mode = WAL");
+db.exec("CREATE TABLE late_row (id INTEGER)");
+db.exec("INSERT INTO late_row VALUES (1)");
+process.stdout.write("committed");
+process.kill(process.pid, "SIGKILL");`,
+        ]);
+        acknowledged = writer.stdout.toString() === "committed";
+      },
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+
+    const db = new DatabaseSync(hyphenPath, { readOnly: true });
+    const arrived = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'late_row'").get());
+    db.close();
+    assert.equal(arrived, acknowledged, "a row the older collector committed is in the moved queue");
+    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
+  });
+});
+
 test("a move interrupted after the canonical name was linked is finished by the next run, with no warning and no lost row", () => {
   withTempRoot("pdpp-durable-state-underscore-interrupted-", (root) => {
     const stateRoot = join(root, "state");
