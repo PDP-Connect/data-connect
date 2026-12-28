@@ -9,10 +9,12 @@ import { getConnectionSetupStatus, getStaticSecretSetupIfAny } from "./ref-clien
 export async function loadOptionalExtra(
   manifest: object | null | undefined,
   connectorId: string,
-  connectionId: string
+  connectionId: string,
+  sourceBindingKind?: string | null
 ): Promise<{ label: string; saved: boolean } | null> {
   const setup = (manifest as { setup?: { credential_capture?: { required?: unknown } } } | null | undefined)?.setup;
-  if (setup?.credential_capture?.required !== false) return null;
+  // A source signed in at the service keeps that sign-in where an extra would go, so it is offered none.
+  if (setup?.credential_capture?.required !== false || sourceBindingKind === "provider_auth_account") return null;
   const capture = await getStaticSecretSetupIfAny(connectorId).then((read) => read?.credential_capture, () => undefined);
   if (capture?.sign_in !== false) return null;
   const status = await getConnectionSetupStatus(connectionId).catch(() => null);

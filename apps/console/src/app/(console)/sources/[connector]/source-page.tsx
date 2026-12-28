@@ -674,7 +674,7 @@ export async function loadConnectorPageModel(
     // page for.
     readServerData(canReadConfiguration ? getConnectionConfig(configConnectionId) : Promise.resolve(null), isSourceSettingsUnavailable),
     readServerData(canReadConfiguration ? listConnectionConfigRevisions(configConnectionId) : Promise.resolve([]), isSourceSettingsUnavailable),
-    loadOptionalExtra(manifest, connectorId, connectorInstanceId),
+    loadOptionalExtra(manifest, connectorId, connectorInstanceId, summary.source_binding_kind),
   ]);
   const providerOrigin = originRead.available ? originRead.data : null;
   const configurationUnavailable = !configRead.available || !revisionsRead.available;
@@ -1159,7 +1159,7 @@ export function ConnectorPageView({
               displayName={displayName}
               firstCopy={!hasSynced}
               serviceName={serviceName}
-              credentialKind={manifestCredentialKind(manifest)}
+              credentialKind={source.credential_kind}
               initialDialog={model.initialDialog}
               error={dangerError}
               message={dangerMessage ? "Done." : undefined}
@@ -1177,7 +1177,7 @@ export function ConnectorPageView({
             connectionId={connectionId}
             displayName={displayName}
             serviceName={serviceName}
-            credentialKind={manifestCredentialKind(manifest)}
+            credentialKind={source.credential_kind}
             initialDialog={model.initialDialog}
             error={dangerError}
             message={dangerMessage ? "Done." : undefined}

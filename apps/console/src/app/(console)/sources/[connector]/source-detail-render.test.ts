@@ -2225,5 +2225,6 @@ test("an optional extra is added or changed on the source's page, never called a
     assert.ok(row, `${words} is offered`);
     assert.match(row.textContent ?? "", /Stored encrypted on your server\. Used only for this data source\./);
     assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Enter the key again|Replace the saved/);
+    assert.match(dom.window.document.body.textContent ?? "", /Your records and sign-in are kept while it runs\./);
   }
 });

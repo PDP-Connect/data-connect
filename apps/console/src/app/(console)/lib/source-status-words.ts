@@ -674,7 +674,8 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   }
   const when = formatWhen(lastSuccessfulSync(source), options);
   const sentence = backoffSentence(source, options, name, cause);
-  const words = cause ? sentence : when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
+  const retrying = `Trying again on its own${comingAt(source.schedule?.scheduler_backoff?.next_run_at, options)}`;
+  const words = cause ? sentence : when ? `${retrying} · last synced ${when}` : retrying;
   // "Trying again" or "did not finish" speaks for the run; a cause that is a gap's own is not a stop (see `didNotComeRow`).
   // The row adds no button of its own while a retry is coming; a manual start stays open (the server admits it).
   const row = { row: 12, words, tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: true } as const;
@@ -1186,7 +1187,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     } else if (code === "records_stuck") {
       base = SOME_NOT_SAVED;
     }
-    const degraded = { row: code === "missing_optional_data" ? 14 : code === "records_stuck" ? 15 : 16, words: unexplained ? base : withWhen(base), tone: "plain", action: unexplained && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: unexplained ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true, ...(unexplained ? {} : { seeLastSync: true as const }) } as const;
+    // Records stuck on the person's computer are theirs to send: the row carries the step the server names.
+    const uploadStep = code === "records_stuck" && ownerAction(source)?.surface?.kind === "local_device";
+    const retry = unexplained && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null;
+    const degraded = { row: code === "missing_optional_data" ? 14 : code === "records_stuck" ? 15 : 16, words: unexplained ? base : withWhen(base), tone: "plain", action: uploadStep ? action("server_cta", DEVICE_STEPS_LABEL, true) : retry , sentence: { text: unexplained ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true, ...(unexplained ? {} : { seeLastSync: true as const }) } as const;
     return unexplained ? saysSyncStopped({ ...degraded }, "unexplained") : { ...degraded };
   }
   if (resolver === "refresh_due") {
@@ -1285,10 +1289,18 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   // No answer from the server withholds the button, not the fact that the step is the person's: whether the person is needed is read as if a start were admitted.
   const needs = manualStartUnknown(source) ? settled({ ...source, manual_start: { admitted: true } }) : { needsOwner, action };
   const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner: needs.needsOwner, action: needs.action }) };
-  if (!cutOffByClose(source) || stop !== "unexplained") return answer;
+  if (!cutOffByClose(source) || stop !== "unexplained") return withNextTry(source, options, answer);
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
   return { ...answer, words: text, sentence: { text, slot: null } };
+}
+
+/** A source with nothing wrong that waits before its next try says when that try is. */
+function withNextTry(source: RefConnectorSummary, options: SourceStatusOptions, answer: SourceAnswer): SourceAnswer {
+  const health = source.connection_health;
+  const coming = health.state === "cooling_off" ? comingAt(health.next_attempt_at, options) : "";
+  if (!coming || answer.problem || (answer.row !== 19 && answer.row !== 20)) return answer;
+  return { ...answer, words: `${answer.words} · tries again${coming}`, sentence: { ...answer.sentence, text: `${answer.sentence.text} ${tryAgainOnItsOwn(coming)}` } };
 }
 /** The reason the data source gave for its newest failed sync when DataConnect has no words for it: shown only in the source page's folded details. */
 export function unrecognisedStopReason(source: Pick<RefConnectorSummary, "last_run">): string | null {
@@ -1302,9 +1314,14 @@ export function sourceStatusWords(source: RefConnectorSummary, options: SourceSt
   delete status.problem;
   return status;
 }
+/** " in 20 minutes" for a try still ahead; nothing for one that is due or has no time. */
+function comingAt(at: string | null | undefined, options: SourceStatusOptions): string {
+  return at && Date.parse(at) > options.now.getTime() + 45_000 ? ` ${formatRelative(at, options.now.getTime(), personOf(options))}` : "";
+}
+
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
   const backoff = source.schedule?.scheduler_backoff;
-  const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(backoff.next_run_at, options.now.getTime(), personOf(options))}` : "";
+  const coming = comingAt(backoff?.next_run_at, options);
   if (cause) return `${cause} ${tryAgainOnItsOwn(coming)}`;
   return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? slowDownSentence(name, coming) : `The last sync did not finish. ${tryAgainOnItsOwn(coming)}`;
 }

@@ -75,5 +75,7 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_empty"), { label: "Backup", saved: false });
   assert.equal(await loadOptionalExtra(optional, "sign-in", "cin_saved"), null);
   assert.equal(await loadOptionalExtra({ setup: { credential_capture: { required: true } } }, "extra", "cin_saved"), null);
+  // Signed in at the service itself: the extra would take the place of that sign-in.
+  assert.equal(await loadOptionalExtra(optional, "extra", "cin_saved", "provider_auth_account"), null);
   assert.deepEqual(reads, ["cin_saved", "cin_empty"]);
 });
