@@ -586,6 +586,8 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   }
   const summary = connectionForRemoval(summaries.data, connectionId);
   if (!summary && inPlace) return "That access was already removed.";
+  // A source still being set up has no page of its own: its address leads to its setup page, which would lose the words.
+  const sayHere = inPlace && summary?.status === "draft";
   const name = summary
     ? sourceOwnName(summary, connectionDisplayName(null, summary.connector_display_name, summary.connector_id))
     : null;
@@ -597,6 +599,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
     resolvedName: name,
   });
   if (refusal) {
+    if (sayHere) return refusal;
     redirect(dangerZoneHref(routeId, undefined, refusal));
   }
 
@@ -644,6 +647,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   }
 
   revalidatePath("/data-sources");
+  if (!deleted && sayHere) return error;
   // A successful delete removes the connection: send the operator back to the
   // connections list, where the deleted row is now absent. A refusal stays on
   // the detail page with the typed banner.

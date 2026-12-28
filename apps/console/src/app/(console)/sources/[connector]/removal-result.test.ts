@@ -100,9 +100,19 @@ test("a source shown as empty is deleted only if the server still finds it empty
 test("a source with records is erased only with its name typed", async () => {
   status = "draft";
   deleteResult = { deletedRecordCount: 3, status: "deleted" };
-  const refused = await erase({ typed_name: "North" });
+  deletes = [];
+  // An unfinished setup has no page to redirect to, so the refusal comes back in place.
+  assert.match(String(await answer({ confirm_delete: "cin_test", remove_choice: "erase", typed_name: "North" })), /Nothing was erased/);
   assert.deepEqual(deletes, []);
-  assert.match(refused.searchParams.get("error") ?? "", /Nothing was erased/);
   await erase({ typed_name: "Northwind" });
   assert.deepEqual(deletes, [["cin_test", { onlyIfEmpty: false }]]);
+});
+
+test("a refused delete of an unfinished setup says why where it was asked", async () => {
+  status = "draft";
+  deleteResult = { status: "default_account" };
+  assert.equal(
+    await answer({ confirm_delete: "cin_test", nothing_to_erase: "yes", remove_choice: "erase" }),
+    "This data source can’t be erased from here. Remove it and keep its records to stop syncing."
+  );
 });
