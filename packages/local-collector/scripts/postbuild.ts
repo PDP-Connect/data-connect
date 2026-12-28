@@ -6,6 +6,8 @@ import { chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/prom
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { resolveBuildTimestamp } from "./build-timestamp.ts";
+
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distRoot = path.join(packageRoot, "dist");
 const workspaceRoot = path.resolve(packageRoot, "..");
@@ -219,7 +221,7 @@ async function stampBuildInfo(): Promise<void> {
   const compiled = path.join(distRoot, "collector-runtime", "src", "collector-build-info.js");
   const version = await resolvePackageVersion();
   const revision = resolveBuildRevision();
-  const builtAt = resolveBuildTimestamp();
+  const builtAt = resolveBuildTimestamp(process.env.PDPP_BUILD_TIMESTAMP);
   const body = `const COLLECTOR_BUILD_SOURCE_SENTINEL = "source";
 const COLLECTOR_BUILD_INFO = {
     builtAt: ${JSON.stringify(builtAt)},
@@ -232,19 +234,6 @@ function buildAgentVersion(info = COLLECTOR_BUILD_INFO) {
 export { COLLECTOR_BUILD_INFO, COLLECTOR_BUILD_SOURCE_SENTINEL, buildAgentVersion };
 `;
   await writeFile(compiled, body);
-}
-
-/** Use a validated release timestamp when the matrix needs byte-identical rows. */
-function resolveBuildTimestamp() {
-  const fromEnv = process.env.PDPP_BUILD_TIMESTAMP;
-  // biome-ignore lint/performance/useTopLevelRegex: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
-  if (typeof fromEnv === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(fromEnv.trim())) {
-    const normalized = new Date(fromEnv.trim()).toISOString();
-    if (normalized === fromEnv.trim()) {
-      return normalized;
-    }
-  }
-  return new Date().toISOString();
 }
 
 /** Resolve the published collector package version from its own manifest. */
