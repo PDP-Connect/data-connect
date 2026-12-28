@@ -38,7 +38,7 @@ const SERVER_PAGES_RE_4 = /type="password" name="password" minlength="15" autoco
 const SERVER_PAGES_RE_5 = /<form class="hosted-ui-surface" method="post"/;
 const SERVER_PAGES_RE_6 = /<form[^>]+action=/;
 const SERVER_PAGES_RE_7 = /Your password is set\. You can sign in now\./;
-const SERVER_PAGES_RE_8 = /<a class="hosted-ui-button" data-variant="primary" href="\/owner\/login">Sign in<\/a>/;
+const SERVER_PAGES_RE_8 = /<a class="hosted-ui-button" data-variant="primary" href="\/owner\/login\?return_to=%2F">Sign in<\/a>/;
 const SERVER_PAGES_RE_9 = /That setup code did not work\./;
 const SERVER_PAGES_RE_10 = /Too many attempts\./;
 const SERVER_PAGES_RE_11 = /<title>DataConnect — Sign in<\/title>/;

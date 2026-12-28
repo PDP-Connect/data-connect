@@ -50,7 +50,7 @@ function renderSetupPage(
           lede: "Your password is set. You can sign in now.",
           title: "Set up DataConnect",
         }),
-        renderActionRow([{ href: "/owner/login", label: "Sign in", variant: "primary" }]),
+        renderActionRow([{ href: "/owner/login?return_to=%2F", label: "Sign in", variant: "primary" }]),
       ].join("\n")
     : [
         renderPageIntro({

@@ -2,8 +2,7 @@
 
 Two paths, by intent:
 
-- **Quickstart** — one `docker run`, SQLite on a named volume, running on a
-  laptop in under a minute. Start here.
+- **Quickstart** — one `docker run`, SQLite on a named volume. Start here.
 - **Production** — the same one-service Core Compose stack with Postgres +
   pgvector for a node you intend to keep.
 
