@@ -11,3 +11,5 @@ Each file is one commit's `connectors/<id>/manifest.json`, re-indented only:
 | chatgpt-0.2.37.json | a766856393 |
 | amazon-0.2.17.json | 31ce3cdc7d |
 | amazon-0.2.18.json | 5e93d85b85 |
+| chatgpt-0.3.35.json | 3c4970b055 |
+| chatgpt-0.3.52.json | f4447debe0 |

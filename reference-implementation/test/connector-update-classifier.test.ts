@@ -12,6 +12,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+// The publisher's own build of a source's declaration, as each released artifact carries it.
+// @ts-expect-error The tools package ships this module without types.
+import { buildSourceDeclaration, serializeSourceDeclaration } from "../node_modules/@opendatalabs/data-connectors-tools/packages/connector-installer-core/source-declaration.mjs";
+import { catalogManifest } from "../server/connector-install/index.ts";
 import { classifyUpdate } from "../server/connector-install/update-classifier.ts";
 
 interface ManifestStream extends Record<string, unknown> {
@@ -283,4 +287,100 @@ test("allow-list: the exact candidate bytes decide: the same classification of a
   assert.ok(tamperedStream, "released Amazon fixture needs a stream");
   tamperedStream.primary_key = [...tamperedStream.primary_key, "extra"];
   assert.equal(classifyUpdate(before, tampered).action, "hold");
+});
+
+/** The manifest as this server holds it: the profile bound to the declaration built from the given members. */
+function installed(profile: Manifest, ...siblings: Manifest[]): Record<string, unknown> {
+  const sourceDeclarationBuffer: Uint8Array = serializeSourceDeclaration(buildSourceDeclaration([profile, ...siblings]));
+  return catalogManifest({ manifest: profile, sourceDeclarationBuffer }) as Record<string, unknown>;
+}
+
+const UNKNOWN = { action: "hold", kinds: [], reason: "unknown" };
+
+test("new words and added fields install, though the built declaration changes with them", () => {
+  const before = released("amazon-0.2.18");
+  const described = edited("amazon-0.2.18", (m) => {
+    streamAt(m, 0).description = "Said another way.";
+  });
+  const grown = edited("amazon-0.2.18", (m) => {
+    streamAt(m, 0).schema.properties.invented_extra = { type: "string" };
+  });
+  for (const after of [described, grown]) {
+    assert.notDeepEqual(installed(before).source_declaration, installed(after).source_declaration);
+    assert.deepEqual(classifyUpdate(installed(before), installed(after)), { action: "auto" });
+  }
+});
+
+test("a changed field type, changed semantics or another publisher waits for the person", () => {
+  const before = installed(released("amazon-0.2.18"));
+  const typed = edited("amazon-0.2.18", (m) => {
+    const [name] = Object.keys(streamAt(m, 0).schema.properties);
+    streamAt(m, 0).schema.properties[String(name)] = { type: "boolean" };
+  });
+  const semantics = edited("amazon-0.2.18", (m) => {
+    const stream = streamAt(m, 0);
+    stream.semantics = stream.semantics === "append_only" ? "mutable_state" : "append_only";
+  });
+  for (const after of [typed, semantics]) assert.deepEqual(classifyUpdate(before, installed(after)), UNKNOWN);
+
+  const declaration = before.source_declaration as Record<string, unknown>;
+  for (const other of [{ publisher: { id: "https://example.test/other" } }, { protocol_version: "0.2.0" }]) {
+    const after = { ...before, source_declaration: { ...declaration, ...other } };
+    assert.deepEqual(classifyUpdate(before, after), UNKNOWN, JSON.stringify(other));
+  }
+  const { source_declaration: _gone, ...bare } = before;
+  assert.deepEqual(classifyUpdate(before, bare), UNKNOWN);
+  assert.deepEqual(classifyUpdate(bare, before), UNKNOWN);
+});
+
+test("a change to a list only another connector of the source collects waits for the person", () => {
+  const profile = released("amazon-0.2.18");
+  const sibling = (edit: (stream: ManifestStream) => void = () => undefined): Manifest =>
+    edited("amazon-0.2.18", (m) => {
+      m.connector_key = `${String(m.connector_key)}-other`;
+      m.streams = [{ ...streamAt(m, 0), name: "invented_sibling_list" }];
+      edit(streamAt(m, 0));
+    });
+  const before = installed(profile, sibling());
+  const reworded = sibling((stream) => {
+    stream.description = "Said another way.";
+  });
+  assert.deepEqual(classifyUpdate(before, installed(profile, reworded)), { action: "auto" });
+  const grown = sibling((stream) => {
+    stream.schema.properties.invented_extra = { type: "string" };
+  });
+  assert.deepEqual(classifyUpdate(before, installed(profile, grown)), { action: "auto" });
+  const retyped = sibling((stream) => {
+    const [name] = Object.keys(stream.schema.properties);
+    stream.schema.properties[String(name)] = { type: "boolean" };
+  });
+  assert.deepEqual(classifyUpdate(before, installed(profile, retyped)), UNKNOWN);
+  assert.deepEqual(classifyUpdate(before, installed(profile)), UNKNOWN);
+});
+
+test("ChatGPT 0.3.35 to 0.3.52 waits: messages changed from an append-only list to a mutable one", () => {
+  const before = installed(released("chatgpt-0.3.35"));
+  const after = installed(released("chatgpt-0.3.52"));
+  assert.equal(classifyUpdate(before, after).action, "hold");
+  // Also when only the declaration says it.
+  assert.deepEqual(classifyUpdate(before, { ...before, source_declaration: after.source_declaration }), UNKNOWN);
+});
+
+test("what only the declaration says is judged by the same rules as the manifest", () => {
+  const before = installed(released("amazon-0.2.18"));
+  const declaration = before.source_declaration as { streams: Record<string, unknown>[] };
+  const [first, ...others] = declaration.streams;
+  const withDeclaration = (change: Record<string, unknown>) => ({ ...before, source_declaration: { ...declaration, ...change } });
+  const withFirst = (change: Record<string, unknown>) => withDeclaration({ streams: [{ ...first, ...change }, ...others] });
+
+  const worded = [withFirst({ description: "Said another way." }), withDeclaration({ declaration_version: "other" })];
+  for (const after of worded) assert.deepEqual(classifyUpdate(before, after), { action: "auto" });
+  const meant = [
+    withFirst({ relationships: [{ invented: true }] }),
+    withFirst({ selection: { fields: false, resources: false } }),
+    withDeclaration({ streams: others }),
+    withDeclaration({ streams: [...declaration.streams, { ...first, name: "invented_kind" }] }),
+    withDeclaration({ extensions: { "https://example.test/tools": {} } }),
+  ];
+  for (const after of meant) assert.deepEqual(classifyUpdate(before, after), UNKNOWN, JSON.stringify(after).slice(0, 200));
 });

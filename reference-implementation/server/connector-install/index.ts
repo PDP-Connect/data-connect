@@ -811,7 +811,12 @@ function withVerifiedSourceDeclaration(
   if (sha256(bytes) !== active.sourceDeclarationSha256) {
     throw new Error("Active source declaration bytes failed integrity verification.");
   }
-  const declaration = snapshotSourceDeclaration(JSON.parse(bytes.toString("utf8")));
+  return withSourceDeclaration(manifest, bytes);
+}
+
+/** The profile manifest as this server holds it, bound to the declaration bytes its artifact carries. */
+function withSourceDeclaration(manifest: Record<string, unknown>, bytes: Uint8Array): Record<string, unknown> {
+  const declaration = snapshotSourceDeclaration(JSON.parse(Buffer.from(bytes).toString("utf8")));
   if (manifest.source_declaration !== undefined && !isDeepStrictEqual(manifest.source_declaration, declaration)) {
     throw new Error(
       "Connector profile embeds a source declaration that conflicts with the verified source declaration."
@@ -2432,7 +2437,7 @@ export function createConnectorInstallService(options: {
         retryOptions: download.retryOptions,
       }
     ));
-    const manifest = isRecord(artifact) && isRecord(artifact.manifest) ? artifact.manifest : null;
+    const manifest = catalogManifest(artifact);
     if (!manifest || canonicalManifestKey(manifest) !== entry.connector_key) {
       throw new Error("Signed connector manifest identity does not match the catalog entry.");
     }
@@ -2642,6 +2647,17 @@ function callRepairReporter(
 
 function reportDerivedRepairError(connectorId: string, error: unknown): void {
   console.error(`[connector-install] Derived-state repair for ${connectorId} failed after install:`, error);
+}
+
+/**
+ * A catalog release's manifest in the form an install of it has. The core hands the signed declaration beside the
+ * profile; an update is judged, and then checked before activation, against the installed form of the same release.
+ */
+export function catalogManifest(artifact: unknown): Record<string, unknown> | null {
+  if (!(isRecord(artifact) && isRecord(artifact.manifest))) return null;
+  return artifact.sourceDeclarationBuffer instanceof Uint8Array
+    ? withSourceDeclaration(artifact.manifest, artifact.sourceDeclarationBuffer)
+    : artifact.manifest;
 }
 
 async function loadPinnedCore(): Promise<InstallerCore> {

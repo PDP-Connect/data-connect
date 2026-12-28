@@ -7,6 +7,9 @@
  * when every difference between the two is one of the few listed below. Any other difference, a key this
  * list does not know, and any manifest it cannot read, holds the update.
  *
+ * `source_declaration` (what consent and grants are read from, carrying a copy of the streams and a digest of itself)
+ * is compared by the same rules, not as one value: see `declarationChanged`.
+ *
  * Allowed to differ (none of them changes what a grant can read or what the source asks of the person):
  *   - top level: `version`, `manifest_uri`, `display_name`, `brand`, `reason_display_messages`;
  *   - per stream: `display` and `description` (words), and properties ADDED to `schema.properties` (an
@@ -136,6 +139,30 @@ function withoutAuthAndFreeCapabilities(capabilities: unknown): unknown {
   return rest;
 }
 
+/**
+ * Whether the declaration says something else now, by the rules of the manifest: each of its streams may differ only in
+ * words and added properties, its own words and its version are free, and anything else in it must stay the same.
+ */
+function declarationChanged(before: unknown, after: unknown): boolean {
+  if (!isRecord(before) || !isRecord(after)) return !isDeepStrictEqual(before, after);
+  const oldStreams = streamsOf(before);
+  const newStreams = streamsOf(after);
+  if (!oldStreams || !newStreams || oldStreams.length !== newStreams.length) return true;
+  const newByName = new Map(newStreams.map((stream) => [String(stream.name), stream]));
+  if (oldStreams.some((stream) => {
+    const next = newByName.get(String(stream.name));
+    return !next || streamChangedBeyondAllowList(stream, next);
+  })) {
+    return true;
+  }
+  const rest = (declaration: Json) =>
+    Object.fromEntries(Object.entries(declaration).filter(([key]) => !FREE_DECLARATION_KEYS.has(key)));
+  return !isDeepStrictEqual(rest(before), rest(after));
+}
+
+/** The declaration's words, its version (a digest of all of it), and its streams, which are compared one by one. */
+const FREE_DECLARATION_KEYS = new Set(["declaration_version", "display", "streams"]);
+
 export function classifyUpdate(before: unknown, after: unknown): UpdateVerdict {
   if (!isRecord(before) || !isRecord(after)) return { action: "hold", kinds: [], reason: "unknown" };
   const oldStreams = streamsOf(before);
@@ -162,6 +189,8 @@ export function classifyUpdate(before: unknown, after: unknown): UpdateVerdict {
       if (!isDeepStrictEqual(withoutAuthAndFreeCapabilities(before.capabilities), withoutAuthAndFreeCapabilities(after.capabilities))) {
         reasons.add("unknown");
       }
+    } else if (key === "source_declaration") {
+      if (declarationChanged(before.source_declaration, after.source_declaration)) reasons.add("unknown");
     } else if (!isDeepStrictEqual(before[key], after[key])) {
       reasons.add("unknown");
     }
