@@ -69,6 +69,8 @@ const TYPE_SPECS: Record<string, TypeSpec> = {
     },
     required: new Set(["action"]),
   },
+  // Asks the separate browser to copy what is selected in it. It carries nothing.
+  copy: { fields: COMMON_FIELDS, required: new Set() },
   // The Remote Surface keyboard payload the viewer sends unchanged. A
   // physical key carries `key`/`code`; the soft-keyboard bridge sends special
   // keys (Backspace, Enter) as an X11 `keysym` alone. `modifiers` are key
