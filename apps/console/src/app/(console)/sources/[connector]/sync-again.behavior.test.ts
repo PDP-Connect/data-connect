@@ -77,7 +77,7 @@ async function providerDestination(source: Record<string, unknown> | "unreadable
 }
 
 test("a provider sign-in that returns to this source goes to the sign-in page, and nothing is turned on before it is finished", async () => {
-  assert.deepEqual(await providerDestination({ ...provider, sign_in_returns_to_this_connection: true }), { href: "/connect/provider-auth/northwind", turnedOn: 0 });
+  assert.deepEqual(await providerDestination({ ...provider, sign_in_returns_to_this_connection: true }), { href: "/connect/provider-auth/northwind?returning=1", turnedOn: 0 });
 });
 
 test("a source a new sign-in would not return to is never turned on", async () => {

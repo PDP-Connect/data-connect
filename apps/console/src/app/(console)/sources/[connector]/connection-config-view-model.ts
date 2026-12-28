@@ -744,9 +744,9 @@ export interface RevisionHistoryEntry {
   readonly summary: string;
 }
 
-/** A replaced proposal that nobody confirmed was never in force; a setting that needs no answer always was. */
-function wasInForce({ confirmed_at, option_kind, status }: ConfigRevisionWire): boolean {
-  return status === "active" || (status === "superseded" && (confirmed_at !== null || option_kind === "transport"));
+/** A replaced proposal that nobody confirmed was never in force; a setting that needs no answer and a source's start settings always were. */
+function wasInForce({ confirmed_at, option_kind, origin, status }: ConfigRevisionWire): boolean {
+  return status === "active" || (status === "superseded" && (confirmed_at !== null || option_kind === "transport" || origin === "default"));
 }
 
 /**
