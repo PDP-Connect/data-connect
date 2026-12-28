@@ -47868,7 +47868,8 @@
                       ]
                     },
                     "upcoming_total": {
-                      "type": "integer"
+                      "type": "integer",
+                      "description": "Number of upcoming records. A search by words (q) leaves it out when it did not read all of them, and on a later upcoming page."
                     }
                   },
                   "required": [
@@ -47879,7 +47880,6 @@
                     "snapshot_at",
                     "new_since_snapshot",
                     "upcoming",
-                    "upcoming_total",
                     "upcoming_next_cursor",
                     "upcoming_has_more"
                   ],

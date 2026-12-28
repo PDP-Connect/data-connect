@@ -44,13 +44,13 @@ async function readManifests(person: PersonScope): Promise<Map<string, SearchMan
 }
 
 const bytesDescending = (a: string, b: string): number => Buffer.compare(Buffer.from(b), Buffer.from(a));
-/** The order of a SQLite page: by bytes. JavaScript compares some characters, such as emoji, in another order. */
+/** A SQLite page newest first: by bytes. JavaScript compares some characters, such as emoji, in another order. */
 const compareSqliteRows = (a: PartitionRow, b: PartitionRow): number =>
   bytesDescending(a.semanticTime, b.semanticTime) || bytesDescending(a.recordKey, b.recordKey);
 
 /**
- * A page of named records on SQLite, newest first. Each of them is read to know its date, and a SQLite read holds the
- * server, so a long list is read in pieces.
+ * A page of named records on SQLite, in the direction asked for. Each of them is read to know its date, and a SQLite
+ * read holds the server, so a long list is read in pieces.
  */
 async function sqliteNamedPage(
   input: PartitionPageInput,
@@ -58,12 +58,14 @@ async function sqliteNamedPage(
   pieceSize: number,
   fetchPage: ExploreTimelineDependencies["fetchPartitionPage"]
 ): Promise<PartitionPageResult> {
+  const order =
+    input.direction === "asc" ? (a: PartitionRow, b: PartitionRow) => compareSqliteRows(b, a) : compareSqliteRows;
   let rows: PartitionRow[] = [];
   let hasMore = false;
   for (let start = 0; start < keys.length; start += pieceSize) {
     // biome-ignore lint/performance/noAwaitInLoops: one piece at a time is the point.
     const piece = await fetchPage({ ...input, recordKeys: keys.slice(start, start + pieceSize) });
-    rows = [...rows, ...piece.rows].sort(compareSqliteRows);
+    rows = [...rows, ...piece.rows].sort(order);
     hasMore ||= piece.hasMore || rows.length > input.limit;
     rows = rows.slice(0, input.limit);
   }
