@@ -45,7 +45,9 @@ export function useVisibleRouteRefresh(intervalMs: number | null, readAt: number
       return () => clearTimeout(deadline);
     }
     const failed = clock.complete(readAt);
-    if (failed !== null) setUnavailableAt(failed ? readAt : null);
+    if (failed !== null) {
+      setUnavailableAt(failed ? readAt : null);
+    }
 
     // A run-status event on the existing live channel can replace this polling.
     const delay = clock.delay(intervalMs, visible, pending);
