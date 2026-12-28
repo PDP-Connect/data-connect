@@ -79,3 +79,19 @@ export function compareMovedTable(
     columns
   );
 }
+
+/**
+ * The target's trigger counts the live records while they arrive. Each count must equal the number of moved records.
+ * Returns how many streams differ. Call it in the transaction that moved the records, on a target that was empty.
+ */
+export async function wrongLiveCounts(client: Pick<PoolClient, "query">): Promise<number> {
+  const { rows } = await client.query<{ wrong: number }>(
+    `SELECT count(*)::int AS wrong
+       FROM (SELECT connector_instance_id, stream, count(*) AS n
+               FROM records WHERE NOT deleted GROUP BY connector_instance_id, stream) moved
+       FULL JOIN (SELECT connector_instance_id, stream, live_count AS n
+                    FROM record_live_counts WHERE live_count <> 0) counted USING (connector_instance_id, stream)
+      WHERE moved.n IS DISTINCT FROM counted.n`
+  );
+  return rows[0]?.wrong ?? 0;
+}
