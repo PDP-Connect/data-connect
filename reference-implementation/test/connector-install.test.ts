@@ -4143,9 +4143,11 @@ test("an offline catalog result stays for thirty seconds or until an explicit re
 
 test("with the switch on, a release in development is offered where this installation provides what it requires", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-development-"));
-  const saved = { container: process.env.PDPP_FORCE_CONTAINER, data: process.env.PDPP_DATA_DIR };
+  const saved = { container: process.env.PDPP_FORCE_CONTAINER, data: process.env.PDPP_DATA_DIR, home: process.env.HOME };
   process.env.PDPP_DATA_DIR = dataDir;
   process.env.PDPP_FORCE_CONTAINER = "1";
+  // The switch is saved in the account's home: never read or write the real one.
+  process.env.HOME = dataDir;
   const required = { required: true };
   const release = (bindings: Record<string, unknown>, setup_modality: string | null = null) => ({ bindings, setup_modality, tier: "development" });
   try {
@@ -4200,7 +4202,7 @@ test("with the switch on, a release in development is offered where this install
     assert.equal(await listed(), true);
     assert.equal(await add(), 201);
   } finally {
-    for (const [name, value] of [["PDPP_FORCE_CONTAINER", saved.container], ["PDPP_DATA_DIR", saved.data]] as const) {
+    for (const [name, value] of [["PDPP_FORCE_CONTAINER", saved.container], ["PDPP_DATA_DIR", saved.data], ["HOME", saved.home]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
