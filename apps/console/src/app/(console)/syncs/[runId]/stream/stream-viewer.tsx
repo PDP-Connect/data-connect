@@ -100,6 +100,7 @@ import {
   NEKO_MEDIA_LAYOUT_EVENT,
   type NekoClientConfig,
   readNekoMediaSettleSample,
+  reloadNekoPageForAdapter,
   setNekoPresentationViewportLayout,
   setNekoRemoteCopyFallback,
   setNekoRemoteInputBlocked,
@@ -126,6 +127,7 @@ import {
   readRemoteEditableRect,
   transitionMobileKeyboardFocus,
 } from "./stream-keyboard-focus.ts";
+import { type LocationInfo, parseLocation } from "./stream-location.ts";
 import { claimPopupNotice, createPopupNoticeSeenRegistry } from "./stream-popup-notice-dedupe.ts";
 import { beginPresentationSession } from "./stream-presentation-session.ts";
 import {
@@ -217,17 +219,6 @@ interface NekoStatusSnapshot {
   screen: { height: number; width: number } | null;
 }
 
-/**
- * The location label rendered in the overlay corner. Built from `url_changed`
- * events. Hostname is the safety signal ("am I on the right site?"); the
- * pathname adds context when present. Title rides along as a hover tooltip.
- */
-interface LocationInfo {
-  hostname: string;
-  pathname: string;
-  title: string | null;
-}
-
 /** Currently-announced popup. We only ever surface one at a time. */
 interface PopupNotice {
   message: string;
@@ -294,34 +285,6 @@ async function probeStreamReach(url: string | null): Promise<StreamReachProbeRes
   } finally {
     abort.abort();
   }
-}
-
-/**
- * Parse a URL into a hostname + pathname display tuple. The protocol is
- * intentionally omitted — operators care about *where* not *how*. SSE may
- * forward strings that aren't a valid URL (e.g. `about:blank`); when parsing
- * fails we return null and the label hides itself.
- */
-function parseLocation(url: string, title?: string): LocationInfo | null {
-  if (typeof url !== "string" || url.length === 0) {
-    return null;
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  // Skip non-http(s) schemes — chrome://, about:, devtools://, etc. don't help
-  // an operator and would clutter the chrome.
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return null;
-  }
-  return {
-    hostname: parsed.hostname,
-    pathname: parsed.pathname === "/" ? "" : parsed.pathname,
-    title: typeof title === "string" && title.length > 0 ? title : null,
-  };
 }
 
 /**
@@ -1936,6 +1899,8 @@ function StreamStage({
   const presentationControlStateRef = useRef(createStreamViewerControlState());
   const [location, setLocation] = useState<LocationInfo | null>(null);
   const [popup, setPopup] = useState<PopupNotice | null>(null);
+  /** The windows shown in front of the sign-in page, by target id. */
+  const [secondWindows, setSecondWindows] = useState<readonly string[]>([]);
   // Armed when the corner X is pressed while a manual/browser interaction is
   // pending; renders the inline close-confirmation bubble instead of ending
   // the session outright. See `handleCloseRequest`.
@@ -2218,6 +2183,9 @@ function StreamStage({
   const attachStreamHandlers = useCallback(
     (source: EventSource, callbacks: { onAttached: () => void; onTransportError: () => void }) => {
       source.addEventListener("attached", (ev) => {
+        // First on every connection, also after a short break. The shown window and its address come next.
+        setLocation(null);
+        setSecondWindows([]);
         const parsed = parseAttachedMessage(streamEventData(ev));
         if (!parsed.ok) {
           onStatus({
@@ -2358,14 +2326,8 @@ function StreamStage({
           return;
         }
         invalidateMobileKeyboardEditableRectCache(keyboardFocusStateRef, setKeyboardAffordanceVisible, "navigation");
-        const next = parseLocation(parsed.value.url, parsed.value.title);
-        // Hold the previous label rather than blanking when an unparseable
-        // URL arrives (e.g. about:blank during a redirect). The next valid
-        // navigation will replace it; flickering "no URL" is worse than
-        // briefly stale.
-        if (next) {
-          setLocation(next);
-        }
+        // No label is safer than the previous one: a page can blank a window it opened and write its own form into it.
+        setLocation(parseLocation(parsed.value.url, parsed.value.title));
       });
       source.addEventListener("popup_opened", (ev) => {
         const parsed = parsePopupOpenedMessage(streamEventData(ev));
@@ -2373,6 +2335,9 @@ function StreamStage({
           return;
         }
         const payload = parsed.value;
+        // The label must never name the site behind this window. Its own address comes next.
+        setLocation(null);
+        setSecondWindows((current) => [...current.filter((id) => id !== payload.targetId), payload.targetId]);
         const browserSessionId = browserSessionIdRef.current;
         const popupClaim = claimPopupNotice(popupNoticeSeenRegistryRef.current, {
           browserSessionId,
@@ -2386,7 +2351,7 @@ function StreamStage({
           return;
         }
         setPopup({
-          message: `${connectorName} opened a new tab. The action may continue there.`,
+          message: `${connectorName} opened another window. It is shown here now.`,
           targetId: payload.targetId,
         });
         if (popupTimeoutRef.current) {
@@ -2402,6 +2367,8 @@ function StreamStage({
         if (!parsed.ok) {
           return;
         }
+        setLocation(null);
+        setSecondWindows((current) => current.filter((id) => id !== parsed.value.targetId));
         // Only dismiss the toast if it matches the popup we announced.
         // Stale closures for un-shown popups must not blank an active toast
         // for a different popup.
@@ -3518,6 +3485,34 @@ function StreamStage({
     setClipboardSheetOpen(true);
   }, [clipboardPolicy.surface, logDebug, readyBackend]);
 
+  const postCdpAction = useCallback(
+    (type: "close_window" | "reload") => {
+      const url = inputUrlRef.current;
+      if (!url) {
+        logDebug(`cdp.corner.${type}`, { sent: false });
+        return;
+      }
+      fetch(url, {
+        body: JSON.stringify({ type }),
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      })
+        .then((response) => logDebug(`cdp.corner.${type}`, { sent: response.ok, status: response.status }))
+        .catch((error) => logDebug(`cdp.corner.${type}`, { error: String(error), sent: false }));
+    },
+    [logDebug]
+  );
+  const handleBackToSignIn = useCallback(() => postCdpAction("close_window"), [postCdpAction]);
+
+  const handleReload = useCallback(() => {
+    if (readyBackend === "neko") {
+      logDebug("neko.corner.reload", { sent: reloadNekoPageForAdapter() });
+      return;
+    }
+    postCdpAction("reload");
+  }, [logDebug, postCdpAction, readyBackend]);
+
   const handleKeyboard = useCallback(() => {
     if (readyBackend === "cdp") {
       // This remains in the button event's synchronous call stack. Moving it
@@ -3733,6 +3728,8 @@ function StreamStage({
             ? handleKeyboard
             : undefined
         }
+        onBack={secondWindows.length > 0 ? handleBackToSignIn : undefined}
+        onReload={nekoSession || (readyBackend === "cdp" && mountedCdpViewer) ? handleReload : undefined}
         cardAtTop={interactionPending ? cardAtTop : null}
         onMoveCard={() => setCardAtTop((value) => !value)}
         onPaste={
@@ -5708,12 +5705,14 @@ function CornerControls({
   connectorName,
   keyboardAffordanceVisible,
   location,
+  onBack,
   onClipboard,
   onCopy,
   onClose,
   onKeyboard,
   onMoveCard,
   onPaste,
+  onReload,
   pictureSeen,
   pictureStalled,
   pictureUnsupported,
@@ -5725,18 +5724,21 @@ function CornerControls({
   keyboardAffordanceVisible: boolean;
   location: LocationInfo | null;
   onMoveCard: () => void;
+  /** Given while a second window is in front of the sign-in page. */
+  onBack?: () => void;
   onClipboard?: () => void;
   onCopy?: () => void;
   onClose: () => void;
   onKeyboard?: () => void;
   onPaste?: () => void;
+  onReload?: () => void;
   pictureSeen: boolean;
   pictureStalled: boolean;
   pictureUnsupported: boolean;
   status: ConnectionStatus;
 }) {
   const { expanded, rowRef, setExpanded } = useMoreActionsDisclosure();
-  const hasSecondaryActions = Boolean(onClipboard || onCopy || onPaste || onKeyboard || cardAtTop !== null);
+  const hasSecondaryActions = Boolean(onReload || onClipboard || onCopy || onPaste || onKeyboard || cardAtTop !== null);
   const runAndCollapse = (action: () => void) => () => {
     action();
     setExpanded(false);
@@ -5747,6 +5749,18 @@ function CornerControls({
       {location ? <LocationLabel location={location} /> : null}
       <div className="pdpp-stream-control-row" ref={rowRef}>
         <StatusDot pictureSeen={pictureSeen} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} status={status} />
+        {onBack ? (
+          <button
+            aria-label="Back to the sign-in page"
+            className="pdpp-stream-control-button"
+            data-pdpp-stream-ui
+            onClick={onBack}
+            title="Back to the sign-in page"
+            type="button"
+          >
+            <span aria-hidden className="pdpp-stream-control-label">Back</span>
+          </button>
+        ) : null}
         {hasSecondaryActions ? (
           <button
             aria-expanded={expanded}
@@ -5776,6 +5790,31 @@ function CornerControls({
             type="button"
           >
             <ChevronIcon direction={cardAtTop ? "down" : "up"} />
+          </button>
+        ) : null}
+        {expanded && onReload ? (
+          <button
+            aria-label="Reload page. Text you typed on it is lost."
+            className="pdpp-stream-control-button"
+            data-pdpp-stream-ui
+            onClick={runAndCollapse(onReload)}
+            title="Reload page. Text you typed on it is lost."
+            type="button"
+          >
+            <svg
+              aria-hidden
+              fill="none"
+              height="16"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.75"
+              viewBox="0 0 16 16"
+              width="16"
+            >
+              <path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v2.75h-2.75" />
+            </svg>
+            <span aria-hidden className="pdpp-stream-control-label">Reload page</span>
           </button>
         ) : null}
         {expanded && onClipboard ? (
@@ -6407,9 +6446,8 @@ function TroubleToast({ message, onRetry }: { message: string | null; onRetry?: 
 // ─── Popup toast (informational; informs the operator a new tab opened) ───────
 
 /**
- * Surfaces popup-tab events from `popup_opened`. We don't attach to the popup
- * (different page = different wsUrl), so this is honest "we know it happened
- * but can't show it" copy — not a failure tone.
+ * Says that the picture changed to a second window. The way back is a button
+ * in the corner controls, which stays while that window is shown.
  *
  * Visually mirrors `TroubleToast` so corner geometry is consistent, but
  * stacked one row up so a popup notice + a connection trouble can coexist

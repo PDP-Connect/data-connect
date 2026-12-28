@@ -703,10 +703,10 @@ if (POSTGRES_URL) {
           const hot = `idx_pg_semantic_hnsw_hot_${"0".repeat(38)}`;
           await postgresQuery(`CREATE INDEX ${hot} ON semantic_search_blob(record_key)`);
           await postgresQuery("CREATE TABLE taken (id INTEGER)");
-          await postgresQuery("CREATE INDEX old_idx_pg_records_lookup ON taken(id)");
-          await postgresQuery("DROP INDEX idx_pg_records_lookup");
+          await postgresQuery("CREATE INDEX old_idx_pg_records_stream_version ON taken(id)");
+          await postgresQuery("DROP INDEX idx_pg_records_stream_version");
           await postgresQuery(
-            "ALTER TABLE records ADD CONSTRAINT idx_pg_records_lookup UNIQUE (connector_instance_id, stream, record_key)"
+            "ALTER TABLE records ADD CONSTRAINT idx_pg_records_stream_version UNIQUE (connector_instance_id, stream, version)"
           );
           const kept = await indexes();
           const tables = [...new Set(ours.map((index) => index.table))];
@@ -720,7 +720,7 @@ if (POSTGRES_URL) {
 
           const renamed = await start();
           assert.equal(
-            renamed.filter((line) => /Index idx_pg_records_lookup .* to old2_idx_pg_records_lookup /.test(line)).length,
+            renamed.filter((line) => /Index idx_pg_records_stream_version .* to old2_idx_pg_records_stream_version /.test(line)).length,
             1,
             "one line with both names, and the free name that was not taken"
           );
@@ -1047,21 +1047,21 @@ if (POSTGRES_URL) {
         // search_path schema does not satisfy the resolved table's index.
         await postgresQuery("CREATE SCHEMA steady_stale");
         await postgresQuery(
-          "CREATE TABLE steady_stale.records (connector_instance_id TEXT, stream TEXT, record_key TEXT)"
+          "CREATE TABLE steady_stale.records (connector_instance_id TEXT, stream TEXT, record_key TEXT, version BIGINT)"
         );
         await postgresQuery(
-          "CREATE INDEX idx_pg_records_lookup ON steady_stale.records(connector_instance_id, stream, record_key)"
+          "CREATE INDEX idx_pg_records_stream_version ON steady_stale.records(connector_instance_id, stream, version)"
         );
-        await postgresQuery("DROP INDEX idx_pg_records_lookup");
+        await postgresQuery("DROP INDEX idx_pg_records_stream_version");
         const slice3Database = new URL(databaseUrl).pathname.slice(1);
         await postgresQuery(`ALTER DATABASE "${slice3Database}" SET search_path = public, steady_stale`);
         await closePostgresStorage();
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         const lookupIndex = await postgresQuery(
           `SELECT 1 FROM pg_class idx JOIN pg_index ix ON ix.indexrelid = idx.oid
-            WHERE idx.relname = 'idx_pg_records_lookup' AND ix.indrelid = 'public.records'::regclass`
+            WHERE idx.relname = 'idx_pg_records_stream_version' AND ix.indrelid = 'public.records'::regclass`
         );
-        assert.equal((lookupIndex.rowCount ?? 0) > 0, true, "records lookup index restored on resolved table");
+        assert.equal((lookupIndex.rowCount ?? 0) > 0, true, "records version index restored on resolved table");
         await postgresQuery(`ALTER DATABASE "${slice3Database}" SET search_path = public`);
         await closePostgresStorage();
         await initPostgresStorage({ backend: "postgres", databaseUrl });
@@ -1121,10 +1121,10 @@ if (POSTGRES_URL) {
           await start();
           const warnings = lines.filter((line) => line.includes("may not rename it"));
           assert.ok(
-            warnings.some((line) => /Warning: index idx_pg_records_lookup belongs to table records_backup of database user /.test(line)),
+            warnings.some((line) => /Warning: index idx_pg_records_stream_version belongs to table records_backup of database user /.test(line)),
             warnings.join("\n")
           );
-          assert.equal(await tableOf("idx_pg_records_lookup"), "records_backup", "the backup keeps its index");
+          assert.equal(await tableOf("idx_pg_records_stream_version"), "records_backup", "the backup keeps its index");
           assert.equal((await postgresQuery("SELECT 1 FROM records")).rows.length, 0, "the server has its own table");
 
           for (const step of new Set(steps(warnings.join("\n")))) {
@@ -1133,8 +1133,8 @@ if (POSTGRES_URL) {
           }
           await start();
           assert.deepEqual(lines.filter((line) => line.includes("may not rename it")), []);
-          assert.equal(await tableOf("idx_pg_records_lookup"), "records", "after the step the server has its own index");
-          assert.equal(await tableOf("old_idx_pg_records_lookup"), "records_backup");
+          assert.equal(await tableOf("idx_pg_records_stream_version"), "records", "after the step the server has its own index");
+          assert.equal(await tableOf("old_idx_pg_records_stream_version"), "records_backup");
 
           // An index that keeps rows from being saved twice: no start without it, and the message has the step.
           await backUp("blobs");
@@ -1529,7 +1529,7 @@ if (POSTGRES_URL) {
       },
       async (databaseUrl) => {
         await initPostgresStorage({ backend: "postgres", databaseUrl });
-        await postgresQuery("DROP INDEX idx_pg_records_lookup");
+        await postgresQuery("DROP INDEX idx_pg_records_stream_version");
 
         const blocker = new Client({ connectionString: databaseUrl });
         const builder = new Client({ connectionString: databaseUrl });
@@ -1542,7 +1542,7 @@ if (POSTGRES_URL) {
           await blocker.query("BEGIN");
           await blocker.query("LOCK TABLE records IN ROW EXCLUSIVE MODE");
           const building = builder.query(
-            "CREATE INDEX CONCURRENTLY idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)"
+            "CREATE INDEX CONCURRENTLY idx_pg_records_stream_version ON records(connector_instance_id, stream, version)"
           );
           building.catch(() => undefined);
 
@@ -1555,7 +1555,7 @@ if (POSTGRES_URL) {
             const progress = await postgresQuery<{ seen: boolean }>(
               `SELECT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p
                                 JOIN pg_class idx ON idx.oid = p.index_relid
-                               WHERE idx.relname = 'idx_pg_records_lookup') AS seen,
+                               WHERE idx.relname = 'idx_pg_records_stream_version') AS seen,
                       pg_sleep(0.02) IS NULL AS slept`
             );
             buildingSeen = progress.rows[0]?.seen === true;
@@ -1571,19 +1571,19 @@ if (POSTGRES_URL) {
               client,
               {
                 createSql:
-                  "CREATE INDEX IF NOT EXISTS idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)",
-                expectedFragments: ["records USING btree (connector_instance_id, stream, record_key)"],
-                name: "idx_pg_records_lookup",
+                  "CREATE INDEX IF NOT EXISTS idx_pg_records_stream_version ON records(connector_instance_id, stream, version)",
+                expectedFragments: ["records USING btree (connector_instance_id, stream, version)"],
+                name: "idx_pg_records_stream_version",
               },
               (message) => logs.push(message)
             ).finally(() => client.query("RESET lock_timeout").catch(() => undefined));
           });
           assert.ok(
-            !statements.some((sql) => /\b(DROP|CREATE) INDEX\b/.test(sql) && sql.includes("idx_pg_records_lookup")),
+            !statements.some((sql) => /\b(DROP|CREATE) INDEX\b/.test(sql) && sql.includes("idx_pg_records_stream_version")),
             `building index left alone, got ${statements.join(" | ")}`
           );
           assert.equal(logs.length, 1, "building index leaves exactly one warning");
-          assert.match(logs[0] ?? "", /idx_pg_records_lookup/);
+          assert.match(logs[0] ?? "", /idx_pg_records_stream_version/);
           assert.match(logs[0] ?? "", /still being built by another session/);
           assert.match(logs[0] ?? "", /next restart will re-check it/);
           assert.match(logs[0] ?? "", /already matches the expected fragments/);
@@ -1593,7 +1593,7 @@ if (POSTGRES_URL) {
           const finished = await postgresQuery<{ ready: boolean; valid: boolean }>(
             `SELECT ix.indisvalid AS valid, ix.indisready AS ready
                FROM pg_index ix JOIN pg_class idx ON idx.oid = ix.indexrelid
-              WHERE idx.relname = 'idx_pg_records_lookup'`
+              WHERE idx.relname = 'idx_pg_records_stream_version'`
           );
           assert.deepEqual(finished.rows[0], { ready: true, valid: true }, "concurrent build finished valid");
         } finally {

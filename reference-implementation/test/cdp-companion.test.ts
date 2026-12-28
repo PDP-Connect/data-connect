@@ -149,6 +149,13 @@ test("scroll maps to a mouseWheel with the deltas", () => {
   ]);
 });
 
+test("reload reloads the shown page and takes nothing from the viewer", () => {
+  assert.deepEqual(mapInputEventToCdp({ type: "reload" }), [{ method: "Page.reload", params: {} }]);
+  assert.deepEqual(mapInputEventToCdp({ scriptToEvaluateOnLoad: "x", type: "reload" }), [
+    { method: "Page.reload", params: {} },
+  ]);
+});
+
 test("paste inserts text and rejects a non-string", () => {
   assert.deepEqual(mapInputEventToCdp({ text: "hi", type: "paste" }), [
     { method: "Input.insertText", params: { text: "hi" } },

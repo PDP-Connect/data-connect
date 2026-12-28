@@ -563,8 +563,9 @@ export { findProcessesUsingDirectory }
  * The manifest already hashes every staged file, so the generation is
  * derived from what was actually produced rather than from a timestamp or a
  * counter: restaging identical content reuses the same generation directory
- * instead of growing a new one every rebuild, and two different builds can
- * never collide on one directory.
+ * instead of growing a new one every rebuild. The short id can collide;
+ * before reusing an existing directory, matchesConsoleGeneration compares
+ * the full manifest and the staged file hashes.
  */
 function readGenerationId(stageDirectory) {
   const manifest = readFileSync(join(stageDirectory, "manifest.json"), "utf8")

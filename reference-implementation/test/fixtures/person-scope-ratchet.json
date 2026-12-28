@@ -210,7 +210,6 @@
     "server/ref-control.ts#listSourcesVisibleConnectorInstancePage": 1,
     "server/ref-control.ts#resolveOwnerVisibleConnectionForRoute": 1,
     "server/ref-control.ts#retireExpiredBrowserEnrollmentShellsForMaintenance": 1,
-    "server/ref-control.ts#retireExpiredBrowserEnrollmentShellsForMaintenance.listDraftBrowserEnrollmentShells": 1,
     "server/ref-control.ts#scopeOrInstallOwner": 1,
     "server/retained-size-read-model.ts#rebuildPostgres": 1,
     "server/retained-size-read-model.ts#rebuildSqlite": 1,

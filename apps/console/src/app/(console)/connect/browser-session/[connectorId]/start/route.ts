@@ -220,6 +220,9 @@ export async function POST(request: Request, { params }: { params: Promise<Route
     const message = err instanceof Error ? err.message : "Invalid browser-session form";
     return redirectToPublicPath(request, errorPath(connectorId, message));
   }
+  // A reconnect that fails stays on its source. Without the source's ID the page would add a second account.
+  const refuse = (message: string, setupFields?: Record<string, string>): NextResponse =>
+    redirectToPublicPath(request, errorPath(connectorId, message, { connectionId: existingConnectionId, setupFields }));
 
   try {
     if (!(browserConnect.canAddAccount || existingConnectionId)) {
@@ -234,9 +237,9 @@ export async function POST(request: Request, { params }: { params: Promise<Route
       credential = await readCredentialSubmission(connectorId, formData);
     } catch (err) {
       if (err instanceof BrowserCredentialFormError) {
-        return redirectToPublicPath(request, errorPath(connectorId, err.message, { setupFields: err.setupFields }));
+        return refuse(err.message, err.setupFields);
       }
-      return redirectToPublicPath(request, errorPath(connectorId, "Could not load the sign-in details form."));
+      return refuse("Could not load the sign-in details form.");
     }
 
     if (existingConnectionId) {
@@ -255,7 +258,6 @@ export async function POST(request: Request, { params }: { params: Promise<Route
 
     return await startNewBrowserEnrollment(request, connectorId, formData, credential);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to start browser session";
-    return redirectToPublicPath(request, errorPath(connectorId, message));
+    return refuse(err instanceof Error ? err.message : "Failed to start browser session");
   }
 }

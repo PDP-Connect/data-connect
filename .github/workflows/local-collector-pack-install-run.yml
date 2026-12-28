@@ -62,6 +62,13 @@ jobs:
         working-directory: packages/local-collector
         run: pnpm run pack-install-run
 
+      # The release refuses to start with an old built-in connector. Say it here, before the merge; never block.
+      - name: Say which built-in connectors are too old for a release
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node scripts/ci/built-in-connectors-notice.mjs
+
   # The one check of this workflow that the branch rules require
   # (.github/required-checks.json). It runs whatever happened above and passes
   # only when every job passed or was skipped.

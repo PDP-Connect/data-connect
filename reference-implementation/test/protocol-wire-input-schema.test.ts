@@ -167,3 +167,20 @@ test("rejects a keyboard payload that names no key or a malformed modifier or ke
 		assertRejected(payload);
 	}
 });
+
+test("a reload names no page: anything beside its type is refused", () => {
+	assert.deepEqual(parseReferenceWireInputPayload({ type: "reload" }), { type: "reload" });
+	assertRejected({ type: "reload", url: "https://example.com/" });
+	assertRejected({ ignoreCache: true, type: "reload" });
+	assertRejected({ scriptToEvaluateOnLoad: "x", type: "reload" });
+});
+
+test("going back from a second window names no window", () => {
+	assert.deepEqual(parseReferenceWireInputPayload({ type: "close_window" }), { type: "close_window" });
+	assertRejected({ targetId: "T1", type: "close_window" });
+});
+
+test("the viewer's request to copy the selection is accepted, and carries no text", () => {
+	assert.deepEqual(parseReferenceWireInputPayload({ type: "copy" }), { type: "copy" });
+	assertRejected({ text: "x", type: "copy" });
+});

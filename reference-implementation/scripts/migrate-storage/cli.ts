@@ -19,7 +19,7 @@ import type { Pool, PoolClient } from "pg";
 import { historyTokenNames } from "../../lib/access-token-id.ts";
 import { alignCopiedIdCounters } from "./id-counters.ts";
 import { applyLedgerRule, ledgerRefusals, type SourceLedgerRow } from "./ledger-rule.ts";
-import { compareMovedTable } from "./move-check.ts";
+import { compareMovedTable, wrongLiveCounts } from "./move-check.ts";
 import {
   bootstrapTargetSchema,
   closeTargetSchema,
@@ -44,7 +44,7 @@ import {
   streamRows,
   tryQueryRowCount,
 } from "./sqlite-source.ts";
-import { leavesRowsBehind, TABLE_TREATMENTS } from "./table-treatment.ts";
+import { leavesRowsBehind, MOVED_IN_PART, rowIsMoved, tablesWithoutRule, TABLE_TREATMENTS } from "./table-treatment.ts";
 import type { Extraction, JsonbPolicy, RawValue } from "./transformers.ts";
 import {
   buildRowTransformer,
@@ -470,6 +470,33 @@ function buildExtractionSink({ ledgerPath, dryRun }: Pick<CliOptions, "ledgerPat
 // plan command
 // ─────────────────────────────────────────────────────────────────────────
 
+/** The tables without a rule, one per line with its reason. `docs/migrate-storage.md` has the same lines. */
+function tablesWithoutRuleText(): string {
+  return ["Tables without a rule:", ...tablesWithoutRule().map(({ reason, table }) => `- ${table}: ${reason}`)].join("\n");
+}
+
+/** The rows of a table that the move takes along. */
+function* movedRows(sqlite: SqliteSource, table: string, batchSize: number): Generator<Record<string, RawValue>[]> {
+  for (const batch of streamRows(sqlite.handle, table, batchSize)) {
+    const moved = batch.filter((row) => rowIsMoved(table, row));
+    if (moved.length > 0) {
+      yield moved;
+    }
+  }
+}
+
+/** How many of a table's `count` rows the move takes along. */
+function movedRowCount(sqlite: SqliteSource, table: string, count: number): number {
+  if (!MOVED_IN_PART.has(table)) {
+    return count;
+  }
+  let moved = 0;
+  for (const batch of movedRows(sqlite, table, 1000)) {
+    moved += batch.length;
+  }
+  return moved;
+}
+
 // The logical migration subset is not a whole-server move. Every command must
 // establish that no unhandled source data would be left behind before opening
 // (or even bootstrapping) a target. Never sample data in omitted tables.
@@ -509,7 +536,7 @@ function openMigrationSource(
       }
     }
     if (blockers.length > 0) {
-      throw new Error(`${refusal} Unmoved source tables: ${blockers.join("; ")}.`);
+      throw new Error(`${refusal} Unmoved source tables: ${blockers.join("; ")}.\n${tablesWithoutRuleText()}`);
     }
     const ledger = sourceTables.has("storage_migration_ledger")
       ? (sqlite.handle.prepare("SELECT * FROM storage_migration_ledger").all() as SourceLedgerRow[])
@@ -560,7 +587,7 @@ async function planCommand({ from, json, quiet, jsonbNulPolicy }: SourceCommandO
       if (sourceTables.has(table.name)) {
         const result = tryQueryRowCount(sqlite.handle, table.name);
         if (result.ok) {
-          sourceCount = result.count;
+          sourceCount = movedRowCount(sqlite, table.name, result.count);
         } else {
           countNote = ` (unreadable: ${result.reason})`;
         }
@@ -584,6 +611,7 @@ async function planCommand({ from, json, quiet, jsonbNulPolicy }: SourceCommandO
       rows.push(row);
     }
 
+    emit("plan-without-rule", { message: tablesWithoutRuleText(), tables: tablesWithoutRule() }, { json, quiet });
     emit(
       "plan-summary",
       {
@@ -779,7 +807,7 @@ async function copyTable(
   let rowCount = 0;
   emit("copy-start", { table: name, totalColumns: columnNames.length }, { json, quiet });
   try {
-    for (const batch of streamRows(sqlite.handle, name, batchSize)) {
+    for (const batch of movedRows(sqlite, name, batchSize)) {
       const transformed = batch.map((row) => transform(row));
       if (!dryRun) {
         // biome-ignore lint/performance/noAwaitInLoops: one connection, and a batch at a time in memory.
@@ -807,7 +835,7 @@ async function compareTable(
     client,
     name,
     table.columns,
-    streamRows(sqlite.handle, name, batchSize),
+    movedRows(sqlite, name, batchSize),
     transform
   ).catch((error: unknown) => {
     throw new Error(`${name}: could not be compared: ${errorMessage(error)}`, { cause: error });
@@ -905,6 +933,14 @@ async function executeCommand({
       for (const move of moves) {
         await compareTable(client, sqlite, move, { batchSize, json, jsonbNulPolicy, quiet });
       }
+      // A target that already held records can have counts that wait for a correction, so only an empty one is checked.
+      const wrongCounts = allowNonEmpty ? 0 : await wrongLiveCounts(client);
+      if (wrongCounts > 0) {
+        throw new Error(
+          `record_live_counts: ${wrongCounts} counts differ from the number of moved records. ` +
+            "The move was undone. Do not use the target. Keep the SQLite file."
+        );
+      }
       await applyLedgerRule(client, sqlite.ledger, new Date().toISOString());
     });
 
@@ -915,6 +951,9 @@ async function executeCommand({
       summaryMessage = `[dry-run] ${summaryMessage}`;
     }
     summaryMessage += ` [jsonb-nul-policy=${jsonbNulPolicy}]`;
+    if (allowNonEmpty) {
+      summaryMessage += "\n  The counts of live records were not checked, because --allow-non-empty was given.";
+    }
 
     if (stats.extractedLeaves > 0) {
       const totalMb = (stats.totalExtractedBytes / 1_048_576).toFixed(2);
@@ -992,7 +1031,7 @@ async function verifyCommand({ from, to, json, quiet, jsonbNulPolicy }: VerifyCo
         // Skip unreadable tables in verify
         return;
       }
-      const sourceCount = result.count;
+      const sourceCount = movedRowCount(sqlite, table.name, result.count);
       const targetCount = await tableRowCount(pool, table.name);
 
       // For blobs / blob_bindings, the target may legitimately exceed

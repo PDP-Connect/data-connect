@@ -11,7 +11,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { LEDGER_TREATMENTS, ledgerRefusals, type SourceLedgerRow } from "../scripts/migrate-storage/ledger-rule.ts";
 import { DERIVED_TABLES, isSynthesizedColumn, TABLES } from "../scripts/migrate-storage/schema.ts";
-import { leavesRowsBehind, TABLE_TREATMENTS } from "../scripts/migrate-storage/table-treatment.ts";
+import {
+  leavesRowsBehind, NO_RULE_REASON, ROWS_LEFT_ON_PURPOSE, rowIsMoved, TABLE_TREATMENTS, tablesWithoutRule,
+} from "../scripts/migrate-storage/table-treatment.ts";
 import { buildRowTransformer } from "../scripts/migrate-storage/transformers.ts";
 import { BACKUP_TABLE_INVENTORY, SQLITE_POSTGRES_ONLY_STORAGE_TABLES } from "../server/backup-table-policy.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -37,8 +39,31 @@ test("a treatment says what the command does", () => {
   );
   // The text lacks columns that ALTER TABLE added, so a table it shows as changed must be named, not the other way round.
   for (const table of changed) assert.equal(TABLE_TREATMENTS[table.name], "converted", table.name);
-  assert.deepEqual(treated("built again"), [...DERIVED_TABLES, "semantic_search_rowid"].sort());
-  assert.deepEqual(treated("not moved"), [...SQLITE_POSTGRES_ONLY_STORAGE_TABLES].sort());
+  const explained = Object.keys(ROWS_LEFT_ON_PURPOSE);
+  const searchIndex = [...DERIVED_TABLES, "semantic_search_rowid"];
+  const postgresOnly = [...SQLITE_POSTGRES_ONLY_STORAGE_TABLES];
+  assert.deepEqual([...treated("built again"), ...treated("not moved")].sort(), [...searchIndex, ...postgresOnly, ...explained].sort());
+  for (const table of searchIndex) assert.equal(TABLE_TREATMENTS[table], "built again", table);
+  for (const table of postgresOnly) {
+    assert.equal(TABLE_TREATMENTS[table], "not moved", table);
+    assert.equal(leavesRowsBehind(table), true, "SQLite has no such table, so a row in one is not understood");
+  }
+  for (const table of explained) {
+    assert.equal(leavesRowsBehind(table), false, table);
+    assert.equal(moved.some((m) => m.name === table), false, `${table} is not copied as well`);
+  }
+});
+
+test("only sync positions of the readers' positions are moved", () => {
+  assert.deepEqual(["changes_since", "page", "changes_page"].map((kind) => rowIsMoved("rs_opaque_cursors", { kind })), [true, false, false]);
+  assert.equal(rowIsMoved("records", { kind: "page" }), true);
+});
+
+test("the guide lists the tables without a rule, with the reason the command prints", () => {
+  const guide = readFileSync(join(import.meta.dirname, "../docs/migrate-storage.md"), "utf8");
+  const listed = [...guide.matchAll(/^- `([a-z0-9_]+)`: (no rule yet: .+)$/gm)].map(([, table, reason]) => ({ reason, table }));
+  assert.deepEqual(listed, tablesWithoutRule());
+  assert.deepEqual(tablesWithoutRule().map(({ table }) => table), treated("NOT YET"));
 });
 
 test("a comment in a CREATE TABLE is not read as a column", () => {
@@ -80,11 +105,18 @@ test("one row in a NOT YET table, and a blocked upgrade, each stop the command b
   try {
     const first = join(dir, "first.sqlite");
     initDb(first);
-    getDb().exec("INSERT INTO connector_maintenance_cursor(name, updated_at) VALUES ('run_history_backfill', '')");
+    const [table] = tablesWithoutRule().map((entry) => entry.table).filter((name) => getDb().prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+    assert.ok(table);
+    // The command counts the rows and reads none of them, so any value will do.
+    const columns = (getDb().prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((column) => column.name);
+    getDb().exec("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON");
+    getDb().prepare(`INSERT INTO "${table}"(${columns.join(",")}) VALUES (${columns.map(() => "1").join(",")})`).run();
     closeDb();
     const refused = run(first);
     assert.equal(refused.status, 1);
-    assert.match(refused.stderr, /Nothing was changed.*Unmoved source tables: "connector_maintenance_cursor": 1 rows\./);
+    assert.match(refused.stderr, /Nothing was changed.*Unmoved source tables: .*: 1 rows\./);
+    assert.ok(refused.stderr.includes(`"${table}": 1 rows`), refused.stderr);
+    for (const entry of tablesWithoutRule()) assert.ok(refused.stderr.includes(`- ${entry.table}: ${NO_RULE_REASON}\n`) || refused.stderr.trimEnd().endsWith(`- ${entry.table}: ${NO_RULE_REASON}`), entry.table);
 
     const second = join(dir, "second.sqlite");
     initDb(second);

@@ -170,13 +170,13 @@ export default {
   // failed a hosted run of this cohort after 91 minutes came from the mutant
   // count, not the copied tree, and is addressed by scoping mutation to the
   // changed lines rather than by this list. Stated so the next reader does not
-  // over-credit it. `connectors`, `examples` and `openapi` are deliberately NOT
-  // excluded: tests read them. `openapi` used to be listed, and
+  // over-credit it. `connectors`, `docs`, `examples` and `openapi` are deliberately
+  // NOT excluded: tests read them. `openapi` used to be listed, and
   // `test/owner-connection-intent.test.ts` reads
   // `openapi/reference-full.openapi.json`, so it failed with ENOENT in the
-  // PR #141 baseline. `docs` above is a pre-existing entry, and ~65 cohort files
-  // do reference `docs/` -- worth revisiting separately, not changed here.
-  ignorePatterns: ["reports", "fixtures/large", "vendor/*/dist", "docs", "quality"],
+  // PR #141 baseline. `docs` used to be listed too, and two tests compare
+  // `docs/migrate-storage.md` with the tables that the storage move knows.
+  ignorePatterns: ["reports", "fixtures/large", "vendor/*/dist", "quality"],
 
   tempDirName: ".stryker-tmp/reference-implementation",
 }

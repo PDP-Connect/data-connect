@@ -77,7 +77,7 @@ export async function runCollectionProfileCheck(
   try {
     catalogue = await readCatalogue();
   } catch {
-    printError("Could not read the published collection profile catalogue.");
+    printError("Could not check built-in collection profiles: could not read the published collection profile catalogue.");
     return 2;
   }
   let result: ReturnType<typeof checkCollectionProfilePins>;
@@ -89,6 +89,9 @@ export async function runCollectionProfileCheck(
   }
   for (const row of result.rows) {
     print(`${row.key}: built-in ${row.builtInVersion ?? "not pinned"}, published ${row.publishedVersion ?? "not listed"} (${row.status})`);
+  }
+  if (result.exitCode === 1) {
+    print("To refresh built-in collection profile pins, run: pnpm --dir packages/local-collector run pin:collection-profiles");
   }
   return result.exitCode;
 }

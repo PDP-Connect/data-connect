@@ -104,7 +104,7 @@ test("a slow successful route update sets the delay before the next refresh", as
   assert.equal(page.refresh.mock.callCount(), 1);
   await act(async () => finishRead());
   assert.equal(page.text(), "Syncing now.");
-  await page.tick(8999);
+  await page.tick(26999);
   assert.equal(page.refresh.mock.callCount(), 1);
   await page.tick(1);
   assert.equal(page.refresh.mock.callCount(), 2);

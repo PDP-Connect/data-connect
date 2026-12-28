@@ -60,12 +60,17 @@ if (POSTGRES_URL) {
           );
           await postgresQuery("DELETE FROM lexical_search_index WHERE record_key <> 'record-1'");
           await postgresQuery("ANALYZE lexical_search_index");
+          // A retired index whose removal was cut off half way.
+          await postgresQuery("CREATE INDEX idx_pg_lexical_search_document ON lexical_search_index (value)");
+          await postgresQuery(
+            "UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'idx_pg_lexical_search_document'::regclass"
+          );
 
           const before = await postgresQuery<{ index_oid: string; last_vacuum: string | null }>(
             `SELECT stats.last_vacuum::text AS last_vacuum,
                     index_class.oid::text AS index_oid
                FROM pg_stat_user_tables AS stats
-               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_document'
+               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_scope_document'
                JOIN pg_namespace AS index_namespace ON index_namespace.oid = index_class.relnamespace
               WHERE stats.schemaname = current_schema()
                 AND stats.relname = 'lexical_search_index'
@@ -92,6 +97,7 @@ if (POSTGRES_URL) {
             `SELECT index_class.relname
                FROM pg_class AS index_class
                JOIN pg_namespace AS namespace ON namespace.oid = index_class.relnamespace
+               JOIN pg_index AS index_state ON index_state.indexrelid = index_class.oid AND index_state.indisvalid
               WHERE namespace.nspname = current_schema()
                 AND index_class.relname = ANY($1::text[])
               ORDER BY index_class.relname`,
@@ -102,7 +108,7 @@ if (POSTGRES_URL) {
                     stats.last_analyze::text AS last_analyze,
                     index_class.oid::text AS index_oid
                FROM pg_stat_user_tables AS stats
-               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_document'
+               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_scope_document'
                JOIN pg_namespace AS index_namespace ON index_namespace.oid = index_class.relnamespace
               WHERE stats.schemaname = current_schema()
                 AND stats.relname = 'lexical_search_index'
@@ -110,6 +116,7 @@ if (POSTGRES_URL) {
           );
 
           assert.equal(receipt.status, "completed");
+          assert.equal(receipt.reindexedIndexNames.includes("idx_pg_lexical_search_document"), false);
           assert.deepEqual(
             receipt.tables.map((table) => table.tableName),
             ["blobs", "lexical_search_index", "record_changes", "records", "semantic_search_blob", "spine_events"],

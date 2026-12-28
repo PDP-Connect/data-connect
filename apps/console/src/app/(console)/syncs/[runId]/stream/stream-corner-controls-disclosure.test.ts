@@ -19,7 +19,7 @@ const STREAM_VIEWER_FILE = `${HERE}stream-viewer.tsx`;
  */
 
 const EXPANDED_STATE_RE = /const \[expanded, setExpanded\] = useState\(false\)/;
-const SECONDARY_ACTIONS_GATED_RE = /\{expanded && on(Clipboard|Copy|Paste|Keyboard) \?/g;
+const SECONDARY_ACTIONS_GATED_RE = /\{expanded && on(Reload|Clipboard|Copy|Paste|Keyboard) \?/g;
 const WINDOW_CAPTURE_ESCAPE_RE = /window\.addEventListener\("keydown", handleWindowKeyDown, true\)/;
 const CLOSE_BUTTON_UNGATED_RE =
   /aria-label="Stop signing in"[\s\S]{0,40}className="pdpp-stream-control-button"/;
@@ -30,8 +30,8 @@ test("CornerControls disclosure structure: collapsed state, gated secondary acti
   assert.match(src, EXPANDED_STATE_RE, "disclosure must start collapsed");
   assert.equal(
     [...src.matchAll(SECONDARY_ACTIONS_GATED_RE)].length,
-    4,
-    "all four secondary actions (clipboard/copy/paste/keyboard) must be gated on `expanded &&`"
+    5,
+    "all five secondary actions (reload/clipboard/copy/paste/keyboard) must be gated on `expanded &&`"
   );
   assert.match(
     src,

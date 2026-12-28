@@ -69,6 +69,8 @@ const TYPE_SPECS: Record<string, TypeSpec> = {
     },
     required: new Set(["action"]),
   },
+  // Asks the separate browser to copy what is selected in it. It carries nothing.
+  copy: { fields: COMMON_FIELDS, required: new Set() },
   // The Remote Surface keyboard payload the viewer sends unchanged. A
   // physical key carries `key`/`code`; the soft-keyboard bridge sends special
   // keys (Backspace, Enter) as an X11 `keysym` alone. `modifiers` are key
@@ -127,6 +129,10 @@ const TYPE_SPECS: Record<string, TypeSpec> = {
     },
     required: new Set(["action", "x", "y"]),
   },
+  // Reloads the page the person sees. It carries nothing: the viewer cannot name a page or an address.
+  reload: { fields: COMMON_FIELDS, required: new Set() },
+  // Goes back from a second window to the one behind it. It names no window: only the one in front can close.
+  close_window: { fields: COMMON_FIELDS, required: new Set() },
   scroll: {
     fields: {
       ...COMMON_FIELDS,

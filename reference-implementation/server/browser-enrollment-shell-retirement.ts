@@ -15,7 +15,11 @@
 // list of shells and returns the IDs that should be retired, so it is directly
 // unit-testable without a database. The imperative variant wraps the scan.
 
-import type { BrowserEnrollmentShellSourceBinding } from "./routes/ref-browser-enrollment-shell.ts";
+import type { PersonScope } from "./person-scope.ts";
+import {
+  BROWSER_ENROLLMENT_SHELL_TTL_MS,
+  type BrowserEnrollmentShellSourceBinding,
+} from "./routes/ref-browser-enrollment-shell.ts";
 import type { CredentialStateChange } from "./stores/connector-instance-credential-store.ts";
 
 export interface EnrollmentShellLike {
@@ -166,6 +170,7 @@ export interface ShellRetirementStore {
       revokedAt?: string | null;
       sourceBindingPatch?: Record<string, unknown> | null;
       credentialStateChange?: CredentialStateChange;
+      onlyFromStatus?: string | null;
     }
   ) => Promise<unknown>;
 }
@@ -204,4 +209,52 @@ export async function retireExpiredBrowserEnrollmentShells(
     });
   }
   return ids;
+}
+
+/** Long enough for a setup that was just opened, perhaps in another tab, to start its run. */
+const JUST_OPENED_MS = 60_000;
+
+/**
+ * A new sign-in attempt takes the place of the owner's older unfinished ones for the same connector. Without this, the
+ * attempt that nobody continues stays beside the finished source as a second account until its time runs out.
+ * An attempt with a running sign-in, a saved credential or a start in the last minute is somebody's work and stays.
+ */
+export async function retireReplacedBrowserEnrollmentShells(
+  store: ShellRetirementStore,
+  scope: PersonScope,
+  { connectorId, newInstanceId, now }: { connectorId: string; newInstanceId: string; now: string }
+): Promise<readonly string[]> {
+  const shells = await store.listDraftBrowserEnrollmentShells(scope.personId);
+  // Both reads come after the list, for the reason given in `retireExpiredBrowserEnrollmentShells`.
+  const inUse = new Set([
+    ...((await store.listRunInFlightInstanceIds?.()) ?? []),
+    ...((await store.listCredentialedInstanceIds?.()) ?? []),
+  ]);
+  const newestReplaceable = new Date(now).getTime() + BROWSER_ENROLLMENT_SHELL_TTL_MS - JUST_OPENED_MS;
+  const replaced = shells.filter(({ connectorInstanceId, sourceBinding, status }) => {
+    const binding = sourceBinding as Partial<BrowserEnrollmentShellSourceBinding> | null;
+    return (
+      status === "draft" &&
+      connectorInstanceId !== newInstanceId &&
+      binding?.kind === "browser_enrollment_shell" &&
+      binding.connector_id === connectorId &&
+      typeof binding.enrollment_expires_at === "string" &&
+      new Date(binding.enrollment_expires_at).getTime() <= newestReplaceable &&
+      !inUse.has(connectorInstanceId)
+    );
+  });
+  await Promise.all(
+    replaced.map(({ connectorInstanceId }) =>
+      store.updateStatus(connectorInstanceId, {
+        credentialStateChange: { actorId: scope.personId, actorType: "owner_session", cause: "owner_abandoned" },
+        // Its first records may have arrived since the list was read; then it is a source and stays.
+        onlyFromStatus: "draft",
+        revokedAt: now,
+        sourceBindingPatch: { revocation_reason: "owner_abandoned" },
+        status: "revoked",
+        updatedAt: now,
+      })
+    )
+  );
+  return replaced.map(({ connectorInstanceId }) => connectorInstanceId);
 }

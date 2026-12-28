@@ -135,6 +135,8 @@ import {
 import {
   type EnrollmentShellLike,
   retireExpiredBrowserEnrollmentShells,
+  retireReplacedBrowserEnrollmentShells,
+  type ShellRetirementStore,
 } from "./browser-enrollment-shell-retirement.ts";
 import {
   ACTIVE_WAITING_LEASE_STATUSES,
@@ -198,7 +200,7 @@ import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.t
 import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "./local-collection-scope.ts";
 import { readLocalCollectorRelease } from "./local-collector-profiles.ts";
 import { mapPendingPressureGaps } from "./pending-pressure-gap-map.ts";
-import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { personScopeFromCheckedSubject, requirePersonScope, systemScope } from "./person-scope.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 import { recordsRenamedNotice } from "./records-renamed-notice.ts";
 import { readPostgresRecordLiveCountsBatch, readSqliteRecordLiveCountsBatch, type StreamLiveCount } from "./record-live-counts.ts";
@@ -2880,6 +2882,29 @@ export function retireExpiredBrowserEnrollmentShellsForMaintenance(
   now: string,
   ownerSubjectId: string | null = null
 ): Promise<readonly string[]> {
+  const store = shellRetirementStore((drafts) => drafts.listDraftBrowserEnrollmentShells(ownerSubjectId));
+  return retireExpiredBrowserEnrollmentShells(store, { now, ownerSubjectId });
+}
+
+/** Called when the owner starts a new browser sign-in for a connector. */
+export function retireReplacedBrowserEnrollmentShellsForOwner(
+  scope: PersonScope,
+  attempt: { connectorId: string; newInstanceId: string; now: string }
+): Promise<readonly string[]> {
+  const { personId } = requirePersonScope(scope);
+  const store = shellRetirementStore((drafts) => drafts.listDraftBrowserEnrollmentShells(personId));
+  return retireReplacedBrowserEnrollmentShells(store, scope, attempt);
+}
+
+interface DraftShellReader {
+  listDraftBrowserEnrollmentShells: (
+    ownerSubjectId: string | null
+  ) => readonly EnrollmentShellLike[] | Promise<readonly EnrollmentShellLike[]>;
+}
+
+function shellRetirementStore(
+  readDrafts: (drafts: DraftShellReader) => ReturnType<DraftShellReader["listDraftBrowserEnrollmentShells"]>
+): ShellRetirementStore {
   const store = getConnectorInstanceStore() as {
     listDraftBrowserEnrollmentShells: (
       ownerSubjectId?: string | null
@@ -2892,58 +2917,48 @@ export function retireExpiredBrowserEnrollmentShellsForMaintenance(
         revokedAt?: string | null;
         sourceBindingPatch?: Record<string, unknown> | null;
         credentialStateChange?: CredentialStateChange;
+        onlyFromStatus?: string | null;
       }
     ) => Promise<unknown> | unknown;
   };
-  return retireExpiredBrowserEnrollmentShells(
-    {
-      // The shells that hold a captured credential. A credential is finished
-      // owner work sitting in the row — he typed his password — so wall-clock
-      // alone must not throw it away (production 2026-08-26: seven venmo
-      // shells retired at their 2h TTL, stranding his real password on revoked
-      // rows). Failure to read this must never CAUSE a revocation, so an error
-      // degrades to "no shell is credentialed", matching the surrounding
-      // `.catch(() => null)` discipline on this path.
-      async listCredentialedInstanceIds() {
-        const shells = await store.listDraftBrowserEnrollmentShells(ownerSubjectId);
-        const ids = shells
-          .map((shell: { connectorInstanceId?: string }) => shell.connectorInstanceId)
-          .filter((id): id is string => typeof id === "string" && id.length > 0);
-        if (ids.length === 0) {
-          return [];
-        }
-        const metadata = await getConnectorCredentialStore()
-          .getMetadataByInstanceIds(ids)
-          .catch(() => null);
-        if (!metadata) {
-          return [];
-        }
-        return [...metadata.keys()];
-      },
-      // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
-      async listDraftBrowserEnrollmentShells(ownerSubjectId) {
-        return [...(await store.listDraftBrowserEnrollmentShells(ownerSubjectId))];
-      },
-      // The durable controller run claims (`controller_active_runs`, one row
-      // per in-flight run, inserted before the run starts and deleted in
-      // `runSingleAttempt`'s `finally`). A shell holding a claim is spared,
-      // so our own housekeeping cannot revoke the owner's setup while he is
-      // mid-sign-in typing a 2FA code.
-      async listRunInFlightInstanceIds() {
-        const activeRuns = await getDefaultSchedulerStore().listActiveRuns();
-        return activeRuns
-          .map((run: ActiveRunRecord) => run.connector_instance_id ?? run.connector_id)
-          .filter((id): id is string => typeof id === "string" && id.length > 0);
-      },
-      async updateStatus(connectorInstanceId, args) {
-        return await store.updateStatus(connectorInstanceId, args);
-      },
+  return {
+    // The shells that hold a captured credential. A credential is finished
+    // owner work sitting in the row — he typed his password — so wall-clock
+    // alone must not throw it away (production 2026-08-26: seven venmo
+    // shells retired at their 2h TTL, stranding his real password on revoked
+    // rows). Failure to read this must never CAUSE a revocation, so an error
+    // counts every shell as credentialed until the next sweep.
+    async listCredentialedInstanceIds() {
+      const shells = await readDrafts(store);
+      const ids = shells
+        .map((shell: { connectorInstanceId?: string }) => shell.connectorInstanceId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0);
+      if (ids.length === 0) {
+        return [];
+      }
+      const metadata = await getConnectorCredentialStore()
+        .getMetadataByInstanceIds(ids)
+        .catch(() => null);
+      return metadata ? [...metadata.keys()] : ids;
     },
-    {
-      now,
-      ownerSubjectId,
-    }
-  );
+    async listDraftBrowserEnrollmentShells() {
+      return [...(await readDrafts(store))];
+    },
+    // The durable controller run claims (`controller_active_runs`, one row
+    // per in-flight run, inserted before the run starts and deleted in
+    // `runSingleAttempt`'s `finally`). A shell holding a claim is spared,
+    // so our own housekeeping cannot revoke the owner's setup while he is
+    // mid-sign-in typing a 2FA code.
+    async listRunInFlightInstanceIds() {
+      const activeRuns = await getDefaultSchedulerStore().listActiveRuns();
+      return activeRuns
+        .map((run: ActiveRunRecord) => run.connector_instance_id ?? run.connector_id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0);
+    },
+    async updateStatus(connectorInstanceId, args) {
+      return await store.updateStatus(connectorInstanceId, args);
+    },
+  };
 }
 
 export function isPublicReferenceConnector(row: ConnectorRow, manifest: ConnectorManifest): boolean {

@@ -21,7 +21,6 @@ import test from "node:test";
 import {
   createCdpCompanion as createCdpCompanionUntyped,
   createDefaultStreamingCompanionFactory as createDefaultStreamingCompanionFactoryUntyped,
-  normalizeTouchPointerInputForCdp,
 } from "../server/streaming/cdp-adapter.ts";
 
 interface CdpEvent {
@@ -300,8 +299,7 @@ test("cdp adapter delegates viewport, frames, and focus setup to Remote Surface 
   assert.ok(screencast, "Page.startScreencast was sent");
   assert.ok(screencast.params, "startScreencast carries params");
   assert.equal(screencast.params.format, "jpeg");
-  assert.equal(screencast.params.maxWidth, 800);
-  assert.equal(screencast.params.maxHeight, 600);
+  assert.equal("maxWidth" in screencast.params || "maxHeight" in screencast.params, false, "no limit that outlives a turn");
 
   await stopAndDrain(companion, sock.peer);
 });
@@ -518,7 +516,8 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   sock.peer.deliver({ id: restart.id, result: {} });
   await viewportPromise;
   assert.deepEqual(metrics.params, {
-    deviceScaleFactor: 3,
+    // Chromium draws a frame of another site only in part at any other density.
+    deviceScaleFactor: 1,
     height: 844,
     mobile: true,
     screenHeight: 844,
@@ -530,53 +529,6 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   assert.equal(restart.params.maxHeight, undefined);
 
   await stopAndDrain(companion, sock.peer);
-});
-
-test("normalizeTouchPointerInputForCdp remaps touch/pen press-or-release to mouse with clickCount", () => {
-  const touchDown = { action: "pointerdown", pointerType: "touch", type: "pointer", x: 10, y: 20 };
-  assert.deepEqual(normalizeTouchPointerInputForCdp(touchDown), {
-    action: "pointerdown",
-    clickCount: 1,
-    pointerType: "mouse",
-    type: "pointer",
-    x: 10,
-    y: 20,
-  });
-
-  const penUp = { action: "pointerup", pointerType: "pen", type: "pointer", x: 5, y: 6 };
-  assert.deepEqual(normalizeTouchPointerInputForCdp(penUp), {
-    action: "pointerup",
-    clickCount: 1,
-    pointerType: "mouse",
-    type: "pointer",
-    x: 5,
-    y: 6,
-  });
-
-  const touchCancel = { action: "pointercancel", pointerType: "touch", type: "pointer", x: 1, y: 2 };
-  assert.equal(normalizeTouchPointerInputForCdp(touchCancel).pointerType, "mouse");
-
-  // A caller-supplied clickCount (e.g. a double-tap) is preserved, not
-  // clobbered to 1.
-  const doubleTouchDown = {
-    action: "pointerdown",
-    clickCount: 2,
-    pointerType: "touch",
-    type: "pointer",
-    x: 10,
-    y: 20,
-  };
-  assert.equal(normalizeTouchPointerInputForCdp(doubleTouchDown).clickCount, 2);
-
-  // Left alone: mouse pointer events (already the working path), touch
-  // pointermove (drag/scroll already works per the reported symptom), and
-  // non-pointer wire events.
-  const mouseDown = { action: "pointerdown", pointerType: "mouse", type: "pointer", x: 1, y: 1 };
-  assert.equal(normalizeTouchPointerInputForCdp(mouseDown), mouseDown);
-  const touchMove = { action: "pointermove", pointerType: "touch", type: "pointer", x: 1, y: 1 };
-  assert.equal(normalizeTouchPointerInputForCdp(touchMove), touchMove);
-  const keyboardEvent = { action: "keydown", key: "a", type: "keyboard" };
-  assert.equal(normalizeTouchPointerInputForCdp(keyboardEvent), keyboardEvent);
 });
 
 test("cdp adapter dispatch() routes a touch tap through Input.dispatchMouseEvent, not dispatchTouchEvent", async () => {
@@ -598,38 +550,20 @@ test("cdp adapter dispatch() routes a touch tap through Input.dispatchMouseEvent
   // reCAPTCHA checkbox tapped at these coordinates via CDP
   // Input.dispatchTouchEvent alone stayed unchecked; the equivalent mouse
   // click at the same coordinates advanced the challenge).
-  const downPromise = companion.dispatch({
-    action: "pointerdown",
-    button: 0,
-    pointerId: 1,
-    pointerType: "touch",
-    type: "pointer",
-    x: 205,
-    y: 468,
-  });
-  const pressed = await waitForMessage(sock.peer, "Input.dispatchMouseEvent");
-  assert.equal(pressed.params?.type, "mousePressed");
-  assert.equal(pressed.params?.clickCount, 1);
-  assert.equal(pressed.params?.x, 205);
-  assert.equal(pressed.params?.y, 468);
-  pressed.__answered = true;
-  sock.peer.deliver({ id: pressed.id, result: {} });
-  await downPromise;
-
-  const upPromise = companion.dispatch({
-    action: "pointerup",
-    button: 0,
-    pointerId: 1,
-    pointerType: "touch",
-    type: "pointer",
-    x: 205,
-    y: 468,
-  });
-  const released = await waitForMessage(sock.peer, "Input.dispatchMouseEvent");
-  assert.equal(released.params?.type, "mouseReleased");
-  assert.equal(released.params?.clickCount, 1);
-  released.__answered = true;
-  sock.peer.deliver({ id: released.id, result: {} });
+  const touch = (action: string) =>
+    companion.dispatch({ action, button: 0, pointerId: 1, pointerType: "touch", type: "pointer", x: 205, y: 468 });
+  await touch("pointerdown");
+  const upPromise = touch("pointerup");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    const sent = await waitForMessage(sock.peer, "Input.dispatchMouseEvent");
+    assert.deepEqual(
+      [sent.params?.type, sent.params?.clickCount, sent.params?.x, sent.params?.y],
+      [type, 1, 205, 468]
+    );
+    sent.__answered = true;
+    sock.peer.deliver({ id: sent.id, result: {} });
+    await flush();
+  }
   await upPromise;
 
   const touchMethods = sock.peer.messages.filter((m) => m.method === "Input.dispatchTouchEvent");
@@ -1183,7 +1117,10 @@ test("cdp adapter only announces a nonblank child of the registered page target"
   });
   await flush();
 
-  assert.deepEqual(events[0], { kind: "url_changed", url: "https://accounts.google.com/consent" });
+  assert.deepEqual(events.slice(0, 2), [
+    { kind: "url_changed", url: "https://accounts.google.com/signin" },
+    { kind: "url_changed", url: "https://accounts.google.com/consent" },
+  ]);
   assert.deepEqual(
     events.filter((event) => event.kind === "popup_opened"),
     [
@@ -1195,7 +1132,7 @@ test("cdp adapter only announces a nonblank child of the registered page target"
   sock.peer.deliver({ method: "Target.targetDestroyed", params: { targetId: "tg_popup" } });
   sock.peer.deliver({ method: "Target.targetDestroyed", params: { targetId: "tg_blank_popup" } });
   await flush();
-  assert.deepEqual(events.slice(3), [
+  assert.deepEqual(events.slice(4), [
     { kind: "popup_closed", targetId: "tg_popup" },
     { kind: "popup_closed", targetId: "tg_blank_popup" },
   ]);

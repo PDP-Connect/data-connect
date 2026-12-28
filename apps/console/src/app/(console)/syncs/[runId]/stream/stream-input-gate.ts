@@ -35,6 +35,16 @@ export function createRemoteInputGate() {
   let livePeriod = 0;
   return {
     isBlocked: () => blocked,
+    /** For an input that means the same on a page the person cannot see: a reload, often wanted just then. */
+    evenWhileBlocked<T>(send: () => T): T {
+      const before = blocked;
+      blocked = false;
+      try {
+        return send();
+      } finally {
+        blocked = before;
+      }
+    },
     setBlocked(next: boolean) {
       if (blocked && !next) {
         livePeriod += 1;

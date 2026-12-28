@@ -37,7 +37,7 @@ const JSONS = [
   '["🧑‍🚀\u200b",null,true,[],{"":""}]',
 ];
 
-/** The 22 tables, in the order in which their rows can be written. */
+/** The 33 tables, in the order in which their rows can be written. */
 const MOVED = [
   "connector_definition_origins", "connector_installs", "connector_activations", "connector_install_catalog_state",
   "connector_auto_update_state", "connector_instance_groups", "connector_instance_tombstones",
@@ -45,6 +45,10 @@ const MOVED = [
   "connector_requested_deletions", "stream_evidence_run_registry", "manifest_write_violations", "manual_import_sets",
   "owner_show_on_today_preferences", "acquisition_batches", "record_acquisition_provenance",
   "record_derived_repair_pending", "record_rejection_quota", "record_rejections", "connector_definition_removals",
+  "manual_upload_artifacts", "connector_activation_source_identity_evidence", "connector_attention_records",
+  "connector_checkpoint_withholds", "browser_surfaces", "browser_surface_leases", "browser_surface_replacement_receipts",
+  "browser_surface_replacement_selection_override_batches", "browser_surface_replacement_selection_overrides",
+  "browser_surface_replacement_selection_override_audit_outbox", "rs_opaque_cursors",
 ] as const;
 
 const cycle = <T>(values: readonly T[], i: number): T => values[i % values.length] as T;
@@ -63,7 +67,32 @@ function decided(table: string, column: string, i: number): unknown {
     // The first batches were replaced by later ones, so a row names a row that is copied after it.
     "acquisition_batches.superseded_by_batch_id": i < 2 ? `batch_${i + 1}` : i === 5 ? `batch_${ROWS - 1}` : null,
     "acquisition_batches.status": cycle(["validated", "committed", "duplicate", "failed"], i),
+    "browser_surface_leases.priority_class": cycle(["interactive", "background"], i),
+    "browser_surface_leases.run_id": `run_${i}`,
+    "browser_surface_leases.status": cycle(
+      ["waiting_for_browser_surface", "starting_surface", "leased", "released", "expired", "deferred", "cancelled", "surface_failed"], i
+    ),
+    "browser_surface_leases.surface_id": i % 5 === 0 ? null : `surface_${i}`,
+    "browser_surface_leases.wait_reason": cycle([null, "capacity_full", "lease_wait_timeout"], i),
+    "browser_surface_replacement_receipts.cause": cycle(["capacity_pressure", "idle_ttl", "external_or_host_loss"], i),
+    "browser_surface_replacement_receipts.idempotency_key": `idempotency_${i}`,
+    "browser_surface_replacement_receipts.next_generation_hash": `generation_${i}`,
+    "browser_surface_replacement_receipts.phase": cycle(["started", "completed", "terminal"], i),
+    "browser_surface_replacement_receipts.replacement_id": `replacement_${i}`,
+    "browser_surface_replacement_receipts.terminal_outcome": i % 3 === 2 ? cycle(["failed", "abandoned"], i) : null,
+    "browser_surface_replacement_selection_override_audit_outbox.operation": cycle(["apply", "revoke"], i),
+    "browser_surface_replacement_selection_override_audit_outbox.replacement_batch_id": `batch_${i}`,
+    "browser_surfaces.backend": "neko",
+    "browser_surfaces.health": cycle(["starting", "ready", "unhealthy", "stopping"], i),
+    "browser_surfaces.retained": cycle([null, 0, 1], i),
+    "browser_surfaces.surface_id": `surface_${i}`,
+    "browser_surfaces.surface_mode": cycle([null, "static", "dynamic"], i),
     "connector_activations.state": cycle(["active", "repair_required"], i),
+    "connector_attention_records.lifecycle": cycle(
+      ["open", "acknowledged", "in_progress", "resolved", "expired", "cancelled", "superseded"], i
+    ),
+    "connector_attention_records.sensitivity": cycle(["none", "non_secret", "secret"], i),
+    "connector_checkpoint_withholds.consecutive_runs": i + 1,
     "connector_coverage_horizons.basis": cycle(["provider_stated", "provider_confirmed"], i),
     "connector_coverage_horizons.reason": cycle(["provider_retention_policy", "consent_window"], i),
     "connector_definition_origins.origin": cycle(["shipped", "added_on_server"], i),
@@ -75,6 +104,8 @@ function decided(table: string, column: string, i: number): unknown {
     "manual_import_sets.requested_connection_id": i % 3 === 0 ? `inst_${i}` : null,
     "manual_import_sets.run_id": i % 4 === 0 ? null : `run_${i}`,
     "manual_import_sets.set_hash": `hash_${i} ${cycle(TEXTS, i)}`,
+    "manual_upload_artifacts.acquisition_batch_id": i % 3 === 0 ? null : `batch_${i}`,
+    "manual_upload_artifacts.status": cycle(["uploaded", "validating", "staged", "duplicate", "failed"], i),
     "owner_show_on_today_preferences.show_on_today": i % 2,
     "record_acquisition_provenance.batch_id": `batch_${i}`,
     "record_rejection_quota.owner_subject_id": `owner_${i}`,
@@ -83,6 +114,7 @@ function decided(table: string, column: string, i: number): unknown {
       i === 0 ? Buffer.alloc(1024 * 1024, 0xa5) : i === 1 ? Buffer.alloc(0) : Buffer.from([0, 255, i % 256, 39, 92]),
     "record_rejections.replay_key": `replay_${i}`,
     "record_rejections.status": cycle(["pending", "stale_after_acceptance"], i),
+    "rs_opaque_cursors.kind": cycle(["changes_since", "page", "changes_since", "changes_page"], i),
   };
   const exact = `${table}.${column}`;
   if (Object.hasOwn(only, exact)) return only[exact];
@@ -143,7 +175,8 @@ function fill(path: string, types: { int4: Set<string>; json: Set<string> }): Ma
       // The schema allows one row here: CHECK (id = 1).
       const rows = table === "connector_install_catalog_state" ? 1 : ROWS;
       for (let i = 0; i < rows; i += 1) insert.run(...row(table, columns, types.json, types.int4, i));
-      counts.set(table, rows);
+      // Page positions stay behind: see `rowIsMoved`.
+      counts.set(table, table === "rs_opaque_cursors" ? ROWS / 2 : rows);
     }
     const spine = db.prepare(
       `INSERT INTO spine_events(event_seq, event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
@@ -163,7 +196,7 @@ function fill(path: string, types: { int4: Set<string>; json: Set<string> }): Ma
     // The columns a later version added with ALTER TABLE, which the CREATE TABLE text does not name. Last, because SQLite's own triggers
     // count the rows above as changes of their source.
     db.prepare("UPDATE connector_instances SET run_sequence_issued = 41, storage_epoch = 7, source_revision = 12").run();
-    // The records' triggers fill these, and they are NOT YET in the move. This is about the tables that are.
+    // A new database holds a few rows of tables without a rule. This is about the tables that have one.
     for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]) {
       if (TABLE_TREATMENTS[name] === "NOT YET") db.prepare(`DELETE FROM ${name}`).run();
     }
@@ -203,7 +236,7 @@ async function withSource(label: string, fn: (path: string, databaseUrl: string,
 
 const options = { skip: configuredPostgresTestUrl ? false : "requires the dedicated PostgreSQL test runner", timeout: 300_000 };
 
-test("the 22 tables arrive whole and equal, and the target goes on counting", options, async () => {
+test("the 33 tables arrive whole and equal, and the target goes on counting", options, async () => {
   await withSource("whole", async (path, databaseUrl, counts) => {
     const { code, output } = await start(path, databaseUrl).done;
     assert.equal(code, 0, output.slice(-3000));

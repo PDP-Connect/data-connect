@@ -231,14 +231,17 @@ function meetsReindexGate(
   );
 }
 
-async function indexExists(client: PoolClient, indexName: string): Promise<boolean> {
+/** An index that is only half dropped or half built is left alone: a rebuild would bring a retired one back. */
+async function indexIsInUse(client: PoolClient, indexName: string): Promise<boolean> {
   const result = await client.query<{ exists: boolean }>(
     `SELECT EXISTS (
        SELECT 1
          FROM pg_class AS index_class
+         JOIN pg_index AS index_state ON index_state.indexrelid = index_class.oid
          JOIN pg_namespace AS namespace ON namespace.oid = index_class.relnamespace
         WHERE namespace.nspname = current_schema()
           AND index_class.relname = $1
+          AND index_state.indisvalid
      ) AS exists`,
     [indexName]
   );
@@ -362,7 +365,7 @@ export async function runPostgresDerivedIndexMaintenance(
     const reindexedIndexNames: string[] = [];
     for (const index of REINDEXABLE_DERIVED_INDEXES) {
       const table = stats.find((candidate) => candidate.tableName === index.tableName);
-      if (table && meetsReindexGate(table, gates) && (await indexExists(client, index.indexName))) {
+      if (table && meetsReindexGate(table, gates) && (await indexIsInUse(client, index.indexName))) {
         await client.query(`REINDEX INDEX CONCURRENTLY ${quoteIdentifier(index.indexName)}`);
         reindexedIndexNames.push(index.indexName);
       }

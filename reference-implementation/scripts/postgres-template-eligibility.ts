@@ -430,6 +430,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   // Moves a SQLite database into an empty PostgreSQL one; the move builds the schema.
   "test/migrate-storage-records-renamed.test.ts",
   "test/migrate-storage-move.test.ts",
+  "test/migrate-storage-rebuilt.test.ts",
   // Reopens a managed desktop's database after People enrollment; startup and restart are under test.
   "test/desktop-startup-identity.test.ts",
   // Reopens old identity schemas and exercises migration rollback and recovery.
@@ -445,6 +446,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
   "test/postgres-run-history-index-maintenance.test.ts",
+  "test/postgres-retired-indexes.test.ts",
   "test/postgres-semantic-startup-proof.test.ts",
   // Boots the real server entry point and the storage bootstrap on an unmarked, empty database.
   "test/postgres-process-role-guard.test.ts",

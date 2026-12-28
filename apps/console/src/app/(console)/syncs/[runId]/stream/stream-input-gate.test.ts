@@ -166,3 +166,14 @@ test("the veil's buttons are spaced by the container, not by a text space", () =
 		/\.pdpp-stream-notice-actions \{\s*display: flex;\s*justify-content: center;\s*gap: var\(--scale-8\);/,
 	);
 });
+
+test("a reload gets through a frozen picture, and the gate is closed again after it", () => {
+	const { control, sent } = fakeControl();
+	const gate = createRemoteInputGate();
+	gate.install(control);
+	gate.evenWhileBlocked(() => control.keyDown());
+	assert.deepEqual(sent, ["keyDown"]);
+	assert.equal(gate.isBlocked(), true);
+	assert.throws(() => gate.evenWhileBlocked(() => { throw new Error("gone"); }), /gone/);
+	assert.equal(gate.isBlocked(), true);
+});

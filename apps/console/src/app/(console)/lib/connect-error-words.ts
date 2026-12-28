@@ -3,6 +3,7 @@
 
 const REJECTED = /\b(invalid|rejected|unauthori[sz]ed|forbidden|denied|not accepted|did not accept|incorrect|wrong|expired|401|403)\b/i;
 const MISSING = /\b(required|missing|empty|blank)\b/i;
+const NO_PLACE_FOR_SECRETS = /credential key provider|credential storage is not ready/i;
 const UNREACHABLE = /\b(failed to fetch|network|timed? ?out|timeout|unreachable|econn|enotfound|503|502|504)\b/i;
 
 /**
@@ -12,6 +13,7 @@ const UNREACHABLE = /\b(failed to fetch|network|timed? ?out|timeout|unreachable|
  */
 export function connectErrorWords(rawMessage: string | null | undefined): string {
   const message = rawMessage ?? "";
+  if (NO_PLACE_FOR_SECRETS.test(message)) return "This server cannot save sign-in details yet, because its encryption key is not set up.";
   if (REJECTED.test(message)) return "The service did not accept what was entered. Check it and try again.";
   if (MISSING.test(message)) return "A required field was left empty.";
   if (UNREACHABLE.test(message)) return "DataConnect could not reach the service.";

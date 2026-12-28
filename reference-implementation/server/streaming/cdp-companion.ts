@@ -207,6 +207,7 @@ const INPUT_EVENT_MAPPERS: Record<string, (event: WireInput) => CdpCommand[]> = 
   keyboard: mapKeyboardEventToCdp,
   mouse: mapMouseEventToCdp,
   paste: mapPasteEventToCdp,
+  reload: () => [{ method: "Page.reload", params: {} }],
   scroll: mapScrollEventToCdp,
   touch: mapTouchEventToCdp,
   viewport: mapViewportEventToCdp,

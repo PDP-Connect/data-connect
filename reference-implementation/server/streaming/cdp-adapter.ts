@@ -51,6 +51,7 @@ import type {
  * surfaces as a 4xx on the input POST).
  */
 import { mapInputEventToCdp } from "./cdp-companion.ts";
+import { createWindowFollowingCompanion } from "./window-following-companion.ts";
 import { parseReferenceWireInputPayload } from "./protocol-wire.ts";
 
 type CdpMethod = string;
@@ -159,7 +160,7 @@ interface BrowserSurfaceStreamingTarget {
   readonly backend: string;
   readonly cdp_http_url?: string;
 }
-interface CdpCompanion {
+export interface CdpCompanion {
   ackFrame: (sessionId: number) => Promise<void>;
   readonly browser_session_id: string;
   dispatch: (event: unknown) => Promise<void>;
@@ -335,47 +336,6 @@ function hostPageTargetResolver(cdpHttpUrl: string, resolveExactTarget: ResolveT
   };
 }
 
-/**
- * CDP's `Input.dispatchTouchEvent` does not reliably synthesize a `click`
- * DOM event the way real touchscreen hardware does through the compositor's
- * gesture recognizer — verified live against a Reddit reCAPTCHA checkbox: a
- * touch tap at the checkbox's exact coordinates left it unchecked, while a
- * mouse click at the same coordinates advanced the challenge. remote-surface
- * 1.5.2's neko backend already works around this for its own transport
- * (`NekoPointerController`, "canonical tap-to-click pattern": buttonDown +
- * buttonUp instead of native touch), but `dispatchCdpPointerInput` in
- * `@opendatalabs/remote-surface/backends/cdp` still branches on
- * `pointerType === "touch"` into a raw `Input.dispatchTouchEvent` for every
- * pointer action, with no such fallback.
- *
- * Rather than patch the installed dependency, this reroutes a touch/pen
- * press-or-release intent onto the same mouse path a real mouse pointerdown/
- * pointerup already takes (proven end-to-end above) — `clickCount: 1` is
- * required there for `Input.dispatchMouseEvent` to synthesize a real click
- * (see backend.js's own comment: a press/release without clickCount doesn't
- * focus inputs, toggle checkboxes, or follow links).
- *
- * `pointermove` is left alone: the report's own symptom ("scrolling works")
- * shows touch motion already reaches the remote page correctly, and CDP
- * touch drag has no analogous click-synthesis gap to route around.
- */
-export function normalizeTouchPointerInputForCdp(event: CdpJsonObject): CdpJsonObject {
-  if (event.type !== "pointer") {
-    return event;
-  }
-  if (event.pointerType !== "touch" && event.pointerType !== "pen") {
-    return event;
-  }
-  if (event.action !== "pointerdown" && event.action !== "pointerup" && event.action !== "pointercancel") {
-    return event;
-  }
-  return {
-    ...event,
-    clickCount: typeof event.clickCount === "number" && event.clickCount > 0 ? event.clickCount : 1,
-    pointerType: "mouse",
-  };
-}
-
 function createLogger(
   logger: CdpLogger | undefined,
   context: CdpJsonObject
@@ -509,6 +469,13 @@ function urlChangedEvent(url: string, title: unknown): CdpOutputEvent {
   return event;
 }
 
+/** The address of another page of the same browser. */
+function pageTargetWsUrl(wsUrl: string, targetId: string): string {
+  const url = new URL(wsUrl);
+  url.pathname = `/devtools/page/${encodeURIComponent(targetId)}`;
+  return url.toString();
+}
+
 function targetIdFromWsUrl(wsUrl: string): string | null {
   try {
     const { pathname } = new URL(wsUrl);
@@ -610,6 +577,7 @@ function createCdpEventRouter({
     }
     if (info.targetId === state.ownPageTargetId) {
       rememberOwnPage(info);
+      emitUrlChanged(info.url ?? null);
       return;
     }
     if (info.openerId !== state.ownPageTargetId) {
@@ -807,15 +775,26 @@ function createResolvedCompanion({
       throw codedError("No streaming target registered for this run", "streaming_target_unregistered");
     }
     log("info", "cdp_resolver_hit", {});
-    const next = createCdpCompanion({
-      browser_session_id,
-      commandTimeoutMs,
-      logger,
-      openTimeoutMs,
-      WebSocketCtor,
-      wsUrl,
-    });
-    adoptInner(next);
+    const openWindow = (windowUrl: string) =>
+      createCdpCompanion({
+        browser_session_id,
+        commandTimeoutMs,
+        logger,
+        openTimeoutMs,
+        WebSocketCtor,
+        wsUrl: windowUrl,
+      });
+    adoptInner(
+      createWindowFollowingCompanion({
+        log,
+        openWindow: (targetId) => {
+          const companion = openWindow(pageTargetWsUrl(wsUrl, targetId));
+          // Not `Page.close`: that asks the page first, and the page could keep the person there.
+          return { close: () => companion._internal.send("Target.closeTarget", { targetId }), companion };
+        },
+        page: openWindow(wsUrl),
+      })
+    );
   }
 
   async function startInner(viewport: Viewport): Promise<void> {
@@ -1295,13 +1274,8 @@ export function createCdpCompanion({
     emitEvent({ kind: event.name, ...payload });
   }
 
-  function createServerBackend(viewport: Viewport): ReturnType<typeof createCdpServerBackend> {
-    const maxWidth =
-      typeof viewport?.width === "number" && Number.isFinite(viewport.width) ? Math.floor(viewport.width) : undefined;
-    const maxHeight =
-      typeof viewport?.height === "number" && Number.isFinite(viewport.height)
-        ? Math.floor(viewport.height)
-        : undefined;
+  /** No size limit for the pictures: it would stay the one of the first window size, also after the phone is turned. */
+  function createServerBackend(): ReturnType<typeof createCdpServerBackend> {
     frameSessionSubscription = cdpCommandTransport.on("Page.screencastFrame", (params) => {
       if (isObject(params) && typeof params.sessionId === "number") {
         pendingFrameSessionIds.push(params.sessionId);
@@ -1314,8 +1288,6 @@ export function createCdpCompanion({
         everyNthFrame: 1,
         format: "jpeg",
         quality: 70,
-        ...(maxHeight === undefined ? {} : { maxHeight }),
-        ...(maxWidth === undefined ? {} : { maxWidth }),
       },
       targetId: targetIdFromWsUrl(targetUrl) || browserSessionId || "pdpp-cdp-target",
       transport: cdpCommandTransport,
@@ -1336,7 +1308,7 @@ export function createCdpCompanion({
     }
     await ensureOpen();
     await setTargetDiscovery(true, "cdp_target_discovery_failed");
-    serverBackend = createServerBackend(viewport);
+    serverBackend = createServerBackend();
     backendLifecycle = await serverBackend.start(
       viewport === null || viewport === undefined ? undefined : (viewport as RemoteSurfaceViewportPayload)
     );
@@ -1427,8 +1399,7 @@ export function createCdpCompanion({
         if (!backendLifecycle) {
           throw codedError("Streaming companion is not started", "companion_not_started");
         }
-        const normalized = event.type === "pointer" ? normalizeTouchPointerInputForCdp(event) : event;
-        await backendLifecycle.input(normalized as unknown as RemoteSurfaceInputPayload);
+        await backendLifecycle.input(event as unknown as RemoteSurfaceInputPayload);
         return;
       }
       if (event.type === "clipboard" && event.action === "local_to_remote") {

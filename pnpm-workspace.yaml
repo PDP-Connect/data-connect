@@ -42,4 +42,5 @@ permissions:
   ultracite:
     skills: false
 minimumReleaseAgeExclude:
+  - "@opendatalabs/remote-surface@1.7.0"
   - "@tnunamak/gozar@0.7.6"
