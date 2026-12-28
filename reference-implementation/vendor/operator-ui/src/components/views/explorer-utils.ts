@@ -530,8 +530,8 @@ export interface RecordsExplorerData {
    * set is fully loaded into `upcoming`.
    */
   upcomingNextCursor: string | null;
-  /** True server-side count of ALL future records, for the "N upcoming" pill. */
-  upcomingTotal: number;
+  /** True server-side count of ALL future records, for the "N upcoming" pill; null when it is not known. */
+  upcomingTotal: number | null;
   /**
    * Upcoming (future) accumulating cursor trail (`ucursors=u1,u2,…` in the URL).
    * Each element is an `upcoming_next_cursor` already fetched and concatenated into

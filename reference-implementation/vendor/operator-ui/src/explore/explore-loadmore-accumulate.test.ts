@@ -652,3 +652,32 @@ test("Upcoming-only Load more: a head read in another order than its trail is re
     (error: Error & { code?: string }) => error.code === "invalid_cursor"
   );
 });
+
+test("Upcoming without a total: a search by words shows no number until the list is complete", async () => {
+  // The server leaves `upcoming_total` out when it did not read every upcoming record.
+  const withoutTotal = ({ upcoming_total: _, ...page }: ExploreTimelinePage): ExploreTimelinePage => page;
+  const load = async (params: { ucursors?: string }, pages: [string, ExploreTimelinePage][]) =>
+    assembleExplorerData(
+      { ...params, q: "u1", search_sort: "recent" },
+      makeTrailDataSource(new Map(pages), []),
+      "https://rs.test"
+    );
+  const first = (count: number): [string, ExploreTimelinePage] => [
+    fetchKey(null, false),
+    withoutTotal(timelinePageWithUpcoming([], upcomingRecords("u1", count), 0, "ucursor-2")),
+  ];
+
+  const head = await load({}, [first(3)]);
+  assert.equal(head.upcoming.length, 3);
+  assert.equal(head.upcomingTotal, null, "the records loaded so far are not the total");
+
+  const empty = await load({}, [first(0)]);
+  assert.equal(empty.upcomingTotal, null, "no match read yet is not zero matches");
+  assert.equal(empty.upcomingHasMore, true);
+
+  const all = await load({ ucursors: "ucursor-2" }, [
+    first(3),
+    [upcomingFetchKey("ucursor-2"), withoutTotal(upcomingPage(upcomingRecords("u2", 2), null))],
+  ]);
+  assert.equal(all.upcomingTotal, 5, "every match is loaded, so their number is the total");
+});

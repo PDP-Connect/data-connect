@@ -38,6 +38,7 @@ import type {
   ExploreRecordBucketSparseRow,
   ExploreRecordBucketsDependencies,
 } from "../operations/rs-explore-record-buckets/index.ts";
+import { compareRowsForDirection } from "../operations/rs-explore-timeline/index.ts";
 import type {
   CountNewSinceSnapshotInput,
   ExploreTimelineDependencies,
@@ -537,6 +538,21 @@ function appendSqlitePartitionPageNowCeiling(
   binds.push(nowCeiling);
 }
 
+function appendSqlitePartitionPageLaterThan(
+  whereParts: string[],
+  binds: (string | number)[],
+  semanticExpression: string,
+  laterThan: PartitionPageInput["laterThan"],
+  entersIndex: boolean
+): void {
+  if (!laterThan) {
+    return;
+  }
+  // As above, for the one lower bound: the cursor is further on than this.
+  whereParts.push(`${entersIndex ? "" : "+"}${semanticExpression} > ?`);
+  binds.push(laterThan);
+}
+
 function appendSqlitePartitionPageCursor(
   whereParts: string[],
   binds: (string | number)[],
@@ -584,6 +600,7 @@ function sqlitePartitionPageQuery(
   appendSqlitePerson(whereParts, binds, person);
   const cursorEntersIndex = direction === "desc" && partitionPageCursorValues(input.afterPosition) !== null;
   appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling, !cursorEntersIndex);
+  appendSqlitePartitionPageLaterThan(whereParts, binds, semanticExpression, input.laterThan, partitionPageCursorValues(input.afterPosition) === null);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
   appendSqliteBrowsePredicate(whereParts, binds, browseStream?.stream, browseStream?.streams ?? []);
   // Named records come first in a CROSS JOIN, which SQLite never reorders: it looks each of them up by its key. As an
@@ -957,6 +974,41 @@ function nextUpcomingPositionForPartition(
   };
 }
 
+/**
+ * The soonest `limit` rows, taken one at a time from the first rows of the partitions. Rows of one partition keep the
+ * order in which the database returned them: its order of record keys may differ from JavaScript's, and the next page
+ * starts from it.
+ */
+function mergeUpcomingHeads(
+  tagged: readonly TaggedUpcomingRow[],
+  limit: number
+): { readonly page: readonly TaggedUpcomingRow[]; readonly overflowTail: readonly TaggedUpcomingRow[] } {
+  const queues = new Map<number, TaggedUpcomingRow[]>();
+  for (const item of tagged) {
+    const queue = queues.get(item.partitionIndex);
+    if (queue) {
+      queue.push(item);
+    } else {
+      queues.set(item.partitionIndex, [item]);
+    }
+  }
+  const comesFirst = compareRowsForDirection("asc");
+  const page: TaggedUpcomingRow[] = [];
+  while (page.length < limit) {
+    let next: TaggedUpcomingRow[] | null = null;
+    for (const queue of queues.values()) {
+      if (queue[0] && (next === null || comesFirst(queue[0].row, (next[0] as TaggedUpcomingRow).row) < 0)) {
+        next = queue;
+      }
+    }
+    if (next === null) {
+      break;
+    }
+    page.push(next.shift() as TaggedUpcomingRow);
+  }
+  return { overflowTail: [...queues.values()].flat(), page };
+}
+
 function finalizeUpcoming(args: {
   input: UpcomingFetchInput;
   tagged: TaggedUpcomingRow[];
@@ -964,9 +1016,7 @@ function finalizeUpcoming(args: {
   total: number;
 }): UpcomingFetchResult {
   const { input, tagged, partitionOverflow, total } = args;
-  const sorted = [...tagged].sort((a, b) => compareUpcomingAsc(a.row, b.row));
-  const page = sorted.slice(0, input.limit);
-  const overflowTail = sorted.slice(input.limit);
+  const { page, overflowTail } = mergeUpcomingHeads(tagged, input.limit);
 
   const afterByKey = upcomingAfterPositionMap(input.afterPositions);
   // Last emitted row per partition index (its resume position).
@@ -1000,12 +1050,6 @@ function finalizeUpcoming(args: {
     rows: page.map((t) => t.row),
     total,
   };
-}
-
-/** Soonest-first comparator: (semanticTime ASC, recordKey ASC). */
-function compareUpcomingAsc(a: PartitionRow, b: PartitionRow): number {
-  const byTime = a.semanticTime.localeCompare(b.semanticTime);
-  return byTime === 0 ? a.recordKey.localeCompare(b.recordKey) : byTime;
 }
 
 export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText = false): ExploreTimelineDependencies {
@@ -1241,6 +1285,10 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 
   const browseClauses: string[] = [];
   appendPostgresBrowsePredicate(browseClauses, params, browseStream?.stream, browseStream?.streams ?? []);
+  if (input.laterThan) {
+    params.push(input.laterThan);
+    browseClauses.push(`${semExpr} > $${params.length}`);
+  }
   if (input.recordKeys) {
     params.push(input.recordKeys);
     browseClauses.push(`record_key = ANY($${params.length}::text[])`);
