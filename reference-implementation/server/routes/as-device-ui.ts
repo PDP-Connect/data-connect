@@ -93,7 +93,7 @@ function deviceErrorSentence(action: DeviceAction, code: string, language: strin
         ? "Wait a few minutes, then try again."
         : `You can try again in ${formatWait(retryAfterSeconds, language)}.`;
     // The request itself can still be decided by id from the console's list of waiting requests.
-    return `Too many wrong codes. ${wait} You can also allow or deny the request from the list of waiting requests in the DataConnect console.`;
+    return `Too many wrong codes. ${wait} You can also allow or deny the request from the list of waiting requests in DataConnect web pages.`;
   }
   if (code === "subject_not_permitted") {
     return "This install approves devices for its own person only. Nothing was approved.";
