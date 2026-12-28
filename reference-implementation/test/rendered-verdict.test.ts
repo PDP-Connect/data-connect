@@ -233,7 +233,7 @@ const TONE_TO_LABEL: Record<VerdictTone, string> = {
 const CALM_ADVISORY_KINDS = new Set(["freshness", "schedule", "activity"]);
 const BASE_STATE_TONE: Record<ConnectionHealthState, VerdictTone> = {
   blocked: "red",
-  cooling_off: "amber",
+  cooling_off: "green",
   degraded: "amber",
   healthy: "green",
   idle: "green",
@@ -1197,6 +1197,30 @@ test("channel: dead-letter stalled outbox includes recover preview before apply"
       "npx -y @pdpp/local-collector recover --source-instance-id <source-instance-id> --apply",
     ]
   );
+});
+
+test("channel: a source with a permanent loss still offers the upload of records stuck on the computer", () => {
+  const v = synthesizeRenderedVerdict(
+    snapshot({
+      axes: { coverage: "terminal_gap", freshness: "fresh", outbox: "stalled" },
+      conditions: [
+        localExporterStalledCondition(CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_DEAD_LETTER_BACKLOG),
+        backlogStalledCondition(CONNECTION_CONDITION_REASONS.OUTBOX_DEAD_LETTER_BACKLOG),
+      ],
+      forward_disposition: "terminal",
+      reason_code: "local_exporter_dead_letter_backlog",
+      state: "degraded",
+    }),
+    [stream({ coverage: "terminal_gap" })],
+    null,
+    true
+  );
+
+  const upload = v.required_actions.find((action) => action.cta === "Upload records stuck on your computer");
+  assert.ok(upload, `no upload step; actions: ${v.required_actions.map((action) => action.kind).join(", ")}`);
+  assert.equal(upload.audience, "owner");
+  assert.equal(v.channel, "attention");
+  assert.notEqual(v.forward_statement, "Status could not be classified.");
 });
 
 // ─── Dead-letter magnitude (P1: no count the system knows may stay invisible) ──

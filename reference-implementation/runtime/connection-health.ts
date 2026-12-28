@@ -38,6 +38,8 @@
  *   7b. otherwise-green stale connector that cannot or may-not refresh
  *       unattended (manual / paused / background-unsafe, or assisted-refresh
  *       whose posture predicts bounded owner help)  -> idle (stale advisory)
+ *       The same for a scheduled connector that is on time or one interval
+ *       late.
  *   8. never-run with no stronger evidence         -> idle
  *   9. clean evidence, fresh enough                -> healthy
  *   10. fallback                                  -> unknown
@@ -1511,6 +1513,7 @@ const HEALTH_CLASSIFICATION_STEPS: readonly ClassificationStep[] = [
   classifyCurrentManagedRemoteSurfaceUnknown,
   classifyManualStaleAdvisory,
   classifyAssistedStaleAdvisory,
+  classifyCadenceStaleAdvisory,
   classifyNeverRunIdle,
   classifyHealthy,
 ];
@@ -1561,8 +1564,8 @@ export function computeConnectionHealth(input: ComputeConnectionHealthInput): Co
       forwardDisposition,
       // Same funnel discipline as `coverageHorizons`: the cadence fact rides
       // along onto the snapshot so downstream surfaces read EVIDENCE rather
-      // than inferring lateness from a rendered tone. No classification step
-      // can reach it, so it cannot change the headline here.
+      // than inferring lateness from a rendered tone. Cadence classification
+      // reads the input fact; the snapshot carries the same fact to consumers.
       lateness: input.lateness ?? null,
       // Attached at the single funnel every classification step returns
       // through, so the annotation rides along without any step being able to
@@ -1796,9 +1799,9 @@ function managedRuntimeIsUnknown(ctx: ClassificationContext): boolean {
 }
 
 /**
- * Shared body for the two non-degrading stale advisories (manual and
- * assisted). A connector that cannot or may-not refresh purely on its own and
- * whose data has aged past the staleness window is `idle` with a stale
+ * Shared body for the non-degrading stale advisories (manual, assisted,
+ * and ordinary cadence). A connector whose data has aged past the staleness
+ * window without a degrading condition is `idle` with a stale
  * advisory, NOT degraded — but only when it is otherwise green. Reaching this
  * step already means no degrading condition fired (`classifyDegradedEvidence`
  * ran first), so coverage is complete, the last collection succeeded, the
@@ -1859,6 +1862,19 @@ function classifyAssistedStaleAdvisory(ctx: ClassificationContext): ReturnType<C
   //       predicts; that is honest operation, not a failure. Every real failure
   //       still degraded/blocked above via the ordered precedence.
   return classifyStaleAdvisory(ctx, isAssistedRefresh(ctx.input.refresh), CONDITION_REASON.STALE_ASSISTED_REFRESH);
+}
+
+function classifyCadenceStaleAdvisory(ctx: ClassificationContext): ReturnType<ClassificationStep> {
+  // 6b'''. A connector on an ordinary schedule whose next run is not due yet, or
+  //        is one interval late -> idle, NOT unclassified. `freshCondition` already
+  //        decided this is no failure (`info` severity); `overdue` and `unknown`
+  //        lateness keep the degrading `warning` and never get here.
+  const lateness = ctx.input.lateness?.state;
+  return classifyStaleAdvisory(
+    ctx,
+    (lateness === "on_time" || lateness === "late") && ctx.conditionSet.get("Fresh")?.severity === "info",
+    CONDITION_REASON.STALE
+  );
 }
 
 function classifyNeverRunIdle(ctx: ClassificationContext): ReturnType<ClassificationStep> {
