@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { SOURCE_HISTORY_ROWS } from "../runtime/scheduler-backoff.ts";
+import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 
 const INTERVAL_MS = 60_000;
@@ -107,4 +109,37 @@ test("a failed first read of the run history is read again before anything is sc
   await settle(() => ticks === 1);
   assert.equal(reads, 2);
   assert.deepEqual(subject.getHistory(), [], "the source just ran, so nothing starts");
+});
+
+test("the run history in memory keeps only the newest entries for each source", async (t) => {
+  const intervals = manualIntervals();
+  const recorded: RunRecord[] = [];
+  let checks = 0;
+  let clock = Date.now();
+  const subject = scheduler({
+    ...intervals,
+    // A recorded skip counts as the source's last run, so each look at the clock is one interval later.
+    now: () => {
+      clock += INTERVAL_MS * 2;
+      return clock;
+    },
+    onRunComplete: (record: RunRecord) => recorded.push(record),
+    // A new reason each time, so that each check records one skip.
+    readinessChecker: () => {
+      checks += 1;
+      return { ready: false, reason: `invented reason ${checks}` };
+    },
+  });
+  t.after(() => subject.stop());
+
+  subject.start();
+  await settle(() => {
+    if (recorded.length > SOURCE_HISTORY_ROWS) {
+      return true;
+    }
+    intervals.fire();
+    return false;
+  });
+
+  assert.deepEqual(subject.getHistory(), recorded.slice(-SOURCE_HISTORY_ROWS));
 });

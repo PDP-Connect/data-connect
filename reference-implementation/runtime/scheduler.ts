@@ -533,8 +533,18 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     notifyRunComplete(record);
   }
 
-  function recordAndNotify(record: RunRecord): RunRecord {
+  // Memory holds as much of each source's history as a restart would load.
+  function remember(record: RunRecord): void {
+    const key = record.connectorInstanceId || record.connectorId;
     runtime.history.push(record);
+    const ofSource = runtime.history.filter((r) => (r.connectorInstanceId || r.connectorId) === key);
+    if (ofSource.length > SOURCE_HISTORY_ROWS) {
+      runtime.history.splice(runtime.history.indexOf(ofSource[0]!), 1);
+    }
+  }
+
+  function recordAndNotify(record: RunRecord): RunRecord {
+    remember(record);
     if (schedulerStore) {
       const write = Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -548,7 +558,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   async function recordAndNotifyAwaited(record: RunRecord): Promise<RunRecord> {
-    runtime.history.push(record);
+    remember(record);
     if (schedulerStore) {
       await Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
