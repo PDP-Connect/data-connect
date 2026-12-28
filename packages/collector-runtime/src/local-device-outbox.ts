@@ -1034,6 +1034,55 @@ export class LocalDeviceOutbox {
     return Number(result.changes);
   }
 
+  /**
+   * Free a source's rows at the start of a run. Only for the holder of the source's run lock: then no other run holds a
+   * lease, whatever its time says. A row that was written while the clock was ahead carries times that have not come
+   * yet: it is due now, except that a pause the server asked for keeps its length, counted from now.
+   *
+   * @returns how many leases were released.
+   */
+  releaseForNewRun(input: { sourceInstanceId: string }): number {
+    const now = this.#now();
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const writtenAhead = this.#db
+        .prepare(
+          `SELECT id, last_error, next_attempt_at, updated_at FROM local_device_outbox
+            WHERE source_instance_id = ? AND status = 'ready' AND updated_at > ?`
+        )
+        .all(input.sourceInstanceId, now);
+      const redate = this.#db.prepare(
+        "UPDATE local_device_outbox SET next_attempt_at = ?, updated_at = ? WHERE id = ?"
+      );
+      for (const row of writtenAhead) {
+        if (!isRecord(row)) {
+          continue;
+        }
+        const pauseMs = String(row.last_error).startsWith(SERVER_PAUSE_MARK)
+          ? Math.max(0, Date.parse(String(row.next_attempt_at)) - Date.parse(String(row.updated_at)))
+          : 0;
+        redate.run(new Date(Date.parse(now) + pauseMs).toISOString(), now, String(row.id));
+      }
+      const released = this.#db
+        .prepare(
+          `UPDATE local_device_outbox
+              SET status = 'ready',
+                  lease_holder = NULL,
+                  lease_until = NULL,
+                  next_attempt_at = min(next_attempt_at, ?),
+                  last_error = COALESCE(last_error, 'the run that held this stopped before an answer'),
+                  updated_at = ?
+            WHERE source_instance_id = ? AND status = 'leased'`
+        )
+        .run(now, now, input.sourceInstanceId);
+      this.#db.exec("COMMIT");
+      return Number(released.changes);
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   get(id: string): LocalDeviceOutboxItem | null {
     const row = this.#db.prepare("SELECT *, rowid AS insert_order FROM local_device_outbox WHERE id = ?").get(id);
     return row ? rowToItem(row) : null;

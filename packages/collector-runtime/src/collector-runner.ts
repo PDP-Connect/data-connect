@@ -1064,9 +1064,8 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       outbox,
       sourceInstanceId: config.sourceInstanceId,
     });
-    const recoveredLeases = outbox.recoverExpiredLeases({
-      sourceInstanceId: config.sourceInstanceId,
-    });
+    // This run holds the source's lock, so a lease left in the queue belongs to a run that is gone.
+    const recoveredLeases = outbox.releaseForNewRun({ sourceInstanceId: config.sourceInstanceId });
     // Shared by every drain of this run, so that a pause the server asked for
     // in one of them also holds in the next.
     // A pause that an earlier run was asked for holds in this one too.
