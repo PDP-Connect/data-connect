@@ -617,7 +617,7 @@ export function firstSyncOutcome(
   given: FirstSyncFacts,
   requestedRunId?: string,
 ): FirstSyncOutcome {
-  const facts: FirstSyncFacts = { ...given, credentialKind: status.credential.credential_kind };
+  const facts: FirstSyncFacts = { ...given, credentialKind: status.credential?.credential_kind };
   const name = serviceName(displayName);
   const collected = collectedKinds(facts);
   const records = { href: sourceRecordsHref(status), label: words.openRecords };

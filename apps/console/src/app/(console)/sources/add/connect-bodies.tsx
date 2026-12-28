@@ -233,7 +233,7 @@ export function KeyConnectBody({
                 {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
                 <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={false} />
                 {helpLink}
-                <p className="pdpp-caption text-muted-foreground">{extraCopy.storage}</p>
+                <p className="rr-g-second">{extraCopy.storage}</p>
                 <div>
                   <SubmitButton gate={{ enforced: false, fields }}>{extra.submitLabel ?? extraCopy.button}</SubmitButton>
                 </div>
