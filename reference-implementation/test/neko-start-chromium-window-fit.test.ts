@@ -65,6 +65,11 @@ test("each reason why a window is not fitted is in the log once", async () => {
   // Window 7 does not fit, window 8 does: the log names 7's size.
   const two = `if [ "$2" = 7 ]; then ${box(0, 700)}; else ${box(-41, 761)}; fi`;
   await only({ windows: "echo 7; echo 8", window: two }, /still 1280x700 at 0,0/u);
+  // The window comes late, with the wrong size: the log names both reasons.
+  const late = await fitLog({ windows: 'if [ "$(wc -l < "${0%/*}/ticks")" -ge 11 ]; then echo 7; fi' });
+  assert.equal(late.length, 2, late.join("\n"));
+  assert.match(late[0] ?? "", /no browser window found/u);
+  assert.match(late[1] ?? "", /still 1280x700 at 0,0/u);
   const failing = await fitLog({ place: "exit 1" });
   assert.equal(failing.length, 2, failing.join("\n"));
   assert.match(failing[0] ?? "", /place-window\.py failed/u);

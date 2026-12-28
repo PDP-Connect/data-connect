@@ -204,7 +204,8 @@ fit_browser_windows_to_screen() {
   window_ids="$(xdotool search --onlyvisible --class RemoteBrowserApp 2>/dev/null || true)"
   # The first window that does not fit, for the log; empty when all fit.
   misfit=""
-  if [ -z "${window_ids}" ]; then misfit="no browser window found"; fi
+  misfit_kind=misfit
+  if [ -z "${window_ids}" ]; then misfit="no browser window found"; misfit_kind=missing; fi
   for window_id in ${window_ids}; do
     window_box="$(xwininfo -id "${window_id}" -display "${DISPLAY}" 2>/dev/null | awk '
       /Absolute upper-left X:/ { x = $4 }
@@ -237,7 +238,7 @@ fit_browser_windows_to_screen() {
   if [ -z "${misfit}" ]; then FIT_MISSES=0; return; fi
   FIT_MISSES=$((FIT_MISSES + 1))
   if [ "${FIT_MISSES}" -ge 10 ]; then
-    note_fit_problem misfit "${misfit} after 10 tries"
+    note_fit_problem "${misfit_kind}" "${misfit} after 10 tries"
   fi
 }
 

@@ -138,7 +138,7 @@ test("JsonlLineReader scans a long line once rather than rescanning its growing 
       return found;
     };
     try {
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < count; i += 1) {
         input.write(chunk);
       }
       input.write("\n");
@@ -157,7 +157,7 @@ test("JsonlLineReader scans a long line once rather than rescanning its growing 
 
 test("JsonlLineReader splits many short lines in one chunk", async () => {
   const expected = Array.from({ length: 4096 }, (_, n) => `line-${n}`);
-  const lines = await collectLines((input) => input.end(expected.join("\n") + "\n"));
+  const lines = await collectLines((input) => input.end(`${expected.join("\n")}\n`));
   assert.deepEqual(lines, expected);
 });
 

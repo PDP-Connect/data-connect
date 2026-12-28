@@ -34,7 +34,8 @@ that machine at port 7662. If you do not have Docker yet,
 [install Docker Engine](https://docs.docker.com/engine/install/) first, or use the
 desktop app instead.
 
-The first start downloads the server, which takes about 3 GB on the disk.
+The first start downloads the server, so it needs a few minutes and several
+gigabytes of free disk space.
 
 ```sh
 docker run -d --name pdpp --restart unless-stopped \

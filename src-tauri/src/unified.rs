@@ -539,6 +539,13 @@ fn read_preferred_console_port(app: &AppHandle) -> Option<u16> {
     preferred_port_from_origin(console_origin.as_deref())
 }
 
+/// The RI's earlier port, unless the RI (which also listens on the next port)
+/// would then sit on the console's port. An owner can save any port for the
+/// console, also one that the RI had until now.
+fn ri_port_beside_console(earlier: Option<u16>, console_port: u16) -> Option<u16> {
+    earlier.filter(|port| *port != console_port && port.checked_add(1) != Some(console_port))
+}
+
 fn read_preferred_ri_port(app: &AppHandle) -> Option<u16> {
     let state = app.try_state::<UnifiedRuntimeState>()?;
     let ri_origin = state.ri_origin.lock().ok()?.clone();
@@ -1855,7 +1862,7 @@ fn start_managed_stack(
     // `PDPP_AS_URL`/`PDPP_RS_URL` pointing at wherever the RI lands, so a
     // moved RI port would break the console's own proxy even though the
     // tunnel's forward target (the console's port) is unaffected by it.
-    let preferred_ri_port = read_preferred_ri_port(app);
+    let preferred_ri_port = ri_port_beside_console(read_preferred_ri_port(app), console_port);
     let ri = Supervisor::new(
         ri_process_spec(app, &node_binary, &ri_root, ri_env, remote_access),
         sink.clone(),
@@ -10568,6 +10575,15 @@ setInterval(() => {}, 1000);
         // by both the console's and the RI's port-stability readers.
         assert_eq!(preferred_port_from_origin(None), None);
         assert_eq!(preferred_port_from_origin(Some("not a url")), None);
+    }
+
+    #[test]
+    fn the_ri_never_takes_the_port_saved_for_the_console() {
+        assert_eq!(ri_port_beside_console(Some(43667), 3000), Some(43667));
+        assert_eq!(ri_port_beside_console(Some(43667), 43666), Some(43667));
+        assert_eq!(ri_port_beside_console(Some(43667), 43667), None);
+        assert_eq!(ri_port_beside_console(Some(43667), 43668), None);
+        assert_eq!(ri_port_beside_console(None, 43667), None);
     }
 
     #[test]
