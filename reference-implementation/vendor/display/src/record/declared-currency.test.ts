@@ -11,8 +11,27 @@ test("declared amount units never imply dollars (round-6 lead currency correctio
   assert.equal(formatDeclaredAmount(12, {type: "currency_major_units", currency: "USD"})?.text, "$12.00");
   assert.equal(formatDeclaredAmount(-12, {type: "currency_major_units", currency: "EUR"})?.text, "-€12.00");
   for (const currency of ["XYZ", "bad code", ""]) assert.equal(formatDeclaredAmount(12, {type: "currency_major_units", currency})?.text, "12.00");
-  assert.equal(formatDeclaredAmount("12", "currency_major_units"), null);
   assert.equal(formatDeclaredAmount(12, undefined), null);
+});
+test("an amount written as text reads as money and keeps every digit", () => {
+  const major = {type: "currency_major_units", currencyField: "currency"};
+  for (const [stored, currency, expected] of [
+    ["20.00", "USD", "$20.00"],
+    ["-1234.5", "EUR", "-€1,234.50"],
+    ["0.00001234", "USD", "$0.00001234"],
+    ["1.250000", "USD", "$1.25"],
+    ["9007199254740993.01", "USD", "$9,007,199,254,740,993.01"],
+    ["1500", "JPY", "¥1,500"],
+    ["20", "NOT-A-CODE", "20.00"],
+    ["20", null, "20.00"],
+  ] as const) {
+    assert.equal(formatDeclaredAmount(stored, major, {currency})?.text, expected, `${stored} ${currency}`);
+  }
+  assert.equal(formatDeclaredAmount("-0.5", major)?.positive, false);
+  for (const text of ["", "abc", "1,234.50", "1e5", "0x10", "12 USD", "."]) assert.equal(formatDeclaredAmount(text, major), null, text);
+  for (const type of ["currency_minor_units", "currency_milliunits", "text"]) assert.equal(formatDeclaredAmount("12", type), null, type);
+  const types = deriveDeclaredFieldTypes({field_capabilities: {net: {type: "currency_major_units", currency_field: "currency"}}});
+  assert.equal(buildRecordPreview("money", {net: "20.00", currency: "USD"}, types, {net: "amount"})?.amount, "$20.00");
 });
 test("a sibling currency follows each record, including through capability projection", () => {
   const types = deriveDeclaredFieldTypes({field_capabilities: {amount: {type: "currency_major_units", currency_field: "code"}}});
