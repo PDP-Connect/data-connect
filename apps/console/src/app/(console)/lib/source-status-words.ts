@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { primaryRequiredAction } from "./source-actionability.ts";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
@@ -261,6 +262,9 @@ export function canActOnSource(source: RefConnectorSummary): boolean {
 
 /** Every kind of action that starts an ordinary manual sync: the server's refusal removes all of them, not only "Sync now". */
 const STARTS_ORDINARY_SYNC: ReadonlySet<SourceStatusAction["kind"]> = new Set(["sync_now", "retry_first_sync"]);
+
+/** The server's own owner actions that are a sync under another name. */
+const SERVER_ACTIONS_THAT_SYNC: ReadonlySet<string> = new Set(["refresh_now", "retry_gap"]);
 
 /** The one rule for "the owner must do this": the status table marks a required action filled; an optional one (Sync now, View this device, Review result) is not. */
 export function actionIsRequired(action: SourceStatusAction | null): boolean {
@@ -1258,7 +1262,8 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it
   // refuses no control that starts a sync is shown (a "Sync now" or a first-sync retry the server would turn down is worse than none); a repair is not a sync and stays.
-  const action = manualStartWithheld(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
+  const serverSync = rest.action?.kind === "server_cta" && SERVER_ACTIONS_THAT_SYNC.has(primaryRequiredAction(source.rendered_verdict)?.kind ?? "");
+  const action = manualStartWithheld(source) && rest.action && (serverSync || STARTS_ORDINARY_SYNC.has(rest.action.kind)) ? null : rest.action;
   // No answer from the server withholds the button, not the fact that the step is the person's: whether the person is needed is read as if a start were admitted.
   const needs = manualStartUnknown(source) ? settled({ ...source, manual_start: { admitted: true } }) : { needsOwner, action };
   const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner: needs.needsOwner, action: needs.action }) };

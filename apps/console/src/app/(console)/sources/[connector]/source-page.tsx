@@ -1011,7 +1011,7 @@ export function ConnectorPageView({
             <ConnectionDeviceRecoverySteps language={language} connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
           </DeviceSteps> : null : running && pageStatusAction?.kind !== "sync_again" && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
             browserSessionRepairHref,
-            canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true && sourceStatus.seeLastSync !== true),
+            canStartSync: !archived && sourceCanStartSync(source),
             connectionId: connectorInstanceId,
             connectorId,
             credentialUpdateHref,
@@ -1592,16 +1592,37 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
   </>;
 }
 
-function renderConnectorHeaderAction({
+/**
+ * The row's own step, and beside it a plain "Sync now" when a start is on offer and that step is not one. The list's
+ * row menu follows the same rule, so a source never loses every way to sync because of what its row says.
+ */
+function renderConnectorHeaderAction(props: Parameters<typeof renderStatusStep>[0] & { canStartSync: boolean; primaryAction: PrimaryRowAction }) {
+  const step = renderStatusStep(props);
+  const { canStartSync, connectionId, connectorId, displayName, installPromptShown, primaryAction, renderedAction, running, statusAction } = props;
+  // During a source-pressure cooldown the ordinary sync waits; the page keeps
+  // only the named "Force run anyway" override in Sync options.
+  if (!canStartSync || primaryAction.kind !== "sync" || statusStepStartsSync(statusAction, renderedAction)) return step;
+  const plain = <SyncNowButton connectionId={connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Sync now" initialRunning={running} variant="outline" />;
+  return step ? <>{step}{plain}</> : plain;
+}
+
+/** Whether what `renderStatusStep` draws for this step is a button that starts a sync, not a link or a repair. */
+function statusStepStartsSync(statusAction: SourceStatusAction | null, renderedAction: RefRequiredAction | null): boolean {
+  if (statusAction?.kind === "sync_now") return true;
+  if (statusAction?.kind !== "server_cta" && statusAction?.kind !== "retry_first_sync" && statusAction?.kind !== "review_setup" && statusAction?.kind !== "review_result") return false;
+  const owned = renderedAction && renderedAction.audience === "owner" && renderedAction.satisfied_when.kind !== "none" ? renderedAction : null;
+  if (!owned) return statusAction.kind === "retry_first_sync";
+  return owned.kind !== "reauth" && owned.kind !== "add_info";
+}
+
+function renderStatusStep({
   browserSessionRepairHref,
-  canStartSync,
   connectionId,
   connectorId,
   credentialUpdateHref,
   displayName,
   installPromptShown,
   installKey,
-  primaryAction,
   renderedAction,
   running,
   storedCredentialUpdateHref,
@@ -1616,7 +1637,6 @@ function renderConnectorHeaderAction({
   totalRecords: number;
   totalRecordsState?: RefConnectorSummary["total_records_state"] | undefined;
   browserSessionRepairHref: string | null;
-  canStartSync: boolean;
   /** The route's connection id; `resumeSetupConnectionAction` matches on `connection_id`. */
   routeConnectionId: string;
   connectionId: string | null;
@@ -1625,7 +1645,6 @@ function renderConnectorHeaderAction({
   displayName: string;
   installPromptShown: boolean;
   installKey: string;
-  primaryAction: PrimaryRowAction;
   renderedAction: RefRequiredAction | null;
   running: boolean;
   storedCredentialUpdateHref: string | null;
@@ -1707,14 +1726,6 @@ function renderConnectorHeaderAction({
         variant={statusAction.filled ? "default" : "outline"}
       />
     ) : null;
-  }
-  // During a source-pressure cooldown the ordinary sync waits; the page keeps
-  // only the named "Force run anyway" override in Sync options.
-  if ((statusAction === null || statusAction.kind === "update_connector") && canStartSync && primaryAction.kind === "sync") {
-    return <SyncNowButton connectionId={connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Sync now" initialRunning={running} variant="outline" />;
-  }
-  if (statusAction === null && primaryAction.kind === "device_wait") {
-    return null;
   }
   return null;
 }

@@ -14,6 +14,7 @@ import { recountRenderCounts } from "../../../../../../../reference-implementati
 import { hasPrimaryOwnerLocalDeviceRemediation, primaryRequiredAction } from "../../lib/source-actionability.ts";
 import type { RefConnectorSummary } from "../../lib/ref-client.ts";
 import { canStartSync, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
+import { START_LABELS, startCases } from "../../lib/start-control.matrix.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import * as practice from "./source-page-practice.ts";
@@ -2162,4 +2163,28 @@ test("a problem page says when the source last synced, once", async () => {
   const { document } = await renderModelPage(model);
   const state = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
   assert.equal(state.match(/last synced/giu)?.length, 1, state);
+});
+
+test("the source page offers one start exactly when the server admits one", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const wrong: string[] = [];
+  for (const state of startCases(base.source)) {
+    const action = state.source.rendered_verdict?.required_actions[0] ?? null;
+    const model: ReturnType<typeof buildRecoveryDemoModel> = {
+      ...base,
+      connectionPrimaryAction: action,
+      connectionRenderedVerdict: state.source.rendered_verdict ?? null,
+      overview: { ...base.overview, connectionStatus: "active", isRunning: false, localDeviceProgress: null },
+      source: state.source,
+      sourceInstances: [],
+    };
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+    const starts = [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/gu)].map((match) => match[1] ?? "").filter((text) => START_LABELS.has(text));
+    if (starts.length !== (state.admitted ? 1 : 0) || (state.addsNoRetry && starts.includes("Try again"))) {
+      wrong.push(`${state.name}: ${starts.join(", ") || "none"}`);
+    }
+  }
+  // Not a deep comparison: its diff of hundreds of lines takes minutes.
+  assert.equal(wrong.length, 0, `${wrong.length} states are wrong:\n${wrong.join("\n")}`);
 });
