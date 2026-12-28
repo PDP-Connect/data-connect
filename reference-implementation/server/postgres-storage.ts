@@ -590,12 +590,88 @@ const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
   ...RECORDS_KEY_ORDER_INDEXES,
   ...EXPLORE_PLACEMENT_READ_INDEXES,
 ];
+
+/**
+ * Indexes that an earlier version built and that no read needs any more, each with the index that serves its reads.
+ * Every one was paid for on each write and on disk. The after-listen maintenance drops one only while the other is
+ * valid and has the definition named here, so a server that still lacks the other keeps both.
+ */
+export const RETIRED_INDEXES = [
+  {
+    // The same three columns as the unique key, letter for letter.
+    name: "idx_pg_records_lookup",
+    table: "records",
+    coveredBy: { name: "records_connector_instance_id_stream_record_key_key", also: "records_connector_instance_stream_key" },
+    fragment: "records USING btree (connector_instance_id, stream, record_key)",
+  },
+  {
+    // Orders by the expression that Explore reads by only while the other is not valid (explore-timeline-substrate.ts).
+    name: "idx_pg_records_semantic_time",
+    table: "records",
+    coveredBy: { name: PLACEMENT_TIME_INDEX_NAME },
+    fragment: "COALESCE(NULLIF(semantic_time, ''::text), first_copied_at) DESC, record_key DESC)",
+  },
+  {
+    // record-version-stats.ts also counts record keys, so it reads the rows either way. The history count of a stream
+    // (retained-size-read-model.ts) is served by the key: about a tenth slower at two million versions.
+    name: "idx_pg_record_changes_emitted",
+    table: "record_changes",
+    coveredBy: { name: "record_changes_pkey" },
+    fragment: "record_changes USING btree (connector_instance_id, stream, version)",
+  },
+  {
+    // Every word search names its connection and stream.
+    name: "idx_pg_lexical_search_document",
+    table: "lexical_search_index",
+    coveredBy: { name: "idx_pg_lexical_search_scope_document" },
+    fragment: "lexical_search_index USING gin (connector_instance_id, stream, document)",
+  },
+  {
+    // Four of the five end events that the other holds.
+    name: "idx_pg_spine_events_run_terminal",
+    table: "spine_events",
+    coveredBy: { name: "idx_pg_spine_events_run_actor_terminal" },
+    fragment: "spine_events USING btree (run_id, event_seq DESC)",
+  },
+] as const satisfies readonly {
+  readonly coveredBy: { readonly also?: string; readonly name: string };
+  readonly fragment: string;
+  readonly name: string;
+  readonly table: string;
+}[];
+
+/** Whether the index that serves the reads of a retired one is there, valid and defined as expected. */
+async function isPostgresIndexCovered(
+  client: Pick<PoolClient, "query">,
+  name: (typeof RETIRED_INDEXES)[number]["name"]
+): Promise<boolean> {
+  const retired = RETIRED_INDEXES.find((index) => index.name === name);
+  if (!retired) return false;
+  const names = "also" in retired.coveredBy ? [retired.coveredBy.name, retired.coveredBy.also] : [retired.coveredBy.name];
+  for (const other of names) {
+    // biome-ignore lint/performance/noAwaitInLoops: two names at most, on one client.
+    const found = await readPostgresIndexDefinition(client, retired.table, other);
+    if (
+      found?.valid &&
+      found.ready &&
+      normalizePostgresIndexDefinition(found.definition).includes(normalizePostgresIndexDefinition(retired.fragment))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
 // connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
 // ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
 // starts alike.
 const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
-  ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
+  ignoredIndexNames: [
+    ...READ_PATH_INDEXES.map((index) => index.name),
+    ...RETIRED_INDEXES.map((index) => index.name),
+    SEMANTIC_HNSW_INDEX_NAME,
+  ],
   ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
   ignoredTableIndexPatterns: [
     { namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" },
@@ -3196,6 +3272,7 @@ export async function closePostgresStorage() {
   lockPoolCapacity = 0;
   activeDatabaseUrl = null;
   activeBackend = "sqlite";
+  placementTimeIndexSeenValid = false;
   semanticEmbeddingColumnMode = "jsonb";
   semanticIterativeScanSupported = false;
   // The verified-index cache describes the database being closed, not whatever
@@ -5340,14 +5417,9 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE INDEX IF NOT EXISTS idx_pg_spine_events_source_run_summary
         ON spine_events(source_kind, source_id, run_id, occurred_at DESC)
         WHERE run_id IS NOT NULL;
-      CREATE INDEX IF NOT EXISTS idx_pg_spine_events_run_terminal
-        ON spine_events(run_id, event_type, event_seq DESC)
-        WHERE run_id IS NOT NULL
-          AND event_type IN ('run.completed', 'run.failed', 'run.cancelled', 'run.abandoned');
-      -- Run-history provenance backfill probes all five terminal types by
-      -- run_id and event_seq. The existing index above omits browser-surface
-      -- failures, so this narrower purpose-built index keeps that lookup off
-      -- the general run index too.
+      -- The end of a run, by run_id: all five terminal types. A run has a
+      -- handful of these events at most, so a read of some of the types
+      -- checks them on the rows it finds.
       CREATE INDEX IF NOT EXISTS idx_pg_spine_events_run_actor_terminal
         ON spine_events(run_id, event_seq DESC)
         WHERE run_id IS NOT NULL
@@ -5387,8 +5459,6 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
           ALTER TABLE lexical_search_index ALTER COLUMN document DROP EXPRESSION;
         END IF;
       END $$;
-      CREATE INDEX IF NOT EXISTS idx_pg_lexical_search_document
-        ON lexical_search_index USING GIN(document);
 
       CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
@@ -8299,6 +8369,15 @@ export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
   return valid;
 }
 
+/**
+ * True once this process saw the index on first-copy time valid: at its start, or when it dropped the older index for
+ * it. Explore then never goes back to the older order, whose index is gone or about to go.
+ */
+let placementTimeIndexSeenValid = false;
+export function wasPlacementTimeIndexSeenValid(): boolean {
+  return placementTimeIndexSeenValid;
+}
+
 /** Forget what isPostgresReadIndexValid remembered (tests that build or drop an index). */
 export function forgetPostgresReadIndexValidity(): void {
   readPathIndexValidity.clear();
@@ -8541,12 +8620,42 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
         log(`[PDPP] read index maintenance: ${index.name} failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
       }
     }
+    // After the builds, because some of them serve the reads of an index that goes here.
+    await dropRetiredIndexes(client, handle, log);
   } catch (error) {
     log(`[PDPP] read index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
   } finally {
     // The session ends here, which releases its advisory locks and settings.
     handle.client = null;
     await withDeadline(client.end(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
+  }
+}
+
+/**
+ * Drop the indexes of RETIRED_INDEXES whose reads another index serves. DROP INDEX CONCURRENTLY blocks no read or
+ * write; it waits for older transactions, for two seconds at most. One that could not go is tried again at the next
+ * start, also when the interrupted drop left it invalid.
+ */
+async function dropRetiredIndexes(client: Client, handle: RunHistoryIndexBuildHandle, log: StorageLog): Promise<void> {
+  await client.query("SET lock_timeout = '2s'");
+  try {
+    for (const index of RETIRED_INDEXES) {
+      if (handle.requested) return;
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: one drop at a time on the builder's connection.
+        const present = await readPostgresIndexDefinition(client, index.table, index.name);
+        if (!present || present.building || !(await isPostgresIndexCovered(client, index.name))) continue;
+        // Set before the drop: a read that starts from here on must not order by the index that goes.
+        if (index.name === "idx_pg_records_semantic_time") placementTimeIndexSeenValid = true;
+        await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(index.name)}`);
+        log(`[PDPP] read index maintenance: dropped ${index.name}; ${index.coveredBy.name} serves its reads`);
+      } catch (error) {
+        if ((error as { code?: string }).code === "57014" || handle.requested) throw error;
+        log(`[PDPP] read index maintenance: ${index.name} stays until the next start: ${postgresMaintenanceErrorMessage(error)}`);
+      }
+    }
+  } finally {
+    await client.query("RESET lock_timeout").catch(() => undefined);
   }
 }
 
@@ -10053,12 +10162,6 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(
     // New writes set semantic_time at ingest.
     await ensurePostgresIndexDefinition(client, {
       createSql:
-        "CREATE INDEX IF NOT EXISTS idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)",
-      expectedFragments: ["records USING btree (connector_instance_id, stream, record_key)"],
-      name: "idx_pg_records_lookup",
-    }, log);
-    await ensurePostgresIndexDefinition(client, {
-      createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_records_stream_version ON records(connector_instance_id, stream, version)",
       expectedFragments: ["records USING btree (connector_instance_id, stream, version)"],
       name: "idx_pg_records_stream_version",
@@ -10083,28 +10186,24 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(
     // expression, so the planner would Seq Scan + Sort the whole records table on
     // every page. The expression index keeps the hot path index-backed BEFORE the
     // Step-B backfill. Verified via EXPLAIN: Index Scan, no Sort.
-    await ensurePostgresIndexDefinition(client, {
-      createSql:
-        "CREATE INDEX IF NOT EXISTS idx_pg_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC)",
-      expectedFragments: [
-        "records USING btree (connector_instance_id, stream, COALESCE(NULLIF(semantic_time, ''::text), emitted_at) DESC, record_key DESC)",
-      ],
-      name: "idx_pg_records_semantic_time",
-    }, log);
+    // Only until the index on first-copy time is valid: from then on no read orders by this expression, and
+    // RETIRED_INDEXES drops it.
+    placementTimeIndexSeenValid = await isPostgresIndexCovered(client, "idx_pg_records_semantic_time");
+    if (!placementTimeIndexSeenValid) {
+      await ensurePostgresIndexDefinition(client, {
+        createSql:
+          "CREATE INDEX IF NOT EXISTS idx_pg_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC)",
+        expectedFragments: [
+          "records USING btree (connector_instance_id, stream, COALESCE(NULLIF(semantic_time, ''::text), emitted_at) DESC, record_key DESC)",
+        ],
+        name: "idx_pg_records_semantic_time",
+      }, log);
+    }
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version)",
       expectedFragments: ["record_changes USING btree (connector_instance_id, stream, record_key, version)"],
       name: "idx_pg_record_changes_record",
-    }, log);
-    // Covers the bounded version-stats hot path: MAX(emitted_at) / COUNT grouped
-    // by (connector_instance_id, stream). The record-keyed index above omits
-    // emitted_at, so MAX(emitted_at) otherwise forces a per-row heap visit.
-    await ensurePostgresIndexDefinition(client, {
-      createSql:
-        "CREATE INDEX IF NOT EXISTS idx_pg_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at)",
-      expectedFragments: ["record_changes USING btree (connector_instance_id, stream, emitted_at)"],
-      name: "idx_pg_record_changes_emitted",
     }, log);
     await ensurePostgresIndexDefinition(client, {
       createSql:
@@ -10257,6 +10356,12 @@ async function ensurePostgresLexicalScopedGinIndex(
   const extension = await client.query("SELECT 1 FROM pg_extension WHERE extname = 'btree_gin' LIMIT 1");
   if (extension.rowCount === 0) {
     log("[PDPP] Lexical search scoped GIN index skipped: btree_gin extension is unavailable");
+    // Word search then has this index alone. With the scoped one it is never read (RETIRED_INDEXES).
+    await ensurePostgresIndexDefinition(client, {
+      createSql: "CREATE INDEX IF NOT EXISTS idx_pg_lexical_search_document ON lexical_search_index USING GIN(document)",
+      expectedFragments: ["lexical_search_index USING gin (document)"],
+      name: "idx_pg_lexical_search_document",
+    }, log);
     return;
   }
   const existing = await client.query(
