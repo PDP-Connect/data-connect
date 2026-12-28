@@ -85,3 +85,23 @@ test("a developer-local verification failure does not offer catalog reinstall", 
   const result = await runConnectorNowAction("chase", "cin_chase");
   assert.equal(!result.ok && result.reason, "error");
 });
+
+test("a refused saved key is said in the page's own words", async () => {
+  const { runConnectorNowAction } = await actions;
+  for (const code of ["credential_not_found", "credential_rejected", "credential_revoked"]) {
+    nextError = rejection("The static-secret credential for connection 'cin_github' was rejected by the provider", code);
+    // biome-ignore lint/performance/noAwaitInLoops: one press after another
+    assert.deepEqual(await runConnectorNowAction("github", "cin_github"), {
+      message: "DataConnect can’t sync until you enter the key again.",
+      ok: false,
+      reason: "saved_key",
+    });
+  }
+});
+
+test("a refused start never shows a connection's internal id", async () => {
+  const { runConnectorNowAction } = await actions;
+  nextError = rejection("Connection 'cin_Ab-9_x' cannot be written now.", "some_refusal");
+  const result = await runConnectorNowAction("github", "cin_Ab-9_x");
+  assert.equal(!result.ok && result.message, "Connection this data source cannot be written now.");
+});

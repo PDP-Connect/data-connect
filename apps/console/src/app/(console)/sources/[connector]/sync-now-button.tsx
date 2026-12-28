@@ -166,6 +166,11 @@ export function SyncNowButton({
         setRepair({ connectorKey: res.connector_id });
         return;
       }
+      if (res.reason === "saved_key") {
+        setToast({ message: res.message, tone: "warning" });
+        router.refresh();
+        return;
+      }
       // Stay on this connection and say whether the request reached the server.
       setToast({
         message: ACTION_ERROR_COPY,

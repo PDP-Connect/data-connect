@@ -135,7 +135,9 @@ import {
   type ManualStartAdmission,
   PROVIDER_PRESSURE_COOLDOWN_REFUSAL,
   RUN_ALREADY_ACTIVE_REFUSAL,
+  SAVED_KEY_REFUSALS,
 } from "./manual-start-admission.ts";
+import { type PersonScope, requirePersonScope } from "../server/person-scope.ts";
 import { type SatisfactionEvidenceBag, satisfiedOwnerActions } from "./satisfaction-watcher.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from "../server/schedule-generation.ts";
 import { admitAutomaticStart } from "./scheduler/admission.ts";
@@ -1049,7 +1051,8 @@ export interface Controller {
    * See `ManualStartAdmission`.
    */
   manualStartAdmissions?: (
-    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[],
+    scope: PersonScope
   ) => Promise<ReadonlyMap<string, ManualStartAdmission | null>>;
   respondToInteraction: (runId: string, input?: RunInteractionResponseInput) => RunInteractionAck;
   runNow: (connectorId: string, options?: RunNowOptions) => Promise<RunNowResult>;
@@ -4419,7 +4422,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
    * A connection whose facts cannot be read has no answer (`null`), never "admitted" and never "refused".
    */
   async function manualStartAdmissions(
-    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[],
+    scope: PersonScope
   ): Promise<ReadonlyMap<string, ManualStartAdmission | null>> {
     const answers = new Map<string, ManualStartAdmission | null>();
     if (items.length === 0) {
@@ -4490,9 +4494,13 @@ export function createController(opts: ControllerOptions = {}): Controller {
           const activeRun =
             liveActiveRunId(runtimeKey(connectorId, connectorInstanceId), true) !== null ||
             (await liveDurableActiveRunId(connectorInstanceId, true, stored)) !== null;
+          const answer = decideManualStart({ activeRun, implementationRefusal, runnable: RUNNABLE_IMPLEMENTATION_STATES.has(state) });
+          // Read last, as `runNow` does, and only for a start nothing else refuses.
           answers.set(
             connectorInstanceId,
-            decideManualStart({ activeRun, implementationRefusal, runnable: RUNNABLE_IMPLEMENTATION_STATES.has(state) })
+            answer.admitted
+              ? decideManualStart({ savedKeyRefusal: await savedKeyRefusal(connectorId, connectorInstanceId, scope) })
+              : answer
           );
         } catch {
           answers.set(connectorInstanceId, null);
@@ -4500,6 +4508,24 @@ export function createController(opts: ControllerOptions = {}): Controller {
       })
     );
     return answers;
+  }
+
+  /**
+   * Whether the run's own saved-key read (`resolveStaticSecretRunEnv`, the one `runNow` calls) would refuse this
+   * connection for its key. Any other failure of the read is thrown: it is no answer, not a refusal.
+   */
+  async function savedKeyRefusal(connectorId: string, connectorInstanceId: string, scope: PersonScope): Promise<string | null> {
+    try {
+      const { personId } = requirePersonScope(scope);
+      await opts.resolveStaticSecretRunEnv?.({ connectorId, connectorInstanceId, ownerSubjectId: personId });
+      return null;
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      if (typeof code === "string" && SAVED_KEY_REFUSALS.has(code)) {
+        return code;
+      }
+      throw err;
+    }
   }
 
   async function inspectConnectorImplementations(

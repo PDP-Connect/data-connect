@@ -1082,9 +1082,19 @@ export function deriveAutoPausedBanner(
  * time it gives, or that the connector must be installed again. Null for an answer that is not a refusal and for a reason
  * these pages have no plain words for. A cooldown with no time promises nothing about a retry.
  */
+/** The server's codes for a saved key a sync cannot use: none saved, refused by the service, or withdrawn. */
+const SAVED_KEY_REFUSALS: ReadonlySet<string> = new Set(["credential_not_found", "credential_rejected", "credential_revoked"]);
+export const SAVED_KEY_REFUSAL_WORDS = "DataConnect can’t sync until you enter the key again.";
+
+export function isSavedKeyRefusal(code: string | null | undefined): boolean {
+  return code != null && SAVED_KEY_REFUSALS.has(code);
+}
+
+/** The words for a refused start, on the page, in the list and after a press. */
 export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, person: { language: string; zone: PersonZone }, name?: string | null): string | null {
   if (answer?.admitted !== false) return null;
   if (answer.reason === "run_already_active") return "A sync is already running.";
+  if (isSavedKeyRefusal(answer.reason)) return SAVED_KEY_REFUSAL_WORDS;
   if (manualStartNeedsInstall(answer)) {
     return connectorReinstallWords(name ?? "This data source");
   }

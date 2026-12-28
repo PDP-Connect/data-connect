@@ -935,7 +935,8 @@ export interface ControllerLike {
   getBrowserSurfaceRuntimeAllocatorScopeId?: () => string | null;
   /** See `Controller.manualStartAdmissions` in runtime/controller.ts. */
   manualStartAdmissions?: (
-    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[],
+    scope: PersonScope
   ) => Promise<ReadonlyMap<string, ManualStartAdmission | null>>;
   /** See `Controller.inspectConnectorImplementations` in runtime/controller.ts. */
   inspectConnectorImplementations?: (
@@ -8275,7 +8276,8 @@ function connectorImplementationForSummary(
 async function readManualStartAdmissions(
   controller: ControllerLike | null | undefined,
   instances: readonly ConnectorInstanceRow[],
-  manifestsByConnectorId: ReadonlyMap<string, ConnectorManifest>
+  manifestsByConnectorId: ReadonlyMap<string, ConnectorManifest>,
+  scope: PersonScope
 ): Promise<ReadonlyMap<string, ManualStartAdmission | null>> {
   if (!controller?.manualStartAdmissions) {
     return new Map();
@@ -8284,12 +8286,11 @@ async function readManualStartAdmissions(
     .filter((instance) => (instance.status === "active" || instance.status === "draft") && !isLocalDeviceConnection(instance))
     .map((instance) => {
       const manifest = manifestsByConnectorId.get(instance.connectorId);
-      return manifest
-        ? { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId, manifest }
-        : { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId };
+      const item = { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId };
+      return manifest ? { ...item, manifest } : item;
     });
   try {
-    return await controller.manualStartAdmissions(items);
+    return await controller.manualStartAdmissions(items, scope);
   } catch {
     return new Map();
   }
@@ -9725,7 +9726,7 @@ async function projectConnectorSummaryIdentityPage(
   // reporting a pre-filter `has_more`. The `.filter` below removes only rows
   // whose manifest is entirely absent — a projection that cannot be built at
   // all, not a visibility policy.
-  const manualStarts = await readManualStartAdmissions(controller, rows, pageDeps.manifestsByConnectorId);
+  const manualStarts = await readManualStartAdmissions(controller, rows, pageDeps.manifestsByConnectorId, scope);
   return (
     await runWithConcurrency(rows, LIST_CONNECTOR_SUMMARIES_CONCURRENCY, async (instance) => {
       let runtime: EphemeralBrowserRuntimeProjection | null = null;
@@ -10102,7 +10103,7 @@ export async function getConnectorSummaryForRoute(
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
-  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId, scope);
   return projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
@@ -10213,7 +10214,7 @@ export async function getConnectorDetail(
     getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
-  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId, scope);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
