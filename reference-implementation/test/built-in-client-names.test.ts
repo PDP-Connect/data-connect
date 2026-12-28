@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { registerDynamicClient, updateRegisteredClientName } from "../server/auth.ts";
+import { registerDynamicClient, resolveClientDisplay, updateRegisteredClientName } from "../server/auth.ts";
 import { buildCimdRegisteredClient } from "../server/cimd.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { mountAsAgentConnect } from "../server/routes/as-agent-connect.ts";
@@ -74,4 +74,15 @@ test("a connect request under a built-in name is shown by its client id, not ref
   await handler({ body: { client_id: "cli_invented", client_name: "DataConnect command line" } }, {});
   await handler({ body: {} }, {});
   assert.deepEqual(staged, ["cli_invented", "DataConnect command line"], "the command line keeps its own name");
+});
+
+test("an app with no name of its own cannot take a built-in one from its request", () => {
+  const clientId = "https://invented.example/app.json";
+  const inline = (name: string) => ({ logo_uri: null, name, policy_uri: null, tos_uri: null, uri: "https://invented.example" });
+  // A document whose built-in name was dropped, and an app that registered without a name.
+  const nameless = buildCimdRegisteredClient(clientId, { client_id: clientId, client_name: "DataConnect syncs", redirect_uris: [] });
+  for (const registered of [{ ...inline("x"), name: nameless.metadata.client_name }, null]) {
+    for (const name of NAMES) assert.equal(resolveClientDisplay(registered, inline(name), clientId)?.name, null, name);
+    assert.equal(resolveClientDisplay(registered, inline("Invented app"), clientId)?.name, "Invented app");
+  }
 });

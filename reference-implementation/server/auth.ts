@@ -1942,13 +1942,14 @@ export function readInlineClientDisplay(value: unknown): ClientDisplay | null {
  * Core "Metadata resolution": the registration first, the app's own request last. A request can be made by anyone who
  * knows a client id, so it adds nothing to an app that registered a name.
  */
-function resolveClientDisplay(registered: ClientDisplay | null, inline: ClientDisplay | null | undefined): ClientDisplay | null {
+export function resolveClientDisplay(registered: ClientDisplay | null, inline: ClientDisplay | null | undefined, clientId: string): ClientDisplay | null {
   if (registered?.name || !inline) {
     return registered;
   }
   return {
     logo_uri: registered?.logo_uri ?? null,
-    name: inline.name,
+    // A built-in name is not the app's to use from its request either.
+    name: isBuiltInClientName(inline.name, clientId) ? null : inline.name,
     policy_uri: registered?.policy_uri ?? inline.policy_uri,
     tos_uri: registered?.tos_uri ?? inline.tos_uri,
     uri: registered?.uri ?? inline.uri,
@@ -1984,7 +1985,8 @@ function applyRegisteredClientToPendingRequestClient(
   Object.assign(request.client, {
     client_display: resolveClientDisplay(
       buildClientDisplayFromRegistration(registeredClient.metadata),
-      request.client.client_display
+      request.client.client_display,
+      registeredClient.client_id
     ),
     client_id: registeredClient.client_id,
     registration_mode: registeredClient.registration_mode || "pre_registered_public",
