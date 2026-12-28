@@ -18,6 +18,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join, resolve as resolvePath } from "node:path";
 import type { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { UNREADABLE_UPLOAD_MARK } from "./local-device-outbox.ts";
 
 // Multiple spool instances may share a root in this process.
 const activeTempPaths = new Set<string>();
@@ -172,7 +173,8 @@ export class LocalDeviceBlobSpoolMissingError extends Error {
 export class LocalDeviceBlobSpoolUnreadableError extends Error {
   constructor(sha256: string, options: { cause: unknown }) {
     const reason = options.cause instanceof Error ? options.cause.message : String(options.cause);
-    super(`spooled blob ${sha256} cannot be read: ${reason}`, options);
+    // The queue knows a row that waits for this by how its `last_error` starts.
+    super(`${UNREADABLE_UPLOAD_MARK}spooled blob ${sha256}: ${reason}`, options);
     this.name = "LocalDeviceBlobSpoolUnreadableError";
   }
 }

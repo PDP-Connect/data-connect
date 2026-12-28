@@ -4001,12 +4001,7 @@ function failOutboxItem(
   const placeTooLarge = isPlaceTooLarge(item, error);
   result.placeTooLarge ||= placeTooLarge;
   try {
-    // None of these says anything about the item itself, so none of them may use up its attempts.
-    if (
-      isInactiveSourceRefusal(error) ||
-      error instanceof ServerTooOldError ||
-      error instanceof LocalDeviceBlobSpoolUnreadableError
-    ) {
+    if (isInactiveSourceRefusal(error) || error instanceof ServerTooOldError) {
       input.outbox.failRetryable({
         countsAttempt: false,
         error: message,
@@ -4029,7 +4024,10 @@ function failOutboxItem(
       result.failed += 1;
       return null;
     }
-    const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
+    // The bytes may still be there, so the upload is never given up; its attempts only lengthen the pause.
+    const unreadable = error instanceof LocalDeviceBlobSpoolUnreadableError;
+    const isExplicitTransient =
+      !(error instanceof OutboxPayloadShapeError) && (unreadable || classifyLocalDeviceFailure(error));
     const isTerminal =
       isRefusedStateChange(item, error) ||
       error instanceof OutboxPayloadShapeError ||
@@ -4509,6 +4507,8 @@ function hasScanBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: 
       excludeKinds: ["gap", "terminal_run_commit"],
       // The next run makes its state change anew, so one that still waits does not stop the reading.
       excludeStateChanges: true,
+      // It can wait for as long as the file stays closed, and reading new records does not depend on it.
+      excludeUnreadableUploads: true,
       sourceInstanceId,
     }) ||
     outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })

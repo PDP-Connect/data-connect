@@ -321,6 +321,13 @@ export interface RunStartPlace {
 /** Begins the `last_error` of a row that waits because the server named a time to wait. The next run reads it back. */
 export const SERVER_PAUSE_MARK = "the server asked to wait: ";
 
+/**
+ * Starts the `last_error` of an upload whose spooled file could not be looked
+ * up. Such a row may wait for a long time, so nothing else waits for it.
+ */
+export const UNREADABLE_UPLOAD_MARK = "the file to upload cannot be read: ";
+const NOT_WAITING_ON_UNREADABLE_UPLOAD = `substr(COALESCE(last_error, ''), 1, ${UNREADABLE_UPLOAD_MARK.length}) != '${UNREADABLE_UPLOAD_MARK}'`;
+
 /** The id of the state change that a queued part belongs to; NULL for every other row. */
 const STATE_CHANGE_ID = "(CASE WHEN kind = 'checkpoint' THEN json_extract(payload_json, '$.changes.id') END)";
 
@@ -508,9 +515,9 @@ export class LocalDeviceOutbox {
     const now = this.#now();
     const query = input.sourceInstanceId
       ? `SELECT MIN(next_attempt_at) as next_time FROM local_device_outbox
-         WHERE source_instance_id = ? AND status = 'ready' AND next_attempt_at > ?`
+         WHERE source_instance_id = ? AND status = 'ready' AND next_attempt_at > ? AND ${NOT_WAITING_ON_UNREADABLE_UPLOAD}`
       : `SELECT MIN(next_attempt_at) as next_time FROM local_device_outbox
-         WHERE status = 'ready' AND next_attempt_at > ?`;
+         WHERE status = 'ready' AND next_attempt_at > ? AND ${NOT_WAITING_ON_UNREADABLE_UPLOAD}`;
     const row = input.sourceInstanceId
       ? this.#db.prepare(query).get(input.sourceInstanceId, now)
       : this.#db.prepare(query).get(now);
@@ -1558,6 +1565,8 @@ export class LocalDeviceOutbox {
   hasNonSucceededWork(input: {
     /** Parts of a change to the saved state do not count. */
     excludeStateChanges?: boolean;
+    /** Uploads that wait because their file cannot be looked up do not count. */
+    excludeUnreadableUploads?: boolean;
     excludeKinds?: readonly LocalDeviceOutboxKind[];
     kinds?: readonly LocalDeviceOutboxKind[];
     statuses?: readonly LocalDeviceOutboxStatus[];
@@ -1576,6 +1585,9 @@ export class LocalDeviceOutbox {
     if (input.statuses && input.statuses.length > 0) {
       clauses.push(`status IN (${input.statuses.map(() => "?").join(", ")})`);
       params.push(...input.statuses);
+    }
+    if (input.excludeUnreadableUploads) {
+      clauses.push(NOT_WAITING_ON_UNREADABLE_UPLOAD);
     }
     if (input.excludeStateChanges) {
       clauses.push(`${STATE_CHANGE_ID} IS NULL`);

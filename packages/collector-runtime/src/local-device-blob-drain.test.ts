@@ -272,8 +272,45 @@ describe("blob_upload drain", () => {
     assert.equal(result.deadLettered, 0);
     const row = h.outbox.get(captured.outboxId);
     assert.equal(row?.status, "ready");
-    assert.equal(row?.attempt_count, 0, "a lookup that failed is not an attempt that can use up the upload");
     assert.match(row?.last_error ?? "", /EACCES/u);
+  });
+
+  it("sends what waits behind an unreadable upload, and tries that one again after growing pauses", {
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  }, async (t) => {
+    let nowMs = Date.now();
+    const root = makeRoot();
+    const outbox = new LocalDeviceOutbox({ clock: () => new Date(nowMs), path: join(root, "outbox.sqlite") });
+    const h: Harness = { outbox, root, spool: new LocalDeviceBlobSpool({ root }) };
+    t.after(() => outbox.close());
+    const unreadable = await capture(h, Buffer.from("behind a closed directory"), "tool_result_file:first");
+    const behind = await capture(h, Buffer.from("queued after it"), "tool_result_file:second");
+    const shardDir = dirname(h.spool.pathFor(unreadable.sha256));
+    assert.notEqual(shardDir, dirname(h.spool.pathFor(behind.sha256)), "precondition: only the first is closed off");
+    chmodSync(shardDir, 0o000);
+    t.after(() => chmodSync(shardDir, 0o700));
+    const upload: DrainBlobUploadFn = async (args) => {
+      await readAll(args.content);
+      return { sha256: args.sha256, size_bytes: args.sizeBytes };
+    };
+
+    const pauses: number[] = [];
+    // More tries than the attempts that give up any other item.
+    for (let tries = 0; tries <= policy.maxAttempts; tries += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: one drain after another
+      const result = await drain(h, upload);
+      assert.equal(result.durationBudgetExceeded, false, "the drain does not wait for the unreadable upload");
+      const row = outbox.get(unreadable.outboxId);
+      assert.equal(row?.status, "ready");
+      assert.equal(row?.attempt_count, tries + 1);
+      const dueMs = Date.parse(row?.next_attempt_at ?? "");
+      pauses.push(dueMs - nowMs);
+      assert.equal(outbox.get(behind.outboxId)?.status, "succeeded");
+      nowMs = dueMs;
+    }
+    for (const [index, pause] of pauses.slice(1).entries()) {
+      assert.ok(pause > (pauses[index] ?? 0), `each pause is longer than the one before: ${pauses.join(", ")}`);
+    }
   });
 
   it("retries an integrity mismatch instead of releasing bytes against a bad commit", async () => {
