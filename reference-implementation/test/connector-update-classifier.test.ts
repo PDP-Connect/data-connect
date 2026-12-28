@@ -328,7 +328,8 @@ test("a changed field type, changed semantics or another publisher waits for the
     const after = { ...before, source_declaration: { ...declaration, ...other } };
     assert.deepEqual(classifyUpdate(before, after), UNKNOWN, JSON.stringify(other));
   }
-  const { source_declaration: _gone, ...bare } = before;
+  const bare = { ...before };
+  delete bare.source_declaration;
   assert.deepEqual(classifyUpdate(before, bare), UNKNOWN);
   assert.deepEqual(classifyUpdate(bare, before), UNKNOWN);
 });
