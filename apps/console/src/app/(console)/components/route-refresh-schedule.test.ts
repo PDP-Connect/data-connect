@@ -74,3 +74,18 @@ test("failure backs off; no timestamp does not fabricate a read failure", () => 
   assert.equal(schedule.complete(null), true);
   assert.equal(schedule.delay(3000, true, false), 8000);
 });
+
+test("a clock that is set back or forward never makes the page wait longer than its limits", () => {
+  let now = 100_000;
+  const schedule = new RouteRefreshSchedule(() => now);
+  assert.ok(schedule.begin(3000, true, 1));
+  now = 40_000;
+  assert.equal(schedule.remaining(), 8000);
+  assert.equal(schedule.complete(2), false);
+  assert.equal(schedule.delay(3000, true, false), 3000);
+  assert.ok(schedule.begin(3000, true, 2));
+  now = 9_000_000;
+  assert.equal(schedule.remaining(), 0);
+  assert.equal(schedule.complete(3), false);
+  assert.equal(schedule.delay(3000, true, false), 30_000);
+});

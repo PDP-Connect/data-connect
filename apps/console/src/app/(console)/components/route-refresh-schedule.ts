@@ -38,7 +38,9 @@ export class RouteRefreshSchedule {
   }
 
   remaining(): number {
-    return this.attempt ? Math.max(0, REFRESH_TIMEOUT_MS - (this.now() - this.attempt.startedAt)) : 0;
+    if (!this.attempt) return 0;
+    // The computer's clock may be set back meanwhile: never wait longer than the whole time.
+    return Math.min(REFRESH_TIMEOUT_MS, Math.max(0, REFRESH_TIMEOUT_MS - (this.now() - this.attempt.startedAt)));
   }
 
   complete(readAt: number | null): boolean | null {

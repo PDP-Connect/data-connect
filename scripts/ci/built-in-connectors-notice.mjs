@@ -10,14 +10,14 @@ import { pathToFileURL } from "node:url"
 
 const REPAIR = "pnpm --dir packages/local-collector run pin:collection-profiles"
 
-/** Exit codes of `check:collection-profiles`: 0 current, 1 too old, anything else: it could not check. */
+/** Exit codes of `check:collection-profiles`: 0 none too old, 1 too old, anything else: it could not check. */
 export function builtInConnectorsNotice(exitCode, output) {
   const rows = output
     .split("\n")
     .filter((line) => /^[\w-]+: built-in .+, published /u.test(line))
   // A failed package command also exits with 1; only the check's own rows prove that it looked.
   if (exitCode === 0 && rows.length > 0) {
-    return { warning: null, summary: ["Built-in connectors: all current.", ...rows] }
+    return { warning: null, summary: ["Built-in connectors: none is known to be too old for a release.", ...rows] }
   }
   const old = rows.filter((line) => /\((?:outdated|digest_mismatch|unpinned)\)$/u.test(line))
   if (exitCode === 1 && old.length > 0) {

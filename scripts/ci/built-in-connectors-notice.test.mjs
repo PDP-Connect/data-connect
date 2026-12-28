@@ -14,6 +14,12 @@ describe("notice about old built-in connectors", () => {
     expect(notice.summary).toContain(current)
   })
 
+  it("does not call a connector current that the registry does not list", () => {
+    const { warning, summary } = builtInConnectorsNotice(0, "one: built-in 1.2.0, published not listed (not_listed)")
+    expect(warning).toBeNull()
+    expect(summary.join()).not.toMatch(/all current/u)
+  })
+
   it("names only the old ones, both versions and the repair", () => {
     const { warning } = builtInConnectorsNotice(1, `${current}\n${old}\n`)
     expect(warning).toContain("two: built-in 0.3.9, published 0.3.41")
@@ -29,6 +35,6 @@ describe("notice about old built-in connectors", () => {
   ])("never says current when it could not look (exit %s)", (code, output) => {
     const { warning, summary } = builtInConnectorsNotice(code, output)
     expect(warning).toContain("Could not check")
-    expect(summary.join()).not.toContain("all current")
+    expect(summary.join()).not.toContain("none is known")
   })
 })
