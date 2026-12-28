@@ -246,7 +246,7 @@ jobs:
           done
 
       - name: Test playwright-runner
-        run: node --test playwright-runner/*.test.cjs playwright-runner/scripts/build-options.test.js
+        run: node --test playwright-runner/*.test.cjs playwright-runner/scripts/build-options.test.js playwright-runner/scripts/pkg-prebuilt.test.cjs
 
       - name: Test retained connector source
         run: |
