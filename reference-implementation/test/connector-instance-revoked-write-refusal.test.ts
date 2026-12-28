@@ -339,6 +339,8 @@ test("Postgres: a revoke meant for a draft leaves a source that became active in
     assert.equal((await store.updateStatus(ids[0], REVOKE_ONLY_A_DRAFT))?.status, "active");
     assert.equal((await store.updateStatus(ids[1], REVOKE_ONLY_A_DRAFT))?.status, "revoked");
   } finally {
+    // The connector row can go only when neither source is left.
+    await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id = ANY($1)", [[...ids]]);
     for (const id of ids) {
       // biome-ignore lint/performance/noAwaitInLoops: each clean-up removes the shared connector row.
       await cleanupPostgresIdentity(id);
