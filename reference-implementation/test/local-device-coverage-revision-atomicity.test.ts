@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { setImmediate as yieldImmediate } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 
 import { validateResponse } from "@pdpp/reference-contract";
 
@@ -2647,7 +2647,6 @@ laneTest("contract: terminal commit, replay, unregistered run and legacy receipt
 
 // Bounded by the test timeout: a hang fails the test, and PostgreSQL reports a
 // deadlock between the two transactions as an error (40P01) to one of them.
-// Exception: this real PostgreSQL serialization check keeps a deadlock guard; it reads pg_locks during the wait.
 test("a record transaction and a terminal commit for one connection serialize without deadlock [real PostgreSQL]", {
   skip: POSTGRES_SKIP,
   timeout: 30_000,
@@ -2674,18 +2673,19 @@ test("a record transaction and a terminal commit for one connection serialize wi
       await held.wait;
       const proof = await buildProof(lane, "run-b");
       const terminal = commitTerminalRun(proof);
-      // The terminal commit must wait for the record transaction, not slip past it.
-      let waiting = 0;
-      for (let attempt = 0; attempt < 100 && waiting === 0; attempt += 1) {
-        const [row] = await sql(
-          lane,
-          "",
-          "SELECT COUNT(*)::integer AS n FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
-        );
-        waiting = Number(row?.n ?? 0);
-        if (waiting === 0) await yieldImmediate();
-      }
-      assert.ok(waiting > 0, "the terminal commit blocks on the lock the record transaction holds");
+      // The terminal commit must wait for the record save, not slip past it. It waits in the source's writer queue,
+      // ahead of any database lock, so what shows from outside is that it has not finished.
+      let settled = false;
+      terminal.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      await setTimeout(40);
+      assert.equal(settled, false, "the terminal commit waits while the record transaction is open");
       release.open();
       const [accepted, committed] = await Promise.all([batch, terminal]);
       assert.equal(accepted.status, 201, JSON.stringify(accepted.body));

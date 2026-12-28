@@ -7,6 +7,7 @@ import { appendPostgresSpineEventInTransaction, type PostgresSpineEventInput } f
 import { appendSqliteSpineEventInTransaction, type SpineDatabase, type SpineEventInput } from "../../lib/spine.ts";
 import { getDb } from "../db.ts";
 import { LOCAL_DEVICE_ACTOR_TYPE } from "../connector-instance-placement.ts";
+import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
   requirePostgresCollectionObservationInTransaction,
@@ -365,7 +366,12 @@ async function commitPostgres(input: ResolvedTerminalRunCommit): Promise<Termina
 }
 
 export async function commitTerminalRun(input: ResolvedTerminalRunCommit): Promise<TerminalRunCommitResult> {
-  return isPostgresStorageBackend() ? await commitPostgres(input) : commitSqlite(input);
+  if (!isPostgresStorageBackend()) {
+    return commitSqlite(input);
+  }
+  // The transaction's source lock alone allows only the short wait between two saves. An index upkeep step holds that
+  // lock for longer, so the commit first joins the source's writer queue, where it waits such a step out.
+  return await withConnectorInstanceControlPlaneWrite(input.connectorInstanceId, () => commitPostgres(input));
 }
 
 /**
