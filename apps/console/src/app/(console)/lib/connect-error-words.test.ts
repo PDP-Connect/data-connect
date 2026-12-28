@@ -19,6 +19,12 @@ test("a server message that echoes a typed key never reaches the words", () => {
   assert.equal(connectErrorWords("kaboom sk-live-abc123"), "Something went wrong.");
 });
 
+test("a server that cannot keep sign-in details says why", () => {
+  for (const raw of [CREDENTIAL_STORAGE_NOT_READY, "Configure the instance-level credential key provider before entering a provider credential."]) {
+    assert.equal(connectErrorWords(raw), "This server cannot save sign-in details yet, because its encryption key is not set up.");
+  }
+});
+
 test("the connect form fold renders the authored words, not the server message", () => {
   const parts = readFileSync(new URL("../sources/add/connect-parts.tsx", import.meta.url), "utf8");
   assert.match(parts, /connectErrorWords\(message\)/);
