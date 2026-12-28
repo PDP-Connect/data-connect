@@ -1414,6 +1414,7 @@ export const firstSyncWords = {
   setUpAgain: "Set up again",
   stopCopying: "Stop sync",
   stoppedSetup: "You stopped setup.",
+  openUpdates: "Open Data source updates",
   stopQuestion: (name: string | null) => name ? `Stop syncing ${name}?` : "Stop the sync?",
   copyingProgress: "Syncing",
   importing: (name: string | null) => name ? `Importing ${name}.` : "Importing.",

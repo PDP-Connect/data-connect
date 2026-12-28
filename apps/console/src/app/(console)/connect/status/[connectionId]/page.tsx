@@ -31,6 +31,7 @@ import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kin
 import { mapRunHandleStatusToDisplay } from "../../../syncs/[runId]/run-terminal-status.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+import { personMayChangeInstall } from "../../../settings/owner-sessions-data.ts";
 import { flatConnectorError } from "../../../lib/sync-cause.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
@@ -234,6 +235,7 @@ export default async function ConnectionSetupStatusPage({
   const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
     manualStart,
+    viewerMayUpdate: await personMayChangeInstall(),
     now: new Date(),
     language: await readPersonLanguage(),
     zone: await readPersonZone(),

@@ -322,6 +322,8 @@ const STOP_CODES: Record<string, WordedStop> = {
   // The default for a refusal with no typed side, as on a run recorded before the side was written.
   protocol_capability_unsupported: STOPS.needsNewerVersion,
   connector_declaration_faulty: STOPS.faultyConnector,
+  // The installed connector version asks for something this DataConnect does not supply. Only another version starts.
+  unsupported_required_binding: STOPS.needsConnectorUpdate,
   provider_app_settings_missing: STOPS.appSettingsMissing,
 };
 

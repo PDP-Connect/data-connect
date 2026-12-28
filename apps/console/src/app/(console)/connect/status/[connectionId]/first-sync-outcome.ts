@@ -18,7 +18,7 @@ import { type NotCopied, notCopiedByConnector } from "../../../lib/not-copied.ts
 import type { RunProgress } from "../../../lib/run-progress.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../../../lib/source-record-label.ts";
-import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, rejectedCredentialWords, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
+import { ASK_TO_UPDATE, CUT_OFF_REASON, cutOffWords, firstSyncWords as words, rejectedCredentialWords, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
 import { keptSentence, RETRY_AFTER_FAILURE_LABEL, refusedDetails, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence } from "../../../lib/sync-cause.ts";
 import { connectQuestions } from "../../questions.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
@@ -89,6 +89,8 @@ export interface FirstSyncFacts {
    * The server's answer to "would a manual start be admitted now?" (`manual_start` on the connection's summary): the
    * only fact that hides the retry. `undefined`: it was not read, or the read failed; that is unknown and hides nothing.
    */
+  /** Whether the person reading may update a connector here; absent means no. */
+  readonly viewerMayUpdate?: boolean;
   readonly manualStart?: RefManualStartAdmission | null;
 }
 
@@ -467,6 +469,12 @@ function failurePresentation(
   } else if (!refused) {
     primary = retryAction(status, view);
     secondary = cause.stop?.button === false ? view : undefined;
+  }
+  // The server refused to run this connector version: a retry cannot work, so the step is the updates page.
+  if (reason === "unsupported_required_binding") {
+    primary = facts.viewerMayUpdate ? { href: "/settings/data-source-updates", label: words.openUpdates } : view;
+    secondary = undefined;
+    note = facts.viewerMayUpdate ? note : `${note} ${ASK_TO_UPDATE}`;
   }
   if (cutOffByClose) {
     note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");

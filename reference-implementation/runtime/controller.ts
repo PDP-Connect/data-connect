@@ -48,6 +48,7 @@ import {
 import { personScopeFromCheckedSubject, type SystemScope } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
+import { BindingPlacementError } from "./binding-declarations.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
 import { withoutLeftOutStreams } from "../server/stream-choice.ts";
 import {
@@ -2736,6 +2737,8 @@ export class ConnectorImplementationChangedBeforeLaunchError extends ControllerE
  */
 export function launchFailureReason(err: unknown): string {
   if (err instanceof ConnectorImplementationChangedBeforeLaunchError) return RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH;
+  // A connector version that asks for something this DataConnect does not supply: no retry starts it.
+  if (err instanceof BindingPlacementError) return err.code;
   return err instanceof ControllerError && err.code === RUN_REFUSED_BEFORE_LAUNCH_CODE
     ? RUN_REFUSED_BEFORE_LAUNCH
     : LAUNCH_FAILED_RUN_REASON;
