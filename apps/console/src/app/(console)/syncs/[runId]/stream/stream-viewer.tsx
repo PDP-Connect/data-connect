@@ -127,6 +127,7 @@ import {
   readRemoteEditableRect,
   transitionMobileKeyboardFocus,
 } from "./stream-keyboard-focus.ts";
+import { type LocationInfo, parseLocation } from "./stream-location.ts";
 import { claimPopupNotice, createPopupNoticeSeenRegistry } from "./stream-popup-notice-dedupe.ts";
 import { beginPresentationSession } from "./stream-presentation-session.ts";
 import {
@@ -218,17 +219,6 @@ interface NekoStatusSnapshot {
   screen: { height: number; width: number } | null;
 }
 
-/**
- * The location label rendered in the overlay corner. Built from `url_changed`
- * events. Hostname is the safety signal ("am I on the right site?"); the
- * pathname adds context when present. Title rides along as a hover tooltip.
- */
-interface LocationInfo {
-  hostname: string;
-  pathname: string;
-  title: string | null;
-}
-
 /** Currently-announced popup. We only ever surface one at a time. */
 interface PopupNotice {
   message: string;
@@ -295,34 +285,6 @@ async function probeStreamReach(url: string | null): Promise<StreamReachProbeRes
   } finally {
     abort.abort();
   }
-}
-
-/**
- * Parse a URL into a hostname + pathname display tuple. The protocol is
- * intentionally omitted — operators care about *where* not *how*. SSE may
- * forward strings that aren't a valid URL (e.g. `about:blank`); when parsing
- * fails we return null and the label hides itself.
- */
-function parseLocation(url: string, title?: string): LocationInfo | null {
-  if (typeof url !== "string" || url.length === 0) {
-    return null;
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  // Skip non-http(s) schemes — chrome://, about:, devtools://, etc. don't help
-  // an operator and would clutter the chrome.
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return null;
-  }
-  return {
-    hostname: parsed.hostname,
-    pathname: parsed.pathname === "/" ? "" : parsed.pathname,
-    title: typeof title === "string" && title.length > 0 ? title : null,
-  };
 }
 
 /**
@@ -2221,6 +2183,9 @@ function StreamStage({
   const attachStreamHandlers = useCallback(
     (source: EventSource, callbacks: { onAttached: () => void; onTransportError: () => void }) => {
       source.addEventListener("attached", (ev) => {
+        // First on every connection, also after a short break. The shown window and its address come next.
+        setLocation(null);
+        setSecondWindows([]);
         const parsed = parseAttachedMessage(streamEventData(ev));
         if (!parsed.ok) {
           onStatus({
@@ -2361,14 +2326,8 @@ function StreamStage({
           return;
         }
         invalidateMobileKeyboardEditableRectCache(keyboardFocusStateRef, setKeyboardAffordanceVisible, "navigation");
-        const next = parseLocation(parsed.value.url, parsed.value.title);
-        // Hold the previous label rather than blanking when an unparseable
-        // URL arrives (e.g. about:blank during a redirect). The next valid
-        // navigation will replace it; flickering "no URL" is worse than
-        // briefly stale.
-        if (next) {
-          setLocation(next);
-        }
+        // No label is safer than the previous one: a page can blank a window it opened and write its own form into it.
+        setLocation(parseLocation(parsed.value.url, parsed.value.title));
       });
       source.addEventListener("popup_opened", (ev) => {
         const parsed = parsePopupOpenedMessage(streamEventData(ev));
@@ -2792,9 +2751,6 @@ function StreamStage({
         hasViewerUrl: Boolean(viewerUrl),
         phase: attached ? "reattach-after-attached" : "initial",
       });
-      // The server tells a new connection which window is shown, and its address.
-      setLocation(null);
-      setSecondWindows([]);
       const source = new EventSource(viewerUrl, { withCredentials: false });
       eventSourceRef.current = source;
       attachStreamHandlers(source, {

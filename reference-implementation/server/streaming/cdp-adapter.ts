@@ -577,7 +577,7 @@ function createCdpEventRouter({
     }
     if (info.targetId === state.ownPageTargetId) {
       rememberOwnPage(info);
-      emitUrlChanged(isBlankPageUrl(info.url) ? null : (info.url ?? null));
+      emitUrlChanged(info.url ?? null);
       return;
     }
     if (info.openerId !== state.ownPageTargetId) {
