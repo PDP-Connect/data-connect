@@ -64,6 +64,7 @@ export default async function StaticSecretConnectPage({
         credentialKind={setup.credential_capture.kind}
         displayNameParam={displayNameParam}
         error={error}
+        extra={setup.credential_capture.sign_in === false ? { description: setup.credential_capture.description, label: setup.credential_capture.label, submitLabel: setup.credential_capture.submit_label } : undefined}
         fields={fields}
         helpUrl={setup.credential_capture.fields.find((field) => field.help_url)?.help_url ?? null}
         keyIsOptional={setup.credential_capture.required === false}

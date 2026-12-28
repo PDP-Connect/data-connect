@@ -2212,3 +2212,18 @@ test("the source page offers no Sync now for a source that is half set up, pause
   // Not a deep comparison: its diff of hundreds of lines takes minutes.
   assert.equal(wrong.length, 0, `${wrong.length} states are wrong:\n${wrong.join("\n")}`);
 });
+
+test("an optional extra is added or changed on the source's page, never called a sign-in or a saved key", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const capture = { fields: [{ name: "key", label: "Key", type: "password", secret: true, required: true, env: ["INVENTED_KEY"] }], kind: "secret_bundle", label: "Optional invented backup", required: false };
+  const manifest = { ...base.manifest, setup: { credential_capture: capture } } as typeof base.manifest;
+  for (const [saved, words] of [[false, "Add invented backup"], [true, "Change invented backup"]] as const) {
+    const model = { ...base, manifest, optionalExtra: { label: capture.label, saved } };
+    const dom = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null })));
+    const row = [...dom.window.document.querySelectorAll('a[href*="/connect/static-secret/"]')].find((link) => link.textContent?.includes(words));
+    assert.ok(row, `${words} is offered`);
+    assert.match(row.textContent ?? "", /Stored encrypted on your server\. Used only for this data source\./);
+    assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Enter the key again|Replace the saved/);
+  }
+});

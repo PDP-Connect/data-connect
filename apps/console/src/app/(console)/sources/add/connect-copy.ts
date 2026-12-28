@@ -87,6 +87,15 @@ export const savedSignInCopy = {
   storageNotReady: "This server is not set up to store sign-in details yet.",
 } as const;
 
+/** An optional extra a source can save. It is no sign-in and it is sent nowhere. */
+export const extraCopy = {
+  storage: "Stored encrypted on your server. Used only for this data source.",
+  failed: "It could not be saved. Try again.",
+  notSaved: "It could not be saved.",
+  storageNotReady: "This server is not set up to store these values yet.",
+  button: "Save",
+} as const;
+
 /**
  * The one name for how a data source is added, decided from the connector's own
  * declared credential kind: a declared key or token says so, even beside another

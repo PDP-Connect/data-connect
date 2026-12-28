@@ -5,7 +5,7 @@ import { selectNewestRecords } from "./newest-records.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { personDate, type PersonZone } from "../../history/day-cut.ts";
-import { collectorDeviceName } from "../add/connect-copy.ts";
+import { collectorDeviceName, extraCopy } from "../add/connect-copy.ts";
 import { LAST_SYNCED_LABEL } from "../sources-copy.ts";
 import { recordDateLabel, sourceDateLabel } from "./source-dates.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -154,7 +154,9 @@ import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
 import { sourceHeaderLines, sourceOwnName } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
+import { extraActionWords } from "../../lib/credential-setup-kind.ts";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
+import { loadOptionalExtra } from "../../lib/saved-extra.ts";
 import { SyncAgain } from "./sync-again-button.tsx";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
@@ -269,6 +271,8 @@ export interface ConnectorPageModel {
   latestKnownGaps: readonly unknown[] | null | undefined;
   manifest: ConnectorManifest;
   manualUploadHref: string | null;
+  /** An optional extra this source can save (never a sign-in), and whether it has. */
+  optionalExtra?: { label: string; saved: boolean } | null;
   overview: ConnectorOverview;
   /** Public reference origin, for resolving `<provider-url>` in remediation
    *  command templates. `null` when unavailable → command fails closed. */
@@ -656,7 +660,7 @@ export async function loadConnectorPageModel(
   const configConnectionId = connectorInstanceId;
   // Settings reads require an active connection. Older summaries may omit the status.
   const canReadConfiguration = (summary.status ?? "active") === "active";
-  const [diagnostics, originRead, configRead, revisionsRead] = await Promise.all([
+  const [diagnostics, originRead, configRead, revisionsRead, optionalExtra] = await Promise.all([
     loadConnectorDiagnostics(connectorId, connectorInstanceId),
     // Resolve the public origin to late-bind `<provider-url>` in remediation
     // command templates. Failure → null → the command fails closed (no broken
@@ -670,6 +674,7 @@ export async function loadConnectorPageModel(
     // page for.
     readServerData(canReadConfiguration ? getConnectionConfig(configConnectionId) : Promise.resolve(null), isSourceSettingsUnavailable),
     readServerData(canReadConfiguration ? listConnectionConfigRevisions(configConnectionId) : Promise.resolve([]), isSourceSettingsUnavailable),
+    loadOptionalExtra(manifest, connectorId, connectorInstanceId),
   ]);
   const providerOrigin = originRead.available ? originRead.data : null;
   const configurationUnavailable = !configRead.available || !revisionsRead.available;
@@ -886,6 +891,7 @@ export function ConnectorPageView({
     connectionLabelSeed,
     manifest,
     manualUploadHref,
+    optionalExtra,
     overview,
     recentRuns,
     schedule,
@@ -1140,6 +1146,7 @@ export function ConnectorPageView({
               topButtonShown={sourceStatus.action?.kind === "repair_sign_in"}
               label={sourceStatus.action?.kind === "repair_sign_in" ? sourceStatus.action.label : savedSecretUpdateLabel(manifestCredentialKind(manifest))}
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
+              extra={optionalExtra && storedCredentialUpdateHref ? { href: storedCredentialUpdateHref, words: extraActionWords(optionalExtra.label, optionalExtra.saved) } : null}
             />
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring && (hasSynced || (deviceSource && !running)) ? <ConnectionDangerZone
@@ -2314,7 +2321,10 @@ function CredentialRepairLinks({
   label,
   noun,
   topButtonShown,
+  extra,
 }: {
+  /** Set when the capture is an optional extra: its own page and its own words, never a sign-in to replace. */
+  extra: { href: string; words: string } | null;
   /** The saved secret's one name ("key" or "sign-in details"). */
   noun: string;
   /** The top of the page already offers this step: Manage does not repeat the button. */
@@ -2326,6 +2336,7 @@ function CredentialRepairLinks({
   storedCredentialUpdateHref: string | null;
   hasStaticSecretCredentialUpdate: boolean;
 }) {
+  if (extra && !setupFailed) return revoked ? null : <Row href={extra.href} label="replace-sign-in" name={extra.words} second={extraCopy.storage} />;
   if (setupFailed || topButtonShown) return null;
   return storedCredentialUpdateHref && !revoked && hasStaticSecretCredentialUpdate ? (
     <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. ${recordsKept("en-US")}`} />

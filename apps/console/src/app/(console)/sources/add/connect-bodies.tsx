@@ -8,7 +8,7 @@ import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/
 import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
-import { addWayWords, browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
+import { addWayWords, browserSetupBlock, connectHeading, extraCopy, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
   CannotBeAddedHere,
@@ -48,6 +48,7 @@ interface ServiceFacts {
 
 export interface SignInCapture {
   readonly checkboxName: string;
+  readonly extra?: { readonly label: string; readonly description: string | null } | undefined;
   readonly fields: readonly CredentialFieldSpec[];
   readonly required: boolean;
 }
@@ -126,7 +127,7 @@ export function SignInConnectBody({
                       <SubmitButton gate={signInGate(capture)}>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
                     </div>
                     {capture && !capture.required ? (
-                      <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} home={dataHome()} name={name} />
+                      <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} extra={capture.extra} fields={capture.fields} home={dataHome()} name={name} />
                     ) : null}
                   </>
                 ),
@@ -149,6 +150,7 @@ export function KeyConnectBody({
   connectionId,
   displayNameParam,
   error,
+  extra,
   fields,
   helpUrl,
   keyIsOptional,
@@ -162,6 +164,8 @@ export function KeyConnectBody({
   displayNameParam?: string | undefined;
   error?: string | undefined;
   credentialKind: string;
+  /** Set when the capture is an optional extra, not a sign-in: the connector's own words for it. */
+  extra?: { readonly label: string; readonly description: string | null; readonly submitLabel: string | null } | undefined;
   fields: readonly CredentialFieldSpec[];
   helpUrl: string | null;
   /** True when the server says a blank submission is valid. */
@@ -187,10 +191,22 @@ export function KeyConnectBody({
     </OpenExternalLink>
   ) : null;
   const accounts = connectionId ? [] : service.accounts;
+  const form = (content: ReactNode) => (
+    <form action={action} className="grid gap-4">
+      <input name="connector_id" type="hidden" value={service.connectorKey} />
+      {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
+      {accounts.length === 0 && displayNameParam && mode !== "replace" ? (
+        <input name="display_name" type="hidden" value={displayNameParam} />
+      ) : null}
+      <NewServiceNote name={name} tier={service.tier} />
+      {content}
+    </form>
+  );
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
         definition={service.definition}
+        description={extra?.description ?? undefined}
         icon={service.icon}
         name={name}
         showDefinitionRemoval={mode !== "replace"}
@@ -205,20 +221,24 @@ export function KeyConnectBody({
             ))}
           </ul>
         )}
-        title={reconnecting ? `Reconnect ${name}` : connectHeading(name)}
+        title={extra ? extra.label : reconnecting ? `Reconnect ${name}` : connectHeading(name)}
     >
       <div className="grid max-w-xl gap-4 py-4">
-        {error ? <StartFailed message={error} sentence={isKey ? "The key could not be saved. Try again." : "The sign-in details could not be saved. Try again."} /> : null}
+        {error ? <StartFailed message={error} sentence={extra ? extraCopy.failed : isKey ? "The key could not be saved. Try again." : "The sign-in details could not be saved. Try again."} /> : null}
         {storageReady ? (
           <>
             <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
-            <form action={action} className="grid gap-4">
-              <input name="connector_id" type="hidden" value={service.connectorKey} />
-              {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-              {accounts.length === 0 && displayNameParam && mode !== "replace" ? (
-                <input name="display_name" type="hidden" value={displayNameParam} />
-              ) : null}
-              <NewServiceNote name={name} tier={service.tier} />
+            {form(extra ? (
+              <>
+                {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
+                <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={false} />
+                {helpLink}
+                <p className="pdpp-caption text-muted-foreground">{extraCopy.storage}</p>
+                <div>
+                  <SubmitButton gate={{ enforced: false, fields }}>{extra.submitLabel ?? extraCopy.button}</SubmitButton>
+                </div>
+              </>
+            ) : (
               <Steps
                 steps={[
                   ...(isKey && helpLink ? [{
@@ -252,11 +272,11 @@ export function KeyConnectBody({
                   },
                 ]}
               />
-            </form>
+            ))}
           </>
         ) : (
           <div className="grid gap-2" data-testid="key-storage-not-ready">
-            <p className="text-foreground">{copy.storageNotReady}</p>
+            <p className="text-foreground">{extra ? extraCopy.storageNotReady : copy.storageNotReady}</p>
             <p className="text-muted-foreground">
               {keyCopy.storageNotReadyNext}{" "}
               The{" "}

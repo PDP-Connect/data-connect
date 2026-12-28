@@ -440,6 +440,14 @@ function cleanString(value: unknown): string | null {
  * value to silently drop) and for the `type: "password"` implies-secret
  * rule.
  */
+/**
+ * Whether a capture is a way to sign in. A required capture, a username and password, or a declared key or token is;
+ * an optional bundle of values is an extra a source can use without it.
+ */
+export function isSignInCapture(capture: { readonly kind: string; readonly required: boolean }): boolean {
+  return capture.required || capture.kind !== "secret_bundle";
+}
+
 export function staticSecretCredentialCaptureFromManifest(
   manifest: ConnectorManifestLike | null | undefined
 ): StaticSecretCredentialCaptureSetup | null {

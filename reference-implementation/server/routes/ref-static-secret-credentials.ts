@@ -512,6 +512,8 @@ async function updateDraftSetupFieldsBeforeProbe(
     connectorInstanceId: string;
     ownerSubjectId: string;
     setupFields?: Record<string, string>;
+    /** The values the credential write will seal together, for a secret bundle; null for any other kind. */
+    sealed: Record<string, unknown> | null;
   }
 ): Promise<void> {
   if (!input.setupFields || typeof ctx.createRequestConnectorInstanceStore !== "function") {
@@ -521,6 +523,17 @@ async function updateDraftSetupFieldsBeforeProbe(
   const instance = await store.get(input.connectorInstanceId);
   if (instance) assertNotRecoveredFragment(input.connectorInstanceId, "any", instance.sourceBinding);
   const binding = staticSecretBindingRecord(instance?.sourceBinding);
+  // A browser source keeps no setup fields, set up or not. A value sealed in the bundle is saved there and reaches the
+  // sync; any other would be dropped, so it is refused before anything is written.
+  if (binding?.kind === "browser_enrollment_shell" || binding?.kind === "browser_collector") {
+    if (Object.entries(input.setupFields).some(([name, value]) => String(input.sealed?.[name] ?? "").trim() !== value)) {
+      throwCodedError(
+        "static_secret_setup_not_saved",
+        "This data source signs in through the browser, so DataConnect can’t save these values here. Nothing was saved."
+      );
+    }
+    return;
+  }
   // Two admitted cases: a static-secret draft mid-setup (the original retry
   // path), and a paused recovered historical-archive row completing the
   // archive-reconnect journey. Every other status/binding combination is a
@@ -1379,6 +1392,7 @@ async function runStaticSecretCredentialCapture(
     connectorInstanceId: namespace.connectorInstanceId,
     ownerSubjectId,
     ...(submittedSetupFields ? { setupFields: submittedSetupFields } : {}),
+    sealed: contract.credentialKind === "secret_bundle" ? parseSecretBundle(secret) : null,
   });
 
   // F1: an entirely blank submission on an OPTIONAL capture proceeds with
