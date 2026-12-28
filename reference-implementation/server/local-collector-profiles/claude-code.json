@@ -9,7 +9,7 @@
 	},
 	"connector_key": "claude-code",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/claude-code",
-	"version": "0.3.56",
+	"version": "0.3.60",
 	"display_name": "Claude Code",
 	"brand": {
 		"icon": "icon.svg",
@@ -202,7 +202,7 @@
 					},
 					"prose": {
 						"type": ["string", "null"],
-						"description": "The text a person would search for: the user's typed prompt or the assistant's text reply. Null for tool calls, tool results, meta and system entries, and compaction summaries."
+						"description": "The text a person would search for: the user's typed prompt, the assistant's text reply, or a question to the user with their answer. Null for other tool calls and tool results, meta and system entries, and compaction summaries."
 					},
 					"timestamp": {
 						"type": ["string", "null"],
@@ -274,6 +274,7 @@
 		},
 		{
 			"name": "attachments",
+			"selected_by_default": false,
 			"required": true,
 			"description": "Non-message events: hook outputs, tool uses, file snapshots, plus tool-results blob files written to disk.",
 			"compaction_fingerprint": {

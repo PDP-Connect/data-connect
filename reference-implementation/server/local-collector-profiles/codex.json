@@ -9,7 +9,7 @@
 	},
 	"connector_key": "codex",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/codex",
-	"version": "0.3.43",
+	"version": "0.3.46",
 	"display_name": "Codex",
 	"brand": {
 		"icon": "icon.svg",
@@ -259,6 +259,7 @@
 		},
 		{
 			"name": "function_calls",
+			"selected_by_default": false,
 			"required": true,
 			"description": "Tool invocations and their outputs (shell commands, file ops) recorded in Codex sessions.",
 			"compaction_fingerprint": {
