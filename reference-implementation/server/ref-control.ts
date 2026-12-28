@@ -8195,6 +8195,7 @@ function connectionIsStaticSecretBound(instance: ConnectorInstanceRow, staticSec
 //     owner "reconnect" prompt; the projection falls back to run-reason evidence.
 //   - Read succeeded, no stored row (`metadata === null`): `present: false` —
 //     genuinely no usable stored credential (never captured, or deleted).
+//   - `optional`: the connector runs without this credential.
 //   - Read succeeded, stored row present: `present` is true only when the
 //     store's own `present` flag says so AND the status is not
 //     `rejected`/`revoked`; `rejected` mirrors the store's `rejected` flag (also
@@ -8202,7 +8203,8 @@ function connectionIsStaticSecretBound(instance: ConnectorInstanceRow, staticSec
 //     credential ever captured").
 function deriveCredentialEvidence(
   staticSecretBound: boolean,
-  read: CredentialMetadataRead
+  read: CredentialMetadataRead,
+  optional: boolean
 ): ConnectionCredentialEvidence | null {
   // Connection-binding-first: only a connection actually bound as static-secret
   // gets credential-presence evidence. A browser-session/browser_collector
@@ -8221,11 +8223,11 @@ function deriveCredentialEvidence(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const metadata = read.metadata;
   if (!metadata) {
-    return { capable: true, present: false };
+    return { capable: true, optional, present: false };
   }
   const rejected = metadata.rejected === true || metadata.status === "revoked";
   const present = metadata.present === true && !rejected;
-  return { capable: true, present, rejected };
+  return { capable: true, optional, present, rejected };
 }
 
 /**
@@ -8376,7 +8378,8 @@ async function projectConnectorSummaryForInstance(
   // the store is not consulted and `credential` stays `null` (no false
   // `credential_required`). Its repair routes to browser/session repair via
   // run/session evidence + binding-first console routing.
-  const staticSecretCapable = staticSecretCredentialCaptureFromManifest(manifest) !== null;
+  const staticSecretCapture = staticSecretCredentialCaptureFromManifest(manifest);
+  const staticSecretCapable = staticSecretCapture !== null;
   const staticSecretBound = connectionIsStaticSecretBound(instance, staticSecretCapable);
   const nowIso = new Date().toISOString();
   let schedulePromise: Promise<unknown>;
@@ -8505,7 +8508,11 @@ async function projectConnectorSummaryForInstance(
   // `{ ok: true, metadata: null }` and `deriveCredentialEvidence` returns `null`
   // because `staticSecretBound` is false — so `credential` stays `null` (evidence
   // omitted), unchanged, and no `credential_required` is fabricated for them.
-  const credential = deriveCredentialEvidence(staticSecretBound, credentialMetadata);
+  const credential = deriveCredentialEvidence(
+    staticSecretBound,
+    credentialMetadata,
+    staticSecretCapture?.required === false
+  );
   const activeRun = localDeviceBacked ? null : (activeRunsByInstanceId.get(connectorInstanceId) ?? null);
   const ephemeralBrowserRuntime = localDeviceBacked
     ? null

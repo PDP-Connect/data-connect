@@ -116,7 +116,7 @@ function seedConnector() {
 // A static-secret-capable connector manifest (declares `setup.credential_capture`),
 // so `staticSecretCredentialCaptureFromManifest` resolves non-null and the
 // connection-summary projection consults the real credential store.
-function seedStaticSecretConnector() {
+function seedStaticSecretConnector({ required = true } = {}) {
   const manifest = {
     capabilities: {
       public_listing: { tier: "supported" },
@@ -128,6 +128,7 @@ function seedStaticSecretConnector() {
       credential_capture: {
         fields: [{ env: ["TEST_APP_PASSWORD"], label: "App password", name: "app_password", secret: true }],
         kind: "app_password",
+        required,
       },
     },
     streams: [{ name: "messages", primary_key: ["id"] }],
@@ -1849,6 +1850,28 @@ test(
 // read model, which reads non-secret metadata from the real credential store
 // (`getConnectorCredentialStore().getMetadata`) inside
 // `projectConnectorSummaryForInstance`.
+test(
+  "connection summary claims no missing credential for a connector that runs without it",
+  withTmpDb(async () => {
+    seedStaticSecretConnector({ required: false });
+    await seedInstance({
+      connectorId: STATIC_SECRET_CONNECTOR_ID,
+      connectorInstanceId: STATIC_SECRET_INSTANCE_ID,
+      displayName: "Static secret account",
+      sourceBinding: { kind: "account" },
+      sourceBindingKey: "static-secret",
+      sourceKind: "account",
+    });
+
+    const summary = await getConnectorSummaryForRoute(STATIC_SECRET_INSTANCE_ID);
+    assert.ok(summary);
+    assert.equal(
+      summary.connection_health.conditions?.some((c) => c.type === "CredentialsValid" && c.status === "false"),
+      false
+    );
+  })
+);
+
 test(
   "connection summary projects credential_required for a static-secret connection with no stored credential",
   withTmpDb(async () => {

@@ -1333,6 +1333,11 @@ export interface ConnectionCredentialEvidence {
   readonly present: boolean;
   /** True when a stored credential exists but the provider rejected it. */
   readonly rejected?: boolean;
+  /**
+   * True when the connector runs without it (`credential_capture.required:
+   * false`). A missing or refused one then says nothing about the sign-in.
+   */
+  readonly optional?: boolean;
 }
 
 /**
@@ -1654,7 +1659,7 @@ function classifyOwnerPaused(ctx: ClassificationContext): ReturnType<Classificat
 }
 
 function classifyReadinessBlocked(ctx: ClassificationContext): ReturnType<ClassificationStep> {
-  const blocker = readinessBlockedCondition(ctx.conditions);
+  const blocker = readinessBlockedCondition(ctx.conditions, ctx.input);
   if (!blocker) {
     return null;
   }
@@ -2575,8 +2580,9 @@ function browserSessionRepairCapabilityUnknownCondition(reason: string): Connect
 function credentialsValidCondition(input: ComputeConnectionHealthInput): ConnectionHealthCondition {
   const reason = firstReasonCode(input);
   const credential = input.credential ?? null;
-  const credentialAbsent = credential?.capable === true && credential.present !== true;
-  const credentialRejectedDurably = credential?.capable === true && credential.rejected === true;
+  const credentialNeeded = credential?.capable === true && credential.optional !== true;
+  const credentialAbsent = credentialNeeded && credential.present !== true;
+  const credentialRejectedDurably = credentialNeeded && credential.rejected === true;
   const browserSessionRepairProven = browserSessionRepairAuthorized(input);
   // A connector that authenticates to no provider has no credential to probe.
   // Answered before every other branch because for these connections the
@@ -3956,9 +3962,23 @@ function containsSecretLike(value: string | null | undefined): boolean {
   return SECRET_CONDITION_PATTERN.test(value) || LONG_OPAQUE_CONDITION_PATTERN.test(value);
 }
 
-function readinessBlockedCondition(conditions: readonly ConnectionHealthCondition[]): ConnectionHealthCondition | null {
-  const conditionSet = indexConditions(conditions);
-  if (conditionSet.get("CollectionSucceeded")?.status === "true") {
+/**
+ * A successful run outranks every blocker except one: a required saved sign-in
+ * or key that is gone or refused, so the next run cannot start. A source that
+ * another computer collects keeps its sign-in there.
+ */
+function readinessBlockedCondition(
+  conditions: readonly ConnectionHealthCondition[],
+  input: ComputeConnectionHealthInput
+): ConnectionHealthCondition | null {
+  const succeeded = indexConditions(conditions).get("CollectionSucceeded")?.status === "true";
+  const credential = input.credential ?? null;
+  const savedSignInGone =
+    input.localDeviceBacked !== true &&
+    credential?.capable === true &&
+    credential.optional !== true &&
+    (credential.rejected === true || credential.present !== true);
+  if (succeeded && !savedSignInGone) {
     return null;
   }
   return (
@@ -3966,7 +3986,7 @@ function readinessBlockedCondition(conditions: readonly ConnectionHealthConditio
       (item) =>
         item.status === "false" &&
         item.severity === "blocked" &&
-        (item.type === "CredentialsValid" || item.type === "RuntimeAvailable")
+        (item.type === "CredentialsValid" || (!succeeded && item.type === "RuntimeAvailable"))
     ) ?? null
   );
 }
