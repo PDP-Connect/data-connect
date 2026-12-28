@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { setTimeout } from "node:timers/promises";
+import { setTimeout, setImmediate as yieldImmediate } from "node:timers/promises";
 
 import { validateResponse } from "@pdpp/reference-contract";
 
@@ -34,6 +34,7 @@ import {
   getConnectorSummaryEvidence,
   reconcileDirtyConnectorSummaryEvidence,
 } from "../server/connector-summary-read-model.ts";
+import { withConnectorInstanceWrite } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { fingerprintDeviceAttemptManifest } from "../server/device-ingest-attempt-context.ts";
 import { startServer } from "../server/index.ts";
@@ -45,7 +46,7 @@ import {
 import { __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
 import { detachFromRequest, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { __setPostgresAdmissionLockedPhaseHookForTest } from "../server/postgres-records.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
 import {
   getConnectorDetail,
@@ -67,6 +68,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { duringLongIndexStep } from "./helpers/during-long-index-step.ts";
 const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
@@ -1053,6 +1055,32 @@ laneTest("every projection that shows a connector's collected report carries its
     "every embedded health carries its projection's as-of"
   );
   assert.deepEqual(diagnostics.health.coverage_as_of, summary?.coverage_as_of, "one as-of across the projections");
+});
+
+test("the older split terminal report is stored while an index step holds its source [real PostgreSQL]", {
+  skip: POSTGRES_SKIP,
+  timeout: 30_000,
+}, async () => {
+  await withLane("postgres", async (lane) => {
+    const id = lane.enrolled.connector_instance_id;
+    const body = {
+      connector_id: CONNECTOR_ID,
+      run_id: "run-old",
+      source_instance_id: lane.enrolled.source_instance_id,
+      streams: [{ coverage_statuses: ["collected"], stream: "sessions" }],
+    };
+    const reported = await duringLongIndexStep(
+      (held) =>
+        withConnectorInstanceWrite(
+          id,
+          () => withPostgresTransaction(held, { lockConnectorInstanceId: id }),
+          undefined,
+          { background: true, phase: "semantic-backfill" }
+        ),
+      () => postJson(sourceUrl(lane, "/terminal-collection"), body, authHeaders(lane))
+    );
+    assert.equal(reported.status, 201, JSON.stringify(reported.body));
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2702,6 +2730,48 @@ test("a record transaction and a terminal commit for one connection serialize wi
       proofRevision > before.revision + 1,
       `run B's revision ${proofRevision} follows the record's revision ${before.revision + 1}`
     );
+  });
+});
+
+// Exception: reads pg_locks during the wait. Another server process takes no part in this one's writer queue, so only
+// the source's database lock orders the commit behind it.
+test("a terminal commit waits for the source lock that another connection holds [real PostgreSQL]", {
+  skip: POSTGRES_SKIP,
+  timeout: 30_000,
+}, async () => {
+  await withLane("postgres", async (lane) => {
+    await commitProof(lane, "run-a");
+    const proof = await buildProof(lane, "run-b");
+    const held = gate();
+    const release = gate();
+    const holder = withPostgresTransaction(
+      async () => {
+        held.open();
+        await release.wait;
+      },
+      { lockConnectorInstanceId: lane.enrolled.connector_instance_id }
+    );
+    try {
+      await held.wait;
+      const terminal = commitTerminalRun(proof);
+      terminal.catch(() => undefined);
+      let waiting = 0;
+      for (let attempt = 0; attempt < 100 && waiting === 0; attempt += 1) {
+        const [row] = await sql(
+          lane,
+          "",
+          "SELECT COUNT(*)::integer AS n FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+        );
+        waiting = Number(row?.n ?? 0);
+        if (waiting === 0) await yieldImmediate();
+      }
+      assert.ok(waiting > 0, "the commit's transaction waits for the source lock");
+      release.open();
+      assert.equal((await terminal).replayed, false);
+    } finally {
+      release.open();
+      await holder;
+    }
   });
 });
 

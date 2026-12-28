@@ -471,7 +471,7 @@ export async function commitLegacyTerminalCollection(input: {
     return true;
   };
   if (isPostgresStorageBackend()) {
-    return await withPostgresTransaction(
+    const commit = () => withPostgresTransaction(
       async (client) => {
         const existing = await client.query<{ data_json: unknown }>(
           "SELECT data_json FROM spine_events WHERE event_id = $1",
@@ -490,6 +490,8 @@ export async function commitLegacyTerminalCollection(input: {
       },
       { lockConnectorInstanceId: input.connectorInstanceId }
     );
+    // The same place in the source's writer queue as `commitTerminalRun`, for the same reason.
+    return await withConnectorInstanceControlPlaneWrite(input.connectorInstanceId, commit);
   }
   const db = getDb();
   db.exec("BEGIN IMMEDIATE");
