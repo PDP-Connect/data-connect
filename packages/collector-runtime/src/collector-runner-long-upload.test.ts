@@ -217,6 +217,14 @@ test("an upload whose file cannot be looked up does not stop a run from reading 
     spool,
   });
 
+  // The run must find the upload still waiting, however long this test takes to reach it.
+  const db = new DatabaseSync(queuePath);
+  db.prepare("UPDATE local_device_outbox SET next_attempt_at = ? WHERE id = ?").run(
+    "9999-01-01T00:00:00.000Z",
+    upload.outboxId
+  );
+  db.close();
+
   const result = await runCollectorConnector(config);
 
   assert.equal(taken().length, 3, "the run read its source and sent what it read");
