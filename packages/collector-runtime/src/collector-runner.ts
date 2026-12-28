@@ -4271,10 +4271,10 @@ async function sendBlobUploadItem(item: LocalDeviceOutboxItem, deps: SendOutboxI
       throw new Error(`blob upload integrity mismatch for ${item.id}`);
     }
   } catch (error) {
-    if (isClosedFileError(fileError)) {
-      throw new LocalDeviceBlobSpoolUnreadableError(payload.sha256, { cause: fileError });
-    }
-    throw error;
+    // The read's own failure says more than what the upload made of it.
+    throw isClosedFileError(fileError)
+      ? new LocalDeviceBlobSpoolUnreadableError(payload.sha256, { cause: fileError })
+      : error;
   } finally {
     // Destroying a fully-consumed stream is a no-op, so this is safe on the
     // success path too. It never touches the spooled body — only this reader.

@@ -295,7 +295,6 @@ describe("blob_upload drain", () => {
       return { sha256: args.sha256, size_bytes: args.sizeBytes };
     };
 
-    const pauses: number[] = [];
     // More tries than the attempts that give up any other item.
     for (let tries = 0; tries <= policy.maxAttempts; tries += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: one drain after another
