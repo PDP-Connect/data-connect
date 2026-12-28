@@ -59,14 +59,12 @@ import type {
   HeartbeatLastError,
   HeartbeatOutboxDiagnostics,
   HeartbeatReadingDiagnostics,
-  IngestBatchReceipt,
   SourceInstanceStateResponse,
   TerminalCollectionFact,
   TerminalCoverageFact,
   TerminalRunCommitRequest,
 } from "./local-device-client.ts";
 import {
-  accountsForEveryRecord,
   LocalDeviceClient,
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
@@ -78,6 +76,7 @@ import {
   buildLocalDeviceRecordEnvelope,
   canonicalRecordKey,
   hashCanonicalJson,
+  ingestWireRecord,
   isConditionalRecord,
   recordConditions,
   recordDeliveryDigests,
@@ -92,6 +91,13 @@ import type {
 } from "./local-device-outbox.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox, SERVER_PAUSE_MARK } from "./local-device-outbox.ts";
 import { LocalObservationStoreError } from "./observation-store.ts";
+import {
+  DEFAULT_INGEST_REQUEST_LIMITS,
+  type IngestRequestLimits,
+  RecordsHeldBackError,
+  requestBytes,
+  sendRecordBatch,
+} from "./record-batch-send.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
 import type { ConnectorPlacementInput, RuntimeBindingName } from "./runtime-capabilities.ts";
 import { assertPlacementOrThrow, COLLECTOR_RUNTIME_CAPABILITIES } from "./runtime-capabilities.ts";
@@ -432,6 +438,7 @@ export function autoPruneSucceededOutbox(input: {
   }
   const result = input.outbox.pruneSent({
     dryRun: false,
+    keepSetAside: true,
     keepBytes: input.policy.keepRecentBytes,
     keepCount: input.policy.keepRecentCount,
     sourceInstanceId: input.sourceInstanceId,
@@ -784,6 +791,13 @@ export interface CollectorRunConfig {
    */
   collectorHolderId?: string;
   connector: CollectorConnectorSpec;
+  /** Other request limits than {@link DEFAULT_INGEST_REQUEST_LIMITS}, for tests. No command sets them. */
+  ingestLimits?: IngestRequestLimits;
+  /**
+   * Ids of queued rows of which the caller holds a copy, as `recover --apply` does. Only in these rows may a record
+   * over the server's own limit be given up. Without it such a record stays in the queue.
+   */
+  copiedRowIds?: ReadonlySet<string>;
   deviceId: string;
   deviceToken: string;
   /**
@@ -1064,6 +1078,8 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
         client,
         connectorId: config.connector.connector_id,
+        ...(config.copiedRowIds ? { copiedRowIds: config.copiedRowIds } : {}),
+        ...(config.ingestLimits ? { ingestLimits: config.ingestLimits } : {}),
         holderId,
         outbox,
         pacing,
@@ -2021,6 +2037,18 @@ async function streamConnectorIntoOutbox(
   let done: Extract<EmittedMessage, { type: "DONE" }> | null = null;
   let scanBudgetExceeded = false;
   const newBatchBudgetUsed = (): boolean => batchesWithNewRecords >= input.policy.maxEnqueuedBatchesPerRun;
+  // The size of the request that carries the waiting batch: everything around the records, then each record and a comma.
+  const emptyRequestBytes = requestBytes(
+    buildLocalDeviceIngestBatchRequest({
+      batchId: `local-batch:${"0".repeat(64)}`,
+      batchSeq: Number.MAX_SAFE_INTEGER,
+      connectorId: input.config.connector.connector_id,
+      deviceId: input.config.deviceId,
+      records: [],
+      sourceInstanceId: input.config.sourceInstanceId,
+    })
+  );
+  let pendingBytes = emptyRequestBytes;
   const flushPendingBatch = (): void => {
     if (pendingRecords.length === 0) {
       return;
@@ -2036,6 +2064,7 @@ async function streamConnectorIntoOutbox(
     pendingRecords = [];
     pendingRecordIds.clear();
     pendingHasNewRecord = false;
+    pendingBytes = emptyRequestBytes;
     const batchId = buildOutboxBatchId({
       batchSeq,
       connectorId: input.config.connector.connector_id,
@@ -2116,6 +2145,16 @@ async function streamConnectorIntoOutbox(
   };
 
   const addToBatch = (record: Extract<EmittedMessage, { type: "RECORD" }>, recordId: string, isNew = false): void => {
+    const bytes =
+      requestBytes(ingestWireRecord({ ...record, record_key: canonicalRecordKey(record.key) })) + ",".length;
+    const { maxBatchBytes } = input.config.ingestLimits ?? DEFAULT_INGEST_REQUEST_LIMITS;
+    if (pendingRecords.length > 0 && pendingBytes + bytes > maxBatchBytes) {
+      flushPendingBatch();
+      if (pendingRecords.length > 0) {
+        return; // The run's batch limit is used up. The next run reads this record again.
+      }
+    }
+    pendingBytes += bytes;
     pendingRecords.push(record);
     pendingRecordIds.add(recordId);
     pendingHasNewRecord ||= isNew;
@@ -2839,7 +2878,9 @@ async function maybeCommitCheckpoint(input: {
     ...(input.config.abortSignal ? { abortSignal: input.config.abortSignal } : {}),
     client: input.client,
     connectorId: input.config.connector.connector_id,
+    ...(input.config.copiedRowIds ? { copiedRowIds: input.config.copiedRowIds } : {}),
     holderId: input.holderId,
+    ...(input.config.ingestLimits ? { ingestLimits: input.config.ingestLimits } : {}),
     outbox: input.outbox,
     pacing: input.pacing,
     policy: input.policy,
@@ -3382,6 +3423,10 @@ export interface DrainCollectorOutboxInput {
   client: Pick<LocalDeviceClient, "ackLocalCollectorGap" | "ingestBatch" | "putSourceInstanceState"> &
     Partial<Pick<LocalDeviceClient, "commitTerminalRun" | "getSourceInstanceState" | "putSourceInstanceStateChanges">>;
   connectorId: string;
+  /** See {@link CollectorRunConfig.copiedRowIds}. */
+  copiedRowIds?: ReadonlySet<string>;
+  /** See {@link CollectorRunConfig.ingestLimits}. */
+  ingestLimits?: IngestRequestLimits;
   holderId: string;
   outbox: LocalDeviceOutbox;
   /** Pass the same object to several drains to keep a pause across them. */
@@ -3897,11 +3942,21 @@ async function drainClaimedOutboxItem(
     await assertServerStoresStateChanges(input, current);
     const {
       recordsRefused = 0,
+      recordsSetAside = 0,
       stateApplied,
       terminalAck,
     } = await sendOutboxItem(input.client, current, {
+      beforeIngestRequest: () =>
+        input.outbox.extendLease({
+          holder: input.holderId,
+          id: item.id,
+          leaseEpoch: item.lease_epoch,
+          leaseMs: input.policy.leaseMs,
+        }),
       ...(input.blobUpload ? { blobUpload: input.blobUpload } : {}),
       ...(input.spool ? { spool: input.spool } : {}),
+      ingestLimits: input.ingestLimits,
+      setAside: input.copiedRowIds?.has(current.id) === true,
     });
     const changes = queuedStateChanges(current);
     if (
@@ -3923,6 +3978,7 @@ async function drainClaimedOutboxItem(
       id: current.id,
       leaseEpoch: current.lease_epoch,
       recordsRefused,
+      recordsSetAside,
       ...(terminalAck ? { terminalAck } : {}),
     });
     result.sent += 1;
@@ -4028,6 +4084,7 @@ function failOutboxItem(
     const isTerminal =
       isRefusedStateChange(item, error) ||
       error instanceof OutboxPayloadShapeError ||
+      error instanceof RecordsHeldBackError ||
       // The spooled bytes are gone. No retry can reproduce them, so fail fast
       // to a dead-letter where the loss is visible and attributable rather
       // than burning attempts against an absent path.
@@ -4083,7 +4140,12 @@ class OutboxPayloadShapeError extends Error {
 const DEFAULT_GAP_RETRY_BACKOFF_MS = 15 * 60_000;
 
 interface SendOutboxItemDeps {
+  /** Runs before each request of a record batch: one queued batch can take several. */
+  beforeIngestRequest?: () => void;
   blobUpload?: DrainBlobUploadFn;
+  ingestLimits?: IngestRequestLimits | undefined;
+  /** A record over the server's own limit may be given up: the caller holds a copy of the row. */
+  setAside?: boolean;
   spool?: LocalDeviceBlobSpool;
 }
 
@@ -4103,6 +4165,8 @@ function terminalRunAck(response: Awaited<ReturnType<LocalDeviceClient["commitTe
 
 interface SentOutboxItem {
   recordsRefused?: number;
+  /** Records given up as too large for the server. The queued row is their only copy besides the command's. */
+  recordsSetAside?: number;
   /** For a part of a state change: whether the server has applied the change. */
   stateApplied?: boolean;
   terminalAck?: TerminalRunAck;
@@ -4138,17 +4202,11 @@ async function sendOutboxItem(
     if (payload.records.length === 0) {
       throw new OutboxPayloadShapeError(`record_batch payload has no records: ${item.id}`);
     }
-    const request = buildLocalDeviceIngestBatchRequest({
-      batchId: payload.batchId,
-      batchSeq: payload.batchSeq,
-      connectorId: payload.connectorId,
-      deviceId: payload.deviceId,
-      records: payload.records,
-      sourceInstanceId: payload.sourceInstanceId,
+    return await sendRecordBatch(client, payload, {
+      beforeRequest: deps.beforeIngestRequest,
+      limits: deps.ingestLimits,
+      setAside: deps.setAside === true,
     });
-    const receipt = await client.ingestBatch(request);
-    assertAcceptedIngestBatchReceipt(receipt, request.records.length);
-    return { recordsRefused: receipt.rejected_record_count };
   }
   if (item.kind === "checkpoint") {
     return await sendCheckpointItem(client, item);
@@ -4184,16 +4242,6 @@ async function sendOutboxItem(
     return {};
   }
   throw new OutboxPayloadShapeError(`unsupported outbox kind ${item.kind} for id ${item.id}`);
-}
-
-function assertAcceptedIngestBatchReceipt(receipt: IngestBatchReceipt, submittedRecordCount: number): void {
-  if (
-    receipt?.object !== "device_ingest_batch_result" ||
-    receipt.status !== "accepted" ||
-    !accountsForEveryRecord(receipt, submittedRecordCount)
-  ) {
-    throw new LocalDeviceReceiptValidationError("device ingest batch response does not account for every record");
-  }
 }
 
 /**

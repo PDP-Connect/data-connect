@@ -34,6 +34,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statfsSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -81,6 +82,7 @@ import {
   COLLECTOR_PROTOCOL_VERSION,
   COLLECTOR_RUNTIME_CAPABILITIES,
   type CollectorConnectorSpec,
+  type CollectorRunConfig,
   collectorScopeFingerprint,
   createBundledConnectorRegistry,
   deriveLocalCollectorLifecycleState,
@@ -381,6 +383,10 @@ export interface CliOptions {
   args?: string[];
   baseUrl: string;
   code?: string;
+  /** Set by `recover --apply`: ids of the queued rows that its copy holds. Not a flag. */
+  copiedRowIds?: Set<string>;
+  /** Other request limits than the collector's own, for tests. Not a flag. */
+  ingestLimits?: CollectorRunConfig["ingestLimits"];
   command:
     | "enroll"
     | "run"
@@ -858,6 +864,8 @@ export async function runCollectorOnce(options: CliOptions): Promise<CollectorRu
       deviceToken: options.deviceToken,
       executionRoot: resolveExecutionRoot(spec),
       ...(reporter ? { onMessage: reporter.onMessage } : {}),
+      ...(options.copiedRowIds ? { copiedRowIds: options.copiedRowIds } : {}),
+      ...(options.ingestLimits ? { ingestLimits: options.ingestLimits } : {}),
       ...(options.maxEnqueuedBatchesPerRun === undefined
         ? {}
         : { outboxPolicy: { maxEnqueuedBatchesPerRun: options.maxEnqueuedBatchesPerRun } }),
@@ -2341,7 +2349,15 @@ export function retryLocalOutboxDeadLetters(options: CliOptions): RetryDeadLette
       options.sourceInstanceId ? { sourceInstanceId: options.sourceInstanceId } : {}
     );
     const dryRun = !options.apply;
-    const backupPath = dryRun ? null : backupSqliteDb(outbox, dbPath, "retry-dead-letters");
+    let backupPath: string | null = null;
+    if (!dryRun) {
+      assertQueueCopyFits(dbPath);
+      // Listed before the copy is made, so that each of them is in it.
+      for (const id of options.copiedRowIds ? outbox.unsentRecordBatchIds(options.sourceInstanceId) : []) {
+        options.copiedRowIds?.add(id);
+      }
+      backupPath = backupSqliteDb(outbox, dbPath, "retry-dead-letters");
+    }
     const result = outbox.requeueDeadLetters({
       dryRun,
       ...(options.deadLetterKind ? { kind: options.deadLetterKind } : {}),
@@ -3349,7 +3365,11 @@ export async function recoverLocalCollector(
     };
   }
 
-  const retryApply = hasDeadLetters(statusBefore) ? retryDeadLetters({ ...resolvedOptions, apply: true }) : null;
+  // What the copy made here holds: only there may a record too large for the server be given up.
+  const copiedRowIds = new Set<string>();
+  const retryApply = hasDeadLetters(statusBefore)
+    ? retryDeadLetters({ ...resolvedOptions, apply: true, copiedRowIds })
+    : null;
   const maxPasses = options.maxDrainPasses ?? RECOVER_DEFAULT_MAX_DRAIN_PASSES;
   const runs: LocalCollectorRunOutput[] = [];
   let statusAfter = inspectStatus(resolvedOptions);
@@ -3358,7 +3378,7 @@ export async function recoverLocalCollector(
 
   for (let attempt = 0; attempt < maxPasses; attempt += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
-    const run = summarizeRunResultForCli(await runOnce(resolvedOptions));
+    const run = summarizeRunResultForCli(await runOnce({ ...resolvedOptions, copiedRowIds }));
     runs.push(run);
     statusAfter = inspectStatus(resolvedOptions);
     const openWork = outboxOpenWork(statusAfter);
@@ -3717,6 +3737,49 @@ function compactAppliedNote(result: LocalDeviceOutboxCompactResult, nonSucceeded
     `(${result.before.pageCount} → ${result.after.pageCount} pages).${forcedNote} ` +
     `Run \`${collectorCommand("status")}\` to confirm the new outbox size.`
   );
+}
+
+const KEEP_FREE_SETTING = "PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES";
+/** Left free by default: this share of the disk, and never less than the floor. */
+const KEEP_FREE_SHARE = 0.02;
+const KEEP_FREE_FLOOR_BYTES = 2 * 1024 * 1024 * 1024;
+
+/**
+ * Throws unless a full copy of the queue fits next to it and leaves the reserve free. The setting gives the reserve
+ * in bytes; 0 turns the check off. A disk that does not tell its free space counts as not fitting: the copy could
+ * fill it.
+ */
+export function assertQueueCopyFits(
+  dbPath: string,
+  env: NodeJS.ProcessEnv = process.env,
+  readDisk: (path: string) => { bavail: number; blocks: number; bsize: number } = statfsSync
+): void {
+  const setting = env[KEEP_FREE_SETTING]?.trim();
+  const given = setting ? Number(setting) : null;
+  if (given !== null && !(Number.isSafeInteger(given) && given >= 0)) {
+    throw new CollectorUsageError(`${KEEP_FREE_SETTING} must be a whole number of bytes, not "${setting}"`);
+  }
+  if (given === 0) {
+    return;
+  }
+  const unchanged = "Nothing was changed.";
+  let disk: { bavail: number; blocks: number; bsize: number };
+  try {
+    disk = readDisk(dirname(dbPath));
+  } catch (error) {
+    throw new CollectorUsageError(
+      `The free space of the disk that holds the queue cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown"}), so no copy of the queue was made. ${unchanged} Set ${KEEP_FREE_SETTING}=0 to copy it without this check.`
+    );
+  }
+  const walPath = `${dbPath}-wal`;
+  const needed = statSync(dbPath).size + (existsSync(walPath) ? statSync(walPath).size : 0);
+  const free = disk.bavail * disk.bsize;
+  const reserve = given ?? Math.max(KEEP_FREE_FLOOR_BYTES, Math.ceil(disk.blocks * disk.bsize * KEEP_FREE_SHARE));
+  if (free - needed < reserve) {
+    throw new CollectorUsageError(
+      `Not enough free disk space: a copy of the queue needs ${needed} bytes, ${free} are free, and ${reserve} must stay free. ${unchanged} Free some space, or set ${KEEP_FREE_SETTING} to the bytes to keep free.`
+    );
+  }
 }
 
 function backupSqliteDb(outbox: Pick<LocalDeviceOutbox, "backupTo">, dbPath: string, label: string): string {

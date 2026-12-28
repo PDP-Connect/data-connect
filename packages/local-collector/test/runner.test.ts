@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import { acquireCollectorRunLock } from "../../collector-runtime/src/collector-r
 import { LocalDeviceClient, type TerminalRunCommitRequest } from "@pdpp/collector-runtime/local-device-client";
 import { canonicalTerminalRunCommitEnvelope } from "@pdpp/collector-runtime/local-device-envelope";
 import {
+  assertQueueCopyFits,
   // The concrete bundled-connector registry is assembled at the composition
   // root (the bin) from connector-owned definitions; the src runtime is
   // connector-agnostic. These imports moved here from `../src/runner.ts` when
@@ -2200,6 +2201,77 @@ for (const testCase of LOGOUT_CASES) {
     });
   });
 }
+
+test("recover --apply changes nothing when a full copy of the queue does not fit", async () => {
+  const path = await tempOutboxPath();
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    outbox.enqueue({ id: "held", kind: "record_batch", payload: { ok: true }, sourceInstanceId: "src-1" });
+    const [claim] = outbox.claimReady({ holder: "worker-a", leaseMs: 60_000, sourceInstanceId: "src-1" });
+    assert.ok(claim);
+    outbox.deadLetter({ error: "terminal", holder: "worker-a", id: claim.id, leaseEpoch: claim.lease_epoch });
+  } finally {
+    outbox.close();
+  }
+  const argv = ["recover", "--source-instance-id", "src-1", "--queue", path, "--apply"];
+  const handed: string[] = [];
+  const runOnce = async (options: CliOptions) => {
+    handed.push(...(options.copiedRowIds ?? []));
+    throw new Error("stop after the run is called");
+  };
+  const copies = () => readdirSync(dirname(path)).filter((name) => name.endsWith(".bak"));
+
+  const previous = process.env.PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES;
+  try {
+    // A reserve no disk has.
+    process.env.PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES = String(Number.MAX_SAFE_INTEGER);
+    await assert.rejects(
+      recoverLocalCollector(parseArgs(argv), { runOnce }),
+      /Not enough free disk space: a copy of the queue needs \d+ bytes.*Nothing was changed/
+    );
+    assert.deepEqual(copies(), []);
+    assert.deepEqual(handed, []);
+    assert.equal(inspectLocalOutboxStatus(parseArgs(argv)).outbox.counts.dead_letter, 1);
+
+    // With room for it, the run is told which rows the copy holds.
+    process.env.PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES = "1";
+    await assert.rejects(recoverLocalCollector(parseArgs(argv), { runOnce }), /stop after the run/);
+    assert.equal(copies().length, 1);
+    assert.deepEqual(handed, ["held"]);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES;
+    } else {
+      process.env.PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES = previous;
+    }
+  }
+});
+
+test("a copy of the queue must leave the reserve free", async () => {
+  const path = await tempOutboxPath();
+  writeFileSync(path, Buffer.alloc(1_000_000));
+  const GiB = 1024 * 1024 * 1024;
+  const disk = (total: number, free: number) => () => ({ bavail: free, blocks: total, bsize: 1 });
+  const setting = (value: string) => ({ PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES: value });
+  const refused = /Not enough free disk space/;
+
+  // By default 2% of the disk stays free, and never less than 2 GiB.
+  assert.throws(() => assertQueueCopyFits(path, {}, disk(10 * GiB, 2 * GiB + 999_999)), refused);
+  assertQueueCopyFits(path, {}, disk(10 * GiB, 2 * GiB + 1_000_000));
+  assert.throws(() => assertQueueCopyFits(path, {}, disk(500 * GiB, 10 * GiB)), refused);
+  assertQueueCopyFits(path, {}, disk(500 * GiB, 10 * GiB + 1_000_000));
+
+  assertQueueCopyFits(path, setting("5000"), disk(500 * GiB, 1_005_000));
+  assert.throws(() => assertQueueCopyFits(path, setting("5001"), disk(500 * GiB, 1_005_000)), refused);
+  assert.throws(() => assertQueueCopyFits(path, setting("75GB"), disk(500 * GiB, 400 * GiB)), /whole number of bytes/);
+
+  const unreadable = () => {
+    throw Object.assign(new Error("no statfs here"), { code: "ENOSYS" });
+  };
+  assert.throws(() => assertQueueCopyFits(path, {}, unreadable), /cannot be read \(ENOSYS\).*no copy/);
+  assert.throws(() => assertQueueCopyFits(path, setting("5000"), unreadable), /cannot be read/);
+  assertQueueCopyFits(path, setting("0"), unreadable);
+});
 
 test("local collector recover dry-run loads the matching source-instance profile queue", async () => {
   const profileDir = await tempDir();

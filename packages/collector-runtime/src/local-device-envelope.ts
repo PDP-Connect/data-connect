@@ -202,6 +202,20 @@ export function buildLocalDeviceRecordEnvelope(input: BuildLocalDeviceRecordEnve
   };
 }
 
+/** What an ingest request carries for one record. */
+export function ingestWireRecord(
+  record: Pick<LocalDeviceRecordEnvelope, "data" | "emitted_at" | "op" | "record_key" | "stream"> & RecordConditions
+): LocalDeviceIngestBatchRequest["records"][number] {
+  return {
+    data: record.data,
+    emitted_at: record.emitted_at,
+    ...(record.op === "delete" ? { op: record.op } : {}),
+    ...recordConditions(record),
+    record_key: record.record_key,
+    stream: record.stream,
+  };
+}
+
 /**
  * The one shipped envelope-to-wire boundary used by durable and legacy queue
  * senders. The idempotency hash deliberately covers the complete stored
@@ -229,14 +243,7 @@ export function buildLocalDeviceIngestBatchRequest(
       throw new Error("batch deviceId must match every record envelope");
     }
   }
-  const records = input.records.map((record) => ({
-    data: record.data,
-    emitted_at: record.emitted_at,
-    ...(record.op === "delete" ? { op: record.op } : {}),
-    ...recordConditions(record),
-    record_key: record.record_key,
-    stream: record.stream,
-  }));
+  const records = input.records.map(ingestWireRecord);
   return {
     batch_id: input.batchId,
     batch_seq: input.batchSeq,

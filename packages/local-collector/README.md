@@ -198,6 +198,16 @@ npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id>
 npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id> --apply
 ```
 
+Before `recover --apply` or `retry-dead-letters --apply` changes anything, it
+copies the queue file next to itself. It stops, and changes nothing, unless the
+copy fits and leaves 2% of the disk (at least 2 GiB) free. Set
+`PDPP_COLLECTOR_BACKUP_KEEP_FREE_BYTES` to keep a different number of bytes
+free; `0` turns the check off.
+
+A server takes at most 50 MiB in one request. A record larger than that waits in
+the queue, and the source reads nothing new, until `recover --apply` sets it
+aside: it is counted as refused, the copy holds it, and the source goes on.
+
 Low-level / scriptable primitives (unchanged, still supported):
 
 ```bash

@@ -211,6 +211,8 @@ export interface LocalDeviceOutboxPruneSentInput {
    * Must be a non-negative safe integer.
    */
   keepCount?: number;
+  /** Leave rows that hold a record the server never took. */
+  keepSetAside?: boolean;
   /**
    * Delete succeeded rows whose `acknowledged_at` (falling back to
    * `updated_at`) is strictly before this ISO timestamp. A value of
@@ -318,6 +320,8 @@ export interface RunStartPlace {
   storageEpoch: number;
 }
 
+/** Starts `last_error` of an acknowledged row that still holds a record the server never took. */
+const SET_ASIDE_MARK = "set aside:";
 /** Begins the `last_error` of a row that waits because the server named a time to wait. The next run reads it back. */
 export const SERVER_PAUSE_MARK = "the server asked to wait: ";
 
@@ -536,6 +540,8 @@ export class LocalDeviceOutbox {
     input: LocalDeviceOutboxLeaseInput & {
       /** Records of this batch that the server kept as refused instead of storing. */
       readonly recordsRefused?: number;
+      /** Records of this batch that were given up: the server never took them, and the row still holds them. */
+      readonly recordsSetAside?: number;
       readonly terminalAck?: TerminalRunAck;
     }
   ): void {
@@ -558,6 +564,11 @@ export class LocalDeviceOutbox {
         )
         .run(now, now, input.id, input.holder, input.leaseEpoch, now);
       assertOneChange(Number(result.changes), `local outbox lease not current for acknowledge: ${input.id}`);
+      if ((input.recordsSetAside ?? 0) > 0) {
+        this.#db
+          .prepare("UPDATE local_device_outbox SET last_error = ? WHERE id = ?")
+          .run(`${SET_ASIDE_MARK} ${input.recordsSetAside} record(s) larger than the server takes`, input.id);
+      }
       const row = this.#db
         .prepare("SELECT source_instance_id, kind, payload_json FROM local_device_outbox WHERE id = ?")
         .get(input.id);
@@ -979,6 +990,16 @@ export class LocalDeviceOutbox {
   }
 
   renewLease(input: LocalDeviceOutboxRenewInput): LocalDeviceOutboxItem {
+    this.extendLease(input);
+    const item = this.get(input.id);
+    if (!item) {
+      throw new Error(`local outbox item missing after renew: ${input.id}`);
+    }
+    return item;
+  }
+
+  /** {@link renewLease} without reading the row back: its content can be large. */
+  extendLease(input: LocalDeviceOutboxRenewInput): void {
     const now = this.#now();
     const leaseUntil = new Date(this.#clock().getTime() + input.leaseMs).toISOString();
     const result = this.#db
@@ -994,11 +1015,6 @@ export class LocalDeviceOutbox {
       )
       .run(leaseUntil, now, input.id, input.holder, input.leaseEpoch, now);
     assertOneChange(Number(result.changes), `local outbox lease not current for renew: ${input.id}`);
-    const item = this.get(input.id);
-    if (!item) {
-      throw new Error(`local outbox item missing after renew: ${input.id}`);
-    }
-    return item;
   }
 
   recoverExpiredLeases(input: { sourceInstanceId?: string } = {}): number {
@@ -1122,6 +1138,17 @@ export class LocalDeviceOutbox {
         )
         .get(id)
     );
+  }
+
+  /** The ids of one source's record batches that the server has not taken. */
+  unsentRecordBatchIds(sourceInstanceId?: string): string[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT id FROM local_device_outbox
+          WHERE kind = 'record_batch' AND status != 'succeeded'${sourceInstanceId ? " AND source_instance_id = ?" : ""}`
+      )
+      .all(...(sourceInstanceId ? [sourceInstanceId] : []));
+    return rows.flatMap((row) => (isRecord(row) && typeof row.id === "string" ? [row.id] : []));
   }
 
   backupTo(path: string): void {
@@ -1309,6 +1336,11 @@ export class LocalDeviceOutbox {
     // still holds open, so gap rows are never prune candidates.
     const clauses: string[] = ["status = 'succeeded'", "kind != 'gap'"];
     const params: (string | number)[] = [];
+
+    if (input.keepSetAside) {
+      clauses.push("(last_error IS NULL OR last_error NOT LIKE ?)");
+      params.push(`${SET_ASIDE_MARK}%`);
+    }
 
     if (input.sourceInstanceId) {
       clauses.push("source_instance_id = ?");
