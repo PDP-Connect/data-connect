@@ -8632,13 +8632,15 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
   }
 }
 
+const RETIRED_INDEX_DROP_WAIT_MS = 60_000;
+
 /**
  * Drop the indexes of RETIRED_INDEXES whose reads another index serves. DROP INDEX CONCURRENTLY blocks no read or
- * write; it waits for older transactions, for two seconds at most. One that could not go is tried again at the next
- * start, also when the interrupted drop left it invalid.
+ * write while it waits for older transactions. The wait is long on purpose: a drop that gives up leaves an index that
+ * serves nothing and still costs every write. Such a one is tried again at the next start.
  */
 async function dropRetiredIndexes(client: Client, handle: RunHistoryIndexBuildHandle, log: StorageLog): Promise<void> {
-  await client.query("SET lock_timeout = '2s'");
+  await client.query(`SET lock_timeout = ${RETIRED_INDEX_DROP_WAIT_MS}`);
   try {
     for (const index of RETIRED_INDEXES) {
       if (handle.requested) return;
