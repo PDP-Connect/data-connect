@@ -28,9 +28,10 @@ probe() {
 }
 # Cloudflare can publish a new name minutes after it hands it out. Its own name servers are asked first: this machine
 # remembers "unknown name", and would then miss the name when it comes. Only that answer means "wait"; any other
-# trouble with the question leaves the decision to the probe.
+# trouble with the question, its own time running out included, leaves the decision to the probe.
 name_is_out() {
-  node --input-type=module -e '
+  local rc=0
+  timeout 10 node --input-type=module -e '
     import { Resolver } from "node:dns/promises";
     const resolver = new Resolver({ timeout: 3000, tries: 2 });
     try {
@@ -40,7 +41,8 @@ name_is_out() {
       await resolver.resolve4(process.argv[1]);
     } catch (error) {
       if (error.code === "ENOTFOUND" || error.code === "ENODATA") process.exit(1);
-    }' "${1#https://}"
+    }' "${1#https://}" || rc=$?
+  [[ "$rc" != 1 ]]
 }
 stop_child() {
   if [[ -n "$1" ]]; then kill -TERM "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; fi
@@ -100,6 +102,16 @@ case "$command" in
     mv -f -- "$pidfile.tmp" "$pidfile"
     server="" tunnel="" sleeper=""
     nap() { sleep "$1" & sleeper=$!; wait "$sleeper" || true; sleeper=""; }
+    # A pause longer than a minute says each minute that it is still waiting.
+    pause() {
+      local left="$1"
+      while (( left > 60 )); do
+        nap 60
+        left=$((left - 60))
+        echo "still waiting: next try in ${left}s" >&2
+      done
+      nap "$left"
+    }
     cleanup() { rm -f -- "$host" "$host.tmp"; stop_child "$sleeper"; stop_child "$tunnel"; stop_child "$server"; rm -f -- "$pidfile"; }
     trap cleanup EXIT
     trap 'exit 0' TERM INT
@@ -129,8 +141,13 @@ case "$command" in
       if [[ -n "$origin" ]]; then
         # The name of a new address can come after many minutes, and a new address would start that wait again.
         limit=$((SECONDS + 1800))
+        said=$SECONDS
         until name_is_out "$origin" && probe "$origin"; do
           if ! kill -0 "$tunnel" 2>/dev/null || (( SECONDS >= limit )); then origin=""; break; fi
+          if (( SECONDS - said >= 60 )); then
+            echo "still waiting for the public address to answer" >&2
+            said=$SECONDS
+          fi
           sleep 2
         done
       fi
@@ -139,8 +156,8 @@ case "$command" in
         echo "public readiness failed ${status:-without HTTP status}; retry in ${backoff}s" >&2
         stop_child "$tunnel"
         tunnel=""
-        nap "$backoff"
-        backoff=$((backoff < 450 ? backoff * 2 : 900))
+        pause "$backoff"
+        backoff=$((backoff < 150 ? backoff * 2 : 300))
         continue
       fi
       backoff=30
