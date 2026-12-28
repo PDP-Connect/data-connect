@@ -446,6 +446,21 @@ function reportsRetryable(connectorError: unknown): boolean {
   return Boolean(error) && typeof error === "object" && !Array.isArray(error) && (error as { retryable?: unknown }).retryable === true;
 }
 
+/**
+ * A run's connector error as one object, from the flat `connector_error_*` fields its terminal event and its status carry.
+ * Every page reads it this way: the bare message hides the identifier it names, and dropping the retry flag lets the
+ * message's words ask for a sign-in that a page holding the flag does not.
+ */
+export function flatConnectorError(data: object | null | undefined): Record<string, unknown> | undefined {
+  const fields = (data ?? {}) as Record<string, unknown>;
+  const code = typeof fields.connector_error_code === "string" && fields.connector_error_code ? fields.connector_error_code : null;
+  const message = typeof fields.connector_error_message === "string" && fields.connector_error_message ? fields.connector_error_message : null;
+  const hint = displayRecoveryHint(fields.connector_error_recovery_hint);
+  const retryable = typeof fields.connector_error_retryable === "boolean" ? fields.connector_error_retryable : undefined;
+  if (!(code || message || hint)) return undefined;
+  return { code, message, ...(retryable === undefined ? {} : { retryable }), ...(hint ? { recovery_hint: hint } : {}) };
+}
+
 /** The one rule for what a source saved: a username and password is a sign-in, any other saved secret is a key. */
 export function isSavedKey(credentialKind: string | null | undefined): boolean {
   return Boolean(credentialKind) && credentialKind !== "username_password";
