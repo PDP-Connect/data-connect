@@ -21,7 +21,7 @@ const status = {
 } as unknown as ConnectionSetupStatus;
 
 const page = (terminal: object) =>
-  firstSyncOutcome(status, "Northwind", { connectorError: flatConnectorError(terminal), failureReason: "connector_reported_failed", runStatus: "failed" });
+  firstSyncOutcome(status, "Northwind", { kinds: null, schedule: undefined, connectorError: flatConnectorError(terminal), failureReason: "connector_reported_failed", runStatus: "failed" });
 
 test("a refused key is named as refused when the run carries only the connector's message", () => {
   const outcome = page({ connector_error_message: "northwind_auth_failed", connector_error_retryable: false });
