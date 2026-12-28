@@ -8380,6 +8380,7 @@ export function wasPlacementTimeIndexSeenValid(): boolean {
 
 /** Forget what isPostgresReadIndexValid remembered (tests that build or drop an index). */
 export function forgetPostgresReadIndexValidity(): void {
+  placementTimeIndexSeenValid = false;
   readPathIndexValidity.clear();
 }
 
