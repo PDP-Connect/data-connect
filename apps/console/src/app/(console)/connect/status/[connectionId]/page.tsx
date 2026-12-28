@@ -36,6 +36,7 @@ import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
+import { DeleteUnfinishedSetup } from "./delete-unfinished-setup.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { appsThatRead } from "./no-app-connected.ts";
@@ -283,6 +284,7 @@ export default async function ConnectionSetupStatusPage({
         resumeAction={resumeConnectionAction}
         retryAction={retryAction}
         retryFailed={firstValue(query.retry) === "failed"}
+        below={<DeleteUnfinishedSetup holdsRecords={Boolean(outcome.collected?.length)} name={name} serviceName={serviceName} status={status} />}
       />
     </RecordroomShellWithPalette>
   );
