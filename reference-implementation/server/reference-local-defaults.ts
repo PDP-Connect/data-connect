@@ -106,9 +106,15 @@ export const REUSED_OWNER_BEARER_CLIENT_IDS: readonly string[] = Object.freeze([
   CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
 ]);
 
-/** Built-in names stay with the built-in keys: compared without case and without outer or repeated spaces. */
+/**
+ * Built-in names stay with the built-in keys: compared as they read, so without case, without outer or repeated
+ * spaces, without invisible characters and with look-alike forms (full-width letters, ligatures) folded.
+ */
 export function isBuiltInClientName(name: unknown, clientId?: string): boolean {
-  const plain = (value: unknown) => (typeof value === "string" ? value.trim().replace(/\s+/gu, " ").toLowerCase() : "");
+  const plain = (value: unknown) =>
+    typeof value === "string"
+      ? value.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim().replace(/\s+/gu, " ").toLowerCase()
+      : "";
   return DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS.some(
     (client) => client.client_id !== clientId && [CONSOLE_OWNER_CLIENT_ID, CONNECTOR_RUNTIME_OWNER_CLIENT_ID, "pdpp_cli"].includes(client.client_id) && plain(client.metadata.client_name) === plain(name)
   );

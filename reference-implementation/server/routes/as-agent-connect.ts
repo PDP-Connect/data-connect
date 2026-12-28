@@ -27,6 +27,7 @@ import { introspect, parsePendingConsentRequestUri, pendingRowNamesPerson } from
 import { normalizeAbsentOnlyExpiry } from "../core-source-authorization.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { isBuiltInClientName } from "../reference-local-defaults.ts";
 import { accessTokenFor, storedAccessTokenId } from "../stores/access-token-store.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -1017,7 +1018,9 @@ async function resolveRequestUri(
   const clientName =
     typeof req.body?.client_name === "string" && req.body.client_name.trim() ? req.body.client_name.trim() : "DataConnect command line";
   const effectiveClientId = clientId ?? ctx.pdppCliDefaultClientId;
-  const staged = await ctx.initiateNativeGrant({ baseUrl, clientId: effectiveClientId, clientName });
+  // A built-in name is not another client's to use: it is shown by its id.
+  const shownName = isBuiltInClientName(clientName, effectiveClientId) ? effectiveClientId : clientName;
+  const staged = await ctx.initiateNativeGrant({ baseUrl, clientId: effectiveClientId, clientName: shownName });
   if (!staged) {
     return null;
   }

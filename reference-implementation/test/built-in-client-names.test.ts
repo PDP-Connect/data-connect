@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerDynamicClient, updateRegisteredClientName } from "../server/auth.ts";
+import { buildCimdRegisteredClient } from "../server/cimd.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { mountAsAgentConnect } from "../server/routes/as-agent-connect.ts";
 
 const REFUSED = { code: "invalid_client_metadata" };
 /** Each built-in name as it is, and with other case and spaces. */
@@ -15,6 +17,10 @@ const NAMES = [
   "  dataconnect   COMMAND line ",
   "DATACONNECT WEB PAGES",
   "DataConnect  Syncs",
+  // Full-width letters, an invisible space inside a word, and a direction mark.
+  "\uff24\uff41\uff54\uff41Connect syncs",
+  "Data\u200bConnect syncs",
+  "\u200eDataConnect web pages\u00ad",
 ];
 
 test("built-in names stay with the built-in keys, at registration and at rename", async () => {
@@ -44,4 +50,28 @@ test("built-in names stay with the built-in keys, at registration and at rename"
   } finally {
     closeDb();
   }
+});
+
+test("an app's own document cannot take a built-in name", () => {
+  const clientId = "https://invented.example/app.json";
+  const shown = (client_name: string) => buildCimdRegisteredClient(clientId, { client_id: clientId, client_name, redirect_uris: [] }).metadata.client_name;
+  for (const name of NAMES) assert.equal(shown(name), null, name);
+  assert.equal(shown("Invented app"), "Invented app");
+});
+
+test("a connect request under a built-in name is shown by its client id, not refused", async () => {
+  const staged: string[] = [];
+  let handler: ((req: unknown, res: unknown) => Promise<unknown>) | undefined;
+  mountAsAgentConnect({ post: (_path: string, route: never) => { handler = route; } } as never, {
+    handleError: (_res: unknown, err: unknown) => { throw err; },
+    // Stops the request here: only the name it would be shown under matters.
+    initiateNativeGrant: ({ clientName }: { clientName: string }) => { staged.push(clientName); return Promise.resolve(null); },
+    pdppCliDefaultClientId: "pdpp_cli",
+    pdppError: () => undefined,
+    resolveBaseUrl: () => "http://as.invalid",
+  } as never);
+  assert.ok(handler);
+  await handler({ body: { client_id: "cli_invented", client_name: "DataConnect command line" } }, {});
+  await handler({ body: {} }, {});
+  assert.deepEqual(staged, ["cli_invented", "DataConnect command line"], "the command line keeps its own name");
 });
