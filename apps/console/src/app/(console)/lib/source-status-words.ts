@@ -11,7 +11,7 @@ import { classifyKnownGaps, normalizeKnownGaps, SET_ASIDE_GAP_REASON, type Known
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, STOPPED_REASONS, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -567,6 +567,13 @@ function lifecycleRow(
     return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", Boolean(requiredAction)) : row;
   }
   if (resolver === "setup_in_progress") {
+    // A setup the person stopped waits for nothing: it is not theirs to finish, only theirs to start again.
+    const reason = source.last_run?.failure_reason ?? source.last_run?.terminal_reason ?? "";
+    if (STOPPED_REASONS.includes(reason) && reason !== "system_cancelled") {
+      const own = options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false;
+      const text = own ? firstSyncWords.stoppedSetup : "Setup was stopped.";
+      return { row: 9, needsOwner: false, words: text.replace(FINAL_STOP, ""), tone: "faint", action: action("continue_setup", firstSyncWords.startAgain, false), sentence: { text, slot: null }, problem: false };
+    }
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
   }
   return null;
