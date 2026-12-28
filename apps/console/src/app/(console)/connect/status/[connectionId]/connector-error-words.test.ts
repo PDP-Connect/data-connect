@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { classifySourceGap } from "../../../lib/source-status-words.ts";
 import type { ConnectionSetupStatus } from "../../../lib/ref-client.ts";
-import { flatConnectorError, unknownSyncStop } from "../../../lib/sync-cause.ts";
+import { flatConnectorError, resolveSyncCause, unknownSyncStop } from "../../../lib/sync-cause.ts";
 import { firstSyncOutcome } from "./first-sync-outcome.ts";
 
 const status = {
@@ -26,6 +27,22 @@ test("a refused key is named as refused when the run carries only the connector'
   const outcome = page({ connector_error_message: "northwind_auth_failed", connector_error_retryable: false });
   assert.equal(outcome.title, "Northwind didn’t accept the key.");
   assert.notEqual(outcome.note, unknownSyncStop());
+});
+
+test("an error the connector marks retryable asks for a new sign-in on no page", () => {
+  const terminal = { connector_error_message: "northwind_session_failed: northwind_interrupted", connector_error_retryable: true };
+  const runError = flatConnectorError(terminal);
+  const run = resolveSyncCause({ reason: "connector_reported_failed", connector_error: runError }, "Northwind");
+  assert.equal(run.needsPerson, false);
+  const gap = { kind: "run_failed", message: terminal.connector_error_message, reason: "connector_reported_failed", recovery_hint: { action: "unknown", retryable: false }, severity: "actionable" as const, stream: null };
+  assert.notEqual(classifySourceGap({ gap, name: "Northwind", runError }).kind, "needs_person");
+  assert.doesNotMatch(JSON.stringify(page(terminal)), /new sign-in|Sign in again/);
+});
+
+test("without the retry flag the same message still asks for a new sign-in", () => {
+  const message = "northwind_session_failed: northwind_interrupted";
+  const gap = { kind: "run_failed", message, reason: "connector_reported_failed", severity: "actionable" as const, stream: null };
+  assert.equal(classifySourceGap({ gap, name: "Northwind", runError: flatConnectorError({ connector_error_message: message }) }).kind, "needs_person");
 });
 
 test("the status page, the sync page and its technical details read the run's error that way", () => {

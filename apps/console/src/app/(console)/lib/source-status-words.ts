@@ -890,15 +890,18 @@ type SourceGapReport = NonNullable<RefConnectorSummary["collection_report"]>[num
 /** One classification for finished-run rows, sync lists, and the current source line.
  * Classification says what can retry; only a separately confirmed, armed schedule promises that it will.
  */
-export function classifySourceGap({ gap, report, name, viewerIsRunOwner = false, credentialKind }: {
+export function classifySourceGap({ gap, report, name, viewerIsRunOwner = false, credentialKind, runError }: {
   gap?: KnownGap;
+  /** The run's own connector error. The gap for a failed run repeats its message but not its retry flag. */
+  runError?: unknown;
   report?: SourceGapReport;
   name: string;
   viewerIsRunOwner?: boolean;
   credentialKind?: string | null;
 }): { kind: SourceGapClass; cause: SyncCause | null } {
   if (gap && classifyKnownGaps([gap]).coverageGaps.length === 0) return { kind: "informational", cause: null };
-  const cause = gap ? resolveSyncCause({ connector_error: [gap] }, name, { viewerIsRunOwner, credentialKind }) : null;
+  const retriable = gap?.kind === "run_failed" && (runError as { retryable?: unknown } | null | undefined)?.retryable === true;
+  const cause = gap ? resolveSyncCause({ connector_error: retriable ? runError : [gap] }, name, { viewerIsRunOwner, credentialKind }) : null;
   if (cause?.needsPerson) return { kind: "needs_person", cause };
   if (gap?.reason === SET_ASIDE_GAP_REASON || gap?.recovery_hint?.action === "not_retriable" ||
       report?.detail_gap_retry === "exhausted" || report?.coverage_condition === "terminal_gap" ||
