@@ -73,42 +73,178 @@ function scheduler(options: Record<string, unknown>) {
   } as Parameters<typeof createScheduler>[0]);
 }
 
-test("a failed first read of the run history is read again before anything is scheduled", async (t) => {
-  t.mock.method(console, "error", () => undefined);
-  const intervals = manualIntervals();
-  let reads = 0;
-  let ticks = 0;
-  const subject = scheduler({
-    ...intervals,
-    onDispatchSettled: () => {
-      ticks += 1;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+
+/** A clock the test moves. Timers fire in the order they come due, so nothing waits for real time. */
+function fakeClock() {
+  const startMs = Date.now();
+  let nowMs = startMs;
+  const timers = new Set<{ callback: () => void; dueMs: number; everyMs: number }>();
+  const flush = async () => {
+    for (let turn = 0; turn < 20; turn += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each turn lets the scheduler's pending work go on
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return {
+    clearInterval: ((timer: unknown) => {
+      timers.delete(timer as never);
+    }) as typeof globalThis.clearInterval,
+    elapsedMs: () => nowMs - startMs,
+    flush,
+    now: () => nowMs,
+    setInterval: ((callback: () => void, everyMs: number) => {
+      const timer = { callback, dueMs: nowMs + everyMs, everyMs };
+      timers.add(timer);
+      return timer as unknown as ReturnType<typeof globalThis.setInterval>;
+    }) as typeof globalThis.setInterval,
+    startMs,
+    /** Moves to `elapsed` after the start. */
+    async to(elapsed: number) {
+      await flush();
+      for (;;) {
+        const next = [...timers].sort((a, b) => a.dueMs - b.dueMs)[0];
+        if (!next || next.dueMs > startMs + elapsed) {
+          break;
+        }
+        nowMs = next.dueMs;
+        next.dueMs += next.everyMs;
+        next.callback();
+        // biome-ignore lint/performance/noAwaitInLoops: one timer at a time
+        await flush();
+      }
+      nowMs = startMs + elapsed;
     },
-    schedulerStore: store({
+  };
+}
+
+/**
+ * A scheduler whose sources are never ready, so a sync that would start only records a skip. `firstStarts` holds when,
+ * after the server started, each source first came that far.
+ */
+function scheduledSources(
+  intervalsByKey: Record<string, number>,
+  schedulerStore: (clock: ReturnType<typeof fakeClock>) => SchedulerStore
+) {
+  const clock = fakeClock();
+  const firstStarts = new Map<string, number>();
+  const subject = scheduler({
+    clearInterval: clock.clearInterval,
+    connectors: Object.entries(intervalsByKey).map(([key, intervalMs]) => ({
+      ...schedule,
+      connectorInstanceId: key,
+      intervalMs,
+    })),
+    now: clock.now,
+    readinessChecker: (source: { connectorInstanceId: string }) => {
+      if (!firstStarts.has(source.connectorInstanceId)) {
+        firstStarts.set(source.connectorInstanceId, clock.elapsedMs());
+      }
+      return { ready: false, reason: "invented" };
+    },
+    schedulerStore: schedulerStore(clock),
+    setInterval: clock.setInterval,
+  });
+  return { clock, firstStarts, subject };
+}
+
+test("a history read that fails twice and then works is used before anything is scheduled", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const readAt: number[] = [];
+  const { clock, firstStarts, subject } = scheduledSources({ source: MINUTE }, (time) =>
+    store({
+      listRunHistory: () => {
+        readAt.push(time.elapsedMs());
+        return readAt.length <= 2 ? Promise.reject(new Error("invented read failure")) : Promise.resolve([]);
+      },
+    })
+  );
+  t.after(() => subject.stop());
+
+  subject.start();
+  await clock.to(10 * MINUTE);
+
+  assert.equal(readAt.length, 3, "once it is read, it is not read again");
+  const [first = 0, second = 0, third = 0] = readAt;
+  assert.ok(third - second > second - first, `each pause is longer than the one before: ${readAt.join(", ")}`);
+  assert.equal(firstStarts.get("source"), third, "nothing starts before the history is there");
+  assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /has been read/u);
+});
+
+test("a history that can never be read does not stop the schedule, and the sources do not start together", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const { clock, firstStarts, subject } = scheduledSources({ quick: 10 * MINUTE, slow: 30 * MINUTE }, () =>
+    store({ listRunHistory: () => Promise.reject(new Error("invented read failure")) })
+  );
+  t.after(() => subject.stop());
+  const lines = () => logged.mock.calls.map((call) => String(call.arguments[0]));
+
+  subject.start();
+  await clock.to(5 * MINUTE - SECOND);
+  assert.ok(lines().every((line) => line.includes("Nothing is scheduled yet")), lines().join("\n"));
+  await clock.to(10 * MINUTE - SECOND);
+  assert.equal(firstStarts.size, 0, "each source waits its own interval, counted from the start of the server");
+  assert.ok(lines().some((line) => line.includes("Scheduled syncs start without it")));
+  assert.match(lines().at(-1) ?? "", /Scheduled syncs go on without it/u);
+
+  await clock.to(40 * MINUTE);
+  assert.equal(firstStarts.get("quick"), 10 * MINUTE);
+  assert.equal(firstStarts.get("slow"), 30 * MINUTE);
+});
+
+test("a history that comes back later is read in the background and used", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  let back = false;
+  const { clock, firstStarts, subject } = scheduledSources({ quick: 10 * MINUTE, slow: 30 * MINUTE }, (time) => {
+    const ranAt = () => time.startMs + 19 * MINUTE;
+    return store({
       listLastRunTimes: async () => [
         {
           connector_id: schedule.connectorId,
-          connector_instance_id: schedule.connectorInstanceId,
-          last_run_time_ms: Date.now(),
-          updated_at: new Date().toISOString(),
+          connector_instance_id: "slow",
+          last_run_time_ms: ranAt(),
+          updated_at: new Date(ranAt()).toISOString(),
         },
       ],
-      listRunHistory: () => {
-        reads += 1;
-        return reads === 1 ? Promise.reject(new Error("invented read failure")) : Promise.resolve([]);
-      },
-    }),
+      listRunHistory: () =>
+        back
+          ? Promise.resolve([
+              {
+                attempt: 0,
+                completedAt: new Date(ranAt()).toISOString(),
+                connectorId: schedule.connectorId,
+                connectorInstanceId: "slow",
+                recordsEmitted: 0,
+                runId: "stored-run",
+                source: { id: schedule.connectorId, kind: "connector" },
+                startedAt: new Date(ranAt()).toISOString(),
+                status: "succeeded",
+              },
+            ] as unknown as Awaited<ReturnType<SchedulerStore["listRunHistory"]>>)
+          : Promise.reject(new Error("invented read failure")),
+    });
   });
   t.after(() => subject.stop());
 
   subject.start();
-  await settle(() => reads === 1);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(ticks, 0, "nothing is scheduled without the history");
+  await clock.to(20 * MINUTE);
+  back = true;
+  await clock.to(40 * MINUTE);
 
-  intervals.fire();
-  await settle(() => ticks === 1);
-  assert.equal(reads, 2);
-  assert.deepEqual(subject.getHistory(), [], "the source just ran, so nothing starts");
+  assert.equal(firstStarts.get("quick"), 10 * MINUTE);
+  assert.equal(firstStarts.get("slow"), undefined, "the stored last run holds it back once it can be read");
+  assert.deepEqual(
+    subject.getHistory().map((record) => [record.connectorInstanceId, record.status]),
+    [
+      ["slow", "succeeded"],
+      ["quick", "skipped"],
+    ],
+    "the stored entry goes before what was recorded meanwhile"
+  );
+  assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /has been read/u);
+  await clock.to(50 * MINUTE);
+  assert.equal(firstStarts.get("slow"), 49 * MINUTE);
 });
 
 test("the run history in memory keeps only the newest entries for each source", async (t) => {
