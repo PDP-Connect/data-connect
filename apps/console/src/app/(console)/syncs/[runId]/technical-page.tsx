@@ -660,7 +660,7 @@ function KnownGapsSection({
               defined a problem and denied it in the same breath. */}
           {coverageGaps.length > 0 ? (
             <p className="pdpp-caption text-muted-foreground">
-              This run collected some of what was asked for. The records it did flush are still usable.
+              This run reported gaps in what it could copy.
             </p>
           ) : null}
         </div>
