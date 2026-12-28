@@ -8,7 +8,7 @@ import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
-import { START_LABELS, startCases } from "../lib/start-control.matrix.ts";
+import { lifecycleCases, START_LABELS, startCases } from "../lib/start-control.matrix.ts";
 import { buildSourcesDemoSummaries } from "./sources-demo-data.ts";
 
 Object.assign(globalThis, { React });
@@ -61,4 +61,26 @@ test("the list offers one start, on the row or in its menu, exactly when the ser
   }
   // Not a deep comparison: its diff of hundreds of lines takes minutes.
   assert.equal(wrong.length, 0, `${wrong.length} states are wrong:\n${wrong.join("\n")}`);
+});
+
+test("the list offers no Sync now for a source that is half set up, paused, removed, archived or failed setup", async () => {
+  const base = buildSourcesDemoSummaries("attention")[0];
+  assert.ok(base);
+  const wrong: string[] = [];
+  for (const state of lifecycleCases(base)) {
+    // biome-ignore lint/performance/noAwaitInLoops: one render after another
+    const starts = await startsOnList(state.source);
+    if (starts.length > 1 || starts.some((start) => !state.allowed.has(start))) wrong.push(`${state.name}: ${starts.join(", ")}`);
+  }
+  assert.equal(wrong.length, 0, `${wrong.length} states are wrong:\n${wrong.join("\n")}`);
+});
+
+test("a source whose saved key was refused has no sync in its row menu", async () => {
+  const { sourceRowMenuItems, toSourcesView } = await viewModel;
+  const base = buildSourcesDemoSummaries("attention")[0];
+  assert.ok(base);
+  const [row] = toSourcesView([{ ...base, manual_start: { admitted: false, reason: "credential_rejected", until: null }, revoked_at: null, source_kind: "account", status: "active" }], { now: NOW });
+  assert.ok(row);
+  assert.deepEqual(sourceRowMenuItems(row).filter((entry) => entry.kind === "sync"), []);
+  assert.equal(row.manualStartNote, "DataConnect can’t sync until you enter the key again.");
 });

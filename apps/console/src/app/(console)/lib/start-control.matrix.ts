@@ -20,6 +20,7 @@ const RESOLVERS = [
 const ADMISSIONS = {
   admitted: { admitted: true },
   refused: { admitted: false, reason: "invented_refusal", until: null },
+  "key refused": { admitted: false, reason: "credential_rejected", until: null },
   unknown: null,
 } as const;
 /** The verdict codes of a source that is fine, has items missing, or has records it could not save. */
@@ -95,4 +96,30 @@ export function startCases(base: RefConnectorSummary): StartCase[] {
     }
   }
   return cases;
+}
+
+export interface LifecycleCase {
+  readonly name: string;
+  /** The start controls this state may show, though the server admits a start. */
+  readonly allowed: ReadonlySet<string>;
+  readonly source: RefConnectorSummary;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+/** A half set-up source retries its first sync from its own step, never with a plain "Sync now". */
+const FIRST_SYNC_RETRY: ReadonlySet<string> = new Set(["Try again"]);
+
+/** The states of a source that never offers "Sync now", each with a server that would admit a start. */
+export function lifecycleCases(base: RefConnectorSummary): LifecycleCase[] {
+  const admitted = startCases(base).filter((state) => state.admitted && state.source.owner_state?.resolver === "healthy");
+  const states: ReadonlyArray<readonly [string, Partial<RefConnectorSummary>, ReadonlySet<string>]> = [
+    ["draft", { status: "draft" }, FIRST_SYNC_RETRY],
+    ["paused", { status: "paused" }, NONE],
+    ["removed", { status: "revoked", revoked_at: "2026-11-24T08:00:00.000Z" }, NONE],
+    ["archived", { archive: { archived_at: "2026-11-24T08:00:00.000Z" } as never, source_visibility: "archived" }, NONE],
+    ["setup failed", { source_visibility: "setup_failed" }, NONE],
+  ];
+  return states.flatMap(([lifecycle, change, allowed]) =>
+    admitted.map((state) => ({ allowed, name: `${lifecycle}: ${state.name}`, source: { ...state.source, ...change } }))
+  );
 }

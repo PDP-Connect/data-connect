@@ -73,7 +73,7 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { canStartSync, ENTER_THE_CODE, FINISH_THE_STEP, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { canOfferSyncNow, ENTER_THE_CODE, FINISH_THE_STEP, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
@@ -852,7 +852,7 @@ export function toSourceInstanceView(
     connectorInstanceId,
     connectorNotInstalled,
     manualStartWithheld: manualStartWithheld(summary),
-    canStartSync: canStartSync(summary),
+    canStartSync: canOfferSyncNow(summary),
     manualStartNote: manualStartWithheldWords(summary, { now: listNow, language, zone: options.zone ?? options.offset }, service),
     unmeasuredCompleteness: onlyUnmeasuredCompleteness(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),

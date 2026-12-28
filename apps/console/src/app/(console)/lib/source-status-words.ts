@@ -243,7 +243,15 @@ export function manualStartWithheldWords(source: RefConnectorSummary, options: P
  * a refusal and a missing answer both withhold it. Nothing here infers admission from a stop, a hint or a schedule.
  */
 export function canStartSync(source: RefConnectorSummary): boolean {
-  return canActOnSource(source) && !manualStartWithheld(source);
+  return canActOnSource(source) && !source.archive && !manualStartWithheld(source);
+}
+
+/**
+ * The one rule for a plain "Sync now". A source that is only half set up can be started, to run or retry its first
+ * sync, but it has nothing to sync "now": its own setup step is what it offers.
+ */
+export function canOfferSyncNow(source: RefConnectorSummary): boolean {
+  return canStartSync(source) && source.status !== "draft";
 }
 
 /**
@@ -273,7 +281,7 @@ export function actionIsRequired(action: SourceStatusAction | null): boolean {
 
 function syncAction(source: RefConnectorSummary): SourceStatusAction | null {
   if (source.source_kind === "local_device") return action("view_device", "View this device", false);
-  return canStartSync(source) ? action("sync_now", "Sync now", false) : null;
+  return canOfferSyncNow(source) ? action("sync_now", "Sync now", false) : null;
 }
 
 function retryAfterFailure(source: RefConnectorSummary, filled = true): SourceStatusAction | null {
@@ -780,7 +788,7 @@ function displayMissingAnswer(source: RefConnectorSummary): MatchedStatus | null
   const refused = (run?.failure_reason ?? run?.terminal_reason) === PRIVATE_DISPLAY_UNAVAILABLE;
   const { schedule } = source;
   if (!(refused || schedule?.hold?.reason === "display_missing")) return null;
-  const canStart = canStartSync(source);
+  const canStart = canOfferSyncNow(source);
   // The server looked again and holds nothing back: there is a display by now, or the connector needs none. A server
   // older than the field, or a schedule that is off, says nothing about that.
   if (schedule?.enabled && schedule.hold === null) {
