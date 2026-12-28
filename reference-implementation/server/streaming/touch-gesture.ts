@@ -22,6 +22,11 @@ export type TouchPointer = Readonly<Record<string, unknown>> & {
   readonly y: number;
 };
 
+interface WaitingMove {
+  event: TouchPointer;
+  readonly result: Promise<void>;
+}
+
 interface TouchGesturesOptions {
   readonly clearTimer?: (timer: unknown) => void;
   /** Sends one pointer event to the remote page. */
@@ -31,7 +36,9 @@ interface TouchGesturesOptions {
 
 /** How far a finger may wobble and still tap. The viewer uses the same distance. */
 const TAP_DISTANCE_PX = 8;
-const HOLD_MS = 250;
+const HOLD_MS = 500;
+/** Outside every page: a button that is released here clicks nothing. */
+const OFF_PAGE = { x: -1, y: -1 };
 
 export function createTouchGestures({
   clearTimer = (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -40,9 +47,16 @@ export function createTouchGestures({
 }: TouchGesturesOptions): { handle: (event: TouchPointer) => Promise<void>; stop: () => void } {
   let finger: { mode: "mouse" | "touch" | "undecided"; readonly start: TouchPointer; timer: unknown } | null = null;
   let queue: Promise<void> = Promise.resolve();
+  /** The move at the end of the queue that has not started yet. A newer one of the same finger takes its place. */
+  let waitingMove: WaitingMove | null = null;
+  /** Fingers that were let go because another came down. Their own lift is still to come and means nothing. */
+  const letGoFingers = new Set<number | undefined>();
+  /** A lift that arrived before its press. */
+  let earlyLift: TouchPointer | null = null;
 
   // Inputs arrive as separate requests. One at a time, or a move could overtake the touch that it belongs to.
   function inOrder(work: () => Promise<void>): Promise<void> {
+    waitingMove = null;
     const result = queue.then(work);
     queue = result.catch(() => {
       /* The caller of `handle` gets the error. The next input goes on. */
@@ -60,6 +74,31 @@ export function createTouchGestures({
       pointerType: "mouse",
     });
 
+  const distance = (a: TouchPointer, b: TouchPointer) => Math.hypot(a.x - b.x, a.y - b.y);
+
+  async function click(event: TouchPointer): Promise<void> {
+    await asMouse(event, "pointerdown");
+    await asMouse(event, "pointerup");
+  }
+
+  /** The page answers a move only after it has handled it, so a fast finger would run ahead of the page for seconds. */
+  function moveInOrder(event: TouchPointer): Promise<void> {
+    if (waitingMove !== null && waitingMove.event.pointerId === event.pointerId) {
+      waitingMove.event = event;
+      return waitingMove.result;
+    }
+    const slot = { event };
+    const result = inOrder((): Promise<void> => {
+      if (waitingMove === waiting) {
+        waitingMove = null;
+      }
+      return move(slot.event);
+    });
+    const waiting: WaitingMove = Object.assign(slot, { result });
+    waitingMove = waiting;
+    return result;
+  }
+
   function forget(): void {
     if (finger) {
       clearTimer(finger.timer);
@@ -73,14 +112,23 @@ export function createTouchGestures({
     if (mode === "touch") {
       await send({ ...event, action: "pointercancel" });
     } else if (mode === "mouse") {
-      await asMouse(event, "pointerup");
+      await asMouse({ ...event, ...OFF_PAGE }, "pointermove");
+      await asMouse({ ...event, ...OFF_PAGE }, "pointerup");
     }
   }
 
   async function press(event: TouchPointer): Promise<void> {
     if (finger) {
       // A second finger, or a lift that never arrived.
+      letGoFingers.add(finger.start.pointerId);
       await letGo(finger.start);
+    }
+    letGoFingers.delete(event.pointerId);
+    const lifted = earlyLift;
+    earlyLift = null;
+    if (lifted && lifted.pointerId === event.pointerId && distance(lifted, event) < TAP_DISTANCE_PX) {
+      await click(event);
+      return;
     }
     const pressed = { mode: "undecided" as "mouse" | "touch" | "undecided", start: event, timer: undefined as unknown };
     pressed.timer = setTimer(() => {
@@ -106,7 +154,7 @@ export function createTouchGestures({
     }
     if (finger.mode === "undecided") {
       const { start } = finger;
-      if (Math.hypot(event.x - start.x, event.y - start.y) < TAP_DISTANCE_PX) {
+      if (distance(event, start) < TAP_DISTANCE_PX) {
         return;
       }
       clearTimer(finger.timer);
@@ -118,6 +166,9 @@ export function createTouchGestures({
 
   async function lift(event: TouchPointer): Promise<void> {
     if (!finger || finger.start.pointerId !== event.pointerId) {
+      if (!letGoFingers.delete(event.pointerId)) {
+        earlyLift = event;
+      }
       return;
     }
     const { mode, start } = finger;
@@ -127,27 +178,28 @@ export function createTouchGestures({
       return;
     }
     if (mode === "undecided") {
-      await asMouse({ ...event, x: start.x, y: start.y }, "pointerdown");
-      await asMouse({ ...event, x: start.x, y: start.y }, "pointerup");
+      await click({ ...event, x: start.x, y: start.y });
       return;
     }
     await asMouse(event, "pointerup");
   }
 
   return {
-    handle: (event) =>
-      inOrder(() => {
+    handle: (event) => {
+      if (event.action === "pointermove") {
+        return moveInOrder(event);
+      }
+      return inOrder(() => {
         switch (event.action) {
           case "pointerdown":
             return press(event);
-          case "pointermove":
-            return move(event);
           case "pointerup":
             return lift(event);
           default:
             return finger?.start.pointerId === event.pointerId ? letGo(event) : Promise.resolve();
         }
-      }),
+      });
+    },
     stop: forget,
   };
 }

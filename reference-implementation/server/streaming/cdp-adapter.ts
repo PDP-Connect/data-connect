@@ -1307,13 +1307,8 @@ export function createCdpCompanion({
     emitEvent({ kind: event.name, ...payload });
   }
 
-  function createServerBackend(viewport: Viewport): ReturnType<typeof createCdpServerBackend> {
-    const maxWidth =
-      typeof viewport?.width === "number" && Number.isFinite(viewport.width) ? Math.floor(viewport.width) : undefined;
-    const maxHeight =
-      typeof viewport?.height === "number" && Number.isFinite(viewport.height)
-        ? Math.floor(viewport.height)
-        : undefined;
+  /** No size limit for the pictures: it would stay the one of the first window size, also after the phone is turned. */
+  function createServerBackend(): ReturnType<typeof createCdpServerBackend> {
     frameSessionSubscription = cdpCommandTransport.on("Page.screencastFrame", (params) => {
       if (isObject(params) && typeof params.sessionId === "number") {
         pendingFrameSessionIds.push(params.sessionId);
@@ -1326,8 +1321,6 @@ export function createCdpCompanion({
         everyNthFrame: 1,
         format: "jpeg",
         quality: SCREENCAST_JPEG_QUALITY,
-        ...(maxHeight === undefined ? {} : { maxHeight }),
-        ...(maxWidth === undefined ? {} : { maxWidth }),
       },
       targetId: targetIdFromWsUrl(targetUrl) || browserSessionId || "pdpp-cdp-target",
       transport: cdpCommandTransport,
@@ -1348,7 +1341,7 @@ export function createCdpCompanion({
     }
     await ensureOpen();
     await setTargetDiscovery(true, "cdp_target_discovery_failed");
-    serverBackend = createServerBackend(viewport);
+    serverBackend = createServerBackend();
     backendLifecycle = await serverBackend.start(
       viewport === null || viewport === undefined ? undefined : (viewport as RemoteSurfaceViewportPayload)
     );

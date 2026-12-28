@@ -81,6 +81,57 @@ test("a second press lets go of the first one, and its late lift does nothing", 
   ]);
 });
 
+test("moves that wait behind a slow page become one move to the newest place", async () => {
+  const sent: string[] = [];
+  const unanswered: (() => void)[] = [];
+  const gestures = createTouchGestures({
+    send: (event) => {
+      sent.push(`${event.action} ${event.y}`);
+      return new Promise((resolve) => {
+        unanswered.push(resolve);
+      });
+    },
+  });
+  const touch = (action: TouchPointer["action"], y: number) => gestures.handle({ action, pointerId: 0, x: 100, y });
+  const all = [touch("pointerdown", 500)];
+  for (let y = 480; y >= 200; y -= 10) {
+    all.push(touch("pointermove", y));
+    // The page has not answered the first inputs yet.
+    if (y === 480) await new Promise((resolve) => setImmediate(resolve));
+  }
+  all.push(touch("pointerup", 190));
+  let done = false;
+  const finished = Promise.all(all).then(() => {
+    done = true;
+  });
+  while (!done) {
+    unanswered.shift()?.();
+    // biome-ignore lint/performance/noAwaitInLoops: the page answers one input after the other.
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await finished;
+  assert.deepEqual(sent, ["pointerdown 500", "pointermove 480", "pointermove 200", "pointerup 190"]);
+});
+
+test("a lift that arrives before its press makes a tap, and no button stays down", async () => {
+  const { sent, timers, touch } = phone();
+  await touch("pointerup", 100, 200);
+  await touch("pointerdown", 100, 200);
+  assert.deepEqual(sent, ["mouse pointerdown 100,200", "mouse pointerup 100,200"]);
+  assert.equal(timers.size, 0);
+  await touch("pointerdown", 100, 200);
+  await touch("pointermove", 100, 150);
+  assert.deepEqual(sent.slice(2), ["touch pointerdown 100,200", "touch pointermove 100,150"]);
+});
+
+test("a hold that is cancelled releases the button away from the page", async () => {
+  const { holdTimePasses, sent, touch } = phone();
+  await touch("pointerdown", 100, 200);
+  await holdTimePasses();
+  await touch("pointercancel", 100, 200);
+  assert.deepEqual(sent.slice(1), ["mouse pointermove -1,-1", "mouse pointerup -1,-1"]);
+});
+
 test("a cancelled touch clicks nothing", async () => {
   const { sent, timers, touch } = phone();
   await touch("pointerdown", 100, 200);

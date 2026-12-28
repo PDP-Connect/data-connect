@@ -300,8 +300,7 @@ test("cdp adapter delegates viewport, frames, and focus setup to Remote Surface 
   assert.ok(screencast, "Page.startScreencast was sent");
   assert.ok(screencast.params, "startScreencast carries params");
   assert.equal(screencast.params.format, "jpeg");
-  assert.equal(screencast.params.maxWidth, 800);
-  assert.equal(screencast.params.maxHeight, 600);
+  assert.equal("maxWidth" in screencast.params || "maxHeight" in screencast.params, false, "no limit that outlives a turn");
 
   await stopAndDrain(companion, sock.peer);
 });
