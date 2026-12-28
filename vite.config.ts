@@ -22,6 +22,7 @@ export default defineConfig({
       "scripts/check-dockerfile-copy-paths.test.ts",
       "scripts/check-patchright-version.test.mjs",
       "scripts/merge-gate.test.mjs",
+      "scripts/ci/built-in-connectors-notice.test.mjs",
       "scripts/ci/changed-paths.test.mjs",
       "scripts/required-checks.test.mjs",
       "scripts/lint-changed-lines.test.mjs",

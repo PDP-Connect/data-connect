@@ -53,7 +53,7 @@ test("catalogue failure is exit 2 without an outdated verdict or row", async () 
   }, (line) => lines.push(line), (line) => errors.push(line));
   assert.equal(exit, 2);
   assert.deepEqual(lines, []);
-  assert.deepEqual(errors, ["Could not read the published collection profile catalogue."]);
+  assert.deepEqual(errors, ["Could not check built-in collection profiles: could not read the published collection profile catalogue."]);
 });
 
 test("the reporting path prints each key and both versions without mutating pins", async () => {
@@ -62,6 +62,20 @@ test("the reporting path prints each key and both versions without mutating pins
   const lines: string[] = [];
   const exit = await runCollectionProfileCheck(["one", "absent"], pins, async () => [published("one", "0.3.41")], (line) => lines.push(line), assert.fail);
   assert.equal(exit, 1);
-  assert.deepEqual(lines, ["one: built-in 0.3.9, published 0.3.41 (outdated)", "absent: built-in not pinned, published not listed (not_listed)"]);
+  assert.deepEqual(lines, [
+    "one: built-in 0.3.9, published 0.3.41 (outdated)",
+    "absent: built-in not pinned, published not listed (not_listed)",
+    "To refresh built-in collection profile pins, run: pnpm --dir packages/local-collector run pin:collection-profiles"
+  ]);
   assert.deepEqual(pins, before);
+});
+
+test("a current catalogue reports the observed versions without a repair command", async () => {
+  const lines: string[] = [];
+  const exit = await runCollectionProfileCheck(
+    ["one"], [pinned("one", "0.3.41")], async () => [published("one", "0.3.41")],
+    (line) => lines.push(line), assert.fail
+  );
+  assert.equal(exit, 0);
+  assert.deepEqual(lines, ["one: built-in 0.3.41, published 0.3.41 (current)"]);
 });
