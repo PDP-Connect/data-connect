@@ -127,6 +127,8 @@ const TYPE_SPECS: Record<string, TypeSpec> = {
     },
     required: new Set(["action", "x", "y"]),
   },
+  // Reloads the page the person sees. It carries nothing: the viewer cannot name a page or an address.
+  reload: { fields: COMMON_FIELDS, required: new Set() },
   scroll: {
     fields: {
       ...COMMON_FIELDS,

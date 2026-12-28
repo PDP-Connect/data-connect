@@ -2775,6 +2775,12 @@ export function mapNekoPointerToRemoteForAdapter(clientX: number, clientY: numbe
  * (verified in @demodesk/neko bundle L23746). Returns true on success.
  */
 const SHIFT_L_KEYSYM = 0xffe1;
+const F5_KEYSYM = 0xffc2;
+
+/** Reloads the page the person sees: F5 goes to the window in front, as on a keyboard. */
+export function reloadNekoPageForAdapter(): boolean {
+  return dispatchNekoKeysymForAdapter(F5_KEYSYM);
+}
 
 /** One typed character as a key press, with Shift held around it when the character needs it. */
 export function typeNekoKeyForAdapter({ keysym, shift }: { keysym: number; shift: boolean }): boolean {

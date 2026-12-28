@@ -167,3 +167,10 @@ test("rejects a keyboard payload that names no key or a malformed modifier or ke
 		assertRejected(payload);
 	}
 });
+
+test("a reload names no page: anything beside its type is refused", () => {
+	assert.deepEqual(parseReferenceWireInputPayload({ type: "reload" }), { type: "reload" });
+	assertRejected({ type: "reload", url: "https://example.com/" });
+	assertRejected({ ignoreCache: true, type: "reload" });
+	assertRejected({ scriptToEvaluateOnLoad: "x", type: "reload" });
+});

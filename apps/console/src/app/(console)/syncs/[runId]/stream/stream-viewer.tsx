@@ -100,6 +100,7 @@ import {
   NEKO_MEDIA_LAYOUT_EVENT,
   type NekoClientConfig,
   readNekoMediaSettleSample,
+  reloadNekoPageForAdapter,
   setNekoPresentationViewportLayout,
   setNekoRemoteCopyFallback,
   setNekoRemoteInputBlocked,
@@ -3518,6 +3519,26 @@ function StreamStage({
     setClipboardSheetOpen(true);
   }, [clipboardPolicy.surface, logDebug, readyBackend]);
 
+  const handleReload = useCallback(() => {
+    if (readyBackend === "neko") {
+      logDebug("neko.corner.reload", { sent: reloadNekoPageForAdapter() });
+      return;
+    }
+    const url = inputUrlRef.current;
+    if (!url) {
+      logDebug("cdp.corner.reload", { sent: false });
+      return;
+    }
+    fetch(url, {
+      body: JSON.stringify({ type: "reload" }),
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    })
+      .then((response) => logDebug("cdp.corner.reload", { sent: response.ok, status: response.status }))
+      .catch((error) => logDebug("cdp.corner.reload", { error: String(error), sent: false }));
+  }, [logDebug, readyBackend]);
+
   const handleKeyboard = useCallback(() => {
     if (readyBackend === "cdp") {
       // This remains in the button event's synchronous call stack. Moving it
@@ -3733,6 +3754,7 @@ function StreamStage({
             ? handleKeyboard
             : undefined
         }
+        onReload={nekoSession || (readyBackend === "cdp" && mountedCdpViewer) ? handleReload : undefined}
         cardAtTop={interactionPending ? cardAtTop : null}
         onMoveCard={() => setCardAtTop((value) => !value)}
         onPaste={
@@ -5714,6 +5736,7 @@ function CornerControls({
   onKeyboard,
   onMoveCard,
   onPaste,
+  onReload,
   pictureSeen,
   pictureStalled,
   pictureUnsupported,
@@ -5730,13 +5753,14 @@ function CornerControls({
   onClose: () => void;
   onKeyboard?: () => void;
   onPaste?: () => void;
+  onReload?: () => void;
   pictureSeen: boolean;
   pictureStalled: boolean;
   pictureUnsupported: boolean;
   status: ConnectionStatus;
 }) {
   const { expanded, rowRef, setExpanded } = useMoreActionsDisclosure();
-  const hasSecondaryActions = Boolean(onClipboard || onCopy || onPaste || onKeyboard || cardAtTop !== null);
+  const hasSecondaryActions = Boolean(onReload || onClipboard || onCopy || onPaste || onKeyboard || cardAtTop !== null);
   const runAndCollapse = (action: () => void) => () => {
     action();
     setExpanded(false);
@@ -5776,6 +5800,31 @@ function CornerControls({
             type="button"
           >
             <ChevronIcon direction={cardAtTop ? "down" : "up"} />
+          </button>
+        ) : null}
+        {expanded && onReload ? (
+          <button
+            aria-label="Reload page. Text you typed on it is lost."
+            className="pdpp-stream-control-button"
+            data-pdpp-stream-ui
+            onClick={runAndCollapse(onReload)}
+            title="Reload page. Text you typed on it is lost."
+            type="button"
+          >
+            <svg
+              aria-hidden
+              fill="none"
+              height="16"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.75"
+              viewBox="0 0 16 16"
+              width="16"
+            >
+              <path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v2.75h-2.75" />
+            </svg>
+            <span aria-hidden className="pdpp-stream-control-label">Reload page</span>
           </button>
         ) : null}
         {expanded && onClipboard ? (
