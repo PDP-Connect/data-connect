@@ -39,8 +39,6 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	connector_checkpoint_withholds: "written when a run withholds a checkpoint (checkpoint-withhold-store.ts); no seeded run does",
 	connector_coverage_horizons: "written by POST .../coverage-horizon (connector-coverage-horizon-store.ts); the replay sends it only as B",
 	connector_detail_gaps: "written when a run records a record whose detail it could not fetch (connector-detail-gap-store.ts)",
-	connector_instance_config_current: "written by POST .../config/revisions (connector-instance-config-store.ts); the world's connector declares no options",
-	connector_instance_config_revisions: "written by POST .../config/revisions (connector-instance-config-store.ts); the world's connector declares no options",
 	connector_instance_credentials: "written when a person gives a connection a credential (connector-instance-credential-store.ts); needs the instance credential key, which the world does not configure",
 	connector_instance_groups: "written when a person groups connections (queries/connector-instance-groups/upsert.sql)",
 	connector_instance_tombstones: "written when a connection is deleted (connector-instance-store.ts); the world deletes none",
@@ -77,6 +75,7 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 
 /** Text columns, in tables A does have rows in, that no row of A's holds a value in. `table.column` -> why. */
 export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
+	"connector_instance_config_revisions.confirmed_by": "set when a person confirms or rejects a proposed setting; the world's only setting is the one the server writes when a source is added",
 	"client_event_queue.delivery_claim_id": "set while the delivery worker holds a claim on a queued event; the world's worker is not ticked",
 	"client_event_queue.delivery_claim_until": "set while the delivery worker holds a claim on a queued event; the world's worker is not ticked",
 	"connector_instances.collection_revision_run_id": "set when a collector run commits a collection revision; the world's collector runs nothing",
@@ -134,6 +133,7 @@ export const STRUCTURAL_ONLY: Readonly<Record<string, string>> = {
 	"record_rejections.latest_run_id": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
 	"record_rejections.run_id": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
 	"client_event_subscriptions.scope_json": "the world's subscriptions declare no scope, so the value is an empty object",
+	"connector_instance_config_revisions.config_json": "written when a source is added whose connector has kinds that are off at first; it holds only the names of those kinds and flags, no text",
 	"connector_observation_runs.payload_json": "the world's observation run carries descriptors that are empty lists and flags, no text",
 	"consent_challenges.authorization_request_json": "the world's challenges are created with an empty request, so the value is an empty object",
 	"consent_challenges.client_json": "the world's challenges are created with an empty request, so the value is an empty object",
