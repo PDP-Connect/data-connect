@@ -2917,6 +2917,7 @@ function shellRetirementStore(
         revokedAt?: string | null;
         sourceBindingPatch?: Record<string, unknown> | null;
         credentialStateChange?: CredentialStateChange;
+        onlyFromStatus?: string | null;
       }
     ) => Promise<unknown> | unknown;
   };

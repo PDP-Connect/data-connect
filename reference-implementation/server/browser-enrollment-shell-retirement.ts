@@ -170,6 +170,7 @@ export interface ShellRetirementStore {
       revokedAt?: string | null;
       sourceBindingPatch?: Record<string, unknown> | null;
       credentialStateChange?: CredentialStateChange;
+      onlyFromStatus?: string | null;
     }
   ) => Promise<unknown>;
 }
@@ -246,6 +247,8 @@ export async function retireReplacedBrowserEnrollmentShells(
     replaced.map(({ connectorInstanceId }) =>
       store.updateStatus(connectorInstanceId, {
         credentialStateChange: { actorId: scope.personId, actorType: "owner_session", cause: "owner_abandoned" },
+        // Its first records may have arrived since the list was read; then it is a source and stays.
+        onlyFromStatus: "draft",
         revokedAt: now,
         sourceBindingPatch: { revocation_reason: "owner_abandoned" },
         status: "revoked",

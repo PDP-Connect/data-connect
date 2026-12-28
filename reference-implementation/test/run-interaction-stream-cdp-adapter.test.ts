@@ -1117,7 +1117,10 @@ test("cdp adapter only announces a nonblank child of the registered page target"
   });
   await flush();
 
-  assert.deepEqual(events[0], { kind: "url_changed", url: "https://accounts.google.com/consent" });
+  assert.deepEqual(events.slice(0, 2), [
+    { kind: "url_changed", url: "https://accounts.google.com/signin" },
+    { kind: "url_changed", url: "https://accounts.google.com/consent" },
+  ]);
   assert.deepEqual(
     events.filter((event) => event.kind === "popup_opened"),
     [
@@ -1129,7 +1132,7 @@ test("cdp adapter only announces a nonblank child of the registered page target"
   sock.peer.deliver({ method: "Target.targetDestroyed", params: { targetId: "tg_popup" } });
   sock.peer.deliver({ method: "Target.targetDestroyed", params: { targetId: "tg_blank_popup" } });
   await flush();
-  assert.deepEqual(events.slice(3), [
+  assert.deepEqual(events.slice(4), [
     { kind: "popup_closed", targetId: "tg_popup" },
     { kind: "popup_closed", targetId: "tg_blank_popup" },
   ]);
