@@ -124,9 +124,11 @@ export * from "./scheduler-retry-classifier.ts";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+const HYDRATION_RETRY_MS = 60_000;
+
 export function schedulerHydrationFailureMessage(message: string, running: boolean): string {
   const next = running
-    ? "starting scheduled loops with current in-memory state"
+    ? `reading it again in ${HYDRATION_RETRY_MS / 1000} seconds; scheduled loops start once it has been read`
     : "scheduler is stopped; scheduled loops will not start";
   return `[scheduler] failed to hydrate persisted scheduler state: ${message}; ${next}. Persisted run history and last-run times were not fully restored.`;
 }
@@ -490,7 +492,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   );
 
   const runtime = buildRuntime();
-  let hydrationStarted = false;
+  // The read of the stored history, shared by every start. A failed one is dropped, so that it is read again.
+  let hydration: Promise<void> | null = null;
   // The history writes begun so far. A run's own end must be stored before it is read back.
   let historyWrites: Promise<unknown> = Promise.resolve();
   // `stop()` gives each of this scheduler's schedules a fresh durable
@@ -557,11 +560,18 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     return record;
   }
 
-  async function hydratePersistence(): Promise<void> {
-    if (!schedulerStore || hydrationStarted) {
+  function hydratePersistence(): Promise<void> {
+    hydration ??= readPersistedState().catch((err: unknown) => {
+      hydration = null;
+      throw err;
+    });
+    return hydration;
+  }
+
+  async function readPersistedState(): Promise<void> {
+    if (!schedulerStore) {
       return;
     }
-    hydrationStarted = true;
     const [history, lastRunTimes] = await Promise.all([
       Promise.resolve(schedulerStore.listRunHistory(SOURCE_HISTORY_ROWS, connectors.map(runtimeKey))),
       Promise.resolve(schedulerStore.listLastRunTimes()),
@@ -900,13 +910,20 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       return;
     }
     runtime.running = true;
-    armAfterStop()
-      .then(async (armed) => {
-        if (!armed) {
-          runtime.running = false;
-          return;
-        }
-        await hydratePersistence();
+    armAfterStop().then((armed) => {
+      if (!armed) {
+        runtime.running = false;
+        return;
+      }
+      return startOnceHydrated();
+    });
+  }
+
+  // Without the stored history every source is due at once and no back-off holds, so nothing is scheduled until it is
+  // read.
+  function startOnceHydrated(): Promise<void> {
+    return hydratePersistence()
+      .then(() => {
         if (runtime.running) {
           startScheduledLoops();
         }
@@ -915,7 +932,15 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         const message = err instanceof Error ? err.message : String(err);
         console.error(schedulerHydrationFailureMessage(message, runtime.running));
         if (runtime.running) {
-          startScheduledLoops();
+          // Kept with the other timers, so that a stop clears it.
+          runtime.timers.push(
+            setDispatchInterval(() => {
+              for (const timer of runtime.timers.splice(0)) {
+                clearDispatchInterval(timer);
+              }
+              startOnceHydrated();
+            }, HYDRATION_RETRY_MS)
+          );
         }
       });
   }
