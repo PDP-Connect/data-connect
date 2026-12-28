@@ -124,6 +124,13 @@ export * from "./scheduler-retry-classifier.ts";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+export function schedulerHydrationFailureMessage(message: string, running: boolean): string {
+  const next = running
+    ? "starting scheduled loops with current in-memory state"
+    : "scheduler is stopped; scheduled loops will not start";
+  return `[scheduler] failed to hydrate persisted scheduler state: ${message}; ${next}. Persisted run history and last-run times were not fully restored.`;
+}
+
 function buildScheduledRunSource(connectorId: string): RunSource {
   return { id: connectorId, kind: "connector" };
 }
@@ -906,7 +913,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`[scheduler] failed to hydrate persisted scheduler state: ${message}`);
+        console.error(schedulerHydrationFailureMessage(message, runtime.running));
         if (runtime.running) {
           startScheduledLoops();
         }
