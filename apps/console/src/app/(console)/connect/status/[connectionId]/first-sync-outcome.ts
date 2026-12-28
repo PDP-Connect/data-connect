@@ -43,6 +43,8 @@ type RetrySchedule = Pick<RefSchedule, "hold" | "human_attention_needed" | "inel
 type FirstSyncSchedule = ScheduleFacts & Partial<RetrySchedule>;
 
 export interface FirstSyncFacts {
+  /** What the source saved, for the word in a refusal; `firstSyncOutcome` reads it from the status. */
+  readonly credentialKind?: string | null;
   /** The manifest's streams: the same labels the source page uses. */
   readonly streams?: readonly StreamManifestEntry[];
   readonly gaps?: readonly KnownGap[];
@@ -193,14 +195,14 @@ function manualStartWithheldOn(facts: Pick<FirstSyncFacts, "manualStart">): bool
 }
 
 /** What the page says about the start it does not offer: the server's own current refusal with its time, or that it cannot say yet. Null when a start is on offer. */
-function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone" | "credentialKind">, name: string | null): string | null {
   if (facts.manualStart === null) return words.startUnknown;
   const now = facts.now ?? new Date();
-  return manualStartRefusalSentence(facts.manualStart, now, { language: facts.language ?? DEFAULT_LANGUAGE, zone: facts.zone ?? -now.getTimezoneOffset() }, name, { credential_kind: status.credential.credential_kind });
+  return manualStartRefusalSentence(facts.manualStart, now, { language: facts.language ?? DEFAULT_LANGUAGE, zone: facts.zone ?? -now.getTimezoneOffset() }, name, { credential_kind: facts.credentialKind });
 }
 
 /** A note with the current word on a start that is not offered, after what the outcome says. */
-function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone" | "credentialKind">, name: string | null): string | null {
   const next = withheldWords(facts, name);
   // An install that no longer verifies is the reason it cannot sync: say that
   // once, not after a sentence saying the reason is unknown.
@@ -212,7 +214,7 @@ function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualSt
  * A repair (sign in again, enter the key again) stays the one button. When the connector must also be installed again,
  * say so after the note: the repair does not start a sync, and nothing syncs until the install is fixed.
  */
-function withInstallStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
+function withInstallStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone" | "credentialKind">, name: string | null): string | null {
   return manualStartNeedsInstall(facts.manualStart) ? withNextStep(note, facts, name) : note;
 }
 
@@ -612,9 +614,10 @@ function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | nu
 export function firstSyncOutcome(
   status: ConnectionSetupStatus,
   displayName: string,
-  facts: FirstSyncFacts,
+  given: FirstSyncFacts,
   requestedRunId?: string,
 ): FirstSyncOutcome {
+  const facts: FirstSyncFacts = { ...given, credentialKind: status.credential.credential_kind };
   const name = serviceName(displayName);
   const collected = collectedKinds(facts);
   const records = { href: sourceRecordsHref(status), label: words.openRecords };

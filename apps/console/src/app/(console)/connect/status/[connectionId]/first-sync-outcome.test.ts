@@ -931,3 +931,11 @@ test("a slow-down on the last try hides no retry once the server admits a manual
   assert.notDeepEqual(slowed({ admitted: false, reason: "run_already_active", until: null }).primary, { action: "retry", label: "Try again" });
   assert.notDeepEqual(slowed(null).primary, { action: "retry", label: "Try again" }, "no answer is not an admission");
 });
+
+test("a refused saved sign-in names what to put in again, by what the source saved", () => {
+  const manualStart = { admitted: false as const, reason: "credential_rejected", until: null };
+  for (const [credential_kind, words] of [["api_key", "until you enter the key again."], ["username_password", "until you enter your sign-in details again."]] as const) {
+    const source = { ...failed, credential: { captured_at: null, credential_kind, present: true, rotated_at: null } };
+    assert.ok(firstSyncOutcome(source, "Amazon", { ...noCounts, manualStart }).note?.includes(words), credential_kind);
+  }
+});
