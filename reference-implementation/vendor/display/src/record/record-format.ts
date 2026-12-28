@@ -90,6 +90,7 @@ function formatMoney(n: number | Intl.StringNumericLiteral, language: string, cu
     ...(currency ? { style: "currency", currency } : {}),
     minimumFractionDigits: decimals,
     maximumFractionDigits: Math.max(decimals, ownDecimals),
+    signDisplay: "negative",
   };
   return { positive: Number(n) >= 0, text: new Intl.NumberFormat(language, options).format(n) };
 }

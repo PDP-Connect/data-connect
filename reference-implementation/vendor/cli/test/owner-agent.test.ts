@@ -813,6 +813,7 @@ test("a server name that is empty, misspelled or in the wrong place never falls 
       ["--credential-file"],
       ["https://b.test"],
       ["--entry-point", "https://b.test"],
+      ["--format="],
     ];
     const commands = [
       ["revoke", "--owner-session", "owner-session-value"],

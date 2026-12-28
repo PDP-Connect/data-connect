@@ -22,6 +22,7 @@ test("an amount written as text reads as money and keeps every digit", () => {
     ["1.250000", "USD", "$1.25"],
     ["9007199254740993.01", "USD", "$9,007,199,254,740,993.01"],
     ["1500", "JPY", "¥1,500"],
+    ["-0.00", "USD", "$0.00"],
     ["20", "NOT-A-CODE", "20.00"],
     ["20", null, "20.00"],
   ] as const) {

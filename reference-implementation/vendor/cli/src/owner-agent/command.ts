@@ -25,6 +25,7 @@
 // for ordinary agents or external MCP clients.
 
 import { type ParsedFlags, parseArgs } from "../ref/args.ts";
+import { PdppUsageError } from "../ref/errors.ts";
 import { ownerSessionHeaders } from "../ref/fetch.ts";
 import { discoverOwnerAgentControl, formatOwnerAgentControl } from "./control.ts";
 import { buildCredentialRecord, listCredentialFiles, resolveCredentialFile, writeOwnerAgentCredential } from "./credential-store.ts";
@@ -132,6 +133,10 @@ export async function runOwnerAgent(argv: string[], io: OwnerAgentIo = {}, deps:
     if (error instanceof OwnerAgentError) {
       err.write(`${error.message}\n`);
       return error.exitCode;
+    }
+    if (error instanceof PdppUsageError) {
+      err.write(`${error.message}\n`);
+      return 64;
     }
     throw error;
   }
