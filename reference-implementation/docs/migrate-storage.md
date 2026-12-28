@@ -76,5 +76,3 @@ The default `--jsonb-nul-policy strict` reports incompatible JSONB string
 values. The optional `migrate-to-blobs` policy extracts legacy binary leaves
 into content-addressed blobs and records bindings. It is not a remedy for
 unmoved source tables and does not make a whole-server migration supported.
-For the binary-content invariant and developer implementation details, see
-`docs/reference/binary-content-invariant-design-brief.md`.

@@ -27,6 +27,8 @@ lockstep with `@pdpp/cli`, `@pdpp/read-core` and the collector packages, from th
 
 ## Install (local agent harness)
 
+Node.js 22.14 or newer.
+
 ```jsonc
 // claude_desktop_config.json (or equivalent)
 {
@@ -110,7 +112,7 @@ The adapter exposes long-field navigation in layers:
 3. `read_record_field` reads a bounded text window by `offset_chars`, returned `cursor`, or first-match `q` plus optional `before_chars` / `after_chars`.
 4. Resource-aware clients can follow `resource_link` blocks through `resources/read`; the same scoped PDPP client token is still required. Handles are continuation state, not bearer authorization.
 
-The MCP SDK version used here is `@modelcontextprotocol/sdk` 1.29.0. The implementation uses `resource_link` content blocks and `resources/read` resource templates from that SDK. The package tests cover three client behavior classes: content-only clients, structured-content-aware clients, and resource-aware clients. Live hosted-client behavior is not claimed here unless separately smoke-tested.
+The MCP SDK version used here is `@modelcontextprotocol/sdk`, in the version named in `package.json`. The implementation uses `resource_link` content blocks and `resources/read` resource templates from that SDK. The package tests cover three client behavior classes: content-only clients, structured-content-aware clients, and resource-aware clients. Live hosted-client behavior is not claimed here unless separately smoke-tested.
 
 Compatibility notes:
 

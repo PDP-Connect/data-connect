@@ -47,9 +47,7 @@ enrollment response currently names that value `source_instance_id`.
 
 ## Install and upgrade
 
-Install or upgrade to the current release. Check the affected range below
-first: `@latest` resolves to whatever npm currently marks latest, which is an
-affected version until a corrected release is published.
+Install or upgrade to the current release. Node.js 22.15 or newer.
 
 ```bash
 npm i -g @pdpp/local-collector@latest
@@ -73,10 +71,7 @@ every real install, so any invocation — including `--help` — exits with:
 Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@pdpp/reference-contract'
 ```
 
-There is no workaround within that range; upgrading is the fix once a corrected
-version is published. At the time of writing no such version exists yet, so
-`@latest` still resolves to `1.5.4`. Name the first fixed version here when it
-publishes.
+There is no workaround within that range. Install the current version.
 
 Two gates run before any publish and are what detect this failure mode:
 `validate:package` rejects any bare import the manifest does not declare, and

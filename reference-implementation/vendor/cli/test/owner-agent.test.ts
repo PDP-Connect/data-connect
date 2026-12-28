@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { runCli } from "../src/index.ts";
 import { runOwnerAgent } from "../src/owner-agent/command.ts";
-import { DEFAULT_OWNER_AGENT_DIR, resolveCredentialFile } from "../src/owner-agent/credential-store.ts";
+import { DEFAULT_OWNER_AGENT_DIR, resolveCredentialFile, writeOwnerAgentCredential } from "../src/owner-agent/credential-store.ts";
 import { discoverOwnerAgentProfile, normalizeEntrypointUrl } from "../src/owner-agent/discovery.ts";
 import { OwnerAgentError } from "../src/owner-agent/errors.ts";
 
@@ -318,6 +318,39 @@ test("onboard writes credential to 0600 file and never prints the bearer", async
     assert.equal(record.schema_compact_endpoint, "https://ref.test/v1/schema?view=compact");
     assert.equal(record.streams_endpoint, "https://ref.test/v1/streams");
     assert.equal(record.registration_access_token, undefined);
+  });
+});
+
+test("a command that names no server uses the only saved credential, and never guesses between two", async () => {
+  await withTmpHome(async (home) => {
+    const save = (resource: string) =>
+      writeOwnerAgentCredential(resolveCredentialFile({ home, resource }), { access_token: SECRET, resource });
+    const explain = async (...argv: string[]) => {
+      const captured = capture();
+      const asked: string[] = [];
+      const code = await runOwnerAgent(["connectors", "list", ...argv], captured.io, {
+        fetch: ((url: string | URL) => {
+          asked.push(new URL(url).host);
+          return Promise.resolve(new Response(JSON.stringify({ data: [] }), { headers: { "content-type": "application/json" } }));
+        }) as typeof fetch,
+        home,
+      });
+      return { asked, code, stderr: captured.stderr };
+    };
+
+    const none = await explain();
+    assert.equal(none.code, 5);
+    assert.match(none.stderr, /No owner-agent credential is saved on this computer/);
+
+    await save("https://one.test");
+    assert.deepEqual(await explain(), { asked: ["one.test"], code: 0, stderr: "" });
+
+    await save("https://two.test");
+    const two = await explain();
+    assert.equal(two.code, 64);
+    assert.deepEqual(two.asked, []);
+    assert.match(two.stderr, /--entrypoint <url>[\s\S]*one\.test\.json[\s\S]*two\.test\.json/);
+    assert.deepEqual((await explain("--entrypoint", "https://two.test")).asked, ["two.test"]);
   });
 });
 

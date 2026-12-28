@@ -31,7 +31,7 @@ or an installed `pdpp-local-collector` binary.
 
 ## Install
 
-Run without installing:
+Node.js 22.15 or newer. Run without installing:
 
 ```bash
 # @pdpp/local-collector package, npx-launched pdpp-local-collector binary
@@ -127,7 +127,7 @@ is running a **dev override**, not the published package — and
 > placeholder that is older than every real build. An install that reports
 > version `0.0.0` is that placeholder, not a working collector — upgrade to the
 > current published release (or pin an exact version). The
-> in-repo `package.json` version is also `0.0.0`, by design — the published
+> in-repo `package.json` version is a placeholder too, by design — the published
 > version is set at publish time, and the CLI's own
 > `package.version` echoes whatever build is installed, which is exactly why
 > the `deployment_posture` block flags `is_placeholder_version` and the manual
@@ -239,8 +239,9 @@ piping/parsing `run`'s output is unaffected. Pass `--quiet` to suppress
 progress lines (for example under a systemd unit, where stderr already lands
 in the journal). Pass `--sample <n>` any time to run a bounded proof pass
 instead of a full collection — it stops the connector after `n` records,
-still durably queues what it collected, and never marks the pass as a
-complete/coverage-checkpointed run.
+and still durably queues what it collected. A pass that reaches `n` is never
+marked complete; a source with fewer records than `n` is read as a whole, and
+that pass can be complete.
 
 **Low-level alternative.** Supply the enrollment response values directly
 through environment variables — unchanged, still fully supported:
@@ -384,7 +385,7 @@ file below the platform user-state directory. The default roots are
 `${XDG_STATE_HOME:-$HOME/.local/state}/pdpp/collectors` on Linux/Unix,
 `$HOME/Library/Application Support/pdpp/collectors` on macOS, and
 `%LOCALAPPDATA%/pdpp/collectors` on Windows. A bundled connector uses the
-`<connector>-<source_instance_id>.sqlite` filename; a source without a
+`<connector>.<source_instance_id>.sqlite` filename; a source without a
 connector uses `collector-runner-queue.<source_instance_id>.sqlite`. The path
 does not depend on the current directory, the package install directory, an
 `npx` temp directory, or a worktree.
@@ -648,7 +649,8 @@ OnFailure=pdpp-local-collector-alert@%i.service
 ```
 
 where `pdpp-local-collector-alert@.service` is an operator-supplied one-shot
-that runs `pdpp-local-collector doctor --exit-code --connection-id %i` and, on a
+that runs `pdpp-local-collector doctor --exit-code --connection-id <connection-id>`
+(the connection id of that source: `%i` here is the connector's name) and, on a
 non-zero exit, calls whatever the host uses to reach the person at the keyboard
 (`notify-send`, a logger to a monitored file, a local webhook).
 

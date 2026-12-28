@@ -1,6 +1,6 @@
 # Submit a Data App
 
-Use GitHub so the submission itself is reviewable, linkable, and easy to preview locally before merge.
+Use GitHub so the submission itself is reviewable and linkable.
 
 If you are shipping a new connector in DataConnect itself, not just submitting an app that uses an existing connector scope, also read [`docs/260310-adding-a-new-connector.md`](../docs/260310-adding-a-new-connector.md).
 
@@ -13,18 +13,7 @@ If you are shipping a new connector in DataConnect itself, not just submitting a
 ## How listing works
 
 - A merged markdown file in `ecosystem/app-submissions/` is treated as approved.
-- The app registry ingests those markdown files directly at build time.
-- That means a local, unmerged markdown file will also show up in local preview.
-- Invalid submission frontmatter should fail local preview/build so problems are fixed before merge.
-
-## Preview before opening a PR
-
-1. Create or edit a file in `ecosystem/app-submissions/`.
-2. Run `pnpm run dev`.
-3. Open `/apps`.
-4. Confirm your app card renders correctly before you push anything.
-
-This works pre-merge because Vite loads local submission markdown files directly from the repo.
+- The reviewer checks the frontmatter in the pull request. There is no local preview.
 
 ## Preferred GitHub flow
 

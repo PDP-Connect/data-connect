@@ -27,7 +27,7 @@
 import { type ParsedFlags, parseArgs } from "../ref/args.ts";
 import { ownerSessionHeaders } from "../ref/fetch.ts";
 import { discoverOwnerAgentControl, formatOwnerAgentControl } from "./control.ts";
-import { buildCredentialRecord, resolveCredentialFile, writeOwnerAgentCredential } from "./credential-store.ts";
+import { buildCredentialRecord, listCredentialFiles, resolveCredentialFile, writeOwnerAgentCredential } from "./credential-store.ts";
 import { initiateDeviceAuthorization, pollForOwnerAgentToken } from "./device-flow.ts";
 import { discoverOwnerAgentProfile, normalizeEntrypointUrl, type OwnerAgentOnboardingProfile } from "./discovery.ts";
 import { OwnerAgentError } from "./errors.ts";
@@ -75,7 +75,9 @@ Notes:
   Revocation uses the owner-session-gated dashboard/RFC 7592 path; run
   "pdpp ref login <authorization-server>" first if no owner session is cached.
   By default, credentials are stored under ~/.pdpp/owner-agents/<host>.json. Use
-  --credential-file to choose another location.`;
+  --credential-file to choose another location. A command without
+  --entrypoint and --credential-file uses the only saved credential; if there
+  are several, it stops and lists them.`;
 
 export interface OwnerAgentIo {
   stderr?: NodeJS.WritableStream;
@@ -376,13 +378,32 @@ async function loadRecord(argv: string[], deps: OwnerAgentDeps): Promise<LoadRec
   const { flags, positionals } = parseArgs(argv);
   const credentialFile = typeof flags["credential-file"] === "string" ? flags["credential-file"] : undefined;
   const entrypoint = typeof flags.entrypoint === "string" ? normalizeEntrypointUrl(flags.entrypoint) : null;
-  const targetPath = resolveCredentialFile({
-    ...(credentialFile ? { credentialFile } : {}),
-    resource: entrypoint ?? "https://owner-agent.invalid",
-    ...(deps.home ? { home: deps.home } : {}),
-  });
+  const targetPath =
+    credentialFile || entrypoint
+      ? resolveCredentialFile({
+          ...(credentialFile ? { credentialFile } : {}),
+          resource: entrypoint ?? "",
+          ...(deps.home ? { home: deps.home } : {}),
+        })
+      : await onlySavedCredentialFile(deps.home);
   const record = await readCredentialRecord(targetPath);
   return { record, targetPath, flags, positionals };
+}
+
+/** Without a named server or file there is one answer only when one credential is saved: a command never guesses. */
+async function onlySavedCredentialFile(home: string | undefined): Promise<string> {
+  const saved = await listCredentialFiles(home);
+  const [only] = saved;
+  if (only && saved.length === 1) {
+    return only;
+  }
+  throw new OwnerAgentError(
+    only ? "credential_ambiguous" : "not_onboarded",
+    only
+      ? `More than one owner-agent credential is saved. Name the server with --entrypoint <url>, or the file with --credential-file <path>:\n${saved.map((file) => `  ${file}`).join("\n")}`
+      : "No owner-agent credential is saved on this computer. Run `pdpp owner-agent onboard <entrypoint-url>` first.",
+    only ? 64 : 5
+  );
 }
 
 export { USAGE as OWNER_AGENT_USAGE };
