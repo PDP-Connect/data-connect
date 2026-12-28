@@ -152,3 +152,23 @@ test("past the verification budget a connection has no answer, and the ones with
   assert.equal(given.filter((value) => value?.admitted === true).length, 32, "the first 32 installs are verified and admitted");
   assert.deepEqual(given.slice(32), [null, null], "the rest have no answer, not an admission");
 });
+
+test("a sign-in whose app details are missing keeps its press, and the press says what to enter", async (t) => {
+  const missing = Object.assign(new Error("Enter the app details first."), { code: "provider_app_settings_missing" });
+  const c = createController({
+    admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
+      Promise.resolve({ connectorId, connectorInstanceId: connectorInstanceId ?? INSTANCE_ID, ownerSubjectId: ownerSubjectId ?? "owner_local" }),
+    logger: { error: () => undefined, warn: () => undefined },
+    resolveStaticSecretRunEnv: () => Promise.reject(missing),
+    runConnectorImpl: () => Promise.resolve({ records_emitted: 0, status: "succeeded" }),
+    savedKeyStore: {
+      getMetadata: () => Promise.resolve(null),
+      getMetadataByInstanceIds: () => Promise.resolve(new Map([[INSTANCE_ID, { status: "active" }]])) as never,
+      markRejected: () => Promise.resolve(null),
+    },
+  });
+  await freshDb(t);
+  await installService().install("github", DIGEST);
+  assert.deepEqual(await answer(c), { admitted: true });
+  await assert.rejects(c.runNow(item.connectorId, { connectorInstanceId: INSTANCE_ID, manifest: item.manifest, ownerToken: "owner-token" }), { code: "provider_app_settings_missing" });
+});
