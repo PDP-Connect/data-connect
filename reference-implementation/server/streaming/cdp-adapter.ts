@@ -51,8 +51,8 @@ import type {
  * surfaces as a 4xx on the input POST).
  */
 import { mapInputEventToCdp } from "./cdp-companion.ts";
+import { createWindowFollowingCompanion } from "./window-following-companion.ts";
 import { parseReferenceWireInputPayload } from "./protocol-wire.ts";
-import { createTouchGestures, type TouchPointer } from "./touch-gesture.ts";
 
 type CdpMethod = string;
 
@@ -160,7 +160,7 @@ interface BrowserSurfaceStreamingTarget {
   readonly backend: string;
   readonly cdp_http_url?: string;
 }
-interface CdpCompanion {
+export interface CdpCompanion {
   ackFrame: (sessionId: number) => Promise<void>;
   readonly browser_session_id: string;
   dispatch: (event: unknown) => Promise<void>;
@@ -290,9 +290,6 @@ function cdpParams(value: unknown): CdpCommandParams {
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
 const DEFAULT_OPEN_TIMEOUT_MS = 5000;
-const SCREENCAST_JPEG_QUALITY = 70;
-/** Long enough for the page to settle into its new size. */
-const FRESH_PICTURE_DELAY_MS = 700;
 
 function codedError(message: string, code: string, properties: CdpJsonObject = {}): CodedError {
   return Object.assign(new Error(message), { code, ...properties });
@@ -336,21 +333,6 @@ function hostPageTargetResolver(cdpHttpUrl: string, resolveExactTarget: ResolveT
       throw codedError("Registered page does not belong to the leased host browser", "host_cdp_target_mismatch");
     }
     return wsUrl;
-  };
-}
-
-/** A pen press or lift without a click count is no click for Chromium. Touches go through `touch-gesture.ts`. */
-export function normalizePenPointerInputForCdp(event: CdpJsonObject): CdpJsonObject {
-  if (event.type !== "pointer" || event.pointerType !== "pen") {
-    return event;
-  }
-  if (event.action !== "pointerdown" && event.action !== "pointerup" && event.action !== "pointercancel") {
-    return event;
-  }
-  return {
-    ...event,
-    clickCount: typeof event.clickCount === "number" && event.clickCount > 0 ? event.clickCount : 1,
-    pointerType: "mouse",
   };
 }
 
@@ -485,6 +467,13 @@ function urlChangedEvent(url: string, title: unknown): CdpOutputEvent {
     event.title = title;
   }
   return event;
+}
+
+/** The address of another page of the same browser. */
+function pageTargetWsUrl(wsUrl: string, targetId: string): string {
+  const url = new URL(wsUrl);
+  url.pathname = `/devtools/page/${encodeURIComponent(targetId)}`;
+  return url.toString();
 }
 
 function targetIdFromWsUrl(wsUrl: string): string | null {
@@ -785,15 +774,22 @@ function createResolvedCompanion({
       throw codedError("No streaming target registered for this run", "streaming_target_unregistered");
     }
     log("info", "cdp_resolver_hit", {});
-    const next = createCdpCompanion({
-      browser_session_id,
-      commandTimeoutMs,
-      logger,
-      openTimeoutMs,
-      WebSocketCtor,
-      wsUrl,
-    });
-    adoptInner(next);
+    const openWindow = (windowUrl: string) =>
+      createCdpCompanion({
+        browser_session_id,
+        commandTimeoutMs,
+        logger,
+        openTimeoutMs,
+        WebSocketCtor,
+        wsUrl: windowUrl,
+      });
+    adoptInner(
+      createWindowFollowingCompanion({
+        log,
+        openWindow: (targetId) => openWindow(pageTargetWsUrl(wsUrl, targetId)),
+        page: openWindow(wsUrl),
+      })
+    );
   }
 
   async function startInner(viewport: Viewport): Promise<void> {
@@ -932,40 +928,6 @@ export function createCdpCompanion({
   const protocolEventHandlers = new Map<string, Set<(params: unknown) => void>>();
 
   let lastFrame: CdpFrame | null = null;
-  let freshPictureTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const touchGestures = createTouchGestures({
-    send: async (event) => {
-      await backendLifecycle?.input(event as unknown as RemoteSurfaceInputPayload);
-    },
-  });
-
-  function forgetFreshPicture(): void {
-    if (freshPictureTimer !== null) {
-      clearTimeout(freshPictureTimer);
-    }
-    freshPictureTimer = null;
-  }
-
-  /**
-   * Chromium sends a picture only when the page changes. The last one before a new window size can arrive after it, and
-   * a page that stands still then never corrects it. So the size change is followed by one picture that we ask for.
-   */
-  function sendFreshPictureSoon(): void {
-    forgetFreshPicture();
-    freshPictureTimer = setTimeout(async () => {
-      freshPictureTimer = null;
-      try {
-        const { data } = await send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_JPEG_QUALITY });
-        if (started && typeof data === "string") {
-          emitFrame({ data, sessionId: 0 });
-        }
-      } catch (err) {
-        log("warn", "cdp_fresh_picture_failed", { error: errorMessage(err) });
-      }
-    }, FRESH_PICTURE_DELAY_MS);
-    freshPictureTimer.unref?.();
-  }
 
   function emitFrame(params: PageScreencastFrameEvent): void {
     // Wire shape mirrors the mock companion so the route writes identical SSE.
@@ -1320,7 +1282,7 @@ export function createCdpCompanion({
       screencast: {
         everyNthFrame: 1,
         format: "jpeg",
-        quality: SCREENCAST_JPEG_QUALITY,
+        quality: 70,
       },
       targetId: targetIdFromWsUrl(targetUrl) || browserSessionId || "pdpp-cdp-target",
       transport: cdpCommandTransport,
@@ -1347,7 +1309,6 @@ export function createCdpCompanion({
     );
     backendLifecycleSubscription = backendLifecycle.onEvent(emitRemoteSurfaceBackendEvent);
     started = true;
-    sendFreshPictureSoon();
   }
 
   async function bestEffortSend(method: CdpMethod, params: CdpCommandParams = {}): Promise<void> {
@@ -1362,8 +1323,6 @@ export function createCdpCompanion({
     if (!started) {
       return;
     }
-    touchGestures.stop();
-    forgetFreshPicture();
     backendLifecycleSubscription?.unsubscribe();
     backendLifecycleSubscription = null;
     frameSessionSubscription?.unsubscribe();
@@ -1435,11 +1394,7 @@ export function createCdpCompanion({
         if (!backendLifecycle) {
           throw codedError("Streaming companion is not started", "companion_not_started");
         }
-        if (event.type === "pointer" && event.pointerType === "touch" && event.action !== "wheel") {
-          await touchGestures.handle(event as unknown as TouchPointer);
-          return;
-        }
-        await backendLifecycle.input(normalizePenPointerInputForCdp(event) as unknown as RemoteSurfaceInputPayload);
+        await backendLifecycle.input(event as unknown as RemoteSurfaceInputPayload);
         return;
       }
       if (event.type === "clipboard" && event.action === "local_to_remote") {
@@ -1454,7 +1409,6 @@ export function createCdpCompanion({
           throw codedError("Streaming companion is not started", "companion_not_started");
         }
         await backendLifecycle.setViewport(event as unknown as RemoteSurfaceViewportPayload);
-        sendFreshPictureSoon();
         return;
       }
     }

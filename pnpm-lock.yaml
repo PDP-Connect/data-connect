@@ -327,8 +327,8 @@ importers:
         specifier: 2.5.1
         version: 2.5.1
       '@opendatalabs/remote-surface':
-        specifier: ^1.6.0
-        version: 1.6.0
+        specifier: ^1.7.0
+        version: 1.7.0
       '@pdpp/brand':
         specifier: '*'
         version: link:../../reference-implementation/vendor/brand
@@ -739,8 +739,8 @@ importers:
         version: 8.4.1(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
     optionalDependencies:
       '@opendatalabs/remote-surface':
-        specifier: ^1.6.0
-        version: 1.6.0
+        specifier: ^1.7.0
+        version: 1.7.0
 
   reference-implementation/vendor/brand:
     dependencies:
@@ -2402,8 +2402,8 @@ packages:
     version: 0.1.0
     hasBin: true
 
-  '@opendatalabs/remote-surface@1.6.0':
-    resolution: {integrity: sha512-CkftQiY2tVfmyI6pjrtKkKFZziUXK1gJ2ypsWjUlSa5qc7yWZC5RsPDrYrD07ZABIoBRgd0jUIrECjcF9wUbZw==}
+  '@opendatalabs/remote-surface@1.7.0':
+    resolution: {integrity: sha512-6eFTnhHS1Hf6CM+uSrkYMJHKuWKYj4zhVgcSGpU662Y85+2qBB9EjYwapeM95BI1qNipPYV8F/BHArdvz4PloA==}
     engines: {node: '>=24'}
 
   '@opentelemetry/api@1.9.1':
@@ -8284,7 +8284,7 @@ snapshots:
       - kerberos
       - supports-color
 
-  '@opendatalabs/remote-surface@1.6.0':
+  '@opendatalabs/remote-surface@1.7.0':
     dependencies:
       transformation-matrix: 3.1.0
 

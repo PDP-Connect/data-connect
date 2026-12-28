@@ -2261,6 +2261,14 @@ function applyElementLayout(
   }
 }
 
+/** The picture's own shape comes first: the layout is the one from before the turn, and would stretch it. */
+export function pendingCaptureSize(
+  layout: NekoViewportLayout,
+  intrinsic: { height: number; width: number } | null
+): { height: number; width: number } {
+  return intrinsic ?? selectNekoMediaSizeForLayout(layout, null);
+}
+
 function applyPendingViewportLayout(
   container: HTMLElement,
   mediaEls: HTMLElement[],
@@ -2274,7 +2282,7 @@ function applyPendingViewportLayout(
     width: Math.max(1, containerRect.width),
   };
   const primaryMediaEl = getPrimaryNekoMediaElement();
-  const primaryCaptureSize = selectNekoMediaSizeForLayout(
+  const primaryCaptureSize = pendingCaptureSize(
     layout,
     primaryMediaEl ? getMediaIntrinsicSize(primaryMediaEl) : null
   );
@@ -2286,7 +2294,7 @@ function applyPendingViewportLayout(
     viewport: pendingViewport,
   });
   for (const mediaEl of mediaEls) {
-    const captureSize = selectNekoMediaSizeForLayout(layout, getMediaIntrinsicSize(mediaEl));
+    const captureSize = pendingCaptureSize(layout, getMediaIntrinsicSize(mediaEl));
     const display = coverSize({
       capture: captureSize,
       viewport: pendingViewport,
@@ -2300,7 +2308,7 @@ function applyPendingViewportLayout(
     container: rectSnapshot(container),
     layout,
     media: mediaEls.map((mediaEl) => ({
-      capture: selectNekoMediaSizeForLayout(layout, getMediaIntrinsicSize(mediaEl)),
+      capture: pendingCaptureSize(layout, getMediaIntrinsicSize(mediaEl)),
       intrinsic: getMediaIntrinsicSize(mediaEl),
       rect: rectSnapshot(mediaEl),
       tagName: mediaEl.tagName.toLowerCase(),

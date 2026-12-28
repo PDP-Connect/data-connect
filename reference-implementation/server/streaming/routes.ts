@@ -818,10 +818,8 @@ function viewportForCompanionBackend(
   // synthetic TouchEvents alongside the mouse events the streaming layer
   // forwards from the user's tap, causing focus/blur churn and soft-keyboard
   // flicker. Strip the same fields for CDP as we do for neko.
-  // The pictures are never wider than the viewport, so a phone's pixel density adds nothing to them. With it, Chromium
-  // can draw a frame of another site (a robot check) only in part.
   const { hasTouch: _hasTouch, mobile: _mobile, userAgent: _userAgent, ...sanitized } = viewport;
-  return { ...sanitized, deviceScaleFactor: 1 };
+  return sanitized;
 }
 
 function viewportsMatch(a: ReferenceWireViewportPayload | null, b: ReferenceWireViewportPayload | null): boolean {

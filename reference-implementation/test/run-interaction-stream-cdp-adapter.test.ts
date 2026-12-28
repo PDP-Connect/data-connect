@@ -21,7 +21,6 @@ import test from "node:test";
 import {
   createCdpCompanion as createCdpCompanionUntyped,
   createDefaultStreamingCompanionFactory as createDefaultStreamingCompanionFactoryUntyped,
-  normalizePenPointerInputForCdp,
 } from "../server/streaming/cdp-adapter.ts";
 
 interface CdpEvent {
@@ -517,7 +516,8 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   sock.peer.deliver({ id: restart.id, result: {} });
   await viewportPromise;
   assert.deepEqual(metrics.params, {
-    deviceScaleFactor: 3,
+    // Chromium draws a frame of another site only in part at any other density.
+    deviceScaleFactor: 1,
     height: 844,
     mobile: true,
     screenHeight: 844,
@@ -529,28 +529,6 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   assert.equal(restart.params.maxHeight, undefined);
 
   await stopAndDrain(companion, sock.peer);
-});
-
-test("normalizePenPointerInputForCdp makes a pen press or lift a mouse click, and leaves the rest alone", () => {
-  for (const action of ["pointerdown", "pointerup", "pointercancel"]) {
-    assert.deepEqual(normalizePenPointerInputForCdp({ action, pointerType: "pen", type: "pointer", x: 5, y: 6 }), {
-      action,
-      clickCount: 1,
-      pointerType: "mouse",
-      type: "pointer",
-      x: 5,
-      y: 6,
-    });
-  }
-  const twice = { action: "pointerdown", clickCount: 2, pointerType: "pen", type: "pointer", x: 1, y: 1 };
-  assert.equal(normalizePenPointerInputForCdp(twice).clickCount, 2);
-  for (const event of [
-    { action: "pointerdown", pointerType: "mouse", type: "pointer", x: 1, y: 1 },
-    { action: "pointermove", pointerType: "pen", type: "pointer", x: 1, y: 1 },
-    { action: "keydown", key: "a", type: "keyboard" },
-  ]) {
-    assert.equal(normalizePenPointerInputForCdp(event), event);
-  }
 });
 
 test("cdp adapter dispatch() routes a touch tap through Input.dispatchMouseEvent, not dispatchTouchEvent", async () => {
@@ -591,37 +569,6 @@ test("cdp adapter dispatch() routes a touch tap through Input.dispatchMouseEvent
   const touchMethods = sock.peer.messages.filter((m) => m.method === "Input.dispatchTouchEvent");
   assert.equal(touchMethods.length, 0, "a stationary touch tap must not use Input.dispatchTouchEvent");
 
-  await stopAndDrain(companion, sock.peer);
-});
-
-test("cdp adapter dispatch() sends a swipe as one touch that starts before it moves", async () => {
-  const { FakeSocket, sockets } = makeFakeSocketCtor();
-  const companion = createCdpCompanion({
-    browser_session_id: "bs_touch_swipe",
-    WebSocketCtor: FakeSocket,
-    wsUrl: "ws://fake/page",
-  });
-  const startPromise = companion.start();
-  await flush();
-  const sock = findSocket(sockets, "ws://fake/page");
-  assert.ok(sock, "adapter opened a socket");
-  await startAndDrainNoViewport(sock.peer);
-  await startPromise;
-
-  const touch = (action: string, y: number) =>
-    companion.dispatch({ action, button: 0, pointerId: 1, pointerType: "touch", type: "pointer", x: 200, y });
-  const gesture = Promise.all([touch("pointerdown", 500), touch("pointermove", 450), touch("pointerup", 400)]);
-  const types: unknown[] = [];
-  for (let count = 0; count < 3; count += 1) {
-    const sent = await waitForMessage(sock.peer, "Input.dispatchTouchEvent");
-    types.push(sent.params?.type);
-    sent.__answered = true;
-    sock.peer.deliver({ id: sent.id, result: {} });
-    await flush();
-  }
-  await gesture;
-  assert.deepEqual(types, ["touchStart", "touchMove", "touchEnd"]);
-  assert.equal(sock.peer.messages.filter((m) => m.method === "Input.dispatchMouseEvent").length, 0);
   await stopAndDrain(companion, sock.peer);
 });
 

@@ -16,7 +16,7 @@ import {
   shouldUseNekoTouchScrollBridge,
   takeNekoTouchScrollSteps,
 } from "@opendatalabs/remote-surface/backends/neko";
-import { buildNekoClientProps } from "./neko-client.ts";
+import { buildNekoClientProps, pendingCaptureSize } from "./neko-client.ts";
 
 const PORTRAIT_LAYOUT: NekoViewportLayout = {
   screenHeight: 915,
@@ -664,4 +664,8 @@ test("pointer-mapping lifecycle: scale validity gate accepts real scale factors 
   assert.equal(isFiniteScaleOracle(Number.NaN), false);
   assert.equal(isFiniteScaleOracle(Number.POSITIVE_INFINITY), false);
   assert.equal(isFiniteScaleOracle(Number.NEGATIVE_INFINITY), false);
+});
+
+test("a picture that already turned keeps its own shape while the layout is still the old one", () => {
+  assert.deepEqual(pendingCaptureSize(PORTRAIT_LAYOUT, { height: 400, width: 856 }), { height: 400, width: 856 });
 });

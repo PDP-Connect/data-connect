@@ -2387,7 +2387,7 @@ function StreamStage({
           return;
         }
         setPopup({
-          message: `${connectorName} opened a new tab. The action may continue there.`,
+          message: `${connectorName} opened another window. It is shown here until it closes.`,
           targetId: payload.targetId,
         });
         if (popupTimeoutRef.current) {

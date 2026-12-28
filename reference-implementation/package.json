@@ -148,6 +148,6 @@
     "ultracite": "^8.4.1"
   },
   "optionalDependencies": {
-    "@opendatalabs/remote-surface": "^1.6.0"
+    "@opendatalabs/remote-surface": "^1.7.0"
   }
 }
