@@ -14,8 +14,9 @@ import { fileURLToPath } from "node:url";
 
 const START_SCRIPT = fileURLToPath(new URL("../../docker/neko/start-chromium.sh", import.meta.url));
 const SCREEN = 'printf "Width: 1280\\nHeight: 720\\n"';
-const box = (y: number, height: number) =>
-  `printf 'Absolute upper-left X: 0\\nAbsolute upper-left Y: ${y}\\nWidth: 1280\\nHeight: ${height}\\n'`;
+const PHONE = 'printf "Width: 504\\nHeight: 904\\n"';
+const box = (y: number, height: number, width = 1280) =>
+  `printf 'Absolute upper-left X: 0\\nAbsolute upper-left Y: ${y}\\nWidth: ${width}\\nHeight: ${height}\\n'`;
 
 /** The log lines about the window after the browser has lived for 15 ticks. */
 async function fitLog({ screen = SCREEN, window = box(0, 700), windows = "echo 7", place = "exit 0" }): Promise<string[]> {
@@ -73,4 +74,18 @@ test("each reason why a window is not fitted is in the log once", async () => {
   const failing = await fitLog({ place: "exit 1" });
   assert.equal(failing.length, 2, failing.join("\n"));
   assert.match(failing[0] ?? "", /place-window\.py failed/u);
+});
+
+test("a window wider than a phone's screen becomes as narrow as the screen", async () => {
+  const wide = box(-41, 945, 1440);
+  assert.match((await fitLog({ screen: PHONE, window: wide }))[0] ?? "", /still 1440x945 at 0,-41 on a 504x904 screen/u);
+  // The window follows only a request for exactly the phone's size.
+  const fits = await fitLog({
+    screen: PHONE,
+    window: `if [ -e "\${0%/*}/placed" ]; then ${box(-41, 945, 504)}; else ${wide}; fi`,
+    place: `[ "$*" = "7 0 -41 504 945" ] && : > "\${0%/*}/placed"`,
+  });
+  assert.deepEqual(fits, []);
+  // Chromium's narrowest window is left alone on a narrower screen.
+  assert.deepEqual(await fitLog({ screen: 'printf "Width: 448\\nHeight: 720\\n"', window: box(-41, 761, 500) }), []);
 });

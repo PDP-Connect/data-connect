@@ -351,7 +351,7 @@ test("Chromium window watcher keeps each visible window covering the screen with
   assert.ok(start >= 0 && end > start, "resize functions must precede the process trap");
   const tabStrip = Number(/^TAB_STRIP_HEIGHT=(\d+)$/m.exec(startScript)?.[1]);
   assert.ok(tabStrip > 0, "the tab strip height is declared once");
-  const functions = lines.slice(0, end).filter((line) => line.startsWith("TAB_STRIP_HEIGHT=")).concat(lines.slice(start, end)).join("\n");
+  const functions = lines.slice(0, end).filter((line) => /^(TAB_STRIP_HEIGHT|MIN_WINDOW_WIDTH)=/u.test(line)).concat(lines.slice(start, end)).join("\n");
   assert.ok(functions.includes("fit_browser_windows_to_screen() {"));
   // Window boxes are "x y width height" as xwininfo reports the absolute position.
   const placed = (id: string, width: number, height: number) => `${id} 0 -${tabStrip} ${width} ${height}\n`;
@@ -362,7 +362,8 @@ test("Chromium window watcher keeps each visible window covering the screen with
     { name: "a new window opens at the top of the screen", root: [1440, 900], boxes: ["0 0 1440 900"], placed: [placed("101", 1440, 941)] },
     { name: "already placed", root: [1440, 900], boxes: ["0 -41 1440 941"], placed: [] },
     { name: "phone minimum width", root: [390, 844], boxes: ["0 -41 500 885"], placed: [] },
-    { name: "oversized desktop", root: [1280, 720], boxes: ["0 -41 1500 950"], placed: [] },
+    { name: "oversized desktop", root: [1280, 720], boxes: ["0 -41 1500 950"], placed: [placed("101", 1280, 761)] },
+    { name: "desktop window on a phone screen", root: [504, 904], boxes: ["0 -41 1440 945"], placed: [placed("101", 504, 945)] },
     {
       name: "only the second window is out of place",
       root: [1440, 900],

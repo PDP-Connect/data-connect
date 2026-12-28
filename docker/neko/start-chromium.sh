@@ -175,6 +175,8 @@ read_screen_size() {
 # page fill it. The address bar stays: it tells the person which site their
 # password goes to. The height is Chromium's tab strip height at 1x.
 TAB_STRIP_HEIGHT=41
+# Chromium makes no window narrower than this.
+MIN_WINDOW_WIDTH=500
 
 # Keep every visible browser window covering the screen below the tab strip.
 # A window opened after launch (a connector's new tab opens a new window
@@ -218,14 +220,12 @@ fit_browser_windows_to_screen() {
     esac
     set -- ${window_box}
     window_x="$1"; window_y="$2"; window_width="$3"; window_height="$4"
-    # Only an undersized window leaves part of the screen uncovered. An
-    # oversized one is clipped to the screen and still settles, and Chromium
-    # refuses widths under 500 px (phone screens), so shrinking it would be
-    # retried forever without effect.
-    want_width="${window_width}"
-    if [ "${want_width}" -lt "${screen_width}" ]; then want_width="${screen_width}"; fi
-    want_height="${window_height}"
-    if [ "${want_height}" -lt "$((screen_height + TAB_STRIP_HEIGHT))" ]; then want_height="$((screen_height + TAB_STRIP_HEIGHT))"; fi
+    # The page lays out at the window's size, so a window wider than the screen
+    # shows a phone only its left part. A window may be wider only where Chromium
+    # allows nothing narrower; asking for less would be retried forever.
+    want_width="${screen_width}"
+    if [ "${want_width}" -lt "${MIN_WINDOW_WIDTH}" ]; then want_width="${MIN_WINDOW_WIDTH}"; fi
+    want_height="$((screen_height + TAB_STRIP_HEIGHT))"
     if [ "${window_x}" != 0 ] || [ "${window_y}" != "-${TAB_STRIP_HEIGHT}" ] \
       || [ "${want_width}" != "${window_width}" ] || [ "${want_height}" != "${window_height}" ]; then
       if [ -z "${misfit}" ]; then
