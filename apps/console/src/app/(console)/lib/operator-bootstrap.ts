@@ -207,7 +207,8 @@ export async function startOwnerBootstrapFlow(
     method: "POST",
   });
   if (!registerResp.ok) {
-    throw new Error(`Client registration failed (${registerResp.status}).`);
+    const refusal = await readBody(registerResp).catch(() => null);
+    throw new Error(describeError(refusal, `Client registration failed (${registerResp.status}).`));
   }
   let registerBody: unknown;
   try {
