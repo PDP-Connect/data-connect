@@ -125,7 +125,8 @@ function fakeClock() {
  */
 function scheduledSources(
   intervalsByKey: Record<string, number>,
-  schedulerStore: (clock: ReturnType<typeof fakeClock>) => SchedulerStore
+  schedulerStore: (clock: ReturnType<typeof fakeClock>) => SchedulerStore,
+  options: (clock: ReturnType<typeof fakeClock>) => Record<string, unknown> = () => ({})
 ) {
   const clock = fakeClock();
   const firstStarts = new Map<string, number>();
@@ -145,6 +146,7 @@ function scheduledSources(
     },
     schedulerStore: schedulerStore(clock),
     setInterval: clock.setInterval,
+    ...options(clock),
   });
   return { clock, firstStarts, subject };
 }
@@ -245,6 +247,52 @@ test("a history that comes back later is read in the background and used", async
   assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /has been read/u);
   await clock.to(50 * MINUTE);
   assert.equal(firstStarts.get("slow"), 49 * MINUTE);
+});
+
+const unreadable = () => store({ listRunHistory: () => Promise.reject(new Error("invented read failure")) });
+
+test("a stop right after a start leaves nothing waiting", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  const { clock, firstStarts, subject } = scheduledSources({ source: MINUTE }, unreadable);
+
+  subject.start();
+  await subject.stop();
+  await clock.to(20 * MINUTE);
+
+  assert.deepEqual(
+    logged.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("start without it")),
+    []
+  );
+  assert.equal(firstStarts.size, 0);
+});
+
+test("with the history unread, a source waits its interval from its newest run, not from the schedule's start", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const day = 24 * 60 * MINUTE;
+  const ranBefore: Record<string, number> = { overdue: 2 * day, soon: day - 60 * MINUTE };
+  const { clock, firstStarts, subject } = scheduledSources(
+    { overdue: day, soon: day },
+    unreadable,
+    (time) => ({
+      getHistoryImport: (key: string) => [
+        {
+          askedPerson: false,
+          completedAt: new Date(time.startMs - (ranBefore[key] ?? 0)).toISOString(),
+          continuation: null,
+          recoveryOnly: false,
+          status: "failed",
+          terminalReason: null,
+        },
+      ],
+    })
+  );
+  t.after(() => subject.stop());
+
+  subject.start();
+  await clock.to(2 * 60 * MINUTE);
+
+  assert.equal(firstStarts.get("overdue"), 5 * MINUTE, "due as soon as the schedule runs without the history");
+  assert.equal(firstStarts.get("soon"), 60 * MINUTE);
 });
 
 test("the run history in memory keeps only the newest entries for each source", async (t) => {

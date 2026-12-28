@@ -21,6 +21,7 @@
  * new wire-level contract, or is it purely a runtime concern?
  */
 
+import { newestRun } from "../lib/history-import.ts";
 import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
 import {
   type AutomationRefreshPolicy,
@@ -948,11 +949,15 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         runtime.running = false;
         return;
       }
+      // Stopped, or started again, while the start waited: a wait set now would outlive the stop.
+      if (!runtime.running || started !== startNumber) {
+        return;
+      }
       if (!historyRead) {
         // A read that keeps failing, or never ends, must not stop every sync for good.
         waitFor(HYDRATION_GIVE_UP_MS, () => {
           console.error(
-            "[scheduler] the stored sync history is still not read. Scheduled syncs start without it: each source no sooner than its own interval after the server started, and without the longer pauses that past failures give. Reading it goes on in the background."
+            "[scheduler] the stored sync history is still not read. Scheduled syncs start without it: each source no sooner than its own interval after its newest run, or after this schedule started when that run is unknown. The longer pauses that past failures give may be missing, and a source whose own records cannot be read either may still wait. Reading it goes on in the background."
           );
           startScheduledLoops();
         });
@@ -1068,6 +1073,22 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runtime,
   });
 
+  // With the stored history unread, the source's newest runs, looked up on their own, say when it was last tried. A
+  // schedule change builds a new scheduler, so a wait counted only from the start could begin again for good. Without
+  // that answer too, the source waits one interval from the start.
+  async function isTooSoonWithoutHistory(schedule: ConnectorSchedule): Promise<boolean> {
+    let triedAt: number | undefined;
+    try {
+      triedAt = newestRun(await getHistoryImport(runtimeKey(schedule), schedule.ownerSubjectId))?.endedAt;
+    } catch {
+      // Unknown, as with no rows.
+    }
+    const now = schedulerNow();
+    // A time in the future means the clock was set back since, and says nothing.
+    const since = triedAt !== undefined && triedAt <= now ? triedAt : startedAtMs;
+    return now - since < normalizeScheduleIntervalMs(schedule.intervalMs);
+  }
+
   function startScheduledLoops(): void {
     if (runtime.timers.length > 0) {
       return;
@@ -1093,8 +1114,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (runtime.activeRuns.has(runtimeKey(schedule))) {
         return;
       }
-      // With the history unread nothing says when this source last ran, so it waits one interval from the start.
-      if (!historyRead && schedulerNow() - startedAtMs < normalizeScheduleIntervalMs(schedule.intervalMs)) {
+      if (!historyRead && (await isTooSoonWithoutHistory(schedule))) {
         return;
       }
       const ticket = await admitDispatch(schedule);
