@@ -64,7 +64,7 @@ import {
   requirePersonScope,
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
-import { isPostgresReadIndexValid, isPostgresStorageBackend, PLACEMENT_MISSING_INDEX_NAME, PLACEMENT_TIME_INDEX_NAME, postgresQuery } from "./postgres-storage.ts";
+import { isPostgresReadIndexValid, isPostgresStorageBackend, PLACEMENT_MISSING_INDEX_NAME, PLACEMENT_TIME_INDEX_NAME, postgresQuery, wasPlacementTimeIndexSeenValid } from "./postgres-storage.ts";
 
 // Wall-clock helper. Isolated so the cursor TTL has a single time source.
 function nowMs(): number {
@@ -95,7 +95,10 @@ const EXPLORE_PLACEMENT_FALLBACK_SQL = "COALESCE(NULLIF(semantic_time, ''), emit
  * operation asks once (ExploreTimelineDependencies.placementMode) and pins the answer into every read and cursor.
  */
 export async function postgresPlacementMode(): Promise<PlacementMode> {
-  return (await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME)) ? "placed" : "emitted";
+  if (await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME)) return "placed";
+  // "Not valid" is also the answer in the first moments of each start, before the expected definitions are known. The
+  // older index is dropped once the other is valid, and then the older order has no index at all.
+  return wasPlacementTimeIndexSeenValid() ? "placed" : "emitted";
 }
 
 /** The placement expression of a mode. The one place a mode becomes SQL. */

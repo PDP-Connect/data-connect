@@ -65,7 +65,7 @@ if (POSTGRES_URL) {
             `SELECT stats.last_vacuum::text AS last_vacuum,
                     index_class.oid::text AS index_oid
                FROM pg_stat_user_tables AS stats
-               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_document'
+               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_scope_document'
                JOIN pg_namespace AS index_namespace ON index_namespace.oid = index_class.relnamespace
               WHERE stats.schemaname = current_schema()
                 AND stats.relname = 'lexical_search_index'
@@ -102,7 +102,7 @@ if (POSTGRES_URL) {
                     stats.last_analyze::text AS last_analyze,
                     index_class.oid::text AS index_oid
                FROM pg_stat_user_tables AS stats
-               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_document'
+               JOIN pg_class AS index_class ON index_class.relname = 'idx_pg_lexical_search_scope_document'
                JOIN pg_namespace AS index_namespace ON index_namespace.oid = index_class.relnamespace
               WHERE stats.schemaname = current_schema()
                 AND stats.relname = 'lexical_search_index'
