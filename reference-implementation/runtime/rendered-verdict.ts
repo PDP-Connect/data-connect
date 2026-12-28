@@ -578,13 +578,15 @@ function unacknowledgedLosses(streams: readonly StreamRollup[], confirmed: Reado
 /**
  * Withdraw the recovery actions an acknowledged loss makes false, for the
  * streams it names only. An action with no `affects` reaches every stream, so
- * it goes only when the record names them all.
+ * it goes only when the record names them all. A list the connector itself
+ * declares unavailable gives a maintainer nothing to repair.
  */
 function withoutAcknowledgedRecovery(
   actions: readonly RequiredAction[],
   streams: readonly StreamRollup[],
   confirmed: ReadonlySet<string>
 ): RequiredAction[] {
+  const declaredAbsent = streams.filter((stream) => stream.priority === "accepted_absence");
   return actions.flatMap((action) => {
     if (!RECOVERY_PROMISING_ACTION_KINDS.has(action.kind)) {
       return [action];
@@ -593,7 +595,13 @@ function withoutAcknowledgedRecovery(
       return [];
     }
     const reach = action.affects.length > 0 ? action.affects : streams.map((stream) => stream.stream_id);
-    const rest = reach.filter((streamId) => !confirmed.has(streamId));
+    const rest = reach.filter(
+      (streamId) =>
+        !(
+          confirmed.has(streamId) ||
+          (action.audience === "maintainer" && declaredAbsent.some((stream) => stream.stream_id === streamId))
+        )
+    );
     if (rest.length === 0) {
       return [];
     }
@@ -1515,23 +1523,13 @@ export function isPassiveScheduledRecovery(
 /**
  * Whether a stalled outbox is eligible to add an action (`wait` or
  * `add_info`, chosen by the caller on `hasTransientUploadFailure`): durable
- * work is stuck outside the server, the disposition is not already terminal
- * (a terminal connection gets `code_fix` instead), and nothing
- * owner-actionable already covers the connection (a stalled outbox never
- * competes with a real defect already found above). Dead letters are the
- * exception to the terminal rule: `code_fix` does not upload them, and only
- * the owner can.
+ * work is stuck outside the server and nothing owner-actionable already covers
+ * the connection (a stalled outbox never competes with a real defect already
+ * found above). A terminal disposition does not withhold it: `code_fix` does
+ * not upload stuck records, and only the owner can.
  */
-function isStalledOutboxActionable(
-  snapshot: ConnectionHealthSnapshot,
-  disposition: ForwardDisposition,
-  actions: readonly RequiredAction[]
-): boolean {
-  return (
-    snapshot.axes.outbox === "stalled" &&
-    (disposition !== "terminal" || stalledOutboxCause(snapshot) === "dead_letter_backlog") &&
-    !hasOwnerAction(actions)
-  );
+function isStalledOutboxActionable(snapshot: ConnectionHealthSnapshot, actions: readonly RequiredAction[]): boolean {
+  return snapshot.axes.outbox === "stalled" && !hasOwnerAction(actions);
 }
 
 /**
@@ -2087,7 +2085,7 @@ function buildRequiredActions(
   // A stalled outbox means durable work is stuck outside the server. Coverage may
   // still be "complete" because the records already accepted are valid, but the
   // source cannot keep making progress until the owner checks the collector host.
-  if (isStalledOutboxActionable(snapshot, disposition, actions) && hasTransientUploadFailure(snapshot)) {
+  if (isStalledOutboxActionable(snapshot, actions) && hasTransientUploadFailure(snapshot)) {
     const remediation = stalledOutboxRemediation(snapshot);
     actions.push({
       affects: [],
@@ -2102,7 +2100,7 @@ function buildRequiredActions(
     });
   }
 
-  if (isStalledOutboxActionable(snapshot, disposition, actions) && !hasTransientUploadFailure(snapshot)) {
+  if (isStalledOutboxActionable(snapshot, actions) && !hasTransientUploadFailure(snapshot)) {
     const remediation = stalledOutboxRemediation(snapshot);
     actions.push({
       affects: [],
@@ -2528,6 +2526,9 @@ function terminalForwardStatement(
 ): string {
   if (primary?.kind === "reauth") {
     return "Reconnect this account before further collection.";
+  }
+  if (primary?.remediation?.kind === "local_collector_recovery") {
+    return primary.remediation.summary;
   }
   if (primary?.kind === "code_fix") {
     if (softensTerminalCoverageToDegraded(snapshot, disposition, progress)) {
@@ -3417,8 +3418,12 @@ export function synthesizeRenderedVerdict(
   // connection's missing data, so it OUTRANKS every derived sentence. This is
   // the whole point of stamping it: the writer stated the truth, so the
   // renderer does not fall back to a generic guess. A newer loss the record
-  // does not name keeps its own sentence and headline.
-  const speakingLoss = newLosses.length === 0 ? acknowledgedLoss : null;
+  // does not name keeps its own sentence and headline, and so does a step that
+  // still brings data back.
+  const dataCanComeBack = actions.some(
+    (action) => RECOVERY_PROMISING_ACTION_KINDS.has(action.kind) || action.remediation?.kind === "local_collector_recovery"
+  );
+  const speakingLoss = newLosses.length === 0 && !dataCanComeBack ? acknowledgedLoss : null;
   const forwardStatement = speakingLoss
     ? acknowledgedLossStatement(speakingLoss)
     : buildForwardStatement(disposition, actions, snapshot, progress, streams);

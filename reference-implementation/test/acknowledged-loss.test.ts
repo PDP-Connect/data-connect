@@ -533,3 +533,86 @@ test("acknowledged-loss: the word 'refresh' in the owner's note does not hide a 
   assert.ok(verdict.required_actions.some((action) => action.kind === "reauth"));
   assert.equal(verdict.forward_statement, acknowledgedLossStatement(record));
 });
+
+// ── a confirmed loss beside a step that still brings data back ──────────────
+
+function stuckUploadVerdict(
+  cause: "dead_letter_backlog" | "stale_pending",
+  acknowledgedLoss: AcknowledgedLossRecord | null
+) {
+  const snapshot = computeConnectionHealth({
+    activity: null,
+    attention: null,
+    backoff: null,
+    coverage: { axis: "terminal_gap" },
+    freshness: { axis: "stale" },
+    localDeviceBacked: true,
+    observedAt: "2026-08-23T20:00:00.000Z",
+    outbox: { axis: "stalled", cause },
+    projection: { unreliableSources: [] },
+    run: {
+      hasDegradingGaps: true,
+      lastSuccessAt: "2026-08-22T20:07:06.445Z",
+      latestStatus: "succeeded",
+      reasonCode: null,
+    },
+    schedule: { enabled: true },
+  } as never);
+  return synthesizeConnectorVerdict({
+    acknowledgedLoss,
+    attention: null,
+    manifestStreams: [{ name: "orders", required: true }],
+    progress: null,
+    refresh: null,
+    report: [
+      {
+        collected: 0,
+        considered: "unknown" as const,
+        coverage_condition: "terminal_gap" as const,
+        pending_detail_gaps: 0,
+        stream: "orders",
+      },
+    ],
+    runtimeOk: true,
+    scheduleEvidence: { hasPriorSuccess: true, mode: "scheduled-active" },
+    snapshot,
+  } as never);
+}
+
+for (const cause of ["dead_letter_backlog", "stale_pending"] as const) {
+  test(`acknowledged-loss: beside a list lost for good, records stuck by ${cause} are still offered`, () => {
+    const verdict = stuckUploadVerdict(cause, HEB_PURGE);
+    const [step, ...others] = verdict.required_actions;
+
+    assert.equal(verdict.detail.forward_disposition, "terminal");
+    assert.deepEqual(others, []);
+    assert.equal(step?.remediation?.cause, cause);
+    assert.equal(verdict.forward_statement, step?.remediation?.summary, "the sentence is the step's own");
+  });
+}
+
+test("acknowledged-loss: a list the connector declares unavailable keeps no maintainer step alive", () => {
+  const verdict = synthesizeConnectorVerdict({
+    acknowledgedLoss: GROUPME_CONTRADICTORY,
+    attention: null,
+    manifestStreams: [
+      { name: "group_messages", required: true },
+      { coverage_policy: "unavailable", name: "polls", required: false },
+    ],
+    progress: null,
+    refresh: null,
+    report: ["group_messages", "polls"].map((stream) => ({
+      collected: 0,
+      considered: "unknown" as const,
+      coverage_condition: "terminal_gap" as const,
+      pending_detail_gaps: 0,
+      stream,
+    })),
+    runtimeOk: true,
+    scheduleEvidence: { hasPriorSuccess: false, mode: "scheduled-active" },
+    snapshot: snapshotFor("failed", "terminal_gap"),
+  } as never);
+
+  assert.deepEqual(verdict.required_actions, []);
+  assert.equal(verdict.forward_statement, acknowledgedLossStatement(GROUPME_CONTRADICTORY));
+});
