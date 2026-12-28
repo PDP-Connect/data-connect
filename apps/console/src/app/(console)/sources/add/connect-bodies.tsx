@@ -39,6 +39,8 @@ interface ServiceFacts {
   readonly definition?: ConnectorDefinition | undefined;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly name: string;
+  /** The kinds a new source of this service starts without. */
+  readonly offAtFirst?: readonly string[] | undefined;
   /** The service's own name, for sentences; `name` is the connector's label, for the title. */
   readonly serviceName?: string | undefined;
   readonly tier: string | null;
@@ -87,6 +89,7 @@ export function SignInConnectBody({
         definition={service.definition}
         icon={service.icon}
         name={name}
+        offAtFirst={repairMode ? undefined : service.offAtFirst}
         promise={savesDataLine(name, dataHome())}
         title={repairMode ? `Reconnect ${name}` : connectHeading(name)}
     >
@@ -191,6 +194,7 @@ export function KeyConnectBody({
         icon={service.icon}
         name={name}
         showDefinitionRemoval={mode !== "replace"}
+        offAtFirst={mode === "new" ? service.offAtFirst : undefined}
         promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
         technicalFold={storageReady ? undefined : (
           <ul className="grid gap-1">
@@ -292,6 +296,7 @@ export function FileConnectBody({
         description={fileCopy.lead(words)}
         icon={service.icon}
         name={name}
+        offAtFirst={service.offAtFirst}
         promise={savesDataLine(words, dataHome())}
         title={title}
     >

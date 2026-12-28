@@ -74,6 +74,7 @@ export default async function StaticSecretConnectPage({
           definition: context.definition,
           icon: context.icon,
           name: context.displayName,
+          offAtFirst: context.offAtFirst,
           tier: context.tier,
         }}
         storageReady={setup.deployment_readiness.state === "ready"}

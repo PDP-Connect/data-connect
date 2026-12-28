@@ -15,6 +15,7 @@ import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { isUncheckedDefinition, type ConnectorDefinition } from "../../lib/connector-definition.ts";
 import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
+import { offAtFirstLine } from "../../lib/not-copied-words.ts";
 import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
 
 export interface ExistingAccount {
@@ -35,6 +36,7 @@ export function ConnectTask({
   title,
   step,
   lastCrumb,
+  offAtFirst = [],
   promise,
   showDefinitionRemoval = true,
   technicalFold,
@@ -42,6 +44,8 @@ export function ConnectTask({
 }: {
   /** Where the copy will live ("This saves your Steam data on this computer."), under the page's lead. */
   promise?: string | undefined;
+  /** The kinds a new source starts without; only where one is added. */
+  offAtFirst?: readonly string[] | undefined;
   /** The removal box belongs where a source is added; a page for a new key leaves it out. */
   showDefinitionRemoval?: boolean;
   /** Raw facts for whoever runs the server; folded at the foot. */
@@ -59,7 +63,7 @@ export function ConnectTask({
 }) {
   return (
     <TaskPage
-      intro={step || description || promise || isUncheckedDefinition(definition?.origin) ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}<DefinitionOriginNote definition={definition} /></> : undefined}
+      intro={step || description || promise || offAtFirst.length || isUncheckedDefinition(definition?.origin) ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}{offAtFirst.length ? <span className="block" data-testid="off-at-first">{offAtFirstLine(offAtFirst)}</span> : null}<DefinitionOriginNote definition={definition} /></> : undefined}
       technicalFold={technicalFold}
       mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
       title={title ?? connectHeading(name)}

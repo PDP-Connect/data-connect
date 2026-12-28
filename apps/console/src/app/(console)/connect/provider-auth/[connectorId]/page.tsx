@@ -9,7 +9,7 @@ import { findManifestForConnectorId } from "../../../sources/lib/relationships.t
 import { rethrowControlFlow } from "../../../lib/control-flow.ts";
 import { claimProviderAuthorization } from "../../../lib/ref-client.ts";
 import { listConnectorManifests, listOwnerConnectorTemplates } from "../../../lib/rs-client.ts";
-import { loadServiceContext } from "../../../sources/add/service-context.ts";
+import { copiedStreams, loadServiceContext } from "../../../sources/add/service-context.ts";
 import { CannotBeAddedHere } from "../../../sources/add/connect-parts.tsx";
 import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { finishHeldSignIn } from "./finish-held-sign-in.ts";
@@ -75,7 +75,7 @@ export default async function ProviderAuthPage({
     <RecordroomShellWithPalette>
       <RefreshOnReturn />
       <ClaimFromApp connectorId={connectorId} />
-      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={held.kind === "waiting" ? held.message : query.error} accounts={context.accounts} definition={context.definition} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
+      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={held.kind === "waiting" ? held.message : query.error} accounts={context.accounts} definition={context.definition} offAtFirst={context.offAtFirst} tier={context.tier} kinds={copiedStreams(findManifestForConnectorId(manifests, connectorId))} />
     </RecordroomShellWithPalette>
   );
 }

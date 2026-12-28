@@ -1,0 +1,134 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A new source starts with the streams its connector marks as off at first left out, in its own settings. A source that
+ * exists never changes because of the mark, and the owner's choice always wins.
+ */
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { resolveRunSettings } from "../server/connector-run-config.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { getDefaultConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
+import {
+  createPostgresConnectorInstanceStore,
+  createSqliteConnectorInstanceStore,
+} from "../server/stores/connector-instance-store.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const NOW = "2026-12-27T12:00:00.000Z";
+const OWNER = "owner-1";
+const CONNECTOR = "example-tool";
+const manifest = (mark: Record<string, unknown>) =>
+  JSON.stringify({
+    connector_id: CONNECTOR,
+    streams: [{ name: "messages" }, { name: "sessions" }, { name: "tool_calls", required: true, ...mark }],
+  });
+
+interface Backend {
+  readonly addSource: (id: string, changes?: { displayName?: string; status?: string }) => Promise<unknown>;
+  readonly register: (declared: string) => Promise<unknown>;
+}
+
+const sourceRecord = (id: string, changes: { displayName?: string; status?: string } = {}) => ({
+  connectorId: CONNECTOR,
+  connectorInstanceId: id,
+  createdAt: NOW,
+  displayName: id,
+  ownerSubjectId: OWNER,
+  sourceBinding: { kind: "account" },
+  sourceBindingKey: `binding-${id}`,
+  sourceKind: "account",
+  status: "active",
+  updatedAt: NOW,
+  ...changes,
+});
+
+const leftOut = async (id: string) => [...(await resolveRunSettings({ connectorInstanceId: id })).leftOut];
+
+async function scenario({ addSource, register }: Backend): Promise<void> {
+  const settings = getDefaultConnectorInstanceConfigStore();
+
+  await register(manifest({}));
+  await addSource("before");
+  assert.equal(await settings.getActiveRevision("before"), null, "no mark, no settings");
+
+  // The connector is updated and now marks one of its streams.
+  await register(manifest({ selected_by_default: false }));
+  await addSource("before", { displayName: "renamed" });
+  assert.deepEqual(await leftOut("before"), [], "a source that exists keeps everything it kept");
+
+  await addSource("new", { status: "draft" });
+  assert.deepEqual(await leftOut("new"), ["tool_calls"], "a source starts that way while it is still being set up");
+  const start = await settings.getActiveRevision("new");
+  assert.equal(start?.origin, "default");
+  assert.equal(start?.isExplicit, false);
+  assert.equal(start?.confirmedBy, null, "nobody is said to have chosen it");
+  assert.equal((await resolveRunSettings({ connectorInstanceId: "new" })).connectorOptions, null, "no connector option is set");
+
+  // The owner turns it on. Finishing the set-up and later changes of the source leave that alone.
+  const pointer = await settings.getCurrentPointer("new");
+  const choice = await settings.propose({
+    baseEpoch: pointer?.storageEpoch ?? 0,
+    baseRevision: pointer?.activeRevision ?? 0,
+    config: { $streams: { messages: true, sessions: true, tool_calls: true } },
+    connectorInstanceId: "new",
+    provenance: { isExplicit: true, origin: "owner", setAt: NOW, setBy: "owner", sourceOfChange: "test" },
+  });
+  await settings.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: "new", revision: choice.revision });
+  await addSource("new", { displayName: "ready", status: "active" });
+  assert.deepEqual(await leftOut("new"), [], "the owner's choice stays");
+
+  // The connector takes the mark back: a source that started without the stream still leaves it out.
+  await addSource("second");
+  await register(manifest({}));
+  await addSource("second", { displayName: "later" });
+  assert.deepEqual(await leftOut("second"), ["tool_calls"], "only the owner changes a source that exists");
+}
+
+test("SQLite: a new source starts without the streams marked as off at first", async () => {
+  initDb(":memory:");
+  try {
+    const store = createSqliteConnectorInstanceStore();
+    await scenario({
+      addSource: async (id, changes) => store.upsert(sourceRecord(id, changes)),
+      register: async (declared) =>
+        getDb()
+          .prepare(
+            "INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?) ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest"
+          )
+          .run(CONNECTOR, declared, NOW),
+    });
+  } finally {
+    closeDb();
+  }
+});
+
+test("PostgreSQL: a new source starts without the streams marked as off at first", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase(
+    {
+      closeConnections: closePostgresStorage,
+      connectionString: configuredPostgresTestUrl,
+      databaseName: `pdpp_off_at_first_${randomUUID().replaceAll("-", "")}`,
+    },
+    async (databaseUrl) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const store = createPostgresConnectorInstanceStore();
+      await scenario({
+        addSource: (id, changes) => store.upsert(sourceRecord(id, changes)),
+        register: (declared) =>
+          postgresQuery(
+            "INSERT INTO connectors(connector_id, manifest, created_at) VALUES($1, $2::jsonb, $3) ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest",
+            [CONNECTOR, declared, NOW]
+          ),
+      });
+    }
+  );
+});

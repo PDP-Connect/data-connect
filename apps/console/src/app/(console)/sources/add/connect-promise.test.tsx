@@ -145,3 +145,11 @@ test("the removal box is on the add page, not on the page for a new key", () => 
 	assert.doesNotMatch(replace, /A data source uses this\. Remove that data source first\./);
 	assert.doesNotMatch(replace, /Remove from this list/);
 });
+
+test("a page that adds a source says what the source does not copy at first, and how to turn it on", () => {
+	const props = { canConnect: true, capture: null, service: { ...service, offAtFirst: ["tool calls"] } };
+	const adding = renderToStaticMarkup(<SignInConnectBody {...props} />);
+	assert.match(adding, /At first, this does not copy tool calls\. You can turn that on under “What to keep”/);
+	assert.doesNotMatch(renderToStaticMarkup(<SignInConnectBody {...props} repairConnectionId="cin_1" />), /At first/);
+	assert.doesNotMatch(renderToStaticMarkup(bodies.signIn()), /At first/);
+});
