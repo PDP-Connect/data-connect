@@ -3,10 +3,10 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { CollectorOutboxPolicy, DrainBlobUploadFn } from "./collector-runner.ts";
 import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox } from "./collector-runner.ts";
@@ -254,6 +254,26 @@ describe("blob_upload drain", () => {
     assert.equal(result.deadLettered, 1);
     assert.equal(h.outbox.get(captured.outboxId)?.status, "dead_letter");
     h.outbox.close();
+  });
+
+  it("keeps an upload for later when the spooled bytes cannot be looked up", {
+    // Neither Windows nor root refuses the lookup below.
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  }, async (t) => {
+    const h = makeHarness();
+    t.after(() => h.outbox.close());
+    const captured = await capture(h, Buffer.from("artifact behind a closed directory"));
+    const shardDir = dirname(h.spool.pathFor(captured.sha256));
+    chmodSync(shardDir, 0o000);
+    t.after(() => chmodSync(shardDir, 0o700));
+
+    const result = await drain(h, () => Promise.reject(new Error("unexpected upload")));
+
+    assert.equal(result.deadLettered, 0);
+    const row = h.outbox.get(captured.outboxId);
+    assert.equal(row?.status, "ready");
+    assert.equal(row?.attempt_count, 0, "a lookup that failed is not an attempt that can use up the upload");
+    assert.match(row?.last_error ?? "", /EACCES/u);
   });
 
   it("retries an integrity mismatch instead of releasing bytes against a bad commit", async () => {

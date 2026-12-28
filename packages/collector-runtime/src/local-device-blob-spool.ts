@@ -168,6 +168,15 @@ export class LocalDeviceBlobSpoolMissingError extends Error {
   }
 }
 
+/** The spool could not be looked at, so the body may still be there. */
+export class LocalDeviceBlobSpoolUnreadableError extends Error {
+  constructor(sha256: string, options: { cause: unknown }) {
+    const reason = options.cause instanceof Error ? options.cause.message : String(options.cause);
+    super(`spooled blob ${sha256} cannot be read: ${reason}`, options);
+    this.name = "LocalDeviceBlobSpoolUnreadableError";
+  }
+}
+
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
 /**
@@ -411,12 +420,20 @@ export class LocalDeviceBlobSpool {
     return join(this.#objectsDir(), sha256.slice(0, 2), sha256.slice(2));
   }
 
-  /** Whether a committed body exists for `sha256`. */
+  /**
+   * Whether a committed body exists for `sha256`. Throws
+   * {@link LocalDeviceBlobSpoolUnreadableError} when that cannot be told.
+   */
   has(sha256: string): boolean {
+    const path = this.pathFor(sha256);
     try {
-      return statSync(this.pathFor(sha256)).isFile();
-    } catch {
-      return false;
+      return statSync(path).isFile();
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return false;
+      }
+      throw new LocalDeviceBlobSpoolUnreadableError(sha256, { cause: error });
     }
   }
 

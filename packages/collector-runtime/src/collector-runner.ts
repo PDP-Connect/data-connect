@@ -53,7 +53,7 @@ import { compareStrings } from "./compare-strings.ts";
 import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
 import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
 import type { LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
-import { LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import { LocalDeviceBlobSpoolMissingError, LocalDeviceBlobSpoolUnreadableError } from "./local-device-blob-spool.ts";
 import type {
   EnrollmentExchangeResponse,
   HeartbeatLastError,
@@ -4001,7 +4001,12 @@ function failOutboxItem(
   const placeTooLarge = isPlaceTooLarge(item, error);
   result.placeTooLarge ||= placeTooLarge;
   try {
-    if (isInactiveSourceRefusal(error) || error instanceof ServerTooOldError) {
+    // None of these says anything about the item itself, so none of them may use up its attempts.
+    if (
+      isInactiveSourceRefusal(error) ||
+      error instanceof ServerTooOldError ||
+      error instanceof LocalDeviceBlobSpoolUnreadableError
+    ) {
       input.outbox.failRetryable({
         countsAttempt: false,
         error: message,
