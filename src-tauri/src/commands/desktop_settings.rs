@@ -63,6 +63,7 @@ pub(crate) const AUTOSTART_STATE_FILE: &str = "autostart-state.json";
 pub(crate) const AUTOSTART_COMMANDS_DIR: &str = "autostart-commands";
 pub(crate) const AUTOSTART_RESULTS_DIR: &str = "autostart-results";
 const AUTOSTART_COMMAND_KIND: &str = "set_autostart_enabled";
+const AUTOSTART_UNREADABLE: &str = "Failed to observe autostart state";
 /// Same window as `hasPendingCommand` in `autostart-store.ts`: an older
 /// command is no longer pending, so it is never applied late.
 const AUTOSTART_COMMAND_TTL: chrono::Duration = chrono::Duration::seconds(600);
@@ -209,6 +210,7 @@ where
         pending.push((created_at, command, result_path));
     }
     pending.sort_by_key(|(created_at, _, _)| *created_at);
+    let commanded = !pending.is_empty();
 
     let state_path = root.join(AUTOSTART_STATE_FILE);
     let previous = load_observed_state(&state_path);
@@ -235,9 +237,9 @@ where
                 // because the follow-up read failed too.
                 Some(match mutation_error {
                     Some(mutation) => {
-                        format!("Failed to observe autostart state: {error}; {mutation}")
+                        format!("{AUTOSTART_UNREADABLE}: {error}; {mutation}")
                     }
-                    None => format!("Failed to observe autostart state: {error}"),
+                    None => format!("{AUTOSTART_UNREADABLE}: {error}"),
                 }),
             ),
         };
@@ -258,7 +260,21 @@ where
     }
 
     let enabled = match is_enabled() {
-        Ok(enabled) => enabled,
+        Ok(enabled) => {
+            // An error from an earlier tick is over when the read it reports
+            // works again, or the OS state has moved since.
+            let recovered = !commanded
+                && (previous
+                    .as_ref()
+                    .is_some_and(|state| state.enabled != enabled)
+                    || error
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with(AUTOSTART_UNREADABLE)));
+            if recovered {
+                error = None;
+            }
+            enabled
+        }
         Err(observation_error) => {
             // Without a prior observation, leave the state unseeded rather than
             // publishing a guessed OS state. Any command already has its result.
@@ -269,7 +285,7 @@ where
             // when the command answered this tick already succeeded; the next
             // tick re-observes.
             if !last_command_succeeded {
-                error = Some(format!("Failed to observe autostart state: {observation_error}"));
+                error = Some(format!("{AUTOSTART_UNREADABLE}: {observation_error}"));
             }
             enabled
         }
@@ -460,6 +476,35 @@ mod tests {
         assert_eq!(state["error"], serde_json::Value::Null);
         assert!(state["observedAt"].is_string());
         assert!(state["revision"].is_string());
+    }
+
+    #[test]
+    fn an_old_error_is_dropped_once_the_os_state_recovers() {
+        let dir = tempdir().expect("tempdir");
+        let state_path = dir.path().join(AUTOSTART_STATE_FILE);
+        let observe = |read: Result<bool, String>| {
+            tick_autostart_protocol(dir.path(), now(), || read.clone(), || Ok(()), || Ok(()))
+                .expect("tick");
+            read_json(&state_path)["error"].clone()
+        };
+
+        // A read that failed, then works again.
+        observe(Ok(false));
+        assert!(observe(Err("registry busy".to_string())).is_string());
+        assert_eq!(observe(Ok(false)), serde_json::Value::Null);
+
+        // A change that failed stays reported until the OS state moves.
+        write_server_command(dir.path(), COMMAND_ID, true, now());
+        tick_autostart_protocol(
+            dir.path(),
+            now(),
+            || Ok(false),
+            || Err("permission denied".to_string()),
+            || Ok(()),
+        )
+        .expect("tick");
+        assert_eq!(observe(Ok(false)), "permission denied");
+        assert_eq!(observe(Ok(true)), serde_json::Value::Null);
     }
 
     #[test]
