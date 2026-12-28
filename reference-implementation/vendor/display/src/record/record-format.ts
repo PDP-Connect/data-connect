@@ -80,29 +80,41 @@ export function declaredCurrency(declaration: unknown, data: Record<string, unkn
   // `Intl` leaves out CLF, UYI and UYW, which the standard has.
   return code in CURRENCY_DECIMALS || Intl.supportedValuesOf("currency").includes(code) ? code : undefined;
 }
-function formatMoney(n: number, language: string, currency: string | undefined): FormattedAmount {
+/** An amount as a provider writes it in text, such as "0.00001234". Exponents and separators are not guessed at. */
+const DECIMAL_TEXT_RE = /^-?\d{1,40}(?:\.(\d{1,40}))?$/;
+
+/** `ownDecimals`: how many decimals the value itself has, so that a small coin price never reads "$0.00". */
+function formatMoney(n: number | Intl.StringNumericLiteral, language: string, currency: string | undefined, ownDecimals = 0): FormattedAmount {
   const decimals = currencyDecimals(currency);
   const options: Intl.NumberFormatOptions = {
     ...(currency ? { style: "currency", currency } : {}),
     minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
+    maximumFractionDigits: Math.max(decimals, ownDecimals),
+    signDisplay: "negative",
   };
-  return { positive: n >= 0, text: new Intl.NumberFormat(language, options).format(n) };
+  return { positive: Number(n) >= 0, text: new Intl.NumberFormat(language, options).format(n) };
 }
 
 /**
  * Format a numeric value as a monetary amount IFF the declared type names a
  * monetary unit (minor units → ÷ the currency's minor unit, milli units → ÷1000). Returns null when
- * the value is not a finite number or the declared type is not monetary — in
+ * the value is not a finite number (or, for major units, a plain decimal in text,
+ * shown with all its decimals) or the declared type is not monetary — in
  * which case the caller keeps its plain rendering. No magnitude heuristic: an
  * undeclared field is never guessed at here.
  */
 export function formatDeclaredAmount(value: unknown, declaredType: unknown, data: Record<string, unknown> = {}, language = "en-US"): FormattedAmount | null {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return null;
-  }
   const declared = normalizeType(declaredType);
   if (!declared) {
+    return null;
+  }
+  if (typeof value === "string" && declared === "currency_major_units") {
+    const decimal = DECIMAL_TEXT_RE.exec(value.trim());
+    return decimal
+      ? formatMoney(decimal[0] as Intl.StringNumericLiteral, language, declaredCurrency(declaredType, data), decimal[1]?.length)
+      : null;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) {
     return null;
   }
   const currency = declaredCurrency(declaredType, data);

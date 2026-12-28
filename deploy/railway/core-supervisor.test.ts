@@ -201,3 +201,20 @@ test("once the reference server answers, the ready file carries this start's att
   const recorded = JSON.parse(readFileSync(startFile, "utf8")) as { attempt: string };
   expect(JSON.parse(readFileSync(readyFile, "utf8"))).toEqual({ attempt: recorded.attempt });
 });
+
+test("a server that is alive but never answers is named in the log once, and nothing is stopped", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { reference, console: dashboard } = await startSupervisor();
+    const overdue = () => vi.mocked(console.error).mock.calls.filter(([line]) => String(line).includes("has not opened ports 7662 and 7663"));
+
+    await vi.advanceTimersByTimeAsync(110_000);
+    expect(overdue()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(overdue()).toHaveLength(1);
+    expect(reference.kill).not.toHaveBeenCalled();
+    expect(dashboard.kill).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});

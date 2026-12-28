@@ -17,6 +17,7 @@ export function ClaimFromApp({ connectorId }: { connectorId: string }) {
       void finishFromAppLink(connectorId, window.location.hash, {
         clearAddress: () => window.history.replaceState(null, "", window.location.pathname + window.location.search),
         goTo: (path) => router.replace(path),
+        returning: new URLSearchParams(window.location.search).has("returning"),
         post: async (id, secret) => {
           const response = await fetch(`/connect/provider-auth/${encodeURIComponent(id)}/claim`, {
             body: JSON.stringify({ secret }),

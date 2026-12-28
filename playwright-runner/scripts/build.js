@@ -6,7 +6,7 @@
  * Creates standalone binaries with bundled Node.js and copies Playwright browsers.
  */
 
-import { execSync } from "child_process"
+import { execFileSync, execSync } from "child_process"
 import { createRequire } from "node:module"
 import {
   existsSync,
@@ -269,9 +269,16 @@ async function build(options) {
 
   // Build with pkg
   log(`Building for target: ${target}`)
-  exec(
-    `pnpm exec pkg index.cjs -t ${target} -o "${outputPath}" --no-bytecode --public-packages '*' --public`
-  )
+  if (process.env.PDPP_PKG_PREBUILT_ONLY === "1") {
+    execFileSync(process.execPath, [
+      join(ROOT, "scripts", "pkg-prebuilt.cjs"), "pkg", "index.cjs",
+      "-t", target, "-o", outputPath, "--no-bytecode", "--public-packages", "*", "--public",
+    ], { stdio: "inherit", cwd: ROOT })
+  } else {
+    exec(
+      `pnpm exec pkg index.cjs -t ${target} -o "${outputPath}" --no-bytecode --public-packages '*' --public`
+    )
+  }
 
   // Copy Playwright browser (only for non-lean builds)
   if (!isLean) {

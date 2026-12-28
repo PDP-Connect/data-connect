@@ -11,6 +11,8 @@ import { AddSourceLoadFailed } from "../../../sources/add/add-source-list.tsx";
 import { addSourceOffer } from "../../../sources/add/add-source-list-model.ts";
 import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../../../sources/add/connect-parts.tsx";
+import { kindsOffAtFirst } from "../../../sources/add/service-context.ts";
+import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { GettingReady } from "../../../sources/add/getting-ready.tsx";
 import { ProgramConnect } from "../../../sources/add/program-connect.tsx";
 import { FolderExportHelp } from "../../../sources/add/folder-export-help.tsx";
@@ -52,6 +54,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
   const service = { connectorKey: entry.connectorKey, definition: entry.definition, icon: entry.icon, name: entry.displayName };
   const { card, block } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
   const development = entry.publicTier === "development";
+  const offAtFirst = kindsOffAtFirst(findManifestForConnectorId(read.manifests ?? [], entry.connectorKey));
   let body;
   if (block) {
     body = <CannotBeAddedHere {...service} block={block} />;
@@ -61,7 +64,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     body = <ConnectTask {...service}><OpenDevelopmentSetup href={href} /></ConnectTask>;
   } else if (card.state === "ready") {
     body = (
-      <ConnectTask {...service}>
+      <ConnectTask {...service} offAtFirst={offAtFirst}>
         <NewServiceNote name={entry.displayName} tier={entry.publicTier} />
         <FolderExportHelp help={entry.folderExportHelp} />
         <ProgramConnect connectorKey={entry.connectorKey} name={entry.displayName} />

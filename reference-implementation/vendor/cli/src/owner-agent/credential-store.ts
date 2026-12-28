@@ -14,7 +14,7 @@
 //     home directory, not a project-local `.pdpp/`, so an owner-level bearer is
 //     never accidentally committed alongside project files.
 
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -37,6 +37,18 @@ export function resolveCredentialFile({ credentialFile, resource, home }: Resolv
   }
   const host = hostSlug(resource);
   return join(base, DEFAULT_OWNER_AGENT_DIR, `${host}.json`);
+}
+
+/** The saved credential files of this computer, for a command that names neither a server nor a file. */
+export async function listCredentialFiles(home?: string): Promise<string[]> {
+  const dir = join(home ?? homedir(), DEFAULT_OWNER_AGENT_DIR);
+  const names = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") {
+      return [];
+    }
+    throw err;
+  });
+  return names.filter((name) => name.endsWith(".json")).sort().map((name) => join(dir, name));
 }
 
 /**

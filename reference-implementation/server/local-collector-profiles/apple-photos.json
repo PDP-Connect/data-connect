@@ -9,12 +9,8 @@
 	},
 	"connector_key": "apple-photos",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/apple-photos",
-	"version": "0.1.43",
+	"version": "0.1.45",
 	"display_name": "Apple Photos",
-	"brand": {
-		"icon": "icon.svg",
-		"background_color": "#FA633E"
-	},
 	"runtime_requirements": {
 		"bindings": {
 			"filesystem": {

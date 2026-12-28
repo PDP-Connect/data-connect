@@ -9,11 +9,11 @@
 	},
 	"connector_key": "imessage",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/imessage",
-	"version": "0.1.41",
-	"display_name": "iMessage (macOS)",
+	"version": "0.1.43",
+	"display_name": "iMessage",
 	"brand": {
 		"icon": "icon.svg",
-		"background_color": "#30D158"
+		"background_color": "#34DA50"
 	},
 	"runtime_requirements": {
 		"bindings": {

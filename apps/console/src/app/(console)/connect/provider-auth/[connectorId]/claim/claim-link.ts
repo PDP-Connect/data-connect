@@ -19,11 +19,18 @@ export function isClaimSecret(value: unknown): value is string {
   return typeof value === "string" && SECRET_RE.test(value);
 }
 
+/** The provider's page; `returning` keeps saying that a removed source comes back with its own settings. */
+export function providerAuthPath(connectorId: string, query: { error?: string; returning?: boolean } = {}): string {
+  const params = new URLSearchParams({ ...(query.error ? { error: query.error } : {}), ...(query.returning ? { returning: "1" } : {}) }).toString();
+  return `/connect/provider-auth/${encodeURIComponent(connectorId)}${params ? `?${params}` : ""}`;
+}
+
 export interface ClaimLinkDeps {
   /** Removes the secret from the address and the window's history, before anything else happens. */
   clearAddress: () => void;
   goTo: (path: string) => void;
   post: (connectorId: string, secret: string) => Promise<HeldSignInOutcome>;
+  returning?: boolean;
 }
 
 /**
@@ -36,7 +43,7 @@ export async function finishFromAppLink(connectorId: string, hash: string, deps:
     return;
   }
   deps.clearAddress();
-  const here = `/connect/provider-auth/${encodeURIComponent(connectorId)}`;
+  const { returning = false } = deps;
   let outcome: HeldSignInOutcome;
   try {
     outcome = await deps.post(connectorId, secret);
@@ -46,8 +53,8 @@ export async function finishFromAppLink(connectorId: string, hash: string, deps:
   if (outcome.kind === "connected") {
     deps.goTo("/sources");
   } else if (outcome.kind === "failed") {
-    deps.goTo(`${here}?${new URLSearchParams({ error: outcome.message })}`);
+    deps.goTo(providerAuthPath(connectorId, { error: outcome.message, returning }));
   } else {
-    deps.goTo(`${here}?${new URLSearchParams({ error: "That sign-in has expired. Start connecting again." })}`);
+    deps.goTo(providerAuthPath(connectorId, { error: "That sign-in has expired. Start connecting again.", returning }));
   }
 }

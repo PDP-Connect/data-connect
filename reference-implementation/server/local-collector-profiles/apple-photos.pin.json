@@ -1,6 +1,6 @@
 {
   "connector_key": "apple-photos",
-  "version": "0.1.43",
-  "digest": "sha256:1521b81bed8ee44d5f22f8923b7d21de735d36cf3d6d78b2e0eac836345e2c69",
-  "profile_sha256": "sha256:a9c91171ebbd6894367833f4395945c25702e50a6df0e412ffc6900f257f2e3f"
+  "version": "0.1.45",
+  "digest": "sha256:36002e95c81b732157d3a392962c7eb31c5d0e659b0355e3c70bafb73b8e2cbc",
+  "profile_sha256": "sha256:d3bb86ffecb70c8a92a029bb3d935f09d32e00d986b9af928585ee1ebae49032"
 }

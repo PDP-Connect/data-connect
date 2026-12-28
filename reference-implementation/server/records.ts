@@ -6370,7 +6370,9 @@ function accumulateGroupedAggregateRow(
   request: ReturnType<typeof normalizeAggregateRequest>
 ): boolean {
   if (request.groupBy) {
-    const value = rawData[request.groupBy] ?? null;
+    const stored = rawData[request.groupBy] ?? null;
+    // A group is one plain value, as its field declares. A stored object or list is none, so it counts under null.
+    const value = typeof stored === "object" ? null : stored;
     const key = JSON.stringify(value);
     const group = acc.groups.get(key) || { count: 0, key: value };
     group.count += 1;

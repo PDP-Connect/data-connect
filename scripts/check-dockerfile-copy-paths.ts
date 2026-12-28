@@ -135,6 +135,14 @@ export function checkLocalFileDependencies(relativePath: string, repoRoot = REPO
 }
 
 function main(): void {
+  const missing = DOCKERFILES.filter((dockerfile) => !existsSync(join(REPO_ROOT, dockerfile)));
+  if (missing.length > 0) {
+    console.error(`check-dockerfile-copy-paths: ${missing.length} missing Dockerfile(s)`);
+    for (const dockerfile of missing) {
+      console.error(`  missing ${dockerfile}`);
+    }
+    process.exit(1);
+  }
   const violations = DOCKERFILES.flatMap((dockerfile) => [
     ...checkDockerfile(dockerfile),
     ...checkLocalFileDependencies(dockerfile),

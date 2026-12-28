@@ -118,3 +118,55 @@ test("JsonlLineReader forwards an input error", async () => {
   input.destroy(failure);
   assert.equal(await seen, failure);
 });
+
+test("JsonlLineReader scans a long line once rather than rescanning its growing prefix", () => {
+  const chunk = "x".repeat(64);
+  function scanWork(count: number): number {
+    const input = new PassThrough();
+    const reader = new JsonlLineReader(input);
+    const lines: string[] = [];
+    reader.on("line", (line) => lines.push(line));
+    const original = String.prototype.indexOf;
+    let examined = 0;
+    // Count the search range, deterministically, rather than timing the machine.
+    // Writes and the reader's data callback are synchronous here.
+    String.prototype.indexOf = function (this: string, needle: string, from = 0) {
+      const found = original.call(this, needle, from);
+      if (needle === "\n") {
+        examined += found < 0 ? Math.max(0, this.length - from) : found - from + 1;
+      }
+      return found;
+    };
+    try {
+      for (let i = 0; i < count; i += 1) {
+        input.write(chunk);
+      }
+      input.write("\n");
+    } finally {
+      String.prototype.indexOf = original;
+      input.end();
+    }
+    assert.deepEqual(lines, [chunk.repeat(count)]);
+    return examined;
+  }
+  const small = scanWork(256);
+  const large = scanWork(512);
+  assert.ok(large <= small * 2.5, `doubling the line should roughly double scanning: ${small} -> ${large}`);
+  assert.ok(large <= 512 * chunk.length + 1, `each character should be examined at most once: ${large}`);
+});
+
+test("JsonlLineReader splits many short lines in one chunk", async () => {
+  const expected = Array.from({ length: 4096 }, (_, n) => `line-${n}`);
+  const lines = await collectLines((input) => input.end(`${expected.join("\n")}\n`));
+  assert.deepEqual(lines, expected);
+});
+
+test("JsonlLineReader strips exactly one CR across chunk boundaries", async () => {
+  const lines = await collectLines((input) => {
+    input.write("one\r");
+    input.write("\n\nthree\r");
+    input.write("\r\nfinal\r");
+    input.end();
+  });
+  assert.deepEqual(lines, ["one", "", "three\r", "final"]);
+});

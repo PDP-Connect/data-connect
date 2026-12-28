@@ -435,8 +435,45 @@ jobs:
           path: ${{ steps.installed-inputs.outputs.paths }}
           key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}
 
+      # pkg downloads its own patched Node, independent of the runner Node.
+      # Save only a verified complete binary, never a partial download.
+      - name: Identify the pkg Node cache
+        id: pkg-node
+        working-directory: playwright-runner
+        shell: bash
+        env:
+          PKG_CACHE_PATH: ${{ runner.temp }}/pkg-node-cache
+        run: node scripts/pkg-prebuilt.cjs describe "${{ matrix.pkg_target }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore prebuilt pkg Node
+        id: pkg-node-cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pkg-node.outputs.cache_path }}
+          key: ${{ steps.pkg-node.outputs.cache_key }}
+
+      - name: Fetch and verify prebuilt pkg Node
+        working-directory: playwright-runner
+        timeout-minutes: 5
+        env:
+          PKG_CACHE_PATH: ${{ runner.temp }}/pkg-node-cache
+        run: node scripts/pkg-prebuilt.cjs prepare ${{ matrix.pkg_target }}
+
+      - name: Save verified prebuilt pkg Node
+        if: github.event_name == 'push' && steps.pkg-node-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pkg-node.outputs.cache_path }}
+          key: ${{ steps.pkg-node.outputs.cache_key }}
+
       - name: Build playwright-runner
         working-directory: playwright-runner
+        timeout-minutes: 15
+        env:
+          PKG_CACHE_PATH: ${{ runner.temp }}/pkg-node-cache
+          PDPP_PKG_PREBUILT_ONLY: "1"
         run: pnpm run build --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
 
       # Native packages the reference stack rebuilds from source for the bundled

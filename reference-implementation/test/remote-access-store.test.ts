@@ -83,6 +83,16 @@ test("save persists a config without a pinned port as console_port: null", async
   });
 });
 
+test("a pinned port is kept while remote access is off, and clearing it is kept too", async () => {
+  await withTempDir(async (dir) => {
+    const store = createRemoteAccessConfigStore(dir);
+    await store.save({ ...offRemoteAccessConfig(), console_port: 7700 });
+    assert.deepEqual(await store.load(), { ...offRemoteAccessConfig(), console_port: 7700 });
+    await store.save(offRemoteAccessConfig());
+    assert.equal((await store.load()).console_port, null);
+  });
+});
+
 test("save replaces the file as a whole, so a stop halfway cannot damage the earlier settings", async () => {
   await withTempDir(async (dir) => {
     const store = createRemoteAccessConfigStore(dir);

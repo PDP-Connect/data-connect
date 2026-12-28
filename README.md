@@ -30,7 +30,12 @@ Download a new installer when you want to update the app.
 ## Run on your own server
 
 Run this on a Linux server with Docker. It makes DataConnect available on
-that machine at port 7662.
+that machine at port 7662. If you do not have Docker yet,
+[install Docker Engine](https://docs.docker.com/engine/install/) first, or use the
+desktop app instead.
+
+The first start downloads the server, so it needs a few minutes and several
+gigabytes of free disk space.
 
 ```sh
 docker run -d --name pdpp --restart unless-stopped \
@@ -50,9 +55,12 @@ address below in a browser on that computer:
 ssh -L 7662:localhost:7662 you@your-server
 ```
 
-On the Docker host, open <http://localhost:7662/setup>, enter the
-`setupToken` from the logs and choose a password. Press Ctrl+C to stop
-following the logs. Your data stays in the `pdpp_data` volume.
+Open <http://localhost:7662/setup> in a browser on that machine, or on your own
+computer while the `ssh` command runs. Enter the `setupToken` from the logs, choose a
+password and sign in. On Home, choose **Add a data source** to bring in your first
+records: [the steps](deploy/docker/README.md#connect-your-first-data-source).
+
+Press Ctrl+C to stop following the logs. Your data stays in the `pdpp_data` volume.
 
 ### Update your server
 

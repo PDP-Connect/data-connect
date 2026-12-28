@@ -5,15 +5,20 @@ Command-line tools for PDPP providers.
 ## Status
 
 This package is the public npm home for the `pdpp` command. The CLI
-supports four command namespaces:
+supports these command namespaces:
 
-- **`pdpp connect <provider-url>`** — delegated access: discovers provider
+- **`pdpp read <schema|streams|query-records|fetch|field-window|search|aggregate> <provider-url>`** —
+  reads data with the scoped access that `pdpp connect` or `pdpp token` stored. See
+  "Read selectors, completeness, and errors" below.
+
+- **`pdpp connect <provider-url>`** — delegated access, for a server that
+  offers agent connect (others are refused before any approval): discovers provider
   metadata, self-registers a public client when the AS advertises dynamic
   registration, asks the owner to approve scoped access in the browser, and
   stores scoped client credentials in the project-local `.pdpp/` cache without
   asking for an owner bearer token.
 
-- **`pdpp owner-agent <onboard|status|control|connectors|setup|revoke>`** — trusted owner-agent
+- **`pdpp owner-agent <onboard|status|control|connectors|setup|export|revoke>`** — trusted owner-agent
   onboarding for a local assistant the operator has authorized to act on their behalf.
   This is owner-level local automation, deliberately separate from the default
   grant-scoped `pdpp connect` path; ordinary agents should not use it.
@@ -23,7 +28,11 @@ supports four command namespaces:
   writes the issued credential to a local file with `0600` permissions. The
   bearer is never printed; only the verification URL, code, and non-secret
   status are shown. The credential defaults to `~/.pdpp/owner-agents/<host>.json`; pass
-  `--credential-file` to choose another location. The file stores the
+  `--credential-file` to choose another location. Later commands use the only
+  credential saved in `~/.pdpp/owner-agents` and say which server that is; if
+  there are several, name the server with `--entrypoint` or the file with
+  `--credential-file`. `revoke` always needs one of the two, and leaves the file
+  in place. The file stores the
   bearer as top-level `access_token` for local agents. `status` introspects the
   stored credential. `control` lists the non-secret owner-agent control
   capabilities (`GET /v1/owner/control`) and configured connection instances
@@ -53,13 +62,14 @@ supports four command namespaces:
   should use the grant-scoped `pdpp connect` / MCP path instead, not an owner
   bearer.
 
-- **`pdpp collector <advertise|enroll|run>`** — operator surface for the
+- **`pdpp collector <setup|run|connectors|logout|advertise|enroll>`** — operator surface for the
   local collector runner. Pairs a host the operator controls (Claude Code or
   Codex CLI data) with a remote PDPP reference deployment via device-scoped
   enrollment, then runs connectors that the provider/control-plane container
   cannot run on its own. The runner ships separately as
   `@pdpp/local-collector` and owns the `pdpp-local-collector` binary; `pdpp
-  collector ...` is a slim `@pdpp/cli` shim that resolves that package lazily.
+  collector ...` is a slim `@pdpp/cli` shim. It works only when both packages are
+  installed: `npm i -g @pdpp/cli @pdpp/local-collector`.
   Public onboarding should use `npx -y @pdpp/local-collector ...` or
   `npm i -g @pdpp/local-collector`, unless the operator intentionally wants
   the `@pdpp/cli` shim.
@@ -67,10 +77,13 @@ supports four command namespaces:
 - **`pdpp ref ...`** — reference operator diagnostics over `_ref` routes on a
   running reference deployment. Current subcommands: `pdpp ref run timeline
   <run-id>`, `pdpp ref grant timeline <grant-id>`, `pdpp ref trace show
-  <trace-id>`. Requires `PDPP_OWNER_SESSION_COOKIE` when owner auth is enabled.
+  <trace-id>`, each with `--as-url <url>` or `PDPP_AS_URL` set to the server's
+  address. Requires `PDPP_OWNER_SESSION_COOKIE` when owner auth is enabled.
   These are reference-only operator tools, not core PDPP protocol.
 
 ## Install
+
+Node.js 22.14 or newer.
 
 ```bash
 # @pdpp/cli package, npx-launched pdpp binary
@@ -82,7 +95,7 @@ workspace links the binary into the root `node_modules/.bin`:
 
 ```bash
 # @pdpp/cli package, workspace-launched pdpp binary
-npx --no-install pdpp ref run timeline <run-id>
+npx --no-install pdpp ref run timeline <run-id> --as-url <url>
 ```
 
 The public command surface is still the `pdpp` binary; `npx --no-install` is
@@ -130,7 +143,10 @@ release path once npm trusted publishing is verified.
 
 `pdpp owner-agent export --to <new-folder>` writes every record and every
 attached file of every connection of the person whose credential it uses (see
-`pdpp owner-agent onboard`), as files other programs can open:
+`pdpp owner-agent onboard`), as files other programs can open. With 500 or more
+connections it calls itself incomplete. The folder above `<new-folder>` must
+exist.
+
 
 ```text
 <new-folder>/
@@ -139,6 +155,9 @@ attached file of every connection of the person whose credential it uses (see
     <kind>.jsonl           one record per line, as the server returns it
     files/                 the attached files, named after their `blob_id`
 ```
+
+Names are written in small letters, with `-` for other characters. A connection
+or kind without records has no folder or file.
 
 The folder must not exist yet; an export never writes into one that does. It
 may hold private data, so only the account that ran the command can read it
@@ -177,7 +196,7 @@ pages, including repeated cursors and `has_more: true` without a usable
 A complete page with `has_more` and `next_cursor` exits 0; use the cursor for
 the next request. There is no automatic cross-connection paging.
 
-With `--data`, stdout stays rows-only; the next page cursor or next changes-since token is printed on stderr when available.
+With `--data`, stdout holds only the rows of a list; for a single record or a summary it holds the whole answer. The next page cursor or next changes-since token is printed on stderr when available.
 
 `--allow-partial` and `--data` are switches. A bare switch means true; an
 explicit value must be inline (`--allow-partial=false`). A switch never takes

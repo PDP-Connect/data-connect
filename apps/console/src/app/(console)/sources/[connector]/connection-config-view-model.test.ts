@@ -471,6 +471,19 @@ test("history answers what changed, why, and by whom before any machine field", 
   assert.equal(entries[1]?.statusLabel, "Replaced by a newer revision");
 });
 
+test("history does not blame an app for what a source started without", () => {
+  const start = { $streams: { tool_calls: false } };
+  const [entry] = buildHistory(
+    [
+      revision({ config: { ...start, SKIP_FILES: false }, origin: "agent", revision: 2, set_by: "app:Helper" }),
+      revision({ config: start, confirmed_at: null, option_kind: "collection_scope", origin: "default", revision: 1, set_by: "connector-manifest", status: "superseded" }),
+    ],
+    schema(),
+    2
+  );
+  assert.equal(entry?.summary, "Changed Leave out files");
+});
+
 test("a pending agent proposal is flagged as needing an owner decision", () => {
   const [entry] = buildHistory(
     [revision({ origin: "agent", revision: 9, set_by: "client:helper", status: "proposed" })],

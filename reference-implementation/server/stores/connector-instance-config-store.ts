@@ -20,6 +20,9 @@
  * `active`.
  * Pure-transport revisions (proven not to change what is collected) may
  * self-activate, because there is nothing for the owner to confirm.
+ * The one other revision nobody confirms is a new source's first: the streams
+ * its connector marks as off at first (`startSettings*`). It can only leave
+ * streams out, never add any, and never touches a source that exists.
  *
  * Concurrency: writes are optimistic-locked against the connection's
  * current (revision, storage_epoch) pair (`baseRevision`/`baseEpoch`). A
@@ -40,6 +43,7 @@ import { resolveEnforcedOptionKind } from "../polyfill-connectors-runtime.ts";
 import { getMany, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
 import { getDb } from "../db.ts";
+import { streamsOffAtFirst } from "../off-at-first.ts";
 import { type PersonScope, postgresPersonConnectionFilter, sqlitePersonConnectionFilter } from "../person-scope.ts";
 import {
   getStorageBackendKind,
@@ -71,6 +75,12 @@ export type ConfigOrigin = "agent" | "default" | "migration" | "owner";
  * new revision.
  */
 export type ConfigRevisionStatus = "active" | "proposed" | "quarantined" | "rejected" | "superseded";
+
+/**
+ * The one key of a source's settings that is not a connector option: which streams the source keeps. See
+ * `stream-choice.ts`. It is never handed to a connector.
+ */
+export const STREAM_CHOICE_KEY = "$streams";
 
 /** The current, closed contract this module writes. Bump on any breaking config_json shape change; never coerce an old contract into a new one. */
 export const CONNECTOR_CONFIG_CONTRACT_ID = "pdpp.connector_config.v1";
@@ -381,6 +391,105 @@ function assertNotOutdated(target: RevisionRow, pointer: CurrentPointer | null):
   if (pointer && replaced) {
     throw new ConfigStaleWriteError(pointer.activeRevision, pointer.storageEpoch);
   }
+}
+
+/**
+ * The first settings of a source that is being added, or null when its connector marks no stream as off at first.
+ * Written in the transaction that creates the source, so no sync can run before them.
+ */
+function startSettings(manifest: unknown): string | null {
+  let declared: unknown = manifest;
+  if (typeof manifest === "string") {
+    try {
+      declared = JSON.parse(manifest);
+    } catch {
+      return null;
+    }
+  }
+  const off = streamsOffAtFirst(declared);
+  return off.length > 0 ? JSON.stringify({ [STREAM_CHOICE_KEY]: Object.fromEntries(off.map((name) => [name, false])) }) : null;
+}
+
+const START_ORIGIN: ConfigOrigin = "default";
+const START_SET_BY = "connector-manifest";
+const START_SOURCE_OF_CHANGE = "source_added";
+
+/** The source that is being added, as its own transaction has just written it. */
+export interface AddedSource {
+  readonly connectorId: string;
+  readonly connectorInstanceId: string;
+  readonly ownerSubjectId: string;
+}
+
+export function startSettingsSqlite(source: AddedSource, setAt: string): void {
+  const db = getDb();
+  const connector = db.prepare("SELECT manifest FROM connectors WHERE connector_id = ?").get(source.connectorId) as
+    | { manifest: string }
+    | undefined;
+  const settings = startSettings(connector?.manifest);
+  if (settings === null) {
+    return;
+  }
+  db.prepare(
+    `INSERT INTO connector_instance_config_revisions(
+       connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
+       option_kind, origin, is_explicit, status, source_of_change, set_by, set_at
+     ) SELECT connector_instance_id, 1, ?, ?, ?, 'collection_scope', ?, 0, 'active', ?, ?, ?
+         FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?`
+  ).run(
+    settings,
+    CONNECTOR_CONFIG_CONTRACT_ID,
+    CONNECTOR_CONFIG_CONTRACT_VERSION,
+    START_ORIGIN,
+    START_SOURCE_OF_CHANGE,
+    START_SET_BY,
+    setAt,
+    source.connectorInstanceId,
+    source.ownerSubjectId
+  );
+  db.prepare(
+    `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
+     SELECT connector_instance_id, 1, 1, ?
+       FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?`
+  ).run(setAt, source.connectorInstanceId, source.ownerSubjectId);
+}
+
+export async function startSettingsPostgres(
+  client: PostgresTransactionClient,
+  source: AddedSource,
+  setAt: string
+): Promise<void> {
+  const connector = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = $1", [
+    source.connectorId,
+  ]);
+  const settings = startSettings(connector.rows[0]?.manifest);
+  if (settings === null) {
+    return;
+  }
+  await client.query(
+    `INSERT INTO connector_instance_config_revisions(
+       connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
+       option_kind, origin, is_explicit, status, source_of_change, set_by, set_at
+     ) SELECT connector_instance_id, 1, $3::jsonb, $4, $5, 'collection_scope', $6, false, 'active', $7, $8, $9
+         FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2`,
+    [
+      source.connectorInstanceId,
+      source.ownerSubjectId,
+      settings,
+      CONNECTOR_CONFIG_CONTRACT_ID,
+      CONNECTOR_CONFIG_CONTRACT_VERSION,
+      START_ORIGIN,
+      START_SOURCE_OF_CHANGE,
+      START_SET_BY,
+      setAt,
+    ]
+  );
+  await client.query(
+    `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
+     SELECT connector_instance_id, 1, 1, $3
+       FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2`,
+    [source.connectorInstanceId, source.ownerSubjectId, setAt]
+  );
 }
 
 export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceConfigStore {

@@ -32,6 +32,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Same process-wire and durable diagnostic journeys on seeded SQLite/Postgres, not schema bootstrap.
   "test/collection-profile-020.test.ts",
   "test/collection-profile-owner-journey.test.ts",
+  // Which streams a new source starts with, on a seeded connector; the schema is only a fixture.
+  "test/off-at-first-new-source.test.ts",
   // When a sync may delete records of a seeded store; the schema is only a fixture.
   "test/requested-deletions.test.ts",
   // What an incomplete sync may change in a seeded store; the schema is only a fixture.

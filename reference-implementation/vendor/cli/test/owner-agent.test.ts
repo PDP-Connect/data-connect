@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { runCli } from "../src/index.ts";
 import { runOwnerAgent } from "../src/owner-agent/command.ts";
-import { DEFAULT_OWNER_AGENT_DIR, resolveCredentialFile } from "../src/owner-agent/credential-store.ts";
+import { DEFAULT_OWNER_AGENT_DIR, resolveCredentialFile, writeOwnerAgentCredential } from "../src/owner-agent/credential-store.ts";
 import { discoverOwnerAgentProfile, normalizeEntrypointUrl } from "../src/owner-agent/discovery.ts";
 import { OwnerAgentError } from "../src/owner-agent/errors.ts";
 
@@ -318,6 +318,41 @@ test("onboard writes credential to 0600 file and never prints the bearer", async
     assert.equal(record.schema_compact_endpoint, "https://ref.test/v1/schema?view=compact");
     assert.equal(record.streams_endpoint, "https://ref.test/v1/streams");
     assert.equal(record.registration_access_token, undefined);
+  });
+});
+
+test("a command that names no server uses the only saved credential, and never guesses between two", async () => {
+  await withTmpHome(async (home) => {
+    const save = (resource: string) =>
+      writeOwnerAgentCredential(resolveCredentialFile({ home, resource }), { access_token: SECRET, resource });
+    const explain = async (...argv: string[]) => {
+      const captured = capture();
+      const asked: string[] = [];
+      const code = await runOwnerAgent(["connectors", "list", ...argv], captured.io, {
+        fetch: ((url: string | URL) => {
+          asked.push(new URL(url).host);
+          return Promise.resolve(new Response(JSON.stringify({ data: [] }), { headers: { "content-type": "application/json" } }));
+        }) as typeof fetch,
+        home,
+      });
+      return { asked, code, stderr: captured.stderr };
+    };
+
+    const none = await explain();
+    assert.equal(none.code, 5);
+    assert.match(none.stderr, /No owner-agent credential is saved on this computer/);
+
+    await save("https://one.test");
+    const one = await explain();
+    assert.deepEqual([one.asked, one.code], [["one.test"], 0]);
+    assert.match(one.stderr, /^Using the only saved credential, for https:\/\/one\.test \(.*one\.test\.json\)\.\n$/);
+
+    await save("https://two.test");
+    const two = await explain();
+    assert.equal(two.code, 64);
+    assert.deepEqual(two.asked, []);
+    assert.match(two.stderr, /--entrypoint <url>[\s\S]*one\.test\.json[\s\S]*two\.test\.json/);
+    assert.deepEqual((await explain("--entrypoint", "https://two.test")).asked, ["two.test"]);
   });
 });
 
@@ -699,7 +734,7 @@ test("revoke deletes the dynamically registered client", async () => {
     );
     assert.equal(code, 0);
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-    assert.match(captured.stdout, /revoked/i);
+    assert.match(captured.stdout, /revoked[\s\S]*The file stays/i);
     assert.equal(deleteCookie, "pdpp_owner_session=owner-session-value");
   });
 });
@@ -751,6 +786,59 @@ test("revoke treats 404 as already absent", async () => {
     assert.equal(code, 0);
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
     assert.match(captured.stdout, /already absent/i);
+  });
+});
+
+test("a server name that is empty, misspelled or in the wrong place never falls back to the only saved credential", async () => {
+  await withTmpHome(async (home) => {
+    await seedCredential(home);
+    const run = async (...argv: string[]) => {
+      const captured = capture();
+      let requests = 0;
+      const code = await runOwnerAgent(argv, captured.io, {
+        fetch: (() => {
+          requests += 1;
+          return Promise.reject(new Error("no request expected"));
+        }) as typeof fetch,
+        home,
+      });
+      return { code, requests, stderr: captured.stderr };
+    };
+    const wrongNames = [
+      ["--entrypoint="],
+      ["--entrypoint", ""],
+      ["--entrypoint"],
+      ["--entrypoint", "ftp://b.test"],
+      ["--credential-file="],
+      ["--credential-file"],
+      ["https://b.test"],
+      ["--entry-point", "https://b.test"],
+      ["--format="],
+    ];
+    const commands = [
+      ["revoke", "--owner-session", "owner-session-value"],
+      ["status"],
+      ["control"],
+      ["connectors", "list"],
+      ["connectors", "explain", "codex"],
+      ["setup", "codex"],
+      ["export", "--to", `${home}/copy`],
+    ];
+    for (const command of commands) {
+      for (const wrong of wrongNames) {
+        const { code, requests } = await run(...command, ...wrong);
+        assert.deepEqual({ code, requests }, { code: 64, requests: 0 }, [...command, ...wrong].join(" "));
+      }
+    }
+
+    // Ending something needs exactly one name; a server without a saved credential is not replaced by another.
+    for (const names of [[], ["--entrypoint", "https://ref.test", "--credential-file", `${home}/other.json`]]) {
+      const unnamed = await run("revoke", "--owner-session", "owner-session-value", ...names);
+      assert.deepEqual([unnamed.code, unnamed.requests], [64, 0]);
+      assert.match(unnamed.stderr, /Name what to revoke/);
+    }
+    const other = await run("revoke", "--owner-session", "owner-session-value", "--entrypoint", "https://b.test");
+    assert.deepEqual([other.code, other.requests], [5, 0]);
   });
 });
 

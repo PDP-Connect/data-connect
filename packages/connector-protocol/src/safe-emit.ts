@@ -142,14 +142,13 @@ export function parseJsonlLine(line: string): unknown {
  * Multi-byte UTF-8 split across chunks is decoded at line boundaries.
  */
 export class JsonlLineReader extends EventEmitter implements AsyncIterable<string> {
-  #pending = "";
+  #pending: string[] = [];
   readonly #decoder = new StringDecoder("utf8");
 
   constructor(input: Readable) {
     super();
     input.on("data", (chunk: Buffer | string) => {
-      this.#pending += typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
-      this.#drain();
+      this.#drain(typeof chunk === "string" ? chunk : this.#decoder.write(chunk));
     });
     input.on("end", () => this.#finish());
     input.on("error", (error) => this.emit("error", error));
@@ -169,22 +168,29 @@ export class JsonlLineReader extends EventEmitter implements AsyncIterable<strin
     };
   }
 
-  #drain(): void {
-    let end = this.#pending.indexOf("\n");
+  #drain(chunk: string): void {
+    // Search only the newly decoded text. Keep partial lines as pieces so a
+    // long line is neither flattened nor scanned again with every new chunk.
+    let start = 0;
+    let end = chunk.indexOf("\n", start);
     while (end !== -1) {
-      const line = this.#pending.slice(0, end);
-      this.#pending = this.#pending.slice(end + 1);
+      const tail = chunk.slice(start, end);
+      const line = this.#pending.length > 0 ? [...this.#pending, tail].join("") : tail;
+      this.#pending = [];
       this.emit("line", line.endsWith("\r") ? line.slice(0, -1) : line);
-      end = this.#pending.indexOf("\n");
+      start = end + 1;
+      end = chunk.indexOf("\n", start);
+    }
+    if (start < chunk.length) {
+      this.#pending.push(chunk.slice(start));
     }
   }
 
   #finish(): void {
-    this.#pending += this.#decoder.end();
-    this.#drain();
+    this.#drain(this.#decoder.end());
     if (this.#pending.length > 0) {
-      const rest = this.#pending;
-      this.#pending = "";
+      const rest = this.#pending.join("");
+      this.#pending = [];
       this.emit("line", rest.endsWith("\r") ? rest.slice(0, -1) : rest);
     }
     this.emit("close");

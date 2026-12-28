@@ -487,7 +487,7 @@ async function signInFirstWhereNeeded(connectionId: string): Promise<void> {
     return;
   }
   // The sign-in page says why when it cannot be used. Choosing here would read the catalog with the owner's key.
-  redirect(`/connect/provider-auth/${encodeURIComponent(source.connector_id)}`);
+  redirect(`/connect/provider-auth/${encodeURIComponent(source.connector_id)}?returning=1`);
 }
 
 /**

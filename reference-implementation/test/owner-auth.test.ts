@@ -38,7 +38,7 @@ const SERVER_PAGES_RE_4 = /type="password" name="password" minlength="15" autoco
 const SERVER_PAGES_RE_5 = /<form class="hosted-ui-surface" method="post"/;
 const SERVER_PAGES_RE_6 = /<form[^>]+action=/;
 const SERVER_PAGES_RE_7 = /Your password is set\. You can sign in now\./;
-const SERVER_PAGES_RE_8 = /<a class="hosted-ui-button" data-variant="primary" href="\/owner\/login">Sign in<\/a>/;
+const SERVER_PAGES_RE_8 = /<a class="hosted-ui-button" data-variant="primary" href="\/owner\/login\?return_to=%2F">Sign in<\/a>/;
 const SERVER_PAGES_RE_9 = /That setup code did not work\./;
 const SERVER_PAGES_RE_10 = /Too many attempts\./;
 const SERVER_PAGES_RE_11 = /<title>DataConnect — Sign in<\/title>/;
@@ -498,10 +498,10 @@ test("hosted first run stays locked until /setup claims the install once", async
       assert.equal((await postClaim(setupToken)).status, 201);
       const secondClaim = await postClaim(setupToken);
       assert.equal(secondClaim.status, 403, "claim token is one-time");
-      assert.match(await secondClaim.text(), /already set up\.[\s\S]*href="\/owner\/login"/, "a late claim leads to sign-in");
+      assert.match(await secondClaim.text(), /already set up\.[\s\S]*href="\/owner\/login\?return_to=%2F"/, "a late claim leads to sign-in");
       const setupAfterClaim = await fetch(`${asUrl}/setup`, { redirect: "manual" });
       assert.equal(setupAfterClaim.status, 302, "the setup form is not offered again");
-      assert.equal(setupAfterClaim.headers.get("location"), "/owner/login");
+      assert.equal(setupAfterClaim.headers.get("location"), "/owner/login?return_to=%2F");
 
       const signedIn = await login(asUrl, password);
       assert.equal(signedIn.status, 302, "new verifier activates owner login without a restart");
@@ -708,7 +708,7 @@ test("setup throttles wrong tokens and does not override an environment password
     async ({ asUrl }) => {
       const setupPage = await fetch(`${asUrl}/setup`, { redirect: "manual" });
       assert.equal(setupPage.status, 302, "a server with a password has no setup form");
-      assert.equal(setupPage.headers.get("location"), "/owner/login");
+      assert.equal(setupPage.headers.get("location"), "/owner/login?return_to=%2F");
       const claim = await fetch(`${asUrl}/setup`, {
         body: new URLSearchParams({ token: "should-not-be-used", password: "a sufficiently long password" }).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },

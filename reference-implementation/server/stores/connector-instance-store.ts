@@ -180,6 +180,7 @@ import {
   referenceQueries,
   writeTransaction,
 } from "../../lib/db.ts";
+import { startSettingsPostgres, startSettingsSqlite } from "./connector-instance-config-store.ts";
 import {
   withConnectorInstanceControlPlaneWrite,
   withConnectorInstanceWrite,
@@ -2185,20 +2186,26 @@ export function createSqliteConnectorInstanceStore() {
         );
       }
       try {
-        exec(referenceQueries.connectorInstancesInsert, [
-          normalized.connectorInstanceId,
-          normalized.ownerSubjectId,
-          normalized.connectorId,
-          normalized.displayName,
-          normalized.status,
-          normalized.sourceKind,
-          normalized.sourceBindingKey,
-          normalized.sourceBindingJson,
-          normalized.createdAt ?? null,
-          normalized.updatedAt ?? null,
-          normalized.revokedAt,
-          normalized.connectorId,
-        ]);
+        const isNew = !(this.get(normalized.connectorInstanceId) || this.getByBinding(normalized));
+        writeTransaction(() => {
+          exec(referenceQueries.connectorInstancesInsert, [
+            normalized.connectorInstanceId,
+            normalized.ownerSubjectId,
+            normalized.connectorId,
+            normalized.displayName,
+            normalized.status,
+            normalized.sourceKind,
+            normalized.sourceBindingKey,
+            normalized.sourceBindingJson,
+            normalized.createdAt ?? null,
+            normalized.updatedAt ?? null,
+            normalized.revokedAt,
+            normalized.connectorId,
+          ]);
+          if (isNew) {
+            startSettingsSqlite(normalized, normalized.createdAt ?? new Date().toISOString());
+          }
+        });
         // A rename preserves the stored id while changing the binding tuple.
         // ON CONFLICT may therefore update a row with a different derived id.
         return this.getByBinding(normalized);
@@ -3257,7 +3264,7 @@ export function createPostgresConnectorInstanceStore() {
             // `record_identity_generation` is seeded from the connector's
             // currently persisted manifest, not left at the column default —
             // see the identical rationale in the SQLite arm's `insert.sql`.
-            const inserted = await client.query<{ connector_instance_id: string }>(
+            const inserted = await client.query<{ connector_instance_id: string; is_new: boolean }>(
               `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at, record_identity_generation)
                VALUES($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11,
                  COALESCE(
@@ -3271,7 +3278,7 @@ export function createPostgresConnectorInstanceStore() {
                  source_binding_json = excluded.source_binding_json,
                  updated_at = excluded.updated_at,
                  revoked_at = excluded.revoked_at
-               RETURNING connector_instance_id`,
+               RETURNING connector_instance_id, (xmax = 0) AS is_new`,
               [
                 normalized.connectorInstanceId,
                 normalized.ownerSubjectId,
@@ -3287,7 +3294,11 @@ export function createPostgresConnectorInstanceStore() {
               ]
             );
             await client.query("RELEASE SAVEPOINT upsert_insert_attempt");
-            return inserted.rows[0]!.connector_instance_id;
+            const written = inserted.rows[0]!;
+            if (written.is_new) {
+              await startSettingsPostgres(client, normalized, normalized.createdAt ?? new Date().toISOString());
+            }
+            return written.connector_instance_id;
           } catch (err) {
             if ((err as { code?: string } | null)?.code !== "23505") {
               throw err;

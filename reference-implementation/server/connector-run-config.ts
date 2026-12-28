@@ -44,13 +44,10 @@ import type { ConfigRevision, ConnectorInstanceConfigStore } from "./stores/conn
 import {
   getDefaultConnectorInstanceConfigStore,
   InvalidActiveConfigJsonError,
+  STREAM_CHOICE_KEY,
 } from "./stores/connector-instance-config-store.ts";
 
-/**
- * The one key of a source's settings that is not a connector option: which streams the source keeps. See
- * `stream-choice.ts`. It is never handed to a connector.
- */
-export const STREAM_CHOICE_KEY = "$streams";
+export { STREAM_CHOICE_KEY };
 
 type Settings = Readonly<Record<string, unknown>> | null | undefined;
 

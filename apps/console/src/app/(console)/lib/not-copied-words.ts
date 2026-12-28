@@ -11,12 +11,16 @@ import { midSentenceKind, singularNoun, sourceRecordLabel } from "./source-recor
 /** A kind with nothing saved because it was not copied: "None" would say the service holds none. */
 export const KIND_NOT_COPIED = "Not copied";
 
-/** The kinds the person chose to leave out, on the source's page. A choice, never a fault. */
-export const leftOutLine = (kinds: readonly string[]): string => `Not copied, by your choice: ${joinList(kinds, DEFAULT_LANGUAGE)}.`;
+/** The kinds a source leaves out, on its page: the person's choice or how the source started. Never a fault. */
+export const leftOutLine = (kinds: readonly string[]): string => `Not copied: ${joinList(kinds, DEFAULT_LANGUAGE)}. You can change this under “What to keep”.`;
+
+/** The kinds a new source starts without, where it is added. */
+export const offAtFirstLine = (kinds: readonly string[]): string =>
+  `At first, this does not copy ${joinList(kinds, DEFAULT_LANGUAGE)}. You can turn that on under “What to keep” on the data source’s page. What is no longer at the source by then can’t be copied.`;
 
 /** What switching kinds off does, before the person saves it. */
 export const leavingOutLine = (kinds: readonly string[]): string =>
-  `From the next sync on, ${joinList(kinds, DEFAULT_LANGUAGE)} will not be copied. What is already here stays.`;
+  `From the next sync on, ${joinList(kinds, DEFAULT_LANGUAGE)} will not be copied. What is already here stays. If you turn this on again later, only what is still at the source can be copied.`;
 
 /** Coverage conditions that say some of a kind did not come. */
 export const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];

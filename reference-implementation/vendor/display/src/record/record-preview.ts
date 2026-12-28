@@ -145,7 +145,7 @@ const NUMBER_FMT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
  * number — no `$`, no magnitude-guessed ÷100/÷1000 scaling (the SLVP honesty rule:
  * an amount-ROLE field places the number in the amount slot, but only a declared
  * currency TYPE makes it money; otherwise it is shown as the plain number it is).
- * Returns null when the field is not a finite number.
+ * Returns null when the field is neither a declared amount nor a finite number.
  */
 function extractAmountForField(
   data: RecordData,
@@ -154,12 +154,12 @@ function extractAmountForField(
   language: string
 ): { text: string; positive: boolean } | null {
   const v = data[field];
-  if (typeof v !== "number" || !Number.isFinite(v)) {
-    return null;
-  }
   const declared = formatDeclaredAmount(v, fieldTypes?.[field], data, language);
   if (declared) {
     return declared;
+  }
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    return null;
   }
   // No declared currency type → neutral number, NOT dollars and NOT magnitude-scaled.
   // The old `Math.abs(v) > 10_000 ? v / 1000 : v` heuristic mis-rendered a real

@@ -162,7 +162,7 @@ pub(crate) fn https_policy(origin: &str, trust_plain_http: bool) -> HttpsPolicy 
     }
 }
 
-pub(crate) const PLAIN_HTTP_WARNING: &str = "This address uses plain HTTP. Anyone on the network between this computer and the server can read your data and take over the session. Continue only on a network you trust.";
+pub(crate) const PLAIN_HTTP_WARNING: &str = "This address uses plain HTTP. Anyone on the network between this computer and the server can read your data and your owner password, and take over the session. Continue only on a network you trust.";
 
 /// The saved attachment. It holds no secret: the session is in the keychain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

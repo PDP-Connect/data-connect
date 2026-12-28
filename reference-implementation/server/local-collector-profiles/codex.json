@@ -4,13 +4,13 @@
 	"source": {
 		"id": "https://registry.pdpp.dev/sources/codex",
 		"display": {
-			"name": "OpenAI Codex CLI"
+			"name": "Codex"
 		}
 	},
 	"connector_key": "codex",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/codex",
-	"version": "0.3.41",
-	"display_name": "OpenAI Codex CLI",
+	"version": "0.3.43",
+	"display_name": "Codex",
 	"brand": {
 		"icon": "icon.svg",
 		"background_color": "#10A37F"

@@ -234,6 +234,18 @@ test("scalar group_by is unchanged (count-desc, key-asc) and carries null additi
   });
 });
 
+test("a group is one plain value: a stored object or list counts under null", async () => {
+  const senders = { list: ["a"], none: null, object: { name: "a" }, plain: "a" };
+  const seeded = Object.entries(senders).map(([id, sender]) => ({ id, occurred_at: "2026-01-01T00:00:00Z", sender: sender as string | null }));
+  await withSeeded(seeded, async () => {
+    const res = await aggregateRecords(target(), STREAM, grant, { group_by: "sender", metric: "count" }, manifestWith(FULL_AGGREGATIONS));
+    assert.deepEqual((res as { groups?: unknown }).groups, [
+      { count: 3, key: null },
+      { count: 1, key: "a" },
+    ]);
+  });
+});
+
 test("group_by_time buckets by UTC day by default, echoes UTC, and orders ascending", async () => {
   await withSeeded(SAMPLE, async () => {
     const res = await aggregateRecords(

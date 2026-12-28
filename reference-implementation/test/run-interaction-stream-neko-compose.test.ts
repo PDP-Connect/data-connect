@@ -369,10 +369,10 @@ test("Chromium window watcher keeps each visible window covering the screen with
       boxes: ["0 -41 1440 941", "0 0 1440 900"],
       placed: [placed("102", 1440, 941)],
     },
-    { name: "malformed geometry", root: [1440, 900], boxes: ["not-a-box"], placed: [] },
-    { name: "missing geometry", root: [1440, 900], boxes: [""], placed: [] },
-    { name: "missing root-screen width", root: ["", 900], boxes: ["0 0 200 200"], placed: [] },
-    { name: "unreadable root-screen height", root: [1440, "unknown"], boxes: ["0 0 200 200"], placed: [] },
+    { name: "malformed geometry", root: [1440, 900], boxes: ["not-a-box"], placed: [], says: "start-chromium: cannot read the size of a browser window; trying again every second\n" },
+    { name: "missing geometry", root: [1440, 900], boxes: [""], placed: [], says: "start-chromium: cannot read the size of a browser window; trying again every second\n" },
+    { name: "missing root-screen width", root: ["", 900], boxes: ["0 0 200 200"], placed: [], says: "start-chromium: cannot read the screen size, so the browser window is not fitted; trying again every second\n" },
+    { name: "unreadable root-screen height", root: [1440, "unknown"], boxes: ["0 0 200 200"], placed: [], says: "start-chromium: cannot read the screen size, so the browser window is not fitted; trying again every second\n" },
   ];
 
   for (const scenario of cases) {
@@ -433,7 +433,7 @@ test("Chromium window watcher keeps each visible window covering the screen with
         assert.ifError(result.error);
         assert.equal(result.signal, null);
         assert.equal(result.status, 0, result.stderr);
-        assert.equal(result.stderr, "");
+        assert.equal(result.stderr, scenario.says ?? "");
         assert.equal(await readFile(log, "utf8"), scenario.placed.join(""));
       } finally {
         await rm(dir, { recursive: true, force: true });

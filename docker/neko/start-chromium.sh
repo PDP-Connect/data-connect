@@ -181,14 +181,31 @@ TAB_STRIP_HEIGHT=41
 # under --app) comes up a pixel or two smaller than the screen, and the
 # window-settle probe then reports the surface unsettled. So compare each
 # visible window on every tick, not only when the screen size changes.
+#
+# A failure is tried again on the next tick and never stops the browser. Each
+# kind is logged once, so a window that stays wrong has a reason in the log.
+FIT_NOTED=""
+FIT_MISSES=0
+note_fit_problem() {
+  case "${FIT_NOTED}" in
+    *"|$1|"*) return ;;
+  esac
+  FIT_NOTED="${FIT_NOTED}|$1|"
+  echo "start-chromium: $2; trying again every second" >&2
+}
+
 fit_browser_windows_to_screen() {
   screen_size="$(read_screen_size)"
   case "${screen_size}" in
-    ''|*[!0-9x]*|x*) return ;;
+    ''|*[!0-9x]*|x*) note_fit_problem screen "cannot read the screen size, so the browser window is not fitted"; return ;;
   esac
   screen_width="${screen_size%x*}"
   screen_height="${screen_size#*x}"
   window_ids="$(xdotool search --onlyvisible --class RemoteBrowserApp 2>/dev/null || true)"
+  # The first window that does not fit, for the log; empty when all fit.
+  misfit=""
+  misfit_kind=misfit
+  if [ -z "${window_ids}" ]; then misfit="no browser window found"; misfit_kind=missing; fi
   for window_id in ${window_ids}; do
     window_box="$(xwininfo -id "${window_id}" -display "${DISPLAY}" 2>/dev/null | awk '
       /Absolute upper-left X:/ { x = $4 }
@@ -197,7 +214,7 @@ fit_browser_windows_to_screen() {
       /Height:/ { height = $2 }
       END { if (width != "" && height != "") print x " " y " " width " " height }')"
     case "${window_box}" in
-      ''|*[!0-9\ -]*) continue ;;
+      ''|*[!0-9\ -]*) note_fit_problem window "cannot read the size of a browser window"; continue ;;
     esac
     set -- ${window_box}
     window_x="$1"; window_y="$2"; window_width="$3"; window_height="$4"
@@ -211,9 +228,18 @@ fit_browser_windows_to_screen() {
     if [ "${want_height}" -lt "$((screen_height + TAB_STRIP_HEIGHT))" ]; then want_height="$((screen_height + TAB_STRIP_HEIGHT))"; fi
     if [ "${window_x}" != 0 ] || [ "${window_y}" != "-${TAB_STRIP_HEIGHT}" ] \
       || [ "${want_width}" != "${window_width}" ] || [ "${want_height}" != "${window_height}" ]; then
-      place-window.py "${window_id}" 0 "-${TAB_STRIP_HEIGHT}" "${want_width}" "${want_height}" 2>/dev/null || true
+      if [ -z "${misfit}" ]; then
+        misfit="a browser window is still ${window_width}x${window_height} at ${window_x},${window_y} on a ${screen_size} screen"
+      fi
+      place-window.py "${window_id}" 0 "-${TAB_STRIP_HEIGHT}" "${want_width}" "${want_height}" 2>/dev/null \
+        || note_fit_problem place "place-window.py failed, so a browser window keeps its size"
     fi
   done
+  if [ -z "${misfit}" ]; then FIT_MISSES=0; return; fi
+  FIT_MISSES=$((FIT_MISSES + 1))
+  if [ "${FIT_MISSES}" -ge 10 ]; then
+    note_fit_problem "${misfit_kind}" "${misfit} after 10 tries"
+  fi
 }
 
 trap 'kill "${CHROME_PID}" 2>/dev/null || true; wait "${CHROME_PID}" || true; exit 0' INT TERM
