@@ -22,8 +22,11 @@ import { test } from "node:test";
 import {
   expiredEnrollmentShellIds,
   retireExpiredBrowserEnrollmentShells,
+  retireReplacedBrowserEnrollmentShells,
   TTL_EXPIRED_REVOCATION_REASON,
 } from "../server/browser-enrollment-shell-retirement.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { BROWSER_ENROLLMENT_SHELL_TTL_MS } from "../server/routes/ref-browser-enrollment-shell.ts";
 
 const NOW = "2026-07-02T00:00:00.000Z";
 
@@ -334,4 +337,46 @@ test("a store that cannot report credentials degrades to the historical behavior
     { now: NOW }
   );
   assert.deepEqual(retired, ["a"]);
+});
+
+// ---------------------------------------------------------------------------
+// A new attempt takes the place of an unfinished one (two "accounts" of one
+// connector, although the owner only started its setup twice).
+// ---------------------------------------------------------------------------
+
+function attempt(id: string, startedAt: string, overrides: Record<string, unknown> = {}) {
+  return shell(id, {
+    sourceBinding: {
+      connector_id: "heb",
+      enrollment_expires_at: new Date(new Date(startedAt).getTime() + BROWSER_ENROLLMENT_SHELL_TTL_MS).toISOString(),
+      kind: "browser_enrollment_shell",
+      ...overrides,
+    },
+  });
+}
+
+test("a new attempt ends only the older ones of its connector that nobody is working on", async () => {
+  const hourAgo = "2026-07-01T23:00:00.000Z";
+  const { store, updateStatusCalls } = fakeStore([
+    attempt("new", NOW),
+    attempt("unfinished", hourAgo),
+    attempt("signing-in", hourAgo),
+    attempt("password-saved", hourAgo),
+    attempt("opened-just-now-in-another-tab", "2026-07-01T23:59:30.000Z"),
+    attempt("other-connector", hourAgo, { connector_id: "amazon" }),
+  ]);
+  const retired = await retireReplacedBrowserEnrollmentShells(
+    {
+      ...store,
+      listCredentialedInstanceIds: () => Promise.resolve(["password-saved"]),
+      listRunInFlightInstanceIds: () => Promise.resolve(["signing-in"]),
+    },
+    personScopeFromCheckedSubject("owner", "owner_session"),
+    { connectorId: "heb", newInstanceId: "new", now: NOW }
+  );
+  assert.deepEqual(retired, ["unfinished"]);
+  assert.deepEqual(
+    updateStatusCalls.map(({ args, connectorInstanceId }) => [connectorInstanceId, args.status, args.sourceBindingPatch]),
+    [["unfinished", "revoked", { revocation_reason: "owner_abandoned" }]]
+  );
 });

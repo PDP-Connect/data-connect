@@ -37,8 +37,14 @@ Rows of these tables stay in the SQLite file and do not stop the move:
 - `retained_size_top_rows`: a ranking of the measured sizes; it is made with them
 - `search_index_dirty`: work left on the source's search index; the target builds its index from the records
 
+The search index stays too, with its row numbers (`semantic_search_rowid`): the
+target builds it from the records.
+
 The target's count of live records is compared with the records that were moved,
 in the same transaction. A difference undoes the move.
+
+These rules are for a new, empty target. `--allow-non-empty` skips the check of
+the counts, and rows that the target already holds in the tables above stay.
 
 Of `rs_opaque_cursors` only the sync positions (`changes_since`) are moved. A
 page position names its place in another form in each database, so the reader

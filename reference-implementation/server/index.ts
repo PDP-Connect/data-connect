@@ -493,6 +493,7 @@ import {
   listRegisteredConnectorManifests,
   type OwnerGapReader,
   ownerGapReaderFor,
+  retireReplacedBrowserEnrollmentShellsForOwner,
 } from "./ref-control.ts";
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
@@ -7660,6 +7661,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     }),
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveRegisteredConnectorManifest,
+    retireReplacedShells: async (req: ReqLike, attempt: { connectorId: string; newInstanceId: string; now: string }) =>
+      retireReplacedBrowserEnrollmentShellsForOwner(ownerPersonScope(req), attempt),
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountRefBrowserEnrollmentShell>[1]);
 

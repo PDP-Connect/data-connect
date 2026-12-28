@@ -432,6 +432,7 @@ for (const failure of ["inspection", "host"] as const) {
       canonicalConnectorKey: value => value ?? null,
       resolveRegisteredConnectorManifest: async () => manifest,
       readinessResolver,
+      retireReplacedShells: async () => [],
       requireOwnerSession: (() => {}) as unknown as MiddlewareHandler,
       getOwnerSubjectId: () => "fixture-owner",
       createRequestConnectorInstanceStore: () => {stores++; throw new Error("must not create store");},

@@ -154,6 +154,11 @@ export interface MountRefBrowserEnrollmentShellContext {
   readinessResolver: BrowserEnrollmentReadinessResolver;
   requireOwnerSession: MiddlewareHandler;
   resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ConnectorManifestLike>;
+  /** Ends the owner's older unfinished attempts for this connector. */
+  retireReplacedShells: (
+    req: unknown,
+    attempt: { connectorId: string; newInstanceId: string; now: string }
+  ) => Promise<unknown>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
 }
 
@@ -256,7 +261,8 @@ function parseBrowserEnrollmentShellDisplayName(
 // (ISO8601 UTC). No secret is accepted or returned.
 //
 // Every shell is uniquely identified by a fresh random source-binding-key so two
-// concurrent enrollment attempts create two independent shell rows.
+// concurrent enrollment attempts create two independent shell rows. An older
+// attempt that nobody is working on ends when a new one starts.
 //
 // POST /_ref/connections/:connectorInstanceId/abandon-enrollment
 //
@@ -359,6 +365,11 @@ export function mountRefBrowserEnrollmentShell(app: AppLike, ctx: MountRefBrowse
           outcome: "succeeded",
           ownerSubjectId,
         });
+
+        // The new attempt works without this, so a failure here must not stop it. The older one then ends by its TTL.
+        await ctx
+          .retireReplacedShells(req, { connectorId, newInstanceId: instance.connectorInstanceId, now })
+          .catch(() => undefined);
 
         res.status(201).json({
           connection_id: instance.connectorInstanceId,

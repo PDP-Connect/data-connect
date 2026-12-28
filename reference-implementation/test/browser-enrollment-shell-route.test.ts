@@ -298,6 +298,32 @@ test("browser-enrollment shell: two calls create two distinct shells", async () 
   });
 });
 
+test("browser-enrollment shell: a new attempt ends the unfinished one from earlier", async () => {
+  await withServer(async ({ asUrl }) => {
+    await registerConnector(asUrl, "heb");
+    const cookie = await ownerLogin(asUrl);
+    const start = async () => {
+      const res = await fetch(`${asUrl}/_ref/connectors/heb/browser-enrollment-shell`, {
+        headers: { cookie },
+        method: "POST",
+      });
+      return asString((await jsonBody(res)).connection_id);
+    };
+    const earlier = await start();
+    const db = getDb();
+    db.prepare(
+      `UPDATE connector_instances
+          SET source_binding_json = json_set(source_binding_json, '$.enrollment_expires_at', ?)
+        WHERE connector_instance_id = ?`
+    ).run(new Date(Date.now() + BROWSER_ENROLLMENT_SHELL_TTL_MS / 2).toISOString(), earlier);
+    const latest = await start();
+    const status = (id: string) =>
+      db.prepare("SELECT status FROM connector_instances WHERE connector_instance_id = ?").get(id)?.status;
+    assert.equal(status(earlier), "revoked");
+    assert.equal(status(latest), "draft");
+  });
+});
+
 test("browser-enrollment shell: rejects malformed bodies safely", async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "amazon");
