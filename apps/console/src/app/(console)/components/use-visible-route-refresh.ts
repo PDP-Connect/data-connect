@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 
 import { RouteRefreshSchedule } from "./route-refresh-schedule.ts";
 
@@ -23,9 +23,7 @@ export function useVisibleRouteRefresh(intervalMs: number | null, readAt: number
   const [pending, startTransition] = useTransition();
   const visible = useSyncExternalStore(subscribeVisibility, readVisible, () => false);
   const [unavailableAt, setUnavailableAt] = useState<number | null>(null);
-  const schedule = useRef<RouteRefreshSchedule | null>(null);
-  if (!schedule.current) schedule.current = new RouteRefreshSchedule();
-  const clock = schedule.current;
+  const [clock] = useState(() => new RouteRefreshSchedule());
 
   useEffect(() => {
     if (!enabled) return;
