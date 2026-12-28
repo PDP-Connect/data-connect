@@ -14,18 +14,18 @@ export const COLLECTION_PROFILE_PINS: readonly CollectionProfilePin[] = Object.f
   {
     "connectorId": "claude-code",
     "connectorKey": "claude-code",
-    "version": "0.3.60",
-    "digest": "sha256:7beeb2c4a033f827a7607ecd25abb38a91355bba0b32620b404cfae174103449",
-    "profileSha256": "sha256:6dce0789a4a62411eb8779ba962ed53ca75b607d3360c4633da2cef44f85f0c7",
-    "entrypointSha256": "sha256:ab6e24a8d93a5b16c666a0619d0da556e11394c094f480494d27f8b28661968d"
+    "version": "0.3.61",
+    "digest": "sha256:68a6223e689ef37cf7620965d795f9174ce8989142b4931822e73d3d3a29b307",
+    "profileSha256": "sha256:5381470488e2cfcb7d447cb06a85c8c0c0747dfb89011bbe981dee0df0875424",
+    "entrypointSha256": "sha256:1f57a1140d71be56cc4260754bd8b865c0657bb2edf200811f1191a933c22a70"
   },
   {
     "connectorId": "codex",
     "connectorKey": "codex",
-    "version": "0.3.46",
-    "digest": "sha256:c483b439c5c9b15ec77df086268da34ed031ed799ca1e9bac79fc96fe2c7f83a",
-    "profileSha256": "sha256:83078efc760554b1aaa1f651726c3e0f55afc495645cb6a47c027e97b37c4b43",
-    "entrypointSha256": "sha256:5ab55b53d068591f1c6be23eca93978ecfd6a3206a2d37f70f8fc4d5101afac3"
+    "version": "0.3.47",
+    "digest": "sha256:9bd21f08ecfba131cd61e72245e42d0e84d4b2e87133d99b5b44e9448a44e961",
+    "profileSha256": "sha256:fcf10ac7c646ba90a284ed59c8eb35cabec81578dc1bbcdec7be6238ae564a37",
+    "entrypointSha256": "sha256:7f85713bd3f36090c5ebed1697fd0ff11990a78fae2b76f6955ab679b42ad26a"
   },
   {
     "connectorId": "google-takeout",
