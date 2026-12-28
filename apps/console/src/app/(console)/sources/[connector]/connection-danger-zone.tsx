@@ -245,7 +245,7 @@ function ResetSourceForm({
 					sentence={sentence}
 					onCancel={() => setOpen(false)}
 				>
-					<QuestionButtons onCancel={() => setOpen(false)}><Button tone="filled"
+					<QuestionButtons onCancel={() => setOpen(false)}><Button tone="outlined"
 						disabled={isPending}
 						onClick={() => {
 							setMessage(null);
