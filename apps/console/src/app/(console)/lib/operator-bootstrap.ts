@@ -208,7 +208,10 @@ export async function startOwnerBootstrapFlow(
   });
   if (!registerResp.ok) {
     const refusal = await readBody(registerResp).catch(() => null);
-    throw new Error(describeError(refusal, `Client registration failed (${registerResp.status}).`));
+    // Only a refusal of what was typed is the person's to read. Another error's text can repeat the setup credential.
+    const fallback = `Client registration failed (${registerResp.status}).`;
+    const typed = registerResp.status === 400 && (refusal as { error?: unknown } | null)?.error === "invalid_client_metadata";
+    throw new Error(typed ? describeError(refusal, fallback) : fallback);
   }
   let registerBody: unknown;
   try {
