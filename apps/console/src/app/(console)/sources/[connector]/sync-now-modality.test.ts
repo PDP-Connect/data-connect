@@ -34,7 +34,7 @@ const IMPORTS_SHARED_CLASSIFIER =
   /derivePrimaryRowAction[\s\S]*type PrimaryRowAction[\s\S]*from "\.\.\/\.\.\/lib\/connection-evidence\.ts"/;
 const DERIVES_PRIMARY_ACTION = /const primaryAction = derivePrimaryRowAction\(\{/;
 const PRIMARY_ACTION_KEYS_RAW_HEALTH = /derivePrimaryRowAction\(\{[\s\S]{0,220}health:/;
-const ACTIVE_RUN_ID_FROM_SCHEDULE = /activeRunId:\s*schedule\?\.active_run_id \?\? null/;
+const ACTIVE_RUN_ID_FROM_SCHEDULE = /activeRunId:\s*schedule\?\.active_run_id \?\? /;
 const ACTIVE_SUMMARY_STATUS_HELPER_IMPORT =
   /isActiveConnectorRunSummaryStatus[\s\S]*from "\.\.\/\.\.\/lib\/connector-run-summary-status\.ts"/;
 const ACTIVE_SUMMARY_STATUS_HELPER_CALL =

@@ -727,7 +727,8 @@ export async function loadConnectorPageModel(
     : (summary.display_name ?? "");
 
   return {
-    activeRunId: schedule?.active_run_id ?? null,
+    // A half set-up source has no schedule to name its run, and it can be waiting for a sign-in.
+    activeRunId: schedule?.active_run_id ?? (overview.isRunning ? (overview.lastRun?.run_id ?? null) : null),
     configRevisions,
     configurationUnavailable,
     configuration,

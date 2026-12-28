@@ -626,7 +626,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
       blockingRunId = result.activeRunId;
       error = result.cancelledRunId
         ? "The run was asked to stop but is still finishing. Nothing was erased. Try the delete again in a moment."
-        : "A run is in flight for this connection. Nothing was erased. Cancel the run, then delete.";
+        : "A sync is still running. Nothing was erased. Stop the sync, then delete.";
     } else if (result.status === "has_records") {
       error = `${name ?? "This data source"} has saved records, or records that could not be saved, so it was not removed. Nothing was erased. Choose below what to do with them.`;
       // A redirect would draw the form anew, and it would offer the same refused step again.

@@ -38,3 +38,17 @@ test("an isolated settings or origin outage keeps source status, records and res
     if (failedRead !== "origin") assert.match(html, /Could not load source settings/);
   }
 });
+
+// A source still waiting for its sign-in has no schedule to name the run, so its delete could not stop it.
+test("a running sync of a half set-up source is the one its delete stops", async () => {
+  const { loadConnectorPageModel } = await setup;
+  unavailable = "none";
+  const { last_run, schedule } = fixture.source;
+  fixture.source.schedule = null;
+  fixture.source.last_run = { ...(last_run as NonNullable<typeof last_run>), run_id: "run-waiting", status: "started" };
+  try {
+    assert.equal((await loadConnectorPageModel(fixture.connectionId)).activeRunId, "run-waiting");
+  } finally {
+    Object.assign(fixture.source, { last_run, schedule });
+  }
+});
