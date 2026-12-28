@@ -82,14 +82,14 @@ test("an absent or malformed client resolves to unverified rather than throwing"
 
 test("an operator override can vouch for a client that proved no domain", () => {
   const config = resolveOperatorTrustConfig({
-    trustedClients: [{ client_id: "pdpp_cli", client_name: "PDPP CLI" }],
+    trustedClients: [{ client_id: "pdpp_cli", client_name: "DataConnect command line" }],
   });
   const trust = resolveClientTrust(preRegisteredClient("pdpp_cli"), config);
 
   assert.equal(trust.isTrusted, true);
   assert.equal(trust.basis, "operator_registered", "the basis names how trust was established");
   assert.equal(trust.verifiedDomain, null, "an operator vouching for a client does not prove a domain");
-  assert.equal(trust.operatorDisplayName, "PDPP CLI");
+  assert.equal(trust.operatorDisplayName, "DataConnect command line");
 });
 
 test("an override never widens to a client_id it does not exactly name", () => {

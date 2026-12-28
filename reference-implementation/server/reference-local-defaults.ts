@@ -28,6 +28,8 @@ export const CONSOLE_OWNER_CLIENT_ID = "dataconnect-console";
 /** The fixed pre-registered client that issued the old Polyfill owner bearer. */
 export const LEGACY_POLYFILL_OWNER_CLIENT_ID = "pdpp-polyfill-owner-bootstrap";
 export const LEGACY_POLYFILL_OWNER_KEY_LABEL = "You (owner key)";
+/** The name that client was registered under. Any other stored name is one the owner gave it, and is shown. */
+export const LEGACY_POLYFILL_OWNER_DEFAULT_NAME = "PDPP Polyfill Owner Bootstrap";
 
 /**
  * The clients that are the person's own: the console, and the old owner key. What they read is the person
@@ -68,7 +70,7 @@ export function isReservedClientId(clientId: unknown): boolean {
 export const DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS: readonly DefaultPreRegisteredPublicClient[] = Object.freeze([
   {
     client_id: "pdpp_cli",
-    metadata: { client_name: "PDPP CLI", token_endpoint_auth_method: "none" },
+    metadata: { client_name: "DataConnect command line", token_endpoint_auth_method: "none" },
   },
   {
     client_id: "pdpp-web-dashboard",
@@ -80,14 +82,14 @@ export const DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS: readonly DefaultPreRegistere
   {
     client_id: CONSOLE_OWNER_CLIENT_ID,
     metadata: {
-      client_name: "DataConnect console",
+      client_name: "DataConnect web pages",
       token_endpoint_auth_method: "none",
     },
   },
   {
     client_id: CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
     metadata: {
-      client_name: "DataConnect connector runtime",
+      client_name: "DataConnect syncs",
       token_endpoint_auth_method: "none",
     },
   },

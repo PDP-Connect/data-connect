@@ -757,7 +757,7 @@ test("proxied composed metadata rebases the issuer, not the configured resource,
     assert.equal(authorizationServer.body.issuer, publicOrigin);
     assert.equal(authorizationServer.body.registration_endpoint, `${publicOrigin}/oauth/register`);
     assertCimdRegistrationModes(authorizationServer.body);
-    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
+    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "DataConnect command line");
     assert.equal(authorizationServer.body.device_authorization_endpoint, `${publicOrigin}/oauth/device_authorization`);
     assertDeviceAuthorizationProfiles(authorizationServer.body);
   } finally {
@@ -792,7 +792,7 @@ test("provider metadata pins explicit public origins despite hostile forwarded h
     assert.equal(authorizationServer.body.issuer, asOrigin);
     assert.equal(authorizationServer.body.registration_endpoint, `${asOrigin}/oauth/register`);
     assertCimdRegistrationModes(authorizationServer.body);
-    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
+    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "DataConnect command line");
 
     const protectedResource = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`, {
       headers: hostileHeaders,
@@ -949,7 +949,7 @@ test("operator-supplied DCR token remains advertised for public metadata", async
     assert.equal(authorizationServer.body.issuer, publicOrigin);
     assert.equal(authorizationServer.body.registration_endpoint, `${publicOrigin}/oauth/register`);
     assertCimdRegistrationModes(authorizationServer.body);
-    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
+    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "DataConnect command line");
 
     const registerPublic = await fetch(`${asUrl}/oauth/register`, {
       body: JSON.stringify({ client_name: "Public DCR Client", token_endpoint_auth_method: "none" }),
@@ -1131,7 +1131,7 @@ test("provider metadata routes expose current honest capability set", async () =
       "third_party_client_connect",
     ]);
     assertCimdRegistrationModes(authorizationServer.body);
-    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
+    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "DataConnect command line");
     assert.deepEqual(authorizationServer.body.pdpp_authorization_details_types_supported, [
       "https://pdpp.dev/data-access",
       "https://pdpp.dev/grant-lifecycle",
@@ -1340,7 +1340,7 @@ test("provider metadata advertises public registration when initial access token
     assert.equal(authorizationServer.status, 200);
     assert.equal(authorizationServer.body.registration_endpoint, `${asUrl}/oauth/register`);
     assertCimdRegistrationModes(authorizationServer.body);
-    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
+    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "DataConnect command line");
   } finally {
     await closeServer(server);
   }
@@ -1391,7 +1391,7 @@ test("default local reference startup advertises public self-registration", asyn
     assert.equal(authorizationServer.status, 200);
     assert.equal(authorizationServer.body.registration_endpoint, `${asUrl}/oauth/register`);
     assertCimdRegistrationModes(authorizationServer.body);
-    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
+    assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "DataConnect command line");
 
     // No bearer token is required for public-client identity registration; a
     // bogus token must still be rejected rather than silently downgraded.

@@ -1015,7 +1015,7 @@ async function resolveRequestUri(
     return { clientId, requestUri: bodyRequestUri };
   }
   const clientName =
-    typeof req.body?.client_name === "string" && req.body.client_name.trim() ? req.body.client_name.trim() : "PDPP CLI";
+    typeof req.body?.client_name === "string" && req.body.client_name.trim() ? req.body.client_name.trim() : "DataConnect command line";
   const effectiveClientId = clientId ?? ctx.pdppCliDefaultClientId;
   const staged = await ctx.initiateNativeGrant({ baseUrl, clientId: effectiveClientId, clientName });
   if (!staged) {
