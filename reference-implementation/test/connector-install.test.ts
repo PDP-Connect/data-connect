@@ -40,6 +40,8 @@ import {
   reconcileConnectorUninstalls,
   resolveActiveConnectorPath,
 } from "../server/connector-install/index.ts";
+import { installationSupplies } from "../server/connector-install/development-offer.ts";
+import { createEarlyFeatureStore } from "../server/early-feature-store.ts";
 import { acquireDirectoryLock } from "../server/connector-install/directory-lock.ts";
 import { withConnectorLifecycleLock, withConnectorLifecycleLockSync } from "../server/connector-lifecycle-lock.ts";
 import {
@@ -4137,4 +4139,71 @@ test("an offline catalog result stays for thirty seconds or until an explicit re
     await assert.rejects(service.catalogView({ retainUntilObserved: true, retryToken: "retry-one" }), isRegistryUnreachable);
     assert.equal(starts, 3);
   } finally { rmSync(dataDir, { force: true, recursive: true }); }
+});
+
+test("with the switch on, a release in development is offered where this installation provides what it requires", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-development-"));
+  const saved = { container: process.env.PDPP_FORCE_CONTAINER, data: process.env.PDPP_DATA_DIR };
+  process.env.PDPP_DATA_DIR = dataDir;
+  process.env.PDPP_FORCE_CONTAINER = "1";
+  const required = { required: true };
+  const release = (bindings: Record<string, unknown>, setup_modality: string | null = null) => ({ bindings, setup_modality, tier: "development" });
+  try {
+    for (const [supplied, row] of [
+      [true, release({ browser: required, network: required })],
+      [true, release({ filesystem: required, network: { required: false } }, "manual_or_upload")],
+      [false, release({ filesystem: required })],
+      [false, release({ desktop_session: required })],
+      [false, release({ "invented.example/thing": required })],
+      [false, release({ invented: required })],
+    ] as const) {
+      assert.equal(installationSupplies(row), supplied, JSON.stringify(row.bindings));
+    }
+    process.env.PDPP_FORCE_CONTAINER = "0";
+    if (!existsSync("/.dockerenv")) assert.equal(installationSupplies(release({ filesystem: required })), true);
+
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [{ ...entry, bindings: { network: required }, latest: true, tier: "development" }],
+      dataDir,
+      installArtifact: (root) => writeFixture(root),
+      registerManifest: async () => undefined,
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    type Route = (req: { body?: object; query?: object }, res: { json: (value: unknown) => void; status: (code: number) => unknown }) => Promise<void>;
+    const routes = new Map<string, Route>();
+    let answer: { data?: { runs_here?: boolean }[] } = {};
+    let status = 0;
+    const app = { get: (path: string, ...args: unknown[]) => { routes.set(path, args.at(-1) as Route); }, post: (path: string, ...args: unknown[]) => { routes.set(path, args.at(-1) as Route); } };
+    mountOwnerConnectorInstall(app as never, {
+      handleError: (_res, error) => { throw error; },
+      pdppError: (_res, httpStatus) => { status = httpStatus; },
+      readinessResolver: unusedReadinessResolver,
+      callerIsAdmin: async () => true, requireAdmin: () => undefined, requirePerson: () => undefined, requireOwner: () => undefined,
+      requireToken: () => undefined,
+      service,
+    });
+    const res = { json: (value: unknown) => { answer = value as typeof answer; }, status(code: number) { status = code; return this; } };
+    const listed = async () => {
+      const path = [...routes.keys()].find((key) => key.endsWith("/connector-install/catalog"));
+      assert.ok(path, [...routes.keys()].join(" "));
+      await routes.get(path)?.({ query: {} }, res);
+      return answer.data?.[0]?.runs_here;
+    };
+    const add = async () => {
+      status = 0;
+      await routes.get("/v1/owner/connector-install/install-for-add")?.({ body: { connector_id: "github", digest } }, res);
+      return status;
+    };
+    assert.equal(await listed(), undefined, "switch off: nothing changes");
+    assert.equal(await add(), 409);
+    await createEarlyFeatureStore().save({ enabled: true, feature: "developmentSources" });
+    assert.equal(await listed(), true);
+    assert.equal(await add(), 201);
+  } finally {
+    for (const [name, value] of [["PDPP_FORCE_CONTAINER", saved.container], ["PDPP_DATA_DIR", saved.data]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dataDir, { force: true, recursive: true });
+  }
 });

@@ -55,6 +55,8 @@ export interface ConnectorInstallCatalogEntry {
   readonly display_name?: string;
   readonly latest: boolean;
   readonly published_at?: string;
+  /** A release in development that the switch and this installation allow adding. */
+  readonly runs_here?: boolean;
   /** The connector's declared credential kind, when the catalog declares one. */
   readonly credential_kind?: string;
   readonly setup_modality?: string;
@@ -233,6 +235,7 @@ function readCatalogEntry(value: unknown, index: number): ConnectorInstallCatalo
     latest: record.latest,
     ...(credentialKind ? { credential_kind: credentialKind } : {}),
     ...(publishedAt ? { published_at: publishedAt } : {}),
+    ...(record.runs_here === true ? { runs_here: true } : {}),
     ...(setupModality ? { setup_modality: setupModality } : {}),
     ...(tier ? { tier } : {}),
     version: readString(record, "version", context),

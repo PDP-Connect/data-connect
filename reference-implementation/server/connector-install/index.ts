@@ -48,6 +48,7 @@ import {
 } from "../connector-uninstall-journal.ts";
 import { classifyUpdate, type UpdateHoldReason } from "./update-classifier.ts";
 import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, holdAppliesTo, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
+import { developmentOffer } from "./development-offer.ts";
 import {
   AutoUpdateStateUnreadableError,
   createAutoUpdateStateStore,
@@ -1625,7 +1626,7 @@ export function createConnectorInstallService(options: {
     if (latest && latest.digest !== digest) {
       throw new ConnectorAddInstallRefusal(ADD_RELEASE_CHANGED, "A newer version of this service is available.");
     }
-    if (!latest || !isAddInstallTarget(latest)) {
+    if (!latest || !isAddInstallTarget({ ...latest, runs_here: (await developmentOffer())(latest) })) {
       throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
     }
     assertCatalogEntry(latest, connectorId, digest);
