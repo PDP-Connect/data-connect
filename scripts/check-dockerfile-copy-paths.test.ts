@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "vitest";
@@ -115,4 +116,46 @@ test("this repo's Dockerfiles COPY every root file: dependency they install", ()
   for (const dockerfile of ["Dockerfile", "deploy/railway/reference.Dockerfile", "deploy/docker/Dockerfile"]) {
     assert.deepEqual(checkLocalFileDependencies(dockerfile), [], dockerfile);
   }
+});
+
+function runChecker(present: string[]) {
+  const repoRoot = makeRepo();
+  const scripts = path.join(repoRoot, "scripts");
+  mkdirSync(scripts);
+  for (const name of ["check-dockerfile-copy-paths.ts", "is-main-module.js"]) {
+    copyFileSync(new URL(name, import.meta.url), path.join(scripts, name));
+  }
+  writeFileSync(path.join(repoRoot, "package.json"), '{"type":"module"}');
+  for (const name of present) {
+    const filename = path.join(repoRoot, name);
+    mkdirSync(path.dirname(filename), { recursive: true });
+    writeFileSync(filename, "FROM scratch\n");
+  }
+  return spawnSync(process.execPath, ["--experimental-strip-types", path.join(scripts, "check-dockerfile-copy-paths.ts")], {
+    encoding: "utf8",
+  });
+}
+
+test("fixed list reports a missing Dockerfile, whichever one is missing", () => {
+  for (const [present, missing] of [
+    ["Dockerfile", "deploy/railway/reference.Dockerfile"],
+    ["deploy/railway/reference.Dockerfile", "Dockerfile"],
+  ]) {
+    const run = runChecker([present]);
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.ok(run.stderr.includes("missing " + missing), run.stderr);
+  }
+});
+
+test("fixed list reports both missing Dockerfiles", () => {
+  const run = runChecker([]);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.ok(run.stderr.includes("missing Dockerfile"), run.stderr);
+  assert.ok(run.stderr.includes("missing deploy/railway/reference.Dockerfile"), run.stderr);
+});
+
+test("fixed list succeeds when both invented Dockerfiles exist", () => {
+  const run = runChecker(["Dockerfile", "deploy/railway/reference.Dockerfile"]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.includes("resolved across 2 Dockerfile(s)"), run.stdout);
 });
