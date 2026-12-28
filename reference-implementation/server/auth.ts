@@ -130,6 +130,7 @@ import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import {
   CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
   CONSOLE_OWNER_CLIENT_ID,
+  isBuiltInClientName,
   isReservedClientId,
   RESERVED_CLIENT_IDS,
   REUSED_OWNER_BEARER_CLIENT_IDS,
@@ -7514,6 +7515,10 @@ export async function updateRegisteredClientName(
     throw err;
   }
 
+  if (isBuiltInClientName(trimmedName, clientId)) {
+    throw buildBuiltInClientNameError();
+  }
+
   const client = await requireOwnerClient(clientId, typeof actingSubjectId === "string" ? actingSubjectId : undefined);
 
   // Preserve every other metadata field (including the reference-only
@@ -7714,11 +7719,20 @@ async function disableClientEventSubscriptionsForDeletedClient(
   return affected;
 }
 
+function buildBuiltInClientNameError(): AuthError {
+  const err: AuthError = new Error("client_name is the name of a built-in key; choose another name");
+  err.code = "invalid_client_metadata";
+  return err;
+}
+
 export async function registerDynamicClient(
   input: Record<string, unknown> = {},
   extraMetadata: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> {
   const metadata = normalizeClientRegistrationMetadata(input);
+  if (isBuiltInClientName(metadata.client_name)) {
+    throw buildBuiltInClientNameError();
+  }
 
   // Optional reference-only stamps the route layer can pass through after
   // strict spec-field normalization. Today only `issuer_subject_id` is used
