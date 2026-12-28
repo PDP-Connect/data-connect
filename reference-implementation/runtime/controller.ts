@@ -120,6 +120,7 @@ import {
   type RecoveryAdmissionDenialReason,
 } from "./recovery-decision.ts";
 import { DetailScanError, nextDetailTurnAt, type RecoveryTurn } from "./recovery-due.ts";
+import type { ConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { noteSavedKey, type SavedKeyStore } from "./refused-saved-key.ts";
 import type { RequiredAction } from "./rendered-verdict.ts";
 import {
@@ -742,7 +743,7 @@ export interface ControllerOptions {
    * Where a run marks the saved key it used when the provider refuses it
    * (`refused-saved-key.ts`). Absent: no key is marked.
    */
-  savedKeyStore?: SavedKeyStore;
+  savedKeyStore?: SavedKeyStore & Partial<Pick<ConnectorInstanceCredentialStore, "getMetadataByInstanceIds">>;
   /**
    * Maximum wall-clock milliseconds a single run may remain active before the
    * watchdog force-finalizes it with a `run.failed` (reason: `run_timed_out`).
@@ -4445,6 +4446,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
       ).catch(() => null),
       listPersistedActiveRuns().catch(() => null),
     ]);
+    // Where each source's saved key stands, from its row and in one read. A list never opens a key: opening one is
+    // slow on purpose and runs on the thread that serves every request.
+    const savedKeys = opts.savedKeyStore?.getMetadataByInstanceIds
+      ? await opts.savedKeyStore.getMetadataByInstanceIds(items.map((item) => item.connectorInstanceId)).catch(() => null)
+      : undefined;
     const storedRunByInstanceId = new Map<string, PersistedActiveRun>();
     for (const run of storedRuns ?? []) {
       storedRunByInstanceId.set(run.connector_instance_id ?? run.connector_id, run);
@@ -4502,7 +4508,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           answers.set(
             connectorInstanceId,
             answer.admitted
-              ? decideManualStart({ savedKeyRefusal: await savedKeyRefusal(connectorId, connectorInstanceId, scope) })
+              ? decideManualStart({ savedKeyRefusal: await savedKeyRefusal(connectorId, connectorInstanceId, scope, savedKeys) })
               : answer
           );
         } catch {
@@ -4516,8 +4522,18 @@ export function createController(opts: ControllerOptions = {}): Controller {
   /**
    * Whether the run's own saved-key read (`resolveStaticSecretRunEnv`, the one `runNow` calls) would refuse this
    * connection for its key. Any other failure of the read is thrown: it is no answer, not a refusal.
+   *
+   * A key whose row says `active` is not refused here and is left shut; the start opens it. Without an active row the
+   * read refuses before it opens anything, so asking it costs no more than the row.
    */
-  async function savedKeyRefusal(connectorId: string, connectorInstanceId: string, scope: PersonScope): Promise<string | null> {
+  async function savedKeyRefusal(
+    connectorId: string,
+    connectorInstanceId: string,
+    scope: PersonScope,
+    savedKeys: ReadonlyMap<string, { readonly status?: string | null }> | null | undefined
+  ): Promise<string | null> {
+    if (savedKeys === null) throw new Error("the saved keys could not be listed");
+    if (savedKeys?.get(connectorInstanceId)?.status === "active") return null;
     try {
       const { personId } = requirePersonScope(scope);
       await opts.resolveStaticSecretRunEnv?.({ connectorId, connectorInstanceId, ownerSubjectId: personId });

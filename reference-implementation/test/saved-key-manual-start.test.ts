@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { buildConnectionScopedRunEnvResolver } from "../server/connection-scoped-run-env.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceCredentialStore, createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
@@ -53,7 +54,28 @@ async function answersMatchTheStart(backend: { databaseUrl?: string }): Promise<
   process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "synthetic-key-for-this-test-only";
   const standIn = join(dir, "stand-in.mjs");
   writeFileSync(standIn, "process.exit(1);\n");
+  const manifest = manifestOf(CONNECTOR, "none", true);
+  const newKeys = () => (backend.databaseUrl ? createPostgresConnectorInstanceCredentialStore() : createSqliteConnectorInstanceCredentialStore());
+  // The list must open no key. Only an active row has one to open: the read refuses the others before it opens anything.
+  const opened: string[] = [];
   const server = await startServer({
+    connectionScopedRunEnvResolver: buildConnectionScopedRunEnvResolver({
+      createConnectorInstanceCredentialStore: () => {
+        const real = newKeys();
+        return {
+          ...real,
+          recoverSecret: async (args: { connectorInstanceId: string; ownerSubjectId: string }) => {
+            if ((await real.getMetadata(args.connectorInstanceId))?.status === "active") {
+              opened.push(args.connectorInstanceId);
+              throw new Error("a saved key was opened");
+            }
+            return real.recoverSecret(args);
+          },
+        };
+      },
+      createConnectorInstanceStore: () => (backend.databaseUrl ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore()),
+      resolveRegisteredConnectorManifest: async () => manifest,
+    }),
     asPort: 0,
     autoEnrollEligibleSchedules: false,
     connectorPathResolver: () => standIn,
@@ -66,7 +88,6 @@ async function answersMatchTheStart(backend: { databaseUrl?: string }): Promise<
   try {
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
-    const manifest = manifestOf(CONNECTOR, "none", true);
     const registered = await fetch(`${asUrl}/connectors`, { body: JSON.stringify(manifest), headers: { "Content-Type": "application/json" }, method: "POST" });
     assert.equal(registered.status, 201, await registered.text());
 
@@ -103,6 +124,7 @@ async function answersMatchTheStart(backend: { databaseUrl?: string }): Promise<
       assert.equal((start.body.error as Json | undefined)?.code, reason, `the start refuses the same way: ${JSON.stringify(start.body)}`);
     }
     assert.deepEqual(answer(good), { admitted: true });
+    assert.deepEqual(opened, [], "the list opened no key");
   } finally {
     await closeTestServer(server);
     if (previousKey === undefined) delete process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
