@@ -29,8 +29,10 @@ supports these command namespaces:
   bearer is never printed; only the verification URL, code, and non-secret
   status are shown. The credential defaults to `~/.pdpp/owner-agents/<host>.json`; pass
   `--credential-file` to choose another location. Later commands use the only
-  saved credential; if there are several, name the server with `--entrypoint` or
-  the file with `--credential-file`. The file stores the
+  credential saved in `~/.pdpp/owner-agents` and say which server that is; if
+  there are several, name the server with `--entrypoint` or the file with
+  `--credential-file`. `revoke` always needs one of the two, and leaves the file
+  in place. The file stores the
   bearer as top-level `access_token` for local agents. `status` introspects the
   stored credential. `control` lists the non-secret owner-agent control
   capabilities (`GET /v1/owner/control`) and configured connection instances

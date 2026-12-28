@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { requireDashboardAccess } from "../../../../lib/dashboard-access.ts";
 import { initiateProviderAuthorization } from "../../../../lib/ref-client.ts";
+import { providerAuthPath } from "../claim/claim-link.ts";
 import { originMatchesHost, redirectToPublicPath } from "../../../../lib/same-origin-route.ts";
 
 export const dynamic = "force-dynamic";
@@ -13,13 +14,10 @@ interface RouteParams {
   connectorId: string;
 }
 
-function pagePath(connectorId: string): string {
-  return `/connect/provider-auth/${encodeURIComponent(connectorId)}`;
-}
-
 export async function POST(request: Request, { params }: { params: Promise<RouteParams> }): Promise<NextResponse> {
   const { connectorId } = await params;
-  const path = pagePath(connectorId);
+  const returning = new URL(request.url).searchParams.has("returning");
+  const path = providerAuthPath(connectorId, { returning });
   await requireDashboardAccess(path);
   if (!originMatchesHost(request)) {
     return new NextResponse("Forbidden", { status: 403 });
@@ -33,6 +31,6 @@ export async function POST(request: Request, { params }: { params: Promise<Route
     return NextResponse.redirect(authorizationUrl, 303);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Provider authorization could not be started.";
-    return redirectToPublicPath(request, `${path}?${new URLSearchParams({ error: message }).toString()}`);
+    return redirectToPublicPath(request, providerAuthPath(connectorId, { error: message, returning }));
   }
 }

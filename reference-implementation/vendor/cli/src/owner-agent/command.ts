@@ -16,8 +16,8 @@
 //       connection instances (GET /v1/owner/connections) with their
 //       connection_id, connector identity, and label/label-needed state. The
 //       bearer is sent as an Authorization header and never printed.
-//   revoke [--credential-file <path>] [--entrypoint <url>]
-//       Revoke the stored credential via owner-session-gated RFC 7592 client
+//   revoke --entrypoint <url> | --credential-file <path>
+//       Revoke the named credential (never a default one) via owner-session-gated RFC 7592 client
 //       delete. Uses the cached `pdpp ref login` owner session when present.
 //
 // This command is owner-level local automation, distinct from the grant-scoped
@@ -57,7 +57,7 @@ const USAGE = `Trusted owner-agent onboarding (owner-level local automation):
   pdpp owner-agent connectors list|search <query>|explain <connector-id> [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent setup   <connector-id> [--display-name <name>] [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent export  --to <new-folder> [--credential-file <path>] [--entrypoint <url>] [--format json]
-  pdpp owner-agent revoke  [--credential-file <path>] [--entrypoint <url>] [--cache-root <dir>] [--owner-session <cookie>]
+  pdpp owner-agent revoke  --entrypoint <url> | --credential-file <path> [--cache-root <dir>] [--owner-session <cookie>]
 
 Notes:
   This is a deliberate local-admin mode, not the default agent path. Ordinary
@@ -76,8 +76,10 @@ Notes:
   "pdpp ref login <authorization-server>" first if no owner session is cached.
   By default, credentials are stored under ~/.pdpp/owner-agents/<host>.json. Use
   --credential-file to choose another location. A command without
-  --entrypoint and --credential-file uses the only saved credential; if there
-  are several, it stops and lists them.`;
+  --entrypoint and --credential-file uses the only credential saved in
+  ~/.pdpp/owner-agents and says which server that is; if there are several, it
+  stops and lists them. "revoke" always needs one of the two, and leaves the
+  file in place.`;
 
 export interface OwnerAgentIo {
   stderr?: NodeJS.WritableStream;
@@ -104,25 +106,25 @@ export async function runOwnerAgent(argv: string[], io: OwnerAgentIo = {}, deps:
 
   try {
     if (subcommand === "onboard") {
-      return await runOnboard(rest, { out }, deps);
+      return await runOnboard(rest, { err, out }, deps);
     }
     if (subcommand === "status") {
-      return await runStatus(rest, { out }, deps);
+      return await runStatus(rest, { err, out }, deps);
     }
     if (subcommand === "control") {
-      return await runControl(rest, { out }, deps);
+      return await runControl(rest, { err, out }, deps);
     }
     if (subcommand === "connectors") {
-      return await runConnectors(rest, { out }, deps);
+      return await runConnectors(rest, { err, out }, deps);
     }
     if (subcommand === "setup") {
-      return await runSetup(rest, { out }, deps);
+      return await runSetup(rest, { err, out }, deps);
     }
     if (subcommand === "export") {
       return await runExport(rest, { err, out }, deps);
     }
     if (subcommand === "revoke") {
-      return await runRevoke(rest, { out }, deps);
+      return await runRevoke(rest, { err, out }, deps);
     }
     err.write(`Unknown owner-agent command: ${subcommand}\n\n${USAGE}\n`);
     return 64;
@@ -136,11 +138,12 @@ export async function runOwnerAgent(argv: string[], io: OwnerAgentIo = {}, deps:
 }
 
 interface RunCtx {
+  err: NodeJS.WritableStream;
   out: NodeJS.WritableStream;
 }
 
-async function runConnectors(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
-  const { record, positionals } = await loadRecord(argv, deps);
+async function runConnectors(argv: string[], { err, out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
+  const { record, positionals } = await loadRecord(argv, deps, { err, maxPositionals: ([action]) => ({ explain: 2, search: Number.POSITIVE_INFINITY })[action ?? ""] ?? 1 });
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const action = positionals[0] ?? "list";
   const templates = await requestConnectorTemplates({ fetchFn, record });
@@ -184,6 +187,8 @@ async function runConnectors(argv: string[], { out }: RunCtx, deps: OwnerAgentDe
 
 async function runOnboard(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
   const { flags, positionals } = parseArgs(argv);
+  refuseUnknown(flags, positionals, ["credential-file", "client-id", "client-name", "login-hint"], 1);
+  const credentialFile = namedCredentialFile(flags);
   const entrypoint = normalizeEntrypointUrl(positionals[0]);
   if (!entrypoint) {
     throw new OwnerAgentError(
@@ -262,7 +267,7 @@ async function runOnboard(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps)
   });
 
   const targetPath = resolveCredentialFile({
-    ...(typeof flags["credential-file"] === "string" ? { credentialFile: flags["credential-file"] } : {}),
+    ...(credentialFile ? { credentialFile } : {}),
     resource: profile.resource,
     ...(deps.home ? { home: deps.home } : {}),
   });
@@ -285,8 +290,8 @@ async function runOnboard(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps)
   return 0;
 }
 
-async function runStatus(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
-  const { record } = await loadRecord(argv, deps);
+async function runStatus(argv: string[], { err, out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
+  const { record } = await loadRecord(argv, deps, { err });
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const introspection = await introspectOwnerAgentCredential({ fetchFn, record });
   out.write(`active: ${introspection.active}\n`);
@@ -305,17 +310,17 @@ async function runStatus(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps):
   return introspection.active ? 0 : 1;
 }
 
-async function runControl(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
-  const { record } = await loadRecord(argv, deps);
+async function runControl(argv: string[], { err, out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
+  const { record } = await loadRecord(argv, deps, { err });
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const { control, connections } = await discoverOwnerAgentControl({ fetchFn, record });
   out.write(formatOwnerAgentControl({ control, connections }));
   return 0;
 }
 
-async function runExport(argv: string[], { err, out }: RunCtx & { err: NodeJS.WritableStream }, deps: OwnerAgentDeps): Promise<number> {
-  const { record, flags, positionals } = await loadRecord(argv, deps);
-  if (typeof flags.to !== "string" || !flags.to.trim() || positionals.length > 0 || ![undefined, "json"].includes(flags.format as string | undefined)) {
+async function runExport(argv: string[], { err, out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
+  const { record, flags } = await loadRecord(argv, deps, { err, flags: ["to", "format"] });
+  if (typeof flags.to !== "string" || !flags.to.trim() || ![undefined, "json"].includes(flags.format as string | undefined)) {
     throw new OwnerAgentError(
       "invalid_request",
       "Usage: pdpp owner-agent export --to <new-folder> [--credential-file <path>] [--entrypoint <url>] [--format json]",
@@ -333,8 +338,8 @@ async function runExport(argv: string[], { err, out }: RunCtx & { err: NodeJS.Wr
   return result.contents.complete ? 0 : 7;
 }
 
-async function runSetup(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
-  const { record, flags, positionals } = await loadRecord(argv, deps);
+async function runSetup(argv: string[], { err, out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
+  const { record, flags, positionals } = await loadRecord(argv, deps, { err, flags: ["display-name"], maxPositionals: () => 1 });
   const [connectorId] = positionals;
   if (typeof connectorId !== "string" || !connectorId.trim()) {
     throw new OwnerAgentError(
@@ -350,8 +355,8 @@ async function runSetup(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): 
   return 0;
 }
 
-async function runRevoke(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
-  const { record, targetPath, flags } = await loadRecord(argv, deps);
+async function runRevoke(argv: string[], { err, out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
+  const { record, targetPath, flags } = await loadRecord(argv, deps, { err, flags: ["cache-root", "owner-session"], mustName: true });
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const ownerSession = ownerSessionHeaders({
     ownerSession: typeof flags["owner-session"] === "string" ? flags["owner-session"] : "",
@@ -364,6 +369,7 @@ async function runRevoke(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps):
       ? `Owner-agent credential already absent at the authorization server (${targetPath}).\n`
       : `Owner-agent credential revoked (${targetPath}).\n`
   );
+  out.write("The file stays and still counts as a saved credential. Delete it if you no longer need it.\n");
   return 0;
 }
 
@@ -374,10 +380,43 @@ interface LoadRecordResult {
   targetPath: string;
 }
 
-async function loadRecord(argv: string[], deps: OwnerAgentDeps): Promise<LoadRecordResult> {
+interface LoadRecordOptions {
+  err: NodeJS.WritableStream;
+  /** The command's own flags, beside --credential-file and --entrypoint. */
+  flags?: readonly string[];
+  maxPositionals?: (positionals: string[]) => number;
+  /** The command ends something: it acts only on exactly one named server or file. */
+  mustName?: boolean;
+}
+
+/** A mistyped name must never become the default server, so anything a command does not know stops it. */
+function refuseUnknown(flags: ParsedFlags, positionals: string[], known: readonly string[], maxPositionals: number): void {
+  const flag = Object.keys(flags).find((name) => !known.includes(name));
+  const extra = positionals[maxPositionals];
+  if (flag !== undefined || extra !== undefined) {
+    throw new OwnerAgentError("invalid_request", flag === undefined ? `Unexpected argument: ${extra}` : `Unknown option: --${flag}`, 64);
+  }
+}
+
+function namedCredentialFile(flags: ParsedFlags): string | undefined {
+  const value = flags["credential-file"];
+  if (value !== undefined && (typeof value !== "string" || !value.trim())) {
+    throw new OwnerAgentError("invalid_request", "--credential-file needs a path.", 64);
+  }
+  return value as string | undefined;
+}
+
+async function loadRecord(argv: string[], deps: OwnerAgentDeps, options: LoadRecordOptions): Promise<LoadRecordResult> {
   const { flags, positionals } = parseArgs(argv);
-  const credentialFile = typeof flags["credential-file"] === "string" ? flags["credential-file"] : undefined;
+  refuseUnknown(flags, positionals, ["credential-file", "entrypoint", ...(options.flags ?? [])], options.maxPositionals?.(positionals) ?? 0);
+  const credentialFile = namedCredentialFile(flags);
   const entrypoint = typeof flags.entrypoint === "string" ? normalizeEntrypointUrl(flags.entrypoint) : null;
+  if (flags.entrypoint !== undefined && !entrypoint) {
+    throw new OwnerAgentError("invalid_entrypoint", "--entrypoint needs the http or https address of a server.", 64);
+  }
+  if (options.mustName && Boolean(credentialFile) === Boolean(entrypoint)) {
+    throw new OwnerAgentError("invalid_request", "Name what to revoke: either the server with --entrypoint <url>, or the file with --credential-file <path>.", 64);
+  }
   const targetPath =
     credentialFile || entrypoint
       ? resolveCredentialFile({
@@ -387,6 +426,9 @@ async function loadRecord(argv: string[], deps: OwnerAgentDeps): Promise<LoadRec
         })
       : await onlySavedCredentialFile(deps.home);
   const record = await readCredentialRecord(targetPath);
+  if (!(credentialFile || entrypoint)) {
+    options.err.write(`Using the only saved credential, for ${record.resource ?? "an unnamed server"} (${targetPath}).\n`);
+  }
   return { record, targetPath, flags, positionals };
 }
 

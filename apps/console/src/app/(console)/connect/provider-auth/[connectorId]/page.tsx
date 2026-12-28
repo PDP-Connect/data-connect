@@ -15,6 +15,7 @@ import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { finishHeldSignIn } from "./finish-held-sign-in.ts";
 import { providerAuthBlockKind, supportsProviderAuth } from "./provider-auth-support.ts";
 import { ClaimFromApp } from "./claim/claim-from-app.tsx";
+import { providerAuthPath } from "./claim/claim-link.ts";
 import { RefreshOnReturn } from "./return-refresh.tsx";
 
 import { flowPreview, flowPreviewState } from "../../flow-preview.ts";
@@ -68,7 +69,7 @@ export default async function ProviderAuthPage({
   }
   if (held.kind === "failed") {
     // The sign-in is used up: keep the reason in the address, so coming back to this window still shows it.
-    redirect(`/connect/provider-auth/${encodeURIComponent(connectorId)}?${new URLSearchParams({ error: held.message, ...(query.returning ? { returning: "1" } : {}) })}`);
+    redirect(providerAuthPath(connectorId, { error: held.message, returning: Boolean(query.returning) }));
   }
   const context = await loadServiceContext(connectorId);
   const displayName = context.displayName;
@@ -77,7 +78,7 @@ export default async function ProviderAuthPage({
     <RecordroomShellWithPalette>
       <RefreshOnReturn />
       <ClaimFromApp connectorId={connectorId} />
-      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={held.kind === "waiting" ? held.message : query.error} accounts={context.accounts} definition={context.definition} {...(query.returning ? {} : { kinds: copiedStreams(findManifestForConnectorId(manifests, connectorId)), offAtFirst: context.offAtFirst })} tier={context.tier} />
+      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={held.kind === "waiting" ? held.message : query.error} accounts={context.accounts} definition={context.definition} {...(query.returning ? { returning: true } : { kinds: copiedStreams(findManifestForConnectorId(manifests, connectorId)), offAtFirst: context.offAtFirst })} tier={context.tier} />
     </RecordroomShellWithPalette>
   );
 }

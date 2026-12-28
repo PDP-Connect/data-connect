@@ -10,7 +10,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}[connectorId]/page.tsx`;
 const START_ROUTE_FILE = `${HERE}[connectorId]/start/route.ts`;
 const OWNER_POST_FORM_RE =
-  /<form action=\{`\/connect\/provider-auth\/\$\{encodeURIComponent\(connectorId\)\}\/start`\} method="post">/;
+  /<form action=\{`\/connect\/provider-auth\/\$\{encodeURIComponent\(connectorId\)\}\/start\$\{returning \? "\?returning=1" : ""\}`\} method="post">/;
 const AUTHORIZE_ACCOUNT_RE = /Continue to \{displayName\}/;
 // The predicate itself is behavior-tested in provider-auth-support.test.ts.
 const PROVIDER_SUPPORT_CHECK_RE = /if \(!supportsProviderAuth\(catalog, connectorId\)\) \{/;

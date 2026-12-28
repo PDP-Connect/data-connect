@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { finishFromAppLink, isClaimSecret, readClaimFragment } from "./[connectorId]/claim/claim-link.ts";
+import { finishFromAppLink, isClaimSecret, providerAuthPath, readClaimFragment } from "./[connectorId]/claim/claim-link.ts";
 import { finishHeldSignIn } from "./[connectorId]/finish-held-sign-in.ts";
 
 const SECRET = "pcs_AbCdEfGhIjKlMnOpQrStUvWx0123";
@@ -60,6 +60,16 @@ test("a sign-in that failed, or has expired, says so on the provider page", asyn
   const broken = recorder(() => Promise.reject(new Error("network")));
   await finishFromAppLink("test-provider", `#claim=${SECRET}`, broken.deps);
   assert.match(String(broken.events.at(-1)), /error=The\+sign-in\+could\+not\+be\+finished/);
+});
+
+test("signing in again to a removed source still says so after the sign-in failed", async () => {
+  const { deps, events } = recorder(() => Promise.resolve({ kind: "failed", message: "No" }));
+  await finishFromAppLink("test-provider", `#claim=${SECRET}`, { ...deps, returning: true });
+  assert.equal(events.at(-1), "go:/connect/provider-auth/test-provider?error=No&returning=1");
+  assert.equal(providerAuthPath("test-provider", { returning: true }), "/connect/provider-auth/test-provider?returning=1");
+  assert.equal(providerAuthPath("test-provider"), "/connect/provider-auth/test-provider");
+  const start = await readFile(fileURLToPath(new URL("./[connectorId]/start/route.ts", import.meta.url)), "utf8");
+  assert.match(start, /providerAuthPath\(connectorId, \{ error: message, returning \}\)/);
 });
 
 test("the claim carries the secret to the server for the connector", async () => {
