@@ -78,8 +78,8 @@ export interface RunHistoryActorBackfillSummary {
 }
 
 // The SQLite terminal partial index (idx_spine_events_run_terminal) covers all
-// five terminal types; the Postgres one (idx_pg_spine_events_run_terminal)
-// covers the first four. An IN list must stay literal and identical to the
+// five terminal types; so does the Postgres one
+// (idx_pg_spine_events_run_actor_terminal). An IN list must stay literal and identical to the
 // index predicate for the planner to use the partial index.
 const SERVER_RUN_ACTOR_TYPE = "runtime";
 const SQLITE_TERMINAL_TYPES = `'run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled', 'run.abandoned'`;

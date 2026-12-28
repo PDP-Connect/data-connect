@@ -2779,7 +2779,7 @@ const F5_KEYSYM = 0xffc2;
 
 /** Reloads the page the person sees: F5 goes to the window in front, as on a keyboard. */
 export function reloadNekoPageForAdapter(): boolean {
-  return dispatchNekoKeysymForAdapter(F5_KEYSYM);
+  return remoteInputGate.evenWhileBlocked(() => dispatchNekoKeysymForAdapter(F5_KEYSYM));
 }
 
 /** One typed character as a key press, with Shift held around it when the character needs it. */

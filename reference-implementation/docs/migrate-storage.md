@@ -26,7 +26,7 @@ Rows of these tables stay in the SQLite file and do not stop the move:
 - `connector_summary_evidence_repair_chunk`: a half-finished count; the count starts at the beginning without it
 - `dataset_summary_projection`: a retired total that nothing reads or writes
 - `dataset_summary_stream_projection`: a retired total that nothing reads or writes
-- `explore_cursor_store`: short-lived page positions that this version neither reads nor writes
+- `explore_cursor_store`: page positions that last a day; a list that is open in Explore starts again
 - `record_live_count_seeds`: says that a count was checked; the server checks each count again after its start
 - `record_live_counts`: a count that the target's own trigger makes while the records arrive
 - `retained_size_connection`: a measured size; the target stores JSON in another form, so it measures again
@@ -43,6 +43,10 @@ in the same transaction. A difference undoes the move.
 Of `rs_opaque_cursors` only the sync positions (`changes_since`) are moved. A
 page position names its place in another form in each database, so the reader
 of a half-read list is told to start that list again.
+
+Keep the data folder at the same path. Uploaded files are stored with their full
+path, and a server that finds the folder elsewhere does not find them. A search
+index that the owner had paused is not paused after the move.
 
 ## Tables without a rule
 

@@ -171,7 +171,7 @@ export const ROWS_LEFT_ON_PURPOSE: Readonly<Record<string, string>> = {
   connector_maintenance_cursor: "where a background pass stopped; the pass makes the row again and starts at the beginning",
   connector_summary_evidence: "a summary of the records and runs; the server makes a missing one after its start",
   connector_summary_evidence_repair_chunk: "a half-finished count; the count starts at the beginning without it",
-  explore_cursor_store: "short-lived page positions that this version neither reads nor writes",
+  explore_cursor_store: "page positions that last a day; a list that is open in Explore starts again",
   record_live_count_seeds: "says that a count was checked; the server checks each count again after its start",
   record_live_counts: "a count that the target's own trigger makes while the records arrive",
   retained_size_connection: "a measured size; the target stores JSON in another form, so it measures again",

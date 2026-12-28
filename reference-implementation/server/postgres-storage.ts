@@ -10919,10 +10919,8 @@ async function ensurePostgresRecordsCanonicalCountIndex(
  * gains little. Correspondingly, this index does not help any query that
  * cannot supply both `connector_instance_id` and `stream` as equalities.
  *
- * REDUNDANCY: none. All seven pre-existing `records` indexes show non-zero
- * `idx_scan` in `pg_stat_user_indexes` on production (lowest:
- * `idx_pg_records_semantic_time` at 2,208), so nothing is dropped here. This
- * index is additive — it does not prefix-subsume `idx_pg_records_stream_cursor`
+ * REDUNDANCY: none. The indexes of `records` that others cover are in
+ * `RETIRED_INDEXES`. This index is additive — it does not prefix-subsume `idx_pg_records_stream_cursor`
  * (that one's `cursor_value`/`primary_key_text` tail serves a different
  * pagination) nor `idx_pg_records_canonical_count` (different column ORDER:
  * `(instance, deleted, stream)`, plus `INCLUDE (emitted_at)`).

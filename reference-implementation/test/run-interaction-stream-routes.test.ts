@@ -3538,6 +3538,37 @@ test("n.eko client config rejects unapproved dynamic origin", async () => {
   );
 });
 
+test("the built-in browser draws at density 1, whatever the viewer's screen has", async () => {
+  const startedViewports: Record<string, unknown>[] = [];
+  await withHarness(
+    {
+      makeCompanion: (args) => ({
+        ...makeMockNekoCompanion("http://127.0.0.1:9", { startedViewports })(args),
+        backend: "cdp",
+      }),
+    },
+    async ({ asUrl, spotifyManifest }) => {
+      const started = await startRun(asUrl, spotifyManifest.connector_id);
+      const pending = await waitForPendingInteraction(asUrl, started.run_id);
+      const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+        body: JSON.stringify({
+          interaction_id: pending.interaction_id,
+          viewport: { deviceScaleFactor: 2.25, hasTouch: true, height: 819, mobile: true, width: 448 },
+        }),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(mint.status, 201);
+      const ac = new AbortController();
+      const events = await fetch(`${asUrl}${(mint.body as MintBody).viewer_path}`, { signal: ac.signal });
+      assert.equal(events.status, 200);
+      await events.body?.getReader().read();
+      ac.abort();
+      assert.deepEqual(startedViewports[0], { deviceScaleFactor: 1, height: 819, width: 448 });
+    }
+  );
+});
+
 test("n.eko viewport dispatch uses one native coordinate space for video and input", async () => {
   const startedViewports: unknown[] = [];
   const dispatchedEvents: {
@@ -3954,7 +3985,7 @@ test("input POST dispatches to the companion after attach and rejects bad input"
     // Cloudflare Turnstile was detecting. See
     // docs/reference/neko-stealth-design-brief.md for the full rationale.
     assert.deepEqual((viewport.body as MintBody).viewport, {
-      deviceScaleFactor: 3,
+      deviceScaleFactor: 1,
       height: 844,
       screenHeight: 1920,
       screenWidth: 1080,
@@ -3968,7 +3999,7 @@ test("input POST dispatches to the companion after attach and rejects bad input"
           e.height === 844 &&
           e.screenWidth === 1080 &&
           e.screenHeight === 1920 &&
-          e.deviceScaleFactor === 3 &&
+          e.deviceScaleFactor === 1 &&
           // mobile is stripped — see comment above.
           e.mobile === undefined
       ),

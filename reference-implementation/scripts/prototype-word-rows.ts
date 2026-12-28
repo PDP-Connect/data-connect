@@ -18,6 +18,7 @@
 
 import { parseArgs } from "node:util";
 import { Client } from "pg";
+import { assertTestDatabaseMarker } from "../server/postgres-test-database-guard.ts";
 import { postgresWordQuery } from "../server/search-words.ts";
 import { configuredPostgresTestUrl } from "../test/helpers/postgres-test-urls.ts";
 
@@ -27,6 +28,7 @@ const FIELDS = ["text", "role", "type", "user_type"];
 /** Room for the words of a record in one document; beyond it the record gets one row per field. */
 const ONE_ROW_BYTES = 900_000;
 
+await assertTestDatabaseMarker(configuredPostgresTestUrl);
 const client = new Client({ connectionString: configuredPostgresTestUrl });
 await client.connect();
 const run = async (sql: string, params: unknown[] = []) => (await client.query(sql, params)).rows;

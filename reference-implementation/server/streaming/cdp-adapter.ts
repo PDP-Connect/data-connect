@@ -52,6 +52,7 @@ import type {
  */
 import { mapInputEventToCdp } from "./cdp-companion.ts";
 import { parseReferenceWireInputPayload } from "./protocol-wire.ts";
+import { createTouchGestures, type TouchPointer } from "./touch-gesture.ts";
 
 type CdpMethod = string;
 
@@ -289,6 +290,9 @@ function cdpParams(value: unknown): CdpCommandParams {
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
 const DEFAULT_OPEN_TIMEOUT_MS = 5000;
+const SCREENCAST_JPEG_QUALITY = 70;
+/** Long enough for the page to settle into its new size. */
+const FRESH_PICTURE_DELAY_MS = 700;
 
 function codedError(message: string, code: string, properties: CdpJsonObject = {}): CodedError {
   return Object.assign(new Error(message), { code, ...properties });
@@ -335,35 +339,9 @@ function hostPageTargetResolver(cdpHttpUrl: string, resolveExactTarget: ResolveT
   };
 }
 
-/**
- * CDP's `Input.dispatchTouchEvent` does not reliably synthesize a `click`
- * DOM event the way real touchscreen hardware does through the compositor's
- * gesture recognizer — verified live against a Reddit reCAPTCHA checkbox: a
- * touch tap at the checkbox's exact coordinates left it unchecked, while a
- * mouse click at the same coordinates advanced the challenge. remote-surface
- * 1.5.2's neko backend already works around this for its own transport
- * (`NekoPointerController`, "canonical tap-to-click pattern": buttonDown +
- * buttonUp instead of native touch), but `dispatchCdpPointerInput` in
- * `@opendatalabs/remote-surface/backends/cdp` still branches on
- * `pointerType === "touch"` into a raw `Input.dispatchTouchEvent` for every
- * pointer action, with no such fallback.
- *
- * Rather than patch the installed dependency, this reroutes a touch/pen
- * press-or-release intent onto the same mouse path a real mouse pointerdown/
- * pointerup already takes (proven end-to-end above) — `clickCount: 1` is
- * required there for `Input.dispatchMouseEvent` to synthesize a real click
- * (see backend.js's own comment: a press/release without clickCount doesn't
- * focus inputs, toggle checkboxes, or follow links).
- *
- * `pointermove` is left alone: the report's own symptom ("scrolling works")
- * shows touch motion already reaches the remote page correctly, and CDP
- * touch drag has no analogous click-synthesis gap to route around.
- */
-export function normalizeTouchPointerInputForCdp(event: CdpJsonObject): CdpJsonObject {
-  if (event.type !== "pointer") {
-    return event;
-  }
-  if (event.pointerType !== "touch" && event.pointerType !== "pen") {
+/** A pen press or lift without a click count is no click for Chromium. Touches go through `touch-gesture.ts`. */
+export function normalizePenPointerInputForCdp(event: CdpJsonObject): CdpJsonObject {
+  if (event.type !== "pointer" || event.pointerType !== "pen") {
     return event;
   }
   if (event.action !== "pointerdown" && event.action !== "pointerup" && event.action !== "pointercancel") {
@@ -954,6 +932,40 @@ export function createCdpCompanion({
   const protocolEventHandlers = new Map<string, Set<(params: unknown) => void>>();
 
   let lastFrame: CdpFrame | null = null;
+  let freshPictureTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const touchGestures = createTouchGestures({
+    send: async (event) => {
+      await backendLifecycle?.input(event as unknown as RemoteSurfaceInputPayload);
+    },
+  });
+
+  function forgetFreshPicture(): void {
+    if (freshPictureTimer !== null) {
+      clearTimeout(freshPictureTimer);
+    }
+    freshPictureTimer = null;
+  }
+
+  /**
+   * Chromium sends a picture only when the page changes. The last one before a new window size can arrive after it, and
+   * a page that stands still then never corrects it. So the size change is followed by one picture that we ask for.
+   */
+  function sendFreshPictureSoon(): void {
+    forgetFreshPicture();
+    freshPictureTimer = setTimeout(async () => {
+      freshPictureTimer = null;
+      try {
+        const { data } = await send("Page.captureScreenshot", { format: "jpeg", quality: SCREENCAST_JPEG_QUALITY });
+        if (started && typeof data === "string") {
+          emitFrame({ data, sessionId: 0 });
+        }
+      } catch (err) {
+        log("warn", "cdp_fresh_picture_failed", { error: errorMessage(err) });
+      }
+    }, FRESH_PICTURE_DELAY_MS);
+    freshPictureTimer.unref?.();
+  }
 
   function emitFrame(params: PageScreencastFrameEvent): void {
     // Wire shape mirrors the mock companion so the route writes identical SSE.
@@ -1313,7 +1325,7 @@ export function createCdpCompanion({
       screencast: {
         everyNthFrame: 1,
         format: "jpeg",
-        quality: 70,
+        quality: SCREENCAST_JPEG_QUALITY,
         ...(maxHeight === undefined ? {} : { maxHeight }),
         ...(maxWidth === undefined ? {} : { maxWidth }),
       },
@@ -1342,6 +1354,7 @@ export function createCdpCompanion({
     );
     backendLifecycleSubscription = backendLifecycle.onEvent(emitRemoteSurfaceBackendEvent);
     started = true;
+    sendFreshPictureSoon();
   }
 
   async function bestEffortSend(method: CdpMethod, params: CdpCommandParams = {}): Promise<void> {
@@ -1356,6 +1369,8 @@ export function createCdpCompanion({
     if (!started) {
       return;
     }
+    touchGestures.stop();
+    forgetFreshPicture();
     backendLifecycleSubscription?.unsubscribe();
     backendLifecycleSubscription = null;
     frameSessionSubscription?.unsubscribe();
@@ -1427,8 +1442,11 @@ export function createCdpCompanion({
         if (!backendLifecycle) {
           throw codedError("Streaming companion is not started", "companion_not_started");
         }
-        const normalized = event.type === "pointer" ? normalizeTouchPointerInputForCdp(event) : event;
-        await backendLifecycle.input(normalized as unknown as RemoteSurfaceInputPayload);
+        if (event.type === "pointer" && event.pointerType === "touch" && event.action !== "wheel") {
+          await touchGestures.handle(event as unknown as TouchPointer);
+          return;
+        }
+        await backendLifecycle.input(normalizePenPointerInputForCdp(event) as unknown as RemoteSurfaceInputPayload);
         return;
       }
       if (event.type === "clipboard" && event.action === "local_to_remote") {
@@ -1443,6 +1461,7 @@ export function createCdpCompanion({
           throw codedError("Streaming companion is not started", "companion_not_started");
         }
         await backendLifecycle.setViewport(event as unknown as RemoteSurfaceViewportPayload);
+        sendFreshPictureSoon();
         return;
       }
     }

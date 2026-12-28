@@ -13,6 +13,7 @@
 
 import { parseArgs } from "node:util";
 import { Client } from "pg";
+import { assertTestDatabaseMarker } from "../server/postgres-test-database-guard.ts";
 import { SERVED_COMBINATION_KEY_COLUMNS } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "../test/helpers/postgres-test-urls.ts";
 
@@ -93,6 +94,7 @@ const CASES: readonly (readonly [string, string, string])[] = [
   ["idx_pg_spine_events_booted", "lib/controller-boot.ts:199 (each start)", "SELECT event_id FROM spine_events WHERE event_type = 'controller.booted' ORDER BY event_seq DESC LIMIT 1"],
 ];
 
+await assertTestDatabaseMarker(configuredPostgresTestUrl);
 const client = new Client({ connectionString: configuredPostgresTestUrl });
 await client.connect();
 

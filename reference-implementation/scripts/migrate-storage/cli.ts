@@ -951,6 +951,9 @@ async function executeCommand({
       summaryMessage = `[dry-run] ${summaryMessage}`;
     }
     summaryMessage += ` [jsonb-nul-policy=${jsonbNulPolicy}]`;
+    if (allowNonEmpty) {
+      summaryMessage += "\n  The counts of live records were not checked, because --allow-non-empty was given.";
+    }
 
     if (stats.extractedLeaves > 0) {
       const totalMb = (stats.totalExtractedBytes / 1_048_576).toFixed(2);

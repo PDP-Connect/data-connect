@@ -877,12 +877,12 @@ test("GET device state carries the owner's confirmed settings, never proposed on
 
     const store = createSqliteConnectorInstanceConfigStore();
     const at = "2026-12-27T12:00:00.000Z";
-    assert.deepEqual(first.left_out_streams, []);
+    assert.deepEqual(first.left_out_streams, ["function_calls"], "off at first, until the owner turns it on");
     const options = { PROJECT_EXCLUDE: ["private"] };
     const config = { ...options, $streams: { attachments: false, messages: true } };
     const proposed = await store.propose({
       baseEpoch: 1,
-      baseRevision: 0,
+      baseRevision: 1,
       config,
       connectorInstanceId,
       provenance: { isExplicit: true, origin: "owner", setAt: at, setBy: "owner", sourceOfChange: "test" },

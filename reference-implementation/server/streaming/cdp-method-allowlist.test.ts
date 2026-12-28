@@ -43,6 +43,8 @@ const ALLOWLIST = new Set<string>([
   // Page domain: framebuffer streaming control — explicitly allowed
   "Page.addScriptToEvaluateOnNewDocument",
   "Page.enable",
+  // One picture of the page after a new window size.
+  "Page.captureScreenshot",
   // The "Reload page" button of the sign-in window.
   "Page.reload",
   "Page.startScreencast",

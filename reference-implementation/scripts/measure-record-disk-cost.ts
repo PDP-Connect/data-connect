@@ -36,7 +36,7 @@ import {
   postgresQuery,
   runPostgresRunHistoryIndexMaintenance,
 } from "../server/postgres-storage.ts";
-import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
+import { assertTestDatabaseMarker, createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import { ingestDeviceRecords, maintainDeviceRecordIndexes } from "../server/records.ts";
 import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { withFixtureSourceDeclaration } from "../test/helpers/fixture-source-declaration.ts";
@@ -329,6 +329,7 @@ if (args.worker) {
     if (version === 2) break;
   }
 } else {
+  await assertTestDatabaseMarker(configuredPostgresTestUrl);
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresTestUrl });
   await runPostgresRunHistoryIndexMaintenance();
   await setUp();
