@@ -93,7 +93,7 @@ export async function runConnectorNowAction(
         reason: "error",
       };
     }
-    const { SAVED_KEY_REFUSAL_WORDS, isSavedKeyRefusal } = await import("../lib/connection-evidence.ts");
+    const { savedKeyRefusalWords, isSavedKeyRefusal } = await import("../lib/connection-evidence.ts");
     // Typed refusal: no implementation can run this connector. Branch on the
     // envelope code, never the message, and hand back plain copy plus the key
     // the install action needs.
@@ -107,7 +107,12 @@ export async function runConnectorNowAction(
       };
     }
     if (isSavedKeyRefusal(rejection.code)) {
-      return { message: SAVED_KEY_REFUSAL_WORDS, ok: false, reason: "saved_key" };
+      // What the source saved, for the word to use. Unread, the words name sign-in details.
+      const { listConnectorSummaries } = await import("../lib/ref-client.ts");
+      const saved = connectionId
+        ? await listConnectorSummaries({ connectionRouteId: connectionId }).then((list) => list.data[0], () => undefined)
+        : undefined;
+      return { message: savedKeyRefusalWords(saved), ok: false, reason: "saved_key" };
     }
     // A connection's id means nothing to a person, so no message carries one.
     const message = (err instanceof Error ? err.message : String(err)).replace(CONNECTION_ID_MATCH_RE, "this data source");

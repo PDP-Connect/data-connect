@@ -196,7 +196,7 @@ function manualStartWithheldOn(facts: Pick<FirstSyncFacts, "manualStart">): bool
 function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
   if (facts.manualStart === null) return words.startUnknown;
   const now = facts.now ?? new Date();
-  return manualStartRefusalSentence(facts.manualStart, now, { language: facts.language ?? DEFAULT_LANGUAGE, zone: facts.zone ?? -now.getTimezoneOffset() }, name);
+  return manualStartRefusalSentence(facts.manualStart, now, { language: facts.language ?? DEFAULT_LANGUAGE, zone: facts.zone ?? -now.getTimezoneOffset() }, name, { credential_kind: status.credential.credential_kind });
 }
 
 /** A note with the current word on a start that is not offered, after what the outcome says. */

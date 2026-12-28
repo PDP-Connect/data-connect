@@ -13,6 +13,7 @@ import { mock, test } from "node:test";
 class FakeUnreachableError extends Error {}
 
 let nextError: Error | null = null;
+let saved: { credential_kind?: string; source_binding_kind?: string } = {};
 
 const actions = (async () => {
   mock.module("next/cache", { namedExports: { revalidatePath: () => {} } });
@@ -27,6 +28,9 @@ const actions = (async () => {
       },
       runConnectorNow: async () => ({ run_id: "run_1", trace_id: "trace_1" }),
     },
+  });
+  mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
+    namedExports: { listConnectorSummaries: async () => ({ data: [saved] }) },
   });
   return await import("./actions.ts");
 })();
@@ -88,6 +92,7 @@ test("a developer-local verification failure does not offer catalog reinstall", 
 
 test("a refused saved key is said in the page's own words", async () => {
   const { runConnectorNowAction } = await actions;
+  saved = { credential_kind: "api_key" };
   for (const code of ["credential_not_found", "credential_rejected", "credential_revoked"]) {
     nextError = rejection("The static-secret credential for connection 'cin_github' was rejected by the provider", code);
     // biome-ignore lint/performance/noAwaitInLoops: one press after another
@@ -104,4 +109,17 @@ test("a refused start never shows a connection's internal id", async () => {
   nextError = rejection("Connection 'cin_Ab-9_x' cannot be written now.", "some_refusal");
   const result = await runConnectorNowAction("github", "cin_Ab-9_x");
   assert.equal(!result.ok && result.message, "Connection this data source cannot be written now.");
+});
+
+test("a refused saved sign-in is not called a key", async () => {
+  const { runConnectorNowAction } = await actions;
+  nextError = rejection("refused", "credential_rejected");
+  for (const [source, words] of [
+    [{ credential_kind: "username_password" }, "DataConnect can’t sync until you enter your sign-in details again."],
+    [{ source_binding_kind: "provider_auth_account" }, "DataConnect can’t sync until you sign in again."],
+  ] as const) {
+    saved = source;
+    // biome-ignore lint/performance/noAwaitInLoops: one press after another
+    assert.deepEqual(await runConnectorNowAction("github", "cin_github"), { message: words, ok: false, reason: "saved_key" });
+  }
 });

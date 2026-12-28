@@ -79,7 +79,7 @@ test("a source whose saved key was refused has no sync in its row menu", async (
   const { sourceRowMenuItems, toSourcesView } = await viewModel;
   const base = buildSourcesDemoSummaries("attention")[0];
   assert.ok(base);
-  const [row] = toSourcesView([{ ...base, manual_start: { admitted: false, reason: "credential_rejected", until: null }, revoked_at: null, source_kind: "account", status: "active" }], { now: NOW });
+  const [row] = toSourcesView([{ ...base, credential_kind: "api_key", manual_start: { admitted: false, reason: "credential_rejected", until: null }, revoked_at: null, source_kind: "account", status: "active" }], { now: NOW });
   assert.ok(row);
   assert.deepEqual(sourceRowMenuItems(row).filter((entry) => entry.kind === "sync"), []);
   assert.equal(row.manualStartNote, "DataConnect can’t sync until you enter the key again.");
