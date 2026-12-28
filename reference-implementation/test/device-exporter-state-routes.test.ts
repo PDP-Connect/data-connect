@@ -24,6 +24,7 @@ import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { createSqliteConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
 
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const CONNECTOR_INSTANCE_ID_PATTERN = /^cin_/;
@@ -860,5 +861,50 @@ test("Revoked device cannot read or write state", async () => {
       authHeaders(device.device_token)
     );
     assert.equal(putResp.status, 401);
+  });
+});
+
+test("GET device state carries the owner's confirmed settings, never proposed ones, and says when they cannot be read", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "laptop-settings");
+    const read = async () =>
+      bodyOf(
+        await getJson(stateUrl(asUrl, device.device_id, device.source_instance_id), authHeaders(device.device_token))
+      );
+    const first = await read();
+    assert.equal(first.connector_options, null, "no settings yet");
+    const connectorInstanceId = String(first.connector_instance_id);
+
+    const store = createSqliteConnectorInstanceConfigStore();
+    const at = "2026-12-27T12:00:00.000Z";
+    assert.deepEqual(first.left_out_streams, []);
+    const options = { PROJECT_EXCLUDE: ["private"] };
+    const config = { ...options, $streams: { attachments: false, messages: true } };
+    const proposed = await store.propose({
+      baseEpoch: 1,
+      baseRevision: 0,
+      config,
+      connectorInstanceId,
+      provenance: { isExplicit: true, origin: "owner", setAt: at, setBy: "owner", sourceOfChange: "test" },
+    });
+    assert.equal((await read()).connector_options, null, "a proposed setting does not apply");
+
+    await store.confirm({
+      authenticatedOwnerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      confirmedAt: at,
+      connectorInstanceId,
+      revision: proposed.revision,
+    });
+    const confirmed = await read();
+    assert.deepEqual(confirmed.connector_options, options);
+    assert.deepEqual(confirmed.left_out_streams, ["attachments"]);
+
+    // The state still answers: a collector also asks here before it sends what waits in its queue.
+    typedDb().prepare("UPDATE connector_instance_config_revisions SET config_json = '[]' WHERE connector_instance_id = ?").run(connectorInstanceId);
+    const unreadable = await read();
+    assert.equal(unreadable.connector_options_blocked, "invalid_active_config");
+    assert.equal(Object.hasOwn(unreadable, "connector_options"), false);
+    assert.equal(Object.hasOwn(unreadable, "left_out_streams"), false);
+    assert.deepEqual(unreadable.state, first.state);
   });
 });

@@ -34,6 +34,8 @@ export const SOURCE_PRACTICE_STATES = [
 	"other-accounts",
 	"settings-choices",
 	"settings-question",
+	"settings-left-out",
+	"settings-left-out-question",
 	"device-healthy",
 	"partly-more-coming",
 	"partly-some-lost",
@@ -206,6 +208,17 @@ function buildPracticeModel(
 			},
 		};
 		model.configRevisions = state === "settings-question" ? [revision] : [];
+		if (state === "settings-left-out" || state === "settings-left-out-question") {
+			const [, leftOut] = (model.manifest.streams ?? []).map((stream) => stream.name);
+			const choice: ConfigRevisionWire = { ...revision, config: { $streams: { [fixtureValue(leftOut)]: false } }, source_of_change: "Chosen under What to keep" };
+			if (state === "settings-left-out") {
+				model.configuration = { ...model.configuration, active_revision: { ...choice, status: "active" }, base_epoch: 1, base_revision: 1 };
+				model.configRevisions = [{ ...choice, status: "active" }];
+				model.source = { ...model.source, left_out_streams: [fixtureValue(leftOut)] };
+			} else {
+				model.configRevisions = [{ ...choice, origin: "agent", set_by: "client:sample", source_of_change: "App request" }];
+			}
+		}
 	}
 
   if (state === "waiting-unknown") {

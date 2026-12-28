@@ -1392,6 +1392,8 @@ export interface PendingGapReadOptions {
   connectorInstanceId?: string | null;
   /** Keep only reasons NOT in this list (a NULL reason is kept). */
   excludeReasons?: readonly string[] | null;
+  /** Keep only streams NOT in this list: those the owner left out of the source. */
+  excludeStreams?: readonly string[] | null;
   limit?: number;
   /** Keep only reasons in this list. */
   reasons?: readonly string[] | null;
@@ -1399,7 +1401,7 @@ export interface PendingGapReadOptions {
   recoverableOnly?: boolean;
 }
 
-function nonEmptyReasonList(values: readonly string[] | null | undefined): string[] | null {
+function nonEmptyList(values: readonly string[] | null | undefined): string[] | null {
   const list = (values ?? []).filter((value) => typeof value === "string" && value.length > 0);
   return list.length ? list : null;
 }
@@ -1414,15 +1416,20 @@ function sqlitePendingReadFilter(options: PendingGapReadOptions): { params: stri
   if (options.recoverableOnly === true) {
     parts.push("AND (retryable IS NULL OR retryable <> 0)");
   }
-  const reasons = nonEmptyReasonList(options.reasons);
+  const reasons = nonEmptyList(options.reasons);
   if (reasons) {
     parts.push(`AND reason IN (${reasons.map(() => "?").join(", ")})`);
     params.push(...reasons);
   }
-  const excluded = nonEmptyReasonList(options.excludeReasons);
+  const excluded = nonEmptyList(options.excludeReasons);
   if (excluded) {
     parts.push(`AND (reason IS NULL OR reason NOT IN (${excluded.map(() => "?").join(", ")}))`);
     params.push(...excluded);
+  }
+  const streams = nonEmptyList(options.excludeStreams);
+  if (streams) {
+    parts.push(`AND stream NOT IN (${streams.map(() => "?").join(", ")})`);
+    params.push(...streams);
   }
   return { params, sql: parts.join("\n          ") };
 }
@@ -1442,15 +1449,20 @@ function postgresPendingReadFilter(
   if (options.recoverableOnly === true) {
     parts.push("AND (retryable IS NULL OR retryable <> 0)");
   }
-  const reasons = nonEmptyReasonList(options.reasons);
+  const reasons = nonEmptyList(options.reasons);
   if (reasons) {
     params.push(reasons);
     parts.push(`AND reason = ANY($${firstParamIndex + params.length - 1}::text[])`);
   }
-  const excluded = nonEmptyReasonList(options.excludeReasons);
+  const excluded = nonEmptyList(options.excludeReasons);
   if (excluded) {
     params.push(excluded);
     parts.push(`AND (reason IS NULL OR reason <> ALL($${firstParamIndex + params.length - 1}::text[]))`);
+  }
+  const streams = nonEmptyList(options.excludeStreams);
+  if (streams) {
+    params.push(streams);
+    parts.push(`AND stream <> ALL($${firstParamIndex + params.length - 1}::text[])`);
   }
   return { params, sql: parts.join("\n          ") };
 }

@@ -92,6 +92,7 @@ async function seedMany(
     readonly reason: string;
     readonly retryable: boolean;
     readonly startAt: string;
+    readonly stream?: string;
   }
 ): Promise<void> {
   for (let index = 0; index < input.count; index += 1) {
@@ -105,7 +106,7 @@ async function seedMany(
       reason: input.reason,
       recordKey: `${input.keyPrefix}${index}`,
       retryable: input.retryable,
-      stream: "messages",
+      stream: input.stream ?? "messages",
     });
   }
 }
@@ -150,6 +151,21 @@ for (const backend of BACKENDS) {
         ["t0"],
         "the recoverable-only read applies eligibility before LIMIT and sees the later transient gap"
       );
+    });
+  });
+
+  test(`[${backend.name}] details of a stream the owner left out are not read, and hide none of the others`, async () => {
+    await backend.run(async (ctx) => {
+      const pressure = { instance: "cin_a", reason: "upstream_pressure", retryable: true };
+      await seedMany(ctx, { ...pressure, count: 5, keyPrefix: "left", startAt: OLD });
+      await seedMany(ctx, { ...pressure, count: 1, keyPrefix: "kept", startAt: NEW, stream: "threads" });
+      const options = { connectorInstanceId: "cin_a", excludeStreams: ["messages"], limit: 1 };
+      for (const read of [
+        await ctx.store.listPendingGapsForConnectorInstance(ctx.connectorId, "cin_a", options),
+        await ctx.store.listPendingGapsForConnector(ctx.connectorId, options),
+      ]) {
+        assert.deepEqual(read.map((gap) => gap.record_key), ["kept0"]);
+      }
     });
   });
 

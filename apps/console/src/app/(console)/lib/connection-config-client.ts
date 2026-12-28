@@ -12,9 +12,9 @@
  * behind `requireToken` + `requireOwner`, so the cookie-session `/_ref` proxy
  * is not an option here; a bearer is the contract.
  *
- * There are exactly THREE call sites in this file that issue a mutation, and
- * both are named for what they do (`proposeConnectionConfig`,
- * `confirmConnectionConfigRevision`). Nothing in the editor's draft or review
+ * The call sites in this file that issue a mutation are named for what they do
+ * (`proposeConnectionConfig`, `confirmConnectionConfigRevision`,
+ * `rejectConnectionConfigRevision`). Nothing in the editor's draft or review
  * path imports this module, which is what keeps "preview never writes" a
  * structural property rather than a convention.
  */
@@ -161,4 +161,9 @@ export async function confirmConnectionConfigRevision(
     body: "{}",
     method: "POST",
   })) as ConfigRevisionWire;
+}
+
+/** Close a proposed revision with the owner's no. MUTATES the ledger only: no setting changes. */
+export async function rejectConnectionConfigRevision(connectionId: string, revision: number): Promise<void> {
+  await configFetch(`${configPath(connectionId)}/revisions/${revision}/reject`, { body: "{}", method: "POST" });
 }

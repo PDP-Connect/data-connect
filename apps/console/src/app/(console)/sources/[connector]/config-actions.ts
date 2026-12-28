@@ -6,9 +6,10 @@
 /**
  * The ONLY mutation entry points for connection configuration.
  *
- * Two actions, both reached from an explicit owner commit: `proposeConfigAction`
- * (the "Apply changes" / "Create proposal" button) and `confirmConfigAction`
- * (the "Confirm and make active" button on a persisted proposal). The draft and
+ * All are reached from an explicit owner commit: `proposeConfigAction` (the
+ * "Apply changes" / "Create proposal" button), `confirmConfigAction` (the
+ * "Confirm and make active" button on a persisted proposal), and the two of
+ * "What to keep". The draft and
  * review steps have no action at all — they are pure local computation in
  * `connection-config-view-model.ts`, which is what makes an accidental
  * write-on-preview impossible rather than merely unlikely.
@@ -23,10 +24,11 @@ import { revalidatePath } from "next/cache";
 import {
   ConnectionConfigHttpError,
   confirmConnectionConfigRevision,
+  rejectConnectionConfigRevision,
   proposeConnectionConfig,
 } from "../../lib/connection-config-client.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
-import { CONFIG_CHANGE_REASON_REQUIRED, type ConfigRevisionWire } from "./connection-config-view-model.ts";
+import { CONFIG_CHANGE_REASON_REQUIRED, type ConfigRevisionWire, KEPT_KINDS_KEY } from "./connection-config-view-model.ts";
 
 /**
  * A refused write, typed by what the owner can do about it.
@@ -135,4 +137,54 @@ export async function confirmConfigAction(input: {
   } catch (err) {
     return { ok: false, ...classify(err) };
   }
+}
+
+export type KeptKindsResult = { ok: true } | { ok: false; stale: boolean };
+
+async function writeKeptKinds(connectorId: string, write: () => Promise<unknown>): Promise<KeptKindsResult> {
+  await requireDashboardAccess(`/data-sources/${encodeURIComponent(connectorId)}#what-to-keep`);
+  try {
+    await write();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, stale: classify(err).failure !== "unavailable" };
+  } finally {
+    revalidateSource(connectorId);
+  }
+}
+
+/**
+ * Save which kinds of data a source keeps. The person ticked the kinds and pressed Save, so the proposal is confirmed
+ * at once: there is nothing left to ask them.
+ */
+export async function saveKeptKindsAction(input: {
+  base: { readonly epoch: number; readonly revision: number };
+  connectionId: string;
+  connectorId: string;
+  kept: Readonly<Record<string, boolean>>;
+}): Promise<KeptKindsResult> {
+  return await writeKeptKinds(input.connectorId, async () => {
+    const proposed = await proposeConnectionConfig({
+      baseEpoch: input.base.epoch,
+      baseRevision: input.base.revision,
+      config: { [KEPT_KINDS_KEY]: input.kept },
+      connectionId: input.connectionId,
+      sourceOfChange: "Chosen under What to keep",
+    });
+    if (proposed.status === "proposed") {
+      await confirmConnectionConfigRevision(input.connectionId, proposed.revision);
+    }
+  });
+}
+
+/** Answer an app's proposal about what to keep. */
+export async function answerKeptKindsAction(input: {
+  accept: boolean;
+  connectionId: string;
+  connectorId: string;
+  revision: number;
+}): Promise<KeptKindsResult> {
+  return await writeKeptKinds(input.connectorId, () =>
+    (input.accept ? confirmConnectionConfigRevision : rejectConnectionConfigRevision)(input.connectionId, input.revision)
+  );
 }

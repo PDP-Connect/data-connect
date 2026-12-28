@@ -518,6 +518,9 @@ export function normalizeOutboxDiagnostics(value: unknown): Record<string, unkno
   }
   const reading = normalizeSourceReadingDiagnostics(record.reading);
   if (reading) normalized.reading = reading;
+  if (record.follows_settings === true) {
+    normalized.follows_settings = true;
+  }
   return Object.keys(normalized).length > 0 ? normalized : null;
 }
 

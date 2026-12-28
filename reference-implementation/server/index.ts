@@ -405,6 +405,7 @@ import {
 import { createPackageRsClient, createRsClient } from "./package-rs-client.ts";
 import { reconcilePolyfillManifests } from "./polyfill-manifest-reconcile.ts";
 import { markAllRenamedRecords } from "./records-renamed-notice.ts";
+import { resolveRunSettings } from "./connector-run-config.ts";
 import { startApplyingDeletions } from "./requested-deletions.ts";
 import { answerHeldDeletions } from "./stores/requested-deletion-store.ts";
 import { postgresPersistContentAddressedBlob } from "./postgres-records.ts";
@@ -9057,6 +9058,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerConnectionConfig(
     app as unknown as Parameters<typeof mountOwnerConnectionConfig>[0],
     {
+      declaredStreams: async (connectorId: string) => {
+        const { streams } = (await findRegisteredConnectorManifest(connectorId)) ?? {};
+        return Array.isArray(streams) ? streams.map((stream: { name?: unknown }) => String(stream.name)) : [];
+      },
       getOwnerTokenSubjectId,
       handleError,
       pdppError,
@@ -9760,6 +9765,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       pdppError,
       projectRunAutomationPolicy,
       resolveRegisteredConnectorManifest,
+      resolveRunSettings,
       resolveSourceWebhookTarget: async ({
         connectorId,
         connectorInstanceId,

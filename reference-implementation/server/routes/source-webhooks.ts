@@ -22,6 +22,7 @@ import {
   type SourceWebhookResult,
 } from "../../operations/ref-source-webhook-ingest/index.ts";
 import { executeRecordsIngest } from "../../operations/rs-records-ingest/index.ts";
+import { type resolveRunSettings, RunConfigBlockedError } from "../connector-run-config.ts";
 import { ControllerError, type RunNowResult, type SourceWebhookRunEvent } from "../../runtime/controller.ts";
 
 interface RouteRequest {
@@ -115,6 +116,7 @@ export interface MountRefSourceWebhooksContext {
     readonly refreshPolicy: unknown;
   }) => SourceWebhookAutomationPolicy;
   resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ConnectorManifestLike>;
+  resolveRunSettings: typeof resolveRunSettings;
   resolveSourceWebhookTarget: (input: {
     readonly connectorId: string;
     readonly connectorInstanceId?: string | null;
@@ -176,6 +178,17 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
               }
             );
             return output.envelope;
+          },
+          isStreamLeftOut: async ({ connectorInstanceId, streamName }) => {
+            try {
+              return (await ctx.resolveRunSettings({ connectorInstanceId })).leftOut.has(streamName);
+            } catch (err) {
+              if (err instanceof RunConfigBlockedError) {
+                // biome-ignore lint/style/useErrorCause: the answer names no detail of the settings.
+                throw new SourceWebhookError("source_settings_unreadable", "the settings of this source could not be read", 503);
+              }
+              throw err;
+            }
           },
           nowMs: () => Date.now(),
           projectAutomationPolicy: async ({ connectorId, triggerKind }) => {

@@ -14,12 +14,14 @@ import { Section } from "@pdpp/operator-ui/components/primitives";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { confirmConfigAction, proposeConfigAction } from "./config-actions.ts";
+import { changesOnlyKeptKinds } from "./kept-kinds.ts";
 import { summarizeSettingList } from "./setting-value-summary.ts";
 import {
   buildCurrentSettings,
   buildDraft,
   buildHistory,
   buildProposalConfig,
+  changedSettings,
   type ConfigDraft,
   type ConfigFieldChange,
   type ConfigOptionWire,
@@ -29,9 +31,11 @@ import {
   describeCommit,
   diffDraft,
   findPendingProposal,
+  KEPT_KINDS_KEY,
   optionLabel,
   configChoiceLabel,
   parseStaleConflict,
+  proposedBy,
   reasonError,
   resolveAvailability,
   setDraftValue,
@@ -131,7 +135,11 @@ function ConfigEditor({
   const commit = useMemo(() => describeCommit(changes), [changes]);
   const fieldErrors = useMemo(() => validateDraft(schema, draft), [schema, draft]);
   const hasFieldErrors = Object.keys(fieldErrors).length > 0;
-  const proposal = useMemo(() => persisted ?? findPendingProposal(revisions), [persisted, revisions]);
+  const proposal = useMemo(() => {
+    const waiting = persisted ?? findPendingProposal(revisions, config.active_revision?.revision);
+    // "What to keep" asks about a proposal that changes nothing else.
+    return waiting && changesOnlyKeptKinds(waiting, config.active_revision) ? null : waiting;
+  }, [config.active_revision, persisted, revisions]);
   const pending = proposal?.revision === dismissed || (proposal && (proposal.origin === "migration" || proposal.source_of_change.startsWith("migration:"))) ? null : proposal;
 
   const resetToSummary = useCallback(() => {
@@ -623,16 +631,15 @@ function PendingProposal({
           Nothing changes until you confirm.
         </p>
       </div>
-      <p className="pdpp-body text-muted-foreground">{revision.origin === "owner" ? "You" : revision.set_by.startsWith("app:") ? revision.set_by.slice(4) : "DataConnect"} asked to change this:</p>
+      <p className="pdpp-body text-muted-foreground">{proposedBy(revision)} asked to change this:</p>
       <dl className="flex flex-col gap-1">
-        {Object.keys(revision.config)
-          .sort()
+        {changedSettings(revision, activeRevision)
           .map((key) => {
             const option = byKey.get(key);
-            const raw = revision.config[key];
+            const raw = revision.config[key] ?? option?.default;
             return (
               <div className="flex flex-wrap items-baseline gap-2" key={key}>
-                <dt className="pdpp-body text-foreground">{optionLabel(key)}</dt>
+                <dt className="pdpp-body text-foreground">{key === KEPT_KINDS_KEY ? "What to keep" : optionLabel(key)}</dt>
                 <dd className="pdpp-body text-foreground">{option ? <>{formatWireValue(option, activeRevision?.config[key] ?? option.default, language)} → {formatWireValue(option, raw, language)}</> : "This setting changed."}</dd>
               </div>
             );

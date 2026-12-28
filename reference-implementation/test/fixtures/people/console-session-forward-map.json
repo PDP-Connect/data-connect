@@ -428,11 +428,19 @@
 		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": [
 			"AS GET /owner/session"
 		],
+		"console action (console)/sources/[connector]/config-actions.ts#answerKeptKindsAction": [
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer"
+		],
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": [
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer"
 		],
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": [
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer"
+		],
+		"console action (console)/sources/[connector]/config-actions.ts#saveKeptKindsAction": [
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer"
 		],
@@ -2098,11 +2106,19 @@
 			"/schedule",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
 		],
+		"console action (console)/sources/[connector]/config-actions.ts#answerKeptKindsAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/[connector]/config-actions.ts#writeKeptKinds)"
+		],
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)"
 		],
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)"
+		],
+		"console action (console)/sources/[connector]/config-actions.ts#saveKeptKindsAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connection-config-client.ts#configFetch)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/[connector]/config-actions.ts#writeKeptKinds)"
 		],
 		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": [
 			"/acknowledge-loss",
@@ -2382,7 +2398,8 @@
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#setConnectionDisplayName)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)",
-			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)"
+			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/[connector]/config-actions.ts#writeKeptKinds)"
 		],
 		"console page /data-sources/:connector/:stream": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
@@ -2975,12 +2992,22 @@
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
+		"console action (console)/sources/[connector]/config-actions.ts#answerKeptKindsAction": [
+			"app/(console)/lib/connection-config-client.ts#configFetch@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
+		],
 		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": [
 			"app/(console)/lib/connection-config-client.ts#configFetch@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": [
+			"app/(console)/lib/connection-config-client.ts#configFetch@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
+		],
+		"console action (console)/sources/[connector]/config-actions.ts#saveKeptKindsAction": [
 			"app/(console)/lib/connection-config-client.ts#configFetch@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"

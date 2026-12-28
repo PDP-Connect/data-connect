@@ -11,6 +11,13 @@ import { midSentenceKind, singularNoun, sourceRecordLabel } from "./source-recor
 /** A kind with nothing saved because it was not copied: "None" would say the service holds none. */
 export const KIND_NOT_COPIED = "Not copied";
 
+/** The kinds the person chose to leave out, on the source's page. A choice, never a fault. */
+export const leftOutLine = (kinds: readonly string[]): string => `Not copied, by your choice: ${joinList(kinds, DEFAULT_LANGUAGE)}.`;
+
+/** What switching kinds off does, before the person saves it. */
+export const leavingOutLine = (kinds: readonly string[]): string =>
+  `From the next sync on, ${joinList(kinds, DEFAULT_LANGUAGE)} will not be copied. What is already here stays.`;
+
 /** Coverage conditions that say some of a kind did not come. */
 export const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
 

@@ -114,7 +114,7 @@ import {
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
+import { gapDetailSentences, leftOutLine, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
 import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
@@ -138,6 +138,9 @@ import { acknowledgeConnectionLossAction, confirmCoverageHorizonAction } from ".
 import { RequestedDeletionsAnswer } from "./requested-deletions-answer.tsx";
 import type { ConfigRevisionWire, ConnectionConfigWire } from "./connection-config-view-model.ts";
 import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection-configuration.tsx";
+import { proposedBy } from "./connection-config-view-model.ts";
+import { hasOutdatedCollector, keptKinds, keptKindsProposal, leftOutBy } from "./kept-kinds.ts";
+import { WhatToKeep } from "./what-to-keep.tsx";
 import { FolderExportHelp } from "../add/folder-export-help.tsx";
 import { folderExportHelpFromManifest } from "../../lib/connection-catalog.ts";
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
@@ -1105,6 +1108,9 @@ export function ConnectorPageView({
       {!archived && !neverConnected ? <RecentRunsSection historyHref={syncHistoryHref} language={language} name={serviceName} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
           {archived || neverConnected ? null : <FolderExportHelp help={folderExportHelpFromManifest(manifest)} />}
           {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
+          {configuration && !neverConnected && !archived && !oneTime ? (
+            <SourceKeeps configuration={configuration} connectionId={connectorInstanceId ?? connectionId} model={model} />
+          ) : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
               config={configuration}
@@ -1251,6 +1257,30 @@ function NewestRecords({ connectionId, failed, language, now, records, saysNone,
   </RecordRunOpenScope></RowGroup>;
 }
 
+/** The choice of what to keep does not hold yet: the collector on the person's computer copies everything. */
+const choiceWaitsForCollector = ({ source, sourceInstances }: ConnectorPageModel) =>
+  source.source_kind === "local_device" && hasOutdatedCollector(sourceInstances);
+
+/** A source with one kind has nothing to choose: without that kind it would copy nothing. */
+function SourceKeeps({ configuration, connectionId, model }: { configuration: ConnectionConfigWire; connectionId: string; model: ConnectorPageModel }) {
+  const streams = (model.manifest.streams ?? []) as StreamManifestEntry[];
+  const kinds = keptKinds(streams, model.source.left_out_streams ?? []);
+  if (kinds.length < 2) return null;
+  const pending = keptKindsProposal(model.configRevisions, configuration.active_revision);
+  return <WhatToKeep
+    base={{ epoch: configuration.base_epoch, revision: configuration.base_revision }}
+    connectionId={connectionId}
+    connectorId={model.connectorId}
+    kinds={kinds}
+    outdatedCollector={choiceWaitsForCollector(model)}
+    proposal={pending ? {
+      by: proposedBy(pending),
+      leftOut: keptKinds(streams, leftOutBy(pending)).filter((kind) => !kind.kept).map((kind) => kind.inSentence),
+      revision: pending.revision,
+    } : null}
+  />;
+}
+
 function SourceRecords({ action, children, language, model, now, zone }: { action?: ReactNode; children?: ReactNode; language: string; model: ConnectorPageModel; now: number; zone: PersonZone }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
@@ -1261,7 +1291,8 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
   };
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
   const lines = uniqueStreams.map(stream => ({ stream, kind: sourceKindLine(source, stream.name) }));
-  const isEmpty = ({ kind }: (typeof lines)[number]) => kindPlacement(kind) === "empty";
+  const leftOut = source.left_out_streams ?? [];
+  const isEmpty = ({ kind, stream }: (typeof lines)[number]) => kindPlacement(kind) === "empty" && !leftOut.includes(stream.name);
   const rows = (streams: typeof uniqueStreams) => lines.filter(line => streams.includes(line.stream) && kindPlacement(line.kind) === "row").map(({ stream, kind }) => {
     const newest = kind.count !== null && kind.count > 0 ? recordDateLabel(stream.last_updated, zone, language, now) : null;
     return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
@@ -1269,11 +1300,13 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
   const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
   const own = rows(uniqueStreams.filter(stream => !account(stream.name)));
   const aboutAccount = rows(uniqueStreams.filter(stream => account(stream.name)));
-  if (!(own.length || aboutAccount.length || emptyLine || action || children)) return null;
+  const notKept = choiceWaitsForCollector(model) ? [] : keptKinds(manifest.streams as StreamManifestEntry[], leftOut).filter((kind) => !kind.kept).map((kind) => kind.inSentence);
+  if (!(own.length || aboutAccount.length || emptyLine || notKept.length || action || children)) return null;
   return <RowGroup action={action} label="What is here">
     {own}
     {aboutAccount.length ? <RowGroup label="About this account">{aboutAccount}</RowGroup> : null}
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
+    {notKept.length ? <p className="rr-g-second" data-testid="left-out-kinds">{leftOutLine(notKept)}</p> : null}
     {children}
   </RowGroup>;
 }

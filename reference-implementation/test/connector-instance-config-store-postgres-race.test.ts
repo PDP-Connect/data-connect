@@ -216,3 +216,64 @@ test("a settings write blocked by another writer's row lock answers busy, not a 
     assert.deepEqual(state, { active: [], pointer: null }, "the refused confirm must change nothing");
   });
 });
+
+test("a setting the owner confirmed is not asked again when another one changes; changed or taken away, it is", {
+  skip: SKIP,
+}, async () => {
+  await withPostgres(async () => {
+    const store = createPostgresConnectorInstanceConfigStore();
+    const id = "cin_confirmed_before";
+    await seedConnection(id);
+    const propose = (baseRevision: number, config: Record<string, unknown>) =>
+      store.propose({ baseEpoch: 1, baseRevision, config, connectorInstanceId: id, provenance: PROVENANCE });
+    const chosen = await propose(0, { CHANNEL_ALLOWLIST: ["C01"], SKIP_FILES: false });
+    assert.equal(chosen.status, "proposed");
+    await store.confirm({
+      authenticatedOwnerSubjectId: OWNER,
+      confirmedAt: NOW,
+      connectorInstanceId: id,
+      revision: chosen.revision,
+    });
+
+    const tuned = await propose(chosen.revision, { CHANNEL_ALLOWLIST: ["C01"], SKIP_FILES: true });
+    assert.equal(tuned.status, "active", "the owner confirmed this list before");
+    for (const config of [{ CHANNEL_ALLOWLIST: ["C01", "C02"], SKIP_FILES: true }, { SKIP_FILES: true }]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each proposal is made against the same settings.
+      const widened = await propose(tuned.revision, config);
+      assert.equal(widened.status, "proposed", JSON.stringify(config));
+    }
+  });
+});
+
+test("a proposal that still waits when other settings take effect is closed, and unreadable settings are never replaced without the owner", {
+  skip: SKIP,
+}, async () => {
+  await withPostgres(async () => {
+    const store = createPostgresConnectorInstanceConfigStore();
+    const id = "cin_waiting_proposals";
+    await seedConnection(id);
+    const propose = (baseRevision: number, config: Record<string, unknown>) =>
+      store.propose({ baseEpoch: 1, baseRevision, config, connectorInstanceId: id, provenance: PROVENANCE });
+    const confirm = (revision: number) =>
+      store.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: id, revision });
+    const first = await propose(0, { CHANNEL_ALLOWLIST: ["C01"] });
+    const second = await propose(0, { CHANNEL_ALLOWLIST: ["C02"] });
+    await confirm(first.revision);
+    await assert.rejects(confirm(second.revision), ConfigStaleWriteError);
+
+    const third = await propose(first.revision, { CHANNEL_ALLOWLIST: ["C03"] });
+    const tuned = await propose(first.revision, { CHANNEL_ALLOWLIST: ["C01"], SKIP_FILES: true });
+    assert.equal(tuned.status, "active");
+    await assert.rejects(confirm(third.revision), ConfigStaleWriteError);
+
+    for (const stored of ["[]", "null"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each proposal is made against the same settings.
+      await postgresQuery(
+        "UPDATE connector_instance_config_revisions SET config_json = $1::jsonb WHERE connector_instance_id = $2 AND revision = $3",
+        [stored, id, tuned.revision]
+      );
+      const replacement = await propose(tuned.revision, { SKIP_FILES: false });
+      assert.equal(replacement.status, "proposed", stored);
+    }
+  });
+});

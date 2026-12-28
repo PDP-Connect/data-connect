@@ -45,6 +45,7 @@ import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../
 import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
+import { resolveRunSettings, RunConfigBlockedError } from "../connector-run-config.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
@@ -3035,6 +3036,27 @@ async function processDeviceIngestBatch(
   });
 }
 
+/**
+ * The owner's confirmed settings: what a run on the server gets as START.connector_options, and the streams the source
+ * leaves out, which no run asks for. Settings that cannot be read
+ * do not fail the state read: a collector also asks here before it sends what waits in its queue. It starts no scan then.
+ */
+async function ownerOptionsForCollector(
+  connectorInstanceId: string
+): Promise<
+  { connector_options: Record<string, unknown> | null; left_out_streams: string[] } | { connector_options_blocked: string }
+> {
+  try {
+    const { connectorOptions, leftOut } = await resolveRunSettings({ connectorInstanceId });
+    return { connector_options: connectorOptions, left_out_streams: [...leftOut].sort() };
+  } catch (error) {
+    if (error instanceof RunConfigBlockedError) {
+      return { connector_options_blocked: error.reason };
+    }
+    throw error;
+  }
+}
+
 // GET /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state
 export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: MountRefDeviceExportersContext): void {
   app.get(
@@ -3064,6 +3086,7 @@ export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: 
         const projection = await ctx.getSyncState(storageTarget, { grantId: null, withVersion: true });
         res.json({
           connector_instance_id: connectorInstance.connectorInstanceId,
+          ...(await ownerOptionsForCollector(connectorInstance.connectorInstanceId)),
           device_id: deviceId,
           object: "device_source_instance_state",
           // Read before each scan: a collector sends conditions and state changes only to a server that lists them.

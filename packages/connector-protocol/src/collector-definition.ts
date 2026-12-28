@@ -56,6 +56,11 @@ export interface LocalCollectorDefinition {
    */
   readonly entry: string;
   /**
+   * The settings an owner can give this connector, by the name of the environment variable it reads them from. The
+   * collector passes on no other name: a server must not be able to set any variable on the owner's computer.
+   */
+  readonly option_names?: readonly string[];
+  /**
    * Protocol capabilities this connector requires from its collector
    * runtime. Required (even as `[]` for a non-emitter): every real bundled
    * connector already declares this explicitly, and making it required here

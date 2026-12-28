@@ -98,6 +98,8 @@ export interface HeartbeatReadingDiagnostics {
 export interface HeartbeatOutboxDiagnostics {
   backlog_open?: number;
   dead_letter: number;
+  /** This collector obeys the owner's settings of a source, also which streams it keeps. Absent from older ones. */
+  follows_settings?: true;
   leased: number;
   oldest_pending_at?: string | null;
   /**
@@ -289,7 +291,13 @@ export interface SourceInstanceStateChangesResponse {
 
 export interface SourceInstanceStateResponse {
   connector_instance_id: string;
+  /** The owner's confirmed settings for this source, null when there are none. An older server sends no field. */
+  connector_options?: Record<string, unknown> | null;
+  /** Why the server cannot say which settings apply. Nothing may be collected then. */
+  connector_options_blocked?: string;
   device_id: string;
+  /** The streams the owner left out of this source. No run may ask for them. An older server sends no field. */
+  left_out_streams?: readonly string[];
   object: "device_source_instance_state";
   /** What the server applies for this device beyond the base protocol. An older server sends no list. */
   protocol_capabilities?: readonly string[];

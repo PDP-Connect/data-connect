@@ -3184,6 +3184,7 @@ test("device-exporter diagnostics scope heartbeat, ingest, and local-collector g
         outbox: {
           cookie: "raw-cookie",
           dead_letter: 1,
+          follows_settings: true,
           oldest_pending_at: "not-a-date",
           pending: 9,
           retrying: 2,
@@ -3274,6 +3275,7 @@ test("device-exporter diagnostics scope heartbeat, ingest, and local-collector g
     assert.equal(secondSource.outbox_state, "dead_letter");
     assert.equal(secondSource.outbox_diagnostics.dead_letter, 1);
     assert.equal(secondSource.outbox_diagnostics.oldest_pending_at, undefined);
+    assert.equal(secondSource.outbox_diagnostics.follows_settings, true);
     const diagnosticsJson = JSON.stringify(diagnostics);
     // PR #553 retires the raw coverage inventory; the owner summary's coverage_as_of is the only claim.
     assert.equal(diagnosticsJson.includes("local_collector_coverage"), false);

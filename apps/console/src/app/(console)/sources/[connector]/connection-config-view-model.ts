@@ -604,11 +604,35 @@ export function resolveAvailability(config: ConnectionConfigWire): ConfigAvailab
 
 // ─── Pending proposal and history ───────────────────────────────────────────
 
-/** The newest proposal still awaiting confirmation, or null. */
-export function findPendingProposal(revisions: readonly ConfigRevisionWire[]): ConfigRevisionWire | null {
+/** The settings key that holds which kinds a source keeps (server: `STREAM_CHOICE_KEY`). */
+export const KEPT_KINDS_KEY = "$streams";
+
+function choiceOf(revision: ConfigRevisionWire | null): string {
+  const choice = revision?.config[KEPT_KINDS_KEY];
+  return JSON.stringify(typeof choice === "object" && choice !== null ? Object.entries(choice).sort() : []);
+}
+
+/** The settings a revision changes against the active ones. A revision carries every setting, changed or not. */
+export function changedSettings(revision: ConfigRevisionWire, active: ConfigRevisionWire | null): string[] {
+  const before = active?.config ?? {};
+  return [...new Set([...Object.keys(before), ...Object.keys(revision.config)])]
+    .filter((key) =>
+      key === KEPT_KINDS_KEY
+        ? choiceOf(revision) !== choiceOf(active)
+        : JSON.stringify(before[key]) !== JSON.stringify(revision.config[key])
+    )
+    .sort();
+}
+
+/**
+ * The newest proposal still awaiting confirmation, or null. One older than the
+ * settings in force is no question any more: the server refuses it, because it
+ * would undo what changed since.
+ */
+export function findPendingProposal(revisions: readonly ConfigRevisionWire[], activeRevision = 0): ConfigRevisionWire | null {
   let pending: ConfigRevisionWire | null = null;
   for (const revision of revisions) {
-    if (revision.status === "proposed" && (pending === null || revision.revision > pending.revision)) {
+    if (revision.status === "proposed" && revision.revision > activeRevision && (pending === null || revision.revision > pending.revision)) {
       pending = revision;
     }
   }
@@ -696,6 +720,17 @@ export function describeAgentActor(actor: string): string {
   return UNIDENTIFIED_AUTOMATED_ACTOR;
 }
 
+/** Who asks for a proposal, to start a sentence. The server knows an app by its id only, which says nothing to a person. */
+export function proposedBy(revision: Pick<ConfigRevisionWire, "origin" | "set_by">): string {
+  if (revision.origin === "owner") {
+    return "You";
+  }
+  if (revision.set_by.startsWith("app:")) {
+    return revision.set_by.slice(4);
+  }
+  return revision.origin === "agent" ? "An app" : "DataConnect";
+}
+
 export interface RevisionHistoryEntry {
   readonly attribution: string;
   readonly changedKeys: readonly string[];
@@ -707,6 +742,11 @@ export interface RevisionHistoryEntry {
   readonly revision: ConfigRevisionWire;
   readonly statusLabel: string;
   readonly summary: string;
+}
+
+/** A replaced proposal that nobody confirmed was never in force; a setting that needs no answer always was. */
+function wasInForce({ confirmed_at, option_kind, status }: ConfigRevisionWire): boolean {
+  return status === "active" || (status === "superseded" && (confirmed_at !== null || option_kind === "transport"));
 }
 
 /**
@@ -728,9 +768,11 @@ export function buildHistory(
   );
   return [...revisions]
     .sort((a, b) => b.revision - a.revision)
-    .map((revision) => {
-      const changedKeys = Object.keys(revision.config).sort();
-      const names = changedKeys.map((key) => labelFor.get(key) ?? optionLabel(key));
+    .map((revision, index, newestFirst) => {
+      // A revision carries every setting; the ones that were in force before it say what it changed.
+      const before = newestFirst.slice(index + 1).find(wasInForce);
+      const changedKeys = changedSettings(revision, before ?? null);
+      const names = changedKeys.map((key) => (key === KEPT_KINDS_KEY ? "what to keep" : (labelFor.get(key) ?? optionLabel(key))));
       const isCurrent = activeRevisionNumber !== null && revision.revision === activeRevisionNumber;
       return {
         attribution: originLabel(revision.origin, revision.set_by),
@@ -741,7 +783,7 @@ export function buildHistory(
         reason: revision.source_of_change,
         revision,
         statusLabel: statusLabel(revision.status, isCurrent),
-        summary: names.length ? `Changed ${joinList(names, language)}` : "No settings recorded in this revision",
+        summary: names.length ? `Changed ${joinList(names, language)}` : "No setting changed",
       };
     });
 }

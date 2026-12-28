@@ -708,8 +708,12 @@ interface CollectorConnectorSpecExtra {
   readonly enforcesSourceRoots?: boolean;
   /** Optional extra env passed to the connector child process. */
   readonly env?: NodeJS.ProcessEnv;
+  /** Streams the owner left out of this source. A record of one is not stored, also when the connector sends it. */
+  readonly leftOutStreams?: readonly string[];
   /** Fingerprint of the verified manifest used for this run. */
   readonly manifestFingerprint?: string;
+  /** The settings the connector takes from its environment (see `LocalCollectorDefinition.option_names`). */
+  readonly optionNames?: readonly string[];
   /** Optional stream resources for scoped connector runs. */
   readonly resources?: Readonly<Record<string, readonly string[]>>;
   /** Set only when an accepted base profile inventories every requested stream. */
@@ -1138,7 +1142,12 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     const declaredScope = readCollectionScopeFromState(priorState) ?? config.connector.scope ?? null;
     const scopedConfig: CollectorRunConfig = {
       ...config,
-      connector: { ...config.connector, scope: declaredScope },
+      connector: {
+        ...config.connector,
+        leftOutStreams: priorStateProjection.leftOutStreams,
+        scope: declaredScope,
+        streams: priorStateProjection.streams,
+      },
     };
     const streamResult = await streamConnectorIntoOutbox({
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
@@ -1151,6 +1160,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       },
       outbox,
       policy,
+      ...(priorStateProjection.connectorOptions ? { connectorOptions: priorStateProjection.connectorOptions } : {}),
       priorState,
       runId,
       storesConditionalRecords: priorStateProjection.storesConditionalRecords,
@@ -1616,6 +1626,39 @@ function storesStateChanges(state: Pick<SourceInstanceStateResponse, "protocol_c
   return Array.isArray(listed) && listed.includes(STATE_CHANGES_CAPABILITY);
 }
 
+/**
+ * The owner's confirmed settings for this source. An older server sends none, as before.
+ * Settings that cannot be read are never taken for "no settings": the run would collect what the owner left out.
+ */
+function readOwnerOptions(
+  projection: Pick<SourceInstanceStateResponse, "connector_options" | "connector_options_blocked">
+): Readonly<Record<string, unknown>> | null {
+  const { connector_options: options, connector_options_blocked: blocked } = projection;
+  if (blocked !== undefined || !(options === undefined || options === null || isRecord(options))) {
+    throw new Error("the settings of this source could not be read on the server, so nothing was collected");
+  }
+  return options ?? null;
+}
+
+/** The streams a run may ask for: those it was started with, without the ones the owner left out of this source. */
+function keptStreams(
+  requested: readonly string[],
+  projection: Pick<SourceInstanceStateResponse, "left_out_streams">
+): readonly string[] {
+  const { left_out_streams: leftOut } = projection;
+  if (leftOut === undefined) {
+    return requested;
+  }
+  if (!(Array.isArray(leftOut) && leftOut.every((stream) => typeof stream === "string"))) {
+    throw new Error("the settings of this source could not be read on the server, so nothing was collected");
+  }
+  const kept = requested.filter((stream) => !leftOut.includes(stream));
+  if (kept.length === 0 && requested.length > 0) {
+    throw new Error("the settings of this source leave out everything this run would collect");
+  }
+  return kept;
+}
+
 async function readPriorStateOrBlock(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "heartbeat">;
   config: CollectorRunConfig;
@@ -1623,9 +1666,12 @@ async function readPriorStateOrBlock(input: {
   recordsPending: number;
 }): Promise<{
   connectorInstanceId: string;
+  connectorOptions: Readonly<Record<string, unknown>> | null;
   state: Readonly<Record<string, unknown>>;
   stateBase: StateBase | null;
   storesConditionalRecords: boolean;
+  leftOutStreams: readonly string[];
+  streams: readonly string[];
 }> {
   try {
     throwIfAborted(input.config.abortSignal);
@@ -1639,9 +1685,12 @@ async function readPriorStateOrBlock(input: {
     const { state_version: version } = projection;
     return {
       connectorInstanceId: projection.connector_instance_id,
+      connectorOptions: readOwnerOptions(projection),
       state,
       stateBase: storesStateChanges(projection) && typeof version === "string" ? { state, version } : null,
       storesConditionalRecords: storesConditionalRecords(projection),
+      leftOutStreams: projection.left_out_streams ?? [],
+      streams: keptStreams(input.config.connector.streams, projection),
     };
   } catch (error) {
     await safeHeartbeat(input.client, {
@@ -1668,6 +1717,8 @@ interface StreamConnectorIntoOutboxInput {
   abortSignal?: AbortSignal;
   batchSize: number;
   config: CollectorRunConfig;
+  /** The owner's confirmed settings for this source, as the server sent them with the state. */
+  connectorOptions?: Readonly<Record<string, unknown>>;
   /** Send what is queued, within one drain budget. */
   drainOutbox: () => Promise<DrainCollectorOutboxResult>;
   observation?: CollectorObservation;
@@ -1910,7 +1961,7 @@ async function streamConnectorIntoOutbox(
   // START is built before spawn: a START the builder refuses starts no child.
   const startMessage = buildCollectorStartMessage(
     input.config.connector.streams,
-    input.config.connector.streamsToBackfill,
+    input.config.connector.streamsToBackfill?.filter((stream) => input.config.connector.streams.includes(stream)),
     input.priorState,
     input.config.connector.resources,
     resolveScopedStreamTimeRanges(input.config.connector.scope, input.config.connector.timeScopableStreams),
@@ -1928,8 +1979,17 @@ async function streamConnectorIntoOutbox(
   if (capabilities.length > 0) {
     startMessage.protocol_capabilities = capabilities;
   }
+  if (input.connectorOptions) {
+    startMessage.connector_options = input.connectorOptions;
+  }
   const child = spawnConnector(
-    input.config.connector,
+    {
+      ...input.config.connector,
+      env: {
+        ...input.config.connector.env,
+        ...ownerOptionEnv(input.config.connector.optionNames, input.connectorOptions),
+      },
+    },
     {
       baseUrl: input.config.baseUrl,
       deviceToken: input.config.deviceToken,
@@ -2153,6 +2213,13 @@ async function streamConnectorIntoOutbox(
     if (done !== null) {
       throw new Error(`${input.config.connector.connector_id} emitted ${message.type} after terminal DONE`);
     }
+    const leftOut =
+      "stream" in message && Boolean(message.stream && input.config.connector.leftOutStreams?.includes(message.stream));
+    if (leftOut && message.type !== "STATE") {
+      // Not asked for, sent anyway. DONE counts what the connector sent, stored or not.
+      recordsObserved += message.type === "RECORD" ? 1 : 0;
+      return;
+    }
     if (message.type === "RECORD") {
       recordsObserved += 1;
       input.onRecordObserved?.();
@@ -2161,7 +2228,8 @@ async function streamConnectorIntoOutbox(
       return;
     }
     if (message.type === "STATE") {
-      if (!inScopeStreams.has(message.stream)) {
+      // The place of a left-out kind is saved: connectors keep the place of a kept kind there too.
+      if (!(leftOut || inScopeStreams.has(message.stream))) {
         process.stderr.write(
           `${input.config.connector.connector_id} dropped out-of-scope STATE for stream '${message.stream}'\n`
         );
@@ -4544,6 +4612,7 @@ export function buildHeartbeatOutboxDiagnostics(
   return {
     ...(options.reading ? { reading: options.reading } : {}),
     backlog_open: Math.max(0, options.backlogOpen ?? 0),
+    follows_settings: true,
     dead_letter: summary.deadLetter,
     leased: summary.leased,
     oldest_pending_at: summary.oldestReadyAt,
@@ -4685,6 +4754,37 @@ class BoundedStderrBuffer {
     }
     return `[truncated ${this.#dropped} stderr bytes]\n${body}`;
   }
+}
+
+/**
+ * The owner's settings as the connector reads them: a list joined with commas, an empty list as empty text, so that a value
+ * in the collector's own environment does not take its place. A setting that cannot be passed on whole stops the run
+ * before it starts: the connector would collect what the owner left out.
+ */
+export function ownerOptionEnv(
+  optionNames: readonly string[] = [],
+  options: Readonly<Record<string, unknown>> = {}
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options)) {
+    if (!optionNames.includes(name)) {
+      throw new Error(
+        "This source has a setting that DataConnect on this computer does not know, so nothing was collected. Update DataConnect on this computer."
+      );
+    }
+    const parts = Array.isArray(value) ? (value as unknown[]) : [value];
+    const readable = parts.every(
+      (part) =>
+        typeof part === "boolean" ||
+        typeof part === "number" ||
+        (typeof part === "string" && !(Array.isArray(value) && part.includes(",")))
+    );
+    if (!readable) {
+      throw new Error("A setting of this source cannot be passed on to the connector, so nothing was collected.");
+    }
+    env[name] = parts.map(String).join(",");
+  }
+  return env;
 }
 
 function spawnConnector(

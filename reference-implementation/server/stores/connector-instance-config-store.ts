@@ -35,10 +35,12 @@
  * from this transaction.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { resolveEnforcedOptionKind } from "../polyfill-connectors-runtime.ts";
 import { getMany, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
 import { getDb } from "../db.ts";
+import { type PersonScope, postgresPersonConnectionFilter, sqlitePersonConnectionFilter } from "../person-scope.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
@@ -140,10 +142,10 @@ function assertProvenanceOrThrow(provenance: ConfigProvenance): void {
 }
 
 /**
- * Classification is platform-owned and is derived from the whole config
- * bundle. Any collection-shaping key makes the whole revision
- * `collection_scope`; empty and unknown bundles fail closed to that same
- * class. Only proven transport revisions self-activate. Provenance records
+ * Classification is platform-owned and is derived from what a proposal
+ * changes. Any collection-shaping key among the changes makes the whole
+ * revision `collection_scope`; no change and unknown keys fail closed to that
+ * same class. Only proven transport revisions self-activate. Provenance records
  * who supplied a value, not whether that actor is authorized to activate it.
  */
 function deriveOptionKind(connectorId: string, config: Record<string, unknown>): ConfigOptionKind {
@@ -154,6 +156,34 @@ function deriveOptionKind(connectorId: string, config: Record<string, unknown>):
   return keys.some((key) => resolveEnforcedOptionKind(connectorId, key) === "collection_scope")
     ? "collection_scope"
     : "transport";
+}
+
+/** Settings are one JSON object. Anything else that was stored (`[]`, `null`) says nothing that can be compared. */
+function isSettings(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * What a proposal changes against the settings in force, as key and new value (`null`: taken away). A setting the owner
+ * confirmed before and that stays as it is needs no second answer. What unreadable settings limited is not known, so
+ * nothing is reported and replacing them always waits for the owner.
+ */
+function changesAgainst(active: RevisionRow | undefined, config: Record<string, unknown>): Record<string, unknown> {
+  let stored: unknown;
+  try {
+    stored = active ? mapRevisionRow(active).config : {};
+  } catch {
+    return {};
+  }
+  if (!isSettings(stored)) {
+    return {};
+  }
+  const before = stored;
+  return Object.fromEntries(
+    [...new Set([...Object.keys(before), ...Object.keys(config)])]
+      .filter((key) => !isDeepStrictEqual(before[key], config[key]))
+      .map((key) => [key, config[key] ?? null])
+  );
 }
 
 function initialStatusFor(optionKind: ConfigOptionKind): ConfigRevisionStatus {
@@ -341,6 +371,18 @@ function assertOwnerSubjectMatches(
   }
 }
 
+/**
+ * A proposal carries the whole settings as they were when it was made. Once other settings take effect, confirming it
+ * would undo them, so every change of the settings in force also closes the proposals that still wait. This refuses a
+ * proposal closed that way, or one that an earlier version of this store left waiting.
+ */
+function assertNotOutdated(target: RevisionRow, pointer: CurrentPointer | null): void {
+  const replaced = target.status === "superseded" || (target.status === "proposed" && Number(target.revision) < (pointer?.activeRevision ?? 0));
+  if (pointer && replaced) {
+    throw new ConfigStaleWriteError(pointer.activeRevision, pointer.storageEpoch);
+  }
+}
+
 export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceConfigStore {
   return {
     async confirm({ connectorInstanceId, revision, authenticatedOwnerSubjectId, confirmedAt }) {
@@ -358,20 +400,19 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         if (!target) {
           throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
         }
+        const pointer = readPointerSqlite(connectorInstanceId);
+        assertNotOutdated(target, pointer);
         if (target.status !== "proposed") {
           throw new Error(
             `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be confirmed`
           );
         }
-        const pointer = readPointerSqlite(connectorInstanceId);
         db.prepare(
           "UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = ?, confirmed_at = ? WHERE connector_instance_id = ? AND revision = ?"
         ).run(authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision);
-        if (pointer) {
-          db.prepare(
-            "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
-          ).run(connectorInstanceId, pointer.activeRevision);
-        }
+        db.prepare(
+          "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND (status = 'proposed' OR revision = ?)"
+        ).run(connectorInstanceId, pointer?.activeRevision ?? null);
         db.prepare(
           `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
            VALUES (?, ?, ?, ?)
@@ -430,7 +471,10 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         }
 
         const revision = nextRevisionSqlite(db, connectorInstanceId);
-        const optionKind = deriveOptionKind(authority.connector_id, config);
+        const active = existingPointer
+          ? getOne<RevisionRow>(referenceQueries.connectorInstanceConfigGetRevision, [connectorInstanceId, currentRevision])
+          : undefined;
+        const optionKind = deriveOptionKind(authority.connector_id, changesAgainst(active ?? undefined, config));
         const status = initialStatusFor(optionKind);
         db.prepare(
           `INSERT INTO connector_instance_config_revisions(
@@ -455,11 +499,9 @@ export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceCon
         );
 
         if (status === "active") {
-          if (existingPointer) {
-            db.prepare(
-              "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND revision = ?"
-            ).run(connectorInstanceId, existingPointer.activeRevision);
-          }
+          db.prepare(
+            "UPDATE connector_instance_config_revisions SET status = 'superseded' WHERE connector_instance_id = ? AND (status = 'proposed' OR revision = ?)"
+          ).run(connectorInstanceId, existingPointer?.activeRevision ?? null);
           db.prepare(
             `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
              VALUES (?, ?, ?, ?)
@@ -606,24 +648,23 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
           if (!target) {
             throw new Error(`connector_instance_config: no revision ${revision} for ${connectorInstanceId}`);
           }
+          const pointer = await readPointerPostgres(connectorInstanceId, client);
+          assertNotOutdated(target, pointer);
           if (target.status !== "proposed") {
             throw new Error(
               `connector_instance_config: revision ${revision} is '${target.status}', not 'proposed' -- only a proposed revision can be confirmed`
             );
           }
-          const pointer = await readPointerPostgres(connectorInstanceId, client);
           await client.query(
             `UPDATE connector_instance_config_revisions SET status = 'active', confirmed_by = $1, confirmed_at = $2
              WHERE connector_instance_id = $3 AND revision = $4`,
             [authenticatedOwnerSubjectId, confirmedAt, connectorInstanceId, revision]
           );
-          if (pointer) {
-            await client.query(
-              `UPDATE connector_instance_config_revisions SET status = 'superseded'
-               WHERE connector_instance_id = $1 AND revision = $2`,
-              [connectorInstanceId, pointer.activeRevision]
-            );
-          }
+          await client.query(
+            `UPDATE connector_instance_config_revisions SET status = 'superseded'
+             WHERE connector_instance_id = $1 AND (status = 'proposed' OR revision = $2)`,
+            [connectorInstanceId, pointer?.activeRevision ?? null]
+          );
           await client.query(
             `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
              VALUES ($1, $2, $3, $4)
@@ -689,7 +730,10 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
             [connectorInstanceId]
           );
           const revision = Number(nextRevisionResult.rows[0]?.next ?? 1);
-          const optionKind = deriveOptionKind(authority.connector_id, config);
+          const active = existingPointer
+            ? await readRevisionPostgres(connectorInstanceId, currentRevision, client)
+            : undefined;
+          const optionKind = deriveOptionKind(authority.connector_id, changesAgainst(active, config));
           const status = initialStatusFor(optionKind);
 
           await client.query(
@@ -716,13 +760,11 @@ export function createPostgresConnectorInstanceConfigStore(): ConnectorInstanceC
           );
 
           if (status === "active") {
-            if (existingPointer) {
-              await client.query(
-                `UPDATE connector_instance_config_revisions SET status = 'superseded'
-                 WHERE connector_instance_id = $1 AND revision = $2`,
-                [connectorInstanceId, existingPointer.activeRevision]
-              );
-            }
+            await client.query(
+              `UPDATE connector_instance_config_revisions SET status = 'superseded'
+               WHERE connector_instance_id = $1 AND (status = 'proposed' OR revision = $2)`,
+              [connectorInstanceId, existingPointer?.activeRevision ?? null]
+            );
             await client.query(
               `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
                VALUES ($1, $2, $3, $4)
@@ -799,4 +841,33 @@ export function getDefaultConnectorInstanceConfigStore(): ConnectorInstanceConfi
     defaultStoreBackend = backend;
   }
   return defaultStore;
+}
+
+/**
+ * The settings in force of each of a person's sources whose settings hold `key`, as stored: a caller decides what
+ * unreadable settings mean to it.
+ */
+export async function listActiveSettingsWith(
+  scope: PersonScope,
+  key: string
+): Promise<readonly { readonly connectorInstanceId: string; readonly settings: unknown }[]> {
+  const select = `SELECT r.connector_instance_id, r.config_json
+    FROM connector_instance_config_current c
+    JOIN connector_instance_config_revisions r
+      ON r.connector_instance_id = c.connector_instance_id AND r.revision = c.active_revision
+   WHERE r.status = 'active' AND `;
+  let rows: unknown;
+  if (isPostgresStorageBackend()) {
+    const own = postgresPersonConnectionFilter(scope, 1, "r.connector_instance_id");
+    ({ rows } = await postgresQuery(`${select} ${own.sql} AND jsonb_exists(r.config_json, $2)`, [own.param, key]));
+  } else {
+    const own = sqlitePersonConnectionFilter(scope, "r.connector_instance_id");
+    rows = getDb()
+      .prepare(`${select} ${own.sql} AND instr(r.config_json, ?) > 0`)
+      .all(...own.binds, `"${key}"`);
+  }
+  return (rows as { config_json: unknown; connector_instance_id: string }[]).map((row) => ({
+    connectorInstanceId: row.connector_instance_id,
+    settings: row.config_json,
+  }));
 }

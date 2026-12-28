@@ -46,6 +46,29 @@ import {
   InvalidActiveConfigJsonError,
 } from "./stores/connector-instance-config-store.ts";
 
+/**
+ * The one key of a source's settings that is not a connector option: which streams the source keeps. See
+ * `stream-choice.ts`. It is never handed to a connector.
+ */
+export const STREAM_CHOICE_KEY = "$streams";
+
+type Settings = Readonly<Record<string, unknown>> | null | undefined;
+
+/** The left-out streams in a source's settings, or null when what stands under the key is not a choice. */
+export function leftOutStreams(settings: Settings): ReadonlySet<string> | null {
+  const choice = settings?.[STREAM_CHOICE_KEY];
+  if (choice === undefined) {
+    return new Set();
+  }
+  if (typeof choice !== "object" || choice === null || Array.isArray(choice)) {
+    return null;
+  }
+  const entries = Object.entries(choice);
+  return entries.every(([, kept]) => typeof kept === "boolean")
+    ? new Set(entries.filter(([, kept]) => !kept).map(([stream]) => stream))
+    : null;
+}
+
 export interface ResolveRunConnectorOptionsInput {
   readonly connectorInstanceId: string | null | undefined;
   /**
@@ -124,7 +147,35 @@ function report(onDecision: ResolveRunConnectorOptionsInput["onDecision"], decis
 }
 
 /**
- * The connector options for this run, or `null` when there is no owner-active
+ * The connector options for this run: the owner-active settings of
+ * {@link resolveRunConfig} without the platform's own key. Settings that hold
+ * nothing but that key set no option, so they read as `null`.
+ */
+export async function resolveRunConnectorOptions(
+  input: ResolveRunConnectorOptionsInput
+): Promise<Record<string, unknown> | null> {
+  return (await resolveRunSettings(input)).connectorOptions;
+}
+
+export interface RunSettings {
+  readonly connectorOptions: Record<string, unknown> | null;
+  /** The streams the owner left out of the source. */
+  readonly leftOut: ReadonlySet<string>;
+}
+
+/** What a run obeys, from ONE read: options and left-out streams of two different revisions never meet in a run. */
+export async function resolveRunSettings(input: ResolveRunConnectorOptionsInput): Promise<RunSettings> {
+  const config = await resolveRunConfig(input);
+  const leftOut = leftOutStreams(config) ?? new Set<string>();
+  if (config === null || !Object.hasOwn(config, STREAM_CHOICE_KEY)) {
+    return { connectorOptions: config, leftOut };
+  }
+  const options = Object.entries(config).filter(([key]) => key !== STREAM_CHOICE_KEY);
+  return { connectorOptions: options.length > 0 ? Object.fromEntries(options) : null, leftOut };
+}
+
+/**
+ * The source's owner-active settings, or `null` when there is no owner-active
  * configuration to apply.
  *
  * `null` and `{}` are deliberately different: `null` means "no revision is
@@ -136,7 +187,7 @@ function report(onDecision: ResolveRunConnectorOptionsInput["onDecision"], decis
  * fails, the active config is malformed, or the instance identity is missing.
  * The refusal does not depend on `onDecision`.
  */
-export async function resolveRunConnectorOptions(
+export async function resolveRunConfig(
   input: ResolveRunConnectorOptionsInput
 ): Promise<Record<string, unknown> | null> {
   const { connectorInstanceId, onDecision } = input;
@@ -163,9 +214,11 @@ export async function resolveRunConnectorOptions(
     report(onDecision, { connectorInstanceId, reason: "no_active_revision" });
     return null;
   }
-  if (!isPlainObject(active.config)) {
+  if (!isPlainObject(active.config) || leftOutStreams(active.config) === null) {
     // A revision whose persisted config is not an object cannot be handed to
     // readOptions. Refuse it rather than coercing it into something shaped.
+    // An unreadable stream choice read as "keep everything" would collect what
+    // the owner left out.
     report(onDecision, { connectorInstanceId, reason: "invalid_active_config" });
     throw new RunConfigBlockedError("invalid_active_config", active.revision);
   }
