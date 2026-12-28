@@ -18,14 +18,14 @@ const box = (y: number, height: number) =>
   `printf 'Absolute upper-left X: 0\\nAbsolute upper-left Y: ${y}\\nWidth: 1280\\nHeight: ${height}\\n'`;
 
 /** The log lines about the window after the browser has lived for 15 ticks. */
-async function fitLog({ screen = SCREEN, window = box(0, 700), place = "exit 0" }): Promise<string[]> {
+async function fitLog({ screen = SCREEN, window = box(0, 700), windows = "echo 7", place = "exit 0" }): Promise<string[]> {
   const dir = await mkdtemp(join(tmpdir(), "neko-window-fit-"));
   try {
     const tools = {
       // The stand-in browser lives until the 15th tick ends it.
       launcher: `while [ ! -e "${dir}/stop" ]; do read -r _ < "${dir}/tick" || true; done`,
       sleep: `echo x >> "${dir}/ticks"\nif [ "$(wc -l < "${dir}/ticks")" -ge 15 ]; then : > "${dir}/stop"; echo > "${dir}/tick"; while kill -0 "$(cat "${dir}/pid")" 2>/dev/null; do :; done; fi`,
-      xdotool: "echo 7",
+      xdotool: windows,
       xwininfo: `case "$1" in -root) ${screen} ;; *) ${window} ;; esac`,
       "place-window.py": place,
     };
@@ -60,7 +60,11 @@ test("each reason why a window is not fitted is in the log once", async () => {
   };
   await only({ screen: "exit 1" }, /cannot read the screen size/u);
   await only({ window: "exit 1" }, /cannot read the size of a browser window/u);
-  await only({}, /still 1280x700 on a 1280x720 screen after 10 tries/u);
+  await only({}, /still 1280x700 at 0,0 on a 1280x720 screen after 10 tries/u);
+  await only({ windows: "exit 1" }, /no browser window found after 10 tries/u);
+  // Window 7 does not fit, window 8 does: the log names 7's size.
+  const two = `if [ "$2" = 7 ]; then ${box(0, 700)}; else ${box(-41, 761)}; fi`;
+  await only({ windows: "echo 7; echo 8", window: two }, /still 1280x700 at 0,0/u);
   const failing = await fitLog({ place: "exit 1" });
   assert.equal(failing.length, 2, failing.join("\n"));
   assert.match(failing[0] ?? "", /place-window\.py failed/u);

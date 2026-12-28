@@ -30,9 +30,9 @@ Download a new installer when you want to update the app.
 ## Run on your own server
 
 Run this on a Linux server with Docker. It makes DataConnect available on
-that machine at port 7662. There is no way to run the server without Docker yet:
+that machine at port 7662. If you do not have Docker yet,
 [install Docker Engine](https://docs.docker.com/engine/install/) first, or use the
-desktop app.
+desktop app instead.
 
 The first start downloads the server, which takes about 3 GB on the disk.
 

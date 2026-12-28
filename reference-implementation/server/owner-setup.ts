@@ -24,6 +24,9 @@ interface SetupApp {
   post: (path: string, handler: (req: SetupRequest, res: SetupResponse) => unknown) => void;
 }
 
+/** The setup pages come before the first sign-in, so it ends on Home. */
+const SIGN_IN_THEN_HOME = "/owner/login?return_to=%2F";
+
 interface SetupOwnerAuth {
   setPasswordVerifier: (verifier: Awaited<ReturnType<typeof createOwnerPasswordVerifier>>) => void;
 }
@@ -50,7 +53,7 @@ function renderSetupPage(
           lede: "Your password is set. You can sign in now.",
           title: "Set up DataConnect",
         }),
-        renderActionRow([{ href: "/owner/login?return_to=%2F", label: "Sign in", variant: "primary" }]),
+        renderActionRow([{ href: SIGN_IN_THEN_HOME, label: "Sign in", variant: "primary" }]),
       ].join("\n")
     : [
         renderPageIntro({
@@ -88,7 +91,7 @@ function renderSetupUnavailablePage(): string {
         lede: "DataConnect is already set up.",
         title: "Set up DataConnect",
       }),
-      renderActionRow([{ href: "/owner/login", label: "Sign in", variant: "primary" }]),
+      renderActionRow([{ href: SIGN_IN_THEN_HOME, label: "Sign in", variant: "primary" }]),
     ].join("\n"),
     consoleStyle: true,
     providerName: "DataConnect",
@@ -98,7 +101,7 @@ function renderSetupUnavailablePage(): string {
 
 /** Once a server is claimed, an old link to its setup page leads to sign-in. Nothing here can set a password. */
 export function mountClaimedSetupRedirect(app: Pick<SetupApp, "get">): void {
-  app.get("/setup", (_req, res) => res.redirect("/owner/login"));
+  app.get("/setup", (_req, res) => res.redirect(SIGN_IN_THEN_HOME));
 }
 
 /** Mount the first-run claim page. The store's insert-if-missing is the durable claim race gate. */
@@ -121,7 +124,7 @@ export function mountOwnerSetupRoutes(
 
   app.get("/setup", async (_req, res) => {
     if (tokenConsumed || (await passwordStore.read())) {
-      res.redirect("/owner/login");
+      res.redirect(SIGN_IN_THEN_HOME);
       return;
     }
     res.setHeader("Content-Type", "text/html; charset=utf-8");

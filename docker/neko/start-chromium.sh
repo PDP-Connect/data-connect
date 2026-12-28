@@ -202,7 +202,9 @@ fit_browser_windows_to_screen() {
   screen_width="${screen_size%x*}"
   screen_height="${screen_size#*x}"
   window_ids="$(xdotool search --onlyvisible --class RemoteBrowserApp 2>/dev/null || true)"
-  misfit=0
+  # The first window that does not fit, for the log; empty when all fit.
+  misfit=""
+  if [ -z "${window_ids}" ]; then misfit="no browser window found"; fi
   for window_id in ${window_ids}; do
     window_box="$(xwininfo -id "${window_id}" -display "${DISPLAY}" 2>/dev/null | awk '
       /Absolute upper-left X:/ { x = $4 }
@@ -225,15 +227,17 @@ fit_browser_windows_to_screen() {
     if [ "${want_height}" -lt "$((screen_height + TAB_STRIP_HEIGHT))" ]; then want_height="$((screen_height + TAB_STRIP_HEIGHT))"; fi
     if [ "${window_x}" != 0 ] || [ "${window_y}" != "-${TAB_STRIP_HEIGHT}" ] \
       || [ "${want_width}" != "${window_width}" ] || [ "${want_height}" != "${window_height}" ]; then
-      misfit=1
+      if [ -z "${misfit}" ]; then
+        misfit="a browser window is still ${window_width}x${window_height} at ${window_x},${window_y} on a ${screen_size} screen"
+      fi
       place-window.py "${window_id}" 0 "-${TAB_STRIP_HEIGHT}" "${want_width}" "${want_height}" 2>/dev/null \
         || note_fit_problem place "place-window.py failed, so a browser window keeps its size"
     fi
   done
-  if [ "${misfit}" = 0 ]; then FIT_MISSES=0; return; fi
+  if [ -z "${misfit}" ]; then FIT_MISSES=0; return; fi
   FIT_MISSES=$((FIT_MISSES + 1))
   if [ "${FIT_MISSES}" -ge 10 ]; then
-    note_fit_problem ignored "a browser window is still ${window_width}x${window_height} on a ${screen_size} screen after 10 tries"
+    note_fit_problem misfit "${misfit} after 10 tries"
   fi
 }
 

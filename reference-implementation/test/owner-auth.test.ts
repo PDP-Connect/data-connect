@@ -498,10 +498,10 @@ test("hosted first run stays locked until /setup claims the install once", async
       assert.equal((await postClaim(setupToken)).status, 201);
       const secondClaim = await postClaim(setupToken);
       assert.equal(secondClaim.status, 403, "claim token is one-time");
-      assert.match(await secondClaim.text(), /already set up\.[\s\S]*href="\/owner\/login"/, "a late claim leads to sign-in");
+      assert.match(await secondClaim.text(), /already set up\.[\s\S]*href="\/owner\/login\?return_to=%2F"/, "a late claim leads to sign-in");
       const setupAfterClaim = await fetch(`${asUrl}/setup`, { redirect: "manual" });
       assert.equal(setupAfterClaim.status, 302, "the setup form is not offered again");
-      assert.equal(setupAfterClaim.headers.get("location"), "/owner/login");
+      assert.equal(setupAfterClaim.headers.get("location"), "/owner/login?return_to=%2F");
 
       const signedIn = await login(asUrl, password);
       assert.equal(signedIn.status, 302, "new verifier activates owner login without a restart");
@@ -708,7 +708,7 @@ test("setup throttles wrong tokens and does not override an environment password
     async ({ asUrl }) => {
       const setupPage = await fetch(`${asUrl}/setup`, { redirect: "manual" });
       assert.equal(setupPage.status, 302, "a server with a password has no setup form");
-      assert.equal(setupPage.headers.get("location"), "/owner/login");
+      assert.equal(setupPage.headers.get("location"), "/owner/login?return_to=%2F");
       const claim = await fetch(`${asUrl}/setup`, {
         body: new URLSearchParams({ token: "should-not-be-used", password: "a sufficiently long password" }).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
