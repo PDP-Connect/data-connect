@@ -757,6 +757,7 @@ export async function loadConnectorPageModel(
     latestKnownGaps,
     manifest,
     manualUploadHref: manualUploadHrefForConnection(connectorId, connectionId, manifest),
+    optionalExtra,
     overview,
     providerOrigin,
     recentRuns,

@@ -22,6 +22,7 @@ const setup = (async () => {
   mock.module(new URL("../../lib/rs-client.ts", import.meta.url).href, { namedExports: { ...rs, listConnectorManifests: async () => [fixture.manifest], getConnectorSchedule: async () => fixture.schedule, listDeviceExporterSourceInstances: async () => ({ data: [] }), listDeviceExporters: async () => ({ data: [] }) } });
   mock.module(new URL("../../lib/connection-config-client.ts", import.meta.url).href, { namedExports: { ...config, getConnectionConfig: async () => { if (unavailable === "config") throw outage(); return null; }, listConnectionConfigRevisions: async () => { if (unavailable === "revisions") throw outage(); return []; } } });
   mock.module(new URL("../connection-route.ts", import.meta.url).href, { namedExports: { ...route, resolveConnectionForRecordsRoute: async () => fixture.source } });
+  mock.module(new URL("../../lib/saved-extra.ts", import.meta.url).href, { namedExports: { loadOptionalExtra: async () => ({ label: "Invented backup", saved: false }) } });
   return import("./source-page.tsx");
 })();
 test("an isolated settings or origin outage keeps source status, records and reset usable", async () => {
@@ -51,4 +52,10 @@ test("a running sync of a half set-up source is the one its delete stops", async
   } finally {
     Object.assign(fixture.source, { last_run, schedule });
   }
+});
+
+test("the page's data carries the optional extra it read", async () => {
+  const { loadConnectorPageModel } = await setup;
+  unavailable = "none";
+  assert.deepEqual((await loadConnectorPageModel(fixture.connectionId)).optionalExtra, { label: "Invented backup", saved: false });
 });
