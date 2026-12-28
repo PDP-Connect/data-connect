@@ -577,6 +577,7 @@ function createCdpEventRouter({
     }
     if (info.targetId === state.ownPageTargetId) {
       rememberOwnPage(info);
+      emitUrlChanged(info.url ?? null);
       return;
     }
     if (info.openerId !== state.ownPageTargetId) {
@@ -786,7 +787,11 @@ function createResolvedCompanion({
     adoptInner(
       createWindowFollowingCompanion({
         log,
-        openWindow: (targetId) => openWindow(pageTargetWsUrl(wsUrl, targetId)),
+        openWindow: (targetId) => {
+          const companion = openWindow(pageTargetWsUrl(wsUrl, targetId));
+          // Not `Page.close`: that asks the page first, and the page could keep the person there.
+          return { close: () => companion._internal.send("Target.closeTarget", { targetId }), companion };
+        },
         page: openWindow(wsUrl),
       })
     );

@@ -26,6 +26,22 @@ own_pid() {
 probe() {
   curl --fail --silent --max-time 5 -H 'x-conformance-readiness-probe: 1' -- "$1/ready" >/dev/null
 }
+# Cloudflare can publish a new name minutes after it hands it out. Its own name servers are asked first: this machine
+# remembers "unknown name", and would then miss the name when it comes. Only that answer means "wait"; any other
+# trouble with the question leaves the decision to the probe.
+name_is_out() {
+  node --input-type=module -e '
+    import { Resolver } from "node:dns/promises";
+    const resolver = new Resolver({ timeout: 3000, tries: 2 });
+    try {
+      const servers = await resolver.resolveNs("trycloudflare.com");
+      const addresses = await Promise.all(servers.map((server) => resolver.resolve4(server)));
+      resolver.setServers(addresses.flat());
+      await resolver.resolve4(process.argv[1]);
+    } catch (error) {
+      if (error.code === "ENOTFOUND" || error.code === "ENODATA") process.exit(1);
+    }' "${1#https://}"
+}
 stop_child() {
   if [[ -n "$1" ]]; then kill -TERM "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; fi
 }
@@ -47,7 +63,7 @@ case "$command" in
     fi
     # Many parallel runs share the quick-tunnel service, which refuses bursts; the supervisor retries with backoff,
     # so give it several attempts before giving up.
-    deadline=$((SECONDS + ${PDPP_DOCUMENT_HOST_WAIT:-600}))
+    deadline=$((SECONDS + ${PDPP_DOCUMENT_HOST_WAIT:-2100}))
     while (( SECONDS < deadline )); do
       pid=""
       [[ ! -f "$pidfile" ]] || IFS= read -r pid < "$pidfile" || true
@@ -60,7 +76,7 @@ case "$command" in
       sleep 1
     done
     "$BASH" "$script" stop "$state" 8>&- || true
-    echo "document host did not reach public readiness within ${PDPP_DOCUMENT_HOST_WAIT:-600} seconds; see the private supervisor.log" >&2
+    echo "document host did not reach public readiness within ${PDPP_DOCUMENT_HOST_WAIT:-2100} seconds; see the private supervisor.log" >&2
     exit 70
     ;;
   stop)
@@ -111,8 +127,9 @@ case "$command" in
         sleep 1
       done
       if [[ -n "$origin" ]]; then
-        limit=$((SECONDS + 180))
-        until probe "$origin"; do
+        # The name of a new address can come after many minutes, and a new address would start that wait again.
+        limit=$((SECONDS + 1800))
+        until name_is_out "$origin" && probe "$origin"; do
           if ! kill -0 "$tunnel" 2>/dev/null || (( SECONDS >= limit )); then origin=""; break; fi
           sleep 2
         done

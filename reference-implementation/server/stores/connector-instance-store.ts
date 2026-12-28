@@ -2083,9 +2083,12 @@ export function createSqliteConnectorInstanceStore() {
         revokedAt = null,
         sourceBindingPatch = null,
         credentialStateChange = { cause: "connection_revoked" },
+        onlyFromStatus = null,
       }: {
         status: string;
         updatedAt: string;
+        /** Changes nothing when the row has another status by now. */
+        onlyFromStatus?: string | null;
         revokedAt?: string | null;
         // Merged onto the row's existing `source_binding_json` in the SAME
         // statement as the status write (`json_patch`), so a caller can
@@ -2104,8 +2107,11 @@ export function createSqliteConnectorInstanceStore() {
         status === "revoked" ? (sourceBindingPatch ?? { revocation_reason: "connection_revoked" }) : sourceBindingPatch;
       writeTransaction(() => {
         const current = getOne(referenceQueries.connectorInstancesGetById, [connectorInstanceId]) as
-          | { source_binding_json?: string | null }
+          | { source_binding_json?: string | null; status?: string }
           | undefined;
+        if (onlyFromStatus !== null && current?.status !== onlyFromStatus) {
+          return;
+        }
         assertNotRecoveredFragment(connectorInstanceId, status, current?.source_binding_json ?? null);
         if (effectiveSourceBindingPatch) {
           exec(referenceQueries.connectorInstancesUpdateStatusWithBindingPatch, [
@@ -3094,9 +3100,12 @@ export function createPostgresConnectorInstanceStore() {
         revokedAt = null,
         sourceBindingPatch = null,
         credentialStateChange = { cause: "connection_revoked" },
+        onlyFromStatus = null,
       }: {
         status: string;
         updatedAt: string;
+        /** Changes nothing when the row has another status by now. */
+        onlyFromStatus?: string | null;
         revokedAt?: string | null;
         // See the SQLite implementation's doc comment above for why this
         // exists: merges onto `source_binding_json` in the same statement as
@@ -3115,10 +3124,13 @@ export function createPostgresConnectorInstanceStore() {
       await withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
           // Read under the row lock this transaction holds (lockConnectorInstanceId below).
-          const current = await client.query<{ source_binding_json: unknown }>(
-            "SELECT source_binding_json, owner_subject_id FROM connector_instances WHERE connector_instance_id = $1",
+          const current = await client.query<{ source_binding_json: unknown; status: string }>(
+            "SELECT source_binding_json, status, owner_subject_id FROM connector_instances WHERE connector_instance_id = $1",
             [connectorInstanceId]
           );
+          if (onlyFromStatus !== null && current.rows[0]?.status !== onlyFromStatus) {
+            return;
+          }
           assertNotRecoveredFragment(connectorInstanceId, status, current.rows[0]?.source_binding_json ?? null);
           if (effectiveSourceBindingPatch) {
             await client.query(

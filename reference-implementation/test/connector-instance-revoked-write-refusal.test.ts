@@ -137,6 +137,22 @@ for (const status of ["active", "draft"]) {
   });
 }
 
+const REVOKE_ONLY_A_DRAFT = { onlyFromStatus: "draft", status: "revoked", updatedAt: NOW };
+
+test("SQLite: a revoke meant for a draft leaves a source that became active in the meantime", async () => {
+  initDb();
+  try {
+    await registerConnector(manifest());
+    await seedSqliteInstance("cin_draft_only_active", "active");
+    await seedSqliteInstance("cin_draft_only_draft", "draft");
+    const store = createSqliteConnectorInstanceStore();
+    assert.equal(store.updateStatus("cin_draft_only_active", REVOKE_ONLY_A_DRAFT)?.status, "active");
+    assert.equal(store.updateStatus("cin_draft_only_draft", REVOKE_ONLY_A_DRAFT)?.status, "revoked");
+  } finally {
+    closeDb();
+  }
+});
+
 test("SQLite: a write against an already-revoked connector instance is refused with connector_instance_not_writable", async () => {
   initDb();
   try {
@@ -308,6 +324,30 @@ for (const status of ["active", "draft"]) {
     }
   });
 }
+
+test("Postgres: a revoke meant for a draft leaves a source that became active in the meantime (skipped: PDPP_TEST_POSTGRES_URL unset or non-dedicated)", {
+  skip: !DEDICATED_POSTGRES_URL,
+}, async () => {
+  const databaseUrl = DEDICATED_POSTGRES_URL;
+  assert.ok(databaseUrl, "dedicated Postgres test URL is configured when this test runs");
+  await initPostgresStorage({ backend: "postgres", databaseUrl });
+  const ids = ["cin_draft_only_pg_active", "cin_draft_only_pg_draft"] as const;
+  try {
+    await seedPostgresInstance(ids[0], "active");
+    await seedPostgresInstance(ids[1], "draft");
+    const store = createPostgresConnectorInstanceStore();
+    assert.equal((await store.updateStatus(ids[0], REVOKE_ONLY_A_DRAFT))?.status, "active");
+    assert.equal((await store.updateStatus(ids[1], REVOKE_ONLY_A_DRAFT))?.status, "revoked");
+  } finally {
+    // The connector row can go only when neither source is left.
+    await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id = ANY($1)", [[...ids]]);
+    for (const id of ids) {
+      // biome-ignore lint/performance/noAwaitInLoops: each clean-up removes the shared connector row.
+      await cleanupPostgresIdentity(id);
+    }
+    await closePostgresStorage();
+  }
+});
 
 test("Postgres: a write against an already-revoked connector instance is refused with connector_instance_not_writable (skipped: PDPP_TEST_POSTGRES_URL unset or non-dedicated)", {
   skip: !DEDICATED_POSTGRES_URL,

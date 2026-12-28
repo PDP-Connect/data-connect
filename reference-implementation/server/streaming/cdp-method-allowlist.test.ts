@@ -47,6 +47,8 @@ const ALLOWLIST = new Set<string>([
   "Page.captureScreenshot",
   // The "Reload page" button of the sign-in window.
   "Page.reload",
+  // The "Back to the sign-in page" button closes the second window in front.
+  "Target.closeTarget",
   "Page.startScreencast",
   "Page.stopScreencast",
   "Page.screencastFrame",
