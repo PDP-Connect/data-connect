@@ -6,14 +6,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 
-const REFRESH_TIMEOUT_MS = 8_000;
-const MAX_BACKOFF_MS = 30_000;
-
-interface RefreshAttempt {
-  readAt: number;
-  startedAt: number;
-  rejected: boolean;
-}
+import { RouteRefreshSchedule } from "./route-refresh-schedule.ts";
 
 function readVisible(): boolean {
   return document.visibilityState === "visible";
@@ -24,52 +17,44 @@ function subscribeVisibility(onChange: () => void): () => void {
   return () => document.removeEventListener("visibilitychange", onChange);
 }
 
-export function useVisibleRouteRefresh(intervalMs: number | null, readAt: number): boolean {
+export function useVisibleRouteRefresh(intervalMs: number | null, readAt: number | null = null): boolean {
   const router = useRouter();
   const enabled = intervalMs !== null;
   const [pending, startTransition] = useTransition();
   const visible = useSyncExternalStore(subscribeVisibility, readVisible, () => false);
   const [unavailableAt, setUnavailableAt] = useState<number | null>(null);
-  const attempt = useRef<RefreshAttempt | null>(null);
-  const backoff = useRef(0);
-  const refreshOnReturn = useRef(false);
+  const schedule = useRef<RouteRefreshSchedule | null>(null);
+  if (!schedule.current) schedule.current = new RouteRefreshSchedule();
+  const clock = schedule.current;
 
   useEffect(() => {
     if (!enabled) return;
     const observe = () => {
-      refreshOnReturn.current = readVisible() && attempt.current === null;
+      clock.visibilityChanged(readVisible());
     };
     document.addEventListener("visibilitychange", observe);
     return () => document.removeEventListener("visibilitychange", observe);
-  }, [enabled]);
+  }, [clock, enabled]);
 
   useEffect(() => {
-    const current = attempt.current;
+    const current = clock.attempt;
     if (pending) {
       if (!current || !visible || intervalMs === null) return;
-      const remaining = Math.max(0, REFRESH_TIMEOUT_MS - (Date.now() - current.startedAt));
+      const remaining = clock.remaining();
       const deadline = setTimeout(() => {
         if (document.visibilityState === "visible") setUnavailableAt(current.readAt);
       }, remaining);
       return () => clearTimeout(deadline);
     }
-    if (current) {
-      attempt.current = null;
-      // The router's void return cannot confirm a read. A fresh server render can.
-      const failed = current.rejected || readAt === current.readAt;
-      setUnavailableAt(failed ? readAt : null);
-      const elapsed = Date.now() - current.startedAt;
-      backoff.current = Math.min(MAX_BACKOFF_MS, Math.max(elapsed, failed ? REFRESH_TIMEOUT_MS : 0));
-    }
-    if (!visible || intervalMs === null) return;
+    const failed = clock.complete(readAt);
+    if (failed !== null) setUnavailableAt(failed ? readAt : null);
 
     // A run-status event on the existing live channel can replace this polling.
-    const delay = refreshOnReturn.current ? 0 : Math.max(intervalMs, backoff.current);
-    refreshOnReturn.current = false;
+    const delay = clock.delay(intervalMs, visible, pending);
+    if (delay === null) return;
     const tick = setTimeout(() => {
-      if (attempt.current || document.visibilityState !== "visible") return;
-      const next = { readAt, rejected: false, startedAt: Date.now() };
-      attempt.current = next;
+      const next = clock.begin(intervalMs, readVisible(), readAt);
+      if (!next) return;
       startTransition(async () => {
         try {
           await Promise.resolve(router.refresh());
@@ -79,7 +64,7 @@ export function useVisibleRouteRefresh(intervalMs: number | null, readAt: number
       });
     }, delay);
     return () => clearTimeout(tick);
-  }, [intervalMs, pending, readAt, router, startTransition, visible]);
+  }, [clock, intervalMs, pending, readAt, router, startTransition, visible]);
 
-  return enabled && unavailableAt === readAt;
+  return enabled && readAt !== null && unavailableAt === readAt;
 }
