@@ -508,7 +508,7 @@ export function validateRemoteAccessConfig(config: RemoteAccessConfig): { ok: tr
     if (config.fields.PDPP_BIND_HOST !== "127.0.0.1") {
       return { ok: false, message: "Remote access must keep PDPP_BIND_HOST at 127.0.0.1." }
     }
-    return { ok: true, config: offRemoteAccessConfig() }
+    return { ok: true, config: { ...offRemoteAccessConfig(), console_port: config.console_port ?? null } }
   }
   if (config.posture === "my_devices_only") {
     return validateMyDevicesOnlyConfig(config)

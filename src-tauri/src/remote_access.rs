@@ -820,7 +820,12 @@ pub(crate) fn validate_remote_access_config(
             if config.fields.bind_host != LOOPBACK_BIND_HOST {
                 return Err("Remote access must keep PDPP_BIND_HOST at 127.0.0.1".to_string());
             }
-            Ok(off_remote_access_config())
+            // The pinned port is where this computer opens the console, so
+            // it holds without remote access too.
+            Ok(RemoteAccessConfig {
+                console_port: config.console_port,
+                ..off_remote_access_config()
+            })
         }
         RemoteAccessPosture::MyDevicesOnly => validate_my_devices_only_config(config),
         RemoteAccessPosture::PublicUrl => {
@@ -1599,6 +1604,15 @@ mod tests {
         };
         let validated = validate_remote_access_config(config).expect("off config is valid");
         assert_eq!(validated.tunnel_error, None);
+    }
+
+    #[test]
+    fn a_pinned_console_port_is_kept_while_remote_access_is_off() {
+        let pinned = RemoteAccessConfig {
+            console_port: Some(7700),
+            ..off_remote_access_config()
+        };
+        assert_eq!(validate_remote_access_config(pinned.clone()), Ok(pinned));
     }
 
     #[test]
