@@ -655,7 +655,11 @@ test("Upcoming-only Load more: a head read in another order than its trail is re
 
 test("Upcoming without a total: a search by words shows no number until the list is complete", async () => {
   // The server leaves `upcoming_total` out when it did not read every upcoming record.
-  const withoutTotal = ({ upcoming_total: _, ...page }: ExploreTimelinePage): ExploreTimelinePage => page;
+  const withoutTotal = (page: ExploreTimelinePage): ExploreTimelinePage => {
+    const copy = { ...page };
+    delete copy.upcoming_total;
+    return copy;
+  };
   const load = async (params: { ucursors?: string }, pages: [string, ExploreTimelinePage][]) =>
     assembleExplorerData(
       { ...params, q: "u1", search_sort: "recent" },
