@@ -204,7 +204,18 @@ async function waitForTcpPort(child: ChildProcess, port: number): Promise<void> 
 }
 
 async function publishReferenceReadiness(child: ChildProcess, readyFile: string, attempt: string): Promise<void> {
-  await Promise.all([waitForTcpPort(child, 7662), waitForTcpPort(child, 7663)]);
+  // Said once and nothing is stopped: a store that is still being prepared must not be interrupted.
+  const deadlineSeconds = referenceStartupDeadlineSeconds();
+  const overdue = setTimeout(() => {
+    console.error(
+      `[core] the reference server has not opened ports 7662 and 7663 after ${String(deadlineSeconds)} seconds; still waiting. The dashboard cannot show data until it does. Look for its last message above.`
+    );
+  }, deadlineSeconds * 1000);
+  try {
+    await Promise.all([waitForTcpPort(child, 7662), waitForTcpPort(child, 7663)]);
+  } finally {
+    clearTimeout(overdue);
+  }
   writeFileSync(readyFile, `${JSON.stringify({ attempt })}\n`, { mode: 0o600 });
   console.log("[core] reference services ready; dashboard requests can now be served");
 }
