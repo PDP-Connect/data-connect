@@ -10,6 +10,7 @@
 
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
+  isSignInCapture,
   type ConnectorManifestLike,
   expectedStaticSecretCredentialKind,
   type StaticSecretSetupField,
@@ -313,6 +314,8 @@ interface StaticSecretCredentialContract {
   readonly fields: readonly StaticSecretSetupField[];
   /** Block-level `credential_capture.required` — see `validateBundledSecret`'s doc. */
   readonly required: boolean;
+  /** False for an optional extra, which is not how the source signs in. */
+  readonly signIn: boolean;
 }
 
 async function staticSecretCredentialContract(
@@ -322,7 +325,9 @@ async function staticSecretCredentialContract(
   const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
   const credentialKind = expectedStaticSecretCredentialKind(connectorId, manifest);
   const capture = staticSecretCredentialCaptureFromManifest(manifest);
-  return credentialKind && capture ? { credentialKind, fields: capture.fields, required: capture.required } : null;
+  return credentialKind && capture
+    ? { credentialKind, fields: capture.fields, required: capture.required, signIn: isSignInCapture(capture) }
+    : null;
 }
 
 function projectCredentialMetadata(meta: CredentialMetadata): Record<string, unknown> {
@@ -854,6 +859,27 @@ async function validateCredentialKind(
     );
     return null;
   }
+  // A source signed in at the service keeps that sign-in where this value would go.
+  const target = contract.signIn
+    ? null
+    : await ctx.createRequestConnectorInstanceStore?.().get(namespace.connectorInstanceId);
+  if (staticSecretBindingRecord(target?.sourceBinding)?.kind === "provider_auth_account") {
+    await emitCaptureAudit(ctx, req, res, {
+      connectionId: namespace.connectorInstanceId,
+      connectorId: namespace.connectorId,
+      credentialKind,
+      error: errWithCode("static_secret_setup_not_saved"),
+      outcome: "failed",
+      ownerSubjectId,
+    });
+    ctx.pdppError(
+      res,
+      409,
+      "static_secret_setup_not_saved",
+      "This data source signs in at the service itself, so DataConnect can’t save these values here. Nothing was saved."
+    );
+    return null;
+  }
   // Fail closed before probing when the instance-level credential key
   // provider is missing: there is no point validating a credential we
   // cannot store, and this preserves the existing 503
@@ -1165,17 +1191,18 @@ async function storeAndRespond(
     ownerSubjectId: string;
     probedIdentity: { detail: string | null; identity: string } | null;
     secret: string;
+    signIn: boolean;
   }
 ): Promise<void> {
   // A recovered fragment never collects again: refuse before any credential is written to it.
-  if (typeof ctx.createRequestConnectorInstanceStore === "function") {
-    const target = await ctx.createRequestConnectorInstanceStore().get(args.namespace.connectorInstanceId);
-    if (target) assertNotRecoveredFragment(args.namespace.connectorInstanceId, "any", target.sourceBinding);
-  }
+  const target = await ctx.createRequestConnectorInstanceStore?.().get(args.namespace.connectorInstanceId);
+  if (target) assertNotRecoveredFragment(args.namespace.connectorInstanceId, "any", target.sourceBinding);
+  // Only a sign-in wakes a paused source: an extra leaves it paused and starts no sync.
+  const staysPaused = !args.signIn && target?.status === "paused";
   // Checked BEFORE the credential write: the resume+sync decision is keyed on
   // the row's state at request time, not on anything the capture itself
   // changes (capture never touches status or source_binding.kind).
-  const wasPausedHistoricalArchive = await isPausedHistoricalArchiveTarget(ctx, args.namespace);
+  const wasPausedHistoricalArchive = !staysPaused && (await isPausedHistoricalArchiveTarget(ctx, args.namespace));
   const store = ctx.createRequestConnectorInstanceCredentialStore();
   const previous = await store.getMetadata(args.namespace.connectorInstanceId);
   const now = ctx.now ? ctx.now() : new Date().toISOString();
@@ -1195,9 +1222,12 @@ async function storeAndRespond(
     },
   });
   ctx.invalidateConnectorSummariesCache?.();
-  const resumed = await resumePausedConnectionAfterCredentialCapture(ctx, args.namespace.connectorInstanceId, now);
+  const resumed =
+    !staysPaused && (await resumePausedConnectionAfterCredentialCapture(ctx, args.namespace.connectorInstanceId, now));
   const rotated = Boolean(previous);
-  const autoResume = await autoResumeAfterCredentialCapture(ctx, args.namespace, metadata, args.ownerSubjectId);
+  const autoResume = staysPaused
+    ? null
+    : await autoResumeAfterCredentialCapture(ctx, args.namespace, metadata, args.ownerSubjectId);
   const archiveResume: ArchiveResumeAndSyncResult = wasPausedHistoricalArchive
     ? await resumeArchiveConnectionAfterCapture(ctx, args.namespace, args.ownerSubjectId, autoResume)
     : { kind: "skipped" };
@@ -1439,6 +1469,7 @@ async function runStaticSecretCredentialCapture(
     ownerSubjectId,
     probedIdentity,
     secret,
+    signIn: contract.signIn,
   });
 }
 

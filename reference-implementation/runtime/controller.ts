@@ -4954,7 +4954,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // undeclared provider-account secret. A `null` return means either the
     // connector is not static-secret-backed or this browser-session source has
     // no optional stored login credential.
-    const markKeyIfRefused = await noteSavedKey(opts.savedKeyStore, connectorInstanceId, (message) =>
+    const markKeyIfRefused = await noteSavedKey(opts.savedKeyStore, connectorInstanceId, manifest, (message) =>
       log.warn?.(
         `[controller] could not check or mark the saved key of ${connectorId} (connection=${connectorInstanceId}): ${message}`
       )

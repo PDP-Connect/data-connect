@@ -1805,9 +1805,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   async function resolveLaunchCredentials(
     connectorId: string,
     connectorInstanceId: string,
-    ownerSubjectId: string
+    ownerSubjectId: string,
+    manifest: SchedulerManifest
   ): Promise<{ env: Record<string, string> | null; markKeyIfRefused: MarkKeyIfRefused } | { failure: unknown }> {
-    const markKeyIfRefused = await noteSavedKey(savedKeyStore, connectorInstanceId, (message) =>
+    const markKeyIfRefused = await noteSavedKey(savedKeyStore, connectorInstanceId, manifest, (message) =>
       createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId: null }).warn(
         "could not check or mark the saved key of a scheduled run",
         { err: message }
@@ -1964,7 +1965,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return null;
     }
 
-    const credentials = await resolveLaunchCredentials(connectorId, connectorInstanceId, ownerSubjectId);
+    const credentials = await resolveLaunchCredentials(connectorId, connectorInstanceId, ownerSubjectId, manifest);
     if (!(await stillAdmitted())) {
       return null;
     }

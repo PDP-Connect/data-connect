@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { noteSavedKey } from "../runtime/refused-saved-key.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceCredentialStore, createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
@@ -47,7 +48,7 @@ function manifest(id: string, kind: string, fields: ReturnType<typeof field>[]) 
   };
 }
 
-async function extraIsSaved(backend: { databaseUrl?: string }): Promise<void> {
+async function extraIsSaved(backend: { databaseUrl?: string }, autoResume = false): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-saved-extra-"));
   const previousKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
   process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "synthetic-key-for-this-test-only";
@@ -57,7 +58,7 @@ async function extraIsSaved(backend: { databaseUrl?: string }): Promise<void> {
     ownerAuthPassword: "",
     quiet: true,
     rsPort: 0,
-    staticSecretAutoResume: false,
+    staticSecretAutoResume: autoResume,
     ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" as const } : { dbPath: join(dir, "pdpp.sqlite") }),
   });
   try {
@@ -71,7 +72,7 @@ async function extraIsSaved(backend: { databaseUrl?: string }): Promise<void> {
     }
     const instances = backend.databaseUrl ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
     const keys = backend.databaseUrl ? createPostgresConnectorInstanceCredentialStore() : createSqliteConnectorInstanceCredentialStore();
-    const source = async (connectorId: string, name: string, kind: string, status: "active" | "draft"): Promise<string> => {
+    const source = async (connectorId: string, name: string, kind: string, status: "active" | "draft" | "paused"): Promise<string> => {
       const id = `cin_${name}`;
       await instances.upsert({
         connectorId, connectorInstanceId: id, createdAt: NOW, displayName: name, ownerSubjectId: "owner_local",
@@ -89,6 +90,23 @@ async function extraIsSaved(backend: { databaseUrl?: string }): Promise<void> {
     assert.equal(await signIn(SIGN_IN), true);
 
     const values = { folder: FOLDER, key: "synthetic-key" };
+    // An extra is no sign-in: saving one neither wakes a paused source nor starts a sync. A sign-in does wake it.
+    const paused = await source(EXTRA, "paused", "browser_collector", "paused");
+    const kept = await save(paused, "secret_bundle", values, { folder: FOLDER });
+    assert.equal(kept.status, 201, JSON.stringify(kept.body));
+    assert.equal((await instances.get(paused))?.status, "paused");
+    assert.equal(kept.body.resumed_from_paused, undefined);
+    assert.equal(kept.body.auto_resume, null);
+    if (autoResume) return;
+    const asleep = await source(SIGN_IN, "sign-in-paused", "browser_collector", "paused");
+    const woken = await save(asleep, "username_password", { password: "synthetic" }, {});
+    assert.equal(woken.body.resumed_from_paused, true, JSON.stringify(woken.body));
+
+    // A source signed in at the service keeps that sign-in where an extra would go.
+    const account = await source(EXTRA, "account", "provider_auth_account", "active");
+    const refused = await save(account, "secret_bundle", values, {});
+    assert.equal(code(refused), "static_secret_setup_not_saved", JSON.stringify(refused.body));
+    assert.equal(await keys.getMetadata(account), null);
     for (const [name, kind, status] of [["draft", "browser_enrollment_shell", "draft"], ["active", "browser_collector", "active"]] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: one source after another
       const id = await source(EXTRA, name, kind, status);
@@ -116,6 +134,27 @@ async function extraIsSaved(backend: { databaseUrl?: string }): Promise<void> {
     rmSync(dir, { force: true, recursive: true });
   }
 }
+
+test("a sync that is refused marks a saved sign-in, never an extra", async () => {
+  for (const [kind, marked] of [["secret_bundle", 0], ["username_password", 1]] as const) {
+    let marks = 0;
+    const store = {
+      getMetadata: () => Promise.resolve({ fingerprint: "saved" }),
+      markRejected: () => {
+        marks += 1;
+        return Promise.resolve(null);
+      },
+    } as unknown as Parameters<typeof noteSavedKey>[0];
+    // biome-ignore lint/performance/noAwaitInLoops: one kind after another
+    const markKeyIfRefused = await noteSavedKey(store, "cin_stand_in", manifest(EXTRA, kind, [field("key", true, true)]) as unknown as Parameters<typeof noteSavedKey>[2], () => undefined);
+    await markKeyIfRefused({ env: { STAND_IN_KEY: "synthetic" }, result: { connector_error: { code: "credential_rejected" } } });
+    assert.equal(marks, marked, kind);
+  }
+});
+
+test("saving an extra on a paused source starts nothing", async () => {
+  await extraIsSaved({}, true);
+});
 
 test("an optional extra is saved for a browser source, set up or not (SQLite)", async () => {
   await extraIsSaved({});
