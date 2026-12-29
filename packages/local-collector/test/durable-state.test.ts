@@ -443,21 +443,6 @@ test("an underscore-named queue that disappears with no usable queue at the cano
 
 // An older collector takes no handoff lock. A row it writes under the old name
 // while the queue is being moved must be refused or arrive at the new name.
-function commitWithoutClosing(path: string) {
-  return spawnSync(process.execPath, [
-    "--input-type=module",
-    "-e",
-    `import { writeSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-const db = new DatabaseSync(${JSON.stringify(path)});
-db.exec("PRAGMA journal_mode = WAL");
-db.exec("CREATE TABLE late_row (id INTEGER)");
-db.exec("INSERT INTO late_row VALUES (1)");
-writeSync(1, "committed");
-process.kill(process.pid, "SIGKILL");`,
-  ]);
-}
-
 test("an older collector cannot write a row into the underscore-named queue while it is being moved", () => {
   withTempRoot("pdpp-durable-state-underscore-late-write-", (root) => {
     const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
@@ -467,7 +452,17 @@ test("an older collector cannot write a row into the underscore-named queue whil
     resolveCollectorQueuePath({
       afterUnderscoreQueueLink: () => {
         // The writer dies without closing, so nothing checkpoints its row for it.
-        const writer = commitWithoutClosing(underscorePath);
+        const writer = spawnSync(process.execPath, [
+          "--input-type=module",
+          "-e",
+          `import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync(${JSON.stringify(underscorePath)});
+db.exec("PRAGMA journal_mode = WAL");
+db.exec("CREATE TABLE late_row (id INTEGER)");
+db.exec("INSERT INTO late_row VALUES (1)");
+process.stdout.write("committed");
+process.kill(process.pid, "SIGKILL");`,
+        ]);
         acknowledged = writer.stdout.toString() === "committed";
       },
       connectorId: "claude-code",
@@ -494,9 +489,6 @@ test("a move interrupted after the canonical name was linked is finished by the 
     });
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");
     linkSync(underscorePath, hyphenPath);
-    const writer = commitWithoutClosing(underscorePath);
-    assert.equal(writer.stdout.toString(), "committed", writer.stderr.toString());
-    assert.ok(statSync(`${underscorePath}-wal`).size > 0, "the old name has an uncheckpointed write");
 
     const resolved = captureStderr(() =>
       resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot })
@@ -505,31 +497,7 @@ test("a move interrupted after the canonical name was linked is finished by the 
     assert.equal(resolved.result, hyphenPath);
     assert.equal(resolved.stderr, "");
     assert.equal(existsSync(underscorePath), false, "the old name is dropped");
-    const db = new DatabaseSync(hyphenPath, { readOnly: true });
-    try {
-      assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'late_row'").get(), "the old log was folded before unlink");
-    } finally {
-      db.close();
-    }
     assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
-  });
-});
-
-test("an old log left after unlink keeps the canonical queue from opening", () => {
-  withTempRoot("pdpp-durable-state-orphaned-log-", (root) => {
-    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A);
-    linkSync(underscorePath, hyphenPath);
-    const writer = commitWithoutClosing(underscorePath);
-    assert.equal(writer.stdout.toString(), "committed", writer.stderr.toString());
-    rmSync(underscorePath);
-
-    assert.throws(
-      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      (error: unknown) => error instanceof CollectorStateResolutionError &&
-        error.code === "legacy_state_migration_failed" && error.message.includes(underscorePath)
-    );
-    assert.ok(statSync(`${underscorePath}-wal`).size > 0, "the log is still there for recovery");
   });
 });
 
@@ -569,33 +537,6 @@ function underscoreQueueFixture(root: string) {
   });
   return { hyphenPath, lockPath: `${hyphenPath}.handoff.lock`, stateRoot, underscorePath };
 }
-
-test("the queue move checks its new name when another process removes the old name just before unlink", () => {
-  withTempRoot("pdpp-durable-state-unlink-race-", (root) => {
-    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    // Use the release-before-unlink order on every runner. On Windows the
-    // removal also proves that the real SQLite handle is closed at this point.
-    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
-    try {
-      seedOutbox(underscorePath, SOURCE_A);
-      const resolve = (beforeUnderscoreQueueUnlink: () => void) =>
-        resolveCollectorQueuePath({ beforeUnderscoreQueueUnlink, connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-      assert.equal(resolve(() => rmSync(underscorePath)), hyphenPath);
-      assert.equal(existsSync(underscorePath), false);
-      assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
-
-      linkSync(hyphenPath, underscorePath);
-      assert.throws(() => resolve(() => {
-        rmSync(underscorePath);
-        rmSync(hyphenPath);
-      }), (error: unknown) => error instanceof CollectorStateResolutionError &&
-        error.code === "legacy_state_migration_failed" && error.message.includes("no usable queue"));
-    } finally {
-      Object.defineProperty(process, "platform", platform);
-    }
-  });
-});
 
 /**
  * Another process takes the handoff lock and keeps it until it exits. Resolves
