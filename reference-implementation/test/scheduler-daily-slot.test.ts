@@ -246,6 +246,15 @@ async function retryCases(t: TestContext, store: SchedulerStore, base: Scheduler
         await boot("busy");
         assert.equal(writes, 0);
         assert.deepEqual(records, ["skipped"], "one wait across restarts");
+        // The clock moved back between a wait and a later attempt.
+        await store.appendRunHistory({ ...row, runId: instance + "-later", completedAt: iso(at + 2) });
+        await boot("missing");
+        assert.deepEqual(records, ["skipped", "skipped"], "an attempt opens a new wait even with an older timestamp");
+        await store.appendRunHistory({ ...row, runId: instance + "-again", completedAt: iso(at + 3) });
+        await store.appendRunHistory({ ...row, runId: instance + "-ahead", status: "skipped",
+          error: "browser_surface_unavailable: deferred", completedAt: iso(Date.now() + DAY) });
+        await boot("busy");
+        assert.deepEqual(records, ["skipped", "skipped"], "a wait remains visible after a clock rollback");
       }
       if (fault === "write error") {
         await boot("ready");

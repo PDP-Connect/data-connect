@@ -1653,7 +1653,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     );
     // Hydration deliberately leaves out skips. Look up the last wait
     // or attempt separately so it never takes a failure's history slot.
-    const stored = await schedulerStore?.getLatestSettledRunHistoryForProductByConnectionId?.(key, nowIso(), BROWSER_WAIT_PREFIX);
+    const stored = await schedulerStore?.getLatestSettledRunHistoryForProductByConnectionId?.(key, undefined, BROWSER_WAIT_PREFIX);
     if (stored ? isBrowserWait(stored) : latest && isBrowserWait(latest)) return MANAGED_DISPATCH_DROPPED;
     if (!(await stillAdmitted())) return MANAGED_DISPATCH_DROPPED;
     return recordAndNotifyDurably(buildBrowserSurfaceUnavailableSkip(connectorId, reason, key));

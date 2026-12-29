@@ -311,7 +311,7 @@ export interface SchedulerStore {
     connectorInstanceId: string,
     /** Leaves out rows that ended after this instant: the clock was set back since they were written. */
     endedBy?: string,
-    /** If supplied, include only skips with this prefix alongside actual attempts. */
+    /** If supplied, read attempts and these skips in insertion order, even after clock changes. */
     skipPrefix?: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   /** Exact product run-history lookup fenced by the addressed connection. */
@@ -1041,7 +1041,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
              AND status <> 'running'
              AND (? IS NULL OR COALESCE(completed_at, started_at) <= ?)
              AND (? IS NULL OR status <> 'skipped' OR substr(error, 1, length(?)) = ?)
-           ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+           ORDER BY ${skipPrefix === undefined ? "COALESCE(completed_at, started_at) DESC, " : ""}id DESC
            LIMIT 1`,
           [connectorInstanceId, endedBy ?? null, endedBy ?? null, skipPrefix ?? null, skipPrefix ?? null, skipPrefix ?? null]
         ),
@@ -1664,7 +1664,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            AND status <> 'running'
            AND ($2::text IS NULL OR COALESCE(completed_at, started_at) <= $2::text)
            AND ($3::text IS NULL OR status <> 'skipped' OR LEFT(error, LENGTH($3)) = $3)
-         ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+         ORDER BY ${skipPrefix === undefined ? "COALESCE(completed_at, started_at) DESC, " : ""}id DESC
          LIMIT 1`,
         [connectorInstanceId, endedBy ?? null, skipPrefix ?? null]
       );
