@@ -46,17 +46,20 @@ interface UpdateReadOptions {
   deadlineMs?: number;
 }
 
-/** Neither optional question can use up the time available to check the release. */
+/**
+ * Neither optional question can use up the time available to check the release. The switch is asked before the list is
+ * refreshed, so it gets one third; the names are read beside the refresh and get two.
+ */
 export function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_MS, ...options }: UpdateReadOptions = {}) {
-  return withinDeadline(readPackagesAndAccounts(options, Math.floor(deadlineMs * 2 / 3)), deadlineMs);
+  return withinDeadline(readPackagesAndAccounts(options, Math.floor(deadlineMs / 3)), deadlineMs);
 }
 
-async function readPackagesAndAccounts({ connectorId, exactFamilies }: UpdateReadOptions, optionalMs: number) {
+async function readPackagesAndAccounts({ connectorId, exactFamilies }: UpdateReadOptions, thirdMs: number) {
   const packages = getConnectorInstallSnapshot({ preferKept: true });
-  const accounts = readServerData(withinDeadline(packages.then(readAccountNames), optionalMs), () => true);
+  const accounts = readServerData(withinDeadline(packages.then(readAccountNames), thirdMs * 2), () => true);
   const [kept, autoUpdate] = await Promise.all([
     packages,
-    withinDeadline(getConnectorAutoUpdate(), optionalMs).catch(() => null),
+    withinDeadline(getConnectorAutoUpdate(), thirdMs).catch(() => null),
   ]);
   // The kept list can predate a hold or still call the installed version latest.
   // In either case check the same list as Settings, within the original deadline.

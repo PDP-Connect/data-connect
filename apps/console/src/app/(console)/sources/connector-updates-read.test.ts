@@ -15,11 +15,14 @@ let keptSnapshot: ConnectorInstallSnapshot | undefined;
 let freshSnapshot: ConnectorInstallSnapshot | undefined;
 let autoUpdate: ReturnType<typeof parseConnectorAutoUpdate> = null;
 let autoPending = false;
+let freshAfterMs = 0;
 let accounts: "ready" | "failed" | "pending" = "ready";
 const updatesRead = (async () => {
   mock.module("../lib/connector-install-client.ts", {
-    exports: { getConnectorAutoUpdate: async () => autoPending ? neverSettles : autoUpdate, getConnectorInstallSnapshot: async ({ preferKept }: { preferKept?: boolean }) =>
-      (preferKept ? keptSnapshot : freshSnapshot) ?? neverSettles },
+    exports: { getConnectorAutoUpdate: async () => autoPending ? neverSettles : autoUpdate, getConnectorInstallSnapshot: async ({ preferKept }: { preferKept?: boolean }) => {
+      if (!preferKept && freshAfterMs) await new Promise((resolve) => setTimeout(resolve, freshAfterMs));
+      return (preferKept ? keptSnapshot : freshSnapshot) ?? neverSettles;
+    } },
   });
   mock.module("../lib/ref-client.ts", {
     exports: {
@@ -122,7 +125,24 @@ test("a matching hold survives a large catalog and a removed account of the same
     autoPending = true;
     const unknown = await buildSourceUpdateModel("northwind", "Work", () => readConnectorUpdates({ deadlineMs: 50 }));
     assert.deepEqual(unknown, { ...model, held: null }, "a slow setting still offers Update without promising an automatic install");
+    // The setting hangs and the kept list is out of date: the refresh still gets half of the time.
+    freshSnapshot = newest;
+    keptSnapshot = {
+      ...newest, catalogNotFresh: { fetchedAt: null },
+      catalog: [...others, { ...target, digest: newest.status[0]!.digest, version: "0.1.30" }],
+    };
+    freshAfterMs = 150;
+    const settled = () => new Promise((resolve) => setImmediate(resolve));
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const both = buildSourceUpdateModel("northwind", "Work", () => readConnectorUpdates({ connectorId: "northwind", deadlineMs: 300 }));
+    for (let passed = 0; passed < 300; passed += 50) {
+      await settled();
+      mock.timers.tick(50);
+    }
+    assert.deepEqual(await both, { ...model, held: null });
   } finally {
+    mock.timers.reset();
+    freshAfterMs = 0;
     freshSnapshot = undefined;
     accounts = "ready";
     keptSnapshot = undefined;
