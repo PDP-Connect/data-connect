@@ -658,10 +658,22 @@ test("a service that was unavailable is not a wait on the maintainers", () => {
   const base = { connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(unavailable), rendered_verdict: verdict("Can’t collect", [maintainerAction]) };
   const withSchedule = sourceStatusWords(source({ ...base, schedule: automaticSchedule }), { now: NOW });
   assert.equal(withSchedule.words, "Steam was not available.");
-  assert.deepEqual(withSchedule.action, { kind: "sync_now", label: "Try again", filled: true });
+  assert.deepEqual(withSchedule.action, { kind: "sync_now", label: "Try again", filled: false });
   const manual = sourceStatusWords(source(base), { now: NOW });
   assert.equal(manual.words, "Steam was not available.");
-  assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: true });
+  assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: false });
+});
+
+test("a service under maintenance leaves a retry without asking the owner to sign in", () => {
+  const value = source({
+    last_run: failedRun({ code: "login_page_unavailable", message: "The service is down for scheduled maintenance." }),
+    manual_start: { admitted: true },
+    schedule: null,
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.needsYou, false);
+  assert.deepEqual(answer.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.match(answer.sentence.text, /was not available/u);
 });
 
 test("a scheduled retry keeps the cause of an unavailable service", () => {
@@ -824,7 +836,7 @@ test("the credential kind is read from a manifest the way the server reads it: k
 
 // Closing judge, round 6 (F5, F16): one label and one action for "run it again after a failure".
 test("every failed state offers the same retry action, scheduled or not", () => {
-  const retry = { kind: "sync_now", label: "Try again", filled: true };
+  const retry = { kind: "sync_now", label: "Try again", filled: false };
   const failed = source({ last_run: { ...(source({}).last_run as object), status: "failed", failure_reason: "upstream_unavailable" } as never, schedule: { enabled: true, effective_mode: "automatic", interval_seconds: 3600 } as never });
   assert.deepEqual(sourceStatusWords(failed, { now: NOW }).action, retry);
 });

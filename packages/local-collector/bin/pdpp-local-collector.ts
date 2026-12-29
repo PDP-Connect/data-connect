@@ -60,7 +60,7 @@ import {
   collectorStateDirectory,
   defaultCollectorStateRoot,
   releaseMigrationLock,
-  resolveCollectorQueuePath,
+  resolveCollectorQueue,
 } from "../src/durable-state.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV, CollectorCustomCommandRefusedError, CollectorUsageError } from "../src/errors.ts";
 import { ANOTHER_RUN_NOTE, MORE_HISTORY_NOTE, sampleRunNote } from "../src/sample-run-note.ts";
@@ -850,6 +850,7 @@ export async function runCollectorOnce(options: CliOptions): Promise<CollectorRu
   const controller = new AbortController();
   const removeInterruptHandlers = installInterruptAbort(controller);
   try {
+    const queue = resolveOutbox(options);
     return await runCollectorConnector({
       abortSignal: controller.signal,
       baseUrl: options.baseUrl,
@@ -861,7 +862,8 @@ export async function runCollectorOnce(options: CliOptions): Promise<CollectorRu
       ...(options.maxEnqueuedBatchesPerRun === undefined
         ? {}
         : { outboxPolicy: { maxEnqueuedBatchesPerRun: options.maxEnqueuedBatchesPerRun } }),
-      queuePath: resolveOutboxPath(options),
+      queuePath: queue.path,
+      requireExistingQueue: queue.mustExist,
       ...(options.runId ? { runId: options.runId } : {}),
       sourceInstanceId: options.sourceInstanceId,
     });
@@ -930,6 +932,7 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
   let skippedScanForBacklog = false;
   let stoppedAtRunLimit = false;
   try {
+    const queue = resolveOutbox(options);
     const result = await runCollectorConnector({
       abortSignal: controller.signal,
       baseUrl: options.baseUrl,
@@ -938,7 +941,8 @@ export async function runCollectorSample(options: CliOptions): Promise<SampleRun
       deviceToken: options.deviceToken,
       executionRoot: resolveExecutionRoot(spec),
       onMessage,
-      queuePath: resolveOutboxPath(options),
+      queuePath: queue.path,
+      requireExistingQueue: queue.mustExist,
       ...(options.runId ? { runId: options.runId } : {}),
       sourceInstanceId: options.sourceInstanceId,
     });
@@ -2280,7 +2284,7 @@ export function readLocalOutboxDeadLetterErrorSummary(
   if (!existsSync(dbPath)) {
     return null;
   }
-  const outbox = new LocalDeviceOutbox({ path: dbPath });
+  const outbox = new LocalDeviceOutbox({ path: dbPath, mustExist: true });
   try {
     const summary = outbox.deadLetterErrorSummary(
       options.sourceInstanceId ? { sourceInstanceId: options.sourceInstanceId } : {}
@@ -2332,7 +2336,7 @@ export function retryLocalOutboxDeadLetters(options: CliOptions): RetryDeadLette
     };
   }
 
-  const outbox = new LocalDeviceOutbox({ path: dbPath });
+  const outbox = new LocalDeviceOutbox({ path: dbPath, mustExist: true });
   try {
     const statusBefore = summaryCounts(
       outbox.summary(options.sourceInstanceId ? { sourceInstanceId: options.sourceInstanceId } : {})
@@ -3486,7 +3490,7 @@ export function pruneSentOutboxRows(options: CliOptions): PruneSentOutput {
     };
   }
 
-  const outbox = new LocalDeviceOutbox({ path: dbPath });
+  const outbox = new LocalDeviceOutbox({ path: dbPath, mustExist: true });
   try {
     const statusBefore = summaryCounts(
       outbox.summary(options.sourceInstanceId ? { sourceInstanceId: options.sourceInstanceId } : {})
@@ -3633,7 +3637,7 @@ export function compactOutbox(options: CliOptions): CompactOutput {
     };
   }
 
-  const outbox = new LocalDeviceOutbox({ path: dbPath });
+  const outbox = new LocalDeviceOutbox({ path: dbPath, mustExist: true });
   try {
     const pageStats = outbox.pageStats();
     const nonSucceeded = outbox.countNonSucceeded();
@@ -4210,7 +4214,11 @@ function parseCsv(value: string): string[] {
 }
 
 function resolveOutboxPath(options: CliOptions): string {
-  return resolveCollectorQueuePath({
+  return resolveOutbox(options).path;
+}
+
+function resolveOutbox(options: CliOptions): ReturnType<typeof resolveCollectorQueue> {
+  return resolveCollectorQueue({
     configuredPath: options.queuePath,
     configuredPathIsExplicit: hasExplicitQueuePath(options),
     connectorId: options.connector ? normalizeConnectorId(options.connector) : null,
@@ -4294,7 +4302,7 @@ function accountingOf(fact: StoredTerminalFact): "clean" | "owed" | "unknown" {
 }
 
 function readOutboxInspection(path: string, sourceInstanceId: string | undefined): LocalOutboxInspection {
-  const outbox = new LocalDeviceOutbox({ path });
+  const outbox = new LocalDeviceOutbox({ path, mustExist: true });
   try {
     const summary = outbox.summary(sourceInstanceId ? { sourceInstanceId } : {});
     if (!sourceInstanceId) {

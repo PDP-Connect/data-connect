@@ -15,8 +15,8 @@ import type { LocalDeviceOutbox, LocalDeviceOutboxKind } from "./local-device-ou
  * backlog queued before an upgrade would be resent and rejected forever.
  *
  * This is the one place that rewrites stored payloads. The same legacy
- * spelling names the queue file that `migrateUnderscoreSpelledQueue` in
- * `@pdpp/local-collector` renames once; both derive it as
+ * spelling identifies an existing queue that `@pdpp/local-collector`
+ * can open in place. Both derive it as
  * `replaceAll("-", "_")`, never from a list.
  */
 

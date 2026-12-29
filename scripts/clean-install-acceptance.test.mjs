@@ -12,6 +12,7 @@ import {
   UNIFIED_DB,
   checkOnce,
   readConsolePort,
+  waitForAcceptance,
 } from "./clean-install-acceptance.mjs"
 
 function fakeConsole(overrides = {}) {
@@ -110,6 +111,40 @@ describe("clean-install acceptance", () => {
     })
     const { failures } = await checkOnce(dir, { logFile })
     expect(failures.join()).toContain("AS metadata via console")
+  })
+
+  it.each([
+    ["/", "console", false],
+    ["/.well-known/oauth-authorization-server", "AS metadata via console", true],
+  ])("stops at the deadline when %s stops answering", async (route, expected, sendHeaders) => {
+    let finished = false
+    let resourceRequested = false
+    await startConsole({
+      [route]: res => {
+        if (sendHeaders) {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.write('{"issuer":')
+        }
+        const guard = setTimeout(() => {
+          finished = true
+          res.destroy()
+        }, 50)
+        res.on("close", () => clearTimeout(guard))
+      },
+      "/.well-known/oauth-protected-resource": res => {
+        resourceRequested = true
+        res.end("{}")
+      },
+    })
+    const { failures } = await waitForAcceptance(dir, {
+      logFile,
+      timeoutMs: 25,
+      intervalMs: 10,
+      log: () => {},
+    })
+    expect(failures.join()).toContain(expected)
+    expect(finished).toBe(false)
+    expect(resourceRequested).toBe(false)
   })
 
   it("rejects an install whose owner credential failed to load", async () => {

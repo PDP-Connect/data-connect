@@ -520,6 +520,7 @@ export interface ProgressEvidence {
  *                             more urgent defect).
  */
 export interface ScheduleEvidence {
+  readonly automaticRetryAt?: string | null;
   readonly hasPriorSuccess: boolean;
   readonly mode: "manual" | "scheduled-active" | "scheduled-disabled";
 }
@@ -2571,6 +2572,7 @@ function buildForwardStatement(
   actions: readonly RequiredAction[],
   snapshot: ConnectionHealthSnapshot,
   progress: ProgressEvidence | null,
+  scheduleEvidence: ScheduleEvidence | null,
   streams: readonly StreamRollup[] = []
 ): string {
   const primary = actions[0] ?? null;
@@ -2604,6 +2606,23 @@ function buildForwardStatement(
   if (primary?.kind === "wait" && primary.remediation?.cause === "transient_upload_failure") {
     return primary.remediation.summary;
   }
+  const outage = snapshot.conditions.find(
+    (condition) => condition.current && condition.status === "false" &&
+      condition.type === "RetryPolicyClear" && condition.reason === "upstream_unavailable"
+  );
+  if (outage) {
+    const scheduled = scheduleEvidence
+      ? scheduleEvidence.mode === "scheduled-active"
+      : snapshot.conditions.some((condition) =>
+        condition.current && condition.type === "ScheduleEligible" && condition.status === "true"
+      );
+    const projectedRetry = scheduleEvidence?.automaticRetryAt;
+    const nextFromHealth = scheduled && outage.severity !== "blocked" ? snapshot.next_attempt_at : null;
+    const next = projectedRetry === undefined ? nextFromHealth : projectedRetry;
+    const planned = plannedTryStatement(next);
+    if (planned) return `The service is unavailable. ${planned}`;
+    return "The service is unavailable. Try again when it’s back.";
+  }
 
   switch (disposition) {
     case "checking":
@@ -2635,6 +2654,9 @@ function buildForwardStatement(
 function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, streams: readonly StreamRollup[]): string {
   if (snapshot.axes.outbox === "active") {
     return "DataConnect on that computer is uploading saved records.";
+  }
+  if (snapshot.state === "blocked") {
+    return "DataConnect can’t sync this source right now.";
   }
   if (freshnessNotApplicable(snapshot)) {
     return "This one-time import finished. There is nothing left to run.";
@@ -2686,14 +2708,13 @@ function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, stream
     return "The connector reports it collected everything. PDP Connect has not independently checked that.";
   }
   if (snapshot.state === "cooling_off" && !snapshot.badges.syncing) {
-    return plannedTryStatement(snapshot) ?? "The next try is planned.";
+    return plannedTryStatement(snapshot.next_attempt_at) ?? "The next try is planned.";
   }
   return "Current and collecting normally.";
 }
 
 /** The planned retry, when the snapshot holds its time. */
-function plannedTryStatement(snapshot: ConnectionHealthSnapshot): string | null {
-  const iso = snapshot.next_attempt_at;
+function plannedTryStatement(iso: string | null): string | null {
   const day = shortMonthDay(iso);
   if (!(iso && day)) {
     return null;
@@ -2703,7 +2724,7 @@ function plannedTryStatement(snapshot: ConnectionHealthSnapshot): string | null 
 
 /** For `isOnScheduleStale`: when the source next runs, or that it is late. */
 function onScheduleForwardStatement(snapshot: ConnectionHealthSnapshot): string {
-  const planned = plannedTryStatement(snapshot);
+  const planned = plannedTryStatement(snapshot.next_attempt_at);
   if (snapshot.lateness?.state === "late") {
     return `The next sync is late. ${planned ?? "DataConnect will try again on its own."}`;
   }
@@ -3421,12 +3442,14 @@ export function synthesizeRenderedVerdict(
   // does not name keeps its own sentence and headline, and so does a step that
   // still brings data back.
   const dataCanComeBack = actions.some(
-    (action) => RECOVERY_PROMISING_ACTION_KINDS.has(action.kind) || action.remediation?.kind === "local_collector_recovery"
+    (action) => RECOVERY_PROMISING_ACTION_KINDS.has(action.kind) ||
+      action.remediation?.kind === "local_collector_recovery" ||
+      (action.kind === "wait" && confirmedStreams.size > 0 && action.affects.some((id) => !confirmedStreams.has(id)))
   );
   const speakingLoss = newLosses.length === 0 && !dataCanComeBack ? acknowledgedLoss : null;
   const forwardStatement = speakingLoss
     ? acknowledgedLossStatement(speakingLoss)
-    : buildForwardStatement(disposition, actions, snapshot, progress, streams);
+    : buildForwardStatement(disposition, actions, snapshot, progress, scheduleEvidence, streams);
   const streamRows = buildStreamRows(streams, snapshot, refresh, scheduleEvidence, actions);
   const synthesizedProgress = buildProgress(progress, disposition, actions, snapshot.badges.syncing);
   const renderedProgress = speakingLoss

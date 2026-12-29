@@ -26,6 +26,12 @@ export function isSlowedDownReason(reason: unknown): boolean {
   return typeof reason === "string" && /(?:^|_)(?:rate_limited|http_429|upstream_pressure(?:_deferred)?)$/.test(reason);
 }
 
+/** A reported failure at the service, including when its sign-in endpoint did not answer. */
+export function isSourceUnavailableReason(reason: string | null | undefined): boolean {
+  const code = reason?.trim().split(/[:\s]/u, 1)[0]?.toLowerCase() ?? "";
+  return /(?:^|_)(?:upstream_unavailable|provider_unavailable|service_unavailable|login_page_unavailable|token_endpoint_timeout|maintenance_page|http_50[234])$/u.test(code);
+}
+
 /**
  * Codes requiring owner re-authentication (auth failure, credential expiry).
  */

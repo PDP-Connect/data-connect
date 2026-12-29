@@ -102,6 +102,54 @@ async function scenario({ addSource, register, unreadable }: Backend): Promise<v
   const written = await settings.getActiveRevision("before");
   assert.deepEqual([written?.origin, written?.isExplicit, written?.confirmedBy], ["default", false, null]);
 
+  // A proposal made after a rollback cannot name the stream that the update added.
+  await register(JSON.stringify(withAdded));
+  await register(manifest({}));
+  const rollbackBase = await settings.getCurrentPointer("second");
+  assert.ok(rollbackBase);
+  await settings.propose({
+    baseEpoch: rollbackBase.storageEpoch,
+    baseRevision: rollbackBase.activeRevision,
+    config: { $streams: { sessions: false, tool_calls: false } },
+    connectorInstanceId: "second",
+    provenance: { isExplicit: true, origin: "agent", setAt: NOW, setBy: "agent", sourceOfChange: "test" },
+  });
+  await leaveAddedStreamsOff(CONNECTOR, JSON.parse(manifest({})), withAdded);
+  await register(JSON.stringify(withAdded));
+  assert.deepEqual(await settings.getCurrentPointer("second"), rollbackBase, "the active settings already keep the stream off");
+  const afterRollback = (await settings.listRevisions("second")).filter((revision) => revision.status === "proposed");
+  assert.equal(afterRollback.length, 1);
+  await settings.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: "second", revision: afterRollback[0]!.revision });
+  assert.deepEqual((await leftOut("second")).sort(), ["raw_output", "sessions", "tool_calls"]);
+
+  // A kind the owner already turned on keeps that choice when a proposal comes from a rolled-back version.
+  const onBase = await settings.getCurrentPointer("new");
+  assert.ok(onBase);
+  const turnOn = await settings.propose({
+    baseEpoch: onBase.storageEpoch,
+    baseRevision: onBase.activeRevision,
+    config: { $streams: { raw_output: true } },
+    connectorInstanceId: "new",
+    provenance: { isExplicit: true, origin: "owner", setAt: NOW, setBy: "owner", sourceOfChange: "test" },
+  });
+  await settings.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: "new", revision: turnOn.revision });
+  await register(manifest({}));
+  const onRollback = await settings.getCurrentPointer("new");
+  assert.ok(onRollback);
+  await settings.propose({
+    baseEpoch: onRollback.storageEpoch,
+    baseRevision: onRollback.activeRevision,
+    config: { $streams: { sessions: false } },
+    connectorInstanceId: "new",
+    provenance: { isExplicit: true, origin: "agent", setAt: NOW, setBy: "agent", sourceOfChange: "test" },
+  });
+  await leaveAddedStreamsOff(CONNECTOR, JSON.parse(manifest({})), withAdded);
+  await register(JSON.stringify(withAdded));
+  const onProposal = (await settings.listRevisions("new")).find((revision) => revision.status === "proposed");
+  assert.ok(onProposal);
+  await settings.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: "new", revision: onProposal.revision });
+  assert.deepEqual(await leftOut("new"), ["sessions"], "raw_output stays on");
+
   // A proposal that waits for the owner still waits after the write, and confirming it keeps the new stream off.
   const base = await settings.getCurrentPointer("before");
   await settings.propose({
