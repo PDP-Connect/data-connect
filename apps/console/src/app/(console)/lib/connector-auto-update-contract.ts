@@ -42,6 +42,8 @@ export interface SourceAutoUpdateView {
 
 export interface ConnectorAutoUpdateView {
   readonly connectors: ReadonlyMap<string, SourceAutoUpdateView>;
+  /** Keep both spellings when the server registers them as independent connectors. */
+  readonly exactConnectors?: ReadonlyMap<string, SourceAutoUpdateView>;
   readonly enabled: boolean;
 }
 
@@ -99,6 +101,7 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
   const data = record(body?.data);
   if (body?.object !== "connector_auto_update" || !data || typeof data.enabled !== "boolean") return null;
   const connectors = new Map<string, SourceAutoUpdateView>();
+  const exactConnectors = new Map<string, SourceAutoUpdateView>();
   for (const [connectorId, raw] of Object.entries(record(data.connectors) ?? {})) {
     const row = record(raw);
     if (!row) continue;
@@ -111,7 +114,7 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
     const causeRow = record(row.may_be_cause);
     const cause = dateText(causeRow?.at);
     const blocked = record(row.blocked);
-    connectors.set(autoUpdateKey(connectorId), {
+    const source: SourceAutoUpdateView = {
       held: readHeld(row.held),
       ...(blocked && Object.hasOwn(blocked, "at") ? { blocked: { at: dateText(blocked.at) } } : {}),
       installFailed: failedDigest ? { at: failedAt, digest: failedDigest, version: text(failed?.version) } : null,
@@ -125,9 +128,11 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
       ],
       updatedAt: dateText(row.updated_at),
       updatedVersion: text(row.updated_version),
-    });
+    };
+    exactConnectors.set(connectorId.trim(), source);
+    connectors.set(autoUpdateKey(connectorId), source);
   }
-  return { connectors, enabled: data.enabled };
+  return { connectors, exactConnectors, enabled: data.enabled };
 }
 
 /** The state of one connector, by any spelling of its key. */

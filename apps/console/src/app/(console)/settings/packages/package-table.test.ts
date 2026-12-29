@@ -285,8 +285,12 @@ test("a finished batch does not say every data source is up to date while anothe
     object: "connector_update_batch",
     data: { id: "done-batch", rows: [{ connector_id: current.connectorId, digest: validDigest, status: "done" }] },
   });
-  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [current, held], initialBatch }));
+  const blocked = { ...current, connectorId: "other", connectorKey: "other", displayName: "Other", blocked: true };
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: [current, held, blocked], initialBatch }));
   assert.match(html, /aria-label="Update Held"/, "the held update is still offered");
   assert.doesNotMatch(html, /up to date\./);
-  assert.match(html, /1 service updated\. Updates still wait\./);
+  const summary = html.split('data-testid="package-table"')[0]!;
+  assert.match(summary, /1 service updated\./);
+  assert.match(summary, /An update for Held needs you: it asks you to sign in again\./);
+  assert.match(summary, /Other.*Review it before updating/);
 });

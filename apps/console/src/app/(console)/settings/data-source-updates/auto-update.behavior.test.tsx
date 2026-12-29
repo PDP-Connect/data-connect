@@ -270,13 +270,15 @@ function updateRead(autoUpdate: ConnectorAutoUpdateView | null) {
   };
 }
 
-test("with updates on their own, an update that is not held gets no line and no button; with the switch off it is as before", async () => {
+test("automatic updates can be installed now and manual updates never claim to install themselves", async () => {
   const { buildSourceUpdateModel, SourceUpdateSlot } = await components;
   const on = await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(view(true)));
-  assert.equal(on, null);
-  assert.equal(renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: on, displayName: "Claude Code", version: null })), "");
+  assert.ok(on && on !== "unavailable" && on.automatic);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: on, displayName: "Claude Code", version: null }));
+  assert.match(html, /It installs by itself/);
+  assert.match(html, /aria-label="Update Claude Code"/);
   const off = await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(view(false)));
-  assert.ok(off && off !== "unavailable");
+  assert.ok(off && off !== "unavailable" && !off.automatic);
   assert.match(renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: off, displayName: "Claude Code", version: null })), /An update for Claude Code is ready\./);
   const unknown = await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(null));
   assert.ok(unknown && unknown !== "unavailable", "when the server cannot say, the update waits for the person");
@@ -310,7 +312,8 @@ test("a skipped release is never offered, whatever the switch says", async () =>
   }
   const newer = view(true, { "claude-code": { skipped: { affectsYou: true, at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" } } });
   const stillHeld = view(false, { "claude-code": { skipped: { affectsYou: true, at: "2026-12-05T10:00:00Z", digest: "sha256:older", version: "1.4.5" } } });
-  assert.equal(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(newer)), null, "a newer, unheld release installs on its own");
+  const automatic = await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(newer));
+  assert.ok(automatic && automatic !== "unavailable" && automatic.automatic, "a newer, unheld release installs on its own");
   assert.ok(await buildSourceUpdateModel("claude-code", "Claude Code", async () => updateRead(stillHeld)), "a different release than the skipped one is offered as usual");
 });
 
@@ -348,7 +351,9 @@ test("the Settings row and the data source page agree on whether an update waits
     const row = rowsFor(autoUpdate).rows.find((candidate) => candidate.connectorKey === "amazon");
     const page = await buildSourceUpdateModel("amazon", "Amazon", async () => sourceRead(autoUpdate));
     assert.equal(row?.needsYou, waits, `Settings row, ${name}`);
-    assert.equal(page !== null && page !== "unavailable", waits, `data source page, ${name}`);
+    assert.notEqual(page, "unavailable");
+    assert.equal(page !== null, row?.canUpdate, `same Update button, ${name}`);
+    assert.equal(page !== null && page !== "unavailable" && !page.automatic, waits, `data source page, ${name}`);
   }
 });
 

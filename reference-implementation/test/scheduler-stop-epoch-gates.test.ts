@@ -199,7 +199,7 @@ for (const gateCase of GATE_CASES) {
 function gateHarness(
   inputs: {
     attention?: UnresolvedAttentionEvidence | null;
-    hold?: SourceHold;
+    hold?: SourceHold | Error;
     readiness?: SchedulerReadinessResult;
     toldBefore?: boolean;
   } = {}
@@ -212,7 +212,10 @@ function gateHarness(
   const records: RunRecord[] = [];
   const told: string[] = [];
   const gate = createPreRunGate({
-    getSourceHold: async () => inputs.hold ?? { marked: false, start: "now" },
+    getSourceHold: async () => {
+      if (inputs.hold instanceof Error) throw inputs.hold;
+      return inputs.hold ?? { marked: false, start: "now" };
+    },
     hasMarkedRunInProgress: async () => false,
     hasUnresolvedAttention: async () => inputs.attention ?? null,
     isRunActive: () => false,
@@ -704,4 +707,14 @@ test("a gate evaluation abandoned before it resolved cannot reset the announce-o
   // Committed, the same reset does apply.
   late.commit?.();
   assert.equal(runtime.notifiedNotReadySkips.size, 0);
+});
+
+test("an assisted schedule waits for a readable answer before it can ask again", async () => {
+  const inputs: { hold?: SourceHold | Error } = { hold: new Error("history unavailable") };
+  const { gate } = gateHarness(inputs);
+  const schedule = { ...buildConnectorSchedule(UNUSED_CONNECTOR), ownerAssisted: true };
+  const policy = projectRunAutomationPolicy({ ownerAssisted: true, triggerKind: "scheduled" });
+  assert.equal((await gate.runAutomaticPreflight(schedule, KEY, policy)).kind, "silent");
+  inputs.hold = { marked: false, start: "now" };
+  assert.equal((await gate.runAutomaticPreflight(schedule, KEY, policy)).kind, "proceed");
 });

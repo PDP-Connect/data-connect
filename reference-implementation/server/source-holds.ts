@@ -56,7 +56,7 @@ export function createSourceHolds(
     }
     const ids = sources.map((source) => source.connectorInstanceId);
     const [rows, saved] = await Promise.all([
-      schedulerStore.listHistoryImportRuns?.(SOURCE_HOLDS_SCOPE, ids) ?? [],
+      schedulerStore.listHistoryImportRuns?.(SOURCE_HOLDS_SCOPE, ids, "stored") ?? [],
       savedCredentials().getMetadataByInstanceIds(ids),
     ]);
 
@@ -66,7 +66,7 @@ export function createSourceHolds(
         return { kind: row.credentialKind, savedAt: row.rotatedAt ?? row.capturedAt, usable: true };
       }
       return requiresSavedSecret(await getConnectorManifest(connectorId))
-        ? { kind: row?.credentialKind ?? null, savedAt: null, usable: false }
+        ? { kind: row?.credentialKind ?? null, usable: false }
         : null;
     }
 

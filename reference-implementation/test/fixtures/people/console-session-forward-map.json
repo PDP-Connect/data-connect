@@ -1365,12 +1365,15 @@
 			"AS POST /owner/logout"
 		],
 		"console page /schedules": [
+			"AS DELETE /_ref/web-push/subscriptions",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/device-exporters/source-instances",
 			"AS GET /_ref/sync-history/scheduled-waits",
+			"AS GET /_ref/web-push/subscriptions",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS POST /_ref/web-push/subscriptions",
 			"AS POST /owner/logout"
 		],
 		"console page /search": [

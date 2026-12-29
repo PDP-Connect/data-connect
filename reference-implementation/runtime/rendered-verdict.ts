@@ -44,11 +44,13 @@ import {
   type ConnectionAttentionEvidence,
   type ConnectionHealthSnapshot,
   type ConnectionRefreshEvidence,
+  type ConnectionScheduleEvidence,
   type CoverageAxis,
   deriveForwardDisposition,
   type ForwardDisposition,
   hasAffirmativePassiveRecoveryEvidence,
   isAssistedRefresh,
+  isExplicitOwnerScheduledManual,
   isManualRefreshOnly,
   type OwnerActionSurface,
 } from "./connection-health.ts";
@@ -520,6 +522,7 @@ export interface ProgressEvidence {
  *                             more urgent defect).
  */
 export interface ScheduleEvidence {
+  readonly eligible?: boolean;
   readonly automaticRetryAt?: string | null;
   readonly hasPriorSuccess: boolean;
   readonly mode: "manual" | "scheduled-active" | "scheduled-disabled";
@@ -1363,9 +1366,9 @@ function streamDisposition(
   });
 }
 
-function scheduleEvidenceToRecord(scheduleEvidence: ScheduleEvidence | null): { readonly enabled: boolean } | null {
+function scheduleEvidenceToRecord(scheduleEvidence: ScheduleEvidence | null): ConnectionScheduleEvidence | null {
   if (scheduleEvidence?.mode === "scheduled-active") {
-    return { enabled: true };
+    return { enabled: true, ...(scheduleEvidence.eligible === undefined ? {} : { eligible: scheduleEvidence.eligible }) };
   }
   if (scheduleEvidence?.mode === "scheduled-disabled") {
     return { enabled: false };
@@ -1648,10 +1651,7 @@ function hasEffectiveActiveScheduleEvidence(
   if (scheduleEvidence?.mode !== "scheduled-active") {
     return false;
   }
-  // "Normally schedulable" means the refresh policy is not manual-only.
-  // The one manual-only exception we honor is the explicit Amazon-style
-  // owner opt-in: recommended_mode=manual + backgroundSafe=true.
-  return !isManualRefreshOnly(refresh) || (refresh?.recommendedMode === "manual" && refresh.backgroundSafe === true);
+  return !isManualRefreshOnly(refresh) || isExplicitOwnerScheduledManual(refresh, scheduleEvidenceToRecord(scheduleEvidence));
 }
 
 /**

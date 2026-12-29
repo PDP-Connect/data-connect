@@ -2874,3 +2874,15 @@ test("credential: a missing optional extra asks a source that never synced for n
   assert.notEqual(snap.state, "blocked");
   assert.notEqual(findCondition(snap, "CredentialsValid")?.status, "false");
 });
+
+test("an assisted schedule counts as scheduled only after the owner chooses it", () => {
+  const health = (eligible: boolean) => computeConnectionHealth(input({
+    coverage: { axis: "complete" },
+    freshness: { axis: "stale" },
+    refresh: { backgroundSafe: false, recommendedMode: "manual" },
+    run: run(),
+    schedule: { enabled: true, eligible },
+  }));
+  assert.equal(health(false).forward_disposition, "owner_refresh_due");
+  assert.equal(health(true).forward_disposition, "complete");
+});

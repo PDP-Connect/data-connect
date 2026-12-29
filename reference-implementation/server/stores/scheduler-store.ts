@@ -60,6 +60,7 @@ import {
 // ─── Domain records (public, semantic) ──────────────────────────────────────
 
 export interface ScheduleRecord {
+  readonly owner_assisted?: boolean;
   readonly connector_id: string;
   readonly connector_instance_id: string;
   readonly created_at: string;
@@ -84,6 +85,7 @@ export interface ScheduleRecord {
 }
 
 export interface ScheduleCreate {
+  readonly owner_assisted?: boolean;
   readonly connector_id: string;
   readonly connector_instance_id?: string;
   readonly created_at: string;
@@ -94,6 +96,7 @@ export interface ScheduleCreate {
 }
 
 export interface ScheduleUpdate {
+  readonly owner_assisted?: boolean;
   readonly enabled: boolean;
   readonly interval_seconds: number;
   readonly jitter_seconds: number;
@@ -364,10 +367,12 @@ export interface SchedulerStore {
    * that started nothing (`skipped`), newest first within a connection, with only the facts that say whether an older
    * history is still coming in and whether the source may start by itself. Of a run's known gaps only those a person
    * can act on come back. Only connections `scope` may see answer.
+   * Holds use "stored" to compare runs and sign-ins by insertion order even after a clock change.
    */
   listHistoryImportRuns?: (
     scope: StorageScope,
-    connectorInstanceIds: readonly string[]
+    connectorInstanceIds: readonly string[],
+    order?: "time" | "stored"
   ) => Promise<readonly HistoryImportRunRecord[]> | readonly HistoryImportRunRecord[];
   listScheduledFailureStreaks?: (ids: readonly string[]) => Promise<readonly ScheduledFailureStreak[]> | readonly ScheduledFailureStreak[];
   /**
@@ -487,6 +492,7 @@ export function newestRunHistoryPerConnectionSql(filter: string): string {
 // ─── SQLite implementation ──────────────────────────────────────────────────
 
 interface ScheduleSqliteRow {
+  readonly owner_assisted?: 0 | 1 | boolean;
   readonly connector_id: string;
   readonly connector_instance_id: string;
   readonly created_at: string;
@@ -551,6 +557,7 @@ function rowToScheduleRecord(row: ScheduleSqliteRow): ScheduleRecord {
     connector_instance_id: row.connector_instance_id,
     created_at: row.created_at,
     enabled: row.enabled === true || row.enabled === 1,
+    ...(row.owner_assisted === true || row.owner_assisted === 1 ? { owner_assisted: true } : {}),
     generation: row.generation,
     interval_seconds: row.interval_seconds,
     jitter_seconds: row.jitter_seconds,
@@ -612,13 +619,23 @@ function rowToProductRunHistoryRecord(row: SchedulerRunHistoryRow): ProductRunHi
   return row.error === null ? record : { ...record, error: row.error };
 }
 
+// A new credential records the last run already present in the same write.
+// This answers the ordering question even if the clock moved between the two.
+// Keep NULL distinct from false. Only older credentials lack an ordering fact.
+const SAVED_SINCE_RUN = `(
+  SELECT credential.saved_after_run >= run_history.id
+  FROM connector_instance_credentials AS credential
+  WHERE credential.connector_instance_id = run_history.connector_instance_id
+    AND credential.status = 'active'
+) AS saved_since_run,`;
+
 /**
- * One connection's newest runs for `historyImport`, one probe of `idx_run_history_instance_latest`. Asked once per
+ * One connection's newest runs, one probe of the latest (time) or inserted (hold) index. Asked once per
  * connection: ranking a page of connections in one statement would read every run they ever had.
  */
-export function historyImportRunsSqliteQuery(scope: StorageScope, connectorInstanceId: string): { readonly binds: readonly (number | string)[]; readonly sql: string } {
+export function historyImportRunsSqliteQuery(scope: StorageScope, connectorInstanceId: string, order: "time" | "stored" = "time"): { readonly binds: readonly (number | string)[]; readonly sql: string } {
   const person = scope.kind === "system" ? { binds: [], sql: "TRUE" } : sqlitePersonConnectionFilter(scope);
-  const sql = `SELECT connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
+  const sql = `SELECT ${order === "stored" ? SAVED_SINCE_RUN : ""} connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
                  COALESCE(terminal_reason, failure_reason) AS terminal_reason, connector_error_json,
                  json_extract(facts_json, '$.history_continuation') AS history_continuation,
                  json_extract(facts_json, '$.asked_person') AS asked_person,
@@ -634,7 +651,7 @@ export function historyImportRunsSqliteQuery(scope: StorageScope, connectorInsta
                         END) AS known_gaps
           FROM run_history
           WHERE connector_instance_id = ? AND status <> 'skipped' AND ${person.sql}
-          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+          ORDER BY ${order === "stored" ? "" : "COALESCE(completed_at, started_at) DESC, "}id DESC
           LIMIT ?`;
   return { binds: [connectorInstanceId, ...person.binds, HISTORY_IMPORT_ROWS], sql };
 }
@@ -658,6 +675,7 @@ function byEnd(left: SchedulerRunHistoryRow, right: SchedulerRunHistoryRow): num
 interface HistoryImportRow extends Record<string, unknown> {
   readonly asked_person: unknown;
   readonly asked_unanswered: unknown;
+  readonly saved_since_run?: unknown;
   readonly completed_at: string | null;
   readonly connector_error_json: unknown;
   readonly connector_instance_id: string;
@@ -683,6 +701,7 @@ function rowToHistoryImportRun(row: HistoryImportRow): HistoryImportRunRecord {
   return {
     askedPerson: yes(row.asked_person),
     askedUnanswered: yes(row.asked_unanswered),
+    ...(row.saved_since_run === null || row.saved_since_run === undefined ? {} : { savedSinceRun: yes(row.saved_since_run) }),
     completedAt: row.completed_at,
     connectorError: asObjectOrNull(parseJsonValue(row.connector_error_json, null)),
     connectorInstanceId: row.connector_instance_id,
@@ -940,6 +959,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         record.created_at,
         record.updated_at,
         randomUUID(),
+        record.owner_assisted ? 1 : 0,
       ]);
     },
 
@@ -1202,11 +1222,11 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    listHistoryImportRuns(scope, connectorInstanceIds) {
+    listHistoryImportRuns(scope, connectorInstanceIds, order = "time") {
       const rows: HistoryImportRunRecord[] = [];
       for (const id of uniqueConnectionIds(connectorInstanceIds)) {
-        // REVIEWED-DYNAMIC: only the person filter's fixed text is put in; the ids and the limit are bound.
-        const { binds, sql } = historyImportRunsSqliteQuery(scope, id);
+        // REVIEWED-DYNAMIC: fixed filter and ordering choices only. The ids and limit are bound.
+        const { binds, sql } = historyImportRunsSqliteQuery(scope, id, order);
         for (const row of iterateDynamicSqlAcknowledged<HistoryImportRow>(sql, binds)) {
           rows.push(rowToHistoryImportRun(row));
         }
@@ -1255,7 +1275,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         rows.push(
           ...[
             ...iterateDynamicSqlAcknowledged<ScheduleSqliteRow>(
-              `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+              `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, owner_assisted, generation, created_at, updated_at
              FROM connector_schedules
              WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
              ORDER BY connector_id ASC, connector_instance_id ASC`,
@@ -1292,6 +1312,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         patch.jitter_seconds,
         randomUUID(),
         flag,
+        patch.owner_assisted ? 1 : 0,
         patch.updated_at,
         connectorInstanceId,
       ]);
@@ -1471,8 +1492,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
       await postgresQuery(
         `INSERT INTO connector_schedules(
-           connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, created_at, updated_at, generation
-         ) VALUES($1, $2, $3, $4, $5, $6, $7, $8)`,
+           connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, created_at, updated_at, generation, owner_assisted
+         ) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           connectorInstanceId,
           record.connector_id,
@@ -1482,6 +1503,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           record.created_at,
           record.updated_at,
           randomUUID(),
+          record.owner_assisted ?? false,
         ]
       );
     },
@@ -1686,7 +1708,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
 
     async getSchedule(connectorInstanceId) {
       const result = await postgresQuery(
-        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, owner_assisted, generation, created_at, updated_at
          FROM connector_schedules
          WHERE connector_instance_id = $1`,
         [connectorInstanceId]
@@ -1850,17 +1872,17 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async listHistoryImportRuns(scope, connectorInstanceIds) {
+    async listHistoryImportRuns(scope, connectorInstanceIds, order = "time") {
       const person = scope.kind === "system" ? null : postgresPersonConnectionFilter(scope, 3, "input.connector_instance_id");
       const rows: HistoryImportRunRecord[] = [];
       for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
-        // One index probe per connection, in the order of `idx_pg_run_history_instance_latest`.
+        // One index probe per connection, using the matching latest or inserted index.
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
         const result = await postgresQueryWithoutJit(
           `SELECT history.*
            FROM unnest($1::text[]) AS input(connector_instance_id)
            CROSS JOIN LATERAL (
-             SELECT connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
+             SELECT ${order === "stored" ? SAVED_SINCE_RUN : ""} connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
                     COALESCE(terminal_reason, failure_reason) AS terminal_reason, connector_error_json,
                     facts_json -> 'history_continuation' AS history_continuation,
                     facts_json -> 'asked_person' AS asked_person,
@@ -1875,11 +1897,11 @@ export function createPostgresSchedulerStore(): SchedulerStore {
                     COALESCE(completed_at, started_at) AS ordered_at, id
              FROM run_history
              WHERE connector_instance_id = input.connector_instance_id AND status <> 'skipped'
-             ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+             ORDER BY ${order === "stored" ? "" : "COALESCE(completed_at, started_at) DESC, "}id DESC
              LIMIT $2
            ) AS history
            WHERE ${person?.sql ?? "TRUE"}
-           ORDER BY history.connector_instance_id ASC, history.ordered_at DESC, history.id DESC`,
+           ORDER BY history.connector_instance_id ASC, ${order === "stored" ? "" : "history.ordered_at DESC, "}history.id DESC`,
           [ids, HISTORY_IMPORT_ROWS, ...(person ? [person.param] : [])]
         );
         rows.push(...(result.rows as HistoryImportRow[]).map(rowToHistoryImportRun));
@@ -1992,7 +2014,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
 
     async listSchedules() {
       const result = await postgresQuery(
-        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, owner_assisted, generation, created_at, updated_at
          FROM connector_schedules
          ORDER BY connector_id, connector_instance_id`
       );
@@ -2009,7 +2031,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
         const result = await postgresQuery(
           `SELECT schedules.connector_instance_id, schedules.connector_id,
-                schedules.interval_seconds, schedules.jitter_seconds, schedules.enabled, schedules.generation,
+                schedules.interval_seconds, schedules.jitter_seconds, schedules.enabled, schedules.owner_assisted, schedules.generation,
                 schedules.created_at, schedules.updated_at
          FROM unnest($1::text[]) AS input(connector_instance_id)
          JOIN connector_schedules AS schedules USING (connector_instance_id)
@@ -2051,10 +2073,10 @@ export function createPostgresSchedulerStore(): SchedulerStore {
          SET interval_seconds = $1,
              jitter_seconds = $2,
              generation = $3,
-             enabled = $4::boolean,
+             enabled = $4::boolean, owner_assisted = $7,
              updated_at = $5
          WHERE connector_instance_id = $6`,
-        [patch.interval_seconds, patch.jitter_seconds, randomUUID(), patch.enabled, patch.updated_at, connectorInstanceId]
+        [patch.interval_seconds, patch.jitter_seconds, randomUUID(), patch.enabled, patch.updated_at, connectorInstanceId, patch.owner_assisted ?? false]
       );
     },
 

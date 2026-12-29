@@ -425,7 +425,7 @@ test("a confirmed sign-out signal hides the previous page and removes its Explor
   assert.equal(replies.length, 0);
 });
 
-test("confirmed browser sign-out clears only the ownerless Explore key", async () => {
+test("confirmed browser sign-out clears the ownerless Explore key and lets Home offer notifications again", async () => {
   let logoutPosts = 0;
   const browser = mount(async (input, request) => {
     if (String(input).endsWith("/owner/logout")) {
@@ -444,9 +444,11 @@ test("confirmed browser sign-out clears only the ownerless Explore key", async (
   browser.localStorage.setItem(a, "maya-private");
   browser.localStorage.setItem(b, "nina-private");
   browser.localStorage.setItem("unrelated", "preference");
+  browser.localStorage.setItem("pdpp-saw-sync-notification-offer", "1");
   act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
   await flush();
   assert.equal(logoutPosts, 1);
+  assert.equal(browser.localStorage.getItem("pdpp-saw-sync-notification-offer"), null);
   assert.equal(browser.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY), null);
   assert.equal(browser.localStorage.getItem(a), "maya-private");
   assert.equal(browser.localStorage.getItem(b), "nina-private");

@@ -176,7 +176,7 @@ async function world(t: TestContext) {
   };
 }
 
-type Change = "disable" | "edit" | "none" | "re-enable" | "retire" | "stop";
+type Change = "disable" | "pause-policy" | "edit" | "none" | "re-enable" | "retire" | "stop";
 
 // Queues a scheduled run for QUEUED_INSTANCE behind a busy surface, as the
 // scheduler does: under the generation the schedule has now.
@@ -214,6 +214,11 @@ async function applyChange(w: Awaited<ReturnType<typeof world>>, change: Change)
   }
   if (change === "re-enable") {
     await w.schedulerStore.setScheduleEnabled(QUEUED_INSTANCE, true, at());
+  }
+  if (change === "pause-policy") {
+    // The schedule generation is unchanged. The connector now forbids automatic starts.
+    getDb().prepare(`UPDATE connectors SET manifest = json_set(manifest,
+      '$.capabilities.refresh_policy.recommended_mode', 'paused') WHERE connector_id = ?`).run(QUEUED);
   }
   if (change === "edit") {
     await w.schedulerStore.updateSchedule(QUEUED_INSTANCE, { enabled: true, interval_seconds: 7200, jitter_seconds: 0, updated_at: at() });
@@ -288,7 +293,7 @@ test("a browser retry claims its slot only on promotion and refuses a lost claim
 });
 
 for (const restart of [false, true]) {
-  for (const change of ["none", "retire", "disable", "re-enable", "edit", "stop"] as const) {
+  for (const change of ["none", "retire", "disable", "re-enable", "edit", "stop", "pause-policy"] as const) {
     const where = restart ? "after a restart" : "in the same process";
     const outcome = restart
       ? `never starts, whatever happened to its schedule (${change})`

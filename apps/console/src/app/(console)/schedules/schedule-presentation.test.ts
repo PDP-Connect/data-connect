@@ -63,7 +63,11 @@ test("a refused schedule change names what to do first, and only when that is th
   assert.match(scheduleRefusalReason({ ...source, status: "paused" as const }, "Example source", true)!, /is paused\. It won’t sync until you resume it\./);
   // Only turning automatic syncs on is refused for a source that needs the person there; a failed Pause has another cause.
   const attended = { ...source, refresh_policy: { background_safe: false, recommended_mode: "manual" as const } };
-  assert.match(scheduleRefusalReason(attended, "Example source", true)!, /can’t sync on its own/);
+  assert.equal(scheduleRefusalReason(attended, "Example source", true), null);
+  assert.ok(scheduleChoices(attended).some(choice => choice.seconds === 86400));
+  const paused = { ...source, refresh_policy: { recommended_mode: "paused" as const } };
+  assert.deepEqual(scheduleChoices(paused), []);
+  assert.match(scheduleRefusalReason(paused, "Example source", true)!, /paused/);
   assert.equal(scheduleRefusalReason(attended, "Example source", false), null);
   assert.equal(scheduleRefusalReason({ ...source, refresh_policy: { background_safe: true, recommended_mode: "manual" as const } }, "Example source", true), null);
 });

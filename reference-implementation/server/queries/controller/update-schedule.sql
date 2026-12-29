@@ -6,5 +6,5 @@
 UPDATE connector_schedules
 SET interval_seconds = ?, jitter_seconds = ?,
     generation = ?,
-    enabled = ?, updated_at = ?
+    enabled = ?, owner_assisted = ?, updated_at = ?
 WHERE connector_instance_id = ?

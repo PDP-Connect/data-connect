@@ -7,7 +7,6 @@ apps/console/src/app/(console)/sources/[connector]/connector-install-prompt.tsx 
 apps/console/src/app/(console)/sources/[connector]/device-steps.tsx 2
 apps/console/src/app/(console)/sources/[connector]/rename-connection.tsx 2
 apps/console/src/app/(console)/sources/[connector]/source-page.tsx 29
-apps/console/src/app/(console)/sources/[connector]/source-update-section.tsx 6
 apps/console/src/app/(console)/sources/[connector]/stream-collection-facts.tsx 4
 apps/console/src/app/(console)/sources/[connector]/sync-now-button.tsx 3
 apps/console/src/app/(console)/sources/add/add-source-list.tsx 5

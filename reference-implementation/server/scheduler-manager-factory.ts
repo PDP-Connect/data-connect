@@ -201,6 +201,7 @@ interface SchedulerManagerOptions {
 }
 
 interface ScheduleRow {
+  readonly owner_assisted?: boolean;
   readonly connector_id: string;
   readonly connector_instance_id: string;
   readonly enabled: boolean;
@@ -599,15 +600,16 @@ function projectManagedControllerTerminalRun(
 }
 
 export function createRunManagedConnectorViaController(
-  controller: Controller
+  controller: Controller,
+  assisted: ReadonlySet<string | undefined> = new Set()
 ): SchedulerOptions["runManagedConnectorViaController"] {
   const leaseManager = controller.browserSurfaceLeaseManager;
-  if (!leaseManager) {
+  if (!leaseManager && !assisted.size) {
     return null;
   }
 
   return async (connectorId, opts) => {
-    if (!leaseManager.isManagedConnector(connectorId)) {
+    if (!assisted.has(opts.connectorInstanceId) && !leaseManager?.isManagedConnector(connectorId)) {
       // Not a managed connector — signal launchRun to use the direct
       // runConnector path (no lease needed).
       return null;
@@ -716,7 +718,7 @@ export function createReferenceSchedulerManager({
           if (!manifest) {
             return null;
           }
-          const scheduleIneligibilityReason = getScheduleIneligibilityReason(getManifestRefreshPolicy(manifest));
+          const scheduleIneligibilityReason = getScheduleIneligibilityReason(getManifestRefreshPolicy(manifest), schedule.owner_assisted);
           if (scheduleIneligibilityReason) {
             logger.warn(
               { connector_id: connectorId, reason: scheduleIneligibilityReason },
@@ -736,6 +738,7 @@ export function createReferenceSchedulerManager({
             connectorInstanceId: schedule.connector_instance_id,
             connectorPath,
             intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
+            ...(schedule.owner_assisted ? { ownerAssisted: true, maxRetries: 0 } : {}),
             manifest,
             ownerSubjectId,
             ownerToken: await controller.issueRuntimeOwnerToken(ownerSubjectId),
@@ -765,13 +768,15 @@ export function createReferenceSchedulerManager({
     if (stopped || connectors.length === 0) {
       return;
     }
-    const managedRunner = createRunManagedConnectorViaController(controller);
+    const assisted = new Set(connectors.filter(c => c.ownerAssisted).map(c => c.connectorInstanceId));
+    const managedRunner = createRunManagedConnectorViaController(controller, assisted);
     const schedulerReferenceBaseUrl =
       "selfCallReferenceBaseUrl" in runtimeContext
         ? runtimeContext.selfCallReferenceBaseUrl
         : runtimeContext.referenceBaseUrl;
     const schedulerRsUrl = "selfCallRsUrl" in runtimeContext ? runtimeContext.selfCallRsUrl : runtimeContext.rsUrl;
     scheduler = createScheduler({
+      readRegisteredManifest: getConnectorManifest,
       ...(controller.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
       refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),

@@ -4,6 +4,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "../components/button.tsx";
+import { MANUAL_SCHEDULE_WORDS } from "../lib/source-status-words.ts";
 import { pauseScheduleAction } from "./actions.ts";
 
 export function WaitRecommendation({ connectorId, connectionId, displayName }: { connectorId: string; connectionId: string; displayName: string }) {
@@ -22,7 +23,7 @@ export function WaitRecommendation({ connectorId, connectionId, displayName }: {
         setDone(true);
         router.refresh();
       } catch { setFailed(true); }
-    })}>Only when you choose Sync now</Button>
+    })}>{MANUAL_SCHEDULE_WORDS}</Button>
     {failed ? <p role="status">Couldn’t change the schedule. Try again.</p> : null}
   </div>;
 }

@@ -100,3 +100,10 @@ test("a failed look-up resumes nothing", async () => {
   }).evaluateBackoffDispatch(schedule, NOW);
   assert.equal(result.eligible, false);
 });
+
+test("a schedule the owner chose for a manual source permits no extra tries between checks", async () => {
+  const assisted = { ...schedule, ownerAssisted: true };
+  const plan = governor(NOW - 2 * MIN, stopped(2 * MIN, 0));
+  assert.equal((await plan.evaluateBackoffDispatch(assisted, NOW)).eligible, false);
+  assert.equal((await plan.evaluateBackoffDispatch(assisted, NOW + DAY)).eligible, true);
+});

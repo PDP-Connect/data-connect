@@ -10,6 +10,7 @@ import { prerender } from "react-dom/static";
 import { buildSourcesDemoSummaries } from "./sources-demo-data.ts";
 import { SourcesView } from "./sources-view.tsx";
 import { toSourcesView } from "./sources-view-model.ts";
+import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
 import { buildUpdatesReadyDemo, readUpdatesReadySafely, type UpdatesReadyModel } from "./updates-ready-model.ts";
 
 Object.assign(globalThis, { React });
@@ -19,7 +20,11 @@ function needingInstall(instances: ReturnType<typeof toSourcesView>) {
   return instances.map((instance, at) => at === 0 ? { ...instance, needKind: "install" as const, statusWords: { ...instance.statusWords, needsYou: true } } : instance);
 }
 
-function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">, installNeeded = true) {
+function listElement(
+  updates: Promise<UpdatesReadyModel | null | "unavailable">,
+  installNeeded = true,
+  instances = toSourcesView(buildSourcesDemoSummaries("healthy")),
+) {
   const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
   const noopFormAction = async () => {};
   const noopRunNowAction = async () => ({
@@ -30,7 +35,7 @@ function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">,
   return (
     createElement(AppRouterContext.Provider, { value: router as never },
       createElement(SourcesView, {
-        instances: installNeeded ? needingInstall(toSourcesView(buildSourcesDemoSummaries("healthy"))) : toSourcesView(buildSourcesDemoSummaries("healthy")),
+        instances: installNeeded ? needingInstall(instances) : instances,
         interactive: false,
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
@@ -109,4 +114,28 @@ test("the update notice has one action and no disclosure", async () => {
   const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-four")));
   assert.match(markup, /Updates are ready for 4 services\./);
   assert.doesNotMatch(markup, /Show them|See what changes|Update all/);
+});
+
+test("the healthy list marks just the service whose update waits for the person", async () => {
+  const [first] = toSourcesView(buildSourcesDemoSummaries("healthy"));
+  assert.ok(first);
+  const waitingFor = new Set([connectorLookupKey(first.connectorId)]);
+  const html = await prerenderList(Promise.resolve({ serviceCount: 1, waitingFor }), false);
+  assert.equal(html.match(/An update is waiting\./g)?.length, 1);
+  assert.doesNotMatch(await prerenderList(Promise.resolve(null), false), /An update is waiting/);
+  const failed = readUpdatesReadySafely(async () => { throw new Error("invalid catalog"); });
+  assert.equal(await failed, "unavailable");
+  const list = await prerenderList(failed, false);
+  assert.match(list, /data-testid="sources-list"/);
+  assert.doesNotMatch(list, /An update is waiting/);
+});
+
+test("the list does not mark a separately registered source with the same folded name", async () => {
+  const [source] = toSourcesView(buildSourcesDemoSummaries("healthy"));
+  assert.ok(source);
+  const updates = Promise.resolve({
+    serviceCount: 1, exactFamilies: new Set(["practice-source"]), waitingFor: new Set(["practice-source"]),
+  });
+  const { prelude } = await prerender(listElement(updates, false, [{ ...source, connectorId: "practice_source" }]));
+  assert.doesNotMatch(await new Response(prelude).text(), /An update is waiting/);
 });

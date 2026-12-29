@@ -270,6 +270,7 @@ export interface ConnectorPageModel {
   /** Latest-run structured gap evidence; never derived from rendered copy. */
   latestKnownGaps: readonly unknown[] | null | undefined;
   manifest: ConnectorManifest;
+  registeredKeys?: readonly string[];
   manualUploadHref: string | null;
   /** An optional extra this source can save (never a sign-in), and whether it has. */
   optionalExtra?: { label: string; saved: boolean } | null;
@@ -541,16 +542,20 @@ export default async function ConnectorPage({
   }
   // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
   const archived = isArchivedSource(model.source);
-  const [viewerCanUpdateConnectors, definition] = practiceModel ? [true, undefined] : await Promise.all([
+  const [viewerCanUpdateConnectors, registration] = practiceModel ? [true, undefined] : await Promise.all([
     personMayChangeInstall(),
-    archived ? undefined : readSourceDefinition(model.connectorId),
+    archived ? undefined : readSourceDefinition(model.connectorId, model.registeredKeys),
   ]);
   const updates = practiceModel || archived || !viewerCanUpdateConnectors
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
-        readConnectorUpdates
+        () => readConnectorUpdates({
+          connectorId: model.connectorId,
+          exactFamilies: registration?.exactFamilies,
+          registrationUnavailable: registration?.registrationUnavailable,
+        })
       );
   // Read only when the newest stop needs an update, or the last sync left changed records unsaved:
   // the row's words, its one control, and that notice's link depend on whether one is ready.
@@ -560,7 +565,7 @@ export default async function ConnectorPage({
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
     : practiceModel || archived ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
   // Said on this page, where the choice to keep the data source is made, and not on every row of a list.
-  const originNote = definitionOriginNote(definition);
+  const originNote = definitionOriginNote(registration?.definition);
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
   const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
   const sourceApps = practiceApps !== null
@@ -761,6 +766,7 @@ export async function loadConnectorPageModel(
     headerCount,
     latestKnownGaps,
     manifest,
+    registeredKeys: manifests.map((entry) => entry.connector_key ?? entry.connector_id),
     manualUploadHref: manualUploadHrefForConnection(connectorId, connectionId, manifest),
     overview,
     providerOrigin,
@@ -1081,6 +1087,9 @@ export function ConnectorPageView({
             ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
             {problemSyncedAt && problemSyncedAt !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {problemSyncedAt}.</p> : null}
             {headerAction || lastSyncHref || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{lastSyncHref ? <Link className={buttonClass({ tone: "outlined" })} href={lastSyncHref}>See the last sync</Link> : null}{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {!archived ? <div className="empty:hidden" id="source-update"><Suspense fallback={null}>
+              <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
+            </Suspense></div> : null}
             {/* What is early about a source comes after what it says and what the person can do. */}
             {earlyNotice ? <p className="rr-g-page__intro">{earlyNotice}</p> : null}
           </>
@@ -1095,9 +1104,6 @@ export function ConnectorPageView({
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {!archived ? <div id="source-update"><Suspense fallback={null}>
-        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
-      </Suspense></div> : null}
       {!archived ? <RecordsNotUpdatedNotice count={lastRun?.records_not_updated} language={language} updateAvailable={updateReady === true && viewerCanUpdateConnectors} /> : null}
       {!archived && lastRun?.records_before_start_date ? <RowGroup label="Older records left out"><p>
         {countWords(lastRun.records_before_start_date, {

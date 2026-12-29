@@ -430,6 +430,25 @@ test("the technical page labels a reason the data source gave and DataConnect do
   assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognized-reason"]'), null);
 });
 
+test("a held update and its reason are in the source heading before other accounts and records", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(19, true);
+  const updateDemo = {
+    confirmed: true, connectorKey: model.connectorId, currentVersion: "0.1.30", otherSources: [],
+    targetDigest: "next", targetVersion: "1.0.1",
+    held: { at: null, digest: "next", kinds: [], reason: "renames_records" as const, version: "1.0.1" },
+  };
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, {
+    language: "en-US", model, now: NOW.toISOString(), updateDemo, viewerCanUpdateConnectors: true,
+    otherAccounts: createElement("p", null, "Other accounts"),
+  }));
+  const doc = new JSDOM(html).window.document;
+  const offer = doc.querySelector(".rr-g-page__head #source-update");
+  assert.match(offer?.textContent ?? "", /would store records you already have a second time/);
+  assert.equal(offer?.querySelector("button")?.textContent, "Update");
+  assert.ok(html.indexOf('id="source-update"') < html.indexOf("Other accounts"));
+});
+
 // Second step of the row's "Update": the source's own page says why it stopped and holds the one control that runs the update.
 test("the source page of a stop that needs an update holds the update control, once", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");

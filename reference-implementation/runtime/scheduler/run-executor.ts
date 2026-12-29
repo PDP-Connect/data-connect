@@ -1472,6 +1472,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   function buildAttemptCall(schedule: ConnectorSchedule, call: LaunchCall, attempt: number): LaunchCall {
     const attemptTriggerKind: RunTriggerKind = attempt === 1 ? (call.triggerKind ?? "scheduled") : "retry";
     const attemptPolicy = projectRunAutomationPolicy({
+      ownerAssisted: schedule.ownerAssisted === true,
       refreshPolicy: getManifestRefreshPolicy(schedule.manifest),
       triggerKind: attemptTriggerKind,
     });

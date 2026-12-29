@@ -1239,9 +1239,10 @@ export interface ConnectionProjectionEvidence {
   readonly unreliableSources: readonly string[];
 }
 
-/** Schedule policy — only need pause status. */
+/** An old row can be enabled without permission to run under the current policy. */
 export interface ConnectionScheduleEvidence {
   readonly enabled: boolean;
+  readonly eligible?: boolean;
 }
 
 /**
@@ -1254,8 +1255,8 @@ export interface ConnectionScheduleEvidence {
  * `recommended_mode: "paused"` — the refresh-policy values the schedule
  * auto-enroll gate already uses to deny it a background schedule
  * (`auto-enroll-eligible-schedules.ts`). Such a
- * connector cannot make progress on its own: only an owner-initiated run
- * advances its data. The projection trusts these flags from the caller and
+ * connector waits for the owner unless the schedule explicitly permits it.
+ * The projection trusts these flags from the caller and
  * never re-reads the manifest.
  *
  * The projection uses this only to keep the **freshness** axis honest: a
@@ -3333,7 +3334,9 @@ export function isExplicitOwnerScheduledManual(
   refresh: ConnectionRefreshEvidence | null | undefined,
   schedule: ConnectionScheduleEvidence | null | undefined
 ): boolean {
-  return schedule?.enabled === true && refresh?.recommendedMode === "manual" && refresh?.backgroundSafe === true;
+  if (!schedule?.enabled || refresh?.recommendedMode === "paused") return false;
+  if (!isManualRefreshOnly(refresh)) return false;
+  return schedule.eligible ?? (refresh?.recommendedMode === "manual" && refresh.backgroundSafe === true);
 }
 
 /**

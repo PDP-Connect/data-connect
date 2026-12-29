@@ -18,6 +18,7 @@ export interface DeploymentReadinessInput {
 
 export interface RunAutomationPolicyInput {
   readonly deploymentReadiness?: DeploymentReadinessInput | null;
+  readonly ownerAssisted?: boolean;
   readonly humanAttentionNeeded?: boolean;
   readonly refreshPolicy?: AutomationRefreshPolicy | null;
   readonly triggerKind: RunTriggerKind;
@@ -90,7 +91,8 @@ function canNotifyDuringRun(
 
 export function projectRunAutomationPolicy(input: RunAutomationPolicyInput): RunAutomationPolicyProjection {
   const deploymentReadiness = input.deploymentReadiness ?? { ready: true };
-  const automaticPolicyReason = policyBlocksScheduledRuns(input.refreshPolicy);
+  const assisted = input.triggerKind === "scheduled" && input.ownerAssisted === true;
+  const automaticPolicyReason = scheduleIneligibilityReason(input.refreshPolicy ?? null, assisted);
   const isManualTrigger = input.triggerKind === "manual";
   const manualAwareNotificationPosture = isManualTrigger ? "none" : "informational";
   const requiresOwnerApproval = !isManualTrigger;
@@ -131,7 +133,7 @@ export function projectRunAutomationPolicy(input: RunAutomationPolicyInput): Run
     });
   }
 
-  const automationMode: RunAutomationMode = canNotifyDuringRun(input.refreshPolicy, { isManualTrigger })
+  const automationMode: RunAutomationMode = assisted || canNotifyDuringRun(input.refreshPolicy, { isManualTrigger })
     ? "assisted"
     : "unattended";
   return createRunAutomationPolicyProjection({
@@ -160,4 +162,9 @@ export function automationModeCopy(mode: RunAutomationMode): string {
 
 export function automaticIneligibilityReason(refreshPolicy: AutomationRefreshPolicy | null): string | null {
   return policyBlocksScheduledRuns(refreshPolicy);
+}
+
+/** An owner can opt in to a schedule that needs their help. A pause always wins. */
+export function scheduleIneligibilityReason(policy: AutomationRefreshPolicy | null, ownerAssisted = false): string | null {
+  return ownerAssisted && policy?.recommended_mode !== "paused" ? null : automaticIneligibilityReason(policy);
 }

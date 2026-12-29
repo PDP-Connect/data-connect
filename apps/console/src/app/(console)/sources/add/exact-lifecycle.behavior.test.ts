@@ -177,3 +177,51 @@ test("a package whose actionable id disagrees with its exact catalog key is not 
   await Promise.all([assert.rejects(connect(local), opensOwnSetup(local)), assert.rejects(connect(sibling), opensOwnSetup(sibling))]);
   assert.deepEqual(installTargets, []);
 });
+
+test("a registered sibling cannot borrow the other source’s Update button", async () => {
+  const { buildSourceUpdateModel } = await import("../[connector]/source-update-view-model.ts");
+  const { readSourceDefinition } = await import("../[connector]/source-definition.ts");
+  setSnapshot([packageFor(sibling, siblingDigest)], [installedPackage(sibling, revision)]);
+  const { exactFamilies } = await readSourceDefinition(local);
+  const readUpdate = async () => ({
+    snapshot, exactFamilies,
+    existingSources: { byConnector: {}, truncated: false },
+  });
+  assert.equal(await buildSourceUpdateModel(local, names[local], readUpdate), null);
+  const own = await buildSourceUpdateModel(sibling, names[sibling], readUpdate);
+  assert.ok(own && own !== "unavailable");
+  assert.equal(own.connectorKey, sibling);
+  assert.equal(own.targetDigest, siblingDigest);
+});
+
+test("Settings and the waiting mark keep both registered spellings apart", async () => {
+  const { updateReadyFromPackages } = await import("../update-ready-for.ts");
+  const { buildPackageRows } = await import("../../settings/packages/package-rows-model.ts");
+  for (const [key, other] of [[local, sibling], [sibling, local]] as const) {
+    setSnapshot([packageFor(key, siblingDigest)], [installedPackage(key, revision)]);
+    const read = await readAddSourceCatalog();
+    const waiting = updateReadyFromPackages(read);
+    assert.equal(waiting?.(other), false);
+    assert.equal(waiting?.(key), true);
+    assert.deepEqual(buildPackageRows(read).filter((row) => row.canUpdate).map((row) => row.connectorKey), [key]);
+  }
+});
+
+test("a review on one installed connector cannot mark its automatic sibling as waiting", async () => {
+  const { updateReadyFromPackages } = await import("../update-ready-for.ts");
+  const { parseConnectorAutoUpdate } = await import("../../lib/connector-auto-update-contract.ts");
+  const { buildSourceUpdateModel } = await import("../[connector]/source-update-view-model.ts");
+  setSnapshot([packageFor(local, siblingDigest), packageFor(sibling, siblingDigest)],
+    [installedPackage(local, revision), installedPackage(sibling, revision)]);
+  const autoUpdate = parseConnectorAutoUpdate({
+    object: "connector_auto_update", data: { enabled: true, connectors: { [sibling]: { blocked: { at: null } } } },
+  });
+  const read = { ...await readAddSourceCatalog(), autoUpdate };
+  const waiting = updateReadyFromPackages(read);
+  assert.equal(waiting?.(sibling), true);
+  assert.equal(waiting?.(local), false);
+  const model = await buildSourceUpdateModel(local, names[local], async () => ({
+    autoUpdate, snapshot, exactFamilies: read.exactFamilies, existingSources: { byConnector: {}, truncated: false },
+  }));
+  assert.ok(model && model !== "unavailable" && model.automatic);
+});
