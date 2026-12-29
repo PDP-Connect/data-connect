@@ -137,11 +137,12 @@ export type { CanonicalTerminalFactInput } from "./terminal-run-commit.ts";
 
 /**
  * Canonical string form of a RECORD envelope key (spec-core.md "The RECORD
- * envelope"): a scalar key is used as-is; a compound key is the minified
+ * envelope"): a single part is used as-is in either spelling. A compound key is the minified
  * JSON array of its string components, in manifest `primary_key` order.
  */
 export function canonicalRecordKey(key: string | readonly string[]): string {
-  return typeof key === "string" ? key : JSON.stringify(key);
+  if (typeof key === "string") return key;
+  return key.length === 1 && typeof key[0] === "string" ? key[0] : JSON.stringify(key);
 }
 
 export interface RecordDeliveryDigests {
