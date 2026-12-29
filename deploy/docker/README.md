@@ -192,7 +192,13 @@ mkdir -p pdpp && cd pdpp &&
 If the block stops halfway, return to the parent folder and run it again. Never
 copy `.env.example` over an existing `.env`.
 
-The helper fills the credential encryption key and Postgres password without printing their values. It preserves any value already set. Both values are used by `docker-compose.yml`; the credential encryption key is required for Core to boot. The Postgres password otherwise defaults to `pdpp`, so generate it before starting a production node. Keep `.env` with your backups and out of version control.
+The helper fills the credential encryption key and Postgres password without
+printing their values. It keeps values you have already set. For the Postgres
+password, leave it empty for the helper, or use letters and digits only.
+Compose uses both values, and Core needs the credential encryption key to boot.
+Run the helper before starting a production node, where an empty Postgres
+password would otherwise default to `pdpp`. Keep `.env` with your backups and
+out of version control.
 
 Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup`.
 Follow `docker compose logs -f core` until the one-time setup token appears. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard. If the server has no screen, see [Open a server without a screen](#open-a-server-without-a-screen). Then [connect your first data source](#connect-your-first-data-source).

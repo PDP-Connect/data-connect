@@ -15,6 +15,16 @@ if [[ ! -f "$target" ]]; then
   echo "Env file not found: $target" >&2
   exit 1
 fi
+if ! LC_ALL=C awk '
+  /^[[:blank:]]*(export[[:blank:]]+)?PDPP_POSTGRES_PASSWORD[[:blank:]]*=/ {
+    sub(/^[^=]*=/, "")
+    sub(/\r$/, "")
+    if ($0 !~ /^[A-Za-z0-9]*$/) exit 1
+  }
+' "$target"; then
+  echo "For PDPP_POSTGRES_PASSWORD, leave it empty for the helper, or use letters and digits only." >&2
+  exit 1
+fi
 if ! command -v openssl >/dev/null 2>&1; then
   echo "OpenSSL is required to generate secrets." >&2
   exit 1

@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
 const blocks = [...readme.matchAll(/```sh\n([\s\S]*?)```/g)].map((m) => m[1]!);
@@ -107,4 +108,27 @@ test("an earlier extract or database restore failure stops before final startup"
       assert.doesNotMatch(execution.calls, /compose up -d\n/);
     });
   }
+});
+
+test("the Compose secret helper refuses and never prints an unsafe kept Postgres password", () => {
+  const helper = fileURLToPath(new URL("../../deploy/docker/generate-secrets.sh", import.meta.url));
+  withFixture((dir) => {
+    const envPath = join(dir, ".env");
+    const rejected = "fake-password@42";
+    const contents = `PDPP_CREDENTIAL_ENCRYPTION_KEY=\nPDPP_POSTGRES_PASSWORD=${rejected}\n`;
+    writeFileSync(envPath, contents);
+    const run = spawnSync("bash", [helper, "--write", envPath], { encoding: "utf8" });
+    assert.ifError(run.error);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /leave it empty for the helper, or use letters and digits only/);
+    assert.ok(!`${run.stdout}${run.stderr}`.includes(rejected));
+    assert.equal(readFileSync(envPath, "utf8"), contents);
+
+    writeFileSync(envPath, contents.replace(rejected, "SafeExample123"));
+    const allowed = spawnSync("bash", [helper, "--write", envPath], { encoding: "utf8" });
+    assert.ifError(allowed.error);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.match(readFileSync(envPath, "utf8"), /^PDPP_POSTGRES_PASSWORD=SafeExample123$/m);
+    assert.ok(!`${allowed.stdout}${allowed.stderr}`.includes("SafeExample123"));
+  });
 });
