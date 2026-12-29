@@ -824,6 +824,8 @@ export interface CollectorRunConfig {
    */
   outboxPolicy?: Partial<CollectorOutboxPolicy>;
   queuePath: string;
+  /** The CLI selected an existing queue, so a missing file must never be recreated. */
+  requireExistingQueue?: boolean;
   /**
    * Optional stable id for THIS run. When provided alongside `baseUrl`
    * and `deviceToken`, the connector subprocess gets PDPP_RUN_ID,
@@ -939,7 +941,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
   const holderId = config.collectorHolderId ?? randomUUID();
   const outboxPath = config.outboxPath ?? config.queuePath;
   const startedAtMs = Date.now();
-  const outbox = new LocalDeviceOutbox({ path: outboxPath });
+  const outbox = new LocalDeviceOutbox({ path: outboxPath, mustExist: config.requireExistingQueue });
   let runLock: CollectorRunLock | null = null;
   try {
     runLock = acquireCollectorRunLock(outboxPath, config.sourceInstanceId);
