@@ -4088,7 +4088,8 @@ async function runGroupEqualsOneByOneOracle(driver: Driver): Promise<void> {
 /**
  * PostgreSQL ends a group because of a deadlock: the group is undone and its records are saved one by one, each once.
  * The other side is a transaction that takes a size row and then the connection's row, which no writer of the server
- * does (`connection-row-lock-order.test.ts`). It never looks for a deadlock itself, so the group is always the one ended.
+ * does (`connection-row-lock-order.test.ts`). It does not look for a deadlock during the test's wait. After rollback,
+ * the first single save can lock the connection's row before the waiting transaction wakes, and hit the same cycle.
  */
 async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
   const device = await enrollConfiguredDevice(driver, "group-deadlock");
@@ -4097,6 +4098,7 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
   assert.equal((await driver.ingest(device, batch(device, nextId("deadlock"), seed))).status, 201);
   await within(waitForDeferredIndexWorkToDrain(30_000), "seed index work", 30_000);
   const records = Array.from({ length: 60 }, (_, index) => deviceRecord(`key-${index}`, `text ${index}`));
+  const request = batch(device, nextId("deadlock"), records, 2);
   const warnings: string[] = [];
   const { warn } = console;
   console.warn = (...parts: unknown[]) => {
@@ -4108,7 +4110,7 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
       await client.query("SET LOCAL deadlock_timeout = '60s'");
       const pid = Number((await client.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid);
       await client.query("SELECT 1 FROM retained_size_stream WHERE connector_instance_id = $1 FOR UPDATE", [id]);
-      answer = driver.ingest(device, batch(device, nextId("deadlock"), records, 2));
+      answer = driver.ingest(device, request);
       const blocked = async () =>
         (await postgresQuery("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).rowCount;
       for (let attempt = 0; attempt < 1000 && !(await blocked()); attempt += 1) {
@@ -4117,7 +4119,16 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
       }
       await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [id]);
     });
-    const response = await within(mustExist(answer, "the batch was sent"), "the batch", 30_000);
+    const response = await within(
+      mustExist(answer, "the batch was sent").then((result) => {
+        if (result.status !== 503) return result;
+        assert.equal(errorCode(result), "device_ingest_retryable");
+        // The other transaction has finished. Replay the same batch once, as the collector would.
+        return driver.ingest(device, request);
+      }),
+      "the batch",
+      30_000
+    );
     assert.equal(response.status, 201, JSON.stringify(response.body));
   } finally {
     console.warn = warn;
