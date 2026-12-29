@@ -705,7 +705,7 @@ export interface MountRsReadContext {
     params: Record<string, unknown>,
     options: { extraWarnings: ResolverWarning[] }
   ) => Promise<unknown>;
-  getSemanticBackend: () => { available: () => boolean } | null;
+  getSemanticBackend: () => { available: () => boolean; canRetryLoad?: () => boolean } | null;
   getVisibleStreamFreshness: (args: {
     tokenInfo: TokenInfo;
     storageBinding: StorageBindingLike;
@@ -3782,19 +3782,18 @@ export function mountRsSearchLexical(app: AppLike, ctx: MountRsReadContext): voi
   );
 }
 
-// GET /v1/search/semantic — experimental public semantic retrieval. Unstable.
-//
-// Only registered when a real embedding backend is configured. When no
-// backend is configured, the advertisement is also omitted (see the RS
-// metadata route handler) and requests fall through to the default 404 —
-// which is what the spec scenario "A client encounters a server that does
-// not advertise the extension" expects. The gate is evaluated here at mount
-// time, identical to the inline `if (...) { app.get(...) }` guard.
+function canMountMeaningSearch(ctx: MountRsReadContext): boolean {
+  const model = ctx.getSemanticBackend();
+  return ctx.opts.semanticRetrievalSupported !== false &&
+    (model?.available() === true || model?.canRetryLoad?.() === true);
+}
+
+// GET /v1/search/semantic — experimental public semantic retrieval.
+// A model that can recover at runtime needs a route even if its first load
+// failed during startup. The metadata and request handler still check live
+// availability; a disabled or permanently unavailable model has no route.
 export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): void {
-  const semanticBackendAtRegistration = ctx.getSemanticBackend();
-  if (!(semanticBackendAtRegistration?.available() && ctx.opts.semanticRetrievalSupported !== false)) {
-    return;
-  }
+  if (!canMountMeaningSearch(ctx)) return;
   app.get(
     "/v1/search/semantic",
     { contract: "searchRecordsSemantic" },
@@ -3813,16 +3812,11 @@ export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): vo
 // GET /v1/search/hybrid — experimental public hybrid retrieval. Composes
 // lexical + semantic under the same grant; deduplicates by
 // (connector_id, stream, record_key); emits per-source provenance and score
-// objects. Registered only when BOTH underlying surfaces are active on this
-// server. The gate is evaluated here at mount time, identical to the inline
-// guard.
+// objects. Registered when both retrieval modes can serve.
 export function mountRsSearchHybrid(app: AppLike, ctx: MountRsReadContext): void {
-  const hybridBackendAtRegistration = ctx.getSemanticBackend();
-  const hybridSemanticAvailable = !!(
-    hybridBackendAtRegistration?.available() && ctx.opts.semanticRetrievalSupported !== false
-  );
-  const hybridLexicalAvailable = ctx.opts.lexicalRetrievalSupported !== false;
-  if (!(ctx.opts.hybridRetrievalSupported !== false && hybridLexicalAvailable && hybridSemanticAvailable)) {
+  if (ctx.opts.hybridRetrievalSupported === false ||
+      ctx.opts.lexicalRetrievalSupported === false ||
+      !canMountMeaningSearch(ctx)) {
     return;
   }
   app.get(

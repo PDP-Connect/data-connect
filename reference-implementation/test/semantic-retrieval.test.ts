@@ -577,6 +577,32 @@ test("RS metadata omits semantic retrieval and route 404s when backend is unavai
   });
 });
 
+test("meaning and combined search are reachable after a retryable startup failure recovers", async () => {
+  let ready = false;
+  const recoveringBackend = {
+    ...makeStubBackend(),
+    available: () => ready,
+    canRetryLoad: () => !ready,
+  };
+  await withHarness({ semanticRetrievalBackend: recoveringBackend }, async ({ asUrl, rsUrl }) => {
+    const readMetadata = () => fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`);
+    const before = await readMetadata();
+    assert.equal(asRecord(asRecord(before.body).capabilities).semantic_retrieval, undefined);
+
+    ready = true;
+    const after = await readMetadata();
+    assert.equal(asRecord(asRecord(asRecord(after.body).capabilities).semantic_retrieval).supported, true);
+    const ownerToken = await issueOwnerToken(asUrl);
+    for (const mode of ["semantic", "hybrid"]) {
+      const result = await fetchJson(`${rsUrl}/v1/search/${mode}?q=fixture`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      assert.equal(result.status, 200, mode);
+      assert.equal(asRecord(result.body).object, "list");
+    }
+  });
+});
+
 // ─── Dashboard capability probe — fail-closed on unadvertised, true when on ─
 
 test("dashboard capability probe returns true when semantic is advertised", async () => {

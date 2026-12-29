@@ -83,7 +83,7 @@ import { CANONICAL_WARNING_CODES } from "./connection-id-request.ts";
 import { listSearchIndexBacklog, rearmUnavailableSemanticModelScopes, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { createLastKnownList } from "./last-known-list.ts";
-import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
+import { LocalTransformerExecutor, LocalTransformerExecutorError } from "./local-transformer-executor.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import type { SystemScope } from "./person-scope.ts";
@@ -255,6 +255,7 @@ type SemanticRecordData = Record<string, unknown>;
 
 interface SemanticEmbeddingBackend {
   available: () => boolean;
+  canRetryLoad?: () => boolean;
   close?: () => void;
   dimensions: () => number;
   distanceMetric: () => SemanticDistanceMetric;
@@ -264,6 +265,7 @@ interface SemanticEmbeddingBackend {
   languageBias: () => unknown;
   model: () => string;
   prepare?: () => Promise<void>;
+  recoveryCount?: () => number;
   retryPreparation?: () => void;
   profileId: () => string;
   supportsDeviceAttemptDeadline?: () => boolean;
@@ -1070,6 +1072,7 @@ export function makeLocalTransformerBackend(
     retryAt: number;
   } | null = null;
   let closed = false;
+  let recoveryCount = 0;
   const executor = new LocalTransformerExecutor(executorOptions);
   // Threads are sized to the ACTUAL effective semantic-work admission
   // limit (configuredSemanticWorkLimit(), which honors an explicit
@@ -1186,6 +1189,7 @@ export function makeLocalTransformerBackend(
   const modelAllowed = () => config.downloadAllowed || modelCachePresent(config);
 
   function markReady() {
+    if (failure?.blocked) recoveryCount += 1;
     failure = null;
     const stats = modelCacheStats(config);
     const readyAt = new Date().toISOString();
@@ -1242,7 +1246,8 @@ export function makeLocalTransformerBackend(
     const work = retry?.blocked ? executor.restart().then(() => embedRaw("")) : embedRaw("");
     preparationPromise = work
       .then(() => {
-        if (closed || failure?.permanent || (!retry && failure?.blocked)) return;
+        if (closed) throw new LocalTransformerExecutorError("transformer_closed");
+        if (failure?.permanent || (!retry && failure?.blocked)) throw failure.error;
         markReady();
       })
       .catch((error: unknown) => {
@@ -1268,6 +1273,7 @@ export function makeLocalTransformerBackend(
 
   return {
     available: canLoad,
+    canRetryLoad: () => !closed && Boolean(failure?.blocked && !failure.permanent),
     close: () => {
       closed = true;
       return executor.close();
@@ -1287,6 +1293,7 @@ export function makeLocalTransformerBackend(
     modelCachePath: () => config.cacheDir,
     modelCachePresent: () => modelCachePresent(config),
     prepare,
+    recoveryCount: () => recoveryCount,
     retryPreparation,
     profileId: () => config.profileId,
     resetExecutionTelemetry: () => executor.resetTelemetry(),
@@ -1323,6 +1330,7 @@ let unsupportedBackend: SemanticEmbeddingBackend | null = null;
 let readinessObservation: {
   backend: SemanticEmbeddingBackend;
   generation: number;
+  recoveryCount: number;
   ready: boolean;
   pending?: Promise<void>;
 } | null = null;
@@ -1432,12 +1440,15 @@ export async function observeSemanticModelReadiness(scope: SystemScope): Promise
   }
   activeBackend.retryPreparation?.();
   const generation = currentStorageGeneration();
-  const observation = readinessObservation?.backend === activeBackend && readinessObservation.generation === generation
+  // A cooldown and a successful probe can both pass between reconcile rounds.
+  const recoveryCount = activeBackend.recoveryCount?.() ?? 0;
+  const observation = readinessObservation?.backend === activeBackend &&
+    readinessObservation.generation === generation && readinessObservation.recoveryCount === recoveryCount
     ? readinessObservation
-    : (readinessObservation = { backend: activeBackend, generation, ready: false });
+    : (readinessObservation = { backend: activeBackend, generation, recoveryCount, ready: false });
   if (!isSemanticCapabilityAvailable() || canDeferUnavailableDeviceSemanticWork()) {
     if (observation.ready || observation.pending) {
-      readinessObservation = { backend: activeBackend, generation, ready: false };
+      readinessObservation = { backend: activeBackend, generation, recoveryCount, ready: false };
     }
     return;
   }

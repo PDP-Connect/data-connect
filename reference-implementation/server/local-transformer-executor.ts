@@ -571,7 +571,7 @@ export class LocalTransformerExecutor {
     }
     this.#pending.delete(reply.jobId);
     clearTimeout(pending.timer);
-    if (reply.error || !Array.isArray(reply.vector)) {
+    if (reply.error || !Array.isArray(reply.vector) || !reply.vector.every(Number.isFinite)) {
       this.#logJob(reply.jobId, pending, "failed");
       pending.reject(new LocalTransformerExecutorError(reply.error ? "transformer_compute_failed" : "transformer_output_shape"));
       return;
