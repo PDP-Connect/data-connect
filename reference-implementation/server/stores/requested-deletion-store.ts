@@ -294,7 +294,8 @@ function populationSql(scope: SystemScope, postgres: boolean): string {
 // The triggers change this row on every live gain or loss. A kind that predates the triggers can have only
 // a seed offset. Create the zero delta in that case, preserving a concurrent writer's delta on conflict.
 // Read the population in a separate statement so its snapshot includes any writer we waited for.
-async function lockLiveCount(client: PostgresClient, id: string, stream: string): Promise<void> {
+async function lockLiveCount(scope: SystemScope, client: PostgresClient, id: string, stream: string): Promise<void> {
+  requireSystemScope(scope);
   const locked = await client.query(
     "SELECT 1 FROM record_live_counts WHERE connector_instance_id = $1 AND stream = $2 FOR UPDATE",
     [id, stream]
@@ -460,7 +461,7 @@ export async function settleDeletionsPostgres(
   for (const count of counts.sort((a, b) => compareCountStreams(a.stream, b.stream))) {
     if (Number(count.asked) > Number(count.held)) {
       const { stream } = count;
-      await lockLiveCount(client, id, stream);
+      await lockLiveCount(scope, client, id, stream);
       const { rows } = await client.query(numbered(populationSql(scope, true)), [id, stream]);
       if (!rows.length) {
         hold = true;
