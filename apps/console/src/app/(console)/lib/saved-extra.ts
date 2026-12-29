@@ -18,5 +18,6 @@ export async function loadOptionalExtra(
   const capture = await getStaticSecretSetupIfAny(connectorId).then((read) => read?.credential_capture, () => undefined);
   if (capture?.sign_in !== false) return null;
   const status = await getConnectionSetupStatus(connectionId).catch(() => null);
-  return { label: capture.label, saved: status?.credential.present === true };
+  if (!status) return null;
+  return { label: capture.label, saved: status.credential.present };
 }
