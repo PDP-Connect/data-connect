@@ -501,7 +501,7 @@ export default async function ConnectorPage({
     if (model.otherAccounts) otherAccounts = <OtherAccountsLine accounts={model.otherAccounts.filter((account) => account.connectionId !== model.connectionId && account.connectionId !== model.connectorInstanceId)} />;
   } else {
     try {
-      model = await loadConnectorPageModel(routeId, sp.connection_id ?? null);
+      model = await loadSourcePageModel(routeId, sp.connection_id ?? null);
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
         return (
@@ -613,6 +613,12 @@ function isSourceSettingsUnavailable(error: unknown): boolean {
     (error.code === "connector_instance_inactive" || error.code === "connector_invalid");
 }
 
+/** The page's data with the optional extra, which the technical page does not show and so does not read. */
+export async function loadSourcePageModel(routeId: string, explicitConnectionId?: string | null): Promise<ConnectorPageModel> {
+  const model = await loadConnectorPageModel(routeId, explicitConnectionId);
+  return { ...model, optionalExtra: await loadOptionalExtra(model.manifest, model.connectorId, model.connectorInstanceId ?? model.connectionId, model.sourceBindingKind) };
+}
+
 export async function loadConnectorPageModel(
   routeId: string,
   explicitConnectionId?: string | null
@@ -660,7 +666,7 @@ export async function loadConnectorPageModel(
   const configConnectionId = connectorInstanceId;
   // Settings reads require an active connection. Older summaries may omit the status.
   const canReadConfiguration = (summary.status ?? "active") === "active";
-  const [diagnostics, originRead, configRead, revisionsRead, optionalExtra] = await Promise.all([
+  const [diagnostics, originRead, configRead, revisionsRead] = await Promise.all([
     loadConnectorDiagnostics(connectorId, connectorInstanceId),
     // Resolve the public origin to late-bind `<provider-url>` in remediation
     // command templates. Failure → null → the command fails closed (no broken
@@ -674,7 +680,6 @@ export async function loadConnectorPageModel(
     // page for.
     readServerData(canReadConfiguration ? getConnectionConfig(configConnectionId) : Promise.resolve(null), isSourceSettingsUnavailable),
     readServerData(canReadConfiguration ? listConnectionConfigRevisions(configConnectionId) : Promise.resolve([]), isSourceSettingsUnavailable),
-    loadOptionalExtra(manifest, connectorId, connectorInstanceId, summary.source_binding_kind),
   ]);
   const providerOrigin = originRead.available ? originRead.data : null;
   const configurationUnavailable = !configRead.available || !revisionsRead.available;
@@ -757,7 +762,6 @@ export async function loadConnectorPageModel(
     latestKnownGaps,
     manifest,
     manualUploadHref: manualUploadHrefForConnection(connectorId, connectionId, manifest),
-    optionalExtra,
     overview,
     providerOrigin,
     recentRuns,

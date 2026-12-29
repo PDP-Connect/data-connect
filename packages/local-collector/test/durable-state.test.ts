@@ -570,6 +570,33 @@ function underscoreQueueFixture(root: string) {
   return { hyphenPath, lockPath: `${hyphenPath}.handoff.lock`, stateRoot, underscorePath };
 }
 
+test("the queue move checks its new name when another process removes the old name just before unlink", () => {
+  withTempRoot("pdpp-durable-state-unlink-race-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    // Use the release-before-unlink order on every runner. On Windows the
+    // removal also proves that the real SQLite handle is closed at this point.
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      seedOutbox(underscorePath, SOURCE_A);
+      const resolve = (beforeUnderscoreQueueUnlink: () => void) =>
+        resolveCollectorQueuePath({ beforeUnderscoreQueueUnlink, connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+      assert.equal(resolve(() => rmSync(underscorePath)), hyphenPath);
+      assert.equal(existsSync(underscorePath), false);
+      assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
+
+      linkSync(hyphenPath, underscorePath);
+      assert.throws(() => resolve(() => {
+        rmSync(underscorePath);
+        rmSync(hyphenPath);
+      }), (error: unknown) => error instanceof CollectorStateResolutionError &&
+        error.code === "legacy_state_migration_failed" && error.message.includes("no usable queue"));
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+});
+
 /**
  * Another process takes the handoff lock and keeps it until it exits. Resolves
  * once that process says it holds the lock.
@@ -873,7 +900,9 @@ test("a legacy name that is a link to the canonical queue is dropped only under 
   });
 });
 
-test("a legacy name that disappears right after the canonical name was linked finishes the move once the canonical queue checks out", () => {
+test("a legacy name that disappears right after the canonical name was linked finishes the move once the canonical queue checks out", {
+  skip: process.platform === "win32" ? "Windows lets nobody remove the name of a queue that is held open for the move" : false,
+}, () => {
   withTempRoot("pdpp-durable-state-underscore-link-gone-", (root) => {
     const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");

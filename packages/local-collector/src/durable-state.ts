@@ -80,6 +80,8 @@ export interface CollectorStatePathInput {
   beforeSnapshotPublish?: (() => void) | undefined;
   /** Test hook that simulates another collector acting on an underscore-named queue just before this run folds it. */
   beforeUnderscoreQueueFold?: (() => void) | undefined;
+  /** Test hook that simulates another process removing the old queue name before unlink. */
+  beforeUnderscoreQueueUnlink?: (() => void) | undefined;
   /** Test hook that simulates a legacy collector write after the first snapshot. */
   beforeMigrationReconcile?: (() => void) | undefined;
   /** A queue path supplied by an operator or profile. */
@@ -238,12 +240,18 @@ function foldAndLockQueue(path: string): { release: () => void } | "missing" | "
  * and the canonical name is installed with a hard link, which fails when the
  * name exists instead of replacing the file there.
  */
+interface UnderscoreQueueHooks {
+  afterLink?: (() => void) | undefined;
+  beforeFold?: (() => void) | undefined;
+  beforeUnlink?: (() => void) | undefined;
+}
+
 function migrateUnderscoreSpelledQueue(
   canonicalPath: string,
   connectorId: string | null | undefined,
   sourceInstanceId: string,
   stateRoot: string,
-  hooks: { afterLink?: (() => void) | undefined; beforeFold?: (() => void) | undefined } = {}
+  hooks: UnderscoreQueueHooks
 ): void {
   const trimmed = connectorId?.trim();
   if (!trimmed?.includes("-")) {
@@ -295,7 +303,7 @@ function moveUnderscoreSpelledQueue(
   canonicalPath: string,
   legacyPath: string,
   sourceInstanceId: string,
-  hooks: { afterLink?: (() => void) | undefined; beforeFold?: (() => void) | undefined }
+  hooks: UnderscoreQueueHooks
 ): void {
   // The state the caller checked may have changed before the lock was taken.
   if (!existsSync(legacyPath)) {
@@ -304,7 +312,7 @@ function moveUnderscoreSpelledQueue(
     return;
   }
   if (existsSync(canonicalPath)) {
-    settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+    settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId, hooks.beforeUnlink);
     return;
   }
   hooks.beforeFold?.();
@@ -336,7 +344,7 @@ function moveUnderscoreSpelledQueue(
     } catch (error) {
       release();
       if (isAlreadyExistsError(error)) {
-        settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+        settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId, hooks.beforeUnlink);
         return;
       }
       if (isNotFoundError(error)) {
@@ -351,9 +359,9 @@ function moveUnderscoreSpelledQueue(
       if (!removesOpenFiles) {
         // A writer may have used the old name after we closed it. Read that
         // name again before dropping it.
-        settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+        settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId, hooks.beforeUnlink);
       } else {
-        unlinkSettledQueue(canonicalPath, legacyPath);
+        finishUnderscoreQueueMove(canonicalPath, legacyPath, release, hooks.beforeUnlink);
       }
       return;
     } else if (existsSync(legacyPath)) {
@@ -391,9 +399,11 @@ function dropRowlessSidecars(path: string): void {
 }
 
 /** The caller has folded the old log and still owns the handoff. */
-function unlinkSettledQueue(canonicalPath: string, legacyPath: string): void {
+function unlinkSettledQueue(canonicalPath: string, legacyPath: string, beforeUnlink?: () => void): boolean {
   if (hasUnfoldedSidecars(legacyPath)) throw unsettledLegacyQueue(legacyPath);
   const oldFile = statSync(legacyPath, { throwIfNoEntry: false });
+  beforeUnlink?.();
+  let removed = true;
   try {
     unlinkSync(legacyPath);
   } catch (error) {
@@ -404,6 +414,7 @@ function unlinkSettledQueue(canonicalPath: string, legacyPath: string): void {
         { cause: error }
       );
     }
+    removed = false;
   }
   // Windows refuses the unlink while a writer is open. A writer that died
   // immediately before unlink may have left a log. Restore the old name so a
@@ -426,6 +437,21 @@ function unlinkSettledQueue(canonicalPath: string, legacyPath: string): void {
     throw unsettledLegacyQueue(legacyPath);
   }
   dropRowlessSidecars(legacyPath);
+  return removed;
+}
+
+function finishUnderscoreQueueMove(
+  canonicalPath: string, legacyPath: string, release: () => void, beforeUnlink?: () => void
+): void {
+  const releaseBeforeUnlink = process.platform === "win32";
+  if (releaseBeforeUnlink) release();
+  let removed: boolean;
+  try {
+    removed = unlinkSettledQueue(canonicalPath, legacyPath, beforeUnlink);
+  } finally {
+    if (!releaseBeforeUnlink) release();
+  }
+  if (!removed) requireQueueAtCanonicalPath(canonicalPath, legacyPath);
 }
 
 /**
@@ -435,7 +461,9 @@ function unlinkSettledQueue(canonicalPath: string, legacyPath: string): void {
  * that move and loses nothing. Call it holding the handoff lock whenever the
  * two names can be one file.
  */
-function settleLegacyQueueBesideCanonical(canonicalPath: string, legacyPath: string, sourceInstanceId: string): void {
+function settleLegacyQueueBesideCanonical(
+  canonicalPath: string, legacyPath: string, sourceInstanceId: string, beforeUnlink?: () => void
+): void {
   if (isSameFile(canonicalPath, legacyPath)) {
     const fold = foldAndLockQueue(legacyPath);
     if (fold === "missing") {
@@ -444,16 +472,7 @@ function settleLegacyQueueBesideCanonical(canonicalPath: string, legacyPath: str
       return;
     }
     if (fold === "unprovable") throw unsettledLegacyQueue(legacyPath);
-    if (process.platform === "win32") {
-      fold.release();
-      unlinkSettledQueue(canonicalPath, legacyPath);
-    } else {
-      try {
-        unlinkSettledQueue(canonicalPath, legacyPath);
-      } finally {
-        fold.release();
-      }
-    }
+    finishUnderscoreQueueMove(canonicalPath, legacyPath, fold.release, beforeUnlink);
     return;
   }
   warnAboutUnderscoreQueue(canonicalPath, legacyPath, sourceInstanceId);
@@ -548,7 +567,7 @@ export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): 
     input.connectorId,
     sourceInstanceId,
     stateRoot,
-    { afterLink: input.afterUnderscoreQueueLink, beforeFold: input.beforeUnderscoreQueueFold }
+    { afterLink: input.afterUnderscoreQueueLink, beforeFold: input.beforeUnderscoreQueueFold, beforeUnlink: input.beforeUnderscoreQueueUnlink }
   );
 
   if (existsSync(canonicalPath)) {
