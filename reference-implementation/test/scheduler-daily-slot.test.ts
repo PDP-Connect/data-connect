@@ -10,6 +10,7 @@ import {
   planDailySlot,
   readDailySlotStart,
   type DailySlotHistoryRow,
+  type DailySlotStart,
 } from "../runtime/scheduler-daily-slot.ts";
 import { createScheduler, type Scheduler } from "../runtime/scheduler.ts";
 import { closeDb, initDb } from "../server/db.ts";
@@ -57,7 +58,10 @@ test("durable reservation count and wall-clock bounds survive repeated ticks, re
   assert.equal(plan([marked],START+DAY*2-1)?.reservation,null);
   assert.equal(plan([marked],START+DAY*2)?.reservation?.count,1);
   const after = failed(DAY+1000);
-  assert.equal(plan([after,marked],START+1000)?.reservation,null,"backwards clock");
+  assert.equal(plan([after,marked],START+1000)?.reservation?.count,2,"backwards clock");
+  const skew = 5 * 60_000;
+  assert.equal(plan([first], START - skew)?.reservation, null, "tolerate small clock differences");
+  assert.equal(plan([first], START - skew - 1)?.nextAt, iso(START - skew - 1));
   assert.equal(plan([after,marked],START+2*DAY-1)?.reservation,null);
   assert.equal(plan([after,marked],START+2*DAY+1000)?.reservation?.count,2);
   assert.equal(plan([after,marked],START+7*DAY,7*DAY)?.reservation,null);
@@ -94,7 +98,7 @@ test("every retry boundary respects the last observation, the clock and the slow
           else {
             assert.equal(result?.nextAt, iso(due));
             assert.equal(result?.reservation?.count, offset < 0 ? undefined : nextCount);
-            assert.equal(result?.reservation?.previousAt, offset >= 0 && interrupted ? marked.marker!.at : undefined);
+            assert.equal(result?.reservation?.previous?.at, offset >= 0 && interrupted ? marked.marker!.at : undefined);
           }
         }
       }
@@ -103,6 +107,28 @@ test("every retry boundary respects the last observation, the clock and the slow
 });
 
 async function retryCases(t: TestContext, store: SchedulerStore, base: SchedulerRunHistoryRecord, prefix: string) {
+  await t.test("a repeated timestamp cannot revive an old claim", async () => {
+    const instance = prefix + "-aba";
+    const runId = instance + "-first";
+    await store.appendRunHistory({ ...base, connectorInstanceId: instance, runId });
+    const original = { count: 8, at: iso(START + 8 * DAY), failureClass: cause };
+    const reserve = (at: string, previous?: DailySlotStart) =>
+      store.reserveDailySlot!(SCOPE, instance, runId, { ...original, at }, previous);
+    const read = async () => (await store.listDailySlotHistory!(SCOPE, instance))[0]!.marker!;
+    assert.ok(await reserve(original.at));
+    const snapshot = await read();
+    const earlier = iso(START + DAY);
+    assert.equal(await reserve(earlier, { ...snapshot, count: 7 }), false);
+    assert.equal(await reserve(earlier, { ...snapshot, failureClass: "other" }), false);
+    assert.equal(await reserve(earlier, { ...snapshot, at: earlier }), false);
+    assert.ok(await reserve(earlier, snapshot), "replace a future timestamp");
+    assert.ok(await reserve(original.at, await read()), "a later retry can land on the original millisecond");
+    assert.equal(await reserve(earlier, snapshot), false, "the first writer has lost its turn");
+    const current = await read();
+    assert.ok(await reserve(current.at, current));
+    assert.notDeepEqual(await read(), current, "even a same-millisecond replacement must be distinct");
+    assert.equal(await reserve(earlier, current), false);
+  });
   await t.test("ordinary starts need no retry claim or spacing timer", { timeout: 10_000 }, async () => {
     const instances = [prefix + "-ordinary-a", prefix + "-ordinary-b"];
     for (const key of instances) await seedEnabledSchedule(store, base.connectorId, key);
@@ -132,12 +158,12 @@ async function retryCases(t: TestContext, store: SchedulerStore, base: Scheduler
       scheduler.retire();
     }
   });
-  for (const fault of ["browser wait", "write error", "pause", "edit", "stop", "two writers", "future", "rollback"] as const) {
+  for (const fault of ["browser wait", "write error", "pause", "edit", "stop", "two writers", "future claim", "future failure"] as const) {
     await t.test(fault, { timeout: 10_000 }, async () => {
       const instance = prefix + "-" + fault;
       const row = { ...base, connectorInstanceId: instance, runId: instance + "-first" };
       const now = START + 10 * DAY;
-      const at = fault === "future" || fault === "rollback" ? now + 400 * DAY : START + DAY;
+      const at = fault === "future claim" || fault === "future failure" ? now + 400 * DAY : START + DAY;
       await seedEnabledSchedule(store, row.connectorId, instance);
       await store.appendRunHistory(row);
       await store.reserveDailySlot!(SCOPE, instance, row.runId, { count: 8, at: iso(at), failureClass: cause });
@@ -146,17 +172,19 @@ async function retryCases(t: TestContext, store: SchedulerStore, base: Scheduler
       const legacy = persisted?.factsJson?.daily_slot_started as { count: number };
       assert.equal(legacy.count, 6);
       assert.equal((await latest())?.marker?.count, 8);
-      if (fault === "future") {
-        const read = plan(await store.listDailySlotHistory!(SCOPE, instance), now, DAY, false);
-        assert.equal(read?.nextAt, iso(now + 7 * DAY));
-        assert.equal(read?.reservation, null);
-        assert.equal(await store.reserveDailySlot!(SCOPE, instance, row.runId,
-          { count: 8, at: iso(now), failureClass: cause }, iso(at)), false, "never move a claim back to a reused timestamp");
-        assert.equal((await latest())?.marker?.at, iso(at));
-        return;
+      if (fault !== "future claim") {
+        await store.appendRunHistory({ ...row, runId: instance + "-next", completedAt: iso(at + 1) });
       }
-      await store.appendRunHistory({ ...row, runId: instance + "-next", completedAt: iso(at + 1) });
+      if (fault === "future claim" || fault === "future failure") {
+        const rows = await store.listDailySlotHistory!(SCOPE, instance);
+        for (const tick of [now, now + 7 * DAY]) {
+          const read = plan(rows, tick, DAY, false);
+          assert.equal(read?.nextAt, iso(tick), "a future clock must not push the deadline out at each read");
+          assert.equal(read?.reservation?.count, fault === "future claim" ? 8 : 9);
+        }
+      }
       const records: string[] = [];
+      let atLaunch: readonly DailySlotHistoryRow[] = [];
       let launches = 0;
       let writes = 0;
       let arrivals = 0;
@@ -186,6 +214,7 @@ async function retryCases(t: TestContext, store: SchedulerStore, base: Scheduler
               await bothReady;
             }
             if (!await options.beforeScheduledStart?.()) return { run_id: "no", status: "not_started", trace_id: "trace" };
+            atLaunch = await store.listDailySlotHistory!(SCOPE, instance);
             launches++;
             return { run_id: instance + "-real", status: "succeeded", trace_id: "trace" };
           },
@@ -203,7 +232,6 @@ async function retryCases(t: TestContext, store: SchedulerStore, base: Scheduler
               return won;
             },
           },
-          ...(fault === "rollback" ? { onDispatchSettled: finish } : {}),
         });
         try {
           scheduler.start();
@@ -227,11 +255,6 @@ async function retryCases(t: TestContext, store: SchedulerStore, base: Scheduler
       }
       if (fault === "two writers") await Promise.all([boot("ready"), boot("ready")]);
       else await boot("ready");
-      if (fault === "rollback") {
-        assert.equal(writes, 0, "reading a future clock cannot mark a completed failure");
-        assert.equal((await latest())?.marker, null, "0.22.0 still sees an unclaimed failure");
-        return;
-      }
       if (fault === "pause" || fault === "edit" || fault === "stop") {
         assert.equal(writes, 1);
         assert.equal(launches, 0, "never launch from an obsolete ticket");
@@ -240,8 +263,14 @@ async function retryCases(t: TestContext, store: SchedulerStore, base: Scheduler
       }
       if (fault === "two writers") assert.equal(writes, 2);
       assert.equal(launches, 1);
-      const claimed = await store.getProductRunHistoryForConnectionRunId!(instance, instance + "-next");
-      assert.equal(readDailySlotStart(claimed?.factsJson?.daily_slot_started)?.count, 9);
+      const marker = atLaunch[0]?.marker;
+      assert.equal(marker?.count, fault === "future claim" ? 8 : 9);
+      assert.equal(marker?.at, iso(now));
+      if (fault === "future claim" || fault === "future failure") {
+        // The start itself is the new anchor, even if the failed run ended in the future.
+        assert.equal(plan(atLaunch, now)?.reservation, null);
+        assert.equal(plan(atLaunch, now + 7 * DAY)?.reservation?.count, marker?.count);
+      }
     });
   }
 }
@@ -258,12 +287,14 @@ async function interruptedRetry(store: SchedulerStore, base: SchedulerRunHistory
   const read = async () => plan(await store.listDailySlotHistory!(SCOPE, instance), START + 2 * DAY);
   const claim = (await read())?.reservation;
   assert.ok(claim, "a restart cannot strand an ordinary read");
-  const { runId, previousAt, ...replacement } = claim;
+  const { runId, previous, ...replacement } = claim;
   assert.equal(runId, first.runId);
   assert.equal(replacement.count, 7);
-  const replace = () => store.reserveDailySlot!(SCOPE, instance, runId, replacement, previousAt);
+  const replace = () => store.reserveDailySlot!(SCOPE, instance, runId, replacement, previous);
   assert.equal((await Promise.all(Array.from({ length: 8 }, replace))).filter(Boolean).length, 1);
   assert.equal((await read())?.reservation, null, "no second launch on this tick");
+  const current = (await store.listDailySlotHistory!(SCOPE, instance))[0]?.marker;
+  assert.ok(current);
   await store.appendRunHistory({ ...first, runId: instance + "-asking", status: "abandoned",
     terminalReason: "controller_terminated_while_awaiting_owner_interaction", factsJson: null });
   assert.equal((await read())?.mode, "stopped", "a question cut short still needs the person");
@@ -272,7 +303,7 @@ async function interruptedRetry(store: SchedulerStore, base: SchedulerRunHistory
     terminalReason: "controller_terminated_before_run_finished", factsJson: null });
   assert.equal((await read())?.mode, "stopped", "a restart cannot hide a refusal");
   assert.equal(await store.reserveDailySlot!(SCOPE, instance, runId,
-    { ...replacement, at: iso(START + 3 * DAY) }, replacement.at), false, "a stale claim cannot bypass a newer refusal");
+    { ...replacement, at: iso(START + 3 * DAY) }, current), false, "a stale claim cannot bypass a newer refusal");
 }
 
 /** The clock ran ahead for a long time, seven tries were used up, the clock was corrected and a manual sync worked. */

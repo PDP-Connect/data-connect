@@ -452,6 +452,13 @@ test("ordinary daily slot projection preserves blocked health and shows the next
   assert.equal(afterRecovery?.scheduler_backoff?.daily_slot?.state, "waiting");
   assert.equal(afterRecovery?.next_due_at, weekly?.next_due_at);
 
+  rows[0] = { ...rows[0]!, completedAt: new Date(now + 400 * 86_400_000).toISOString() };
+  const before = Date.now();
+  const due = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  const dueAt = Date.parse(due?.next_due_at ?? "");
+  assert.ok(dueAt >= before && dueAt <= Date.now(), "the page shows the same due time as the scheduler");
+  assert.equal(due?.next_due_at, due?.scheduler_backoff?.next_run_at);
+
   rows[0] = { ...rows[0]!, ordinaryRead: false, marker: null };
   const vetoed = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
   assert.equal(vetoed?.scheduler_backoff?.daily_slot, undefined);

@@ -254,7 +254,7 @@ export interface SchedulerStore {
   /** The newest reading and the newest one that starts or carries a stint, in the order they were stored: a corrected clock changes nothing. */
   listDailySlotHistory?: (scope: SystemScope, connectorInstanceId: string) => Promise<readonly DailySlotHistoryRow[]> | readonly DailySlotHistoryRow[];
   /** Consume one slot on its actual preceding failure, if it is still the newest reading. */
-  reserveDailySlot?: (scope: SystemScope, connectorInstanceId: string, runId: string, marker: DailySlotStart, previousAt?: string) => Promise<boolean> | boolean;
+  reserveDailySlot?: (scope: SystemScope, connectorInstanceId: string, runId: string, marker: DailySlotStart, previous?: DailySlotStart) => Promise<boolean> | boolean;
 
   // Schedule registry — semantic lifecycle verbs.
   createSchedule: (record: ScheduleCreate) => Promise<void> | void;
@@ -907,21 +907,24 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       )].map(rowToDailySlotHistory);
     },
 
-    reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previousAt) {
+    reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previous) {
       requireSystemScope(scope);
-      // A replacement must move forward. Never reuse an older writer's comparison value.
-      if (previousAt !== undefined && !(Date.parse(marker.at) > Date.parse(previousAt))) return false;
       // REVIEWED-DYNAMIC: a conditional update of exactly the admitted connection's newest reading; no history row is created.
       const result = execDynamicSqlAcknowledged(
         `UPDATE run_history AS target SET facts_json = json_set(facts_json, '$.daily_slot_started', json(?))
          WHERE connector_instance_id = ? AND run_id = ? AND status = 'failed' AND actor_type = 'runtime'
            AND json_type(facts_json, '$.ordinary_schedule_read') = 'true'
            AND ((? IS NULL AND json_type(facts_json, '$.daily_slot_started') IS NULL)
-             OR json_extract(facts_json, '$.daily_slot_started.at') = ?)
+             OR (json_extract(facts_json, '$.daily_slot_started.at') = ?
+               AND COALESCE(json_extract(facts_json, '$.daily_slot_started.retryCount'), json_extract(facts_json, '$.daily_slot_started.count')) = ?
+               AND json_extract(facts_json, '$.daily_slot_started.failureClass') = ?
+               AND COALESCE(json_extract(facts_json, '$.daily_slot_started.claimAttempt'), 1) = ?))
            AND NOT EXISTS (SELECT 1 FROM run_history AS newer WHERE newer.connector_instance_id = target.connector_instance_id
              AND newer.id > target.id AND newer.status <> 'skipped' AND json_extract(newer.facts_json, '$.recovery_only') IS NOT 1
              AND (newer.status NOT IN ('failed','abandoned') OR COALESCE(newer.terminal_reason, '') NOT IN (SELECT value FROM json_each(?))))`,
-        [JSON.stringify(storedDailySlotStart(marker)), connectorInstanceId, runId, previousAt ?? null, previousAt ?? null, JSON.stringify(interruptedReads)],
+        [JSON.stringify(storedDailySlotStart(marker, previous)), connectorInstanceId, runId,
+          previous?.at ?? null, previous?.at ?? null, previous?.count ?? null, previous?.failureClass ?? null,
+          previous?.claimAttempt ?? 1, JSON.stringify(interruptedReads)],
       );
       return Number(result.changes) === 1;
     },
@@ -1443,20 +1446,23 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows.map(rowToDailySlotHistory);
     },
 
-    async reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previousAt) {
+    async reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previous) {
       requireSystemScope(scope);
-      // A replacement must move forward. Never reuse an older writer's comparison value.
-      if (previousAt !== undefined && !(Date.parse(marker.at) > Date.parse(previousAt))) return false;
       const result = await postgresQuery(
         `UPDATE run_history AS target SET facts_json = jsonb_set(facts_json, '{daily_slot_started}', $1::jsonb)
          WHERE connector_instance_id = $2 AND run_id = $3 AND status = 'failed' AND actor_type = 'runtime'
            AND facts_json -> 'ordinary_schedule_read' = 'true'::jsonb
            AND (($4::text IS NULL AND NOT (facts_json ? 'daily_slot_started'))
-             OR facts_json #>> '{daily_slot_started,at}' = $4)
+             OR (facts_json #>> '{daily_slot_started,at}' = $4
+               AND COALESCE(facts_json #>> '{daily_slot_started,retryCount}', facts_json #>> '{daily_slot_started,count}') = $5
+               AND facts_json #>> '{daily_slot_started,failureClass}' = $6
+               AND COALESCE(facts_json #>> '{daily_slot_started,claimAttempt}', '1') = $7))
            AND NOT EXISTS (SELECT 1 FROM run_history AS newer WHERE newer.connector_instance_id = target.connector_instance_id
              AND newer.id > target.id AND newer.status <> 'skipped' AND (newer.facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
-             AND (newer.status NOT IN ('failed','abandoned') OR COALESCE(newer.terminal_reason, '') <> ALL($5::text[])))`,
-        [JSON.stringify(storedDailySlotStart(marker)), connectorInstanceId, runId, previousAt ?? null, interruptedReads],
+             AND (newer.status NOT IN ('failed','abandoned') OR COALESCE(newer.terminal_reason, '') <> ALL($8::text[])))`,
+        [JSON.stringify(storedDailySlotStart(marker, previous)), connectorInstanceId, runId,
+          previous?.at ?? null, previous?.count ?? null, previous?.failureClass ?? null,
+          previous?.claimAttempt ?? 1, interruptedReads],
       );
       return (result.rowCount ?? 0) === 1;
     },

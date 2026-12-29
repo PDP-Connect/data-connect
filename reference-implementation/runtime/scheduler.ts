@@ -858,10 +858,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     const current = () => started === startNumber && (runtime.running || (retired && !!readSchedule));
     const valid = async () => current() && (!readSchedule || await admitAutomaticStart(readSchedule, ticket)) && current();
     if (!dailySlotScope || !schedulerStore?.reserveDailySlot || !(await valid())) return false;
-    const { runId, previousAt, count, failureClass } = retry;
+    const { runId, previous, count, failureClass } = retry;
     try {
       const won = await schedulerStore.reserveDailySlot(dailySlotScope, ticket.connectorInstanceId, runId,
-        { at: new Date(schedulerNow()).toISOString(), count, failureClass }, previousAt);
+        { at: new Date(schedulerNow()).toISOString(), count, failureClass }, previous);
       // The owner can pause or edit the schedule during the write.
       return won && await valid();
     } catch (err) {

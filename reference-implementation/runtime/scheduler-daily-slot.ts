@@ -7,6 +7,7 @@ import { isFailedRunStatus, isFinishedWellRunStatus } from "@pdpp/display/run-st
 // schedule. A connector claim can only veto; no claim grants an automatic try.
 export const DAILY_SLOT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const DAILY_SLOT_LIMIT = 7;
+const CLOCK_SKEW_MS = 5 * 60_000;
 
 // An explicit refusal can only stop the slower schedule. These stable refusal
 // kinds are not interpreted as a request for any particular recovery action.
@@ -31,30 +32,34 @@ export function observationVetoesDailyRead(value: unknown): boolean {
 
 export interface DailySlotStart {
   readonly count: number;
+  /** An interruption repeats the same retry number, even at a previously used time. */
+  readonly claimAttempt?: number;
   readonly at: string;
   readonly failureClass: string;
 }
 
 // 0.22.0 rejects counts over seven and stops at seven. Leave one try
 // available on rollback while keeping the true count for this scheduler.
-export function storedDailySlotStart(marker: DailySlotStart) {
+export function storedDailySlotStart(marker: DailySlotStart, previous?: DailySlotStart) {
+  if (previous) marker = { ...marker, claimAttempt: (previous.claimAttempt ?? 1) + 1 };
   return marker.count < DAILY_SLOT_LIMIT ? marker :
     { ...marker, count: DAILY_SLOT_LIMIT - 1, retryCount: marker.count };
 }
 
 export function readDailySlotStart(value: unknown): DailySlotStart | null {
   if (!value || typeof value !== "object") return null;
-  const { count: legacyCount, at, failureClass, retryCount } = value as Partial<DailySlotStart> & { retryCount?: unknown };
+  const { count: legacyCount, at, failureClass, retryCount, claimAttempt } = value as Partial<DailySlotStart> & { retryCount?: unknown };
   const count = retryCount ?? legacyCount;
+  if (claimAttempt !== undefined && (!Number.isSafeInteger(claimAttempt) || claimAttempt < 1)) return null;
   return typeof count === "number" && Number.isSafeInteger(count) && count >= 1 &&
     typeof at === "string" && Number.isFinite(Date.parse(at)) && typeof failureClass === "string" && failureClass.length > 0
-    ? { count, at, failureClass } : null;
+    ? { count, at, failureClass, ...(claimAttempt !== undefined ? { claimAttempt } : {}) } : null;
 }
 
 export interface DailySlotReservation extends DailySlotStart {
   readonly runId: string;
   /** Replace only the interrupted reservation we read. */
-  readonly previousAt?: string;
+  readonly previous?: DailySlotStart;
 }
 
 export interface DailySlotHistoryRow {
@@ -118,12 +123,12 @@ export function planDailySlot(input: {
   // A marker on the latest failure was written after that failure, even
   // if the clock at completion was ahead. It replaces that timestamp.
   const anchor = lastRun.marker ? markerAt : Math.max(ended, markerAt);
-  // Reading a clock that moved back must not consume a retry or
-  // rewrite a completed failure. A future anchor counts as now.
-  const next = Math.min(now, anchor) + intervalMs;
+  // A far-future time cannot tell us how long to wait. The next real
+  // claim supplies a fresh anchor, including after another interruption.
+  const next = anchor > now + CLOCK_SKEW_MS ? now : anchor + intervalMs;
   return { mode: "waiting", intervalMs, count, nextAt: new Date(next).toISOString(), failureClass,
     reservation: now >= next ? {
       count: nextCount, at: new Date(now).toISOString(), failureClass, runId: lastRun.runId,
-      ...(lastRun.marker ? { previousAt: lastRun.marker.at } : {}),
+      ...(lastRun.marker ? { previous: lastRun.marker } : {}),
     } : null };
 }
