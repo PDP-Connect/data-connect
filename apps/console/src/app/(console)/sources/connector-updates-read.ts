@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
-import { ServerReadTimeoutError } from "../lib/server-read.ts";
+import { catalogForSource, connectorLifecycleLookupKey, packageAutoUpdate } from "../lib/connector-install-presentation.ts";
+import { readServerData, ServerReadTimeoutError } from "../lib/server-read.ts";
 import { existingSourcesByConnectorCatalog } from "../components/existing-sources-by-connector.ts";
 import { getConnectorAutoUpdate, getConnectorInstallSnapshot } from "../lib/connector-install-client.ts";
 import type { ConnectorAutoUpdateView } from "../lib/connector-auto-update-contract.ts";
@@ -10,6 +11,8 @@ import type { ConnectorAutoUpdateView } from "../lib/connector-auto-update-contr
 export interface ConnectorUpdatesRead {
   /** The automatic-update switch and held updates; null when the server cannot say (updates then wait for the person). */
   autoUpdate?: ConnectorAutoUpdateView | null;
+  exactFamilies?: ReadonlySet<string>;
+  registrationUnavailable?: boolean;
   existingSources: {
     byConnector: Readonly<Record<string, readonly { displayName: string }[]>>;
     truncated: boolean;
@@ -38,12 +41,47 @@ export function withinDeadline<T>(read: Promise<T>, deadlineMs: number): Promise
   return Promise.race([read, deadline]).finally(() => clearTimeout(timer));
 }
 
-/** Keep package state and the full kind-to-data-source map in one isolated read. */
-export async function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_MS }: { deadlineMs?: number } = {}) {
-  const [snapshot, autoUpdate] = await Promise.all([
-    withinDeadline(getConnectorInstallSnapshot({ preferKept: true }), deadlineMs),
-    withinDeadline(getConnectorAutoUpdate(), deadlineMs).catch(() => null),
+interface UpdateReadOptions {
+  connectorId?: string;
+  exactFamilies?: ReadonlySet<string>;
+  registrationUnavailable?: boolean;
+  deadlineMs?: number;
+}
+
+/**
+ * Neither optional question can use up the time available to check the release. The switch is asked before the list is
+ * refreshed, so it gets one third; the names are read beside the refresh and get two.
+ */
+export function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_MS, ...options }: UpdateReadOptions = {}) {
+  return withinDeadline(readPackagesAndAccounts(options, Math.floor(deadlineMs / 3)), deadlineMs);
+}
+
+async function readPackagesAndAccounts({ connectorId, exactFamilies, registrationUnavailable }: UpdateReadOptions, thirdMs: number) {
+  const packages = getConnectorInstallSnapshot({ preferKept: true });
+  const accounts = readServerData(withinDeadline(packages.then(readAccountNames), thirdMs * 2), () => true);
+  const [kept, autoUpdate] = await Promise.all([
+    packages,
+    withinDeadline(getConnectorAutoUpdate(), thirdMs).catch(() => null),
   ]);
+  // The kept list can predate a hold or still call the installed version latest.
+  // In either case check the same list as Settings, within the original deadline.
+  let snapshot = kept;
+  if (connectorId && kept?.catalogNotFresh && !kept.catalogUnavailableReason) {
+    const identity = connectorLifecycleLookupKey(connectorId, exactFamilies);
+    const installed = kept.status.find((entry) => connectorLifecycleLookupKey(entry.connector_id, exactFamilies) === identity);
+    const held = packageAutoUpdate(autoUpdate, exactFamilies, connectorId)?.held;
+    const latest = catalogForSource(kept.catalog, connectorId, exactFamilies).find((entry) => entry.latest);
+    if (installed && (!latest || latest.digest === installed.digest || (held && latest.digest !== held.digest))) {
+      snapshot = await getConnectorInstallSnapshot({ preferKept: false });
+      if (!snapshot || snapshot.catalogNotFresh) throw new Error("Could not confirm the current update.");
+    }
+  }
+  const names = await accounts;
+  const existingSources = names.available ? names.data : { byConnector: {}, truncated: true };
+  return { autoUpdate, exactFamilies, existingSources, registrationUnavailable, snapshot };
+}
+
+async function readAccountNames(snapshot: ConnectorInstallSnapshot | null) {
   const connectorIds = snapshot
     ? [
         ...new Set(
@@ -58,6 +96,5 @@ export async function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_
         ),
       ]
     : [];
-  const existingSources = await existingSourcesByConnectorCatalog(connectorIds);
-  return { autoUpdate, existingSources, snapshot };
+  return existingSourcesByConnectorCatalog(connectorIds);
 }

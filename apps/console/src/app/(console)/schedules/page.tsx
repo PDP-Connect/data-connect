@@ -10,7 +10,7 @@ import {
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import { listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
+import { listWebPushSubscriptions, listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
 import { connectionsThatAlwaysWait } from "./owner-waits.ts";
 import { WaitRecommendation } from "./wait-recommendation.tsx";
 import { listConnectorManifests } from "../lib/rs-client.ts";
@@ -19,7 +19,7 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, RowGroup } from "../components/row.tsx";
 import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
 import { ScheduleRow } from "./schedule-row.tsx";
-import { buildSchedulePractice, scheduledSources, scheduleSummaryLine, syncingOnSchedule } from "./schedule-presentation.ts";
+import { mayAskForSignIn, buildSchedulePractice, scheduledSources, scheduleSummaryLine, syncingOnSchedule } from "./schedule-presentation.ts";
 import { SchedulesPoller } from "./schedules-poller.tsx";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
@@ -80,7 +80,13 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   }
 
   const summaries = scheduledSources(page.items);
-  const waits = practice ? new Set<string>() : await connectionsThatAlwaysWait(summaries.flatMap((summary) => summary.connection_id && summary.schedule?.enabled ? [summary.connection_id] : []));
+  // A failed device read says nothing about whether an owner gets messages.
+  const [waits, noDevices] = await Promise.all([
+    practice ? new Set<string>() : connectionsThatAlwaysWait(summaries.flatMap((summary) => summary.connection_id && summary.schedule?.enabled ? [summary.connection_id] : [])),
+    !practice && summaries.some(mayAskForSignIn)
+      ? listWebPushSubscriptions().then(({ data }) => !data.some(device => !device.revoked_at)).catch(() => false)
+      : false,
+  ]);
   const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
   const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name ?? undefined]));
   const hasActiveRun = summaries.some(
@@ -95,6 +101,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           <ul className="rr-g-group__body">
             {summaries.map((summary) => (
               <ScheduleRow
+                noDevices={noDevices}
                 waitRecommendation={summary.connection_id && waits.has(summary.connection_id) ? <WaitRecommendation connectorId={summary.connector_id} connectionId={summary.connection_id} displayName={summary.display_name || summary.connector_id} /> : undefined}
                 connectorIcon={connectorIcons[summary.connector_id]}
                 key={summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id}

@@ -6,6 +6,7 @@
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { SYNC_NOTIFICATION_OFFER_KEY } from "./sync-notification-offer.ts";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
 import { OWNER_ACCOUNT_RECHECK_EVENT, requestOwnerAccountRecheck } from "./owner-account-recheck.ts";
@@ -511,6 +512,7 @@ function finishSignOut(confirmedPost: boolean) {
   try {
     const storage = window.localStorage;
     if (confirmedPost) clearLegacySavedViewsAfterSignOut(204, storage);
+    storage.removeItem(SYNC_NOTIFICATION_OFFER_KEY);
     storage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
   } catch {
     // Storage can be unavailable. The session has already ended.

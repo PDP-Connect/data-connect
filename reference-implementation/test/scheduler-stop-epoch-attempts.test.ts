@@ -31,6 +31,7 @@ import type {
 import { closeDb, initDb } from "../server/db.ts";
 import { createEscalationDelivery, createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
 import {
+  BACKGROUND_SAFE_MANIFEST,
   buildStore,
   deferred,
   directScheduler,
@@ -746,3 +747,37 @@ for (const how of ["stop", "disable"] as const) {
     assert.equal(stamps.length, 1);
   });
 }
+
+test("a failed policy read at launch releases the source for the next tick", HANG_GUARD, async (t) => {
+  initDb(":memory:");
+  const connector = writeConnector(t, "succeed");
+  let tick!: () => void;
+  let settled = deferred<void>();
+  let reads = 0;
+  const { completed, scheduler } = directScheduler(connector.connectorPath, buildStore(() => ({ enabled: true })), {
+    setInterval: ((callback: () => void) => { tick = callback; return callback; }) as unknown as typeof setInterval,
+    clearInterval: () => undefined,
+    onRunSettledForTest: () => settled.resolve(),
+    readRegisteredManifest: async () => {
+      reads += 1;
+      if (reads === 1) return null;
+      if (reads === 3) throw new Error("registry unavailable after preparation");
+      return BACKGROUND_SAFE_MANIFEST;
+    },
+  });
+  t.after(() => scheduler.stop());
+  t.after(() => closeDb());
+  scheduler.start();
+  await settled.promise;
+  assert.equal(connector.starts(), 0);
+  settled = deferred<void>();
+  tick();
+  await settled.promise;
+  assert.equal(reads, 3);
+  assert.equal(connector.starts(), 0);
+  assert.equal(completed.length, 0, "no attempt or skip is due for a missing policy");
+  settled = deferred<void>();
+  tick();
+  await settled.promise;
+  assert.equal(connector.starts(), 1);
+});

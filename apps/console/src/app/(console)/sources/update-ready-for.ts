@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
+import { connectorLifecycleLookupKey } from "../lib/connector-install-presentation.ts";
 import { readServerData } from "../lib/server-read.ts";
 import { stopNeedsUpdate } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
-import { buildPackageRows, type PackageRowsInput } from "../settings/packages/package-rows-model.ts";
+import { buildUpdatesReadyModel } from "./updates-ready-model.ts";
+import type { PackageRowsInput } from "../settings/packages/package-rows-model.ts";
 
 /** Whether an update is ready for a data source's connector: true, false, or undefined when the read did not answer. */
 export type UpdateReadyFor = (connectorId: string) => boolean | undefined;
@@ -20,9 +21,9 @@ interface PackageRead extends PackageRowsInput {
  * page's own update reads the same rule. A catalog that is not fresh or an inventory that is incomplete answers "unknown", not "none".
  */
 export function updateReadyFromPackages(read: PackageRead): UpdateReadyFor | undefined {
-  if (read.catalogNotFresh || read.catalogTransientlyUnavailable || read.packageInventoryIncomplete) return undefined;
-  const ready = new Set(buildPackageRows(read).filter((row) => row.canUpdate && row.needsYou).flatMap((row) => [connectorLookupKey(row.connectorId), connectorLookupKey(row.connectorKey)]));
-  return (connectorId) => ready.has(connectorLookupKey(connectorId));
+  const updates = buildUpdatesReadyModel(read);
+  if (updates === "unavailable") return undefined;
+  return (connectorId) => updates?.waitingFor?.has(connectorLifecycleLookupKey(connectorId, updates.exactFamilies)) ?? false;
 }
 
 /** The same bound as the Data sources updates banner (`UPDATES_READ_DEADLINE_MS`); not imported, to keep this module free of the install client. */

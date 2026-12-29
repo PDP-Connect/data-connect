@@ -128,6 +128,7 @@ export interface RunConnectorResult {
 export type SchedulerManifest = Record<string, unknown>;
 
 export interface ConnectorSchedule {
+  readonly ownerAssisted?: boolean;
   readonly connectorId: string;
   readonly connectorInstanceId?: string;
   readonly connectorPath: string;
@@ -579,6 +580,8 @@ export interface SchedulerOptions {
    * runtime refuses the launch, since it requires a launch authority.
    */
   admitLaunch?: AdmitSchedulerLaunch | null;
+  /** Both server schedulers supply the registry. Standalone fixture schedulers have no registry. */
+  readRegisteredManifest?: (id: string) => Promise<SchedulerManifest | null>;
   /**
    * The run that still holds a connection's stored active-run row, after clearing a row whose run has ended. A run
    * launched here deletes its row once; if that fails, this lets the next start pass. Absent: a held row stays.

@@ -518,6 +518,11 @@ function lifecycleRow(
       return { row: 20, words: "No records are waiting to be sent", tone: "plain", action: null , sentence: { text: "No records are waiting to be sent.", slot: null }, problem: false };
     }
     const unknownStep = !waitingForCode && !waitingForStep && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
+    if (!isDevice && !waitingForCode && !waitingForStep && (unknownStep || !requiredAction)) {
+      // The server names no step here. The latest run's own sign-in step, when it has one, is the answer.
+      const repair = failedRunAnswer(source, options, name);
+      if (repair?.action?.kind === "repair_sign_in") return repair;
+    }
     const devicePending = source.local_device_progress?.records_pending;
     const deviceName = source.local_device_progress?.device_name;
     const deviceHasSteps = Boolean(requiredAction?.remediation?.commands.some(command=>substituteCommandTemplate(command.command_template,{connectionId:source.connection_id,connectorId:source.connector_id,sourceInstanceId:source.local_device_progress?.source_instance_id ?? null,providerUrl:null}) !== null)) ||
@@ -1116,6 +1121,15 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
           : "After repeated failures, DataConnect will try on your usual schedule.";
     return { row: 16, words: text, tone: "attention", action: syncAction(source), sentence: { text, slot: null }, problem: true,
       needsOwner: exhausted ? true : undefined };
+  }
+  const hold = source.schedule?.hold;
+  if (hold?.start === "person" && (hold.reason === "asked" || hold.reason === "sign_in_repair")) {
+    // A hold may outlive the run that asked. Keep a specific repair when the latest run still names it.
+    const repair = failedRunAnswer(source, options, name);
+    if (repair?.action?.kind === "repair_sign_in") return repair;
+    const text = `${name} is waiting for you to sign in.`;
+    return { row: 16, words: text, tone: "attention", needsOwner: true, problem: true,
+      action: canStartSync(source) ? action("sync_now", syncAgainLabel(), true) : null, sentence: { text, slot: null } };
   }
   const ended = crashedAnswer(source, name, options) ?? displayMissingAnswer(source) ?? endedRunAnswer(source, name, options);
   if (ended) {

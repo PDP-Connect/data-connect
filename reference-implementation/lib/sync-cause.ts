@@ -43,6 +43,13 @@ const SIGN_IN_OR_CHALLENGE_CODE = prefixedCode("source_auth_or_challenge");
 const SESSION_ENDED_CODE = /(?:^|_)session_(?:expired|inactive|required|failed)$/;
 /** A bounded identifier safe to show and to match: lowercase letters, digits and underscores. */
 const SAFE_IDENTIFIER = /^[a-z0-9_]{1,80}$/;
+/** A connector's reported code alone can establish a failed sign-in. Ignore free text and server errors. */
+export function isSignInFailureCode(code: unknown): boolean {
+  if (typeof code !== "string" || !SAFE_IDENTIFIER.test(code)) return false;
+  return code === "authentication_error" || REJECTED_SIGN_IN_CODE.test(code) ||
+    SIGN_IN_OR_CHALLENGE_CODE.test(code) || SESSION_ENDED_CODE.test(code);
+}
+
 /** The form connectors throw with a detail behind the code: "reddit_auth_failed: 401 on /me". The code stands first and ends at the colon. */
 const LEADING_IDENTIFIER = /^([a-z0-9_]{1,80}): /;
 /**

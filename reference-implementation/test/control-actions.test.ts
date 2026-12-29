@@ -1,8 +1,6 @@
 const TOP_LEVEL_REGEX_1 = /^(started|in_progress)$/;
 const TOP_LEVEL_REGEX_2 = /interval_seconds/;
 const TOP_LEVEL_REGEX_3 = /^(assisted|manual_only|unattended)$/;
-const TOP_LEVEL_REGEX_5 = /manual runs|background-safe|scheduling is disabled/;
-const TOP_LEVEL_REGEX_6 = /background-safe/;
 const TOP_LEVEL_REGEX_7 = /manual runs|background-safe|paused/;
 
 // Copyright The PDP-Connect Contributors
@@ -1383,7 +1381,7 @@ test("schedule upsert returns policy_warning when interval is below minimum_inte
   }
 });
 
-test("schedule upsert rejects enabling manual or background-unsafe connector policy", async () => {
+test("schedule upsert lets the owner choose an assisted schedule for a manual connector", async () => {
   const manifest = withFixtureSourceDeclaration(
     {
       capabilities: {
@@ -1428,10 +1426,11 @@ test("schedule upsert rejects enabling manual or background-unsafe connector pol
       headers: { "Content-Type": "application/json" },
       method: "PUT",
     });
-    assert.equal(putResp.status, 400);
-    const body = (await putResp.json()) as ErrorBody;
-    assert.equal(body.error.code, "invalid_request");
-    assert.match(body.error.message, TOP_LEVEL_REGEX_5);
+    assert.equal(putResp.status, 200);
+    const body = (await putResp.json()) as RefScheduleBody;
+    assert.equal(body.enabled, true);
+    assert.equal(body.automation_mode, "assisted");
+    assert.equal(body.ineligibility_reason, null);
   } finally {
     await closeServer(server);
   }
@@ -1566,7 +1565,7 @@ test("schedule upsert permits assisted-after-owner-auth schedules as unattended 
   }
 });
 
-test("schedule resume rejects a disabled schedule when connector policy is background-unsafe", async () => {
+test("schedule resume cannot opt in when the connector needs a person", async () => {
   const manifest = withFixtureSourceDeclaration(
     {
       capabilities: {
@@ -1619,9 +1618,7 @@ test("schedule resume rejects a disabled schedule when connector policy is backg
       { method: "POST" }
     );
     assert.equal(resumeResp.status, 400);
-    const body = (await resumeResp.json()) as ErrorBody;
-    assert.equal(body.error.code, "invalid_request");
-    assert.match(body.error.message, TOP_LEVEL_REGEX_6);
+    assert.equal(((await resumeResp.json()) as ErrorBody).error.code, "invalid_request");
   } finally {
     await closeServer(server);
   }
@@ -1726,11 +1723,12 @@ test("GET /_ref/schedules surfaces ineligibility_reason for a stale enabled row 
     assert.equal(entry.enabled, true);
     assert.equal(entry.ineligibility_reason, scheduleBody.ineligibility_reason);
 
-    // Resuming this row must still be rejected with the same gate.
+    // A toggle cannot turn an old row into permission to start.
     const resumeResp = await fetch(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}/schedule/resume`, {
       method: "POST",
     });
-    assert.ok(resumeResp.status === 400, `expected 400 on resume of unsafe row, got ${resumeResp.status}`);
+    assert.equal(resumeResp.status, 400);
+    assert.equal(((await resumeResp.json()) as ErrorBody).error.code, "invalid_request");
   } finally {
     await closeServer(server);
   }

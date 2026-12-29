@@ -64,7 +64,7 @@ test("an incomplete or offline package inventory cannot claim counts", async () 
   const packages = read(snapshot(["alpha"]));
   assert.equal(await readUpdatesReadySafely(async () => ({ ...packages, packageInventoryIncomplete: true })), "unavailable");
   assert.equal(await readUpdatesReadySafely(async () => ({ ...packages, catalogTransientlyUnavailable: true })), "unavailable");
-  assert.deepEqual(await readUpdatesReadySafely(async () => packages), { serviceCount: 1 });
+  assert.deepEqual(await readUpdatesReadySafely(async () => packages), { serviceCount: 1, waitingFor: new Set(["alpha"]) });
 });
 
 test("the banner counts the same packages as Settings, including unconnected packages", () => {
@@ -76,12 +76,24 @@ test("the banner counts the same packages as Settings, including unconnected pac
   assert.equal(rows.find((row) => row.connectorKey === "apple-contacts")?.uninstallBlock, "Can’t uninstall while 2 accounts use it.");
   assert.equal(rows.find((row) => row.connectorKey === "unconnected")?.canUninstall, true);
   assert.equal(rows.filter((row) => row.canUpdate).length, 2);
-  assert.deepEqual(buildUpdatesReadyModel(packages), { serviceCount: 2 });
+  assert.deepEqual(buildUpdatesReadyModel(packages), { serviceCount: 2, waitingFor: new Set(["apple-contacts", "unconnected"]) });
 });
 
 test("the banner does not call a package with no data source a data source", () => {
   const model = buildUpdatesReadyModel(read(snapshot(["unconnected"])));
-  assert.deepEqual(model, { serviceCount: 1 });
+  assert.deepEqual(model, { serviceCount: 1, waitingFor: new Set(["unconnected"]) });
   assert.equal(packagesCopy.availableFor(1), "An update is ready for 1 service.");
   assert.equal(packagesCopy.availableFor(2), "Updates are ready for 2 services.");
+});
+
+test("only updates needing a decision are marked on the list", () => {
+  const packages = snapshot(["automatic", "needs_review"]);
+  const digest = packages.catalog[1]!.digest;
+  const held = { digest, at: null, kinds: [], reason: "renames_records" as const, version: "2.0.0" };
+  const autoUpdate = { enabled: true, connectors: new Map([["needs-review", {
+    held, installFailed: null, mayBeCause: null, skipped: null, skippedDigests: [], updatedAt: null, updatedVersion: null,
+  }]]) };
+  assert.deepEqual(buildUpdatesReadyModel({ ...read(packages), autoUpdate }), {
+    serviceCount: 1, waitingFor: new Set(["needs-review"]),
+  });
 });

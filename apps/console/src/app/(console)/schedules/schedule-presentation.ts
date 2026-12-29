@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { countsAsConnectedSource } from "@pdpp/display";
 import { countForm } from "@pdpp/display/plain-words";
-import { MANUAL_SCHEDULE_WORDS } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
+import { MANUAL_SCHEDULE_WORDS } from "../lib/source-status-words.ts";
 
 /** What the schedule is doing when it is not simply running on its cadence: paused, or waiting for the person. */
 export function scheduleStateSentence(source: RefConnectorSummary): string | null {
@@ -27,8 +27,15 @@ export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), 
   } else sentence = sentence.replace(/^Every /, "About every ");
   return sentence;
 }
+export function mayAskForSignIn(source: RefConnectorSummary): boolean {
+  const policy = source.refresh_policy;
+  return source.source_kind !== "local_device" && policy?.recommended_mode !== "paused" &&
+    (policy?.background_safe === false || policy?.recommended_mode === "manual" ||
+      Boolean(policy?.interaction_posture && policy.interaction_posture !== "none"));
+}
+
 export function scheduleChoices(source: RefConnectorSummary) {
-  if (source.source_kind === "local_device") return [];
+  if (source.source_kind === "local_device" || source.refresh_policy?.recommended_mode === "paused") return [];
   const recommended = source.refresh_policy?.recommended_interval_seconds ?? 0;
   const current = source.schedule?.interval_seconds;
   const seconds = [...new Set([3600, 21_600, 86_400, 604_800, ...(current ? [current] : []), ...(recommended ? [recommended] : [])])]
@@ -60,15 +67,15 @@ export function pausedScheduleReason(source: RefConnectorSummary, deviceName?: s
 
 /**
  * Why the server refuses a schedule change for this source, when trying again cannot help: it changes the schedule of
- * an active source only, and never turns on one that needs the person there. Null when none of these is the cause.
+ * an active source only, and respects a pause in its settings. Null when none of these is the cause.
  */
 export function scheduleRefusalReason(source: RefConnectorSummary, name: string, turnsOn: boolean): string | null {
   if (source.status === "draft") return `${name} is not set up yet. Finish setting it up, then choose how often it syncs.`;
   if (source.status === "revoked") return `${name} is removed. Bring it back on its page, then choose how often it syncs.`;
   if (source.status === "paused") return `${name} is paused. It won’t sync until you resume it.`;
   const policy = source.refresh_policy;
-  if (turnsOn && (policy?.recommended_mode === "paused" || policy?.background_safe === false || (policy?.recommended_mode === "manual" && policy.background_safe !== true))) {
-    return `${name} may need you to be there, so it can’t sync on its own. Use Sync now when you want new records.`;
+  if (turnsOn && policy?.recommended_mode === "paused") {
+    return `${name} has automatic syncing paused.`;
   }
   return null;
 }
@@ -81,7 +88,7 @@ export function scheduledSources(summaries: readonly RefConnectorSummary[]): Ref
 const dataSources = (count: number) => `${count} data ${countForm(count, { one: "source", other: "sources" })}`;
 /** How many sources have a schedule that is on. One that cannot sync still has it, so the line never says they sync. */
 export function syncingOnSchedule(summaries: readonly RefConnectorSummary[]): number {
-  return summaries.filter((source) => source.source_kind !== "local_device" && source.status !== "paused" && source.status !== "revoked" && source.schedule?.enabled).length;
+  return summaries.filter((source) => source.source_kind !== "local_device" && source.status !== "paused" && source.status !== "revoked" && source.schedule?.enabled && !source.schedule.ineligibility_reason).length;
 }
 export function scheduleSummaryLine(total: number, scheduled: number, partial: boolean): string {
   // All of them on a schedule is one count, not the same count twice.

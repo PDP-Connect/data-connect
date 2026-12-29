@@ -803,6 +803,7 @@ CREATE TABLE IF NOT EXISTS connector_instance_credentials (
   rejected_at           TEXT,
   rejection_reason      TEXT,
   state_change_json     TEXT,
+  saved_after_run       INTEGER,
   FOREIGN KEY(connector_instance_id) REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE
 );
 
@@ -1717,7 +1718,8 @@ CREATE TABLE IF NOT EXISTS connector_schedules (
   enabled           INTEGER NOT NULL DEFAULT 1,
   created_at        TEXT NOT NULL,
   updated_at        TEXT NOT NULL,
-  generation        TEXT NOT NULL DEFAULT ''
+  generation        TEXT NOT NULL DEFAULT '',
+  owner_assisted    INTEGER NOT NULL DEFAULT 0
 );
 
 -- The deployment's durable controller identity.
@@ -5417,7 +5419,8 @@ CREATE TABLE connector_schedules (
   enabled           INTEGER NOT NULL DEFAULT 1,
   created_at        TEXT NOT NULL,
   updated_at        TEXT NOT NULL,
-  generation        TEXT NOT NULL DEFAULT ''
+  generation        TEXT NOT NULL DEFAULT '',
+  owner_assisted    INTEGER NOT NULL DEFAULT 0
 );
 
 DROP TABLE controller_active_runs;
@@ -7626,6 +7629,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "grant_connector_state", "manifest_generation", "INTEGER NOT NULL DEFAULT 0");
   migrateDeviceIngestBatchOutcomes(raw);
   addColumnIfMissing(raw, "connector_schedules", "generation", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(raw, "connector_schedules", "owner_assisted", "INTEGER NOT NULL DEFAULT 0");
   if (addColumnIfMissing(raw, "browser_surface_leases", "schedule_generation", "TEXT")) {
     raw
       .prepare(`UPDATE browser_surface_leases SET schedule_generation = ? WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`)
@@ -7921,6 +7925,7 @@ CREATE INDEX IF NOT EXISTS idx_run_history_scheduled_status_completed
   // NULL preserves the honest "unknown" state for credentials written before
   // latest-transition provenance existed; no historical actor is invented.
   addColumnIfMissing(raw, "connector_instance_credentials", "state_change_json", "TEXT");
+  addColumnIfMissing(raw, "connector_instance_credentials", "saved_after_run", "INTEGER");
   migrateClientEventSubscriptionAuthority(raw);
   ensureClientEventSubscriptionAuthorityIndex(raw);
   removeStoredIdsFromQueuedAppNotices(scope, raw);

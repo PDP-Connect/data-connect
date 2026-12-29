@@ -17,7 +17,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { MANUAL_SCHEDULE_WORDS, sourceAnswer } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
-import { pausedScheduleReason, scheduleChoices, scheduleRefusalReason, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
+import { mayAskForSignIn, pausedScheduleReason, scheduleChoices, scheduleRefusalReason, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseSyncingAction, resumeSyncingAction, upsertScheduleAction } from "./actions.ts";
 import { recordsKept } from "@pdpp/display/standing-words";
@@ -28,6 +28,7 @@ import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 
 interface ScheduleRowProps {
+  noDevices?: boolean;
   waitRecommendation?: React.ReactNode | undefined;
   connectorIcon?: import("@pdpp/brand-react").ConnectorIconLike | null;
   runsHref: string;
@@ -140,7 +141,7 @@ function ScheduleEditButton({
   );
 }
 
-export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false, waitRecommendation }: ScheduleRowProps) {
+export function ScheduleRow({ noDevices = false, connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false, waitRecommendation }: ScheduleRowProps) {
   const dates = usePersonDate();
   const router = useRouter();
   const [observedAt] = useState(() => Date.now());
@@ -234,7 +235,8 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   // A local-device source is not schedulable from the console. Treat any
   // legacy row as non-actionable so controls cannot reappear during cleanup.
   const schedule = confirmedOff ? null : serverSchedule;
-  const showScheduleSetup = !localDevice && schedule === null;
+  const policyPaused = summary.refresh_policy?.recommended_mode === "paused";
+  const showScheduleSetup = !localDevice && !policyPaused && schedule === null;
   const policy = summary.refresh_policy;
   const displayName = connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
   const connectorKey = formatConnectorKeyForDisplay(summary.connector_id);
@@ -285,8 +287,12 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
       };
   // The same step the list and the source's page give: a recovered archive resumes by signing in, on its page.
   const resumesBySigningIn = paused && sourceStatus.action?.kind === "repair_credential";
-  // A paused source's menu shows the frequency it goes back to. A schedule that is off is the "Only when you choose" choice.
-  const chosenSeconds = schedule && enabled === false ? null : intervalSeconds;
+  // A paused source's menu shows the frequency it goes back to. A schedule that is off or needs consent shows the manual choice.
+  const chosenSeconds = !enabled || ineligibilityReason ? null : intervalSeconds;
+  const expectedLimit = shownToast && !shownToast.text && scheduleRefusalReason(summary, displayName, shownToast.turnsOn === true);
+  const assisted = mayAskForSignIn(summary) && !paused;
+  const notificationOffer = assisted && noDevices && enabled && !ineligibilityReason
+    ? <p className="rr-g-text-small">No device is set up for notifications. <Link className="underline" href="/notifications">Turn on notifications</Link></p> : null;
   // A source that cannot sync or waits for the person keeps its schedule, so the row gives the reason Data sources gives.
   const stopped = !paused && (sourceStatus.problem || sourceStatus.needsYou) ? withoutLastSync(sourceStatus.words) : "";
   const lastSync = paused ? null : sourceLastSyncAge(
@@ -295,9 +301,9 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     if (paused && !localDevice) return `Paused. It won’t sync until you resume it. ${recordsKept(dates.language)}`;
     const reason = pausedScheduleReason(summary, deviceName);
     if (scheduleState && !stopped) return [scheduleState, reason].filter(Boolean).join(". ");
-    // The cadence menu is the statement of how often it syncs; the line under the name only adds what the menu cannot
-    // say (a local device, a policy that stops it). "Only when you choose Sync now" is the menu's own words.
-    if (!confirmedOff && (localDevice || schedule?.ineligibility_reason)) return scheduleSentence(summary, observedAt, deviceName);
+    if (policyPaused) return "Automatic syncing is paused.";
+    if (assisted && schedule?.hold?.start !== "person") return `${displayName} may ask you to sign in.`;
+    if (!confirmedOff && localDevice) return scheduleSentence(summary, observedAt, deviceName);
     return undefined;
   };
   const scheduleLine = [secondLine(), lastSync].filter(Boolean).join(" · ");
@@ -307,7 +313,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         className="rr-g-row--schedule"
         action={!localDevice ? (
           <div className="rr-g-buttons">
-            <SourceCadenceControl
+            {!policyPaused && <SourceCadenceControl
               choices={scheduleChoices(summary).flatMap(({ seconds }) => seconds === null ? [] : [{
                 seconds,
                 label: formatIntervalWords(seconds).replace(/^Every/u, "About every"),
@@ -319,7 +325,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
                 if (seconds === null) handleDelete();
                 else handleSave(`${seconds}s`);
               }}
-            />
+            />}
             {resumesBySigningIn && syncingButton
               ? <Link aria-label={`Resume syncing ${displayName}`} className={buttonClass({ tone: "outlined" })} href={recordsHref}>Resume</Link>
               : syncingButton ? <Button tone="outlined" aria-label={`${syncingButton.label} syncing ${displayName}`} disabled={isPending || practice} onClick={syncingButton.press}>{syncingButton.label}</Button> : null}
@@ -332,8 +338,14 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           ? <>{stopped}{scheduleLine ? <span className="rr-g-need-note">{scheduleLine}</span> : null}</>
           : scheduleLine || undefined}
       >
-        {schedule?.enabled && !paused ? waitRecommendation : null}
-        {shownToast ? <div className="rr-g-stack" role="status"><p>{shownToast.text ?? (shownToast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, shownToast.turnsOn === true) ?? "This change could not be saved. Try again.")}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(shownToast.message)}>Copy details for support</Button></div></div> : null}
+        {notificationOffer}
+        {schedule?.enabled && !paused && !policyPaused ? waitRecommendation : null}
+        {shownToast && (expectedLimit || shownToast.kind === "warning"
+          ? <p role="status">{expectedLimit ?? shownToast.message}</p>
+          : <div className="rr-g-stack" role="status">
+              <p>{shownToast.text ?? "This change could not be saved. Try again."}</p>
+              <div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(shownToast.message)}>Copy details for support</Button></div>
+            </div>)}
       </Row>
     </li>
   );
@@ -373,7 +385,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           {/* Status + action buttons — full-width row on mobile, right-pinned on sm+ */}
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {syncingButton ? <Button tone="outlined" disabled={isPending} onClick={syncingButton.press}>{syncingButton.label}</Button> : null}
-            {schedule && enabled !== null && (
+            {!policyPaused && schedule && enabled !== null && (
               <>
                 <ScheduleEditButton
                   intervalSeconds={intervalSeconds}
@@ -395,7 +407,9 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           </div>
         </div>
 
-        {editState === "editing" && (
+        {assisted && schedule?.hold?.start !== "person" && <p>{displayName} may ask you to sign in.</p>}
+        {notificationOffer}
+        {!policyPaused && editState === "editing" && (
           <ScheduleEditor
             every={every}
             isPending={isPending}
@@ -473,8 +487,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         {/* Ineligibility reason: stale enabled row + manifest policy changed */}
         {ineligibilityReason && (
           <p className="pdpp-caption text-attention">
-            <strong>Manual runs only.</strong> {ineligibilityReason} You can still sync this data source by hand; pause or
-            delete the schedule to match.
+            {policyPaused ? "Automatic syncing is paused." : "Choose a schedule to turn on automatic syncing."}
           </p>
         )}
 

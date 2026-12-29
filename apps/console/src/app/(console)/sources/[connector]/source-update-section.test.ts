@@ -78,6 +78,35 @@ test("the update read uses connector identity and names only other data sources"
   });
 });
 
+test("unavailable registrations keep a single observed package's update", async () => {
+  const [catalog] = SNAPSHOT.catalog;
+  const [status] = SNAPSHOT.status;
+  assert.ok(catalog && status);
+  const snapshot = {
+    ...SNAPSHOT,
+    catalog: [{ ...catalog, connector_id: "sample-tool", connector_key: "sample-tool" }],
+    status: [{ ...status, connector_id: "sample-tool" }],
+  };
+  const model = await buildSourceUpdateModel("sample-tool", "Sample", async () =>
+    updateRead({ snapshot, registrationUnavailable: true }));
+  assert.ok(model && model !== "unavailable");
+  assert.equal(model.targetVersion, catalog.version);
+});
+
+test("unavailable registrations report ambiguous catalog families as unread", async () => {
+  const [catalog] = SNAPSHOT.catalog;
+  const [status] = SNAPSHOT.status;
+  assert.ok(catalog && status);
+  const snapshot = {
+    ...SNAPSHOT,
+    catalog: [{ ...catalog, connector_id: "sample-tool", connector_key: "sample-tool" },
+      { ...catalog, connector_id: "sample_tool", connector_key: "sample_tool" }],
+    status: [{ ...status, connector_id: "sample-tool" }],
+  };
+  assert.equal(await buildSourceUpdateModel("sample-tool", "Sample", async () =>
+    updateRead({ snapshot, registrationUnavailable: true })), "unavailable");
+});
+
 test("with automatic updates on, only a hold on the current target is shown as needing you", async () => {
   const SourceUpdateSlot = await sourceUpdateSection;
   const target = SNAPSHOT.catalog[0];
@@ -102,7 +131,12 @@ test("with automatic updates on, only a hold on the current target is shown as n
   assert.doesNotMatch(html, /is ready\./);
   const current = SNAPSHOT.status[0];
   assert.ok(current);
-  assert.equal(await buildWithHold(current.digest), null);
+  const automatic = await buildWithHold(current.digest);
+  assert.ok(automatic && automatic !== "unavailable");
+  const ready = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: automatic, displayName: "Northwind", version: null }));
+  assert.match(ready, /An update for Northwind is ready. It installs by itself. You can also update now./);
+  assert.match(ready, /aria-label="Update Northwind"/);
+  assert.doesNotMatch(ready, /needs you|sign in/);
 });
 
 test("a blocked automatic update keeps the Update section visible", async () => {
@@ -133,16 +167,24 @@ test("a blocked source with no newer release says nothing: there is nothing to r
   assert.equal(await buildSourceUpdateModel("claude_code", "Northwind", async () => updateRead({ autoUpdate: blocked, snapshot: sameRelease })), null);
 });
 
-test("a failed, truncated, ambiguous, or current update read produces no update", async () => {
+test("an incomplete account list cannot hide an offer, but ambiguous, blocked and current releases have none", async () => {
   const catalogEntry = SNAPSHOT.catalog[0];
   const installedEntry = SNAPSHOT.status[0];
   assert.ok(catalogEntry);
   assert.ok(installedEntry);
 
   assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); }), "unavailable");
-  assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({
+  const partial = await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({
     existingSources: { byConnector: {}, truncated: true },
+  }));
+  assert.ok(partial && partial !== "unavailable");
+  assert.equal(partial.targetDigest, catalogEntry.digest);
+  assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({
+    snapshot: { ...SNAPSHOT, catalog: [{ ...catalogEntry, bindings: { browser: { available: false } } }] },
   })), null);
+  assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({
+    snapshot: { ...SNAPSHOT, catalog: [], catalogUnavailableReason: "registry_unreachable" },
+  })), "unavailable");
   assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({ snapshot: null })), null);
   assert.equal(await buildSourceUpdateModel("other", "Current", async () => updateRead()), null);
   assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({
@@ -179,7 +221,7 @@ test("Update is outlined and the shared-source copy names both other sources", a
   assert.match(html, /<button[^>]*aria-label="Update Claude Code workstation"[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update<\/button>/);
 });
 
-test("a failed update read shows nothing on the source page: it is never a reason to reload", async () => {
+test("a failed update check points to Settings without promising an update", async () => {
   const SourceUpdateSlot = await sourceUpdateSection;
   const model = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
@@ -188,7 +230,8 @@ test("a failed update read shows nothing on the source page: it is never a reaso
     version: "1.4.0",
   }));
   // DIRECTION.md, one data source Version: the version line must not claim newness without proof.
-  assert.equal(html, "");
+  assert.match(html, /Couldn’t check for updates/);
+  assert.match(html, /href="\/settings\/data-source-updates"[^>]*>Data source updates<\/a>/);
   assert.doesNotMatch(html, /reload|refresh|Could not check/i);
   assert.doesNotMatch(html, /newest/);
   assert.doesNotMatch(html, /Version 1\.5\.0 is ready/);
@@ -274,4 +317,45 @@ test("an offer read from a fresh catalog is ready and is confirmed", async () =>
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: fresh, displayName: "Northwind", version: null }));
   assert.match(html, /An update for Northwind is ready\./);
   assert.doesNotMatch(html, /could not confirm/);
+});
+
+test("a kept offer still explains why that release needs the person", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const target = SNAPSHOT.catalog[0]!;
+  const model = await buildSourceUpdateModel("claude-code", "Northwind", async () => updateRead({
+    snapshot: { ...SNAPSHOT, catalogNotFresh: { fetchedAt: null } },
+    autoUpdate: parseConnectorAutoUpdate({ object: "connector_auto_update", data: { enabled: true, connectors: {
+      "claude-code": { held: { digest: target.digest, reason: "renames_records" } },
+    } } }),
+  }));
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: null }));
+  assert.match(html, /would store records you already have a second time/);
+  assert.match(html, /checks again before updating/);
+  assert.doesNotMatch(html, /is ready|installs by itself/);
+  assert.match(html, /aria-label="Update Northwind"/);
+});
+
+test("a missing catalog says nothing for a source without an installed package", async () => {
+  const offline = { ...SNAPSHOT, catalog: [], catalogUnavailableReason: "registry_unreachable" as const };
+  assert.equal(await buildSourceUpdateModel("file-source", "Files", async () => updateRead({ snapshot: offline })), null);
+  assert.equal(await buildSourceUpdateModel("local-device", "My device", async () => updateRead({
+    snapshot: { ...offline, status: [] },
+  })), null);
+  assert.equal(await buildSourceUpdateModel("file-source", "Files", async () => updateRead({
+    snapshot: { ...offline, statusUnavailable: true },
+  })), "unavailable", "a missing status cannot prove that no package is installed");
+});
+
+test("a kept release blocked for review gives the Settings reason without promising it is current", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const model = await buildSourceUpdateModel("claude-code", "Northwind", async () => updateRead({
+    snapshot: { ...SNAPSHOT, catalogNotFresh: { fetchedAt: null } },
+    autoUpdate: parseConnectorAutoUpdate({ object: "connector_auto_update", data: { enabled: true, connectors: {
+      "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } },
+    } } }),
+  }));
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: null }));
+  assert.match(html, /This update couldn’t finish automatically. Review it before updating./);
+  assert.match(html, /checks again before updating/);
+  assert.doesNotMatch(html, /is ready|installs by itself/);
 });

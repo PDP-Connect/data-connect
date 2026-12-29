@@ -1710,6 +1710,11 @@ test("a source whose syncs took DataConnect down says when it tries again, and a
   assert.equal(waits.action?.label, "Sync again");
   assert.equal(waits.needsYou, true);
   assert.equal(held("asked_cut", "person", null).needsYou, true);
+  for (const reason of ["asked", "sign_in_repair"]) {
+    const waiting = held(reason, "person", null);
+    assert.equal(waiting.needsYou, true);
+    assert.match(waiting.sentence.text, /waiting for you to sign in/);
+  }
 });
 
 test("a source without a private display says what to install, also after a good sync the person started", () => {

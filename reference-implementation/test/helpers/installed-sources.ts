@@ -28,10 +28,12 @@ import {
 } from "../../runtime/controller.ts";
 import { closeDb, getDb } from "../../server/db.ts";
 import { startServer } from "../../server/index.ts";
-import { createSqliteConnectorInstanceCredentialStore } from "../../server/stores/connector-instance-credential-store.ts";
+import { createPostgresConnectorInstanceCredentialStore, createSqliteConnectorInstanceCredentialStore } from "../../server/stores/connector-instance-credential-store.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../../server/stores/credential-encryption.ts";
-import { createSqliteConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
+import { closePostgresStorage } from "../../server/postgres-storage.ts";
+import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./credential-free-run-fixture.ts";
+import { issueOwnerToken } from "./legacy-upgrade.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
 
 export const MIN = 60_000;
@@ -66,13 +68,14 @@ export const manifestOf = (
 	posture: string,
 	savedKey = false,
 	browser = false,
+	mode = "automatic",
 ) =>
 	withFixtureSourceDeclaration(
 		{
 			capabilities: {
 				human_interaction: ["otp"],
 				refresh_policy: {
-					background_safe: true,
+					background_safe: mode === "automatic",
 					bot_detection_sensitivity: "low",
 					interaction_posture: posture,
 					maximum_staleness_seconds: 7 * 86_400,
@@ -80,7 +83,7 @@ export const manifestOf = (
 					rate_limit_sensitivity: "low",
 					rationale: "Made-up source with a long history.",
 					recommended_interval_seconds: DAY / 1000,
-					recommended_mode: "automatic",
+					recommended_mode: mode,
 				},
 			},
 			connector_id: connector,
@@ -113,10 +116,12 @@ export const connectionOf = (connector: string) => `cin_added_${connector.replac
 /** What the stand-in does in its n-th run (from 1); it reads its next part when the run is not named. */
 export type Turn =
 	| "ask-and-hang"
+	| "ask-and-stop"
 	| "ask-code"
 	| "ask-elsewhere"
 	| "ask-elsewhere-and-hang"
 	| "crash"
+	| "sign-in-failed"
 	| "fail"
 	| "fail-stretch"
 	| "hang"
@@ -135,6 +140,7 @@ export type Turn =
  * `note-rest`: saves its place past the whole list and notes every item it did not open as a DETAIL_GAP; a later run opens
  * the noted ones. `note-rest-and-say-so`: also says that there is more, as long as something is noted.
  * `slow-down`: reads its part, and says the source limited how fast it could read another stream.
+ * `ask-and-stop`: the connector reports failure when it receives no code.
  * `ask-and-hang`, `ask-elsewhere-and-hang`: asks for a code or an approval in another app, and nobody gives it. `ask-code`: asks for a code, and reads its part whatever the
  * answer. `ask-elsewhere`: asks for an approval in another app, sees it given, and reads its part. `tell`: says it is
  * waiting for the source, which needs nobody; `tell-and-hang`: and goes on waiting.
@@ -144,6 +150,7 @@ function writeStandIn(
 	connector: string,
 	turns: Record<number, Turn>,
 	always?: Turn,
+	itemCount = TOTAL,
 ): { endHung: () => void; path: string; reads: () => number[][] } {
 	const readsPath = join(dir, `${connector}.jsonl`);
 	const hungPath = join(dir, `${connector}.hangs`);
@@ -165,7 +172,7 @@ const noteRest = (start, turn) => {
   const noted = start.detail_gaps ?? [];
   const first = !start.state?.items;
   const owed = first
-    ? Array.from({ length: ${TOTAL} }, (_, n) => n)
+    ? Array.from({ length: ${itemCount} }, (_, n) => n)
     : noted.map((gap) => gap.detail_locator.n).sort((a, b) => a - b);
   const read = owed.slice(0, ${PER_RUN});
   const rest = owed.slice(${PER_RUN});
@@ -200,17 +207,29 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const turn = ${JSON.stringify(turns)}[nth] ?? ${JSON.stringify(always ?? null)};
   if (turn?.startsWith("note-rest")) return noteRest(start, turn);
   const from = start.state?.items?.next ?? 0;
-  const to = Math.min(${TOTAL}, from + ${PER_RUN});
+  const to = Math.min(${itemCount}, from + ${PER_RUN});
   const read = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
   if (turn === "fail-stretch") read.pop();
-  if (turn === "crash" || turn === "fail") read.length = 0;
+  if (turn === "crash" || turn === "fail" || turn === "sign-in-failed") read.length = 0;
   // Before anything the test can see: it may take the mark away as soon as it sees this run.
   if (turn?.endsWith("hang")) writeFileSync(markOf(nth), "");
   appendFileSync(reads, JSON.stringify(read) + "\\n");
   if (turn === "crash") process.exit(1);
+  if (turn === "sign-in-failed") {
+    send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "authentication_error", message: "Sign in again.", retryable: false } });
+    process.exit(1);
+  }
   if (turn === "fail") {
     send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "stand_in_failed", message: "The stand-in failed.", retryable: false } });
     process.exit(1);
+  }
+  if (turn === "ask-and-stop") {
+    send({ type: "INTERACTION", kind: "otp", request_id: "unanswered", message: "Enter the code.", timeout_seconds: 60 });
+    const answer = await new Promise((resolve) => { answered = resolve; });
+    if (answer.status === "timeout") {
+      send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "stand_in_failed", message: "No code.", retryable: false } });
+      process.exit(1);
+    }
   }
   if (turn === "ask-and-hang") {
     hang(nth).unref();
@@ -234,7 +253,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   send({ type: "STATE", stream: "items", cursor: { next: turn === "stuck" ? from : to } });
   if (turn === "fail-stretch") {
     send({ type: "SKIP_RESULT", stream: "items", reason: "page_unreadable", message: "One item could not be read.", recovery_hint: { action: "retry_by_runtime", retryable: true } });
-  } else if (to < ${TOTAL}) {
+  } else if (to < ${itemCount}) {
     send({
       type: "SKIP_RESULT", stream: "items", reason: "older_items_deferred", message: "The rest comes next time.",
       recovery_hint: { action: "retry_by_runtime", retryable: true },
@@ -268,12 +287,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 
 export async function until(
 	what: string,
-	done: () => boolean,
+	done: () => boolean | Promise<boolean>,
 	meanwhile: () => void = () => undefined,
 ): Promise<void> {
 	// The end of a run is a row the runtime writes when the connector process is gone; there is no event to await.
 	const deadline = performance.now() + 60_000;
-	while (!done()) {
+	while (!(await done())) {
 		if (performance.now() > deadline) throw new Error(`${what} was not seen`);
 		meanwhile();
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -340,7 +359,7 @@ export async function installSources(
 		string,
 		{ always?: Turn | undefined; turns?: Record<number, Turn> }
 	>,
-	{ appBrowser = false, managedBrowser = false, posture = "none", savedKey = false } = {},
+	{ appBrowser = false, managedBrowser = false, mode = "automatic", databaseUrl = "", itemCount = TOTAL, posture = "none", savedKey = false } = {},
 ) {
 	if (savedKey) {
 		process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "synthetic-key-for-this-test-only";
@@ -369,19 +388,27 @@ export async function installSources(
 	const standIns = new Map(
 		Object.entries(sources).map(([connector, { always, turns }]) => [
 			connector,
-			writeStandIn(dir, connector, turns ?? {}, always),
+			writeStandIn(dir, connector, turns ?? {}, always, itemCount),
 		]),
 	);
 	/** Every time DataConnect looked up where to send a person a notice. */
 	let pushes = 0;
+	const deadlines = new Map<() => void, number>();
 	const ticks = new Set<() => void>();
-	/** The codes a person was asked for: only a run in a managed browser waits for one. */
+	/** The codes a person was asked for: the controller keeps these open for an answer. */
 	const asked: string[] = [];
 	const answered: string[] = [];
 	let closes = 0;
 	const open = (nth = closes) =>
 		startServer({
 			asPort: 0,
+			...(databaseUrl ? { storageBackend: "postgres" as const, databaseUrl } : {}),
+			...(mode === "manual" ? {
+				interactionTimeoutTimers: {
+					setTimeout(callback: () => void, ms: number) { deadlines.set(callback, ms); return callback; },
+					clearTimeout(timer: unknown) { deadlines.delete(timer as () => void); },
+				},
+			} : {}),
 			...(managedBrowser
 				? managedBrowserFor(
 						Object.keys(sources)[0] as string,
@@ -456,6 +483,7 @@ export async function installSources(
 			http.closeAllConnections?.();
 			await new Promise<void>((resolve) => http.close(() => resolve()));
 		}
+		if (databaseUrl) await closePostgresStorage();
 		closeDb();
 	};
 	t.after(async () => {
@@ -483,11 +511,11 @@ export async function installSources(
 	};
 	for (const connector of standIns.keys()) {
 		await api("/connectors", {
-			body: manifestOf(connector, posture, savedKey, appBrowser),
+			body: manifestOf(connector, posture, savedKey, appBrowser, mode),
 			method: "POST",
 		});
 		const at = new Date().toISOString();
-		await createSqliteConnectorInstanceStore().upsert({
+		await (databaseUrl ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore()).upsert({
 			connectorId: connector,
 			connectorInstanceId: connectionOf(connector),
 			createdAt: at,
@@ -535,6 +563,15 @@ export async function installSources(
 			/** Turns the schedule off and on. */
 			pause: () => schedule(false),
 			resume: () => schedule(true),
+			async agentToggle(on: boolean) {
+				const token = await issueOwnerToken(`http://localhost:${server.asPort}`);
+				const path = `/v1/owner/connections/${connection}/schedule/${on ? "resume" : "pause"}`;
+				const response = await fetch(`http://localhost:${server.rsPort}${path}`, {
+					method: "POST", headers: { Authorization: `Bearer ${token}` },
+				});
+				await response.text();
+				return response.status;
+			},
 			/** What the person reads the source's schedule from. */
 			async schedule() {
 				const found = (await onPage())?.schedule;
@@ -544,14 +581,18 @@ export async function installSources(
 			reads: standIn.reads,
 			/** A newer version of its connector opens no browser. */
 			opensNoBrowser: () => api("/connectors", { body: { ...manifestOf(connector, posture, savedKey), version: "1.1.0" }, method: "POST" }),
+			pauseByPolicy: () => api("/connectors", {
+				body: { ...manifestOf(connector, posture, savedKey, appBrowser, "paused"), version: "1.1.0" },
+				method: "POST",
+			}),
 			/** Saves a key, also in place of one that is no longer good. */
-			saveKey: () =>
-				createSqliteConnectorInstanceCredentialStore().capture({
+			saveKey: (kind = "api_key", secret = "synthetic-key") =>
+				(databaseUrl ? createPostgresConnectorInstanceCredentialStore() : createSqliteConnectorInstanceCredentialStore()).capture({
 					connectorInstanceId: connection,
-					credentialKind: "api_key",
+					credentialKind: kind,
 					now: new Date().toISOString(),
 					ownerSubjectId: "owner_local",
-					secret: "synthetic-key",
+					secret,
 				}),
 			/** The saved key stops being good while nothing is syncing. */
 			loseKey: async (how: "refused" | "revoked") => {
@@ -579,7 +620,8 @@ export async function installSources(
 			},
 			/** Lets `ms` pass with scheduler ticks all along, and expects no run to start. */
 			async quietFor(ms: number, step = PAUSE) {
-				const before = count(connector);
+				const before = standIn.reads().length;
+				const rows = databaseUrl ? null : count(connector);
 				for (let passed = 0; passed < ms; passed += step) {
 					t.mock.timers.tick(step);
 					for (let n = 0; n < 5; n += 1) {
@@ -587,7 +629,8 @@ export async function installSources(
 						await new Promise((resolve) => setTimeout(resolve, 20));
 					}
 				}
-				assert.equal(count(connector), before, "no run started");
+				assert.equal(standIn.reads().length, before, "no connector started");
+				if (rows !== null) assert.equal(count(connector), rows, "no run started");
 			},
 			/** How many requests and notes its connector sent without waiting for an answer. */
 			assistance: () =>
@@ -637,6 +680,11 @@ export async function installSources(
 		answered,
 		asked,
 		pushes: () => pushes,
+		expireQuestion() {
+			assert.deepEqual([...deadlines.values()], [MIN]);
+			t.mock.timers.tick(MIN);
+			for (const expire of [...deadlines.keys()]) expire();
+		},
 		/** Without `closing`, DataConnect goes down under its runs; with it, somebody closed it. */
 		async restart({ closing }: { closing?: () => Promise<void> } = {}) {
 			await closing?.();

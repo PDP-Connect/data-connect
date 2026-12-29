@@ -1022,7 +1022,9 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // The run this starts is stamped with the next ordinal, so the chain is provenance carried by the runs the
     // scheduler itself resumed: a run a person or the ordinary schedule starts carries none and begins a new chain.
     let savingResumeTry = 0;
-    if (!eligible && !cooldownDefers) {
+    // The owner's choice for a manual source covers scheduled checks only.
+    // Even a recovery run could ask the service to send another code.
+    if (!eligible && !cooldownDefers && !schedule.ownerAssisted) {
       const savingStop = await probeSavingStop(connectorId, key, schedule.ownerSubjectId);
       const step = savingStop ? savingStopStep(savingStop.tries) : null;
       if (savingStop && step?.nextDelayMs != null && now - savingStop.endedAt >= step.nextDelayMs) {
@@ -1037,7 +1039,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // Details once waited for a run that had time to spare, and 10,264 of them stood still because every ordinary run
     // filled its whole time with new pages. A run of their own, between the slots, is what keeps such a backlog moving
     // without taking a slot from reading. Which details are worth one is `nextDetailTurnAt`'s to say (recovery-due.ts).
-    if (!eligible) {
+    if (!eligible && !schedule.ownerAssisted) {
       const last = newestRun(runs);
       const lastRunAt = resolveScheduleAnchor(
         Math.max(lastRun, runtime.lastRecoveryTime.get(key) ?? 0),

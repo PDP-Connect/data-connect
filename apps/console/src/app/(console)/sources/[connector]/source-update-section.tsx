@@ -5,6 +5,7 @@
 
 import { joinList } from "@pdpp/display/plain-words";
 import { usePersonDate } from "../../history/person-date-context.tsx";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
@@ -21,6 +22,8 @@ export interface SourceUpdateModel {
   currentVersion: string | null;
   /** The update waits for the person: why. Absent when updates are not automatic. */
   held?: HeldUpdateView | null;
+  automatic?: boolean;
+  accountsIncomplete?: boolean;
   blocked?: boolean;
   otherSources: string[];
   /** The release the person is shown. The update is refused if the current target differs. */
@@ -77,8 +80,12 @@ function ResolvedSourceUpdate({ updates, ...shared }: Shared & { updates: Promis
 
 function SourceUpdateOffer({ model, ...unchecked }: Shared & { model: Offer }) {
   const shared = { ...unchecked, refused: activeRefusal(unchecked.refused, model === "unavailable" ? null : model) };
-  // A failed update check says nothing here: the check runs again with the page, and its failure is shown in Settings > Data source updates.
-  if (model === "unavailable") return shared.refused ? <p role="status">{RELEASE_CHANGED_NOTICE}</p> : null;
+  if (model === "unavailable") return (
+    <p className="rr-g-second" role="status">
+      {shared.refused ? `${RELEASE_CHANGED_NOTICE} ` : null}
+      Couldn’t check for updates. <Link className="rr-g-inline" href="/settings/data-source-updates">Data source updates</Link>
+    </p>
+  );
   return model || shared.refused ? <SourceUpdateSection {...shared} model={model} /> : null;
 }
 
@@ -99,15 +106,19 @@ function SourceUpdateSection({
   // release again, or for one nobody has confirmed: it waits.
   const awaitingCurrentOffer = model !== null && refused !== null && (model === refused.offer || !model.confirmed);
   return (
-    <div className="mb-6 pdpp-body text-muted-foreground">
-      <p>
-        {refused ? <span role="status">{RELEASE_CHANGED_NOTICE} </span> : null}
-        {model === null ? null : awaitingCurrentOffer ? <>{waitingSentence(model, refused)}{refused?.offer === model ? null : <> <TryAgain /></>}</> : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
-      </p>
-      {model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
-        <p className="mt-1">It also updates {joinList(model.otherSources, language)}.</p>
-      ) : null}
-      {model ? <div className="mt-3 flex flex-col items-start gap-2">
+    <div className="rr-g-buttons pdpp-body text-muted-foreground">
+      <div className="rr-g-stack flex-auto">
+        <p>
+          {refused ? <span role="status">{RELEASE_CHANGED_NOTICE} </span> : null}
+          {model === null ? null : awaitingCurrentOffer ? <>{waitingSentence(model, refused)}{refused?.offer === model ? null : <> <TryAgain /></>}</> : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
+        </p>
+        {model?.accountsIncomplete && !awaitingCurrentOffer ? (
+          <p>This may also update other accounts for {displayName}.</p>
+        ) : model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
+          <p>It also updates {joinList(model.otherSources, language)}.</p>
+        ) : null}
+      </div>
+      {model ? <div className="rr-g-stack">
         <Button tone="outlined"
           aria-label={`Update ${displayName}`}
           disabled={pending || awaitingCurrentOffer || updated}
@@ -139,9 +150,9 @@ function SourceUpdateSection({
         {error ? (
           <div className="text-sm text-destructive" role="alert">
             <p>{ACTION_ERROR_COPY}</p>
-            <details className="mt-1 text-muted-foreground">
+            <details className="text-muted-foreground">
               <summary className="cursor-pointer">What went wrong</summary>
-              <code className="mt-1 block break-words font-mono text-xs">{error}</code>
+              <code className="block break-words font-mono text-xs">{error}</code>
             </details>
           </div>
         ) : null}
@@ -162,13 +173,15 @@ function waitingSentence(model: SourceUpdateModel, refused: Refused): string {
  * release is told apart by what the person has already seen: after a refusal the offer that follows is "newer".
  */
 function offerSentence(model: SourceUpdateModel, displayName: string, mayFix: boolean, afterRefusal: boolean): string {
+  const review = model.held ? heldUpdateSentence(displayName, model.held) : model.blocked ? UPDATE_NEEDS_REVIEW : null;
   if (!model.confirmed) {
-    return `DataConnect could not confirm the newest update for ${displayName}.${mayFix ? " The last list it saw has one that may fix this." : " The last list it saw has one."} It checks again before updating, and stops if a different one is now current.`;
+    const reason = review ? `${review} ` : "";
+    return `${reason}DataConnect could not confirm the newest update for ${displayName}.${mayFix ? " The last list it saw has one that may fix this." : " The last list it saw has one."} It checks again before updating, and stops if a different one is now current.`;
   }
-  if (model.held) return heldUpdateSentence(displayName, model.held);
-  if (model.blocked) return UPDATE_NEEDS_REVIEW;
+  if (review) return review;
   const noun = afterRefusal ? "A newer update" : "An update";
-  return mayFix ? `${noun} for ${displayName} is available and may fix this.` : `${noun} for ${displayName} is ready.`;
+  const ready = mayFix ? `${noun} for ${displayName} is available and may fix this.` : `${noun} for ${displayName} is ready.`;
+  return model.automatic ? `${ready} It installs by itself. You can also update now.` : ready;
 }
 
 /** Shown beside the offer after the server refused the release this page showed. */

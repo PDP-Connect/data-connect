@@ -144,6 +144,7 @@ export const IGNORED_SUBJECT_TABLES: Readonly<Record<string, string>> = {
 	client_domain_verifications: "issuer is the server that re-ran the client's metadata check; keyed by client, owns no data",
 	connector_instance_tombstones: "history of deleted sources, grants nothing",
 	connector_lifecycle_locks: "owner_token is a lock holder, not a person",
+	connector_schedules: "owner_assisted is a yes/no choice. SCHEDULE_ROOT checks ownership through the source, so the choice follows a claim",
 	manual_upload_artifacts: "scoped by connector_instance_id, which is a source (checked)",
 	oauth_authorization_codes: "issuer is the sign-in server address the app discovered, not a person; the code's person is its grant's (checked)",
 	owner_device_code_guesses: "a wrong-code counter for one person's device approvals; it holds no data the upgrade moves",

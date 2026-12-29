@@ -12,7 +12,7 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
-import { heldUpdateSentence } from "../../lib/connector-auto-update-words.ts";
+import { heldUpdateSentence, UPDATE_NEEDS_REVIEW } from "../../lib/connector-auto-update-words.ts";
 import type { ConnectorUpdateBatch, ConnectorUpdateBatchRow, ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
 import {
   readConnectorUpdateBatchAction,
@@ -261,11 +261,12 @@ export function PackageTable({
   const failed = batch?.rows.filter((row) => row.status === "failed").length ?? 0;
   const remaining = (batch?.rows.length ?? 0) - updated - failed;
   const formatCount = (count: number) => formatCountIn(count, "en-US");
-  const stillWaiting = rows.some((row) =>
+  const stillWaiting = rows.filter((row) =>
     (row.canUpdate || row.needsYou) && !row.upToDate
     && !results.get(updateResultKey(row))?.ok && !["done", "failed"].includes(stateFor(row)?.status ?? ""));
+  const individual = stillWaiting.filter((row) => row.canUpdate && !canUpdateInBulk(row));
   const summary = batch && !running && updated + failed > 0
-    ? `${countWords(updated, { one: "service", other: "services" }, "en-US")} updated.${failed ? ` ${formatCount(failed)} couldn’t update.` : ""}${stillWaiting ? " Updates still wait." : ""}`
+    ? `${countWords(updated, { one: "service", other: "services" }, "en-US")} updated.${failed ? ` ${formatCount(failed)} couldn’t update.` : ""}${stillWaiting.length > individual.length ? " Updates still wait." : ""}`
     : null;
   return (
     <RowGroup action={running || targets.length > 1 ? (
@@ -273,7 +274,14 @@ export function PackageTable({
     ) : undefined}>
       {running ? <p role="status">Updates are running on the server. You can leave this page. {formatCount(remaining)} left.</p>
         : pending ? <p role="status">Working…</p> : null}
-      {summary ? <p role="status">{summary}</p> : null}
+      {summary ? <div role="status">
+        <p>{summary}</p>
+        {individual.map((row) => <p key={row.connectorKey}>
+          {row.held ? heldUpdateSentence(row.displayName, row.held)
+            : row.blocked ? `${row.displayName} — ${UPDATE_NEEDS_REVIEW}`
+            : `Update ${row.displayName} separately. DataConnect couldn’t check its automatic update settings.`}
+        </p>)}
+      </div> : null}
       {startMessage && !running ? <p role="status">{startMessage}</p> : null}
       {readUnavailable ? <p role="status">Couldn’t check update progress. Trying again…</p> : null}
       {rows.length === 0 ? (

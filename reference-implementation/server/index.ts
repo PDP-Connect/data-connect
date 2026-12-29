@@ -7337,7 +7337,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       scheduleControl().setScheduleEnabled(
         connectorId,
         enabled,
-        options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]
+        { ...(options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]), resumeExisting: true }
       ),
     // Connection revoke/delete share the SAME store primitives the owner-agent
     // bearer routes use (`mountOwnerConnectionRevoke` / `mountOwnerConnectionDelete`
@@ -7355,7 +7355,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       scheduleControl().upsertSchedule(
         connectorId,
         input as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[1],
-        options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2]
+        { ...(options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2]), ownerChoice: true }
       ),
   };
 
@@ -8983,6 +8983,17 @@ function buildRsApp(opts: ServerOpts = {}) {
   // with a typed `ambiguous_connection` (409) carrying available `connection_id`
   // values; `/mcp` owner-bearer rejection is untouched. See
   // openspec/changes/add-owner-agent-control-surface (tasks 6.1-6.3).
+  //
+  // Only an owner-session PUT of an enabled schedule can authorize sign-in
+  // prompts. Both address forms above preserve that choice on pause/resume
+  // and erase it on delete. Other routes available to the agent:
+  // - Run once, cancel and reset the cursor act on work, never the schedule.
+  // - Pause/resume a connection, revoke and reactivate change access. Deleting
+  //   the connection also removes its schedule.
+  // - Setup, activation and updates may attach an eligible automatic schedule.
+  //   Self-healing can restore automatic starts. None can opt into prompts.
+  // - Settings, configuration, subscriptions, listings and diagnostics have
+  //   no schedule write path.
   mountOwnerConnectionSchedule(app, {
     AmbiguousConnectionError,
     canonicalConnectorKey,
@@ -9012,7 +9023,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       (opts.controller as unknown as Record<string, (...args: unknown[]) => unknown>).setScheduleEnabled?.(
         connectorId,
         enabled,
-        options
+        { ...(options as object), resumeExisting: true }
       ),
   } as unknown as Parameters<typeof mountOwnerConnectionSchedule>[1]);
 
@@ -10426,6 +10437,7 @@ async function startServerOwned(
   const connectionScopedRunEnvResolver =
     opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
   const controller = createController({
+    webPush: { config: webPushConfig, store: webPushStore },
     dailySlotScope: SCHEDULER_SCOPE,
     ...(opts.onInteractionPending ? { onInteractionPending: opts.onInteractionPending } : {}),
     ...(opts.onAssistanceRequestRecordedForTest
@@ -12235,7 +12247,7 @@ export function createReferenceSchedulerManager({
         if (!manifest) {
           continue;
         }
-        const scheduleIneligibilityReason = getScheduleIneligibilityReason(getManifestRefreshPolicy(manifest));
+        const scheduleIneligibilityReason = getScheduleIneligibilityReason(getManifestRefreshPolicy(manifest), schedule.owner_assisted);
         if (scheduleIneligibilityReason) {
           logger?.warn?.(
             { connector_id: connectorId, reason: scheduleIneligibilityReason },
@@ -12272,6 +12284,7 @@ export function createReferenceSchedulerManager({
           connectorInstanceId: namespace.connectorInstanceId,
           connectorPath,
           intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
+          ...(schedule.owner_assisted ? { ownerAssisted: true, maxRetries: 0 } : {}),
           manifest,
           ownerSubjectId: namespace.ownerSubjectId,
           ownerToken: await controller.issueRuntimeOwnerToken(namespace.ownerSubjectId),
@@ -12296,17 +12309,12 @@ export function createReferenceSchedulerManager({
       return;
     }
     type RunManagedFn = import("../runtime/scheduler-domain-types.ts").RunManagedConnectorViaController;
-    const runManagedConnectorViaController: RunManagedFn | null = controller?.browserSurfaceLeaseManager
-      ? // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-        ((async (connectorId: string, opts: Parameters<RunManagedFn>[1]) => {
-          const bslm = (
-            controller as unknown as {
-              browserSurfaceLeaseManager: {
-                isManagedConnector: (id: string) => boolean;
-              };
-            }
-          ).browserSurfaceLeaseManager;
-          if (!bslm.isManagedConnector(connectorId)) {
+    // A direct run cancels questions immediately. A chosen assisted schedule
+    // needs the same answerable request as a sync started by the person.
+    const assisted = new Set(connectors.filter(c => c.ownerAssisted).map(c => c.connectorInstanceId));
+    const runManagedConnectorViaController: RunManagedFn | null = controller?.browserSurfaceLeaseManager || assisted.size
+      ? ((async (connectorId: string, opts: Parameters<RunManagedFn>[1]) => {
+          if (!assisted.has(opts.connectorInstanceId) && !controller.browserSurfaceLeaseManager?.isManagedConnector(connectorId)) {
             return null;
           }
           const handle = await controller.runNow(connectorId, {
@@ -12381,6 +12389,7 @@ export function createReferenceSchedulerManager({
       ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
       ...(schedulerSetInterval ? { setInterval: schedulerSetInterval } : {}),
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
+      readRegisteredManifest: getConnectorManifest,
       // Every direct (non-managed) scheduled launch starts the implementation
       // installed at that moment, under the connector lifecycle lock.
       admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>

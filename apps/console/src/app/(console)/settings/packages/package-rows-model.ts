@@ -5,12 +5,13 @@ import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
 import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
-import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
+import { type ConnectorAutoUpdateView, type HeldUpdateView, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
 import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW } from "../../lib/connector-auto-update-words.ts";
 import {
   type ConnectorInstallLifecycle,
   connectorInstallRowModel,
-  connectorLookupKey,
+  connectorLifecycleLookupKey,
+  packageAutoUpdate,
 } from "../../lib/connector-install-presentation.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
@@ -48,6 +49,7 @@ export interface PackageRow {
 
 export interface PackageRowsInput {
   readonly catalog: readonly ConnectorCatalogEntry[];
+  readonly exactFamilies?: ReadonlySet<string>;
   readonly existingAccountsUnavailable?: boolean;
   /** The automatic-update switch and each connector's held, skipped and dated updates; null when unknown. */
   readonly autoUpdate?: ConnectorAutoUpdateView | null;
@@ -62,14 +64,15 @@ export interface PackageRowsInput {
 export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
   const rows: PackageRow[] = [];
   const seen = new Set<string>();
+  const lookup = (key: string) => connectorLifecycleLookupKey(key, input.exactFamilies);
   const catalogIsFresh = !(input.catalogNotFresh || input.catalogTransientlyUnavailable);
   const counts = new Map<string, number>();
   for (const [key, count] of Object.entries(input.existingConnectionCounts)) {
-    const identity = connectorLookupKey(key);
+    const identity = lookup(key);
     counts.set(identity, (counts.get(identity) ?? 0) + count);
   }
   for (const entry of input.catalog) {
-    const identity = connectorLookupKey(entry.connectorKey);
+    const identity = lookup(entry.connectorKey);
     if (seen.has(identity)) continue;
     seen.add(identity);
     const lifecycle = input.lifecycleFor(entry);
@@ -78,13 +81,13 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     const aliases = new Set(
       [entry.connectorKey, model.connectorId, lifecycle.installed.connector_id, lifecycle.catalog?.catalog_connector_id]
         .filter((key): key is string => !!key)
-        .map(connectorLookupKey)
+        .map(lookup)
     );
     const accounts = [...aliases].reduce((total, key) => total + (counts.get(key) ?? 0), 0);
     const uninstallBlock = input.existingAccountsUnavailable
       ? packagesCopy.uninstallUnknown
       : accounts > 0 ? packagesCopy.uninstallInUse(accounts) : null;
-    const auto = autoUpdateFor(input.autoUpdate ?? null, model.connectorId, entry.connectorKey, lifecycle.installed.connector_id);
+    const auto = packageAutoUpdate(input.autoUpdate ?? null, input.exactFamilies, model.connectorId, entry.connectorKey, lifecycle.installed.connector_id);
     // A release that stopped a sync is never offered again: no Update button, no count.
     const skipped = isSkippedRelease(auto, model.action?.digest) ? auto : null;
     const offered = model.action?.kind === "update" && !skipped;

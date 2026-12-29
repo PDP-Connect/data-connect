@@ -85,15 +85,25 @@ test("disjoint roots: the plan counts the data source the press moves, not the r
 	await change(
 		`INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at) VALUES ('cin_legacy', 'owner_before_sign_in', '${A.connectorId}', 'Legacy', 'paused', 'account', 'legacy', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 	);
+	await change(
+		`INSERT INTO connector_schedules (connector_instance_id, connector_id, interval_seconds, enabled, owner_assisted, created_at, updated_at)
+		 VALUES ('cin_legacy', '${A.connectorId}', 7200, TRUE, TRUE, '2026-01-01', '2026-01-01')`,
+	);
 	await change(recordInsert(A.connectorId, "cin_removed", "removed-1"));
 	const checked = await check();
 	assert.equal(checked.body.claimed, 1, "the removed data source is given back by the check, with no panel");
 	assert.equal(checked.body.claimOffered, true);
-	assert.deepEqual(checked.body.claimPlan, { counts: { ...NONE, "data source": 1 } }, "one data source: the one under no person");
+	assert.deepEqual(checked.body.claimPlan, { counts: { ...NONE, "data source": 1, schedule: 1 } }, "the legacy source and its schedule move together");
 
 	const claimed = await post("/owner/people/claim-unowned", { name: checked.body.displayName, signInName: checked.body.signInName });
 	assert.equal(claimed.status, 200);
-	assert.equal(claimed.body.claimed, 1, "the press moves exactly what the panel counted");
+	assert.equal(claimed.body.claimed, 1, "only the source needs a new owner id");
+	const schedules = await rows(
+		`SELECT c.owner_subject_id, s.interval_seconds, CASE WHEN s.owner_assisted THEN 1 ELSE 0 END AS assisted
+		 FROM connector_schedules s JOIN connector_instances c USING (connector_instance_id)
+		 WHERE s.connector_instance_id = 'cin_legacy'`,
+	);
+	assert.deepEqual(schedules, [{ owner_subject_id: A.subject, interval_seconds: 7200, assisted: 1 }]);
 	const owners = await rows<{ connector_instance_id: string; owner_subject_id: string }>(
 		"SELECT connector_instance_id, owner_subject_id FROM connector_instances WHERE connector_instance_id IN ('cin_legacy', 'cin_removed') ORDER BY connector_instance_id",
 	);
