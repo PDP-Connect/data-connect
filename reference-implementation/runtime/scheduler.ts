@@ -851,6 +851,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
+  async function storeRetry(key: string, claim: DailySlotReservation): Promise<boolean> {
+    const { runId, previousAt, ...marker } = claim;
+    return Boolean(dailySlotScope &&
+      await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker, previousAt));
+  }
+
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
@@ -887,9 +893,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         }
       }
       if (options.dailySlot) {
-        const { runId, previousAt, ...marker } = options.dailySlot;
-        if (!dailySlotScope || !options.ticket || !(await dispatchStillValid(options.ticket)) ||
-            !(await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker, previousAt))) return null;
+        if (!options.ticket || !(await dispatchStillValid(options.ticket)) ||
+            !(await storeRetry(key, options.dailySlot))) return null;
       }
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
@@ -1169,6 +1174,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       }
       const { eligible, recoveryOnly, savingResumeTry, dailySlot } = dispatch;
       if (await emitGovernorOutputs(ticket, dispatch)) {
+        return;
+      }
+      if (dailySlot?.clockCorrection) {
+        await storeRetry(runtimeKey(schedule), dailySlot.clockCorrection);
         return;
       }
       if (eligible && runtime.running && started === startNumber && (hasTurn || takeTurn(schedule))) {

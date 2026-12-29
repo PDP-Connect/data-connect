@@ -100,6 +100,26 @@ test("every retry boundary respects the last observation, the clock and the slow
   }
 });
 
+async function futureReservation(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
+  const ahead = START + 400 * DAY;
+  const runId = instance + "-future";
+  await store.appendRunHistory({ ...base, connectorInstanceId: instance, runId, completedAt: iso(ahead) });
+  const future = { count: 9, at: iso(ahead + DAY), failureClass: cause };
+  assert.ok(await store.reserveDailySlot!(SCOPE, instance, runId, future));
+  const read = async (now: number) => plan(await store.listDailySlotHistory!(SCOPE, instance), now, DAY, false);
+  const first = await read(START);
+  assert.equal(first?.nextAt, iso(START + 7 * DAY), "bound the wait to a week after the clock correction");
+  assert.equal(first?.reservation, null);
+  assert.ok(first?.clockCorrection);
+  const { previousAt, runId: target, ...marker } = first.clockCorrection;
+  assert.equal(target, runId);
+  assert.equal(marker.count, future.count);
+  assert.equal(await store.reserveDailySlot!(SCOPE, instance, runId, marker, previousAt), true);
+  assert.equal(await store.reserveDailySlot!(SCOPE, instance, runId, marker, previousAt), false);
+  assert.equal((await read(START + 6 * DAY))?.nextAt, first.nextAt, "a restart cannot move the deadline");
+  assert.equal((await read(START + 7 * DAY))?.reservation?.count, 9);
+}
+
 async function interruptedRetry(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
   const first = { ...base, connectorInstanceId: instance, runId: instance + "-first" };
   await store.appendRunHistory(first);
@@ -175,6 +195,7 @@ test("SQLite atomically consumes only an ordinary runtime failure's slot and pre
     db.prepare("UPDATE run_history SET actor_type = 'local_device' WHERE run_id = ?").run("second");
     assert.equal((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.ordinaryRead,null);
     assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","second",{...marker,count:2}),false,"only runtime facts count");
+    await futureReservation(store, base, "fictional-future");
     await interruptedRetry(store, base, "fictional-cut");
     await correctedClock(store, base, "fictional-clock");
   } finally { closeDb(); }
@@ -230,10 +251,11 @@ test("PostgreSQL atomically consumes one of eight simultaneous daily reservation
       await postgresQuery("UPDATE run_history SET actor_type = 'local_device' WHERE connector_instance_id = $1 AND run_id = $2",[instance,second]);
       assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.ordinaryRead,null);
       assert.equal(await store.reserveDailySlot!(SCOPE,instance,second,{...marker,count:2}),false);
+      await futureReservation(store, base, instance+"-future");
       await interruptedRetry(store, base, instance+"-cut");
       await correctedClock(store, base, instance+"-clock");
     } finally {
-      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock",instance+"-cut"]]);
+      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock",instance+"-cut",instance+"-future"]]);
     }
   });
 });
