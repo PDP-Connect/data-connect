@@ -38,7 +38,7 @@ export interface DailySlotStart {
 export function readDailySlotStart(value: unknown): DailySlotStart | null {
   if (!value || typeof value !== "object") return null;
   const { count, at, failureClass } = value as Partial<DailySlotStart>;
-  return typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= DAILY_SLOT_LIMIT &&
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 1 &&
     typeof at === "string" && Number.isFinite(Date.parse(at)) && typeof failureClass === "string" && failureClass.length > 0
     ? { count, at, failureClass } : null;
 }
@@ -56,7 +56,8 @@ export interface DailySlotHistoryRow {
 
 export interface DailySlotPlan {
   readonly mode: "waiting" | "stopped";
-  readonly stopReason?: "exhausted" | "veto_or_unknown";
+  readonly stopReason?: "veto_or_unknown";
+  readonly intervalMs: number;
   readonly count: number;
   readonly nextAt: string | null;
   readonly failureClass: string;
@@ -92,15 +93,15 @@ export function planDailySlot(input: {
   const failureClass = marker?.failureClass ?? input.failureClass;
   if (!failureClass) return null;
   const count = marker?.count ?? 0;
-  const stopped: DailySlotPlan = { mode: "stopped", stopReason: "veto_or_unknown", count, nextAt: null, failureClass, reservation: null };
+  const intervalMs = Math.max(baseIntervalMs, DAILY_SLOT_INTERVAL_MS * (count >= DAILY_SLOT_LIMIT ? 7 : 1));
+  const stopped: DailySlotPlan = { intervalMs, mode: "stopped", stopReason: "veto_or_unknown", count, nextAt: null, failureClass, reservation: null };
   if (!lastRun || !isFailedRunStatus(lastRun.status) || lastRun.ordinaryRead !== true) return marker ? stopped : null;
   if (!lastRun.runId || lastRun.marker) return stopped;
-  if (count >= DAILY_SLOT_LIMIT) return { ...stopped, stopReason: "exhausted" };
   const ended = Date.parse(lastRun.completedAt ?? lastRun.startedAt ?? "");
   if (!Number.isFinite(ended)) return stopped;
   const markerAt = marker ? Date.parse(marker.at) : ended;
-  const next = Math.max(ended, markerAt) + Math.max(baseIntervalMs, DAILY_SLOT_INTERVAL_MS);
+  const next = Math.max(ended, markerAt) + intervalMs;
   const nextAt = new Date(next).toISOString();
-  return { mode: "waiting", count, nextAt, failureClass,
+  return { mode: "waiting", intervalMs, count, nextAt, failureClass,
     reservation: now >= next ? { count: count + 1, at: new Date(now).toISOString(), failureClass, runId: lastRun.runId } : null };
 }

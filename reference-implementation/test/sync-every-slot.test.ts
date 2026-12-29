@@ -489,6 +489,23 @@ test("seven daily slots are consumed after the initial blocked threshold, then m
   assertEverySlotReads(runs.filter(run=>run.at>=manualAt),15*MIN);
 });
 
+test("an ordinary outage that outlasts seven daily retries recovers weekly without another notice", async () => {
+  const recoveredAt = START + 19 * DAY;
+  const { runs, notices } = await simulate({
+    days: 24, intervalMs: HOUR, tickMs: 5 * MIN, ordinaryFailure: true,
+    restartsAt: [START + 10 * DAY, START + 16 * DAY],
+    status: (_, now) => now < recoveredAt ? "failed" : "succeeded",
+  });
+  assert.equal(notices, 1);
+  const reads = reading(runs);
+  assert.equal(reads.filter(run => run.status === "failed").length, 15);
+  for (const i of [14, 15]) {
+    assert.equal(reads[i]!.at - reads[i - 1]!.at, 7 * DAY + RUN_LENGTH);
+  }
+  assert.equal(reads[15]!.status, "succeeded");
+  assert.equal(reads[16]!.at - reads[15]!.at, HOUR + RUN_LENGTH);
+});
+
 test("a year of failed ordinary reads without a positive runtime fact never enters the daily schedule",async()=>{
   const {runs,notices}=await simulate({days:365,intervalMs:HOUR,tickMs:6*HOUR,ordinaryFailure:false,
     restartsAt:[START+7*DAY,START+30*DAY,START+180*DAY],

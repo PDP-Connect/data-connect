@@ -412,7 +412,7 @@ test("a sync that only fetched left-over details does not move the next sync a p
 });
 
 
-test("ordinary daily slot projection preserves blocked health and names no next run when exhausted", async (t) => {
+test("ordinary daily slot projection preserves blocked health and shows the next weekly try after seven daily failures", async (t) => {
   const store = createSchedulerStore();
   const now = Date.now();
   const rows: import("../runtime/scheduler-daily-slot.ts").DailySlotHistoryRow[] = [];
@@ -437,10 +437,10 @@ test("ordinary daily slot projection preserves blocked health and names no next 
   assert.equal(schedule?.next_due_at, schedule?.scheduler_backoff?.next_run_at);
 
   rows[1] = { ...rows[1]!, marker: { count: 7, at: rows[1]!.completedAt!, failureClass: "connector_reported_failed" } };
-  const exhausted = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
-  assert.deepEqual(exhausted?.scheduler_backoff?.daily_slot, { state: "exhausted", interval_seconds: 86400, slots_started: 7 });
-  assert.equal(exhausted?.scheduler_backoff?.next_run_at, null);
-  assert.equal(exhausted?.next_due_at, null);
+  const weekly = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  assert.deepEqual(weekly?.scheduler_backoff?.daily_slot, { state: "waiting", interval_seconds: 604800, slots_started: 7 });
+  assert.equal(weekly?.scheduler_backoff?.next_run_at, new Date(Date.parse(rows[0]!.completedAt!) + 7 * 86_400_000).toISOString());
+  assert.equal(weekly?.next_due_at, weekly?.scheduler_backoff?.next_run_at);
   // A successful leftover-details run is not a successful source reading.
   await store.appendRunHistory({
     attempt: 0, checkpointSummary: null, completedAt: new Date(now).toISOString(),
@@ -449,8 +449,8 @@ test("ordinary daily slot projection preserves blocked health and names no next 
     startedAt: new Date(now).toISOString(), status: "succeeded", recoveryOnly: true,
   });
   const afterRecovery = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
-  assert.equal(afterRecovery?.scheduler_backoff?.daily_slot?.state, "exhausted");
-  assert.equal(afterRecovery?.next_due_at, null);
+  assert.equal(afterRecovery?.scheduler_backoff?.daily_slot?.state, "waiting");
+  assert.equal(afterRecovery?.next_due_at, weekly?.next_due_at);
 
   rows[0] = { ...rows[0]!, ordinaryRead: false, marker: null };
   const vetoed = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });

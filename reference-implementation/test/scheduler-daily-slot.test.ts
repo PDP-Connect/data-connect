@@ -7,6 +7,7 @@ import {
   DAILY_SLOT_INTERVAL_MS as DAY,
   observationVetoesDailyRead,
   planDailySlot,
+  readDailySlotStart,
   type DailySlotHistoryRow,
 } from "../runtime/scheduler-daily-slot.ts";
 import { closeDb, initDb } from "../server/db.ts";
@@ -59,7 +60,10 @@ test("durable reservation count and wall-clock bounds survive repeated ticks, re
   assert.equal(plan([after,marked],START+7*DAY,7*DAY)?.reservation,null);
   assert.equal(plan([after,marked],START+8*DAY+1000,7*DAY)?.reservation?.count,2);
   const lastMarker = {...marked,marker:{count:7,at:iso(START+DAY),failureClass:cause}};
-  assert.equal(plan([after,lastMarker])?.stopReason,"exhausted");
+  assert.equal(plan([after,lastMarker],START+8*DAY+999)?.reservation,null);
+  const weekly = plan([after,lastMarker],START+8*DAY+1000)?.reservation;
+  assert.equal(weekly?.count,8);
+  assert.equal(readDailySlotStart(weekly)?.count,8);
   assert.equal(plan([failed(DAY+1000,{ordinaryRead:false}),lastMarker])?.stopReason,"veto_or_unknown");
   assert.equal(plan([failed(DAY+1000,{triggerKind:"manual",status:"succeeded",ordinaryRead:false}),lastMarker],START+2*DAY,DAY,false),null);
   const manualFailure = failed(DAY+1000,{triggerKind:"manual"});

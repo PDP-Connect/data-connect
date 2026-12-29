@@ -145,7 +145,7 @@ import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from ".
 import { admitAutomaticStart } from "./scheduler/admission.ts";
 import type { RunRecord } from "./scheduler.ts";
 import { type BackoffDecision, computeNextRunWithBackoff } from "./scheduler-backoff.ts";
-import { DAILY_SLOT_INTERVAL_MS, planDailySlot, type DailySlotHistoryRow } from "./scheduler-daily-slot.ts";
+import { planDailySlot, type DailySlotHistoryRow } from "./scheduler-daily-slot.ts";
 import {
   computeConnectionSourcePressureCooldown,
   isSourcePressureCooldownDeferring,
@@ -2453,9 +2453,8 @@ async function buildSchedulerBackoffApi(
 
   const merged = mergeBackoffAndCooldown(decision, cooldown);
   if (!dailySlot) return merged;
-  const projection = dailySlot.mode === "waiting" || dailySlot.stopReason === "exhausted"
-    ? { state: dailySlot.mode === "waiting" ? "waiting" as const : "exhausted" as const,
-        interval_seconds: Math.max(intervalMs, DAILY_SLOT_INTERVAL_MS) / 1000, slots_started: dailySlot.count }
+  const projection = dailySlot.mode === "waiting"
+    ? { state: "waiting" as const, interval_seconds: dailySlot.intervalMs / 1000, slots_started: dailySlot.count }
     : undefined;
   return {
     ...merged,

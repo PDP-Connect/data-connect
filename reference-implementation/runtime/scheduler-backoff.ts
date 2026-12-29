@@ -50,10 +50,8 @@ export const DEFAULT_BACKOFF_THRESHOLD = 3;
 export const DEFAULT_MAX_BACKOFF_EXP = 8;
 
 /**
- * Absolute ceiling on the back-off delay (24 hours by default). Even a
- * deeply-degraded connector will be retried at least once a day so the
- * owner sees either fresh evidence the failure persists or — if conditions
- * have changed — a recovery without manual intervention.
+ * Ceiling on exponential back-off before promotion. The slower schedule for
+ * blocked ordinary reads is planned separately in scheduler-daily-slot.ts.
  */
 export const DEFAULT_MAX_BACKOFF_MS = 24 * 60 * 60 * 1000;
 
@@ -316,11 +314,8 @@ export function computeNextRunWithBackoff(
   const rawDelay = normalizedBaseIntervalMs * 2 ** exponent;
   const effectiveIntervalMs = Math.min(rawDelay, maxMs);
 
-  // Promote `cooling_off` → `blocked` once the streak has crossed the
-  // ceiling. Worker C's curve plateaus at the 24h cap, so a connector
-  // hitting `consecutiveFailures = BLOCKED_PROMOTION_THRESHOLD` has been
-  // failing daily for at least a week — it is not "cooling off", it is
-  // broken. See brief §1.3.
+  // Promotion counts failures. Seven hourly failures can take only
+  // 17 hours plus run time (1 + 1 + 1 + 2 + 4 + 8).
   const recommendedHealthState: "blocked" | "cooling_off" =
     consecutiveFailures >= BLOCKED_PROMOTION_THRESHOLD && reasonClass !== RUN_CONFIG_STORE_FAILURE_CLASS
       ? "blocked"
