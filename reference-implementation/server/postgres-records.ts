@@ -15,7 +15,7 @@ import { frozenSortField, orderedByGrant, usesRecordKeyOrder } from "./record-qu
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
-import { changeEligibilityFields, projectionRequiredFields } from "../operations/read-projection.ts";
+import { changeEligibilityFields, projectionRequiredFields, projectRecordFields } from "../operations/read-projection.ts";
 import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -717,7 +717,7 @@ function projectFields(data: JsonObject | null, fields: string[] | null): JsonOb
   if (!(fields && data)) {
     return data;
   }
-  return Object.fromEntries(fields.filter((field) => Object.hasOwn(data, field)).map((field) => [field, data[field]]));
+  return projectRecordFields(data, fields);
 }
 
 function primaryKeyText(data: JsonObject | null, recordKey: string, manifestStream: ManifestStream | null): string {

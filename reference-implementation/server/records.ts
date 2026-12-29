@@ -12,7 +12,7 @@ import { crashPoint } from "./crash-point.ts";
 import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
 import { placementSqlFor } from "./explore-timeline-substrate.ts";
-import { changeEligibilityFields } from "../operations/read-projection.ts";
+import { changeEligibilityFields, projectRecordFields } from "../operations/read-projection.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
 import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
@@ -3603,7 +3603,7 @@ function projectFields(data: RecordData, fields: string[] | undefined): RecordDa
   if (!fields) {
     return data;
   }
-  return Object.fromEntries(fields.filter((field) => Object.hasOwn(data, field)).map((field) => [field, data[field]]));
+  return projectRecordFields(data, fields);
 }
 
 // Canonical graded-count vocabulary. Spec:

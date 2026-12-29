@@ -107,10 +107,10 @@ export function projectRecordEnvelope<T extends Record<string, unknown>>(
   if (record.data && typeof record.data === "object" && !Array.isArray(record.data)) {
     return {
       ...record,
-      data: projectObject(record.data as Record<string, unknown>, fields),
+      data: projectRecordFields(record.data as Record<string, unknown>, fields),
     };
   }
-  return projectObject(record, fields) as T;
+  return projectRecordFields(record, fields) as T;
 }
 
 // Blob-ref decoration can leave an own `data: undefined` key on a tombstone,
@@ -119,12 +119,7 @@ function isTombstone(record: Record<string, unknown>): boolean {
   return record.object === "record" && record.deleted === true && record.data === undefined;
 }
 
-function projectObject(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const field of fields) {
-    if (Object.hasOwn(source, field)) {
-      out[field] = source[field];
-    }
-  }
-  return out;
+/** Define own data properties even for field names such as __proto__ that have an inherited setter. */
+export function projectRecordFields(source: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(fields.filter((field) => Object.hasOwn(source, field)).map((field) => [field, source[field]]));
 }

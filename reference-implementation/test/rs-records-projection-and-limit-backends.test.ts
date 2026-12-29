@@ -418,6 +418,9 @@ async function runScenario(backend: Backend): Promise<void> {
     for (const { data } of literal.body.data) {
       assert.equal(data["__proto__"], `literal-${data.id}`);
     }
+    const literalDetail = await fetchJson(`${rsUrl}/v1/streams/notes/records/n1?fields=__proto__`, bearer(ownerToken));
+    assert.equal(literalDetail.status, 200, JSON.stringify(literalDetail.body));
+    assert.deepEqual(literalDetail.body.data, { id: "n1", kind: "note", ["__proto__"]: "literal-n1" });
     await assertLegalReadEncodings(rsUrl, ownerToken, connectorInstanceId);
     await assertLegalReadEncodings(rsUrl, clientToken, connectorInstanceId);
 
