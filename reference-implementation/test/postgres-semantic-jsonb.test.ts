@@ -26,7 +26,7 @@ const search = {
 };
 
 test("JSONB meaning search ranks beyond the first page, within its connection, field and record keys", {
-  skip: !configuredPostgresTestUrl,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   await withTemporaryPostgresDatabase({
     closeConnections: closePostgresStorage,
@@ -66,7 +66,7 @@ test("JSONB meaning search ranks beyond the first page, within its connection, f
 });
 
 test("JSONB meaning search reports a statement time limit and respects a stopped request", {
-  skip: !configuredPostgresTestUrl,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async (t) => {
   await withTemporaryPostgresDatabase({
     closeConnections: closePostgresStorage,
@@ -86,7 +86,7 @@ test("JSONB meaning search reports a statement time limit and respects a stopped
       await assert.rejects(postgresSemanticSearch(cancelled), (error) => error === stop);
     });
 
-    await t.test("a blocked statement returns an incomplete result", async () => {
+    await t.test("a blocked statement returns an incomplete result", { timeout: 10_000 }, async ({ signal }) => {
       const locker = await getPostgresPool().connect();
       try {
         await locker.query("BEGIN");
@@ -97,14 +97,10 @@ test("JSONB meaning search reports a statement time limit and respects a stopped
           deadline: Date.now() + 100,
           onIncomplete: () => { incomplete = true; },
         };
-        // Release the lock even if the scan ignores its allowance.
-        const unlock = setTimeout(() => void locker.query("ROLLBACK").catch(() => undefined), 1_000);
-        try {
-          assert.deepEqual(await postgresSemanticSearch(bounded), []);
-          assert.equal(incomplete, true);
-        } finally {
-          clearTimeout(unlock);
-        }
+        // If the scan ignores its allowance, the test times out and releases the lock.
+        signal.addEventListener("abort", () => void locker.query("ROLLBACK").catch(() => undefined), { once: true });
+        assert.deepEqual(await postgresSemanticSearch(bounded), []);
+        assert.equal(incomplete, true);
       } finally {
         await locker.query("ROLLBACK");
         locker.release();
