@@ -518,6 +518,11 @@ function lifecycleRow(
       return { row: 20, words: "No records are waiting to be sent", tone: "plain", action: null , sentence: { text: "No records are waiting to be sent.", slot: null }, problem: false };
     }
     const unknownStep = !waitingForCode && !waitingForStep && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
+    if (!isDevice && !waitingForCode && !waitingForStep && (unknownStep || !requiredAction)) {
+      // The server names no step here. The latest run's own sign-in step, when it has one, is the answer.
+      const repair = failedRunAnswer(source, options, name);
+      if (repair?.action?.kind === "repair_sign_in") return repair;
+    }
     const devicePending = source.local_device_progress?.records_pending;
     const deviceName = source.local_device_progress?.device_name;
     const deviceHasSteps = Boolean(requiredAction?.remediation?.commands.some(command=>substituteCommandTemplate(command.command_template,{connectionId:source.connection_id,connectorId:source.connector_id,sourceInstanceId:source.local_device_progress?.source_instance_id ?? null,providerUrl:null}) !== null)) ||

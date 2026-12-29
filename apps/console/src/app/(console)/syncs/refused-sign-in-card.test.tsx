@@ -96,3 +96,16 @@ test("waiting for a new sign-in keeps the source and the repair step in sync his
   }, { ...hinted, code: "session_expired", message: "The sync stopped.", recovery_hint: undefined });
   assert.match(historyDay(row), /Open Amazon to sign in again</);
 });
+
+test("a server that waits for the person without naming a step still shows the latest sync's sign-in step", () => {
+  const waiting = { evidence_as_of: "2026-12-24T19:16:20.673Z", owner_of_state: "owner", posture: "frozen-since-last-run", resolver: "needs_owner" } as unknown as RefConnectorSummary["owner_state"];
+  const row = (code: string) => {
+    const source = refusedRow("Amazon", { credential_kind: null, source_binding_kind: "account", owner_state: waiting },
+      { ...hinted, code, message: "The sync stopped.", recovery_hint: undefined });
+    return { ...source, rendered_verdict: { ...source.rendered_verdict!, required_actions: [] } };
+  };
+  assert.equal(sourceStatusWords(row("session_expired"), { now: NOW }).words, "Amazon asked for a new sign-in.");
+  assert.match(historyDay(row("session_expired")), /Open Amazon to sign in again</);
+  // A stop with no known cause keeps the plain answer.
+  assert.equal(sourceStatusWords(row("scene_sync_stopped"), { now: NOW }).action?.label, "Try again");
+});
