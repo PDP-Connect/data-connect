@@ -1600,6 +1600,22 @@ async function rejectInvalidWindowParams(
   }
 }
 
+/** A saved app link may repeat the granted connector. Never serve a different connector under the name it asks for. */
+async function resolveClientReadManifest(ctx: MountRsReadContext, tokenInfo: TokenInfo, query: RouteRequest["query"]): Promise<ResolvedManifest> {
+  const resolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+  if (!Object.hasOwn(query, "connector_id")) return resolved;
+  const requested = query.connector_id;
+  const granted = resolved.storageBinding.connector_id;
+  if (typeof requested !== "string" || !requested.trim() || !granted ||
+      (ctx.canonicalConnectorKey(requested) ?? requested) !== (ctx.canonicalConnectorKey(granted) ?? granted)) {
+    throw Object.assign(new Error("connector_id must match the connector in this grant"), {
+      code: "invalid_request",
+      param: "connector_id",
+    });
+  }
+  return resolved;
+}
+
 // Owner/client source + manifest + storage-binding resolution shared by the
 // stream-detail, aggregate, records-list, record-detail, and blob-read routes.
 // Sets `queryContext.sourceDescriptor` as a side effect (matching the inline
@@ -1620,7 +1636,7 @@ async function resolveReadScope(
     const ownerResolved = await ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts);
     return { manifest: ownerResolved.manifest, sourceDescriptor, storageBinding: ownerResolved.storageBinding };
   }
-  const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+  const grantResolved = await resolveClientReadManifest(ctx, tokenInfo, req.query);
   queryContext.sourceDescriptor = grantResolved.source;
   return {
     manifest: grantResolved.manifest,
@@ -1824,7 +1840,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
           };
           // Eagerly resolve the grant so the rejected-query path has the
           // correct source descriptor even if connector-item assembly throws.
-          const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+          const grantResolved = await resolveClientReadManifest(ctx, tokenInfo, req.query);
           // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
           const source = grantResolved.source;
           queryContext.sourceDescriptor = source;
@@ -2005,7 +2021,8 @@ async function buildClientSchemaGetPlan(
   tokenInfo: TokenInfo,
   queryContext: QueryContext,
   connectionId: string | null,
-  earlyFullDetail?: { query: Record<string, unknown>; sentSelectorKeys: readonly string[] }
+  query: RouteRequest["query"],
+  earlySelectorKeys?: readonly string[]
 ): Promise<SchemaGetPlan> {
   const operationInput = {
     actor: {
@@ -2015,15 +2032,15 @@ async function buildClientSchemaGetPlan(
       subject_id: tokenInfo.subject_id || null,
     },
   };
-  const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+  const grantResolved = await resolveClientReadManifest(ctx, tokenInfo, query);
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const source = grantResolved.source;
   queryContext.sourceDescriptor = source;
   const person = personScopeFromBearer(tokenInfo);
   // The refused-selector path runs its early detail=full check here, with this route's own person scope and
   // resolved grant, instead of making a second scope in the early helper.
-  const fullDetailError = earlyFullDetail
-    ? await buildEarlyFullDetailConstraintError(tokenInfo, earlyFullDetail.query, earlyFullDetail.sentSelectorKeys, person, grantResolved)
+  const fullDetailError = earlySelectorKeys
+    ? await buildEarlyFullDetailConstraintError(tokenInfo, query, earlySelectorKeys, person, grantResolved)
     : null;
   return {
     dependencies: {
@@ -2048,11 +2065,12 @@ function buildSchemaGetPlan(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
   queryContext: QueryContext,
-  connectionId: string | null
+  connectionId: string | null,
+  query: RouteRequest["query"]
 ): Promise<SchemaGetPlan> {
   return tokenInfo.pdpp_token_kind === "owner"
     ? Promise.resolve(buildOwnerSchemaGetPlan(ctx, tokenInfo, queryContext, connectionId))
-    : buildClientSchemaGetPlan(ctx, tokenInfo, queryContext, connectionId);
+    : buildClientSchemaGetPlan(ctx, tokenInfo, queryContext, connectionId, query);
 }
 
 // Derive the connector/stream counts that match the body actually served. When
@@ -2134,7 +2152,7 @@ function buildSchemaQueryData(selectors: SchemaRequestSelectors): Record<string,
 
 // GET /v1/schema — one-shot capability/schema discovery for the bearer
 export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
-  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected(ctx, { project: projectClientSchema, queryData: (query) => buildSchemaQueryData({ compactView: readSchemaView(query) === "compact", connectionScope: null, explicitFullDetail: readSchemaView(query) !== "compact" && readSchemaDetail(query) === "full", streamScope: readSchemaStreamScope(query) }), validateSyntax: async (query, tokenInfo, _req, sentSelectorKeys) => { validateReadQueryKeys("schema", query); if (!earlyFullDetailCheckApplies(query, sentSelectorKeys)) return; if (!readSchemaStreamScope(query)) throw buildFullDetailConstraintError(true, null, null, null); const plan = await buildClientSchemaGetPlan(ctx, tokenInfo, { queryData: {}, sourceDescriptor: null }, null, { query, sentSelectorKeys }); if (plan.fullDetailError) throw plan.fullDetailError; } }, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected(ctx, { project: projectClientSchema, queryData: (query) => buildSchemaQueryData({ compactView: readSchemaView(query) === "compact", connectionScope: null, explicitFullDetail: readSchemaView(query) !== "compact" && readSchemaDetail(query) === "full", streamScope: readSchemaStreamScope(query) }), validateSyntax: async (query, tokenInfo, _req, sentSelectorKeys) => { validateReadQueryKeys("schema", query); if (!earlyFullDetailCheckApplies(query, sentSelectorKeys)) return; if (!readSchemaStreamScope(query)) throw buildFullDetailConstraintError(true, null, null, null); const plan = await buildClientSchemaGetPlan(ctx, tokenInfo, { queryData: {}, sourceDescriptor: null }, null, query, sentSelectorKeys); if (plan.fullDetailError) throw plan.fullDetailError; } }, async (req: RouteRequest, res: RouteResponse) => {
     let queryContext: QueryContext | null = null;
     try {
       const { tokenInfo } = req;
@@ -2174,7 +2192,7 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
       // Mutates `queryContext.sourceDescriptor` to the resolved source (mirrors
       // the inline behavior the route previously had and the `resolveReadScope`
       // convention used by the records routes).
-      const { operationInput, dependencies } = await buildSchemaGetPlan(ctx, tokenInfo, queryContext, connectionScope);
+      const { operationInput, dependencies } = await buildSchemaGetPlan(ctx, tokenInfo, queryContext, connectionScope, req.query);
 
       const result = await executeSchemaGet(
         operationInput as unknown as SchemaGetInput,
@@ -2457,7 +2475,7 @@ async function buildStreamsListClientPlan(
 ): Promise<StreamsListPlan> {
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const grant = tokenInfo.grant;
-  const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+  const grantResolved = await resolveClientReadManifest(ctx, tokenInfo, req.query);
   const streamCountLimit = Array.isArray(grant?.streams) ? grant.streams.length : null;
   queryContext.sourceDescriptor = grantResolved.source;
   queryContext.queryData.stream_count_limit = streamCountLimit;
@@ -3848,7 +3866,7 @@ async function resolveBlobActorScope(
       storageBinding: ownerResolved.storageBinding,
     };
   }
-  const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+  const grantResolved = await resolveClientReadManifest(ctx, tokenInfo, req.query);
   return {
     manifest: grantResolved.manifest,
     storageBinding: grantResolved.storageBinding,
