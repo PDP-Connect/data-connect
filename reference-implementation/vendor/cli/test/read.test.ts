@@ -588,13 +588,12 @@ for (const [command, args, flags, param, message] of [
   ["search", ["query"], { streams: "," }, "streams", /Empty entry in --streams at position 1/],
   ["search", ["query"], { streams: "messages,,mail" }, "streams", /Empty entry in --streams at position 2/],
   ["query-records", ["messages"], { "filter-json": "{}" }, "filter-json", /--filter-json must name at least one field/],
-  ["query-records", ["messages"], { "filter-json": '{"status":""}' }, "filter-json", /--filter-json for field "status"/],
-  ["query-records", ["messages"], { "filter-json": '{"status":"  "}' }, "filter-json", /--filter-json for field "status"/],
   ["query-records", ["messages"], { "filter-json": '{"status":null}' }, "filter-json", /--filter-json for field "status"/],
   ["query-records", ["messages"], { "filter-json": '{"status":[]}' }, "filter-json", /--filter-json for field "status"/],
-  ["query-records", ["messages"], { "filter-json": '{"status":["open",""]}' }, "filter-json", /field "status" at position 2/],
+  ["query-records", ["messages"], { "filter-json": '{"status":["open",""]}' }, "filter-json", /one scalar value per field and operator/],
+  ["query-records", ["messages"], { "filter-json": '{"status":["open","closed"]}' }, "filter-json", /one scalar value per field and operator/],
+  ["query-records", ["messages"], { "filter-json": '{"status":{"gte":["a","b"]}}' }, "filter-json", /one scalar value per field and operator/],
   ["query-records", ["messages"], { "filter-json": '{"sent_at":{}}' }, "filter-json", /field "sent_at".*no operator/],
-  ["query-records", ["messages"], { "filter-json": '{"sent_at":{"gte":""}}' }, "filter-json", /field "sent_at" operator "gte"/],
   ["query-records", ["messages"], { "filter-json": '{"sent_at":{"gte":null}}' }, "filter-json", /field "sent_at" operator "gte"/],
   ["query-records", ["messages"], { "filter-json": '{"sent_at":{"gte":[]}}' }, "filter-json", /field "sent_at" operator "gte"/],
   ["query-records", ["messages"], { "filter-json": '{"":"open"}' }, "filter-json", /Empty field name in --filter-json/],
@@ -608,14 +607,14 @@ for (const [command, args, flags, param, message] of [
   });
 }
 
-test("query-records keeps non-empty composite selectors, including 0 and false", () => {
+test("query-records preserves scalar selectors, including 0, false, empty and whitespace strings", () => {
   const url = new URL(
     buildReadRequest(
       "query-records",
       ["messages"],
       {
         fields: "id, text",
-        "filter-json": '{"count":0,"read":false,"status":["open","closed"],"sent_at":{"gte":"2026-01-01T00:00:00Z"}}',
+        "filter-json": '{"count":0,"read":false,"status":["open"],"note":"","label":" ","other":{"gte":""},"sent_at":{"gte":"2026-01-01T00:00:00Z"}}',
       },
       PROVIDER
     ).url
@@ -623,7 +622,10 @@ test("query-records keeps non-empty composite selectors, including 0 and false",
   assert.deepEqual(url.searchParams.getAll("fields"), ["id", "text"]);
   assert.equal(url.searchParams.get("filter[count]"), "0");
   assert.equal(url.searchParams.get("filter[read]"), "false");
-  assert.deepEqual(url.searchParams.getAll("filter[status]"), ["open", "closed"]);
+  assert.deepEqual(url.searchParams.getAll("filter[status]"), ["open"]);
+  assert.equal(url.searchParams.get("filter[note]"), "");
+  assert.equal(url.searchParams.get("filter[label]"), " ");
+  assert.equal(url.searchParams.get("filter[other][gte]"), "");
   assert.equal(url.searchParams.get("filter[sent_at][gte]"), "2026-01-01T00:00:00Z");
 });
 

@@ -397,7 +397,7 @@ function buildUrl(origin: string, path: string, query: QueryRecord = {}): string
 }
 
 function appendQuery(url: URL, key: string, value: QueryValue | string): void {
-  if (value === undefined || value === null || value === "") {
+  if (value === undefined || value === null || (value === "" && !key.startsWith("filter["))) {
     return;
   }
   if (Array.isArray(value)) {
@@ -448,18 +448,23 @@ function assertFilterLeaf(value: unknown, field: string, operator?: string): voi
         param: "filter-json",
       });
     }
+    if (value.length > 1) {
+      throw new PdppUsageError(`Repeated value in --filter-json for ${where}: use one scalar value per field and operator`, {
+        param: "filter-json",
+      });
+    }
     value.forEach((entry, index) => {
-      if (entry === null || (typeof entry === "string" && entry.trim() === "") || typeof entry === "object") {
+      if (entry === null || typeof entry === "object") {
         throw new PdppUsageError(
-          `Empty value in --filter-json for ${where} at position ${index + 1}: every listed value must be a non-empty scalar`,
+          `Invalid value in --filter-json for ${where} at position ${index + 1}: use a scalar value`,
           { param: "filter-json" }
         );
       }
     });
     return;
   }
-  if (value === null || (typeof value === "string" && value.trim() === "") || typeof value === "object") {
-    throw new PdppUsageError(`Empty value in --filter-json for ${where}: the selector would be dropped`, {
+  if (value === null || typeof value === "object") {
+    throw new PdppUsageError(`Invalid value in --filter-json for ${where}: use a scalar value`, {
       param: "filter-json",
     });
   }
