@@ -75,7 +75,7 @@ import { chartIsVisible } from "./over-time-chart.ts";
 import { buildPeekReadUrl, RECORD_ADDRESS_UNAVAILABLE } from "./peek-read-url.ts";
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
-import { isRealCalendarDay } from "./zone-day.ts";
+import { isRealCalendarDay, startOfZoneDayMs, zoneDayOfMs } from "./zone-day.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
@@ -481,6 +481,20 @@ export function summarizeFanInFailures(failures: readonly FanInFailure[]): Explo
   }
 
   return warnings;
+}
+
+/**
+ * Date fields compare civil days, not instants. A midnight boundary includes that
+ * written day; a later boundary rounds up to the next day in the same half-open
+ * range. A bare date already names its day, irrespective of the viewer's zone.
+ */
+function dateBoundary(value: string, timeZone: string): string | undefined {
+  if (!value) return undefined;
+  if (isRealCalendarDay(value)) return value;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return undefined;
+  const day = zoneDayOfMs(ms, timeZone);
+  return ms === startOfZoneDayMs(day, timeZone) ? day : new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
 }
 
 function parseRecordTimestamp(raw: unknown): number | null {
@@ -1527,7 +1541,7 @@ function toTimeRangeEntry({
     connectionDisplayName: connectorSummaryDisplayName(summary),
     connectionId: summary.connection_id,
     connectorId: summary.connector_id,
-    displayAt: new Date(ms).toISOString(),
+    displayAt: typeof sourceTime === "string" && isRealCalendarDay(sourceTime) ? sourceTime : new Date(ms).toISOString(),
     // Always semantic: this path only runs for streams with a declared
     // consent_time_field (see timeRangeStreamTargets), and only when that
     // field resolved to a valid timestamp on this record (the `ms === null`
@@ -1720,7 +1734,7 @@ interface TimeRangeTask {
 function timeRangeTask(
   target: { consentTimeField: string; rangeFilterable: boolean; streamName: string },
   summary: RefConnectorIdentitySummary,
-  window: { sinceMs: number | null; untilMs: number | null },
+  window: { sinceMs: number | null; untilMs: number | null; since: string; until: string; timeZone: string },
   context: {
     dataSource: DashboardDataSource;
     declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -1729,9 +1743,17 @@ function timeRangeTask(
   }
 ): TimeRangeTask {
   const { consentTimeField, rangeFilterable, streamName } = target;
-  const { sinceMs, untilMs } = window;
+  const { sinceMs: instantSince, untilMs: instantUntil, since, until, timeZone } = window;
   const { dataSource, declaredFieldTypes, manifestFieldNames } = context;
   const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
+  const fieldSchema = context.fieldSchemas.get(metaKey)?.[consentTimeField];
+  const dateOnly = Boolean(fieldSchema && typeof fieldSchema === "object" && "format" in fieldSchema && fieldSchema.format === "date");
+  const dateSince = dateOnly ? dateBoundary(since, timeZone) : undefined;
+  const dateUntil = dateOnly ? dateBoundary(until, timeZone) : undefined;
+  // UTC milliseconds are a comparison frame for the written day, not the
+  // record's instant. The sent range and the local window check use this one frame.
+  const sinceMs = dateOnly ? (dateSince ? Date.parse(dateSince) : null) : instantSince;
+  const untilMs = dateOnly ? (dateUntil ? Date.parse(dateUntil) : null) : instantUntil;
   // The window goes to the source as a range on the stream's time field, so the records read are the window's own.
   // A source that does not declare a range on that field can only hand back its newest records: the window is
   // then read from those, and the result says so whenever the source holds more than was read.
@@ -1739,8 +1761,8 @@ function timeRangeTask(
     rangeFilterable && (sinceMs !== null || untilMs !== null)
       ? {
           field: consentTimeField,
-          ...(sinceMs === null ? {} : { gte: new Date(sinceMs).toISOString() }),
-          ...(untilMs === null ? {} : { lt: new Date(untilMs).toISOString() }),
+          ...(sinceMs === null ? {} : { gte: dateSince ?? new Date(sinceMs).toISOString() }),
+          ...(untilMs === null ? {} : { lt: dateUntil ?? new Date(untilMs).toISOString() }),
         }
       : undefined;
   // What the read has so far; a stopped read is answered from this.
@@ -1879,12 +1901,14 @@ async function loadTimeRangeFeed(
   // EXCLUDE scope ("is not" / `-con:`/`-stream:`): skip excluded connections + streams
   // at the fetch source so the time-range feed honors "everything except X".
   exclude: { instanceIds: ReadonlySet<string>; streams: ReadonlySet<string> },
-  dataSource: DashboardDataSource
+  dataSource: DashboardDataSource,
+  timeZone: string,
 ): Promise<FeedLoadResult> {
   // Time-anchored cross-stream feed. Connection-first so row attribution stays exact.
   const sinceMs = since ? Date.parse(since) : null;
   const untilMs = until ? Date.parse(until) : null;
   const tasks: TimeRangeTask[] = [];
+  let leftOutKinds = false;
 
   for (const summary of filteredSummaries) {
     // EXCLUDE: skip an excluded connection entirely (by either identity).
@@ -1894,13 +1918,17 @@ async function loadTimeRangeFeed(
     ) {
       continue;
     }
-    for (const { consentTimeField, rangeFilterable, streamName } of timeRangeStreamTargets(summary, timestampMetadata, filterStreams)) {
+    const eligibleTargets = timeRangeStreamTargets(summary, timestampMetadata, filterStreams);
+    const eligibleNames = new Set(eligibleTargets.map(target => target.streamName));
+    leftOutKinds ||= (summary.streams ?? []).some(name =>
+      (!filterStreams.size || filterStreams.has(name)) && !exclude.streams.has(name) && !eligibleNames.has(name));
+    for (const { consentTimeField, rangeFilterable, streamName } of eligibleTargets) {
       // EXCLUDE: skip an excluded stream.
       if (exclude.streams.size > 0 && exclude.streams.has(streamName)) {
         continue;
       }
       tasks.push(
-        timeRangeTask({ consentTimeField, rangeFilterable, streamName }, summary, { sinceMs, untilMs }, {
+        timeRangeTask({ consentTimeField, rangeFilterable, streamName }, summary, { sinceMs, untilMs, since, until, timeZone }, {
           dataSource,
           declaredFieldTypes,
           manifestFieldNames,
@@ -1923,6 +1951,10 @@ async function loadTimeRangeFeed(
     return true;
   });
   warnings.push(...summarizeFanInFailures(failures));
+  if (leftOutKinds) warnings.push({
+    code: "time_range_undated_kinds",
+    message: "Kinds of records without a time are not in this date range.",
+  });
   entries.sort((a, b) => (storedTimeSortKey(b.eventAt ?? b.displayAt) ?? -Infinity) - (storedTimeSortKey(a.eventAt ?? a.displayAt) ?? -Infinity));
   const truncated = entries.length > TIME_RANGE_TOTAL_CAP;
   // A window the page could not read to its end is a part of the window. It is said so, and an empty list from such
@@ -2349,6 +2381,7 @@ async function dispatchFeed(args: {
   snapshotAnchorParam: string | null;
   since: string;
   until: string;
+  timeZone: string;
   filteredSummaries: RefConnectorIdentitySummary[];
   filterStreamSet: ReadonlySet<string>;
   attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>;
@@ -2384,6 +2417,7 @@ async function dispatchFeed(args: {
     snapshotAnchorParam,
     since,
     until,
+    timeZone,
     filteredSummaries,
     filterStreamSet,
     attachments,
@@ -2438,7 +2472,8 @@ async function dispatchFeed(args: {
       fieldSchemas,
       filterStreamSet,
       exclude,
-      dataSource
+      dataSource,
+      timeZone,
     );
     return { feed, lens: "time_range" };
   }
@@ -3337,6 +3372,7 @@ function computeBucketRequest(args: {
   excludeStreams: ReadonlySet<string>;
   since: string;
   until: string;
+  timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>;
 }): ExploreBucketRequest | null {
   // Visibility gating: suppress over a set with no honest exhaustive
   // time-distribution (relevance_bounded) AND over any free-text search lens
@@ -3344,7 +3380,11 @@ function computeBucketRequest(args: {
   if (!args.sourceSelected || !chartIsVisible(args.descriptor.kind, args.fromSearch)) {
     return null;
   }
-  const { targets } = chartTargets(args.filteredSummaries, args.filterStreams, args.excludeStreams);
+  const { targets: allTargets } = chartTargets(args.filteredSummaries, args.filterStreams, args.excludeStreams);
+  const dateWindow = Boolean(args.since || args.until);
+  const scoped = dateWindow ? allTargets.filter(t => !(t.connectionId && args.excludeConnections.has(t.connectionId))) : allTargets;
+  const hasTime = (target: ChartTarget) => Boolean(lookupSearchTimestampMetadata(args.timestampMetadata, target.connectorId, target.stream)?.consent_time_field);
+  const targets = dateWindow ? scoped.filter(hasTime) : scoped;
   if (targets.length === 0) {
     return null;
   }
@@ -3358,6 +3398,12 @@ function computeBucketRequest(args: {
     targets.map((t) => t.connectionId).filter((id): id is string => typeof id === "string" && id.length > 0)
   );
   const streams = uniqueStrings(targets.map((t) => t.stream));
+  // The chart endpoint accepts connection and stream sets, not connection/stream
+  // pairs. If their cross-product would count an undated kind the list omitted,
+  // there is no truthful aggregate to show. Keep the date-range list instead.
+  if (dateWindow && (targets.some(t => !t.connectionId) || scoped.some(t => !hasTime(t) && (!t.connectionId || connections.includes(t.connectionId)) && streams.includes(t.stream)))) {
+    return null;
+  }
 
   const defaultRange = !args.since && !args.until;
   const now = Date.now();
@@ -3509,6 +3555,7 @@ export async function assembleExplorerData(
   dataSource: DashboardDataSource,
   rsBaseUrl: string,
   formatSourceDate?: (date: string) => string,
+  timeZone = "UTC",
 ): Promise<RecordsExplorerData> {
   const query = (params.q ?? "").trim();
   const selectedConnectionIds = uniqueStrings(asStringArray(params.connection));
@@ -3596,6 +3643,7 @@ export async function assembleExplorerData(
       streamDisplayLabels: manifestMetadata.streamDisplayLabels,
       timestampMetadata,
       until,
+      timeZone,
       upcomingTrail,
     }),
     buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
@@ -3644,6 +3692,7 @@ export async function assembleExplorerData(
     fromSearch: feedResult.fromSearch,
     since,
     until,
+    timestampMetadata,
   });
 
   const warnings: ExplorerWarning[] = [...feedResult.warnings];
