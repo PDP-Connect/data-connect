@@ -9,7 +9,7 @@
 	},
 	"connector_key": "google-takeout",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/google-takeout",
-	"version": "0.1.48",
+	"version": "0.1.49",
 	"display_name": "Google Takeout",
 	"brand": {
 		"icon": "icon.svg",
@@ -343,8 +343,8 @@
 	"reason_display_messages": {
 		"directory_read_failed": "We couldn't read a folder in your Google Takeout export",
 		"export_file_damaged": "This file is damaged or incomplete. Download the export again.",
-		"export_file_unreadable": "A file in your Google Takeout export could not be read, so nothing from it was imported",
-		"history_files_unreadable": "One or more files of your Google Takeout export are damaged. Everything in the other files was imported. Download the export again to get the rest.",
+		"export_file_unreadable": "A file in your Google Takeout export could not be read to its end. Import it again.",
+		"history_files_unreadable": "One or more history files could not be read completely. Download the export again to finish the import.",
 		"history_not_found": "We couldn't find any history to import. In Google Takeout, choose JSON as the file format for your history and activity",
 		"location_records_malformed": "Your Google Takeout location history file is in a format we couldn't read, so no locations were imported",
 		"photo_blob_upload_incomplete": "Some photos or videos could not be uploaded. Retry to upload their bytes.",

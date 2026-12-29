@@ -16,6 +16,7 @@ import { buttonClass } from "./button.tsx";
 export function FilePicker({
 	accept,
 	buttonLabel = "Choose a file",
+	describedBy,
 	disabled,
 	id,
 	multiple,
@@ -27,6 +28,8 @@ export function FilePicker({
 }: {
 	accept?: string | undefined;
 	buttonLabel?: string;
+	/** The id of the visible guidance beside the picker, such as accepted files and size, read with the input's name. */
+	describedBy?: string | undefined;
 	disabled?: boolean;
 	id: string;
 	multiple?: boolean;
@@ -43,6 +46,7 @@ export function FilePicker({
 		<div className="rr-g-stack">
 			<input
 				accept={accept}
+				aria-describedby={describedBy}
 				className="peer sr-only"
 				disabled={disabled}
 				id={id}
@@ -55,8 +59,11 @@ export function FilePicker({
 				}}
 				onClick={(event) => {
 					if (replacementLabel) {
-						// Reselecting the same path must fire change after a rejection.
+						// Reselecting the same path must fire change after a rejection. The input now holds no file, so the
+						// names say so too, also if the chooser is cancelled. Only a real selection reaches onChange, which
+						// is what clears the refusal.
 						event.currentTarget.value = "";
+						setNames([]);
 					}
 				}}
 				required={required}

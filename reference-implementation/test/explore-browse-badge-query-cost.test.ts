@@ -5,7 +5,9 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { buildPostgresExploreTimelineDeps, buildSqliteExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
+import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
+import { bucketStartMsInZone, orderedBucketStarts } from "../operations/rs-explore-record-buckets/zone.ts";
+import { buildPostgresExploreRecordBucketsDeps, buildPostgresExploreTimelineDeps, buildSqliteExploreRecordBucketsDeps, buildSqliteExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -119,6 +121,25 @@ test("Postgres: listing partitions returns the declarations in one statement and
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 2, "the zero amount and the undeclared record; the blank one is hidden");
     assert.equal(sent.length, 2, "listing plus one count");
     assert.ok(!sent.some((query) => /WITH recent AS/.test(query)));
+    const chart = buildPostgresExploreRecordBucketsDeps(person);
+    const request = { streams: ["bucket"], timeZone: "America/Chicago", granularity: "day", until: "2026-12-08" };
+    const bars = await executeExploreRecordBuckets(request, chart);
+    assert.equal(bars.extent.count, 2);
+    const sql = sent.find(text => text.includes("AS semantic_ts"));
+    assert.ok(sql);
+    assert.doesNotMatch(sql, /pg_input_is_valid| ~ /, "ordinary instants need only one timestamp cast");
+    // A damaged time in the same scope must not hide the other bars.
+    await postgresQuery("UPDATE records SET first_copied_at = '2026-badZ', emitted_at = '2026-badZ' WHERE connector_instance_id = 'owner-connection' AND record_key = 'blank'");
+    const damaged = await executeExploreRecordBuckets({ ...request, until: "2027-01-01" }, chart);
+    assert.equal(damaged.extent.count, 2);
+    assert.deepEqual(damaged.buckets.map(bar => bar.count), [1]);
+    // The same holds for a zone name PostgreSQL does not know; it reports that as another kind of error.
+    await postgresQuery("UPDATE records SET first_copied_at = '2026-03-08 12:00:00 GMT-0500x', emitted_at = '2026-03-08 12:00:00 GMT-0500x' WHERE connector_instance_id = 'owner-connection' AND record_key = 'blank'");
+    const unknownZone = await executeExploreRecordBuckets({ ...request, until: "2027-01-01" }, chart);
+    assert.deepEqual(unknownZone.buckets.map(bar => bar.count), [1]);
+    await postgresQuery("UPDATE records SET first_copied_at = '2026-03-08 12:00:00 GMT-0500', emitted_at = '2026-03-08 12:00:00 GMT-0500' WHERE connector_instance_id = 'owner-connection' AND record_key = 'blank'");
+    const oddZone = await executeExploreRecordBuckets({ ...request, until: "2027-01-01" }, chart);
+    assert.ok(oddZone.buckets.length >= 1);
     await instance("late-connection", "late");
     await record("late-connection", "bucket", "first", '{"total":null}');
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 2, "a connection first seen after the listing is not counted");
@@ -128,6 +149,53 @@ test("Postgres: listing partitions returns the declarations in one statement and
     await postgresQuery("DELETE FROM connector_instances WHERE connector_id = 'source'");
     await postgresQuery("DELETE FROM connectors WHERE connector_id = 'source'");
     await closePostgresStorage();
+    closeDb();
+  }
+});
+
+test("SQLite groups minutes before asking for zone boundaries and respects owner and kind visibility", async () => {
+  initDb(":memory:");
+  try {
+    const db = getDb();
+    const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
+    const chart = buildSqliteExploreRecordBucketsDeps(person);
+    const scope = {
+      connectionIds: ["local", "other"], streams: ["visible", "removed"],
+      timeZone: "America/Chicago", since: "2026-03-07", until: "2026-03-09", granularity: "day",
+    };
+    // Register the database functions, then count calls through the real query.
+    await executeExploreRecordBuckets(scope, chart);
+    let calls = 0;
+    let calculations = 0;
+    const bucket = orderedBucketStarts((ms, unit, zone) => {
+      calculations += 1;
+      return bucketStartMsInZone(ms, unit, zone);
+    });
+    db.function("pdpp_zone_bucket", { deterministic: true }, (ms, unit, zone) => {
+      calls += 1;
+      assert.equal(unit, "day");
+      assert.equal(zone, scope.timeZone);
+      return bucket(Number(ms), "day", scope.timeZone);
+    });
+    db.prepare("INSERT INTO connectors(connector_id,manifest) VALUES('source',?)")
+      .run(JSON.stringify({ streams: [{ name: "visible" }] }));
+    const start = "2026-03-07T06:00:00.000Z";
+    const connect = db.prepare(`INSERT INTO connector_instances(connector_instance_id,owner_subject_id,connector_id,
+      display_name,source_kind,source_binding_key,created_at,updated_at) VALUES(?,?,'source','Source','local_device',?,?,?)`);
+    connect.run("local", person.personId, "one", start, start);
+    connect.run("other", "another-person", "two", start, start);
+    // A row each minute across two ordinary days and the short day, plus two that must stay hidden.
+    db.prepare(`WITH RECURSIVE minutes(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM minutes WHERE i+1 < 71*60),
+      times AS (SELECT i, strftime('%Y-%m-%dT%H:%M:%fZ', ?, '+' || i || ' minutes') AS at FROM minutes)
+      INSERT INTO records(connector_id,connector_instance_id,stream,record_key,record_json,emitted_at,first_copied_at)
+      SELECT 'source','local','visible',i,'{}',at,at FROM times
+      UNION ALL SELECT 'source','local','removed','hidden','{}',?,?
+      UNION ALL SELECT 'source','other','visible','private','{}',?,?`).run(start, start, start, start, start);
+    const result = await executeExploreRecordBuckets(scope, chart);
+    assert.deepEqual(result.buckets.map(bar => bar.count), [1440, 1380, 1440]);
+    assert.ok(calls <= 2 * 71 * 4, `expected at most two lookups per quarter hour, saw ${calls}`);
+    assert.equal(calculations, 3);
+  } finally {
     closeDb();
   }
 });

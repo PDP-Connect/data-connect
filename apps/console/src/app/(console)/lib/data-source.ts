@@ -61,6 +61,7 @@ import {
   isHybridRetrievalAdvertised,
   isSemanticRetrievalAdvertised,
   listConnectorManifests,
+  readConnectorManifests,
   listExploreRecordBuckets,
   listStreams,
   queryRecords,
@@ -122,6 +123,7 @@ export interface DashboardDataSource {
   isSemanticRetrievalAdvertised: () => Promise<boolean>;
   readonly kind: "live" | "sandbox";
   listConnectorManifests: () => Promise<ConnectorManifest[]>;
+  readConnectorManifests?: () => Promise<{ manifests: ConnectorManifest[]; unreadableConnectorIds: string[] }>;
   // ── Records ────────────────────────────────────────────────────────────
   /**
    * `profile: "identity_inventory"` (Fable ruling §8, R8.1) returns the
@@ -165,6 +167,7 @@ export interface DashboardDataSource {
   }) => Promise<ExploreRecordBucketsResponse>;
   // ── Explore merged timeline (Phase 3) ─────────────────────────────────
   listExploreTimeline: (opts?: {
+    timeZone?: string;
     /** Only records that contain these words, newest first. */
     words?: string;
     /** With `words` and `cursor`: go on searching for the rest of that screen. */
@@ -275,6 +278,7 @@ export const liveDashboardDataSource: DashboardDataSource = {
   isSemanticRetrievalAdvertised,
   kind: "live",
   listConnectorManifests,
+  readConnectorManifests,
   listConnectorSummaries,
   listExploreRecordBuckets,
   listExploreTimeline,

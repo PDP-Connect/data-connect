@@ -178,6 +178,8 @@ function fill(path: string, types: { int4: Set<string>; json: Set<string> }): Ma
       // Page positions stay behind: see `rowIsMoved`.
       counts.set(table, table === "rs_opaque_cursors" ? ROWS / 2 : rows);
     }
+    db.prepare("INSERT INTO version_counter(connector_id, connector_instance_id, stream) VALUES ('connector_1','inst_1','s')").run();
+    db.prepare("INSERT INTO connector_deletion_peaks VALUES ('inst_1','s','2026-05-01',42)").run();
     const spine = db.prepare(
       `INSERT INTO spine_events(event_seq, event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
          object_type, object_id, status, connector_instance_id, data_json, version)
@@ -275,6 +277,7 @@ test("the 33 tables arrive whole and equal, and the target goes on counting", op
       retired_collection_source_ids_v1: "pending", run_history_device_run_provenance_v1: "pending",
     });
     // The target's own trigger counted the records that were moved.
+    assert.deepEqual(await one("SELECT peak::int AS n FROM connector_deletion_peaks WHERE connector_instance_id = 'inst_1'"), { n: 42 });
     assert.deepEqual(await one("SELECT live_count::int AS n FROM record_live_counts WHERE connector_instance_id = 'inst_1'"), { n: 3 });
     // The test lane's guard admits no database that holds records.
     await query(databaseUrl, "DELETE FROM records");

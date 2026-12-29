@@ -55,6 +55,8 @@ export interface RunNowOptions {
   runId?: string;
   /** The schedule generation an automatic run was admitted under; see the controller's `RunNowOptions`. */
   scheduleGeneration?: string;
+  /** Final scheduler admission once a browser is ready, including queue promotion. */
+  beforeScheduledStart?: () => Promise<boolean>;
   scenarioId?: string;
   traceContext?: SpineTraceContext;
   triggerKind?: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">;

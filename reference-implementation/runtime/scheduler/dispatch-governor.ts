@@ -42,6 +42,7 @@ import {
   type BackoffDecision,
   computeNextRunWithBackoff,
   endsFailureStreak,
+  isBrowserWait,
   RUN_CONFIG_STORE_FAILURE_CLASS,
 } from "../scheduler-backoff.ts";
 import type {
@@ -169,7 +170,7 @@ function newestHistoryEpochMs(history: readonly RunRecord[]): number {
     if (!record) {
       continue;
     }
-    if (isControllerRestartRun(record)) {
+    if (isControllerRestartRun(record) || isBrowserWait(record)) {
       continue;
     }
     const parsed = Date.parse(record.completedAt || record.startedAt || "");
@@ -218,10 +219,11 @@ function formatNextAttempt(decision: BackoffDecision): string {
   return decision.nextRunAt;
 }
 
-function buildBackoffSkip(connectorId: string, decision: BackoffDecision, connectorInstanceId?: string): RunRecord {
+function buildBackoffSkip({ decision, schedule, dailySlot }: TickInputs): RunRecord {
+  const { connectorId, connectorInstanceId } = schedule;
   const reason = decision.reasonClass ?? "unknown";
   const failures = decision.consecutiveFailures;
-  const next = formatNextAttempt(decision);
+  const next = dailySlot?.nextAt ?? formatNextAttempt(decision);
   return {
     attempt: 0,
     checkpointSummary: null,
@@ -753,9 +755,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // transition, so it still fires in the SAME once-per-streak window.
   function buildBackoffOutputs(
     value: DecideBackoffDispatchValue,
-    schedule: ConnectorSchedule,
-    decision: BackoffDecision,
-    history: readonly RunRecord[]
+    tick: TickInputs
   ): {
     backoffStartedEvent: RunRecord | null;
     escalate: boolean;
@@ -763,6 +763,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     gaveUpEvent: RunRecord | null;
     skipToEmit: RunRecord | null;
   } {
+    const { decision, history, schedule } = tick;
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     const connectorId = schedule.connectorId;
     const key = runtimeKey(schedule);
@@ -773,7 +774,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     const eventsToEmit: RunRecord[] = [];
     for (const transition of value.transitions) {
       if (transition.kind === "backoff_started") {
-        skipToEmit = buildBackoffSkip(connectorId, decision, schedule.connectorInstanceId);
+        skipToEmit = buildBackoffSkip(tick);
         backoffStartedEvent = buildBackoffStartedEvent(connectorId, decision, schedule.connectorInstanceId);
         eventsToEmit.push(backoffStartedEvent);
       } else {
@@ -808,7 +809,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // the cell mutations and the one-shot transitions as data; nothing is marked,
   // emitted or raised until the plan is applied (`commitTick`).
   function planTick(tick: TickInputs): TickPlan {
-    const { cooldown, cooldownDefers, decision, history, key, markerEvidence, schedule } = tick;
+    const { cooldown, cooldownDefers, decision, key, markerEvidence, schedule } = tick;
     const backoffDecision = decideBackoffDispatch({
       announcedBackoff: runtime.announcedBackoffClass.get(key),
       announcedBlocked: runtime.announcedBlockedClass.get(key),
@@ -820,7 +821,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       reasonClass: decision.reasonClass,
       recoveryOnly: tick.recoveryOnly,
     });
-    const outputs = buildBackoffOutputs(backoffDecision, schedule, decision, history);
+    const outputs = buildBackoffOutputs(backoffDecision, tick);
     const { eventsToEmit, skipToEmit: backoffSkip } = outputs;
     // A blocked streak whose `gave_up` push was dropped is escalated again; the
     // `gave_up` record itself is announced once.
@@ -929,13 +930,9 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // streak), this gate may emit two transition spine-event markers:
   //   - `schedule.back_off.started` — once when a fresh streak engages.
   //   - `schedule.gave_up`          — once when the streak crosses the
-  //                                   `BLOCKED_PROMOTION_THRESHOLD` and
-  //                                   the scheduler stops auto-dispatching.
-  // The auto-dispatch suppression on `blocked` is the one behavioural
-  // change relative to Worker C: manual `runNow` still works (the brief
-  // is explicit about this), but the interval loop will not call
-  // `executeRun` for a connector whose `recommendedHealthState` is
-  // `"blocked"`.
+  //                                   `BLOCKED_PROMOTION_THRESHOLD`.
+  // Blocked sources can still run manually. The only automatic exception
+  // is a reserved retry after a confirmed ordinary read failure.
   async function evaluateBackoffDispatch(
     schedule: ConnectorSchedule,
     now: number,

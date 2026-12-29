@@ -101,3 +101,106 @@ test("while the total is on its way the sidebar shows no number that could contr
     dom.window.close();
   }
 });
+
+test("typing a type of data shows the matching types under each source, open, and clearing brings back the browsing view", async () => {
+  const { ConnectionFacets } = await import("./explore-canvas.tsx");
+  // Invented sources: two accounts of one service and one other source, three types each, so the filter is offered.
+  const source = (connectionId: string, displayName: string, labels: Record<string, string>) => ({
+    connection: { connectionId, connectorId: connectionId.startsWith("steam") ? "steam" : "journal", displayName, streams: Object.keys(labels), streamLabels: labels },
+    group: { connectionId, connectorId: "x", displayName, loadedTotal: 3, streams: Object.keys(labels).map((stream) => ({ excluded: false, loadedCount: 1, selected: false, stream })) },
+  });
+  const all = [
+    source("steam-a", "Steam · fixture-one", { owned_games: "Owned games", achievements: "Achievements", friends: "Friends" }),
+    source("steam-b", "Steam · fixture-two", { owned_games: "Owned games", wishlist: "Wishlist", reviews: "Reviews" }),
+    source("journal", "Garden Journal", { plantings: "Plantings", harvests: "Harvests", weather_notes: "Weather notes" }),
+  ];
+  const calls: string[] = [];
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  const globals = { window: dom.window, self: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  const entries = () => [...container.querySelectorAll(".rr-x-source-entry")];
+  const open = () => entries().flatMap((entry) => {
+    const group = entry.querySelector(".rr-x-source-group");
+    return group ? [group.textContent ?? ""] : [];
+  });
+  const disclosure = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label$="types of data for ${name}"]`);
+  const press = (button: HTMLButtonElement | null) => React.act(async () => {
+    assert.ok(button);
+    button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  });
+  const type = (value: string) => React.act(async () => {
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Filter data sources and types of data"]');
+    assert.ok(input, "the filter is offered for nine types");
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  const status = () => container.querySelector('[role="status"]')?.textContent ?? "";
+  try {
+    await React.act(async () => {
+      root.render(<ConnectionFacets connections={all.map((s) => s.connection)} connectorIcons={{}} excluded={[]} groups={all.map((s) => s.group)}
+        onToggle={(id) => calls.push(`source ${id}`)} onToggleExclude={(id) => calls.push(`exclude ${id}`)} onToggleExcludeStream={(stream) => calls.push(`exclude ${stream}`)} onToggleStream={(stream) => calls.push(`kind ${stream}`)} selected={[]} />);
+    });
+    // Browsing: closed until opened by hand.
+    assert.deepEqual(open(), []);
+    await press(disclosure("Garden Journal"));
+    assert.equal(open().length, 1);
+    assert.match(open()[0]!, /Plantings/);
+
+    // A type found under two accounts whose names do not match: both open at once, showing only that type.
+    await type("owned");
+    assert.equal(entries().length, 2);
+    assert.equal(open().length, 2);
+    for (const group of open()) {
+      assert.match(group, /1 of 3 types of data/);
+      assert.match(group, /Owned games/);
+      assert.doesNotMatch(group, /Achievements|Friends|Wishlist|Reviews/);
+    }
+    assert.equal(disclosure("Steam · fixture-one")?.getAttribute("aria-expanded"), "true");
+    assert.equal(disclosure("Steam · fixture-one")?.getAttribute("aria-label"), "Hide types of data for Steam · fixture-one");
+    // Closing one while searching closes just that one, and its control says so.
+    await press(disclosure("Steam · fixture-one"));
+    assert.equal(open().length, 1);
+    assert.equal(disclosure("Steam · fixture-one")?.getAttribute("aria-expanded"), "false");
+    assert.equal(disclosure("Steam · fixture-one")?.getAttribute("aria-label"), "Show types of data for Steam · fixture-one");
+    assert.equal(status(), "");
+
+    // Clearing the search brings back the group opened by hand, and only it.
+    await type("");
+    assert.equal(entries().length, 3);
+    assert.equal(open().length, 1);
+    assert.match(open()[0]!, /Plantings/);
+    assert.equal(disclosure("Steam · fixture-two")?.getAttribute("aria-expanded"), "false");
+
+    await type("owned");
+    assert.equal(open().length, 2, "a new search reveals previously collapsed matches");
+
+    // A source found by its name stays closed and opens to every one of its types.
+    await type("garden");
+    assert.equal(entries().length, 1);
+    assert.deepEqual(open(), []);
+    await press(disclosure("Garden Journal"));
+    assert.match(open()[0]!, /3 types of data/);
+    assert.match(open()[0]!, /Plantings[\s\S]*Harvests[\s\S]*Weather notes/);
+
+    // Nothing matches: the note says so, in the line a screen reader announces.
+    await type("zzz-invented");
+    assert.equal(entries().length, 0);
+    assert.equal(status(), "No matching data sources or types of data. Try a different search.");
+
+    assert.deepEqual(calls, [], "typing and opening groups never choose what the main view shows");
+  } finally {
+    await React.act(async () => { root.unmount(); });
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});

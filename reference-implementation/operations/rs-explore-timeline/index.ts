@@ -143,6 +143,8 @@ export interface PartitionCursorPosition {
 export type PlacementMode = "placed" | "emitted";
 
 export interface CompositeCursorPayload {
+  /** The viewer zone fixes which written days are upcoming. Earlier cursors used UTC. */
+  readonly timeZone?: string;
   /** The placement mode the positions below are in. */
   readonly placementMode: PlacementMode;
   /**
@@ -234,6 +236,7 @@ export interface ExploreTimelineRecord {
  * Input for a per-partition keyset page fetch.
  */
 export interface PartitionPageInput {
+  readonly timeZone?: string;
   /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
   readonly placementMode?: PlacementMode;
   /** Fetch records strictly before this position (null = start from snapshot). */
@@ -344,6 +347,7 @@ export interface CountNewSinceSnapshotInput {
 }
 
 export interface ExploreTimelineInput {
+  readonly timeZone?: string;
   /** Optional connection-instance scope. Empty/omitted means every visible connection. */
   readonly connectionIds?: readonly string[] | null;
   /** Opaque composite cursor from a prior page. Null/omitted = first page. */
@@ -537,6 +541,7 @@ export interface ExploreTimelineDependencies {
 
 /** Input for the separate future/upcoming projection. */
 export interface UpcomingFetchInput {
+  readonly timeZone?: string;
   /** The mode the operation resolved once; the substrate must not choose its own. Default "placed". */
   readonly placementMode?: PlacementMode;
   /**
@@ -631,8 +636,12 @@ function decodePlacementMode(value: unknown, kind: string): PlacementMode {
  * error. Anything else that must also bind a cursor to the state it was cut in (a repair generation) extends this
  * function and the payload field beside `placementMode`, not a second mechanism.
  */
-export function requireCursorPlacement(cursor: { readonly placementMode?: unknown }, current: PlacementMode): void {
-  if (cursor.placementMode === current) {
+export function requireCursorPlacement(
+  cursor: { readonly placementMode?: unknown; readonly timeZone?: string },
+  current: PlacementMode,
+  timeZone = "UTC"
+): void {
+  if (cursor.placementMode === current && (cursor.timeZone ?? "UTC") === timeZone) {
     return;
   }
   throw staleExploreCursor();
@@ -651,16 +660,17 @@ function staleExploreCursor(): Error & { code: string } {
 
 /** Resolve the placement mode once and pin it into every read the operation makes. */
 async function pinPlacementMode(
-  deps: ExploreTimelineDependencies
+  deps: ExploreTimelineDependencies,
+  timeZone = "UTC"
 ): Promise<{ readonly deps: ExploreTimelineDependencies; readonly placementMode: PlacementMode }> {
   const placementMode = deps.placementMode ? await deps.placementMode() : "placed";
   return {
     deps: {
       ...deps,
       countNewSinceSnapshot: (input) => deps.countNewSinceSnapshot({ ...input, placementMode }),
-      fetchPartitionPage: (input) => deps.fetchPartitionPage({ ...input, placementMode }),
+      fetchPartitionPage: (input) => deps.fetchPartitionPage({ ...input, placementMode, timeZone }),
       ...(deps.fetchUpcoming
-        ? { fetchUpcoming: (input: UpcomingFetchInput, options?: { readonly onInFlightChange?: (inFlight: number) => void }) => (deps.fetchUpcoming as NonNullable<typeof deps.fetchUpcoming>)({ ...input, placementMode }, options) }
+        ? { fetchUpcoming: (input: UpcomingFetchInput, options?: { readonly onInFlightChange?: (inFlight: number) => void }) => (deps.fetchUpcoming as NonNullable<typeof deps.fetchUpcoming>)({ ...input, placementMode, timeZone }, options) }
         : {}),
     },
     placementMode,
@@ -722,6 +732,7 @@ export function decodeCompositeCursor(cursor: string): CompositeCursorPayload {
   const direction = obj.direction === "asc" ? "asc" : "desc";
   return {
     direction,
+    ...(typeof obj.timeZone === "string" && { timeZone: obj.timeZone }),
     nowCeiling: obj.nowCeiling as string,
     partitions,
     placementMode: decodePlacementMode(obj.placementMode, "Composite"),
@@ -765,6 +776,8 @@ export interface UpcomingPartitionPosition {
 }
 
 export interface UpcomingCursorPayload {
+  /** The viewer zone fixes which written days are upcoming. Earlier cursors used UTC. */
+  readonly timeZone?: string;
   /** The placement mode the positions below are in. */
   readonly placementMode: PlacementMode;
   /** Same pinned past/future boundary as the main feed (include semantic time > this). */
@@ -835,6 +848,7 @@ export function decodeUpcomingCursor(cursor: string): UpcomingCursorPayload {
     };
   });
   return {
+    ...(typeof obj.timeZone === "string" && { timeZone: obj.timeZone }),
     nowCeiling: obj.nowCeiling as string,
     partitions,
     placementMode: decodePlacementMode(obj.placementMode, "Upcoming"),
@@ -1028,7 +1042,7 @@ export async function executeExploreTimeline(
   input: ExploreTimelineInput,
   unpinnedDeps: ExploreTimelineDependencies
 ): Promise<ExploreTimelineOutput> {
-  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps);
+  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps, input.timeZone);
   const limit = normalizeLimit(input.limit ?? null);
   // The page-1 upcoming head has its own (larger) limit so the bounded future set is
   // revealed on first expand; falls back to the feed limit when not supplied.
@@ -1047,7 +1061,7 @@ export async function executeExploreTimeline(
   // and past/future boundary, so the head is the start of exactly the set the trail continues.
   const upcomingTrailHead = input.upcomingTrailHead ? await loadUpcomingCursor(input.upcomingTrailHead, deps) : null;
   if (upcomingTrailHead) {
-    requireCursorPlacement(upcomingTrailHead, placementMode);
+    requireCursorPlacement(upcomingTrailHead, placementMode, input.timeZone);
   }
 
   // ── Phase 1: Resolve or initialize the composite cursor ─────────────────
@@ -1093,7 +1107,7 @@ export async function executeExploreTimeline(
     // cursor with the trail's later pages, each its own request: if the rewind read page 1 in the other ordering, a
     // record could move across the page boundary and be shown twice or not at all. Refusing the mismatch sends the
     // whole view back to the top instead.
-    requireCursorPlacement(decoded, placementMode);
+    requireCursorPlacement(decoded, placementMode, input.timeZone);
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     snapshotSeq = decoded.snapshotSeq;
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
@@ -1311,6 +1325,7 @@ export async function executeExploreTimeline(
       placementMode,
       snapshotAt,
       snapshotSeq,
+      timeZone: input.timeZone ?? "UTC",
       version: CURSOR_VERSION,
       // Carry direction only for an oldest-first walk so the next page keeps
       // paging ascending; the default "desc" is omitted so existing newest-first
@@ -1353,7 +1368,7 @@ export async function executeExploreTimeline(
 
   const upcomingNextCursor = await buildUpcomingNextCursor(
     upcomingResult,
-    { nowCeiling, placementMode, snapshotAt, snapshotSeq },
+    { nowCeiling, placementMode, snapshotAt, snapshotSeq, timeZone: input.timeZone ?? "UTC" },
     deps
   );
 
@@ -1388,7 +1403,7 @@ export async function executeExploreTimeline(
  */
 async function buildUpcomingNextCursor(
   result: Pick<UpcomingFetchResult, "hasMore" | "nextPositions">,
-  anchor: { snapshotSeq: number; snapshotAt: string; nowCeiling: string; placementMode: PlacementMode },
+  anchor: { snapshotSeq: number; snapshotAt: string; nowCeiling: string; placementMode: PlacementMode; timeZone?: string },
   deps: ExploreTimelineDependencies
 ): Promise<string | null> {
   if (!result.hasMore || result.nextPositions.length === 0) {
@@ -1398,6 +1413,7 @@ async function buildUpcomingNextCursor(
     nowCeiling: anchor.nowCeiling,
     partitions: result.nextPositions,
     placementMode: anchor.placementMode,
+    ...(anchor.timeZone && { timeZone: anchor.timeZone }),
     snapshotAt: anchor.snapshotAt,
     snapshotSeq: anchor.snapshotSeq,
     version: UPCOMING_CURSOR_VERSION,
@@ -1435,7 +1451,7 @@ async function loadUpcomingCursor(upcomingCursor: string, deps: ExploreTimelineD
  * partitions. Scope (connection/stream filters) is therefore implicit in the cursor.
  */
 export async function executeExploreUpcoming(
-  input: { readonly upcomingCursor: string; readonly limit?: number | null },
+  input: { readonly timeZone?: string; readonly upcomingCursor: string; readonly limit?: number | null },
   unpinnedDeps: ExploreTimelineDependencies
 ): Promise<{
   readonly object: "list";
@@ -1444,7 +1460,7 @@ export async function executeExploreUpcoming(
   readonly upcoming_has_more: boolean;
   readonly snapshot_at: string;
 }> {
-  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps);
+  const { deps, placementMode } = await pinPlacementMode(unpinnedDeps, input.timeZone);
   if (!deps.fetchUpcoming) {
     // Legacy dep without the future projection: nothing to page.
     return {
@@ -1456,7 +1472,7 @@ export async function executeExploreUpcoming(
     };
   }
   const cursor = await loadUpcomingCursor(input.upcomingCursor, deps);
-  requireCursorPlacement(cursor, placementMode);
+  requireCursorPlacement(cursor, placementMode, input.timeZone);
   const limit = normalizeLimit(input.limit);
   // Resume only the partitions the cursor still carries (the rest were exhausted on
   // an earlier page). Each partition seeks strictly after its own carried position.
@@ -1475,7 +1491,7 @@ export async function executeExploreUpcoming(
   });
   const nextCursor = await buildUpcomingNextCursor(
     result,
-    { nowCeiling: cursor.nowCeiling, placementMode, snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
+    { nowCeiling: cursor.nowCeiling, placementMode, timeZone: input.timeZone ?? "UTC", snapshotAt: cursor.snapshotAt, snapshotSeq: cursor.snapshotSeq },
     deps
   );
   const upcoming = result.rows.map(partitionRowToRecord);

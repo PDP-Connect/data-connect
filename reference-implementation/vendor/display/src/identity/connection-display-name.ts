@@ -52,7 +52,7 @@ export interface ConnectionNameRow {
   archive?: ArchivedEntryFacts | null | undefined;
   connection_id: string;
   connection_account_identity?: string | null;
-  connection_account_label?: string;
+  connection_account_label?: string | undefined;
   connection_added_at?: string | null;
   connection_has_sibling?: boolean;
   connector_display_name?: string | null;

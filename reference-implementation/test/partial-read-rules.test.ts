@@ -412,3 +412,38 @@ test("an incomplete copy does not close the notice that the whole one cannot be 
   await sync([page("new")]);
   assert.equal(await status(), "recovered");
 });
+
+test("an old page cannot approve a deletion by time, and a changed question needs a new answer", async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `held-${i}`);
+  await sync(ids.map((id) => page(id)));
+  await sync(ids.map((id) => gone(id)));
+  const url = `http://localhost:${server.asPort}/_ref`;
+  const notice = async () => {
+    const response = await fetchJson<{ data: { requested_deletions?: { decided_at: string; decision_id: string } }[] }>(
+      `${url}/connectors?limit=20`
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.body).slice(0, 300));
+    const question = response.body.data.find((row) => row.requested_deletions)?.requested_deletions;
+    assert.ok(question?.decided_at);
+    return question;
+  };
+  const answer = (body: object) => fetchJson(`${url}/connections/${instanceId}/requested-deletions`, {
+    body: JSON.stringify({ answer: "remove", ...body }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  const first = await notice();
+  const old = await answer({ shown_until: first.decided_at });
+  assert.equal(old.status, 409, JSON.stringify(old.body));
+  await sync([page("held-0")]);
+  const stale = await answer({ decision_id: first.decision_id });
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  assert.match(JSON.stringify(stale.body), /Reload/i);
+  assert.equal((await stored())["held-1"], "x");
+  const fresh = await answer({ decision_id: (await notice()).decision_id });
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+  assert.equal(fresh.body.record_count, 19);
+  await applyApprovedDeletions(TEST_SCOPE);
+  assert.equal((await stored())["held-0"], "x");
+  assert.equal((await stored())["held-1"], undefined);
+});

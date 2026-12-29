@@ -108,7 +108,8 @@ export const pageScenes = [
   defineScene({
     id: "home-source-failed",
     journey: "home",
-    pages: [{ absent: ["Set up DataConnect", "1 data source"], expect: "Needs you", heading: "Home", path: "/" }],
+    // The service was down: the source says so and offers a retry, but nothing waits for the person.
+    pages: [{ absent: ["Set up DataConnect", "Needs you"], expect: "Steam was not available", heading: "Home", path: "/" }],
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",

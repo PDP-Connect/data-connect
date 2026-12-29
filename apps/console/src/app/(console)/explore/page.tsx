@@ -41,7 +41,7 @@ import { declaredKindLabels } from "./explore-presentation.ts";
 import { connectorInstanceIdForConnection } from "../sources/connection-id.ts";
 import { resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
-import { personDate } from "../history/day-cut.ts";
+import { personDate, zoneName } from "../history/day-cut.ts";
 import { readPersonDateSettings, readPersonOffset } from "../history/server-day.ts";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { assembleExplorerData } from "@pdpp/operator-ui/explore/explore-data-assembler";
@@ -214,7 +214,7 @@ export default async function RecordsExplorerPage({
     const [{ language, zone: dayZone }, dayOffset] = await Promise.all([readPersonDateSettings(), readPersonOffset()]);
     const now = requestTime();
     const assembled = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl(), date =>
-      personDate(date, dayZone, language, now));
+      personDate(date, dayZone, language, now), zoneName(dayZone));
     const manifests = await listConnectorManifests();
     // Each account carries the manifest's own words for its kinds, so every surface names a kind the same way.
     const data = {

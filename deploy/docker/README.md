@@ -146,6 +146,11 @@ for the production setup too.
 
 ### Use a tunnel for remote MCP access
 
+**Bring your own tunnel.** Serve your public hostname over HTTPS, preserve
+the original `Host`, set `X-Forwarded-Proto` to `https`, and pass the visitor's
+address in `X-Forwarded-For`. See [Reverse proxy](#reverse-proxy) for the
+requirements.
+
 Keep the Docker port bound to host loopback and point the tunnel at
 `http://127.0.0.1:7662`. Set the tunnel's public hostname as the advertised
 origin and allow it as a trusted host when you start Core:
@@ -180,18 +185,30 @@ Download the Compose file, example configuration, and secret helper into an empt
 
 ```sh
 FROM=https://raw.githubusercontent.com/PDP-Connect/data-connect/main/deploy/docker
-mkdir pdpp && cd pdpp &&
+mkdir -p pdpp && cd pdpp &&
   curl -fsSL --fail-early --remote-name-all \
     "$FROM/docker-compose.yml" "$FROM/.env.example" "$FROM/generate-secrets.sh" &&
-  (umask 077 && cp .env.example .env) &&
+  (umask 077 && { [ -e .env ] || cp .env.example .env; }) &&
   bash generate-secrets.sh --write .env &&
   docker compose pull &&
   docker compose up -d
 ```
 
-The helper fills the credential encryption key and Postgres password without printing their values. It preserves any value already set. Both values are used by `docker-compose.yml`; the credential encryption key is required for Core to boot. The Postgres password otherwise defaults to `pdpp`, so generate it before starting a production node. Keep `.env` with your backups and out of version control.
+If the block stops halfway, return to the parent folder and run it again. It keeps
+your `.env` and downloads `docker-compose.yml` again. If you have already changed
+`docker-compose.yml`, run only the last three commands, inside the `pdpp` folder.
+Never copy `.env.example` over an existing `.env`.
 
-Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup` with the one-time setup token from `docker compose --env-file .env logs core`. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard. If the server has no screen, see [Open a server without a screen](#open-a-server-without-a-screen). Then [connect your first data source](#connect-your-first-data-source).
+The helper fills the credential encryption key and Postgres password without
+printing their values. It keeps values you have already set. For the Postgres
+password, leave it empty for the helper, or use only letters, digits and `. _ ~ -`.
+Compose uses both values, and Core needs the credential encryption key to boot.
+Run the helper before starting a production node, where an empty Postgres
+password would otherwise default to `pdpp`. Keep `.env` with your backups and
+out of version control.
+
+Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup`.
+Follow `docker compose logs -f core` until the one-time setup token appears. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard. If the server has no screen, see [Open a server without a screen](#open-a-server-without-a-screen). Then [connect your first data source](#connect-your-first-data-source).
 
 For a local port other than 7662, for example 8080, set `PDPP_WEB_PORT=127.0.0.1:8080` and `PDPP_REFERENCE_ORIGIN=http://localhost:8080` in `.env`. The optional variables in `.env.example` are all read by this Compose file. For public access, configure HTTPS and the trusted host as described below.
 
@@ -291,13 +308,22 @@ your-domain {
 }
 ```
 
+#### Traefik (bring your own)
+
+Set up an HTTPS router for your domain and send requests to the Core address
+and port above. Keep the original `Host` and pass `X-Forwarded-Proto` and
+`X-Forwarded-For`. Use the same HTTPS domain for `PDPP_REFERENCE_ORIGIN`
+and include its hostname in `PDPP_TRUSTED_HOSTS`. If you configure upload
+limits or buffering, let device batches through and stream export files to
+Core. If Traefik runs in a container, use the Docker network described below.
+
 #### A CDN in front of the proxy
 
-DataConnect limits sign-in attempts per visitor. With a CDN in front of your
-proxy, the last address in `X-Forwarded-For` is the CDN's, so all visitors share
-the limit of a few CDN addresses. Set `PDPP_TRUSTED_PROXIES` to the address
-ranges your CDN publishes, separated by commas, and DataConnect counts the
-visitor's address in front of them. The value replaces the built-in one, so keep
+With a CDN in front of your proxy, add its published address ranges to
+`PDPP_TRUSTED_PROXIES` to let DataConnect find the visitor's address in
+`X-Forwarded-For`. DataConnect counts sign-in attempts by visitor and also
+applies a shared limit to attempts coming through the proxy. Separate the
+ranges with commas. The value replaces the built-in one, so keep
 `127.0.0.1,::1` in it:
 
 ```sh
@@ -337,11 +363,20 @@ networks:
     name: pdpp_default
 ```
 
-In that container the upstream is `core:3000`, not `127.0.0.1:7662`: for
+In that container use `core:3000`. For
 Caddy, `reverse_proxy core:3000`; for nginx, `proxy_pass http://core:3000;`
-in both `location` blocks above. For a quickstart container, make a network with
-`docker network create`, connect both containers to it, and use
-`http://pdpp:3000`.
+in both `location` blocks above.
+
+For quickstart, create a network and connect the existing `pdpp` container
+and your proxy. Replace `your-proxy-container` with its container name:
+
+```sh
+docker network create pdpp-proxy
+docker network connect pdpp-proxy pdpp
+docker network connect pdpp-proxy your-proxy-container
+```
+
+Point the proxy at `http://pdpp:3000`.
 
 ## Connect your first data source
 
@@ -440,6 +475,8 @@ locked out to the end of the command.
   files and first-boot state live in `pdpp-data`, and secrets live in `.env`.
   Back up all three together.
 
+  `pdpp-data` and `pdpp-postgres-data` are logical Compose volume keys. Unless the configuration explicitly overrides a volume name, Docker Compose prefixes the actual volume name with the Compose project name (for example `myproject_pdpp-data`). A different project has different volumes. The quickstart’s `pdpp_data` is a literal Docker volume name, not a Compose key.
+
 **Back up before you recreate the container, also when you only change a
 setting.** Going back to an older version on the same data is not supported, and
 a recreated container can be a newer version than the one it replaces:
@@ -530,7 +567,9 @@ Updates are not the only risk: a disk can fail. Make a backup with step 2 of the
 steps ([quickstart](../../README.md#update-your-server),
 [Compose](../../README.md#update-a-docker-compose-server)), then start the server again
 with `docker start pdpp` or `docker compose start core`. Nothing in DataConnect does this
-for you.
+for you. Backups and restores can be quiet for a long time; follow the existing completion checks instead of relying on progress messages.
+
+Restarting an already-created stopped container can use its locally cached images without an internet connection. That is not an update: pulling or building an image, or recreating containers whose images are missing, may need network access. It also does not establish that external data sources work offline.
 
 Write the version you have next to the backup, and copy both to another computer. The
 backup contains your data, your keys and your saved sign-ins, so keep every copy private.
@@ -549,11 +588,16 @@ would sync the same accounts.
    cp "$BACKUP"/.env "$BACKUP"/docker-compose.yml .
    ```
 
+   If the address or port changes, first make a private working copy of the backup
+   folder. Edit `PDPP_WEB_PORT`, `PDPP_REFERENCE_ORIGIN` and `PDPP_TRUSTED_HOSTS`
+   in the working copy's `.env` before restoring. Keep the original backup unchanged;
+   use the working copy's folder name in the restore block.
 3. In the folder that holds the backup, follow "To go back" in the README, with the
    version you had: [quickstart](../../README.md#update-your-server) or
    [Compose](../../README.md#update-a-docker-compose-server).
-4. If the address changes, set `PDPP_REFERENCE_ORIGIN` and `PDPP_TRUSTED_HOSTS` to the new
-   one: in the `docker run` command, or in `.env` followed by `docker compose up -d`.
+4. For quickstart, set a new address and port in the `docker run` command before
+   starting. For Compose, if only the final start fails on the port, correct the
+   port and matching origin in `.env` and run `docker compose up -d`; do not restore again.
 5. Sign in and check that your records are there. Until then, keep the old server's data.
    After a test, stop the new server before you start the old one again.
 

@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { answerRequestedDeletions } from "../../lib/operator-runs.ts";
 
-/** Returns a sentence only when the answer was not saved; otherwise the page is read again without the question. */
+/** Reads the page again in every case, so the question on it is the present one. Returns a sentence only when the answer was not saved. */
 export async function answerRequestedDeletionsAction(_previous: string | null, formData: FormData): Promise<string | null> {
   const connectionId = String(formData.get("connection_id") ?? "");
   const page = `/data-sources/${encodeURIComponent(connectionId)}`;
@@ -17,11 +17,15 @@ export async function answerRequestedDeletionsAction(_previous: string | null, f
     return "Choose “Remove them” or “Keep them”.";
   }
   try {
-    await answerRequestedDeletions(connectionId, answer, String(formData.get("shown_until") ?? ""));
+    const decisionId = String(formData.get("decision_id") ?? "");
+    if (!decisionId || !(await answerRequestedDeletions(connectionId, answer, decisionId))) {
+      return "The records changed. Check the numbers and answer again.";
+    }
   } catch {
-    return "We could not confirm your answer. Reload this page: if the question is still there, answer it again.";
+    return "We could not confirm your answer. If the question is still here, answer it again.";
+  } finally {
+    revalidatePath("/data-sources");
+    revalidatePath(page);
   }
-  revalidatePath("/data-sources");
-  revalidatePath(page);
   return null;
 }

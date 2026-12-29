@@ -56,8 +56,8 @@ ssh -L 7662:localhost:7662 you@your-server
 ```
 
 Open <http://localhost:7662/setup> in a browser on that machine, or on your own
-computer while the `ssh` command runs. Enter the `setupToken` from the logs, choose a
-password and sign in. On Home, choose **Add a data source** to bring in your first
+computer while the `ssh` command runs. Follow the logs until `setupToken` appears.
+Enter that code, choose a password and sign in. On Home, choose **Add a data source** to bring in your first
 records: [the steps](deploy/docker/README.md#connect-your-first-data-source).
 
 Press Ctrl+C to stop following the logs. Your data stays in the `pdpp_data` volume.
@@ -68,11 +68,16 @@ These steps are for the command above. If you installed with Docker Compose, use
 [the Compose steps](#update-a-docker-compose-server).
 
 Allow time for this. The server is off while the backup runs, and the backup needs
-free disk space, up to about the size of your data. Read the
+free disk space, up to about the size of your data. Check `df -h .` for the backup
+folder and allow room for a second copy of your data on the Docker storage disk
+if you restore. Read the
 [release notes](https://github.com/PDP-Connect/data-connect/releases) of the new version
 first: they say if there is something to do before you update.
 
-1. Note the version you have and the volume that holds your data. You need both:
+1. Note the version you have and the volume that holds your data. Save the container's
+   environment settings, mounts and port mappings in a private file beside the backup.
+   It may contain passwords and keys. Use those same settings when you recreate it.
+   You need the version and the volume too:
 
    ```sh
    docker inspect pdpp --format 'version {{index .Config.Labels "org.opencontainers.image.version"}}, volume {{range .Mounts}}{{if eq .Destination "/var/lib/pdpp"}}{{.Name}}{{end}}{{end}}'
@@ -83,14 +88,19 @@ first: they say if there is something to do before you update.
 
    ```sh
    BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S).tgz
+   echo "Backup file: $BACKUP"
    docker stop pdpp &&
      (umask 077 && docker run --rm --entrypoint tar --volumes-from pdpp:ro \
        "$(docker inspect pdpp --format '{{.Image}}')" -czf - -C /var/lib/pdpp . > "$BACKUP") &&
      echo "Backup saved: $BACKUP"
    ```
 
+   The backup can run quietly for a long time, especially on a slow disk.
    Continue only if you see "Backup saved". If you don't, or if you only want a backup,
-   `docker start pdpp` starts the server again as it was. Copy the backup to another
+   `docker start pdpp` starts the server again as it was. If power or internet fails
+   while it is stopped, use that same command. If the disk ran out of space, remove
+   only the unfinished file named in "Backup file"; keep completed backups.
+   Copy the backup to another
    computer too: [why, and how to move there](deploy/docker/README.md#back-up-regularly).
 
 3. Get the newest version and remove the old container:
@@ -100,23 +110,29 @@ first: they say if there is something to do before you update.
    ```
 
    Then run the `docker run` command above again, with the volume you noted and any
-   settings you added yourself. Your data stays in that volume.
+   settings you saved. Your data stays in that volume. Follow `docker logs -f pdpp`
+   and allow time for database preparation. When the app answers, sign in and
+   check **Settings > Troubleshooting** ([verification](deploy/docker/README.md#verification)).
+   If the update fails, use the steps below to go back.
 
 **To go back**, restore the backup into a new volume. An older version cannot safely use
-data that a newer one has opened. Change the first two lines to your backup and the
-version you noted:
+data that a newer one has opened. Check free space on the Docker storage disk
+with `df -h` at its storage directory. Allow room for the restored data as well
+as the backup. Change the first two lines to your backup and the version you noted:
 
 ```sh
 BACKUP=pdpp-backup-20261224-201500.tgz
 VERSION=0.10.0
 VOLUME=pdpp_restored_$(date +%Y%m%d_%H%M%S)
 IMAGE=ghcr.io/pdp-connect/data-connect/core:$VERSION
+echo "Restore volume: $VOLUME"
 docker run --rm -i --user 0 --entrypoint tar -v "$VOLUME":/var/lib/pdpp \
   "$IMAGE" -xzf - -C /var/lib/pdpp < "$BACKUP" &&
   docker run --rm -v "$VOLUME":/var/lib/pdpp "$IMAGE" \
     node --import tsx reference-implementation/scripts/mark-storage-restored.ts \
     --db /var/lib/pdpp/pdpp.sqlite &&
-  docker rm -f pdpp &&
+  EXISTING=$(docker container ls -a --filter 'name=^/pdpp$' --format '{{.Names}}') &&
+  { [ -z "$EXISTING" ] || docker rm -f pdpp; } &&
   echo "Restored into the volume $VOLUME"
 ```
 
@@ -126,12 +142,17 @@ If you set `PDPP_DATABASE_ENCRYPTION_KEY` for your server, add it to the second 
 with `-e` too. If you go back to a version before 0.10.0, leave the second command out:
 that version does not have it.
 
-If this stops halfway, run the whole block again: it uses a new volume each time.
+The restore can run quietly for a long time. Wait for the commands to finish.
+If the block stops halfway, run it again. It uses a new volume each time.
+If space ran out, remove only the unfinished volume named in "Restore volume",
+after confirming it was created by this restore and has no running container.
 
 When you see "Restored into the volume", run the `docker run` command above with that
 volume instead of `pdpp_data`, the version you noted instead of `latest` (for example
 `core:0.10.0`), and any settings you added yourself. The volume of the updated server
-stays until you delete it.
+stays until you delete it. Follow `docker logs -f pdpp`, then sign in, check
+**Settings > Troubleshooting**, and verify that your records are there.
+See [verification](deploy/docker/README.md#verification).
 
 A restored backup also brings back app access and data that you removed after you
 made it. Remove them again.
@@ -154,6 +175,7 @@ that contains `docker-compose.yml` and `.env`. Here too, read the
 
    ```sh
    BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S)
+   echo "Backup folder: $BACKUP"
    docker compose stop core &&
      (umask 077 && mkdir "$BACKUP" && cp .env docker-compose.yml "$BACKUP"/ &&
        docker compose exec -T postgres pg_dump -U pdpp -Fc pdpp > "$BACKUP"/database.dump &&
@@ -162,8 +184,12 @@ that contains `docker-compose.yml` and `.env`. Here too, read the
      echo "Backup saved: $BACKUP"
    ```
 
+   The backup can run quietly for a long time, especially on a slow disk.
    Continue only if you see "Backup saved". If you don't, or if you only want a backup,
-   `docker compose start core` starts the server again as it was. Copy the folder to
+   `docker compose start core` starts the server again as it was. If power or internet
+   fails while it is stopped, use that command. Check `df -h .` before the backup;
+   allow room for the database dump and files. If space ran out, remove only the
+   unfinished folder named in "Backup folder". Copy the folder to
    another computer too: [why, and how to move there](deploy/docker/README.md#back-up-regularly).
 
 3. See which version the update will start:
@@ -187,13 +213,21 @@ that contains `docker-compose.yml` and `.env`. Here too, read the
    docker compose pull && docker compose up -d
    ```
 
-**To go back**, restore the backup into new volumes. Change the first two lines to your
-backup and the version you noted:
+   Follow `docker compose logs -f core` and allow time for database preparation.
+   When the app answers, sign in and check **Settings > Troubleshooting**
+   ([verification](deploy/docker/README.md#verification)). If the update fails,
+   use the steps below to go back.
+
+**To go back**, restore the backup into new volumes. Check free space on the Docker
+storage disk with `df -h` at its storage directory. Allow room for the restored
+database and files as well as what you already have. Change the first two lines to
+your backup and the version you noted:
 
 ```sh
 BACKUP=pdpp-backup-20261224-201500
 VERSION=0.10.0
 PROJECT=pdpp-restored-$(date +%Y%m%d-%H%M%S)
+echo "Restore project: $PROJECT"
 docker compose down &&
   cp "$BACKUP"/.env "$BACKUP"/docker-compose.yml . &&
   printf '\n%s\n' "COMPOSE_PROJECT_NAME=$PROJECT" \
@@ -207,7 +241,14 @@ docker compose down &&
   docker compose up -d
 ```
 
-If this stops halfway, run the whole block again: it uses new names each time.
+The restore can run quietly for a long time. Wait for the commands to finish.
+If the block stops halfway, run it again. It uses new names each time.
+If space ran out, remove only unfinished volumes belonging
+to the project named in "Restore project", after checking that no container uses
+them. Keep the old project and its backup.
+If only the final `docker compose up -d` fails because the port is in use, correct
+`PDPP_WEB_PORT` and the matching origin in `.env`, then run `docker compose up -d`
+again. Do not restore the data again.
 
 The last command but one makes your computers send again what the backup does not hold:
 [why](deploy/docker/README.md#after-you-restore-a-backup). If you go back to a version
@@ -215,7 +256,9 @@ before 0.10.0, leave it out: that version does not have it.
 The names of the new volumes and of the network start with `pdpp-restored` and the date.
 If your proxy runs in its own container, connect it to the new network. The updated
 server's volumes stay until you delete them. Here too, app access and data that you
-removed after the backup come back: remove them again.
+removed after the backup come back. Remove them again. Follow `docker compose logs -f core`,
+then sign in, check **Settings > Troubleshooting**, and verify that your records are there.
+See [verification](deploy/docker/README.md#verification).
 
 #### Move a PostgreSQL 16 server to 18
 

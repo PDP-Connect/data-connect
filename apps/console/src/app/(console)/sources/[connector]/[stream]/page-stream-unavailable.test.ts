@@ -259,7 +259,7 @@ test("the kind page defaults to summary rows and only shows the record table in 
   assert.match(tableMode, /<table className="min-w-full">/);
   assert.match(tableMode, /Record id/);
   assert.match(src, /\{tableView && allColumns\.length > 0 && \([\s\S]*?<ColumnsMenu/);
-  assert.match(src, /computeDefaultColumns\(page\.data, streamManifest\)\.filter\(\(column\) => column !== "id"\)/);
+  assert.match(src, /computeDefaultColumns\(page\.data, streamManifest, undefined, allColumns\)\.filter\(\(column\) => column !== "id"\)/);
   const rowSrc = await readFile(RECORD_ROW_FILE, "utf8");
   assert.match(rowSrc, RECORD_TITLE_LINK_RE);
 });

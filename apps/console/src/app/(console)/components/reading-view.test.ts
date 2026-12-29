@@ -10,6 +10,9 @@ import { RecordRow } from "./record-row.tsx";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type ReadingItem, type ReadingStream, readingEntries, readingViewEdge } from "../sources/lib/reading-view.ts";
 import { ReadingView } from "./reading-view.tsx";
+import { closeBrowser, launchBrowser, openShippedPage } from "../explore/compiled-console-css.harness.ts";
+import { RecordBodyText } from "./record-body-text.tsx";
+import { RowGroup } from "./row.tsx";
 Object.assign(globalThis, { React });
 
 const items: ReadingItem[] = [
@@ -102,8 +105,8 @@ test("record messages render authored emphasis and unlabeled fenced code", () =>
   const html = render({ items: [{ by: { who: "service" }, id: "conversation:message", kind: "message", markdown: true, text }] });
   assert.match(html, /<em>important<\/em>/);
   assert.match(html, /<strong>strong<\/strong>/);
-  assert.match(html, /<pre><code>print\(a \* b\)/);
-  assert.match(html, /<pre><code>plain code/);
+  assert.match(html, /<pre tabindex="0"><code>print\(a \* b\)/);
+  assert.match(html, /<pre tabindex="0"><code>plain code/);
   assert.doesNotMatch(html, /```|language-unknown|\*important\*/);
 });
 
@@ -274,4 +277,97 @@ test("a message’s time drops the year in the current year, as the record’s o
   assert.match(dated(thisYear), />Nov\s28,\s12:00\s+PM<\/time>/);
   assert.equal(exploreRecordMoment(thisYear, now, 0, "en-US").replace(/\s/gu, " "), "Nov 28, 12:00 PM");
   assert.match(dated("2025-11-28T12:00:00Z"), />Nov\s28,\s2025,\s12:00\s+PM<\/time>/);
+});
+
+// Invented page content that is wider than a phone: a long sender, a fenced line with leading spaces, unbroken prose.
+const LONG_SENDER = "ExampleSender".repeat(6);
+const UNBROKEN = "0123456789abcdef".repeat(16);
+const LONG_CODE = `    return "${"invented-value-".repeat(14)}"`;
+const wideItems: ReadingItem[] = [
+  { by: { name: LONG_SENDER, who: "other" }, eventAt: "2026-12-09T10:00:00Z", id: "w:1", kind: "message", text: `An older note: ${UNBROKEN}\nA second line, kept.` },
+  { by: { who: "service" }, eventAt: "2026-12-09T10:05:00Z", id: "w:2", kind: "message", markdown: true, text: ["Here it is:", "", "```", "def invented():", LONG_CODE, "```", "", "```", "ok", "```"].join("\n") },
+];
+
+/** What the browser lays out: page overflow past the viewport, and each element's own sideways overflow. Focuses the long code block. */
+function measureWidths() {
+  const pres = [...document.querySelectorAll("pre")];
+  const who = document.querySelector(".rr-g-reading__who");
+  const plain = [...document.querySelectorAll("p.rr-g-record-text")].find((p) => p.textContent?.includes("An older note"));
+  const long = pres.find((pre) => pre.textContent?.includes("def invented")) as HTMLElement | undefined;
+  const short = pres.find((pre) => pre.textContent?.trim() === "ok");
+  long?.focus();
+  return {
+    // Content clipped by a scrolling block adds nothing here; content that widens the page does.
+    pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    whoText: who?.textContent ?? "",
+    whoHasTime: Boolean(who?.querySelector("time")?.textContent),
+    whoOverflow: who ? who.scrollWidth - who.clientWidth : Number.NaN,
+    plainText: plain?.textContent ?? "",
+    plainOverflow: plain ? plain.scrollWidth - plain.clientWidth : Number.NaN,
+    longText: long?.textContent ?? "",
+    longOverflowX: long ? getComputedStyle(long).overflowX : "",
+    longOverflow: long ? long.scrollWidth - long.clientWidth : Number.NaN,
+    longFocused: document.activeElement === long,
+    shortOverflow: short ? short.scrollWidth - short.clientWidth : Number.NaN,
+  };
+}
+
+/** Presses the right arrow in the focused code block and reads how far the block itself scrolled. */
+async function arrowScroll(page: import("playwright-core").Page) {
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => (document.activeElement?.scrollLeft ?? 0) > 0, undefined, { timeout: 2000 }).catch(() => undefined);
+  return page.evaluate(() => document.activeElement?.scrollLeft ?? 0);
+}
+
+test("at phone and desktop widths a long sender, unbroken prose and a long code line stay inside the page; only the code block scrolls", async () => {
+  const html = renderToStaticMarkup(React.createElement(ReadingView, { items: wideItems, focusId: "w:2", kind: "messages", kindSingular: "message", language: "en-US", now: Date.parse("2026-12-10T12:00:00Z"), sourceName: "Example service", zone: 0 }));
+  // The order and the focused marking are the reading view's own.
+  assert.ok(at(html, LONG_SENDER) < at(html, "def invented"));
+  assert.equal(html.match(/data-focus/g)?.length, 1);
+  assert.ok(at(html, 'id="record-w:2"') < at(html, "data-focus") + 200);
+  const browser = await launchBrowser();
+  try {
+    for (const width of [360, 1024]) {
+      const page = await openShippedPage(browser, `<div style="margin-inline:16px">${html}</div>`, { width, viewportWidth: width });
+      try {
+        const seen = await page.evaluate(measureWidths);
+        assert.ok(seen.pageOverflow <= 0, `${width}px: the page does not scroll sideways (${seen.pageOverflow}px over)`);
+        assert.ok(seen.whoText.includes(LONG_SENDER) && seen.whoHasTime, `${width}px: the whole sender name and its time are on the line`);
+        assert.ok(seen.whoOverflow <= 0, `${width}px: the sender line wraps`);
+        assert.ok(seen.plainText.includes(UNBROKEN) && seen.plainText.includes("\nA second line, kept."), `${width}px: plain text keeps its characters and line break`);
+        assert.ok(seen.plainOverflow <= 0, `${width}px: unbroken prose wraps`);
+        assert.ok(seen.longText.startsWith(`def invented():\n${LONG_CODE}`), `${width}px: the code keeps its indentation and lines`);
+        assert.equal(seen.longOverflowX, "auto");
+        assert.ok(seen.longOverflow > 0, `${width}px: the long code line runs past the block, so the block scrolls`);
+        assert.ok(seen.longFocused, `${width}px: the keyboard reaches the code block`);
+        assert.ok(await arrowScroll(page) > 0, `${width}px: the right arrow scrolls the block itself sideways`);
+        assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, `${width}px: and still not the page`);
+        assert.ok(seen.shortOverflow <= 0, `${width}px: a short block does not scroll`);
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await closeBrowser(browser);
+  }
+});
+
+test("the record body on its own keeps a long code line inside its block at phone width", async () => {
+  const body = ["```", "def invented():", LONG_CODE, "```"].join("\n");
+  const html = renderToStaticMarkup(React.createElement(RowGroup, { children: React.createElement(RecordBodyText, { text: body, markdown: true }) }));
+  const browser = await launchBrowser();
+  try {
+    const page = await openShippedPage(browser, `<div style="margin-inline:16px">${html}</div>`, { width: 360, viewportWidth: 360 });
+    try {
+      const seen = await page.evaluate(measureWidths);
+      assert.ok(seen.pageOverflow <= 0, `the page does not scroll sideways (${seen.pageOverflow}px over)`);
+      assert.ok(seen.longText.includes(LONG_CODE));
+      assert.ok(seen.longOverflow > 0 && seen.longFocused, "the code block runs past its width and takes focus");
+      assert.ok(await arrowScroll(page) > 0, "the code block scrolls inside itself");
+    } finally {
+      await page.close();
+    }
+  } finally {
+    await closeBrowser(browser);
+  }
 });

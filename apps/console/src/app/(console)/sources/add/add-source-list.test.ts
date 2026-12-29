@@ -593,3 +593,83 @@ test("the existing-account action uses the wrapping trailing link on a phone", (
   assert.match(css, /@media \(max-width: 600px\) \{\s*\.rr-g-record-name \{[^}]*\}\s*\.rr-g-row\.rr-g-add-way\[data-mark\] \{[^}]*fit-content\(45%\)/);
   assert.match(css, /\.rr-g-add-way > \.rr-g-row__trail > a \{[^}]*white-space:\s*normal/);
 });
+
+async function mountFinder(t: import("node:test").TestContext, url: string) {
+  const dom = new JSDOM('<div id="root"></div>', { url });
+  const globals = { self: dom.window, window: dom.window, document: dom.window.document, Event: dom.window.Event, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  });
+  const render = (listModel: typeof model, query: string) => React.act(async () => {
+    root.render(withEarly(React.createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
+      React.createElement(AddSourceList, { model: listModel, query })), true));
+  });
+  const clearButton = () => [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Clear search");
+  return { dom, render, clearButton };
+}
+
+test("Clear search empties the field and returns keyboard focus to it", async (t) => {
+  const { dom, render, clearButton } = await mountFinder(t, "https://console.example/data-sources/add?source_q=Amazon");
+  await render(model, "Amazon");
+  const field = dom.window.document.getElementById("source_q") as HTMLInputElement;
+  assert.equal(field.value, "Amazon");
+  const clear = clearButton();
+  assert.ok(clear);
+  clear.focus();
+  assert.ok(dom.window.document.activeElement === clear);
+  // Changed branch: refocusAfterClear, then `(input.current ?? view.current)?.focus()` after the update.
+  await React.act(async () => clear.click());
+  assert.ok(clearButton() === undefined, "the button leaves with the query");
+  assert.equal(field.value, "");
+  // Compare identities, not elements: a failed equal would print the whole document.
+  assert.ok(dom.window.document.activeElement === field, `focus is back on the search field, not ${dom.window.document.activeElement?.tagName}`);
+  assert.equal(new URL(dom.window.location.href).searchParams.get("source_q"), null, "the query state is cleared as before");
+  assert.ok(dom.window.document.querySelector('[data-testid="add-source-row-chase"]'), "the full list is back");
+});
+
+test("when clearing leaves no search field, focus lands on the finder view", async (t) => {
+  const { dom, render, clearButton } = await mountFinder(t, "https://console.example/data-sources/add?source_q=acme");
+  const emptyCatalog = { ...model, rows: [], blocked: [] };
+  await render(emptyCatalog, "acme");
+  assert.match(dom.window.document.body.textContent ?? "", /No data sources match/);
+  const clear = clearButton();
+  assert.ok(clear);
+  clear.focus();
+  await React.act(async () => clear.click());
+  // The field hides when there is nothing to search; the view itself takes focus, not the body.
+  assert.ok(dom.window.document.getElementById("source_q") === null);
+  const focused = dom.window.document.activeElement as HTMLElement | null;
+  assert.ok(focused && focused !== dom.window.document.body, "focus is not lost to the page body");
+  assert.equal(focused.getAttribute("tabindex"), "-1");
+  assert.ok(focused.textContent?.includes("No data sources can be added yet."), "the focused view holds the empty-list message");
+});
+
+test("a new catalog model with the same query gives fresh results", async (t) => {
+  const { dom, render } = await mountFinder(t, "https://console.example/data-sources/add?source_q=a");
+  await render(model, "a");
+  const listed = () => [...dom.window.document.querySelectorAll('[data-testid^="add-source-row-"]')].map((row) => row.getAttribute("data-testid"));
+  assert.ok(listed().includes("add-source-row-chase"));
+  const updated = buildAddSourceList({
+    catalog: [amazon, ynab],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  // Changed expression: useMemo(..., [model, searchText, developerMode]).
+  await render(updated, "a");
+  assert.ok(!listed().includes("add-source-row-chase"), "rows from the old catalog are gone");
+  assert.ok(listed().includes("add-source-row-ynab"), "rows from the new catalog are shown");
+});

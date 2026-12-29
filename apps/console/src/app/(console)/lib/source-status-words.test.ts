@@ -658,10 +658,22 @@ test("a service that was unavailable is not a wait on the maintainers", () => {
   const base = { connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(unavailable), rendered_verdict: verdict("Can’t collect", [maintainerAction]) };
   const withSchedule = sourceStatusWords(source({ ...base, schedule: automaticSchedule }), { now: NOW });
   assert.equal(withSchedule.words, "Steam was not available.");
-  assert.deepEqual(withSchedule.action, { kind: "sync_now", label: "Try again", filled: true });
+  assert.deepEqual(withSchedule.action, { kind: "sync_now", label: "Try again", filled: false });
   const manual = sourceStatusWords(source(base), { now: NOW });
   assert.equal(manual.words, "Steam was not available.");
-  assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: true });
+  assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: false });
+});
+
+test("a service under maintenance leaves a retry without asking the owner to sign in", () => {
+  const value = source({
+    last_run: failedRun({ code: "login_page_unavailable", message: "The service is down for scheduled maintenance." }),
+    manual_start: { admitted: true },
+    schedule: null,
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.needsYou, false);
+  assert.deepEqual(answer.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.match(answer.sentence.text, /was not available/u);
 });
 
 test("a scheduled retry keeps the cause of an unavailable service", () => {
@@ -824,7 +836,7 @@ test("the credential kind is read from a manifest the way the server reads it: k
 
 // Closing judge, round 6 (F5, F16): one label and one action for "run it again after a failure".
 test("every failed state offers the same retry action, scheduled or not", () => {
-  const retry = { kind: "sync_now", label: "Try again", filled: true };
+  const retry = { kind: "sync_now", label: "Try again", filled: false };
   const failed = source({ last_run: { ...(source({}).last_run as object), status: "failed", failure_reason: "upstream_unavailable" } as never, schedule: { enabled: true, effective_mode: "automatic", interval_seconds: 3600 } as never });
   assert.deepEqual(sourceStatusWords(failed, { now: NOW }).action, retry);
 });
@@ -2452,7 +2464,7 @@ test("a limit at the service: with a sync coming there is no retry to press, wit
   assert.equal(waiting.action?.label, "Try again");
 });
 
-test("an ordinary blocked schedule describes daily checks and the seven-slot stop without promising a successful sync", () => {
+test("an ordinary blocked schedule describes daily and weekly checks without promising a successful sync", () => {
   const base = unknownFailure(7, true);
   const schedule = {
     ...base.schedule!,
@@ -2474,9 +2486,13 @@ test("an ordinary blocked schedule describes daily checks and the seven-slot sto
   const busy = sourceAnswer({ ...base, schedule, manual_start: { admitted: false, reason: "run_already_active", until: null } }, { now: NOW });
   assert.equal(busy.action, null, "ordinary daily copy cannot override the existing manual-start admission");
   const slower = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff,
-    daily_slot: { ...schedule.scheduler_backoff.daily_slot, interval_seconds: 604800 } } } }, { now: NOW });
+    daily_slot: { ...schedule.scheduler_backoff.daily_slot, interval_seconds: 691200 } } } }, { now: NOW });
   assert.match(slower.sentence.text, /usual schedule/);
   assert.doesNotMatch(slower.sentence.text, /once a day/);
+  const weekly = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff,
+    daily_slot: { ...schedule.scheduler_backoff.daily_slot, interval_seconds: 604800, slots_started: 7 } } } }, { now: NOW });
+  assert.match(weekly.sentence.text, /will try once a week/);
+  assert.equal(weekly.action?.label, "Sync now");
   const exhausted = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff, next_run_at: null,
     daily_slot: { ...schedule.scheduler_backoff.daily_slot, state: "exhausted", slots_started: 7 } } } }, { now: NOW });
   assert.match(exhausted.sentence.text, /Syncs have stopped until you start one/);

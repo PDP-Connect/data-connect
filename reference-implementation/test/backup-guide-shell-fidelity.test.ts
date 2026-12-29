@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
 const blocks = [...readme.matchAll(/```sh\n([\s\S]*?)```/g)].map((m) => m[1]!);
@@ -30,7 +31,7 @@ function withFixture(fn: (dir: string) => void) {
   }
 }
 
-function execute(dir: string, block: string, fail: string) {
+function execute(dir: string, block: string, fail: string, existingContainer = true) {
   const driver = `
 date() { printf '%s\\n' 20261227_070000; }
 docker() {
@@ -38,11 +39,14 @@ docker() {
   case "$*" in
     *"$FAIL"*) printf 'invented command failure\\n' >&2; return 13 ;;
   esac
+  if [ "$1 $2" = "container ls" ] && [ "$EXISTING_CONTAINER" = yes ]; then
+    printf '%s\\n' pdpp
+  fi
   return 0
 }
 `;
   const run = spawnSync("sh", ["-c", driver + "\n" + block], {
-    cwd: dir, env: { ...process.env, FAIL: fail }, encoding: "utf8",
+    cwd: dir, env: { ...process.env, FAIL: fail, EXISTING_CONTAINER: existingContainer ? "yes" : "no" }, encoding: "utf8",
   });
   assert.ifError(run.error);
   return { status: run.status, stdout: run.stdout, stderr: run.stderr,
@@ -85,6 +89,16 @@ test("restore refuses to announce ready when the old named container could not b
   });
 });
 
+test("restore on a fresh host does not remove a nonexistent container", () => {
+  withFixture((dir) => {
+    const execution = execute(dir, singleRestore, "rm -f pdpp", false);
+    assert.equal(execution.status, 0);
+    assert.match(execution.calls, /container ls/);
+    assert.doesNotMatch(execution.calls, /rm -f pdpp/);
+    assert.match(execution.stdout, /Restored into the volume/);
+  });
+});
+
 test("an earlier extract or database restore failure stops before final startup", () => {
   for (const [block, fail] of [[singleRestore, "-xzf"], [singleRestore, "mark-storage-restored.ts"], [composeRestore, "pg_restore"], [composeRestore, "-xzf"], [composeRestore, "mark-storage-restored.ts"]] as const) {
     withFixture((dir) => {
@@ -94,4 +108,45 @@ test("an earlier extract or database restore failure stops before final startup"
       assert.doesNotMatch(execution.calls, /compose up -d\n/);
     });
   }
+});
+
+test("the Compose secret helper refuses and never prints an unsafe kept Postgres password", () => {
+  const helper = fileURLToPath(new URL("../../deploy/docker/generate-secrets.sh", import.meta.url));
+  withFixture((dir) => {
+    const envPath = join(dir, ".env");
+    const rejected = "fake-password@42";
+    const contents = `PDPP_CREDENTIAL_ENCRYPTION_KEY=\nPDPP_POSTGRES_PASSWORD=${rejected}\n`;
+    writeFileSync(envPath, contents);
+    const run = spawnSync("bash", [helper, "--write", envPath], { encoding: "utf8" });
+    assert.ifError(run.error);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /leave it empty for the helper, or use only letters, digits and \. _ ~ -/);
+    assert.ok(!`${run.stdout}${run.stderr}`.includes(rejected));
+    assert.equal(readFileSync(envPath, "utf8"), contents);
+
+    writeFileSync(envPath, contents.replace(rejected, "SafeExample123"));
+    const allowed = spawnSync("bash", [helper, "--write", envPath], { encoding: "utf8" });
+    assert.ifError(allowed.error);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.match(readFileSync(envPath, "utf8"), /^PDPP_POSTGRES_PASSWORD=SafeExample123$/m);
+    assert.ok(!`${allowed.stdout}${allowed.stderr}`.includes("SafeExample123"));
+
+    // Spellings that Compose reads as the same safe value stay as they are.
+    for (const line of [
+      'PDPP_POSTGRES_PASSWORD="Safe-Example_1"',
+      "PDPP_POSTGRES_PASSWORD='Safe.Example~1' # mine",
+      "PDPP_POSTGRES_PASSWORD=Safe-Example_1 # mine",
+      "export PDPP_POSTGRES_PASSWORD=SafeExample123",
+    ]) {
+      writeFileSync(envPath, `PDPP_CREDENTIAL_ENCRYPTION_KEY=\n${line}\n`);
+      const kept = spawnSync("bash", [helper, "--write", envPath], { encoding: "utf8" });
+      assert.equal(kept.status, 0, kept.stderr);
+      const lines = readFileSync(envPath, "utf8").split("\n").filter((one) => one.includes("PDPP_POSTGRES_PASSWORD"));
+      assert.deepEqual(lines, [line]);
+    }
+    for (const line of ['PDPP_POSTGRES_PASSWORD="fake@42"', "PDPP_POSTGRES_PASSWORD=fake#42", "PDPP_POSTGRES_PASSWORD=fake$42"]) {
+      writeFileSync(envPath, `${line}\n`);
+      assert.equal(spawnSync("bash", [helper, "--write", envPath]).status, 1, line);
+    }
+  });
 });

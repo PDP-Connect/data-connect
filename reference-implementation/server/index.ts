@@ -12308,6 +12308,7 @@ export function createReferenceSchedulerManager({
             return null;
           }
           const handle = await controller.runNow(connectorId, {
+            ...(opts.beforeScheduledStart ? { beforeScheduledStart: opts.beforeScheduledStart } : {}),
             ...(opts.scheduleGeneration === undefined ? {} : { scheduleGeneration: opts.scheduleGeneration }),
             connectorInstanceId: opts.connectorInstanceId,
             ownerSubjectId: opts.ownerSubjectId,
@@ -12318,14 +12319,8 @@ export function createReferenceSchedulerManager({
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
-          const surfaceUnavailableStatuses = new Set([
-            "not_started",
-            "run_browser_surface_queued",
-            "browser_surface_probe_failed",
-            "browser_surface_lost",
-            "surface_failed",
-          ]);
-          if (handle.status && surfaceUnavailableStatuses.has(handle.status)) {
+          // An early browser lease result has no run to await.
+          if (handle.status && handle.status !== "started") {
             return handle as unknown as Awaited<ReturnType<RunManagedFn>>;
           }
           // From here the run exists: whatever ends it is the outcome of an attempt.

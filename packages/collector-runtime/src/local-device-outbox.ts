@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { StatementSync } from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import type { HeartbeatReadingDiagnostics, TerminalCoverageFact } from "./local-device-client.ts";
 import type { RecordDeliveryDigests } from "./local-device-envelope.ts";
 import { hashCanonicalJson, recordDeliveryDigests } from "./local-device-envelope.ts";
@@ -101,6 +102,8 @@ interface LocalDeviceOutboxRow {
 
 export interface LocalDeviceOutboxOptions {
   clock?: () => Date;
+  /** Open a queue the caller already found, even if it disappears before the open. */
+  mustExist?: boolean | undefined;
   path: string;
 }
 
@@ -338,10 +341,11 @@ export class LocalDeviceOutbox {
 
   constructor(options: LocalDeviceOutboxOptions) {
     this.#clock = options.clock ?? (() => new Date());
-    if (options.path !== ":memory:") {
+    if (!options.mustExist && options.path !== ":memory:") {
       mkdirSync(dirname(options.path), { recursive: true });
     }
-    this.#db = new DatabaseSync(options.path);
+    const filename = options.mustExist ? `${pathToFileURL(options.path).href}?mode=rw` : options.path;
+    this.#db = new DatabaseSync(filename);
     try {
       this.#initialize();
     } catch (error) {

@@ -389,8 +389,36 @@
   }
 
   .explore-page .rr-x-searchrow__controls {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     width: 100%;
+    min-inline-size: 0;
+  }
+
+  .explore-page .rr-x-datechip {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .explore-page .rr-x-datechip__chip {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+
+  .explore-page .rr-x-datechip__trigger {
+    min-inline-size: 0;
+    white-space: normal;
+    text-align: start;
+  }
+
+  .explore-page .rr-x-datechip__phrase {
+    overflow-wrap: anywhere;
+  }
+
+  .explore-page .rr-x-datechip__x {
+    flex: 0 0 auto;
+    min-inline-size: var(--touch-min);
+    min-block-size: var(--touch-min);
   }
 
   .explore-page :is(.rr-x-facet, .rr-x-facet-not, .rr-x-toolbar-button, .rr-x-datechip__chip, .rr-x-options__summary, .rr-x-loadmore, .rr-x-rail__close > button) {

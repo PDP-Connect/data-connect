@@ -26,7 +26,7 @@ import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, o
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
 import { historyImport, type HistoryImport, type HistoryImportRun } from "../lib/history-import.ts";
-import { type DisplayRecoveryHint, displayRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
+import { type ArmableSchedule, automaticRetryAt, type DisplayRecoveryHint, displayRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 import { CUT_WHILE_ASKING_REASON } from "../lib/restart-reasons.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
@@ -6389,6 +6389,10 @@ export function projectConnectorSummaryConnectionHealth(input: {
         latestRunForHealth?.failure_reason ??
         firstPendingDetailGapReason(pendingDetailGaps) ??
         scheduleEvidence.lastErrorCode,
+      ...(latestRunForHealth?.status === "failed" && resolveSyncCause({
+        reason: latestRunForHealth.failure_reason ?? latestRunForHealth.terminal_reason,
+        connector_error: latestRunForHealth.connector_error,
+      }, "").unavailable === true ? { sourceUnavailable: true } : {}),
     },
     schedule: scheduleEvidence.schedule,
   });
@@ -7054,6 +7058,7 @@ function buildRenderedVerdictForSummary(input: {
   // `annotations`/`trace` are always derived from the SAME action set the
   // owner sees.
   const scheduleEvidence: ScheduleEvidence = {
+    automaticRetryAt: automaticRetryAt(input.schedule as ArmableSchedule | null, new Date(input.observedAt)),
     hasPriorSuccess: input.connectionHealth.last_success_at !== null,
     mode: scheduleModeFrom(scheduleApiShape(input.schedule)),
   };

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { barsToRange, bucketLabel, rangeToSelectedBars } from "@pdpp/operator-ui/explore/over-time-chart";
 import { mapBucketsResponseToSeries } from "@pdpp/operator-ui/explore/over-time-chart-bucket-mapping";
 import { zoneName } from "../history/day-cut.ts";
+import { orderRecordsByDay } from "./record-calendar-day.ts";
 import { activeRangeKey, sinceForRange } from "./explore-control-state.ts";
 import { customRangeInputs, dateChipLabel, resolveCustomRange } from "./explore-date.ts";
 
@@ -64,10 +65,26 @@ test("the server's Los Angeles bucket for that record is the 4\u00a0Dec bar, sel
 test("the viewer's zone reaches the bucket request, so the chart and the chip cut the day alike", () => {
   assert.equal(zoneName(LA), LA);
   assert.equal(zoneName(-480), "Etc/GMT+8");
+  assert.equal(zoneName(330), "+05:30");
+  assert.equal(zoneName(-210), "-03:30");
   assert.equal(zoneName(0), "UTC");
   const canvas = readFileSync(new URL("./explore-canvas.tsx", import.meta.url), "utf8");
   assert.match(canvas, /bucketRequest[\s\S]{0,200}timeZone/);
   assert.match(canvas, /<OverTimeChart[\s\S]{0,800}timeZone=\{timeZone\}/);
   const action = readFileSync(new URL("./actions.ts", import.meta.url), "utf8");
   assert.match(action, /timeZone: req\.timeZone/);
+});
+
+test("the written day follows its local 23:30 under the same heading in either direction", () => {
+  for (const zone of ["UTC", "America/Chicago", "Asia/Tokyo", "+05:30", "Etc/GMT+6", 330] as const) {
+    const day = "2026-03-08";
+    const { until } = resolveCustomRange(day, day, zoneName(zone));
+    const late = new Date(Date.parse(until) - 1_800_000).toISOString();
+    const entries = [day, until, late].map(displayAt => ({ displayAt }));
+    for (const direction of ["newest", "soonest"] as const) {
+      const rows = orderRecordsByDay(entries, zone, direction);
+      assert.deepEqual(rows.filter(row => row.day === day).map(row => row.entry.displayAt), [late, day]);
+      assert.equal(rows.find(row => row.entry.displayAt === until)?.day, "2026-03-09");
+    }
+  }
 });

@@ -127,10 +127,12 @@ import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
 import type { SystemScope } from "./person-scope.ts";
 import {
   askDeletionPostgres,
+  compareCountStreams,
   forgetAllDeletionsPostgres,
   forgetDeletionsPostgres,
   isDeletionApprovedPostgres,
   isDeletionToDecide,
+  removeOutsideSyncPostgres,
 } from "./stores/requested-deletion-store.ts";
 import { markSearchIndexDirtyPostgres } from "./stores/search-index-dirty-store.ts";
 
@@ -2618,6 +2620,9 @@ export async function postgresIngestRecord(
       }
       const selfHeal = ingestDisposition === "self_heal";
 
+      if (op === "delete" && !options.approvedDeletion) {
+        await removeOutsideSyncPostgres(scope, client, requestedKey);
+      }
       const nextVersion = await allocateNextVersion(client, resolvedConnectorId, connectorInstanceId, stream);
       crashPoint("ingest:after-version-allocation");
       const currentRecordJsonBytes = current && !current.deleted ? Number(current.record_json_bytes || 0) : 0;
@@ -2904,7 +2909,7 @@ async function writePostgresIngestGroup(
       ]
     );
   }
-  for (const [stream, streamWrites] of writes) {
+  for (const [stream, streamWrites] of [...writes].sort(([a], [b]) => compareCountStreams(a, b))) {
     // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
     const written = await writePostgresIngestGroupStream(client, connectorId, connectorInstanceId, stream, streamWrites);
     for (const [index, { current, position }] of streamWrites.entries()) {
@@ -4615,6 +4620,7 @@ async function deletePostgresRecordTailForPair(
   connectorInstanceId: string,
   stream: string
 ): Promise<void> {
+  await forgetAllDeletionsPostgres(scope, client, connectorInstanceId, stream);
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -4623,7 +4629,6 @@ async function deletePostgresRecordTailForPair(
     `DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2 AND NOT ${OWNER_HELD_ROW_SQL}`,
     [connectorInstanceId, stream]
   );
-  await forgetAllDeletionsPostgres(scope, client, connectorInstanceId, stream);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

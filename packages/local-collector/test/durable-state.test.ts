@@ -36,6 +36,7 @@ import {
   defaultCollectorStateRoot,
   MigrationLockHeldError,
   releaseMigrationLock,
+  resolveCollectorQueue,
   resolveCollectorQueuePath,
   syncDirectoryDurably,
   syncFileDurably,
@@ -258,7 +259,7 @@ test("the same source resolves to the same state across cwd and install roots", 
   });
 });
 
-test("a queue file named with the legacy underscore connector id is renamed once, with its sidecars; a new device gets the hyphen name", () => {
+test("a queue file named with the legacy underscore connector id keeps its name; a new device gets the hyphen name", () => {
   withTempRoot("pdpp-durable-state-underscore-", (root) => {
     const stateRoot = join(root, "state");
     const hyphenPath = canonicalCollectorQueuePath({
@@ -280,21 +281,15 @@ test("a queue file named with the legacy underscore connector id is renamed once
     );
     assert.equal(existsSync(underscorePath), false);
 
-    // An existing device holds the underscore-named queue: it moves to the hyphen name.
     seedOutbox(underscorePath, SOURCE_A);
-    assert.equal(
-      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      hyphenPath
-    );
-    assert.equal(existsSync(underscorePath), false);
-    assert.equal(existsSync(hyphenPath), true);
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1, "the queue's rows moved with the file");
-
-    // A second resolve has nothing to do.
-    assert.equal(
-      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      hyphenPath
-    );
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      assert.equal(
+        resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+        underscorePath
+      );
+    }
+    assert.equal(existsSync(hyphenPath), false);
+    assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
   });
 });
 
@@ -356,174 +351,135 @@ test("an underscore-named file that is not a queue, beside a hyphen-named queue 
   });
 });
 
-// Two collectors that start for the first time together can both pass the
-// "legacy exists, canonical does not" checks. The hook runs at that point: after
-// every check, before this run touches the legacy file.
-test("an underscore-named queue that another collector already moved is not recreated empty over the moved queue", () => {
+test("an install already moved by a released collector opens the hyphen-named queue", () => {
   withTempRoot("pdpp-durable-state-underscore-moved-", (root) => {
-    const stateRoot = join(root, "state");
-    const hyphenPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-    const underscorePath = canonicalCollectorQueuePath({
-      connectorId: "claude_code",
-      sourceInstanceId: SOURCE_A,
-      stateRoot,
-    });
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(join(root, "path with spaces #1"));
+    seedOutbox(underscorePath, SOURCE_A, "moved-row");
+    renameSync(underscorePath, hyphenPath);
 
-    const resolved = captureStderr(() =>
-      resolveCollectorQueuePath({
-        beforeUnderscoreQueueFold: () => renameSync(underscorePath, hyphenPath),
-        connectorId: "claude-code",
-        sourceInstanceId: SOURCE_A,
-        stateRoot,
-      })
-    );
-
-    assert.equal(resolved.result, hyphenPath);
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1, "the moved queue keeps its original row");
-    assert.equal(existsSync(underscorePath), false, "no empty database is left at the legacy name");
-    assert.equal(resolved.stderr, "");
-  });
-});
-
-test("an underscore-named queue is not moved over a canonical queue that appears first; both are kept and the operator is told", () => {
-  withTempRoot("pdpp-durable-state-underscore-appeared-", (root) => {
-    const stateRoot = join(root, "state");
-    const hyphenPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-    const underscorePath = canonicalCollectorQueuePath({
-      connectorId: "claude_code",
-      sourceInstanceId: SOURCE_A,
-      stateRoot,
-    });
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-
-    const resolved = captureStderr(() =>
-      resolveCollectorQueuePath({
-        beforeUnderscoreQueueFold: () => {
-          seedOutbox(hyphenPath, SOURCE_A, "canonical-row-1");
-          seedOutbox(hyphenPath, SOURCE_A, "canonical-row-2");
-        },
-        connectorId: "claude-code",
-        sourceInstanceId: SOURCE_A,
-        stateRoot,
-      })
-    );
-
-    assert.equal(resolved.result, hyphenPath);
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 2, "the canonical queue is not overwritten");
-    assert.equal(sourceSummary(underscorePath, SOURCE_A), 1, "the legacy queue is not moved or deleted");
-    assert.match(resolved.stderr, /holds 1 pending row\(s\) for this source/);
-    assert.ok(resolved.stderr.includes(`--queue ${underscorePath}`));
-  });
-});
-
-test("an underscore-named queue that disappears with no usable queue at the canonical path is an error, not a success", () => {
-  withTempRoot("pdpp-durable-state-underscore-vanished-", (root) => {
-    const stateRoot = join(root, "state");
-    const underscorePath = canonicalCollectorQueuePath({
-      connectorId: "claude_code",
-      sourceInstanceId: SOURCE_A,
-      stateRoot,
-    });
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-
-    assert.throws(
-      () =>
-        resolveCollectorQueuePath({
-          beforeUnderscoreQueueFold: () => rmSync(underscorePath),
-          connectorId: "claude-code",
-          sourceInstanceId: SOURCE_A,
-          stateRoot,
-        }),
-      (error: unknown) =>
-        error instanceof CollectorStateResolutionError && error.code === "legacy_state_migration_failed"
-    );
-  });
-});
-
-// An older collector takes no handoff lock. A row it writes under the old name
-// while the queue is being moved must be refused or arrive at the new name.
-test("an older collector cannot write a row into the underscore-named queue while it is being moved", () => {
-  withTempRoot("pdpp-durable-state-underscore-late-write-", (root) => {
-    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    let acknowledged: boolean | undefined;
-
-    resolveCollectorQueuePath({
-      afterUnderscoreQueueLink: () => {
-        // The writer dies without closing, so nothing checkpoints its row for it.
-        const writer = spawnSync(process.execPath, [
-          "--input-type=module",
-          "-e",
-          `import { DatabaseSync } from "node:sqlite";
-const db = new DatabaseSync(${JSON.stringify(underscorePath)});
-db.exec("PRAGMA journal_mode = WAL");
-db.exec("CREATE TABLE late_row (id INTEGER)");
-db.exec("INSERT INTO late_row VALUES (1)");
-process.stdout.write("committed");
-process.kill(process.pid, "SIGKILL");`,
-        ]);
-        acknowledged = writer.stdout.toString() === "committed";
-      },
-      connectorId: "claude-code",
-      sourceInstanceId: SOURCE_A,
-      stateRoot,
-    });
-
-    const db = new DatabaseSync(hyphenPath, { readOnly: true });
-    const arrived = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'late_row'").get());
-    db.close();
-    assert.equal(arrived, acknowledged, "a row the older collector committed is in the moved queue");
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
-  });
-});
-
-test("a move interrupted after the canonical name was linked is finished by the next run, with no warning and no lost row", () => {
-  withTempRoot("pdpp-durable-state-underscore-interrupted-", (root) => {
-    const stateRoot = join(root, "state");
-    const hyphenPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-    const underscorePath = canonicalCollectorQueuePath({
-      connectorId: "claude_code",
-      sourceInstanceId: SOURCE_A,
-      stateRoot,
-    });
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    linkSync(underscorePath, hyphenPath);
-
-    const resolved = captureStderr(() =>
-      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot })
-    );
-
-    assert.equal(resolved.result, hyphenPath);
-    assert.equal(resolved.stderr, "");
-    assert.equal(existsSync(underscorePath), false, "the old name is dropped");
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
-  });
-});
-
-test("a second collector that finds the underscore-queue handoff in progress stops with a named error and leaves the queue alone", () => {
-  withTempRoot("pdpp-durable-state-underscore-locked-", (root) => {
-    const stateRoot = join(root, "state");
-    const hyphenPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-    const underscorePath = canonicalCollectorQueuePath({
-      connectorId: "claude_code",
-      sourceInstanceId: SOURCE_A,
-      stateRoot,
-    });
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    // This test process is a live owner of the handoff lock.
-    const held = acquireMigrationLock(`${hyphenPath}.handoff.lock`);
+    const selection = resolveCollectorQueue({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    assert.deepEqual(selection, { path: hyphenPath, mustExist: true });
+    const outbox = new LocalDeviceOutbox(selection);
     try {
+      assert.equal(outbox.get("moved-row")?.status, "ready");
+    } finally {
+      outbox.close();
+    }
+    assert.equal(existsSync(underscorePath), false);
+  });
+});
+
+test("an empty newer queue does not hide uploads in the older queue", () => {
+  withTempRoot("pdpp-durable-state-underscore-pending-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(hyphenPath, SOURCE_B);
+    seedOutbox(underscorePath, SOURCE_A, "older-row");
+    const resolve = () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    assert.throws(resolve, (error: unknown) =>
+      error instanceof CollectorStateResolutionError &&
+      error.message.includes(hyphenPath) && error.message.includes(underscorePath) &&
+      error.message.includes(`Run with --queue '${underscorePath}'`)
+    );
+    assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
+    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 0);
+  });
+});
+
+test("an empty older queue or one whose uploads completed does not block the newer queue", () => {
+  withTempRoot("pdpp-durable-state-underscore-done-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(hyphenPath, SOURCE_B);
+    const resolve = () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    writeFileSync(underscorePath, "");
+    assert.equal(resolve(), hyphenPath);
+
+    new LocalDeviceOutbox({ path: underscorePath }).close();
+    assert.equal(resolve(), hyphenPath);
+
+    seedDeliveredOutbox(underscorePath, SOURCE_A, "delivered");
+    assert.equal(resolve(), hyphenPath);
+    assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
+    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 0);
+  });
+});
+
+for (const shared of [false, true]) {
+  test(shared ? "one empty file under both names does not hide another store" : "an empty old queue does not hide another store", () => {
+    withTempRoot("pdpp-durable-state-underscore-other-store-", (root) => {
+      const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+      const otherPath = join(dirname(underscorePath), "earlier.sqlite");
+      seedOutbox(underscorePath, SOURCE_B);
+      if (shared) linkSync(underscorePath, hyphenPath);
+      seedOutbox(otherPath, SOURCE_A, "waiting-upload");
+
       assert.throws(
         () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-        (error: unknown) =>
-          error instanceof CollectorStateResolutionError && error.code === "legacy_state_migration_failed"
+        (error: unknown) => error instanceof CollectorStateResolutionError &&
+          error.code === "legacy_state_ambiguous" &&
+          error.message.includes("--queue") && error.message.includes(otherPath)
       );
-    } finally {
-      releaseMigrationLock(held);
-    }
+      assert.equal(sourceSummary(otherPath, SOURCE_A), 1);
+    });
+  });
+}
+
+test("a zero-byte old file leaves normal queue discovery in place", () => {
+  withTempRoot("pdpp-durable-state-underscore-zero-", (root) => {
+    const { stateRoot, underscorePath } = underscoreQueueFixture(root);
+    const otherPath = join(dirname(underscorePath), "earlier.sqlite");
+    seedOutbox(otherPath, SOURCE_A, "waiting-upload");
+    writeFileSync(underscorePath, "");
+
+    assert.deepEqual(
+      resolveCollectorQueue({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      { path: otherPath, mustExist: true }
+    );
+    assert.equal(statSync(underscorePath).size, 0);
+  });
+});
+
+test("an orphaned rollback journal does not stop the collector", () => {
+  withTempRoot("pdpp-durable-state-underscore-orphan-rollback-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(hyphenPath, SOURCE_A);
+    const journal = `${underscorePath}-journal`;
+    writeFileSync(journal, "leftover rollback journal");
+
+    assert.equal(
+      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      hyphenPath
+    );
+    assert.equal(readFileSync(journal, "utf8"), "leftover rollback journal");
+  });
+});
+
+test("an orphaned write-ahead log names the two queues and gives a way to start", () => {
+  withTempRoot("pdpp-durable-state-underscore-orphan-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(hyphenPath, SOURCE_A);
+    writeFileSync(`${underscorePath}-wal`, "saved WAL");
+    assert.throws(
+      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      (error: unknown) => error instanceof CollectorStateResolutionError &&
+        error.message.includes(hyphenPath) && error.message.includes(underscorePath) &&
+        error.message.includes("Stop all collectors") &&
+        error.message.includes(`copy of ${underscorePath}-wal`) &&
+        error.message.includes(`--queue '${hyphenPath}'`) &&
+        error.message.includes("Moving the log aside can leave uploads behind.")
+    );
+    assert.equal(readFileSync(`${underscorePath}-wal`, "utf8"), "saved WAL");
+  });
+});
+
+test("opening a selected queue does not recreate it if it has disappeared", () => {
+  withTempRoot("pdpp-durable-state-underscore-disappeared-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(underscorePath, SOURCE_A);
+    const selection = resolveCollectorQueue({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    rmSync(selection.path);
+    assert.throws(() => new LocalDeviceOutbox(selection), /unable to open database file/);
+    assert.equal(existsSync(underscorePath), false);
     assert.equal(existsSync(hyphenPath), false);
-    assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
   });
 });
 
@@ -535,7 +491,7 @@ function underscoreQueueFixture(root: string) {
     sourceInstanceId: SOURCE_A,
     stateRoot,
   });
-  return { hyphenPath, lockPath: `${hyphenPath}.handoff.lock`, stateRoot, underscorePath };
+  return { hyphenPath, stateRoot, underscorePath };
 }
 
 /**
@@ -592,30 +548,16 @@ async function withTempRootAsync<T>(prefix: string, callback: (root: string) => 
 // collector takes the handoff on its first attempt.
 test("a collector killed while it holds the handoff lock does not block the next collector", async () => {
   await withTempRootAsync("pdpp-durable-state-killed-owner-", async (root) => {
-    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    mkdirSync(dirname(lockPath), { recursive: true });
+    const lockPath = join(root, "queue.handoff.lock");
     const owner = await holdHandoffLockInAnotherProcess(lockPath);
     try {
-      assert.throws(
-        () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-        (error: unknown) =>
-          error instanceof CollectorStateResolutionError &&
-          error.code === "legacy_state_migration_failed" &&
-          error.message.includes(lockPath),
-        "a live owner excludes a second collector"
-      );
-      assert.equal(existsSync(hyphenPath), false, "the second collector did not enter the move");
+      assertLockRefusal(() => acquireMigrationLock(lockPath), lockPath);
     } finally {
       await killAndWait(owner);
     }
     assert.equal(existsSync(lockPath), true, "the killed collector left its marker behind");
-
-    assert.equal(
-      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      hyphenPath
-    );
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
+    releaseMigrationLock(acquireMigrationLock(lockPath));
+    assert.equal(existsSync(lockPath), false);
   });
 });
 
@@ -633,25 +575,13 @@ function takeLockLikeReleasedCollector(markerPath: string, pid: number): string 
   return content;
 }
 
-// Released collectors kept the handoff lock as a plain marker file and never
-// take over one that exists. While they can still run, a collector that has the
-// kernel lock must also respect their marker, or both enter the move and the
-// older one's rename replaces the queue the newer one installed.
-test("a collector that is running under a released collector's marker refuses the handoff and installs nothing", () => {
+test("a live released collector’s handoff marker is left untouched", () => {
   withTempRoot("pdpp-durable-state-old-marker-live-", (root) => {
-    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    mkdirSync(dirname(hyphenPath), { recursive: true });
-    // This test process stands in for the running released collector.
+    const lockPath = join(root, "queue.handoff.lock");
     const content = takeLockLikeReleasedCollector(lockPath, process.pid);
 
-    assertLockRefusal(
-      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      lockPath
-    );
-    assert.equal(existsSync(hyphenPath), false, "the new collector did not enter the move");
-    assert.equal(readFileSync(lockPath, "utf8"), content, "the released collector's marker is untouched");
-    assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
+    assertLockRefusal(() => acquireMigrationLock(lockPath), lockPath);
+    assert.equal(readFileSync(lockPath, "utf8"), content);
   });
 });
 
@@ -720,13 +650,11 @@ test("a released collector that finishes while the handoff settles its marker le
 // never removed by a collector that has the kernel lock; the operator is told.
 test("a marker left by a released collector that was killed refuses the handoff and says what to do", () => {
   withTempRoot("pdpp-durable-state-old-marker-", (root) => {
-    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    mkdirSync(dirname(hyphenPath), { recursive: true });
+    const lockPath = join(root, "queue.handoff.lock");
     const content = takeLockLikeReleasedCollector(lockPath, deadPid());
 
     assert.throws(
-      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      () => acquireMigrationLock(lockPath),
       (error: unknown) =>
         error instanceof MigrationLockHeldError &&
         error.message.includes(lockPath) &&
@@ -734,7 +662,6 @@ test("a marker left by a released collector that was killed refuses the handoff 
         error.message.includes("delete"),
     );
     assert.equal(readFileSync(lockPath, "utf8"), content, "the marker is left for the operator");
-    assert.equal(existsSync(hyphenPath), false);
   });
 });
 
@@ -768,23 +695,8 @@ test("two collectors in one process exclude each other and the lock is free agai
   });
 });
 
-// Whichever path refuses a held lock, the operator gets the lock path from one
-// message source.
-test("a held lock on the queue path or the legacy-store path stops with the lock path", () => {
+test("a held lock stops the package-store handoff and names the lock path", () => {
   withTempRoot("pdpp-durable-state-lock-message-", (root) => {
-    const queue = underscoreQueueFixture(join(root, "queue"));
-    seedOutbox(queue.underscorePath, SOURCE_A, "legacy-row");
-    mkdirSync(dirname(queue.lockPath), { recursive: true });
-    const queueLock = acquireMigrationLock(queue.lockPath);
-    try {
-      assertLockRefusal(
-        () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot: queue.stateRoot }),
-        queue.lockPath
-      );
-    } finally {
-      releaseMigrationLock(queueLock);
-    }
-
     const stateRoot = join(root, "store", "user-state");
     const installRoot = join(root, "store", "npx-temp-package");
     const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
@@ -818,56 +730,64 @@ function assertLockRefusal(run: () => unknown, lockPath: string): void {
   );
 }
 
-// A second collector that sees both names of an interrupted or in-progress move
-// must not drop the legacy name itself: the owner is still settling it.
-test("a legacy name that is a link to the canonical queue is dropped only under the handoff lock", () => {
-  withTempRoot("pdpp-durable-state-underscore-link-locked-", (root) => {
-    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    linkSync(underscorePath, hyphenPath);
-    const owner = acquireMigrationLock(lockPath);
-
-    try {
-      assert.throws(
-        () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-        (error: unknown) =>
-          error instanceof CollectorStateResolutionError && error.code === "legacy_state_migration_failed"
-      );
-    } finally {
-      releaseMigrationLock(owner);
-    }
-    assert.equal(existsSync(underscorePath), true, "the legacy name is still there for the owner to settle");
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
-  });
-});
-
-test("a legacy name that disappears right after the canonical name was linked finishes the move once the canonical queue checks out", {
-  skip: process.platform === "win32" ? "Windows lets nobody remove the name of a queue that is held open for the move" : false,
-}, () => {
-  withTempRoot("pdpp-durable-state-underscore-link-gone-", (root) => {
+test("two names for one queue keep the name that has uploads in its journal", () => {
+  withTempRoot("pdpp-durable-state-underscore-alias-", (root) => {
     const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-
-    const resolved = captureStderr(() =>
-      resolveCollectorQueuePath({
-        afterUnderscoreQueueLink: () => rmSync(underscorePath),
-        connectorId: "claude-code",
-        sourceInstanceId: SOURCE_A,
-        stateRoot,
-      })
-    );
-
-    assert.equal(resolved.result, hyphenPath);
-    assert.equal(resolved.stderr, "");
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
+    seedOutbox(underscorePath, SOURCE_A, "main-file");
+    useWriteAheadLog(underscorePath);
+    linkSync(underscorePath, hyphenPath);
+    const writer = new LocalDeviceOutbox({ path: underscorePath });
+    try {
+      enqueueRow(writer, "journal-only");
+      assert.ok(statSync(`${underscorePath}-wal`).size > 0);
+      const selection = resolveCollectorQueue({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+      assert.deepEqual(selection, { path: underscorePath, mustExist: true });
+      assert.equal(sourceSummary(selection.path, SOURCE_A), 2);
+      assert.equal(existsSync(hyphenPath), true);
+      assert.equal(existsSync(underscorePath), true);
+    } finally {
+      writer.close();
+    }
   });
 });
 
-// The empty-canonical rule ("an empty canonical file is not allowed to hide" a
-// legacy store, below) applies to an underscore-named queue too: an empty
-// hyphen queue cannot be proven authoritative while a file beside it might hold
-// this source's rows. A file that is not SQLite holds none, so it is skipped; a
-// file that cannot be opened might, so resolution fails closed and names it.
+test("two journals for the same queue are preserved and require recovery", () => {
+  withTempRoot("pdpp-durable-state-underscore-alias-logs-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(underscorePath, SOURCE_A);
+    linkSync(underscorePath, hyphenPath);
+    const oldJournal = `${underscorePath}-wal`;
+    const newJournal = `${hyphenPath}-wal`;
+    writeFileSync(oldJournal, "older log");
+    writeFileSync(newJournal, "newer log");
+
+    assert.throws(
+      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      (error: unknown) => error instanceof CollectorStateResolutionError &&
+        error.message.includes(hyphenPath) && error.message.includes(underscorePath) &&
+        error.message.includes("Stop all collectors") &&
+        error.message.includes("Copy each queue name and its log to a separate folder")
+    );
+    assert.equal(readFileSync(oldJournal, "utf8"), "older log");
+    assert.equal(readFileSync(newJournal, "utf8"), "newer log");
+  });
+});
+
+test("a legacy queue candidate that cannot be inspected gives its explicit queue command", () => {
+  withTempRoot("pdpp-durable-state-candidate-unreadable-", (root) => {
+    const { hyphenPath, stateRoot } = underscoreQueueFixture(root);
+    seedOutbox(hyphenPath, SOURCE_B);
+    const candidate = join(dirname(hyphenPath), "unreadable queue.sqlite");
+    writeFileSync(candidate, "SQLite format 3\0");
+
+    assert.throws(
+      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      (error: unknown) => error instanceof CollectorStateResolutionError &&
+        error.code === "legacy_state_unreadable" && error.message.includes(`--queue '${candidate}'`)
+    );
+  });
+});
+
 test("an empty hyphen-named queue beside an underscore-named queue that cannot be opened fails closed", {
   skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX permissions and a non-root user" : false,
 }, () => {
@@ -889,6 +809,7 @@ test("an empty hyphen-named queue beside an underscore-named queue that cannot b
           (error: unknown) =>
             error instanceof CollectorStateResolutionError &&
             error.code === "legacy_state_unreadable" &&
+            error.message.includes(hyphenPath) &&
             error.message.includes(underscorePath)
         )
       );
@@ -932,7 +853,7 @@ function useWriteAheadLog(path: string): void {
   }
 }
 
-test("rows that exist only in an underscore-named queue's write-ahead log survive the rename", () => {
+test("rows that exist only in an underscore-named queue's write-ahead log stay readable after a restart", () => {
   withTempRoot("pdpp-durable-state-underscore-wal-", (root) => {
     const stateRoot = join(root, "state");
     const hyphenPath = canonicalCollectorQueuePath({
@@ -967,15 +888,16 @@ test("rows that exist only in an underscore-named queue's write-ahead log surviv
     copyFileSync(crashed, underscorePath);
     copyFileSync(`${crashed}-wal`, `${underscorePath}-wal`);
 
-    assert.equal(
-      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      hyphenPath
-    );
-    assert.equal(existsSync(underscorePath), false);
-    for (const suffix of ["-wal", "-shm", "-journal"]) {
-      assert.equal(existsSync(`${underscorePath}${suffix}`), false, `no ${suffix} is left under the old name`);
+    const selection = resolveCollectorQueue({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
+    assert.deepEqual(selection, { path: underscorePath, mustExist: true });
+    assert.equal(existsSync(hyphenPath), false);
+    assert.ok(statSync(`${underscorePath}-wal`).size > 0, "selection does not checkpoint the log");
+    const restarted = new LocalDeviceOutbox(selection);
+    try {
+      assert.equal(restarted.get("row-2")?.status, "ready");
+    } finally {
+      restarted.close();
     }
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 2, "the row that was only in the log moved with the queue");
   });
 });
 
@@ -996,20 +918,22 @@ test("an underscore-named queue held open by a running collector is not renamed"
     useWriteAheadLog(underscorePath);
     const running = new LocalDeviceOutbox({ path: underscorePath });
     try {
-      enqueueRow(running, "row-2");
-      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
-      assert.equal(existsSync(hyphenPath), false, "a queue a live process holds is not moved");
-      assert.equal(existsSync(underscorePath), true);
+      const input = { connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot };
+      const selection = resolveCollectorQueue(input);
+      assert.deepEqual(selection, { path: underscorePath, mustExist: true });
+      enqueueRow(running, "late-row");
+      const next = new LocalDeviceOutbox(selection);
+      try {
+        assert.equal(next.get("late-row")?.status, "ready");
+        assert.equal(existsSync(hyphenPath), false);
+      } finally {
+        next.close();
+      }
+      assert.equal(resolveCollectorQueuePath(input), underscorePath);
     } finally {
       running.close();
     }
-    assert.equal(sourceSummary(underscorePath, SOURCE_A), 2, "no row was lost");
-    // Once the collector has exited, the next resolve moves it.
-    assert.equal(
-      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      hyphenPath
-    );
-    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 2);
+    assert.equal(sourceSummary(underscorePath, SOURCE_A), 2);
   });
 });
 

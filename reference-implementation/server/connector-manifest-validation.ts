@@ -1,3 +1,4 @@
+import { nullableTimeField } from "@pdpp/display";
 import { parseFeedRole } from "@pdpp/connector-protocol";
 
 import { BindingDeclarationError, normalizeBindingDeclarations } from "../runtime/binding-declarations.ts";
@@ -117,7 +118,7 @@ export function isOpaqueStringCursorSchema(fieldSchema: unknown): boolean {
 }
 
 export function isRangeQueryableFieldSchema(fieldSchema: unknown): boolean {
-  return isReferenceCompatibleCursorSchema(fieldSchema);
+  return isReferenceCompatibleCursorSchema(nullableTimeField(fieldSchema) ?? fieldSchema);
 }
 
 export function nonNullSchemaTypes(schema: unknown): unknown[] {

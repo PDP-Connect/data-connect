@@ -11,13 +11,13 @@
 
 import {
   bucketStartMsInZone,
-  dayStartMsInZone,
+  zoneRangeBoundMs,
   hourBucketEndMsInZone,
   hourBucketRunStartMsInZone,
   isRealCalendarDay,
   isValidTimeZone,
   nextBucketStartMsInZone,
-  parseStoredInstantMs,
+  parseStoredPlacementMs,
 } from "./zone.ts";
 
 export const EXPLORE_RECORD_BUCKET_GRANULARITIES = ["hour", "day", "week", "month", "quarter", "year"] as const;
@@ -49,6 +49,9 @@ export interface ExploreRecordBucketQueryInput {
 }
 
 export interface ExploreRecordBucketSparseRow {
+  /** Placed extrema can differ from raw text order when days and instants mix. */
+  readonly firstMs?: number;
+  readonly lastMs?: number;
   readonly bucketStart: string | null;
   readonly count: number;
   readonly extentCount: number;
@@ -126,7 +129,7 @@ function normalizeGranularity(raw: ExploreRecordBucketsInput["granularity"]): Ex
 
 /**
  * A `since`/`until` bound as an ISO instant. A bare date is a calendar day in the
- * caller's zone: its first instant for `since`, its last millisecond for `until`.
+ * caller's zone: the start of that day for `since`, the start of the next for `until`.
  */
 function normalizeInstant(raw: string | null | undefined, boundary: "start" | "end", timeZone: string): string | undefined {
   if (raw === null || raw === undefined || raw === "") {
@@ -140,21 +143,13 @@ function normalizeInstant(raw: string | null | undefined, boundary: "start" | "e
       `${boundary === "start" ? "since" : "until"} must be a date that exists (YYYY-MM-DD), got ${value}`
     );
   }
-  const ms = isDay
-    ? boundary === "start"
-      ? dayStartMsInZone(value, timeZone)
-      : nextDayStartMs(value, timeZone) - 1
-    : Date.parse(value);
+  const ms = zoneRangeBoundMs(value, boundary, timeZone);
   if (!Number.isFinite(ms)) {
     throw new InvalidExploreRecordBucketsRequestError(
       `${boundary === "start" ? "since" : "until"} must be a date or date-time`
     );
   }
   return new Date(ms).toISOString();
-}
-
-function nextDayStartMs(day: string, timeZone: string): number {
-  return nextBucketStartMsInZone(dayStartMsInZone(day, timeZone), "day", timeZone);
 }
 
 function normalizeNow(raw: string | null | undefined): string {
@@ -207,8 +202,8 @@ function denseBuckets(
   // The extent's earliest and latest are stored text, and either can be one of the unreadable values: then the walk
   // runs from the first bucket that exists to the last.
   const keys = [...counts.keys()].map((key) => Date.parse(key)).sort((a, b) => a - b);
-  const parsedStartMs = parseStoredInstantMs(first.extentStart);
-  const parsedEndMs = parseStoredInstantMs(first.extentEnd);
+  const parsedStartMs = first.firstMs ?? parseStoredPlacementMs(first.extentStart, timeZone);
+  const parsedEndMs = first.lastMs ?? parseStoredPlacementMs(first.extentEnd, timeZone);
   const extentStartMs = Number.isNaN(parsedStartMs) ? (keys[0] as number) : parsedStartMs;
   const extentEndMs = Number.isNaN(parsedEndMs) ? (keys.at(-1) as number) : parsedEndMs;
   const buckets: ExploreRecordBucket[] = [];
@@ -249,8 +244,10 @@ function denseBuckets(
       cursor = end;
     }
   } else {
-    const endMs = bucketStartMsInZone(extentEndMs, granularity, timeZone);
-    let cursor = bucketStartMsInZone(extentStartMs, granularity, timeZone);
+    // Local dates can go backwards when midnight repeats. A key between the
+    // first and last instants can therefore fall outside their calendar span.
+    const endMs = Math.max(keys.at(-1)!, bucketStartMsInZone(extentEndMs, granularity, timeZone));
+    let cursor = Math.min(keys[0]!, bucketStartMsInZone(extentStartMs, granularity, timeZone));
     while (cursor <= endMs) {
       const next = nextBucketStartMsInZone(cursor, granularity, timeZone);
       if (!(next > cursor)) {
@@ -279,7 +276,7 @@ export async function executeExploreRecordBuckets(
       ? "UTC"
       : String(input.timeZone).trim();
   if (!isValidTimeZone(timeZone)) {
-    throw new InvalidExploreRecordBucketsRequestError("time_zone must be an IANA time zone name such as UTC or America/Chicago");
+    throw new InvalidExploreRecordBucketsRequestError("time_zone must be a time zone name or a fixed offset");
   }
 
   const since = normalizeInstant(input.since, "start", timeZone);

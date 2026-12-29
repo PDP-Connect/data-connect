@@ -2499,6 +2499,17 @@ CREATE TABLE IF NOT EXISTS version_counter (
   PRIMARY KEY(connector_instance_id, stream)
 );
 
+-- One high per UTC day, only for kinds a sync asked to shrink. Even a
+-- server predating this table removes the samples when it clears the kind.
+CREATE TABLE IF NOT EXISTS connector_deletion_peaks (
+  connector_instance_id TEXT NOT NULL,
+  stream TEXT NOT NULL,
+  day TEXT NOT NULL,
+  peak INTEGER NOT NULL,
+  PRIMARY KEY (connector_instance_id, stream, day),
+  FOREIGN KEY (connector_instance_id, stream) REFERENCES version_counter(connector_instance_id, stream) ON DELETE CASCADE
+);
+
 -- Durable structured attention records for the reference operator console.
 -- Scoped per (connector_id, connector_instance_id) so the connector summary
 -- and detail projections only see attention belonging to the connection

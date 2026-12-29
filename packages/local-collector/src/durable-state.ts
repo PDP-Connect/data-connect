@@ -3,6 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import {
+  type BigIntStats,
   chmodSync,
   closeSync,
   existsSync,
@@ -22,7 +23,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome's Node module registry does not yet recognize node:sqlite; Node and tsc resolve the built-in module.
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 /** The operating-system calls a durable sync makes, so a test can stand in another platform. */
 export interface SyncIo {
@@ -74,12 +75,8 @@ export interface CollectorStatePathInput {
   syncIo?: SyncIo | undefined;
   /** Test hook that simulates a crash after the legacy retirement fence commits. */
   afterRetirementFence?: (() => void) | undefined;
-  /** Test hook that simulates another process acting on the queue right after this run linked the canonical name. */
-  afterUnderscoreQueueLink?: (() => void) | undefined;
   /** Test hook that simulates another process creating the canonical queue after the existence check and before the publish. */
   beforeSnapshotPublish?: (() => void) | undefined;
-  /** Test hook that simulates another collector acting on an underscore-named queue just before this run folds it. */
-  beforeUnderscoreQueueFold?: (() => void) | undefined;
   /** Test hook that simulates a legacy collector write after the first snapshot. */
   beforeMigrationReconcile?: (() => void) | undefined;
   /** A queue path supplied by an operator or profile. */
@@ -159,303 +156,109 @@ export function canonicalCollectorQueuePath(input: {
   return join(directory, fileName);
 }
 
-/** SQLite sidecar suffixes that travel with a database file. */
-const QUEUE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
-
-/**
- * Fold a queue's write-ahead log into the main database file so the main file
- * alone holds every committed row, and keep every other connection out until
- * the caller releases it: a row written after the fold would sit in a sidecar
- * of a name the caller is about to drop. The file must already exist: the open
- * uses SQLite's `mode=rw`, which never creates it, so a source another process
- * has just moved away is reported as `missing` instead of being recreated empty.
- * `unprovable` means the fold cannot be proven: the file is not a readable
- * database, another process has it open (a running collector), or a sidecar
- * still has content afterwards. Callers then leave the file where it is.
- */
-function foldAndLockQueue(path: string): { release: () => void } | "missing" | "unprovable" {
-  let db: DatabaseSync | undefined;
-  try {
-    db = new DatabaseSync(`${pathToFileURL(path).href}?mode=rw`);
-    // With this locking mode the file lock the transaction takes is kept until
-    // the connection closes, and it keeps out readers too.
-    db.exec("PRAGMA locking_mode = EXCLUSIVE");
-    db.exec("BEGIN EXCLUSIVE; COMMIT");
-    const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy?: number } | undefined;
-    // The `-shm` index is not used under this lock and holds no rows.
-    const folded =
-      !row?.busy &&
-      ["-wal", "-journal"].every((suffix) => !existsSync(`${path}${suffix}`) || statSync(`${path}${suffix}`).size === 0);
-    if (folded) {
-      const held = db;
-      db = undefined;
-      return { release: () => held.close() };
-    }
-    return "unprovable";
-  } catch {
-    return existsSync(path) ? "unprovable" : "missing";
-  } finally {
-    db?.close();
-  }
+interface CollectorQueueSelection {
+  path: string;
+  mustExist: boolean;
 }
 
-/**
- * One-time migration of a queue file named before connector ids were manifest
- * keys. An older collector named the queue with the underscore spelling
- * (`claude_code.<source>.sqlite`); the same queue is now
- * `claude-code.<source>.sqlite`. When only the underscore-named file exists, its
- * write-ahead log is first folded into the main file, so the main file is
- * complete on its own, and then the main file is renamed. Empty sidecars left
- * behind are removed. If the fold cannot be proven (the file is held by a
- * running collector, or unreadable), nothing is renamed and no row is lost.
- * When the hyphen-named file exists it is authoritative and the
- * underscore-named file is left untouched; if that file still holds pending
- * rows for the source, every run warns with the path to deliver them from.
- * A second run finds nothing to do, and nothing reads the old spelling
- * anywhere else.
- *
- * Two collectors can start together and both see the legacy file and no
- * canonical one, so the checks alone do not make the move safe. One process
- * owns the move through the same handoff lock as {@link migrateLegacyStore};
- * a second one stops with a named error. Every change to the legacy or
- * canonical name, including dropping the old name after a link, happens under
- * that lock; outside it this function only reads and warns.
- *
- * The lock binds only collectors that run this code. An older collector does
- * not take it, and this code does not make that collector's own migration safe:
- * its check-then-rename can still replace the canonical file. What the steps
- * below do is limit this code's own damage when something outside the lock
- * changes the state under it: the legacy file is opened without creating it,
- * and the canonical name is installed with a hard link, which fails when the
- * name exists instead of replacing the file there.
- */
-function migrateUnderscoreSpelledQueue(
+function queueNameConflict(
   canonicalPath: string,
-  connectorId: string | null | undefined,
-  sourceInstanceId: string,
-  stateRoot: string,
-  hooks: { afterLink?: (() => void) | undefined; beforeFold?: (() => void) | undefined } = {}
-): void {
-  const trimmed = connectorId?.trim();
-  if (!trimmed?.includes("-")) {
-    return;
-  }
-  const legacyPath = canonicalCollectorQueuePath({
-    connectorId: trimmed.replaceAll("-", "_"),
-    sourceInstanceId,
-    stateRoot,
-  });
-  if (legacyPath === canonicalPath || !existsSync(legacyPath)) {
-    return;
-  }
-  // Two different files: nothing to change, only to report. When both names are
-  // one file a move is unfinished, and only the lock owner may finish it.
-  if (existsSync(canonicalPath) && !isSameFile(canonicalPath, legacyPath)) {
-    settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
-    return;
-  }
-  const lockPath = `${canonicalPath}.handoff.lock`;
-  let lock: MigrationLock;
-  try {
-    lock = acquireMigrationLock(lockPath);
-  } catch (error) {
-    if (error instanceof CollectorStateResolutionError) {
-      throw error;
-    }
-    // biome-ignore lint/style/useErrorCause: CollectorStateResolutionError forwards the cause through its custom constructor.
-    throw new CollectorStateResolutionError(
-      "legacy_state_migration_failed",
-      `could not take the lock to move the legacy queue ${legacyPath} to ${canonicalPath}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    );
-  }
-  try {
-    moveUnderscoreSpelledQueue(canonicalPath, legacyPath, sourceInstanceId, hooks);
-  } finally {
-    releaseMigrationLock(lock);
-  }
-}
-
-function moveUnderscoreSpelledQueue(
-  canonicalPath: string,
-  legacyPath: string,
-  sourceInstanceId: string,
-  hooks: { afterLink?: (() => void) | undefined; beforeFold?: (() => void) | undefined }
-): void {
-  // The state the caller checked may have changed before the lock was taken.
-  if (!existsSync(legacyPath)) {
-    requireQueueAtCanonicalPath(canonicalPath, legacyPath);
-    return;
-  }
-  if (existsSync(canonicalPath)) {
-    settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
-    return;
-  }
-  hooks.beforeFold?.();
-  const fold = foldAndLockQueue(legacyPath);
-  if (fold === "missing") {
-    requireQueueAtCanonicalPath(canonicalPath, legacyPath);
-    return;
-  }
-  if (fold === "unprovable") {
-    return;
-  }
-  let held = true;
-  // Windows cannot remove a file that is still open here, neither a sidecar nor
-  // a name of the queue. There the sidecars go once the queue is released.
-  const removesOpenFiles = process.platform !== "win32";
-  const release = () => {
-    if (held) {
-      held = false;
-      fold.release();
-      if (!removesOpenFiles) {
-        dropRowlessSidecars(legacyPath);
-      }
-    }
-  };
-  try {
-    if (removesOpenFiles) {
-      for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
-        rmSync(`${legacyPath}${suffix}`, { force: true });
-      }
-    }
-    try {
-      linkSync(legacyPath, canonicalPath);
-    } catch (error) {
-      release();
-      if (isAlreadyExistsError(error)) {
-        settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
-        return;
-      }
-      if (isNotFoundError(error)) {
-        requireQueueAtCanonicalPath(canonicalPath, legacyPath);
-        return;
-      }
-      throw error;
-    }
-    hooks.afterLink?.();
-    if (isSameFile(canonicalPath, legacyPath)) {
-      if (!removesOpenFiles) {
-        release();
-      }
-      try {
-        unlinkSync(legacyPath);
-        return;
-      } catch (error) {
-        if (!isNotFoundError(error)) {
-          throw error;
-        }
-      }
-    } else if (existsSync(legacyPath)) {
-      throw new CollectorStateResolutionError(
-        "legacy_state_migration_failed",
-        `the canonical queue ${canonicalPath} is not the legacy queue ${legacyPath} that was moved to it; the legacy queue was left in place`
-      );
-    }
-    // The old name was dropped by someone else. The move is complete only if the
-    // canonical queue is a usable queue.
-    release();
-    requireQueueAtCanonicalPath(canonicalPath, legacyPath);
-  } finally {
-    release();
-  }
-}
-
-/**
- * Remove the sidecars that a released queue left behind. One that holds rows, or
- * that another process has opened since the release, stays.
- */
-function dropRowlessSidecars(path: string): void {
-  for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
-    const sidecar = `${path}${suffix}`;
-    try {
-      // The `-shm` index holds no rows.
-      if (suffix === "-shm" || statSync(sidecar).size === 0) {
-        rmSync(sidecar, { force: true });
-      }
-    } catch {
-      // Gone already, or in use.
-    }
-  }
-}
-
-/**
- * A legacy queue beside the canonical one is left alone and reported, with one
- * exception: when both names are the same file, a move that linked the new
- * name was interrupted before it dropped the old one. Dropping it finishes
- * that move and loses nothing. Call it holding the handoff lock whenever the
- * two names can be one file.
- */
-function settleLegacyQueueBesideCanonical(canonicalPath: string, legacyPath: string, sourceInstanceId: string): void {
-  if (isSameFile(canonicalPath, legacyPath)) {
-    rmSync(legacyPath, { force: true });
-    return;
-  }
-  warnLegacyQueuePending({
-    canonicalPath,
-    legacyPath,
-    situation: `the legacy queue ${legacyPath} exists beside the canonical local collector queue ${canonicalPath}`,
-    sourceInstanceId,
-  });
-}
-
-/**
- * The legacy queue is gone. That is a finished move only when a usable queue now
- * sits at the canonical path: another collector moved it there. Anything else
- * means the rows are not where they should be, and the run must say so.
- */
-function requireQueueAtCanonicalPath(canonicalPath: string, legacyPath: string): void {
-  if (existsSync(canonicalPath) && isSqliteDatabase(canonicalPath) && hasOutboxTable(canonicalPath)) {
-    return;
-  }
-  throw new CollectorStateResolutionError(
-    "legacy_state_migration_failed",
-    `the legacy queue ${legacyPath} disappeared while it was being moved, and there is no usable queue at ${canonicalPath}`
+  oldPath: string,
+  reason: string,
+  action: string,
+  cause?: unknown
+): CollectorStateResolutionError {
+  return new CollectorStateResolutionError(
+    "legacy_state_unreadable",
+    `The collector queue ${canonicalPath} and the older queue ${oldPath} need attention. ${reason} ${action}`,
+    { cause }
   );
 }
 
-function isSameFile(first: string, second: string): boolean {
-  try {
-    const a = statSync(first);
-    const b = statSync(second);
-    return a.dev === b.dev && a.ino === b.ino;
-  } catch {
-    return false;
-  }
+function hasQueueLog(path: string, suffix: "-wal" | "-journal"): boolean {
+  return (statSync(`${path}${suffix}`, { throwIfNoEntry: false })?.size ?? 0) > 0;
 }
 
-function hasOutboxTable(path: string): boolean {
-  let db: DatabaseSync | undefined;
+/** Choose a queue without moving either name or separating it from its SQLite journal. */
+function selectExistingQueueName(
+  canonicalPath: string,
+  canonical: BigIntStats | undefined,
+  oldPath: string,
+  sourceInstanceId: string
+): string | undefined {
+  const useOld = `Run with --queue ${shellQuote(oldPath)} to open the older queue.`;
+  const useNew = `Stop all collectors and keep a copy of ${oldPath}-wal. Then run with --queue ${shellQuote(canonicalPath)} or move the log aside. Moving the log aside can leave uploads behind.`;
+  let old: BigIntStats | undefined;
+  let oldWal: boolean;
   try {
-    db = new DatabaseSync(path, { readOnly: true });
-    db.exec("PRAGMA busy_timeout = 5000");
-    return Boolean(
-      db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'local_device_outbox'").get()
-    );
-  } catch {
-    return false;
-  } finally {
-    db?.close();
+    old = statSync(oldPath, { bigint: true, throwIfNoEntry: false });
+    oldWal = hasQueueLog(oldPath, "-wal");
+  } catch (cause) {
+    throw queueNameConflict(canonicalPath, oldPath, "The older queue could not be checked.", useOld, cause);
   }
+  if (!old?.isFile()) {
+    // Only a write-ahead log can hold committed changes absent from its database.
+    if (oldWal) {
+      throw queueNameConflict(canonicalPath, oldPath, "The older queue’s write-ahead log may hold uploads.", useNew);
+    }
+    return undefined;
+  }
+  if (canonical && old.dev === canonical.dev && old.ino === canonical.ino) {
+    const oldJournal = oldWal || hasQueueLog(oldPath, "-journal");
+    const canonicalJournal = hasQueueLog(canonicalPath, "-wal") || hasQueueLog(canonicalPath, "-journal");
+    if (oldJournal && canonicalJournal) {
+      throw queueNameConflict(
+        canonicalPath,
+        oldPath,
+        "Both names for the same queue have journals that may hold uploads.",
+        "Stop all collectors. Copy each queue name and its log to a separate folder, then use --queue to recover uploads from each copy."
+      );
+    }
+    // Use the only name with a journal, or the older name if neither has a journal.
+    return canonicalJournal ? canonicalPath : oldPath;
+  }
+  if (canonical && containsSourceRows(canonicalPath, sourceInstanceId)) {
+    warnLegacyQueuePending({
+      canonicalPath,
+      legacyPath: oldPath,
+      situation: `the legacy queue ${oldPath} exists beside the canonical local collector queue ${canonicalPath}`,
+      sourceInstanceId,
+      includeDeadLetters: true,
+    });
+    return canonicalPath;
+  }
+
+  let sqlite: boolean;
+  let unfinished = 0;
+  try {
+    sqlite = isSqliteDatabase(oldPath);
+    if (sqlite) {
+      if (!canonical) return oldPath;
+      unfinished = countPendingSourceRows(oldPath, sourceInstanceId, true);
+    }
+  } catch (cause) {
+    throw queueNameConflict(canonicalPath, oldPath, "The older queue may hold unread uploads.", useOld, cause);
+  }
+  if (!sqlite && oldWal) {
+    throw queueNameConflict(canonicalPath, oldPath, "The older queue’s write-ahead log may hold uploads.", useNew);
+  }
+  if (unfinished > 0) {
+    throw queueNameConflict(canonicalPath, oldPath, "The older queue still holds uploads for this source.", useOld);
+  }
+  return undefined;
 }
 
-/**
- * Resolve the local collector's durable outbox path.
- *
- * Explicit paths are returned before any default lookup. For an unconfigured
- * source-aware default, the resolver first uses the canonical user-state path,
- * then looks through a small set of known legacy roots. A stable legacy store
- * is used in place; a package-local legacy store is reconciled into a
- * consistent SQLite snapshot, retires the migrated source in the old
- * database, and installs the snapshot at the canonical path. Old pathnames
- * are never removed, except that an underscore-spelled queue file is renamed
- * once to its hyphen name (see {@link migrateUnderscoreSpelledQueue}).
- */
+/** Resolve the collector's queue path without opening it for collection. */
 export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): string {
+  return resolveCollectorQueue(input).path;
+}
+
+/** Select a queue and tell the caller whether an open may create it. */
+export function resolveCollectorQueue(input: CollectorStatePathInput = {}): CollectorQueueSelection {
   const { configuredPath, configuredPathIsExplicit } = input;
   const isExplicit = configuredPathIsExplicit ?? Boolean(configuredPath?.trim());
   if (isExplicit && typeof configuredPath === "string") {
-    return configuredPath;
+    return { path: configuredPath, mustExist: false };
   }
 
   const stateRoot = input.stateRoot ?? defaultCollectorStateRoot();
@@ -471,42 +274,22 @@ export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): 
   });
   const sourceInstanceId = input.sourceInstanceId?.trim();
   if (!sourceInstanceId) {
-    return canonicalPath;
+    return { path: canonicalPath, mustExist: existsSync(canonicalPath) };
   }
 
-  migrateUnderscoreSpelledQueue(
-    canonicalPath,
-    input.connectorId,
-    sourceInstanceId,
-    stateRoot,
-    { afterLink: input.afterUnderscoreQueueLink, beforeFold: input.beforeUnderscoreQueueFold }
-  );
-
-  if (existsSync(canonicalPath)) {
-    // A fully installed canonical copy is authoritative. If it is an empty
-    // database while another legacy store has rows, fail closed rather than
-    // turning an interrupted/manual initialization into silent data loss.
-    if (containsSourceRows(canonicalPath, sourceInstanceId)) {
-      return canonicalPath;
-    }
-    const legacyMatches = findMatchingLegacyStores({
-      canonicalPath,
-      roots: legacyRoots({
-        extraRoots: input.legacyRoots,
-        historicalStableDirectory,
-        packageDataRoot: packageDataRoot(input.moduleUrl),
-        stateDirectory,
-        stateRoot,
-      }),
-      sourceInstanceId,
-    });
-    if (legacyMatches.length > 0) {
-      throw ambiguousLegacyState(canonicalPath, legacyMatches, sourceInstanceId);
-    }
-    return canonicalPath;
+  const connectorId = input.connectorId?.trim();
+  const oldPath = connectorId?.includes("-")
+    ? canonicalCollectorQueuePath({ connectorId: connectorId.replaceAll("-", "_"), sourceInstanceId, stateRoot })
+    : undefined;
+  const canonical = statSync(canonicalPath, { bigint: true, throwIfNoEntry: false });
+  const selected = oldPath ? selectExistingQueueName(canonicalPath, canonical, oldPath, sourceInstanceId) : undefined;
+  const existingPath = selected ?? (canonical ? canonicalPath : undefined);
+  if (existingPath && containsSourceRows(existingPath, sourceInstanceId)) {
+    return { path: existingPath, mustExist: true };
   }
 
   const matches = findMatchingLegacyStores({
+    excludePath: oldPath,
     canonicalPath,
     roots: legacyRoots({
       extraRoots: input.legacyRoots,
@@ -517,21 +300,20 @@ export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): 
     }),
     sourceInstanceId,
   });
-  if (matches.length === 0) {
-    return canonicalPath;
+  // An already installed queue with no rows for this source must not hide work in another store.
+  if ((existingPath && matches.length > 0) || matches.length > 1) {
+    throw ambiguousLegacyState(existingPath ?? canonicalPath, matches, sourceInstanceId);
   }
-  if (matches.length > 1) {
-    throw ambiguousLegacyState(canonicalPath, matches, sourceInstanceId);
-  }
+  if (existingPath) return { path: existingPath, mustExist: true };
 
   const [legacyPath] = matches;
   if (!legacyPath) {
-    return canonicalPath;
+    return { path: canonicalPath, mustExist: false };
   }
   if (isWithin(stateDirectory, legacyPath)) {
-    return legacyPath;
+    return { path: legacyPath, mustExist: true };
   }
-  return migrateLegacyStore(
+  const path = migrateLegacyStore(
     legacyPath,
     canonicalPath,
     sourceInstanceId,
@@ -542,6 +324,7 @@ export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): 
     input.afterFenceCommit,
     input.syncIo
   );
+  return { path, mustExist: true };
 }
 
 function legacyRoots(input: {
@@ -573,6 +356,7 @@ function packageDataRoot(moduleUrl?: string | URL): string {
 
 function findMatchingLegacyStores(input: {
   canonicalPath: string;
+  excludePath?: string | undefined;
   roots: readonly string[];
   sourceInstanceId: string;
 }): string[] {
@@ -580,7 +364,7 @@ function findMatchingLegacyStores(input: {
   const seen = new Set<string>();
   for (const root of input.roots) {
     for (const candidate of candidateFiles(root)) {
-      if (candidate === input.canonicalPath || seen.has(candidate)) {
+      if (candidate === input.canonicalPath || candidate === input.excludePath || seen.has(candidate)) {
         continue;
       }
       seen.add(candidate);
@@ -669,7 +453,7 @@ function containsSourceRows(path: string, sourceInstanceId: string): boolean {
     // biome-ignore lint/style/useErrorCause: CollectorStateResolutionError forwards the cause through its custom constructor.
     throw new CollectorStateResolutionError(
       "legacy_state_unreadable",
-      `could not inspect legacy local collector state candidate ${path}`,
+      `could not inspect legacy local collector state candidate ${path}. To select it explicitly, run with --queue ${shellQuote(path)}.`,
       { cause: error }
     );
   } finally {
@@ -916,12 +700,13 @@ function warnLegacyQueuePending(input: {
   legacyPath: string;
   situation: string;
   sourceInstanceId: string;
+  includeDeadLetters?: boolean;
 }): void {
   const prefix = `warning: ${input.situation} for source '${input.sourceInstanceId}'. The legacy queue was left writable and was not merged or deleted.`;
   const deliver = `run with --queue ${input.legacyPath} to deliver them`;
   let pending: number;
   try {
-    pending = countPendingSourceRows(input.legacyPath, input.sourceInstanceId);
+    pending = countPendingSourceRows(input.legacyPath, input.sourceInstanceId, input.includeDeadLetters);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     process.stderr.write(
@@ -935,7 +720,7 @@ function warnLegacyQueuePending(input: {
   process.stderr.write(`${prefix} It holds ${pending} pending row(s) for this source; ${deliver}.\n`);
 }
 
-function countPendingSourceRows(path: string, sourceInstanceId: string): number {
+function countPendingSourceRows(path: string, sourceInstanceId: string, includeDeadLetters = false): number {
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(path, { readOnly: true });
@@ -948,7 +733,8 @@ function countPendingSourceRows(path: string, sourceInstanceId: string): number 
     }
     const row = db
       .prepare(
-        "SELECT COUNT(*) AS pending FROM local_device_outbox WHERE source_instance_id = ? AND status IN ('ready', 'leased')"
+        `SELECT COUNT(*) AS pending FROM local_device_outbox WHERE source_instance_id = ?
+          AND status IN ('ready', 'leased'${includeDeadLetters ? ", 'dead_letter'" : ""})`
       )
       .get(sourceInstanceId);
     return Number(row?.pending ?? 0);
@@ -1615,13 +1401,14 @@ function sqlStringLiteral(value: string): string {
 }
 
 function ambiguousLegacyState(
-  canonicalPath: string,
+  queuePath: string,
   matches: readonly string[],
   sourceInstanceId: string
 ): CollectorStateResolutionError {
+  const options = matches.map((path) => `--queue ${shellQuote(path)}`).join(" or ");
   return new CollectorStateResolutionError(
     "legacy_state_ambiguous",
-    `ambiguous local collector state for source '${sourceInstanceId}': ${matches.length} nonempty legacy stores match; pass --queue explicitly. Canonical path is ${canonicalPath}`
+    `More than one queue could be used for source '${sourceInstanceId}'. The default path is ${queuePath}. Run with ${options} to open a queue with saved rows.`
   );
 }
 

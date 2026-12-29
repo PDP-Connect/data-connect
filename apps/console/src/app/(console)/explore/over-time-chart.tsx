@@ -20,7 +20,7 @@
 import { countWords } from "@pdpp/display/plain-words";
 import { Button } from "../components/button.tsx";
 import { chartPointerIndex } from "./chart-pointer.ts";
-import { type PointerEvent, useCallback, useMemo, useRef, useState } from "react";
+import { memo, type PointerEvent, useCallback, useMemo, useRef, useState } from "react";
 import {
   type Bucket,
   type BucketSeries,
@@ -170,6 +170,8 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
     if (event.pointerId !== pointerId.current || !pointerDrag.current) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const end = chartPointerIndex(event.clientX, rect.left, rect.width, buckets.length);
+    // Inside the same end bar the span has not changed: no new drag object, so no redraw.
+    if (end === pointerDrag.current.end) return;
     pointerDrag.current = { ...pointerDrag.current, end };
     setDrag(pointerDrag.current);
   };
@@ -205,26 +207,44 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
       : `${bucketLabel(loB, granularity, timeZone)} – ${bucketLabel(hiB, granularity, timeZone)}`;
   }, [drag, buckets, granularity, timeZone]);
 
-  const enoughBuckets = granularity === "day"
-    ? rawBuckets.filter((bucket) => bucket.count > 0).length >= 7
-    : buckets.filter((bucket) => bucket.count > 0).length >= 2;
+  const enoughBuckets = useMemo(
+    () =>
+      granularity === "day"
+        ? rawBuckets.filter((bucket) => bucket.count > 0).length >= 7
+        : buckets.filter((bucket) => bucket.count > 0).length >= 2,
+    [granularity, rawBuckets, buckets]
+  );
+
+  // The written labels depend only on the series, the zone and the language, never on hover, drag or
+  // selection, so a pointer step reuses them instead of writing every date and count again.
+  const barLabels = useMemo(
+    () =>
+      enoughBuckets
+        ? buckets.map((bucket) => `${bucketLabel(bucket, granularity, timeZone)} · ${countWords(bucket.count, RECORDS, language)}`)
+        : [],
+    [enoughBuckets, buckets, granularity, timeZone, language]
+  );
+  const peakLabel = useMemo(() => countWords(maxCount, RECORDS, language), [maxCount, language]);
+  const unplacedLabel = useMemo(() => (unplaced ? countWords(unplaced, RECORDS, language) : null), [unplaced, language]);
+
   if (!enoughBuckets) {
     return null;
   }
 
   const dragLo = drag ? Math.min(drag.start, drag.end) : null;
   const dragHi = drag ? Math.max(drag.start, drag.end) : null;
+  const heading = chartHeading(granularity, since, until, timeZone, exploreNow, language);
 
   return (
     <div className="rr-x-chart">
       <div className="rr-x-chart__head">
-        <span className="rr-x-chart__caption">{chartHeading(granularity, since, until, timeZone, exploreNow, language)}</span>
-        <span className="rr-x-chart__total">Peak: {countWords(maxCount, RECORDS, language)}</span>
+        <span className="rr-x-chart__caption">{heading}</span>
+        <span className="rr-x-chart__total">Peak: {peakLabel}</span>
       </div>
-      {unplaced ? (
+      {unplacedLabel ? (
         // Records whose date could not be read are in no bar: said, not hidden.
         <div className="rr-x-chart__gap">
-          {countWords(unplaced, RECORDS, language)} without a usable date
+          {unplacedLabel} without a usable date
         </div>
       ) : null}
       {/* The band groups the bars; each bar is a button (or a static slot when
@@ -232,7 +252,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
           focus+context band — the whole distribution stays visible. */}
       {/* biome-ignore lint/a11y/useSemanticElements: a chart band is an ARIA grouping of bars, not a form fieldset; role="group" with an aria-label is the correct semantic. */}
       <div
-        aria-label={`${chartHeading(granularity, since, until, timeZone, exploreNow, language)}${brushable ? ", brush to filter" : ""}`}
+        aria-label={`${heading}${brushable ? ", brush to filter" : ""}`}
         className={["rr-x-chart__band", brushable ? "is-brushable" : ""].filter(Boolean).join(" ")}
         onPointerLeave={() => {
           setHovered(null);
@@ -248,19 +268,18 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
       >
         {buckets.map((bucket, i) => (
           <ChartBar
+            ariaLabel={barLabels[i] ?? ""}
             brushable={brushable}
-            bucket={bucket}
-            granularity={granularity}
+            count={bucket.count}
             hovered={hovered === i}
             inDrag={dragLo !== null && dragHi !== null && i >= dragLo && i <= dragHi}
+            index={i}
             key={bucket.key}
-            language={language}
             maxCount={maxCount}
-            onClick={() => onBarClick(i)}
-            onPointerDown={event => onPointerDown(i, event)}
-            onPointerEnter={() => onPointerEnterBar(i)}
+            onBarClick={onBarClick}
+            onPointerDown={onPointerDown}
+            onPointerEnter={onPointerEnterBar}
             selected={selectedIndices.has(i)}
-            timeZone={timeZone}
           />
         ))}
       </div>
@@ -277,42 +296,41 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
 const RECORDS = { one: "record", other: "records" };
 
 interface ChartBarProps {
+  /** The bar's day and count, written once per series, zone and language by the chart. */
+  ariaLabel: string;
   brushable: boolean;
-  bucket: Bucket;
-  granularity: BucketSeries["granularity"];
-  timeZone: string;
+  count: number;
   hovered: boolean;
   inDrag: boolean;
+  index: number;
   maxCount: number;
-  language: string;
-  onClick: () => void;
-  onPointerDown: (event: PointerEvent) => void;
-  onPointerEnter: () => void;
+  /** The chart's current click handler: it changes with the selection, so a click always reads the latest one. */
+  onBarClick: (index: number) => void;
+  onPointerDown: (index: number, event: PointerEvent) => void;
+  onPointerEnter: (index: number) => void;
   selected: boolean;
 }
 
-function ChartBar({
-  bucket,
+/** Memoized: a hover or drag step redraws only the bars whose hover, drag or selection state changed. */
+const ChartBar = memo(function ChartBar({
+  ariaLabel,
   brushable,
-  granularity,
+  count,
   hovered,
   inDrag,
-  language,
+  index,
   maxCount,
-  onClick,
+  onBarClick,
   onPointerDown,
   onPointerEnter,
   selected,
-  timeZone,
 }: ChartBarProps) {
   // Height by relative intensity over true totals. An empty bucket renders as a
   // faint baseline tick (a present, visible zero — never a gap).
-  const ratio = maxCount > 0 ? bucket.count / maxCount : 0;
-  const label = bucketLabel(bucket, granularity, timeZone);
-  const ariaLabel = `${label} · ${countWords(bucket.count, RECORDS, language)}`;
+  const ratio = maxCount > 0 ? count / maxCount : 0;
   const className = [
     "rr-x-chart__bar",
-    bucket.count === 0 ? "is-empty" : "",
+    count === 0 ? "is-empty" : "",
     selected ? "is-selected" : "",
     inDrag ? "is-dragging" : "",
     hovered ? "is-hovered" : "",
@@ -338,14 +356,15 @@ function ChartBar({
   return (
     <Button tone="link"
       aria-label={ariaLabel}
+      aria-pressed={selected}
       className={className}
-      onClick={onClick}
-      onPointerDown={onPointerDown}
-      onPointerEnter={onPointerEnter}
+      onClick={() => onBarClick(index)}
+      onPointerDown={event => onPointerDown(index, event)}
+      onPointerEnter={() => onPointerEnter(index)}
       title={ariaLabel}
       type="button"
     >
       {fill}
     </Button>
   );
-}
+});

@@ -727,3 +727,102 @@ test("the visible browser way stays labeled when the other way is hidden or alre
   assert.equal(browser?.collisionWay?.title, "From your signed-in browser");
   assert.equal(browser?.accountCount, 0);
 });
+
+// Ranking a row reads its display name once; a getter counts each ranking without changing the row.
+// Read the count straight after the search, before any assertion reads the names.
+function countedRows(rows: readonly import("./add-source-list-model.ts").AddSourceRow[]) {
+  const counter = { ranks: 0 };
+  const counted = rows.map((row) => {
+    const copy = { ...row };
+    const { displayName } = row;
+    Object.defineProperty(copy, "displayName", { enumerable: true, get: () => { counter.ranks += 1; return displayName; } });
+    return copy;
+  });
+  return { counted, counter };
+}
+function finderRow(displayName: string, extra: Partial<import("./add-source-list-model.ts").AddSourceRow> = {}) {
+  const [first] = build().rows;
+  assert.ok(first);
+  return { ...first, publicTier: "supported" as const, serviceName: null, way: undefined, method: null, connectorKey: `k-${displayName}-${extra.way?.title ?? ""}`, displayName, ...extra };
+}
+
+test("a nonempty query ranks each row once and orders exact, prefix and substring matches with ties in input order", () => {
+  const rows = [
+    finderRow("Notebook"), // name contains the query: 3
+    finderRow("Note"), // exact name: 4
+    finderRow("Keynote"), // name contains the query: 3
+    finderRow("Plain", { way: { title: "Note", summary: "s" } }), // exact way: 2
+    finderRow("Other", { way: { title: "Take notes", summary: "s" } }), // way contains the query: 1
+    finderRow("NOTE"), // exact name, later in input: 4
+    finderRow("Zed", { method: "Notes app" }), // matches by method only: 0
+    finderRow("Unrelated"),
+  ];
+  const { counted, counter } = countedRows(rows);
+  const model = { ...build(), rows: counted, blocked: [] };
+  const result = searchAddSourceList(model, "  Note ");
+  const ranks = counter.ranks;
+  // Changed expression: scoreOf(row), read by the filter and by the sort.
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.deepEqual(result.rows.map((row) => row.displayName), ["Note", "NOTE", "Notebook", "Keynote", "Plain", "Other", "Zed"]);
+  }
+  assert.equal(ranks, rows.length, "each candidate is ranked once for the query");
+});
+
+test("an empty query keeps every shown row in model order, projected, without ranking", () => {
+  const rows = [
+    finderRow("Bravo"),
+    finderRow("Alpha", { publicTier: "development", accountCount: 1, hasKnownAccounts: true, accountHref: "/data-sources/x" }),
+    finderRow("Charlie", { publicTier: "development", accountCount: 0, hasKnownAccounts: false }),
+    finderRow("Delta", { group: "file" }),
+  ];
+  const { counted, counter } = countedRows(rows);
+  const model = { ...build(), rows: counted, blocked: [] };
+  for (const query of ["", "   "]) {
+    counter.ranks = 0;
+    // Branch: `if (!needle)` in matchingRows.
+    const result = searchAddSourceList(model, query);
+    const ranks = counter.ranks;
+    assert.equal(result.kind, "rows");
+    if (result.kind !== "rows") continue;
+    assert.deepEqual(result.rows.map((row) => row.displayName), ["Bravo", "Alpha", "Delta"], "a hidden tier with no account is left out");
+    assert.deepEqual(result.rows[1]?.action, { href: "/data-sources/x", label: "View accounts" }, "the switch-off projection still applies");
+    // No ranking or sorting: three name reads are the empty-name check on the three shown rows,
+    // and one is the copy the switch-off projection makes of Alpha.
+    assert.equal(ranks, 4);
+  }
+  // A row with an empty name ranked first under the old sort; it still comes first.
+  const withEmpty = { ...model, rows: [finderRow("Bravo"), finderRow("", { serviceName: "" }), finderRow("Alpha")] };
+  const first = searchAddSourceList(withEmpty, "");
+  assert.equal(first.kind, "rows");
+  if (first.kind === "rows") assert.deepEqual(first.rows.map((row) => row.displayName), ["", "Bravo", "Alpha"]);
+});
+
+test("an empty catalog gives an empty list with no query and no-match with one", () => {
+  const empty = { ...build(), rows: [], blocked: [] };
+  assert.deepEqual(searchAddSourceList(empty, ""), { blocked: [], kind: "rows", rows: [] });
+  assert.deepEqual(searchAddSourceList(empty, "acme"), { kind: "no-match", query: "acme" });
+});
+
+test("the hidden-match check reuses the scores of the match pass", () => {
+  const rows = ["Acme Mail", "Acme Files", "Other"].map((name) => finderRow(name, { publicTier: "development", accountCount: 0, hasKnownAccounts: false }));
+  const { counted, counter } = countedRows(rows);
+  const model = { ...build(), rows: counted, blocked: [] };
+  // Changed expression: scoreOf(row) in the hidden check.
+  assert.deepEqual(searchAddSourceList(model, "acme"), { kind: "hidden", query: "acme" });
+  assert.ok(counter.ranks <= rows.length, `ranked ${counter.ranks} times for ${rows.length} rows`);
+  counter.ranks = 0;
+  assert.deepEqual(searchAddSourceList(model, "zzz"), { kind: "no-match", query: "zzz" });
+  assert.ok(counter.ranks <= rows.length);
+});
+
+test("blocked rows rank and order the same way as offered rows", () => {
+  // The search reads only names, ways and tiers, so these stand in for rows the catalog blocked.
+  const blocked = [finderRow("Mail Box"), finderRow("Mail"), finderRow("Box Mail")];
+  const { counted, counter } = countedRows(blocked);
+  const result = searchAddSourceList({ ...build(), rows: [], blocked: counted }, "mail");
+  const ranks = counter.ranks;
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") assert.deepEqual(result.blocked.map((row) => row.displayName), ["Mail", "Mail Box", "Box Mail"]);
+  assert.equal(ranks, blocked.length);
+});

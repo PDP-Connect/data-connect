@@ -664,18 +664,13 @@ For an end-to-end operator runbook (Docker host or RunPod CPU Pod, env vars,
 dashboard verification, MCP wiring), see
 [`deploy/docker/README.md`](../deploy/docker/README.md).
 
-The notes below are the topology reference; the quickstart is the procedure.
+The notes below describe the locally built development topology, not the
+supported self-hosted deployment. The separate reference and console images
+are not published for download. For the released bundled Core image, installation,
+updates and rollback, use the [Docker deployment guide](../deploy/docker/README.md).
 
-The supported Docker path is a root-level Compose assembly for the live
-reference stack. The quickest self-hosted path uses the public GHCR images:
-
-```bash
-cp -n .env.docker.example .env.docker  # -n keeps the settings of a server that you already have
-# Set PDPP_OWNER_PASSWORD and PDPP_CREDENTIAL_ENCRYPTION_KEY in .env.docker
-# set PDPP_REFERENCE_ORIGIN in .env.docker to your deployment URL
-docker compose --env-file .env.docker pull
-pnpm docker:reference:quick
-```
+For the root Compose development stack, build the images locally. See the
+[locally built reference server notes](../deploy/docker/README.md#a-reference-server-you-built-yourself).
 
 Open `http://localhost:${PDPP_WEB_PORT:-3002}` for the browser-facing reference origin. The
 Compose stack runs:
@@ -691,12 +686,6 @@ received the managed browser-surface configuration:
 
 ```bash
 pnpm docker:neko
-```
-
-or, for the same stack without rebuilding images:
-
-```bash
-pnpm docker:reference:quick
 ```
 
 Then open `http://localhost:${PDPP_WEB_PORT:-3002}/stream-playground?backend=neko`.
@@ -732,20 +721,10 @@ public address and TURN credentials for that host. TURN is a relay fallback and
 adds bandwidth/latency only when WebRTC selects it; direct LAN/public candidates
 remain the preferred path when they work.
 
-Default public images:
-
-- `ghcr.io/pdp-connect/pdpp/reference:main`
-- `ghcr.io/pdp-connect/pdpp/web:main`
-
-The `main` tag is a moving default-branch build. Stable semantic-release images
-are published as exact version tags such as `1.2.3`, moving minor-series tags
-such as `1.2`, and `latest`. For durable self-hosting, pin an exact version,
-`sha-*` tag, or digest in `.env.docker`:
-
-```bash
-PDPP_REFERENCE_IMAGE=ghcr.io/pdp-connect/pdpp/reference:1.2.3
-PDPP_WEB_IMAGE=ghcr.io/pdp-connect/pdpp/web:1.2.3
-```
+The root Compose file names the locally built reference and console images.
+Those names are not published release channels. For version tags and a durable
+self-hosted deployment of the bundled Core image, see the
+[Docker deployment guide](../deploy/docker/README.md#storage-and-upgrades).
 
 The important topology rule is that `PDPP_REFERENCE_ORIGIN` is what the
 browser uses, while `PDPP_AS_URL` and `PDPP_RS_URL` are container-internal
@@ -855,23 +834,10 @@ Alternatively, place or symlink an alternative executable at
 `packages/polyfill-connectors/.pdpp-tools/slackdump/slackdump`; that local
 runtime directory is gitignored and is the default compose mount source.
 
-Update public-image deployments by pulling newer images and restarting the
-stack. Keep your `.env.docker`: it holds your encryption key and the PostgreSQL
-version that wrote your data. This keeps the database, embedding cache, and
-browser profile volumes in place:
-
-```bash
-docker compose --env-file .env.docker pull
-pnpm docker:reference:quick
-```
-
-To build from the current local checkout instead of pulling public images:
-
-```bash
-docker build -f deploy/docker/Dockerfile .
-
-pnpm docker:reference:up
-```
+For update and rollback procedures on a self-hosted Core node, use the
+[Docker deployment guide](../deploy/docker/README.md#storage-and-upgrades).
+For the locally built reference server, follow the
+[reference server notes](../deploy/docker/README.md#a-reference-server-you-built-yourself).
 
 The `.git` directory is excluded from the Docker build context, so the
 reference image cannot derive a real revision at startup and falls back to

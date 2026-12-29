@@ -49,6 +49,7 @@ import {
 } from "../../operations/rs-explore-timeline/index.ts";
 import { executeExploreWordSearch, executeWordSearchUpcoming } from "../../operations/rs-explore-word-search/index.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
+import { isValidTimeZone } from "@pdpp/display/zone";
 import { buildExploreRecordBucketsDeps, buildExploreTimelineDeps } from "../explore-timeline-substrate.ts";
 import { buildWordSearchDeps } from "../explore-word-search.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
@@ -805,12 +806,17 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
           return;
         }
 
+        const timeZone = typeof req.query.time_zone === "string" ? req.query.time_zone.trim() || "UTC" : "UTC";
+        if (!isValidTimeZone(timeZone)) {
+          ctx.pdppError(res, 400, "invalid_request", "time_zone must be a time zone name or a fixed offset");
+          return;
+        }
         const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req), req.headers?.[BROWSE_TEXT_HEADER] === "1");
 
         if (upcomingCursor) {
           // Page the rest of the bounded future set with the upcoming limit so one
           // "Load more upcoming" reveals everything remaining (not 32 at a time).
-          const upcomingInput = { limit: upcomingLimit ?? limit, upcomingCursor };
+          const upcomingInput = { limit: upcomingLimit ?? limit, upcomingCursor, timeZone };
           const upcomingPage = wordSearch
             ? await executeWordSearchUpcoming(upcomingInput, wordSearch)
             : await executeExploreUpcoming(upcomingInput, deps);
@@ -841,6 +847,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
             limit,
             rewindToFirstPage,
             streams,
+            timeZone,
             upcomingLimit,
             upcomingTrailHead,
           },

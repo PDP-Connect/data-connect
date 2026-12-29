@@ -11,7 +11,7 @@
  * itself through a registered function.
  */
 
-import { bucketStartMsInZone } from "@pdpp/display/zone";
+import { bucketStartMsInZone, hourBucketEndMsInZone, calendarKeyRunEndMs, isRealCalendarDay, startOfZoneDayMs } from "@pdpp/display/zone";
 import type { ExploreRecordBucketGranularity } from "./index.ts";
 
 // biome-ignore lint/performance/noBarrelFile: one import surface for the operation and its tests.
@@ -23,6 +23,7 @@ export {
   isValidTimeZone,
   nextBucketStartMsInZone,
   startOfZoneDayMs as dayStartMsInZone,
+  zoneRangeBoundMs,
 } from "@pdpp/display/zone";
 
 const NAIVE_INSTANT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
@@ -36,49 +37,22 @@ export function parseStoredInstantMs(value: string): number {
   return Date.parse(NAIVE_INSTANT.test(text) ? `${text.replace(" ", "T")}Z` : text);
 }
 
-/** The bucket start for a stored timestamp as the ISO string both backends return, or null when unparseable. */
-export function bucketStartIsoInZone(
-  value: string | null,
-  granularity: ExploreRecordBucketGranularity,
-  timeZone: string
-): string | null {
-  if (value === null || value === "") {
-    return null;
-  }
-  const ms = parseStoredInstantMs(value);
-  return Number.isNaN(ms) ? null : new Date(bucketStartMsInZone(ms, granularity, timeZone)).toISOString();
+/** Only a written day moves with the viewer. A timestamp keeps its instant. */
+export function parseStoredPlacementMs(value: string, timeZone: string): number {
+  return isRealCalendarDay(value) ? startOfZoneDayMs(value, timeZone) : parseStoredInstantMs(value);
 }
 
-type BucketStartIso = typeof bucketStartIsoInZone;
-
-/**
- * `bucketStartIsoInZone` remembered by (granularity, zone, the minute the instant falls in). A bucket is an hour or
- * more, so every record in one minute lands in the same bucket and the zone arithmetic runs once per minute instead
- * of once per row. The memory is bounded: when it holds `limit` entries it starts over. Only the first answer for a
- * minute is kept; an unparseable value is never kept.
- */
-export function memoisedBucketStartIsoInZone(compute: BucketStartIso = bucketStartIsoInZone, limit = 20_000): BucketStartIso {
-  const remembered = new Map<string, string>();
-  return (value, granularity, timeZone) => {
-    if (value === null || value === "") {
-      return null;
+/** The grouped SQLite scan visits UTC quarter hours in order. Reuse the
+ * current calendar interval up to its actual end, even for a partial hour. */
+export function orderedBucketStarts(start = bucketStartMsInZone) {
+  let current: { from: number; end: number; zone: string; unit: ExploreRecordBucketGranularity; iso: string } | undefined;
+  return (ms: number, unit: ExploreRecordBucketGranularity, zone: string) => {
+    if (current && current.unit === unit && current.zone === zone && ms >= current.from && ms < current.end) {
+      return current.iso;
     }
-    const ms = parseStoredInstantMs(value);
-    if (Number.isNaN(ms)) {
-      return null;
-    }
-    const key = `${granularity}|${timeZone}|${Math.floor(ms / 60_000)}`;
-    const known = remembered.get(key);
-    if (known !== undefined) {
-      return known;
-    }
-    const answer = compute(value, granularity, timeZone);
-    if (answer !== null) {
-      if (remembered.size >= limit) {
-        remembered.clear();
-      }
-      remembered.set(key, answer);
-    }
-    return answer;
+    const key = start(ms, unit, zone);
+    const end = unit === "hour" ? hourBucketEndMsInZone(ms, zone) : calendarKeyRunEndMs(ms, key, unit, zone);
+    current = { from: ms, end, zone, unit, iso: new Date(key).toISOString() };
+    return current.iso;
   };
 }

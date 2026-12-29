@@ -180,3 +180,51 @@ test("a USAA sign-in page without its first field is known in both ways Playwrig
   assert.equal(isSignInPageUnexpected("usaa_session_failed", message(`input[name="memberId"]`)), true);
   assert.equal(isSignInPageUnexpected("usaa_session_failed", message(`'input[name="password"]'`)), false);
 });
+
+test("a maintenance page that never showed sign-in calls for a later try", () => {
+  const message = `page.waitForSelector: Timeout 30000ms exceeded.
+waiting for locator(input[name="memberId"]) to be visible
+The service is down for scheduled maintenance.`;
+  const cause = resolveSyncCause({
+    reason: "sign_in_page_unexpected",
+    connector_error: { code: "usaa_session_failed", message, recovery_hint: "refresh_credentials" },
+  }, "The service");
+  assert.equal(cause.unavailable, true);
+  assert.equal(cause.needsPerson, false);
+  assert.equal(cause.action, "Try again");
+  assert.equal(isSignInPageUnexpected("usaa_session_failed", message), false);
+});
+
+test("a gap that needs a new sign-in wins over another stream's outage", () => {
+  const cause = resolveSyncCause({ connector_error: [
+    { stream: "photos", reason: "upstream_unavailable" },
+    { stream: "messages", reason: "auth_failed", recovery_hint: { action: "refresh_credentials" } },
+  ] }, "The service");
+  assert.equal(cause.needsPerson, true);
+  assert.equal(cause.action, "Sign in again");
+});
+
+test("a prefixed sign-in refusal means the same thing in a single gap and a gap list", () => {
+  const gap = { stream: "messages", reason: "example_auth_failed" };
+  const outage = { stream: "photos", reason: "upstream_unavailable" };
+  const alone = resolveSyncCause({ connector_error: [gap] }, "The service");
+  assert.equal(alone.needsPerson, true);
+  assert.equal(alone.action, "Sign in again");
+  assert.equal(alone.credentialRejected, true);
+  assert.deepEqual(alone, resolveSyncCause({ connector_error: [outage, gap] }, "The service"));
+});
+
+test("an explicit sign-in refusal wins over incidental maintenance text", () => {
+  for (const error of [
+    {
+      code: "auth_failed",
+      message: "Sign-in rejected after the maintenance page cleared.",
+      recovery_hint: { action: "refresh_credentials" },
+    },
+    { message: "example_auth_failed: Sign-in rejected after the maintenance page cleared." },
+  ]) {
+    const cause = resolveSyncCause({ connector_error: error }, "The service");
+    assert.equal(cause.credentialRejected, true);
+    assert.equal(cause.action, "Sign in again");
+  }
+});

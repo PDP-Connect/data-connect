@@ -1054,13 +1054,18 @@ function shouldKeepColumn(key: string, records: StreamRecord[]): boolean {
  *      may declare fields that don't appear in every record).
  *   2. Otherwise, heuristic: drop always-null, always-constant, and
  *      always-long-blob columns, then prefer PRIORITY_KEYS, cap at `limit`.
+ *
+ * A caller that already enumerated the page's field names with
+ * `deriveAllColumns(records)` passes them as `observedColumns`, so the keys
+ * are not enumerated a second time.
  */
 export function computeDefaultColumns(
   records: StreamRecord[],
   streamManifest?: StreamManifest | null,
-  limit = 6
+  limit = 6,
+  observedColumns?: readonly string[]
 ): string[] {
-  const all = deriveAllColumns(records);
+  const all = observedColumns ? [...observedColumns] : deriveAllColumns(records);
   if (all.length === 0) {
     return [];
   }

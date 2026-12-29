@@ -9,7 +9,7 @@
 	},
 	"connector_key": "imessage",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/imessage",
-	"version": "0.1.43",
+	"version": "0.1.44",
 	"display_name": "iMessage",
 	"brand": {
 		"icon": "icon.svg",

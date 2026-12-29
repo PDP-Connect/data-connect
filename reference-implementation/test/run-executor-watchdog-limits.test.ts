@@ -88,3 +88,22 @@ test("a phase boundary on an armed watchdog latches exactly once", () => {
     watchdog.clear();
   }
 });
+
+test("text-only progress keeps a healthy long import running", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const watchdog = createAttemptWatchdog(100, {
+    setTimeout(callback, ms) {
+      const timer = setTimeout(callback, ms);
+      return () => clearTimeout(timer);
+    },
+  });
+  t.after(() => watchdog.clear());
+  for (let page = 1; page <= 10; page++) {
+    t.mock.timers.tick(90);
+    const message = { type: "PROGRESS", message: `Reading page ${page}`, phase_boundary: "reading" };
+    watchdog.markProgress(message);
+    assert.equal(watchdog.timedOut(), false);
+  }
+  t.mock.timers.tick(101);
+  assert.equal(watchdog.timedOut(), true);
+});

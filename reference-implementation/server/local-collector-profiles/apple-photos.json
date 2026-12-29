@@ -9,7 +9,7 @@
 	},
 	"connector_key": "apple-photos",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/apple-photos",
-	"version": "0.1.46",
+	"version": "0.1.47",
 	"display_name": "Apple Photos",
 	"runtime_requirements": {
 		"bindings": {
@@ -162,7 +162,7 @@
 		"photo_blob_upload_too_large": "Some photos or videos are larger than this service accepts, so their originals were not uploaded yet.",
 		"photo_blob_upload_incomplete": "Some photos could not be uploaded. Retry to upload their bytes.",
 		"photo_blob_upload_needs_attention": "Some photos were rejected during upload and need attention before you retry.",
-		"photo_file_read_incomplete": "Some photo files could not be read. Retry to import them.",
+		"photo_file_read_incomplete": "Some photo files or folders could not be read. Retry to import them.",
 		"export_not_found": "We couldn't find an export to import",
 		"source_incomplete": "Some files weren't imported because their file type isn't supported"
 	}

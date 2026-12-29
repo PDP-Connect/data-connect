@@ -58,6 +58,7 @@ test("round-4: the kind-link address restricts Explore to that source and kind",
     kind: "sandbox",
     supportsExploreTimelineDirection: async () => false,
     listConnectorManifests: async () => manifests,
+    readConnectorManifests: async () => ({manifests, unreadableConnectorIds: []}),
     listConnectorSummaries: async () => ({object: "list", data: [{connection_id: "steam", connector_id: "steam", connector_instance_id: "steam", streams: ["owned_games", "profile"], membership_state: "complete"}], has_more: false}),
     listExploreTimeline: async (options: {streams?: readonly string[]}) => {
       requestedStreams = options.streams;
