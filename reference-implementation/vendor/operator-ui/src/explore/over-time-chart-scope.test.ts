@@ -269,3 +269,84 @@ test("NEGATIVE CONTROL: the SAME data source WITHOUT a query computes the bucket
   assert.equal(result.fromSearch, false);
   assert.ok(result.bucketRequest, "without a query the chart request is computed");
 });
+
+/** In-memory list fixture: ordinary date matching only; no server or account access. */
+function calendarWindowSource(
+  summaries: RefConnectorIdentitySummary[],
+  manifests: ConnectorManifest[],
+  days: string[],
+  calls: unknown[],
+): DashboardDataSource {
+  return {
+    ...chartDs({ manifests }),
+    listConnectorSummaries: (async () => summaryListResponse(summaries)) as unknown as DashboardDataSource["listConnectorSummaries"],
+    getStreamMetadata: async (_connectorId, name) => ({ name, object: "stream_metadata" }),
+    queryRecords: async (_connectorId, stream, opts = {}) => {
+      const range = opts.range?.occurred_at;
+      calls.push(range);
+      // The list fixture accepts the field's declared spelling, and returns its own window.
+      const rows = days.filter(day => (!range?.gte || day >= String(range.gte)) && (!range?.lt || day < String(range.lt)));
+      return { data: rows.map(day => ({ data: { occurred_at: day }, emitted_at: "2026-12-06T00:00:00Z", id: day, object: "record" as const, stream })), has_more: false, object: "list" };
+    },
+  };
+}
+
+const dateManifest = (connector_id: string, timed: string, untimed?: string, format = "date"): ConnectorManifest => ({
+  connector_id,
+  streams: [
+    { name: timed, consent_time_field: "occurred_at", query: { range_filters: { occurred_at: ["gte", "lt"] } }, schema: { properties: { occurred_at: { type: "string", format } } } },
+    ...(untimed ? [{ name: untimed }] : []),
+  ],
+} as ConnectorManifest);
+
+for (const [timeZone, since, until] of [
+  ["America/Los_Angeles", "2026-12-04T08:00:00Z", "2026-12-05T08:00:00Z"],
+  ["Asia/Tokyo", "2026-12-03T15:00:00Z", "2026-12-04T15:00:00Z"],
+  ["Asia/Tokyo", "2026-12-04", "2026-12-05"],
+  ["Asia/Kolkata", "2026-12-03T18:30:00Z", "2026-12-04T18:30:00Z"],
+] as const) test(`DATE-FILTERED calendar date remains written day in ${timeZone} ${since}`, async () => {
+  const calls: unknown[] = [];
+  const source = calendarWindowSource([makeSummary({ connection_id: "cin_ynab", connector_id: "ynab" })],
+    [dateManifest("ynab", "transactions")], ["2026-12-03", "2026-12-04", "2026-12-05"], calls);
+  const result = await assembleExplorerData({ connection: "cin_ynab", since, until }, source, "https://rs.test", undefined, timeZone);
+  assert.deepEqual(calls, [{ gte: "2026-12-04", lt: "2026-12-05" }]);
+  assert.deepEqual(result.feed.map(e => [e.recordId, e.displayAt]), [["2026-12-04", "2026-12-04"]]);
+  assert.ok(!result.warnings.some(w => w.code === "time_range_cut"));
+});
+
+test("DATE-FILTERED instant field keeps original ISO bounds", async () => {
+  const calls: unknown[] = [];
+  const source = calendarWindowSource([makeSummary({ connection_id: "cin_ynab", connector_id: "ynab" })],
+    [dateManifest("ynab", "transactions", undefined, "date-time")], ["2026-12-04T12:00:00.000Z"], calls);
+  const result = await assembleExplorerData({ connection: "cin_ynab", since: "2026-12-04T08:00:00Z", until: "2026-12-05T08:00:00Z" }, source, "https://rs.test", undefined, "America/Los_Angeles");
+  assert.deepEqual(calls, [{ gte: "2026-12-04T08:00:00.000Z", lt: "2026-12-05T08:00:00.000Z" }]);
+  assert.deepEqual(result.feed.map(e => e.displayAt), ["2026-12-04T12:00:00.000Z"]);
+});
+
+test("DATE-FILTERED untimed kinds are named and omitted from chart targets", async () => {
+  const summary = makeSummary({ connection_id: "cin_ynab", connector_id: "ynab", streams: ["transactions", "notes"] });
+  const source = calendarWindowSource([summary], [dateManifest("ynab", "transactions", "notes")], [], []);
+  const params = { connection: "cin_ynab", since: "2026-12-04", until: "2026-12-05" };
+  const result = await assembleExplorerData(params, source, "https://rs.test");
+  assert.deepEqual(result.bucketRequest?.streams, ["transactions"]);
+  assert.deepEqual(result.warnings.filter(w => w.code === "time_range_undated_kinds").map(w => w.message), ["Kinds of records without a time are not in this date range."]);
+  const onlyNotes = await assembleExplorerData({ ...params, stream: "notes" }, source, "https://rs.test");
+  assert.equal(onlyNotes.bucketRequest, null);
+  assert.equal(onlyNotes.warnings.filter(w => w.code === "time_range_undated_kinds").length, 1);
+  const excludedNotes = await assembleExplorerData({ ...params, xstream: "notes" }, source, "https://rs.test");
+  assert.deepEqual(excludedNotes.bucketRequest?.streams, ["transactions"]);
+  assert.ok(!excludedNotes.warnings.some(w => w.code === "time_range_undated_kinds"));
+  const unfiltered = await assembleExplorerData({ connection: "cin_ynab" }, source, "https://rs.test");
+  assert.deepEqual(unfiltered.bucketRequest?.streams, ["transactions", "notes"]);
+  assert.ok(!unfiltered.warnings.some(w => w.code === "time_range_undated_kinds"));
+});
+
+test("DATE-FILTERED chart omits an unrepresentable mix of timed and untimed kinds", async () => {
+  const source = calendarWindowSource([
+    makeSummary({ connection_id: "cin_ynab", connector_id: "ynab", streams: ["transactions"] }),
+    makeSummary({ connection_id: "cin_chase", connector_id: "chase", streams: ["transactions", "notes"] }),
+  ], [dateManifest("ynab", "transactions"), dateManifest("chase", "notes", "transactions")], [], []);
+  const result = await assembleExplorerData({ connection: ["cin_ynab", "cin_chase"], since: "2026-12-04", until: "2026-12-05" }, source, "https://rs.test");
+  assert.equal(result.bucketRequest, null, "the chart endpoint's connection-by-stream product cannot represent this pair-specific scope");
+  assert.equal(result.warnings.filter(w => w.code === "time_range_undated_kinds").length, 1);
+});

@@ -685,3 +685,59 @@ test("Upcoming without a total: a search by words shows no number until the list
   ]);
   assert.equal(all.upcomingTotal, 5, "every match is loaded, so their number is the total");
 });
+
+// This only exercises already-delivered display rows. It is not a database
+// collation, authorization, or cursor implementation test.
+for (const depth of [1, 2, 10, 25]) {
+  test(`browse identity: keeps exact tuple keys and returned order across ${depth} page(s)`, async () => {
+    const rec = (stream: string, record_key: string): ExploreTimelineRecord => ({
+      connector_id: "ynab",
+      connector_instance_id: "cin_ynab",
+      data: { title: record_key },
+      emitted_at: new Date(BASE_MS).toISOString(),
+      object: "timeline_record",
+      record_key,
+      semantic_time: new Date(BASE_MS).toISOString(),
+      stream,
+    });
+    // A and B collide under the old " | " string join although their tuples
+    // are distinct. Other keys exercise exact case, accent and digit spelling.
+    const a = rec("transactions", "x | y");
+    const b = rec("transactions | x", "y");
+    const distinct = ["A", "a", "é", "e\u0301", "2", "10", 'a"b', "x,y", "x|y"].map(key => rec("transactions", key));
+    const pageRows = Array.from({ length: depth }, (_, i) => [
+      rec("transactions", `page-${i}`),
+      ...(i === 0 ? [a, ...distinct] : []),
+      ...(i === depth - 1 ? [b, a] : []),
+    ]);
+    const cursors = Array.from({ length: Math.max(0, depth - 1) }, (_, i) => `p${i + 2}`);
+    const pages = new Map<string, ExploreTimelinePage>();
+    const expectedFetches = pageRows.map((rows, i) => {
+      const key = i === 0 ? fetchKey(cursors[0] ?? null, depth > 1) : fetchKey(cursors[i - 1]!, false);
+      const page = timelinePage(rows, cursors[i] ?? null);
+      // Only the first page defines the Upcoming total, regardless of the
+      // discarded projection on later pages.
+      pages.set(key, {
+        ...page,
+        upcoming: i === 0 ? [rec("transactions", "future-head")] : [],
+        upcoming_total: i === 0 ? 3 : 99,
+        upcoming_has_more: i === 0,
+        upcoming_next_cursor: i === 0 ? "future-next" : null,
+      });
+      return key;
+    });
+    const captured: string[] = [];
+    const data = await assembleExplorerData(
+      depth > 1 ? { anchor: SNAPSHOT_AT, cursors: cursors.join(",") } : {},
+      makeTrailDataSource(pages, captured),
+      "https://rs.test",
+    );
+    // Drop only the deliberate duplicate A at the end. Never re-sort
+    // these equal-time records or conflate distinct stream/key tuples.
+    const expected = pageRows.flat().slice(0, -1).map(row => [row.connector_instance_id, row.stream, row.record_key]);
+    assert.deepEqual(data.feed.map(entry => [entry.connectionId, entry.stream, entry.recordId]), expected);
+    assert.deepEqual(captured, expectedFetches, "the existing pin/replay protocol remains unchanged");
+    assert.equal(data.upcomingTotal, 3);
+    assert.equal(data.upcomingNextCursor, "future-next");
+  });
+}
