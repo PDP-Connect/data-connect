@@ -510,7 +510,12 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, cont
 }
 
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
-function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseContext): SyncCause {
+function causeOf(
+  evidence: SyncCauseEvidence,
+  name: string,
+  { viewerIsRunOwner = false }: SyncCauseContext,
+  fromGap = false
+): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
   function visit(value: unknown, depth: number) {
     if (depth > 4 || !value) return;
@@ -538,11 +543,11 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
   // An outage on one stream must not hide a step the owner can take on another.
-  if (Array.isArray(evidence.connector_error) && evidence.connector_error.length > 1) {
+  if (Array.isArray(evidence.connector_error)) {
     for (const gap of evidence.connector_error) {
       const entry = recordOf(gap);
       if (!entry) continue;
-      const cause = causeOf({ connector_error: { ...entry, code: entry.code ?? entry.reason } }, name, { viewerIsRunOwner });
+      const cause = causeOf({ connector_error: { ...entry, code: entry.code ?? entry.reason } }, name, { viewerIsRunOwner }, true);
       if (cause.needsPerson) return cause;
     }
   }
@@ -561,7 +566,7 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
   }
   // A connector's own ask can come from any refusal, a block or a rate limit included, so the words promise no more than a
   // try. In a gap list the runtime has checked the hint.
-  if (hints.includes("refresh_credentials")) return { sentence: Array.isArray(evidence.connector_error) ? `${name} asked for a new sign-in.` : `${name} didn’t let DataConnect in. Signing in again may help.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };
+  if (hints.includes("refresh_credentials")) return { sentence: fromGap || Array.isArray(evidence.connector_error) ? `${name} asked for a new sign-in.` : `${name} didn’t let DataConnect in. Signing in again may help.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };
   // The action is the source's to name and the hint does not name it, so this is a step for the person, not a sign-in.
   if (hints.includes("manual_action_required")) return { sentence: `${name} is waiting for you to finish a step.`, action: "Try again", known: true, needsPerson: true };
   // The hints with their own words: the words are shared, never per source. A retry is promised only where the stop's entry allows it.

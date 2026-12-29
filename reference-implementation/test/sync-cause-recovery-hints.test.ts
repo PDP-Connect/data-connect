@@ -204,6 +204,16 @@ test("a gap that needs a new sign-in wins over another stream's outage", () => {
   assert.equal(cause.action, "Sign in again");
 });
 
+test("a prefixed sign-in refusal means the same thing in a single gap and a gap list", () => {
+  const gap = { stream: "messages", reason: "example_auth_failed" };
+  const outage = { stream: "photos", reason: "upstream_unavailable" };
+  const alone = resolveSyncCause({ connector_error: [gap] }, "The service");
+  assert.equal(alone.needsPerson, true);
+  assert.equal(alone.action, "Sign in again");
+  assert.equal(alone.credentialRejected, true);
+  assert.deepEqual(alone, resolveSyncCause({ connector_error: [outage, gap] }, "The service"));
+});
+
 test("an explicit sign-in refusal wins over incidental maintenance text", () => {
   for (const error of [
     {
