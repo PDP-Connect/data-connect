@@ -51,8 +51,9 @@ test("durable reservation count and wall-clock bounds survive repeated ticks, re
   assert.ok(slot);
   assert.equal(slot.count,1);
   const marked = {...first, marker:slot};
-  // Interrupted after reserving: do not silently retry a slot or infer a new ordinary failure.
-  assert.equal(plan([marked],START+DAY*2)?.stopReason,"veto_or_unknown");
+  // No completed reading since the reservation. Wait a full day and repeat the same slot.
+  assert.equal(plan([marked],START+DAY*2-1)?.reservation,null);
+  assert.equal(plan([marked],START+DAY*2)?.reservation?.count,1);
   const after = failed(DAY+1000);
   assert.equal(plan([after,marked],START+1000)?.reservation,null,"backwards clock");
   assert.equal(plan([after,marked],START+2*DAY-1)?.reservation,null);
@@ -69,6 +70,64 @@ test("durable reservation count and wall-clock bounds survive repeated ticks, re
   const manualFailure = failed(DAY+1000,{triggerKind:"manual"});
   assert.equal(plan([manualFailure,lastMarker],START+3*DAY)?.reservation?.count,1);
 });
+
+test("every retry boundary respects the last observation, the clock and the slower schedule", () => {
+  for (const count of [1, 2, 3, 4, 5, 6, 7, 8, 9, 100]) {
+    const marked = failed(0, { marker: { count, at: iso(START + DAY), failureClass: cause } });
+    for (const base of [DAY / 24, 3 * DAY, 10 * DAY]) {
+      for (const outcome of ["interrupted", "failed", "success", "manual", "veto", "unknown"] as const) {
+        const latest = failed(DAY + 1, {
+          status: outcome === "success" ? "succeeded" : "failed",
+          triggerKind: outcome === "manual" ? "manual" : "scheduled",
+          ordinaryRead: outcome === "unknown" ? null : outcome !== "veto",
+        });
+        const interrupted = outcome === "interrupted";
+        const rows = interrupted ? [marked] : [latest, marked];
+        const nextCount = interrupted ? count : count + 1;
+        const due = START + DAY + (interrupted ? 0 : 1) + Math.max(base, nextCount <= 7 ? DAY : 7 * DAY);
+        for (const offset of [-1, 0, 1]) {
+          const result = plan(rows, due + offset, base, false);
+          if (outcome === "success" || outcome === "manual") assert.equal(result, null);
+          else if (outcome === "veto" || outcome === "unknown") assert.equal(result?.mode, "stopped");
+          else {
+            assert.equal(result?.nextAt, iso(due));
+            assert.equal(result?.reservation?.count, offset < 0 ? undefined : nextCount);
+            assert.equal(result?.reservation?.previousAt, offset >= 0 && interrupted ? marked.marker!.at : undefined);
+          }
+        }
+      }
+    }
+  }
+});
+
+async function interruptedRetry(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
+  const first = { ...base, connectorInstanceId: instance, runId: instance + "-first" };
+  await store.appendRunHistory(first);
+  const marker = { count: 7, at: iso(START + DAY), failureClass: cause };
+  assert.ok(await store.reserveDailySlot!(SCOPE, instance, first.runId, marker));
+  for (const [index, reason] of ["controller_restarted", "controller_terminated_before_run_finished"].entries()) {
+    await store.appendRunHistory({ ...first, runId: instance + index, status: index ? "abandoned" : "failed",
+      terminalReason: reason, factsJson: null, completedAt: iso(START + DAY + index) });
+  }
+  const read = async () => plan(await store.listDailySlotHistory!(SCOPE, instance), START + 2 * DAY);
+  const claim = (await read())?.reservation;
+  assert.ok(claim, "a restart cannot strand an ordinary read");
+  const { runId, previousAt, ...replacement } = claim;
+  assert.equal(runId, first.runId);
+  assert.equal(replacement.count, 7);
+  const replace = () => store.reserveDailySlot!(SCOPE, instance, runId, replacement, previousAt);
+  assert.equal((await Promise.all(Array.from({ length: 8 }, replace))).filter(Boolean).length, 1);
+  assert.equal((await read())?.reservation, null, "no second launch on this tick");
+  await store.appendRunHistory({ ...first, runId: instance + "-asking", status: "abandoned",
+    terminalReason: "controller_terminated_while_awaiting_owner_interaction", factsJson: null });
+  assert.equal((await read())?.mode, "stopped", "a question cut short still needs the person");
+  await store.appendRunHistory({ ...first, runId: instance + "-veto", factsJson: { ordinary_schedule_read: false } });
+  await store.appendRunHistory({ ...first, runId: instance + "-cut", status: "abandoned",
+    terminalReason: "controller_terminated_before_run_finished", factsJson: null });
+  assert.equal((await read())?.mode, "stopped", "a restart cannot hide a refusal");
+  assert.equal(await store.reserveDailySlot!(SCOPE, instance, runId,
+    { ...replacement, at: iso(START + 3 * DAY) }, replacement.at), false, "a stale claim cannot bypass a newer refusal");
+}
 
 /** The clock ran ahead for a long time, seven tries were used up, the clock was corrected and a manual sync worked. */
 async function correctedClock(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
@@ -116,6 +175,7 @@ test("SQLite atomically consumes only an ordinary runtime failure's slot and pre
     db.prepare("UPDATE run_history SET actor_type = 'local_device' WHERE run_id = ?").run("second");
     assert.equal((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.ordinaryRead,null);
     assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","second",{...marker,count:2}),false,"only runtime facts count");
+    await interruptedRetry(store, base, "fictional-cut");
     await correctedClock(store, base, "fictional-clock");
   } finally { closeDb(); }
 });
@@ -170,9 +230,10 @@ test("PostgreSQL atomically consumes one of eight simultaneous daily reservation
       await postgresQuery("UPDATE run_history SET actor_type = 'local_device' WHERE connector_instance_id = $1 AND run_id = $2",[instance,second]);
       assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.ordinaryRead,null);
       assert.equal(await store.reserveDailySlot!(SCOPE,instance,second,{...marker,count:2}),false);
+      await interruptedRetry(store, base, instance+"-cut");
       await correctedClock(store, base, instance+"-clock");
     } finally {
-      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock"]]);
+      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock",instance+"-cut"]]);
     }
   });
 });

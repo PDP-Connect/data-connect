@@ -43,6 +43,12 @@ export function readDailySlotStart(value: unknown): DailySlotStart | null {
     ? { count, at, failureClass } : null;
 }
 
+export interface DailySlotReservation extends DailySlotStart {
+  readonly runId: string;
+  /** Replace only the interrupted reservation we read. */
+  readonly previousAt?: string;
+}
+
 export interface DailySlotHistoryRow {
   readonly runId: string | null;
   readonly status: string;
@@ -61,11 +67,12 @@ export interface DailySlotPlan {
   readonly count: number;
   readonly nextAt: string | null;
   readonly failureClass: string;
-  readonly reservation: (DailySlotStart & { readonly runId: string }) | null;
+  readonly reservation: DailySlotReservation | null;
 }
 
-/** Rows newest insertion first, not wall-clock order. A marker never counts as
- * a completed reading; an interrupted or unknown outcome cannot grant another. */
+/** Newest observations first. The stores omit restart interruptions from
+ * both the read and the conditional write. A reservation with no subsequent
+ * observation can be repeated after its interval, never counted as a failure. */
 export function planDailySlot(input: {
   readonly rows: readonly DailySlotHistoryRow[];
   readonly blocked: boolean;
@@ -93,15 +100,19 @@ export function planDailySlot(input: {
   const failureClass = marker?.failureClass ?? input.failureClass;
   if (!failureClass) return null;
   const count = marker?.count ?? 0;
-  const intervalMs = Math.max(baseIntervalMs, DAILY_SLOT_INTERVAL_MS * (count >= DAILY_SLOT_LIMIT ? 7 : 1));
+  const nextCount = lastRun?.marker ? count : count + 1;
+  const intervalMs = Math.max(baseIntervalMs, DAILY_SLOT_INTERVAL_MS * (nextCount > DAILY_SLOT_LIMIT ? 7 : 1));
   const stopped: DailySlotPlan = { intervalMs, mode: "stopped", stopReason: "veto_or_unknown", count, nextAt: null, failureClass, reservation: null };
   if (!lastRun || !isFailedRunStatus(lastRun.status) || lastRun.ordinaryRead !== true) return marker ? stopped : null;
-  if (!lastRun.runId || lastRun.marker) return stopped;
+  if (!lastRun.runId) return stopped;
   const ended = Date.parse(lastRun.completedAt ?? lastRun.startedAt ?? "");
   if (!Number.isFinite(ended)) return stopped;
   const markerAt = marker ? Date.parse(marker.at) : ended;
   const next = Math.max(ended, markerAt) + intervalMs;
   const nextAt = new Date(next).toISOString();
   return { mode: "waiting", intervalMs, count, nextAt, failureClass,
-    reservation: now >= next ? { count: count + 1, at: new Date(now).toISOString(), failureClass, runId: lastRun.runId } : null };
+    reservation: now >= next ? {
+      count: nextCount, at: new Date(now).toISOString(), failureClass, runId: lastRun.runId,
+      ...(lastRun.marker ? { previousAt: lastRun.marker.at } : {}),
+    } : null };
 }

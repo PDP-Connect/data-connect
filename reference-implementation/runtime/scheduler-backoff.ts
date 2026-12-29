@@ -28,6 +28,7 @@
  * the counter resets.
  */
 
+import { RESTART_TERMINAL_REASONS } from "../lib/restart-reasons.ts";
 import { BLOCKED_PROMOTION_THRESHOLD } from "./connection-health-policy.ts";
 import type { RunRecord, RunStatus } from "./scheduler-domain-types.ts";
 
@@ -379,6 +380,9 @@ function countConsecutiveSameClassFailures(
       // Success resets the counter, full stop.
       break;
     }
+    // Older controllers stored interruptions as failures. They say nothing
+    // about the source, just like the abandoned rows boot writes today.
+    if (RESTART_TERMINAL_REASONS.has(record.terminalReason ?? "")) continue;
     if (record.status !== "failed") {
       // Skipped records are not failures and not successes — they neither
       // reset nor extend the streak. Skip past them.

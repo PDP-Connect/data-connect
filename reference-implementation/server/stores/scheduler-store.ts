@@ -38,6 +38,7 @@ import {
   referenceQueries,
   writeTransaction,
 } from "../../lib/db.ts";
+import { CUT_WHILE_ASKING_REASON, RESTART_TERMINAL_REASONS } from "../../lib/restart-reasons.ts";
 import { HISTORY_IMPORT_ROWS, readHistoryContinuation } from "../../lib/history-import.ts";
 import { readDailySlotStart, type DailySlotHistoryRow, type DailySlotStart } from "../../runtime/scheduler-daily-slot.ts";
 import type { SourceRun } from "../../lib/source-hold.ts";
@@ -243,13 +244,17 @@ export interface HistoryImportRunRecord extends SourceRun {
   readonly connectorInstanceId: string;
 }
 
+// A restart is transparent to the retry schedule unless it cut off a
+// question for the person. Do not look past that question or any refusal.
+const interruptedReads = [...RESTART_TERMINAL_REASONS].filter(reason => reason !== CUT_WHILE_ASKING_REASON);
+
 export interface SchedulerStore {
   // Scheduler run history + interval gate timestamps.
   appendRunHistory: (record: SchedulerRunHistoryRecord) => Promise<void> | void;
   /** The newest reading and the newest one that starts or carries a stint, in the order they were stored: a corrected clock changes nothing. */
   listDailySlotHistory?: (scope: SystemScope, connectorInstanceId: string) => Promise<readonly DailySlotHistoryRow[]> | readonly DailySlotHistoryRow[];
   /** Consume one slot on its actual preceding failure, if it is still the newest reading. */
-  reserveDailySlot?: (scope: SystemScope, connectorInstanceId: string, runId: string, marker: DailySlotStart) => Promise<boolean> | boolean;
+  reserveDailySlot?: (scope: SystemScope, connectorInstanceId: string, runId: string, marker: DailySlotStart, previousAt?: string) => Promise<boolean> | boolean;
 
   // Schedule registry — semantic lifecycle verbs.
   createSchedule: (record: ScheduleCreate) => Promise<void> | void;
@@ -886,29 +891,33 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         `WITH latest AS (
            SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
            WHERE connector_instance_id = ? AND status <> 'skipped' AND json_extract(facts_json, '$.recovery_only') IS NOT 1
+             AND (status NOT IN ('failed','abandoned') OR COALESCE(terminal_reason, '') NOT IN (SELECT value FROM json_each(?)))
            ORDER BY id DESC LIMIT 1
          ), boundary AS (
            SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
            WHERE connector_instance_id = ? AND status <> 'skipped' AND json_extract(facts_json, '$.recovery_only') IS NOT 1
+             AND (status NOT IN ('failed','abandoned') OR COALESCE(terminal_reason, '') NOT IN (SELECT value FROM json_each(?)))
              AND (status = 'succeeded' OR trigger_kind = 'manual' OR (actor_type = 'runtime' AND json_extract(facts_json, '$.daily_slot_started') IS NOT NULL))
            ORDER BY id DESC LIMIT 1
          )
          SELECT * FROM latest UNION SELECT * FROM boundary ORDER BY id DESC`,
-        [connectorInstanceId, connectorInstanceId],
+        [connectorInstanceId, JSON.stringify(interruptedReads), connectorInstanceId, JSON.stringify(interruptedReads)],
       )].map(rowToDailySlotHistory);
     },
 
-    reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker) {
+    reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previousAt) {
       requireSystemScope(scope);
       // REVIEWED-DYNAMIC: a conditional update of exactly the admitted connection's newest reading; no history row is created.
       const result = execDynamicSqlAcknowledged(
         `UPDATE run_history AS target SET facts_json = json_set(facts_json, '$.daily_slot_started', json(?))
          WHERE connector_instance_id = ? AND run_id = ? AND status = 'failed' AND actor_type = 'runtime'
            AND json_type(facts_json, '$.ordinary_schedule_read') = 'true'
-           AND json_type(facts_json, '$.daily_slot_started') IS NULL
+           AND ((? IS NULL AND json_type(facts_json, '$.daily_slot_started') IS NULL)
+             OR json_extract(facts_json, '$.daily_slot_started.at') = ?)
            AND NOT EXISTS (SELECT 1 FROM run_history AS newer WHERE newer.connector_instance_id = target.connector_instance_id
-             AND newer.id > target.id AND newer.status <> 'skipped' AND json_extract(newer.facts_json, '$.recovery_only') IS NOT 1)`,
-        [JSON.stringify(marker), connectorInstanceId, runId],
+             AND newer.id > target.id AND newer.status <> 'skipped' AND json_extract(newer.facts_json, '$.recovery_only') IS NOT 1
+             AND (newer.status NOT IN ('failed','abandoned') OR COALESCE(newer.terminal_reason, '') NOT IN (SELECT value FROM json_each(?))))`,
+        [JSON.stringify(marker), connectorInstanceId, runId, previousAt ?? null, previousAt ?? null, JSON.stringify(interruptedReads)],
       );
       return Number(result.changes) === 1;
     },
@@ -1414,29 +1423,33 @@ export function createPostgresSchedulerStore(): SchedulerStore {
         `WITH latest AS (
            SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
            WHERE connector_instance_id = $1 AND status <> 'skipped' AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
+             AND (status NOT IN ('failed','abandoned') OR COALESCE(terminal_reason, '') <> ALL($2::text[]))
            ORDER BY id DESC LIMIT 1
          ), boundary AS (
            SELECT id, run_id, status, started_at, completed_at, trigger_kind, facts_json, actor_type FROM run_history
            WHERE connector_instance_id = $1 AND status <> 'skipped' AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
+             AND (status NOT IN ('failed','abandoned') OR COALESCE(terminal_reason, '') <> ALL($2::text[]))
              AND (status = 'succeeded' OR trigger_kind = 'manual' OR (actor_type = 'runtime' AND facts_json -> 'daily_slot_started' IS NOT NULL))
            ORDER BY id DESC LIMIT 1
          )
          SELECT * FROM latest UNION SELECT * FROM boundary ORDER BY id DESC`,
-        [connectorInstanceId],
+        [connectorInstanceId, interruptedReads],
       );
       return result.rows.map(rowToDailySlotHistory);
     },
 
-    async reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker) {
+    async reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previousAt) {
       requireSystemScope(scope);
       const result = await postgresQuery(
         `UPDATE run_history AS target SET facts_json = jsonb_set(facts_json, '{daily_slot_started}', $1::jsonb)
          WHERE connector_instance_id = $2 AND run_id = $3 AND status = 'failed' AND actor_type = 'runtime'
            AND facts_json -> 'ordinary_schedule_read' = 'true'::jsonb
-           AND NOT (facts_json ? 'daily_slot_started')
+           AND (($4::text IS NULL AND NOT (facts_json ? 'daily_slot_started'))
+             OR facts_json #>> '{daily_slot_started,at}' = $4)
            AND NOT EXISTS (SELECT 1 FROM run_history AS newer WHERE newer.connector_instance_id = target.connector_instance_id
-             AND newer.id > target.id AND newer.status <> 'skipped' AND (newer.facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb)`,
-        [JSON.stringify(marker), connectorInstanceId, runId],
+             AND newer.id > target.id AND newer.status <> 'skipped' AND (newer.facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
+             AND (newer.status NOT IN ('failed','abandoned') OR COALESCE(newer.terminal_reason, '') <> ALL($5::text[])))`,
+        [JSON.stringify(marker), connectorInstanceId, runId, previousAt ?? null, interruptedReads],
       );
       return (result.rowCount ?? 0) === 1;
     },

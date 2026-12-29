@@ -29,7 +29,7 @@ import {
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER } from "./run-logger.ts";
-import type { DailySlotStart } from "./scheduler-daily-slot.ts";
+import type { DailySlotReservation } from "./scheduler-daily-slot.ts";
 import { SOURCE_HISTORY_ROWS } from "./scheduler-backoff.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
 import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
@@ -854,7 +854,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
-    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket; dailySlot?: DailySlotStart & { runId: string } } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket; dailySlot?: DailySlotReservation } = {}
   ): Promise<RunRecord | null> {
     const { connectorInstanceId, manifest } = schedule;
     if (!connectorInstanceId) {
@@ -887,9 +887,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         }
       }
       if (options.dailySlot) {
-        const { runId, ...marker } = options.dailySlot;
+        const { runId, previousAt, ...marker } = options.dailySlot;
         if (!dailySlotScope || !options.ticket || !(await dispatchStillValid(options.ticket)) ||
-            !(await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker))) return null;
+            !(await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker, previousAt))) return null;
       }
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
