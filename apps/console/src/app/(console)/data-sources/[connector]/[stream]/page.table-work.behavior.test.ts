@@ -52,8 +52,10 @@ let lastSelected: { columns: string[]; mode: string } | null = null;
 type Row = { connection_id: string; data: Record<string, unknown>; emitted_at: string; id: string; instance_id: string; object: string; stream: string };
 let rows: Row[] = [];
 // biome-ignore lint/suspicious/noExplicitAny: the real modules are loaded dynamically to be wrapped.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the wrapped module is only known at run time.
 let realDisplay: any;
 // biome-ignore lint/suspicious/noExplicitAny: as above.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the wrapped module is only known at run time.
 let realRs: any;
 
 // A TypeScript module loaded through the CommonJS transform can arrive with its

@@ -45,7 +45,7 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
   // "Earlier" alone reads as a heading with nothing under it, so the control that opens earlier days says what it does.
   const actionLabel = error ? "Try again" : label === "Earlier" ? "Show earlier days" : label;
   const { language, zone } = usePersonDate();
-  const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language, Date.now(), zone) : null;
+  const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language, undefined, zone) : null;
   return (
     <>
       {initial.notice ?? pages.find(page => page.notice)?.notice}
