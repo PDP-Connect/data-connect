@@ -1,9 +1,9 @@
 # Keep a source on its schedule after an outage
 
 Seven failures of the same kind trigger attention. For an hourly source that
-can take 17 hours plus run time. This is a count, not a week of evidence.
-Today the source page says when retries run out. A restart during a retry
-can also stop the schedule, without that explanation.
+can take 17 hours plus run time. The threshold counts failures.
+In 0.22.0 the source page says when retries run out. A restart during a
+retry can also stop the schedule without that explanation.
 
 ## Rule per source
 
@@ -15,13 +15,15 @@ can also stop the schedule, without that explanation.
 - Success restores the usual schedule. A manual run starts a new decision.
   A refusal or unknown result cannot authorize another attempt. Sign-in,
   unanswered questions and repeated crashes retain their own holds.
-- Reserve once against the last ordinary failure. If a restart interrupts
-  that attempt or no run starts, keep the reservation number and wait a full
-  interval from reservation before replacing it atomically. A later result
-  takes precedence. A restart alone says nothing about the source.
-- Spread automatic starts after boot or sleep. Never wait for another run
-  to finish. A browser wait stays due and gets one history entry until a
-  real attempt breaks the wait.
+- Reserve against the last ordinary failure only at launch, after any
+  browser wait. On interruption, replace the same reservation after one
+  interval. If its date is in the future, store the corrected time once
+  and wait from there. A later result always takes precedence.
+- Start ready automatic runs a second apart. Never wait for another run
+  to finish. Sync now stays direct. Log a browser wait once across restarts
+  until a real attempt ends it.
+- A rollback to 0.22.0 leaves one daily try after a completed weekly
+  failure. The older app still stops on interruption or exhaustion.
 - A long archive or download may report only text. Keep the existing
   inactivity timer. Before detecting loops, connectors need to report a
   run-wide counter of completed work that never resets between streams

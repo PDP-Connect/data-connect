@@ -504,6 +504,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   // When this start was asked for, and which start it is: what an earlier one left waiting does nothing.
   let startedAtMs = 0;
   let startNumber = 0;
+  let retired = false;
   const hydrationWaits = new Set<() => void>();
   // The history writes begun so far. A run's own end must be stored before it is read back.
   let historyWrites: Promise<unknown> = Promise.resolve();
@@ -857,11 +858,66 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker, previousAt));
   }
 
+  // Only a ready launch takes a turn. Never await another source's
+  // validation, browser or run. A fresh timer starts at each actual grant,
+  // even if the preceding wake or schedule read was late.
+  const launches = new Set<(go: boolean) => void>();
+  let cancelTurn: (() => void) | undefined;
+  let cooling = false;
+
+  function armNextTurn(): void {
+    cancelTurn?.();
+    cancelTurn = repeat(1000, () => {
+      cancelTurn?.();
+      cancelTurn = undefined;
+      cooling = false;
+      const first = launches.values().next().value;
+      if (first) {
+        launches.delete(first);
+        first(true);
+        // A stalled or invalidated admission must not strand the next one.
+        if (launches.size) armNextTurn();
+      }
+    });
+  }
+
+  async function admitReadyLaunch(ticket: DispatchTicket, started: number, retry?: DailySlotReservation): Promise<boolean> {
+    const claim = () => retry
+      ? storeRetry(ticket.connectorInstanceId, { ...retry, at: new Date(schedulerNow()).toISOString() })
+      : true;
+    // A refresh leaves browser work queued under the durable generation.
+    // Stop invalidates that generation and never takes this path.
+    if (retired && started === startNumber && readSchedule) {
+      return await admitAutomaticStart(readSchedule, ticket) && await claim();
+    }
+    let reserved = false;
+    while (runtime.running && started === startNumber) {
+      if (cooling || launches.size) {
+        const go = await new Promise<boolean>(resolve => launches.add(resolve));
+        if (!go) return false;
+      }
+      if (!(await dispatchStillValid(ticket)) || started !== startNumber) return false;
+      if (cooling) continue;
+      if (retry && !reserved) {
+        reserved = await claim();
+        if (!reserved || !runtime.running || started !== startNumber) return false;
+        if (cooling) continue;
+      }
+      if (connectors.length > 1) {
+        cooling = true;
+        armNextTurn();
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
     options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket; dailySlot?: DailySlotReservation } = {}
   ): Promise<RunRecord | null> {
+    const started = startNumber;
     const { connectorInstanceId, manifest } = schedule;
     if (!connectorInstanceId) {
       throw new Error("scheduler requires an admitted connectorInstanceId before creating a run");
@@ -893,9 +949,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         }
       }
       const { ticket, dailySlot } = options;
-      const beforeScheduledStart = dailySlot && ticket ? async () =>
-        await dispatchStillValid(ticket) &&
-        await storeRetry(key, { ...dailySlot, at: new Date(schedulerNow()).toISOString() }) : undefined;
+      const beforeScheduledStart = !isManual && ticket && (dailySlot || connectors.length > 1)
+        ? () => admitReadyLaunch(ticket, started, dailySlot) : undefined;
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
       const record = await runExecutor.launchRun(options.dailySlot ? { ...schedule, maxRetries: 0 } : schedule, isManual, automationPolicy, {
@@ -946,6 +1001,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (runtime.running) {
       return;
     }
+    retired = false;
     runtime.running = true;
     startedAtMs = schedulerNow();
     startNumber += 1;
@@ -1107,32 +1163,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (runtime.timers.size > 0) {
       return;
     }
-    // A wake or restart can make every source due at once. Space starts,
-    // never completions. Queue just the source, so its turn reads eligibility
-    // and admission again, including a manual run or pause during the wait.
-    const waiting = new Map<string, ConnectorSchedule>();
     const started = startNumber;
-    let stopTurns: (() => void) | null = null;
-    function takeTurn(schedule: ConnectorSchedule): boolean {
-      if (connectors.length < 2) return true;
-      if (stopTurns) {
-        waiting.set(runtimeKey(schedule), schedule);
-        return false;
-      }
-      stopTurns = repeat(1000, () => {
-        const next = waiting.values().next().value;
-        if (next) {
-          waiting.delete(runtimeKey(next));
-          tick(next, true);
-        } else {
-          stopTurns?.();
-          stopTurns = null;
-        }
-      });
-      return true;
-    }
-
-    async function dispatchIfDue(schedule: ConnectorSchedule, hasTurn: boolean): Promise<void> {
+    async function dispatchIfDue(schedule: ConnectorSchedule): Promise<void> {
       // Why: the time since the last run keeps growing while a run is in
       // flight, so an unguarded tick keeps probing the store about the SAME
       // connector instance every tick. A probe that wrote there contended with
@@ -1150,7 +1182,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // A wedged pre-run gate does not leave this key stuck: `executeRun`
       // deadlines it (see `dispatchLivenessCeilingMs`) and always clears
       // the key on timeout, so this guard re-opens on its own.
-      if (runtime.activeRuns.has(runtimeKey(schedule)) || waiting.has(runtimeKey(schedule))) {
+      if (runtime.activeRuns.has(runtimeKey(schedule))) {
         return;
       }
       if (!historyRead && (await isTooSoonWithoutHistory(schedule))) {
@@ -1181,7 +1213,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         await storeRetry(runtimeKey(schedule), dailySlot.clockCorrection);
         return;
       }
-      if (eligible && runtime.running && started === startNumber && (hasTurn || takeTurn(schedule))) {
+      if (eligible && runtime.running && started === startNumber) {
         executeRun(schedule, false, { recoveryOnly, ...(savingResumeTry ? { savingResumeTry } : {}), ...(dailySlot?.reservation ? { dailySlot: dailySlot.reservation } : {}), ticket }).catch(() => {
           // Errors are already surfaced into the run record via onRunComplete;
           // swallow here so the scheduler loop doesn't bubble an unhandled
@@ -1195,8 +1227,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     // `executeRun` rejections, but a throw from the post-await skip emission
     // would otherwise surface as an unhandled rejection out of the interval
     // callback — swallow it here, matching the `executeRun` stance.
-    const tick = (schedule: ConnectorSchedule, hasTurn = false): void => {
-      const pendingDispatch = dispatchIfDue(schedule, hasTurn)
+    const tick = (schedule: ConnectorSchedule): void => {
+      const pendingDispatch = dispatchIfDue(schedule)
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : String(err);
           console.error(`[scheduler] dispatch tick failed for ${schedule.connectorId}: ${message}`);
@@ -1229,6 +1261,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     runtime.running = false;
     cancelHydrationWaits();
+    for (const wake of launches) wake(false);
+    launches.clear();
+    cooling = false;
+    cancelTurn = undefined;
     for (const cancel of runtime.timers) cancel();
     return true;
   }
@@ -1249,7 +1285,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   function retire(): void {
-    haltDispatching();
+    if (haltDispatching()) retired = true;
   }
 
   function stop(): Promise<StopResult> {
