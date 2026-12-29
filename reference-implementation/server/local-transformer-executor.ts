@@ -405,19 +405,6 @@ export class LocalTransformerExecutor {
     return false;
   }
 
-  /** Discard a failed model load (including the child's cached rejected promise).
-   * The same executor retains its generation fence and cannot replace an
-   * unconfirmed worker. No replacement is spawned until the next job. */
-  async restart(): Promise<void> {
-    if (this.#closed) throw new LocalTransformerExecutorError("transformer_closed");
-    if (this.#stopped) throw new LocalTransformerExecutorError("transformer_fail_stop");
-    if (this.#session) {
-      await this.#beginTermination(this.#session, "transformer_session_restarted", true);
-    }
-    if (this.#closed) throw new LocalTransformerExecutorError("transformer_closed");
-    if (this.#stopped) throw new LocalTransformerExecutorError("transformer_fail_stop");
-  }
-
   async close(): Promise<void> {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
     if (this.#closed) {
@@ -571,9 +558,9 @@ export class LocalTransformerExecutor {
     }
     this.#pending.delete(reply.jobId);
     clearTimeout(pending.timer);
-    if (reply.error || !Array.isArray(reply.vector) || !reply.vector.every(Number.isFinite)) {
+    if (reply.error || !Array.isArray(reply.vector)) {
       this.#logJob(reply.jobId, pending, "failed");
-      pending.reject(new LocalTransformerExecutorError(reply.error ? "transformer_compute_failed" : "transformer_output_shape"));
+      pending.reject(new LocalTransformerExecutorError("transformer_compute_failed"));
       return;
     }
     this.#logJob(reply.jobId, pending, "done");

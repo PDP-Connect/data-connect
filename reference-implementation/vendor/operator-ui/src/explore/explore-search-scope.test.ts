@@ -122,16 +122,6 @@ test("a search that found something does not say that not everything was searche
   assert.equal(codes(data).includes("search_empty_unproven"), false);
 });
 
-test("Explore reports a hybrid time limit even when word search can prove an empty result", async () => {
-  for (const hits of [[], [hit("ynab")]]) {
-    const hybrid = () => Promise.resolve({ ...page(hits), warnings: [{ code: "partial_results" }] });
-    const { ds } = searching({ hybrid, words: EMPTY });
-    const data = await assembleExplorerData({ connection: "cin_ynab", q: "coffee" }, ds, "https://rs.test");
-    assert.equal(data.feed.length, hits.length);
-    assert.deepEqual(codes(data), [hits.length ? "search_coverage_reduced" : "search_empty_unproven"]);
-  }
-});
-
 for (const [name, params, unsearched] of [
   ["one source", { connection: "cin_ynab" }, "this data source"],
   ["several sources", { connection: ["cin_ynab", "cin_chase"] }, "your data"],

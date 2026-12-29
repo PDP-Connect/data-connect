@@ -232,7 +232,6 @@ export interface SearchResultPage {
   /** Response-level recall disclosure surfaced at the top level by some adapters. */
   recall?: SearchRecallMeta;
   url?: string;
-  warnings?: readonly { code: string }[];
 }
 
 export interface ConnectorOverview {

@@ -62,7 +62,7 @@ type HybridRequestQuery = Record<string, unknown> & {
   connection_id?: string;
   connector_instance_id?: string;
 };
-type NativeSearchArgs = Parameters<typeof runLexicalSearch>[0] & { signal?: AbortSignal | undefined };
+type NativeSearchArgs = Parameters<typeof runLexicalSearch>[0];
 type SemanticSearchArgs = Parameters<typeof runSemanticSearch>[0];
 type LexicalManifest = Parameters<NativeSearchArgs["buildOwnerReadGrantForManifest"]>[0];
 type LexicalTokenInfo = NativeSearchArgs["tokenInfo"];
@@ -209,7 +209,6 @@ function normalizeSemanticSourceOutput(
     envelope: {
       data: result.envelope.data.map((item) => normalizeSourceResult(item, "semantic search envelope data")),
       has_more: result.envelope.has_more === true,
-      meta: result.envelope.meta,
     },
   };
 }
@@ -278,7 +277,6 @@ function buildSemanticSearchArgs(args: NativeSearchArgs, params: SearchHybridSub
     async resolveOwnerVisibleConnectorIds(): Promise<string[]> {
       return await args.resolveOwnerVisibleConnectorIds();
     },
-    signal: args.signal,
     tokenInfo: requireSemanticTokenInfo(args.tokenInfo),
   };
 }

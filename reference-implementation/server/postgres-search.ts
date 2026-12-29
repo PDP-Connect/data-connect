@@ -15,8 +15,6 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { semanticScopeByteBounds, SEMANTIC_KEY_CONFLICT_TARGET } from "./postgres-semantic-key-index.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
-  asPostgresStatementTimeoutError,
-  getPostgresPool,
   isPostgresSemanticInstanceHnswUsable,
   isPostgresSemanticIterativeScanSupported,
   isPostgresSemanticVectorEmbedding,
@@ -25,7 +23,6 @@ import {
   SEMANTIC_EXACT_MAX_ROWS_DEFAULT,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
-import { runPostgresTransaction } from "./postgres-transaction.ts";
 import { sumCountRows } from "./search-index-counts.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { requireSystemScope, type SystemScope } from "./person-scope.ts";
@@ -2123,32 +2120,6 @@ async function postgresSemanticSearchVector({
     .sort(compareSemanticHits);
 }
 
-// One allowance for the JSONB ranking work across all plans in a request.
-export const POSTGRES_SEMANTIC_JSONB_SCAN_MS = 2_000;
-
-interface SemanticJsonbRow {
-  connector_id: string;
-  connector_instance_id: string;
-  embedding: unknown;
-  record_key: string;
-  scope_key: string;
-}
-
-function retainSemanticHit(hits: SemanticHit[], hit: SemanticHit, limit: number): void {
-  const worst = hits.at(-1);
-  if (hits.length === limit && worst && compareSemanticHits(hit, worst) >= 0) return;
-  let start = 0;
-  let end = hits.length;
-  while (start < end) {
-    const middle = Math.floor((start + end) / 2);
-    const candidate = hits[middle] as SemanticHit;
-    if (compareSemanticHits(hit, candidate) < 0) end = middle;
-    else start = middle + 1;
-  }
-  hits.splice(start, 0, hit);
-  if (hits.length > limit) hits.pop();
-}
-
 export async function postgresSemanticSearch({
   connectorId,
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
@@ -2156,97 +2127,43 @@ export async function postgresSemanticSearch({
   queryVector,
   limit = 200,
   recordKeys = null,
-  deadline = Date.now() + POSTGRES_SEMANTIC_JSONB_SCAN_MS,
-  onIncomplete,
-  signal,
 }: ConnectorStreamScope & {
   scopeKeys: readonly string[];
   queryVector: readonly number[];
   limit?: number;
   recordKeys?: readonly string[] | null;
-  deadline?: number | undefined;
-  onIncomplete?: (() => void) | undefined;
-  signal?: AbortSignal | undefined;
 }): Promise<SemanticHit[]> {
-  signal?.throwIfAborted();
   if (isPostgresSemanticVectorEmbedding()) {
     return postgresSemanticSearchVector({ connectorInstanceId, limit, queryVector, recordKeys, scopeKeys });
   }
-  const hitLimit = Math.trunc(limit);
-  if (scopeKeys.length === 0 || recordKeys?.length === 0 || !Number.isSafeInteger(hitLimit) || hitLimit <= 0) return [];
-  const remainingMs = deadline - Date.now();
-  if (remainingMs <= 0) {
-    onIncomplete?.();
-    return [];
+  const params: unknown[] = [connectorInstanceId, scopeKeys, Math.max(Number(limit) || 200, 1)];
+  let recordClause = "";
+  if (Array.isArray(recordKeys)) {
+    if (recordKeys.length === 0) {
+      return [];
+    }
+    params.push(recordKeys);
+    recordClause = `AND record_key COLLATE "C" = ANY($${params.length}::text[])`;
   }
-
-  const hits: SemanticHit[] = [];
-  const pageSize = Math.min(256, hitLimit * 4);
-  const timeout = AbortSignal.timeout(remainingMs);
-  const scanSignal = signal ? AbortSignal.any([timeout, signal]) : timeout;
-
-  let complete: boolean;
-  try {
-    // A read snapshot prevents concurrent writes from moving rows behind our cursor.
-    complete = await runPostgresTransaction<PostgresTransactionClient, boolean>(getPostgresPool(), async (client) => {
-      await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
-      for (const scopeKey of new Set(scopeKeys)) {
-        const params: unknown[] = [connectorInstanceId, scopeKey, pageSize];
-        const recordClause = recordKeys ? 'AND record_key COLLATE "C" = ANY($4::text[])' : "";
-        if (recordKeys) params.push(recordKeys);
-        let after: string | undefined;
-        for (;;) {
-          scanSignal.throwIfAborted();
-          const pageMs = deadline - Date.now();
-          if (pageMs <= 0) return false;
-          // biome-ignore lint/performance/noAwaitInLoops: This statement narrows the timeout on the page's own connection.
-          await client.query(`SET LOCAL statement_timeout = ${pageMs}`);
-          scanSignal.throwIfAborted();
-          const afterClause = after === undefined ? "" : `AND record_key COLLATE "C" > $${params.length + 1}`;
-          // biome-ignore lint/performance/noAwaitInLoops: Each page starts after the preceding page's last key.
-          const page = await client.query<SemanticJsonbRow>(
-            `SELECT connector_id, connector_instance_id, scope_key, record_key, embedding
-               FROM semantic_search_blob
-              WHERE connector_instance_id = $1
-                AND scope_key COLLATE "C" = $2
-                ${recordClause}
-                ${afterClause}
-              ORDER BY record_key COLLATE "C"
-              LIMIT $3`,
-            after === undefined ? params : [...params, after]
-          );
-          scanSignal.throwIfAborted();
-          for (const row of page.rows) {
-            retainSemanticHit(hits, {
-              connectorId: row.connector_id,
-              connectorInstanceId: row.connector_instance_id,
-              distance: cosineDistance(queryVector, Array.isArray(row.embedding) ? row.embedding : []),
-              recordKey: row.record_key,
-              scopeKey: row.scope_key,
-            }, hitLimit);
-          }
-          const last = page.rows.at(-1);
-          if (!last || page.rows.length < pageSize) break;
-          after = last.record_key;
-        }
-      }
-      return true;
-    }, {
-      bounds: { phaseTimeoutMs: remainingMs },
-      liveness: {
-        boundMs: remainingMs,
-        // The transaction is read-only, so a lost COMMIT acknowledgement cannot hide a write.
-        commitInDoubt: (cause) => new Error("Could not finish the meaning search snapshot", { cause }),
-        signal: scanSignal,
-      },
-    });
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (!timeout.aborted && !asPostgresStatementTimeoutError(error)) throw error;
-    complete = false;
-  }
-  if (!complete) onIncomplete?.();
-  return hits;
+  const result = await postgresQuery(
+    `SELECT connector_id, connector_instance_id, scope_key, record_key, embedding
+     FROM semantic_search_blob
+     WHERE connector_instance_id = $1
+       AND scope_key COLLATE "C" = ANY($2::text[])
+       ${recordClause}
+     LIMIT $3`,
+    params
+  );
+  return result.rows
+    .map((row) => ({
+      connectorId: row.connector_id,
+      connectorInstanceId: row.connector_instance_id,
+      distance: cosineDistance(queryVector, Array.isArray(row.embedding) ? row.embedding : []),
+      recordKey: row.record_key,
+      scopeKey: row.scope_key,
+    }))
+    .sort(compareSemanticHits)
+    .slice(0, limit);
 }
 
 export async function postgresGetSemanticRecord({

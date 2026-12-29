@@ -218,7 +218,6 @@ export interface SearchSemanticSnapshot {
   query: string;
   results: SearchSemanticSnapshotResult[];
   snapshot_id: string;
-  warnings?: SearchSemanticWarning[];
   [extra: string]: unknown;
 }
 
@@ -1118,7 +1117,7 @@ export async function executeSearchSemantic(
       message: `${subject} is not applicable to this query and was skipped.`,
     };
   });
-  const allWarnings: SearchSemanticWarning[] = [...params.warnings, ...skippedWarnings, ...(snapshot.warnings ?? [])];
+  const allWarnings: SearchSemanticWarning[] = [...params.warnings, ...skippedWarnings];
   const envelope: SearchSemanticEnvelope = {
     has_more: hasMore,
     object: "list",

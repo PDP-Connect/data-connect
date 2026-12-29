@@ -471,7 +471,6 @@ interface RouteRequest {
 }
 
 interface RouteResponse {
-  raw?: import("node:http").ServerResponse;
   json: (body: unknown) => unknown;
   send: (body: unknown) => unknown;
   setHeader: (name: string, value: string) => unknown;
@@ -705,7 +704,7 @@ export interface MountRsReadContext {
     params: Record<string, unknown>,
     options: { extraWarnings: ResolverWarning[] }
   ) => Promise<unknown>;
-  getSemanticBackend: () => { available: () => boolean; canRetryLoad?: () => boolean } | null;
+  getSemanticBackend: () => { available: () => boolean } | null;
   getVisibleStreamFreshness: (args: {
     tokenInfo: TokenInfo;
     storageBinding: StorageBindingLike;
@@ -3668,13 +3667,6 @@ async function runSearchRouteHandler(
     runSearch: (args: Record<string, unknown>) => Promise<{ envelope: unknown; disclosureData: unknown }>;
   }
 ): Promise<unknown> {
-  const stop = new AbortController();
-  const response = opts.queryShape === "search" ? undefined : res.raw;
-  const onClose = () => stop.abort();
-  // Request-body completion may close the incoming stream before the search
-  // begins; the response stream closes when the caller stops waiting.
-  response?.once("close", onClose);
-  if (response?.destroyed) onClose();
   let queryContext: QueryContext | null = null;
   try {
     const { tokenInfo } = req;
@@ -3709,11 +3701,9 @@ async function runSearchRouteHandler(
     const { envelope, disclosureData } = await opts.runSearch({
       opts: ctx.opts,
       req,
-      signal: stop.signal,
       tokenInfo,
       ...buildSearchHelpers(req, ctx),
     });
-    stop.signal.throwIfAborted();
 
     await emitDisclosureServed(ctx, {
       actorId,
@@ -3755,13 +3745,10 @@ async function runSearchRouteHandler(
 
     return res.json(ctx.finalizeCanonicalEnvelope(envelope, req));
   } catch (err) {
-    if (stop.signal.aborted) return;
     if (queryContext) {
       return await ctx.rejectQuery(res, req, queryContext, err);
     }
     return ctx.handleError(res, err);
-  } finally {
-    response?.off("close", onClose);
   }
 }
 
@@ -3782,18 +3769,19 @@ export function mountRsSearchLexical(app: AppLike, ctx: MountRsReadContext): voi
   );
 }
 
-function canMountMeaningSearch(ctx: MountRsReadContext): boolean {
-  const model = ctx.getSemanticBackend();
-  return ctx.opts.semanticRetrievalSupported !== false &&
-    (model?.available() === true || model?.canRetryLoad?.() === true);
-}
-
-// GET /v1/search/semantic — experimental public semantic retrieval.
-// A model that can recover at runtime needs a route even if its first load
-// failed during startup. The metadata and request handler still check live
-// availability; a disabled or permanently unavailable model has no route.
+// GET /v1/search/semantic — experimental public semantic retrieval. Unstable.
+//
+// Only registered when a real embedding backend is configured. When no
+// backend is configured, the advertisement is also omitted (see the RS
+// metadata route handler) and requests fall through to the default 404 —
+// which is what the spec scenario "A client encounters a server that does
+// not advertise the extension" expects. The gate is evaluated here at mount
+// time, identical to the inline `if (...) { app.get(...) }` guard.
 export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): void {
-  if (!canMountMeaningSearch(ctx)) return;
+  const semanticBackendAtRegistration = ctx.getSemanticBackend();
+  if (!(semanticBackendAtRegistration?.available() && ctx.opts.semanticRetrievalSupported !== false)) {
+    return;
+  }
   app.get(
     "/v1/search/semantic",
     { contract: "searchRecordsSemantic" },
@@ -3812,11 +3800,16 @@ export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): vo
 // GET /v1/search/hybrid — experimental public hybrid retrieval. Composes
 // lexical + semantic under the same grant; deduplicates by
 // (connector_id, stream, record_key); emits per-source provenance and score
-// objects. Registered when both retrieval modes can serve.
+// objects. Registered only when BOTH underlying surfaces are active on this
+// server. The gate is evaluated here at mount time, identical to the inline
+// guard.
 export function mountRsSearchHybrid(app: AppLike, ctx: MountRsReadContext): void {
-  if (ctx.opts.hybridRetrievalSupported === false ||
-      ctx.opts.lexicalRetrievalSupported === false ||
-      !canMountMeaningSearch(ctx)) {
+  const hybridBackendAtRegistration = ctx.getSemanticBackend();
+  const hybridSemanticAvailable = !!(
+    hybridBackendAtRegistration?.available() && ctx.opts.semanticRetrievalSupported !== false
+  );
+  const hybridLexicalAvailable = ctx.opts.lexicalRetrievalSupported !== false;
+  if (!(ctx.opts.hybridRetrievalSupported !== false && hybridLexicalAvailable && hybridSemanticAvailable)) {
     return;
   }
   app.get(
