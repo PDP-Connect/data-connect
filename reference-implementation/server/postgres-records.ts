@@ -2446,6 +2446,8 @@ export async function postgresIngestRecord(
     storedSemanticTime,
     stream,
   } = prepared;
+  // PostgreSQL cannot even look up a NUL key, so it cannot name a stored owner deletion.
+  if (identityError && recordKey.includes("\0")) throw identityError;
   prepared.reportInvalidTime();
   const declaredFields =
     record.missing_fields === undefined

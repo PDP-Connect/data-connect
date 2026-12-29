@@ -158,7 +158,7 @@ function assertPrimaryKeyIdentity(fields: string[], key: unknown, data: unknown)
 
 export function assertRecordIdentity(primaryKeyFields: unknown, key: RecordKey, data: unknown): void {
   if (isBrokenKey(key)) {
-    throw new QueryError("key holds half of a character (an unpaired surrogate)", "invalid_record_identity");
+    throw new QueryError("key contains a NUL or half of a character (an unpaired surrogate)", "invalid_record_identity");
   }
   const fields = Array.isArray(primaryKeyFields)
     ? primaryKeyFields.filter((field): field is string => typeof field === "string")

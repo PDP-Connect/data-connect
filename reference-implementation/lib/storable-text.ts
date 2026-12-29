@@ -22,9 +22,9 @@ export function storableText<T>(value: T): T {
   return value;
 }
 
-/** Whether a record key holds half of a surrogate pair. */
+/** Whether storing the key as text would change its identity. */
 export function isBrokenKey(key: unknown): boolean {
-  return (Array.isArray(key) ? key : [key]).some((part) => typeof part === "string" && /\p{Surrogate}/u.test(part));
+  return (Array.isArray(key) ? key : [key]).some((part) => typeof part === "string" && /[\0\p{Surrogate}]/u.test(part));
 }
 
 /**

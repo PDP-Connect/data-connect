@@ -4391,11 +4391,10 @@ async function runUnstorableTextOracle(driver: Driver): Promise<void> {
     },
   };
   await runSerial(["device", "hosted"] as const, async (route) => {
-    const key = `${route}-key\u0000`;
     const storedKey = `${route}-key\uFFFD`;
     const records = [
       deviceRecord(`${route}-before`, "before"),
-      deviceRecord(key, "nul \u0000, half \ud83d, other half \ude00, whole \u{1F600}", {
+      deviceRecord(storedKey, "nul \u0000, half \ud83d, other half \ude00, whole \u{1F600}", {
         nested: { count: 2, empty: null, list: ["ok", "\ud83d"], "name\u0000": true },
       }),
       deviceRecord(`${route}-after`, "after"),
@@ -4405,12 +4404,17 @@ async function runUnstorableTextOracle(driver: Driver): Promise<void> {
 
     // Two halves would become one key: such a record is refused, on either route, and the next one is stored.
     const afterBroken = `${route}-after-broken`;
-    const broken = [deviceRecord("\ud83d", "first"), deviceRecord("\ude00", "second"), deviceRecord(afterBroken, "third")];
+    const broken = [
+      deviceRecord("\ud83d", "first"),
+      deviceRecord("\ude00", "second"),
+      deviceRecord(storedKey.replace("\uFFFD", "\u0000"), "must not overwrite the valid key"),
+      deviceRecord(afterBroken, "after"),
+    ];
     if (route === "device") {
       await send.device(broken);
     } else {
       const answer = (await (await hostedIngest(driver, device, ownerToken, broken)).json()) as Record<string, unknown>;
-      assert.equal(answer.records_rejected, 2);
+      assert.equal(answer.records_rejected, 3);
     }
     assert.ok(!(await driver.record(device.connector_instance_id, "\uFFFD")), `${route}: no broken key is stored`);
     assert.ok(await driver.record(device.connector_instance_id, afterBroken));
