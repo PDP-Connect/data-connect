@@ -21,6 +21,7 @@
 
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { parseArgs } from "node:util"
 import { isMainModule } from "./is-main-module.js"
 
@@ -42,8 +43,6 @@ export const CONSOLE_PORT_FILE = path.join("unified", "console-port.json")
 // RI database: unified.rs:74-75, :804.
 export const UNIFIED_DB = path.join("unified", "pdpp.sqlite")
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-
 export function readConsolePort(appDataDir) {
   const file = path.join(appDataDir, CONSOLE_PORT_FILE)
   let contents
@@ -63,15 +62,15 @@ export function readConsolePort(appDataDir) {
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : null
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url, { redirect: "manual" })
+async function fetchJson(url, signal) {
+  const response = await fetch(url, { redirect: "manual", signal })
   if (response.status !== 200)
     throw new Error(`${url} returned ${response.status}`)
   return response.json()
 }
 
 // One pass over every assertion. Returns failures; empty means accepted.
-export async function checkOnce(appDataDir, { logFile }) {
+export async function checkOnce(appDataDir, { logFile, signal }) {
   const failures = []
   const evidence = {}
   const at = name => path.join(appDataDir, name)
@@ -101,7 +100,7 @@ export async function checkOnce(appDataDir, { logFile }) {
   try {
     // Owner auth is on: a logged-out console request is sent to sign-in.
     // This is not evidence of the first-run setup UI.
-    const root = await fetch(`${origin}/`, { redirect: "manual" })
+    const root = await fetch(`${origin}/`, { redirect: "manual", signal })
     const location = root.headers.get("location") ?? ""
     evidence.consoleRoot = { status: root.status, location }
     if (
@@ -120,7 +119,8 @@ export async function checkOnce(appDataDir, { logFile }) {
   // valid body proves the RI sidecar is serving, not merely running.
   try {
     const as = await fetchJson(
-      `${origin}/.well-known/oauth-authorization-server`
+      `${origin}/.well-known/oauth-authorization-server`,
+      signal
     )
     evidence.issuer = as.issuer
     if (
@@ -133,7 +133,7 @@ export async function checkOnce(appDataDir, { logFile }) {
     failures.push(`AS metadata via console: ${error.message}`)
   }
   try {
-    const rs = await fetchJson(`${origin}/.well-known/oauth-protected-resource`)
+    const rs = await fetchJson(`${origin}/.well-known/oauth-protected-resource`, signal)
     evidence.resource = rs.resource
     if (typeof rs.resource !== "string")
       failures.push("RS metadata lacks resource")
@@ -148,14 +148,19 @@ export async function waitForAcceptance(
   appDataDir,
   { logFile, timeoutMs, intervalMs = 3000, log = console.log }
 ) {
-  const deadline = Date.now() + timeoutMs
+  const signal = AbortSignal.timeout(timeoutMs)
   let result
   do {
-    result = await checkOnce(appDataDir, { logFile })
+    result = await checkOnce(appDataDir, { logFile, signal })
     if (result.failures.length === 0) return result
     log(`waiting: ${result.failures.join("; ")}`)
-    await sleep(intervalMs)
-  } while (Date.now() < deadline)
+    if (signal.aborted) break
+    try {
+      await sleep(intervalMs, undefined, { signal })
+    } catch (error) {
+      if (!signal.aborted) throw error
+    }
+  } while (!signal.aborted)
   return result
 }
 
