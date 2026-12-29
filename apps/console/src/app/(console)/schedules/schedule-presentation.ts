@@ -3,7 +3,8 @@
 import { countsAsConnectedSource } from "@pdpp/display";
 import { countForm } from "@pdpp/display/plain-words";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
-import { formatIntervalWords, MANUAL_CADENCE } from "./schedule-cadence-words.ts";
+import { formatIntervalWords } from "./schedule-cadence-words.ts";
+import { MANUAL_SCHEDULE_WORDS } from "../lib/source-status-words.ts";
 
 /** What the schedule is doing when it is not simply running on its cadence: paused, or waiting for the person. */
 export function scheduleStateSentence(source: RefConnectorSummary): string | null {
@@ -18,7 +19,7 @@ export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), 
   if (state) return state;
   if (source.source_kind === "local_device") return `Syncs when ${deviceName || "the computer with your data"} sends records`;
   const schedule = source.schedule;
-  if (!schedule?.enabled || schedule.effective_mode === "paused" || schedule.ineligibility_reason) return MANUAL_CADENCE;
+  if (!schedule?.enabled || schedule.effective_mode === "paused" || schedule.ineligibility_reason) return MANUAL_SCHEDULE_WORDS;
   let sentence = formatIntervalWords(schedule.interval_seconds);
   if (schedule.next_due_at) {
     const hours = Math.round((Date.parse(schedule.next_due_at) - now) / 3_600_000);
@@ -39,7 +40,7 @@ export function scheduleChoices(source: RefConnectorSummary) {
   const current = source.schedule?.interval_seconds;
   const seconds = [...new Set([3600, 21_600, 86_400, 604_800, ...(current ? [current] : []), ...(recommended ? [recommended] : [])])]
     .filter((value) => value >= recommended || value === current).sort((a, b) => a - b);
-  return [...seconds.map((value) => ({ seconds: value, label: [formatIntervalWords(value), value === recommended ? "recommended" : null, value === current ? "now" : null].filter(Boolean).join(" · ") })), { seconds: null, label: MANUAL_CADENCE }];
+  return [...seconds.map((value) => ({ seconds: value, label: [formatIntervalWords(value), value === recommended ? "recommended" : null, value === current ? "now" : null].filter(Boolean).join(" · ") })), { seconds: null, label: MANUAL_SCHEDULE_WORDS }];
 }
 export function buildSchedulePractice(state: string): RefConnectorSummary[] | null {
   if (state === "none") return [];

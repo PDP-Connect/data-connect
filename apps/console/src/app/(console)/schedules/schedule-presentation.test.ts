@@ -21,7 +21,7 @@ test("an archived entry has no schedule: Schedules neither lists nor counts it",
 test("paused prints one sentence; local devices have no schedule choice", () => {
   const rows = buildSchedulePractice("mixed")!;
   assert.equal(scheduleSentence(rows[4]!), "Paused");
-  assert.equal(scheduleSentence(rows[3]!), "Only when I start a sync");
+  assert.equal(scheduleSentence(rows[3]!), "Only when you choose Sync now");
   assert.match(scheduleSentence(rows[5]!), /^Syncs when /);
   assert.equal(scheduleChoices(rows[5]!).length, 0);
 });
@@ -115,7 +115,7 @@ test("an overdue source waiting for browser sign-in does not promise a sync", ()
 test("a schedule that is off reads as the person’s own choice", () => {
   const source = buildSchedulePractice("mixed")![0]!;
   const off = { ...source, owner_state: { resolver: "owner_paused" } as typeof source.owner_state, schedule: { ...source.schedule!, enabled: false } };
-  assert.equal(scheduleSentence(off), "Only when I start a sync");
+  assert.equal(scheduleSentence(off), "Only when you choose Sync now");
 });
 
 test("a removed source is not counted as syncing on a schedule", () => {

@@ -14,11 +14,11 @@ import { SourceStatusText } from "../components/source-status-text.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import type { RefConnectorSummary, RefSchedule } from "../lib/ref-client.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { sourceAnswer } from "../lib/source-status-words.ts";
+import { MANUAL_SCHEDULE_WORDS, sourceAnswer } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
 import { mayAskForSignIn, pausedScheduleReason, scheduleChoices, scheduleRefusalReason, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
-import { formatIntervalWords, MANUAL_CADENCE } from "./schedule-cadence-words.ts";
+import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseSyncingAction, resumeSyncingAction, upsertScheduleAction } from "./actions.ts";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { lastSuccessfulSync, sourceLastSyncAge } from "../lib/schedule-words.ts";
@@ -262,7 +262,7 @@ export function ScheduleRow({ noDevices = false, connectorIcon, summary, runsHre
     ? "On this device"
     : schedule
       ? formatIntervalWords(schedule.interval_seconds)
-      : confirmedOff ? MANUAL_CADENCE : "Manual";
+      : confirmedOff ? MANUAL_SCHEDULE_WORDS : "Manual";
   let nextSync: string | null = null;
   if (localDevice) {
     nextSync = "Next sync not known";

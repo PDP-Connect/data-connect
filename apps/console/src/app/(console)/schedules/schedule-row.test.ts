@@ -131,7 +131,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     await act(async () => button("Delete").click());
     await act(async () => button("Delete schedule").click());
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"]]);
-    assert.match(container.textContent ?? "", /Only when I start a sync/);
+    assert.match(container.textContent ?? "", /Only when you choose Sync now/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
 
     // Keep the old server summary to exercise the action acknowledgement, not a test refetch.
@@ -151,7 +151,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     });
     assert.equal(cadence.getAttribute("aria-expanded"), "true", "the actual Select opened");
     const manual = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((option) => option.textContent?.replace("✓", "").trim() === "Only when I start a sync");
+      .find((option) => option.textContent?.replace("✓", "").trim() === "Only when you choose Sync now");
     assert.ok(manual, "the portalled menu offers a manual cadence");
     assert.equal(deleteCalls.length, 1, "opening the cadence menu does not change the schedule");
     await act(async () => {
@@ -161,10 +161,10 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
       manual.dispatchEvent(pointer("pointerup", 0));
       manual.dispatchEvent(pointer("click", 0));
     });
-    assert.equal(cadence.textContent?.trim(), "Only when I start a sync",
+    assert.equal(cadence.textContent?.trim(), "Only when you choose Sync now",
       "the acknowledged stop remains selected with the old server summary");
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"], ["sample", "source-test-id"]]);
-    assert.match(container.textContent ?? "", /Only when I start a sync/);
+    assert.match(container.textContent ?? "", /Only when you choose Sync now/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
     assert.equal(container.querySelector('button[aria-label="Pause syncing Example source"]'), null);
 
@@ -400,7 +400,7 @@ test("a paused source says so, can be resumed, and shows the frequency it goes b
     assert.ok(document.querySelector('button[aria-label="Resume syncing Example source"]'));
     const menu = document.querySelector('button[aria-label="How often Example source syncs"]');
     assert.equal(menu?.hasAttribute("disabled") || menu?.hasAttribute("data-disabled"), true);
-    assert.match(menu?.textContent ?? "", schedule ? /About every 6 hours/ : /Only when I start a sync/);
+    assert.match(menu?.textContent ?? "", schedule ? /About every 6 hours/ : /Only when you choose Sync now/);
   }
 });
 
@@ -410,7 +410,7 @@ test("a schedule that is off on a connected source is that choice, not a pause",
     schedule: { ...makeSchedule(), enabled: false, effective_mode: "paused" },
     owner_state: { resolver: "owner_paused" } as RefConnectorSummary["owner_state"],
   }));
-  assert.match(document.querySelector('button[aria-label="How often Example source syncs"]')?.textContent ?? "", /Only when I start a sync/);
+  assert.match(document.querySelector('button[aria-label="How often Example source syncs"]')?.textContent ?? "", /Only when you choose Sync now/);
   assert.ok(document.querySelector('button[aria-label="Pause syncing Example source"]'));
   assert.doesNotMatch(document.body.textContent ?? "", /Paused|Resume|Automatic sync is off/);
 });
@@ -526,5 +526,7 @@ test("a schedule that can ask for sign-in warns in advance and offers notificati
   assert.equal(paused.querySelector('[aria-label^="How often"]'), null);
   assert.match(paused.body.textContent ?? "", /paused/);
   const old = await plainRow({ ...summary, schedule: { ...makeSchedule(), ineligibility_reason: "manual" } });
-  assert.doesNotMatch(old.body.textContent ?? "", /every 6 hours|Sync now/);
+  assert.equal(old.querySelector('[aria-label^="How often"]')?.textContent?.trim(), "Only when you choose Sync now");
+  assert.doesNotMatch(old.body.textContent ?? "", /every 6 hours/);
+  assert.ok(![...old.querySelectorAll("button, a")].some(control => control.textContent?.trim() === "Sync now"));
 });
