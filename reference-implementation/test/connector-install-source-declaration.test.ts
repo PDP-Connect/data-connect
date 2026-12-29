@@ -19,12 +19,17 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+// @ts-expect-error The pinned installer ships no types for this module.
+import { buildSourceDeclaration, serializeSourceDeclaration } from "../node_modules/@opendatalabs/data-connectors-tools/packages/connector-installer-core/source-declaration.mjs";
+import { createAutoUpdater } from "../server/connector-install/auto-updater.ts";
 import {
+  catalogManifest,
   type ConnectorCatalogEntry,
   type ConnectorInstallStore,
   createConnectorInstallService,
   createFileConnectorInstallStore,
   inspectActiveConnector,
+  installedReleaseRoot,
 } from "../server/connector-install/index.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
@@ -737,3 +742,82 @@ test("a legacy install with no sidecar stays legacy and records no sidecar diges
     rmSync(dataDir, { force: true, recursive: true });
   }
 });
+
+/** Two real releases: the first installed, the second published as the registry has it: a sidecar, no config digest in the catalog. */
+async function publishedUpdate(dataDir: string) {
+  const release = (version: string): Layout => {
+    const file = new URL(`./fixtures/auto-update-manifest-pairs/amazon-${version}.json`, import.meta.url);
+    const profile = { ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), connector_id: SLUG, connector_key: SLUG };
+    const declaration = Buffer.from(serializeSourceDeclaration(buildSourceDeclaration([profile]))).toString("utf8");
+    const layout = layoutOf(profile, declaration);
+    const { config_digest: _unknownToTheCatalog, ...entry } = layout.entry;
+    return { ...layout, entry: { ...entry, latest: true, version }, pinnedDeclaration: declaration };
+  };
+  const [before, after] = [release("0.2.17"), release("0.2.18")];
+  const layouts = [before];
+  const { service } = serviceOver(dataDir, createFileConnectorInstallStore(dataDir), layouts);
+  await service.install(SLUG, before.entry.digest);
+  layouts[0] = after;
+  const failures: string[] = [];
+  const updater = createAutoUpdater({
+    candidateManifest: () => Promise.resolve(catalogManifest({
+      manifest: JSON.parse(after.profileBytes) as Record<string, unknown>,
+      sourceDeclarationBuffer: Buffer.from(after.pinnedDeclaration as string),
+    })),
+    catalog: () => Promise.resolve({ entries: [after.entry], fetchedAt: null, fresh: true }),
+    installed: () => service.status(),
+    onInstallFailed: (error) => failures.push(error.message),
+    reconcile: () => service.reconcileAutoUpdate?.() ?? Promise.resolve(),
+    rollback: () => Promise.reject(new Error("no rollback here")),
+    settledRuns: () => Promise.resolve([]),
+    state: service.autoUpdateState as NonNullable<typeof service.autoUpdateState>,
+    update: (connectorId, expectDigest, unattended) => service.update(connectorId, { expectDigest, unattended }),
+  });
+  return { after, failures, layouts, service, updater };
+}
+
+async function withDataDir(body: (dataDir: string) => Promise<void>): Promise<void> {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-declared-update-"));
+  try {
+    await body(dataDir);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+}
+
+test("a release that carries a source declaration installs on its own", () =>
+  withDataDir(async (dataDir) => {
+    const { failures, service, updater } = await publishedUpdate(dataDir);
+    assert.deepEqual(await updater.runOnce(), [{ connectorId: SLUG, outcome: "installed" }]);
+    assert.deepEqual(failures, []);
+    assert.equal((await service.status())[0]?.version, "0.2.18");
+  }));
+
+test("\"Update all\" installs a release that carries a source declaration", () =>
+  withDataDir(async (dataDir) => {
+    const { after, service } = await publishedUpdate(dataDir);
+    await service.update(SLUG, { bulk: true, expectDigest: after.entry.digest });
+    assert.equal((await service.status())[0]?.version, "0.2.18");
+  }));
+
+test("an update replaces the folder that a stopped install of the same release left behind", () =>
+  withDataDir(async (dataDir) => {
+    const { after, service, updater } = await publishedUpdate(dataDir);
+    const leftover = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
+    writeVerifiedLayout(leftover, after.profileBytes, null);
+    assert.deepEqual(await updater.runOnce(), [{ connectorId: SLUG, outcome: "installed" }]);
+    const active = (await service.status())[0];
+    assert.equal(active?.version, "0.2.18");
+    assert.equal(existsSync(join(leftover, "source-declaration.json")), true, "the folder is the freshly verified one");
+  }));
+
+test("an update whose bytes differ from the judged release is refused, and the reason is reported", () =>
+  withDataDir(async (dataDir) => {
+    const { after, failures, layouts, service, updater } = await publishedUpdate(dataDir);
+    const other = { ...(JSON.parse(after.profileBytes) as Record<string, unknown>), description: "Not what was judged." };
+    layouts[0] = { ...after, profileBytes: JSON.stringify(other) };
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
+    assert.equal((await service.status())[0]?.version, "0.2.17");
+    assert.equal(failures.length, 1);
+    assert.match(failures[0] ?? "", /^fixture-oci-custom 0\.2\.17 to 0\.2\.18: .*manifest_changed/);
+  }));

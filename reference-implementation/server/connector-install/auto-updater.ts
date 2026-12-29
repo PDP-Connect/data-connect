@@ -62,6 +62,8 @@ export interface AutoUpdaterDeps {
   readonly installed: () => Promise<readonly ConnectorInstallRecord[]>;
   readonly now?: () => Date;
   readonly onChanged?: (connectorId: string) => void;
+  /** Told why an update was not installed, once for each release that is not tried again. */
+  readonly onInstallFailed?: (error: Error) => void;
   /** Settles interrupted work. Returned connector failures are isolated from other installed sources. */
   readonly reconcile: () => Promise<void | ReadonlySet<string>>;
   readonly rollback: (connectorId: string, fromDigest: string) => Promise<ConnectorInstallRecord>;
@@ -348,7 +350,12 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       changed(connectorId);
       return { connectorId, outcome: "installed" };
     } catch (error) {
+      const report = () => deps.onInstallFailed?.(new Error(
+        `${connectorId} ${record.version ?? record.digest} to ${candidate.version ?? candidate.digest}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
+      ));
       if (error instanceof UnattendedSwapRefusedError && error.why === "manifest_changed") {
+        report();
         // What the registry served is not what was classified. Nothing was activated; the release is not tried again.
         await deps.state.mutate(connectorId, (fresh) => ({
           ...fresh,
@@ -364,6 +371,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       if (isPassingCondition(error)) {
         return { connectorId, outcome: "skipped", why: error instanceof Error && INSTALL_BUSY.test(error.message) ? "install lock held" : "busy or registry unreachable" };
       }
+      report();
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,
         failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, rule: UPDATE_RULE, version: candidate.version ?? null },

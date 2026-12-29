@@ -58,6 +58,7 @@ export function startConnectorAutoUpdates(
     catalog: () => catalogView(),
     installed: () => service.status(),
     onChanged: () => options.onChanged?.(),
+    onInstallFailed: (error) => options.onError?.(error),
     ownersOfSources,
     reconcile,
     rollback,
