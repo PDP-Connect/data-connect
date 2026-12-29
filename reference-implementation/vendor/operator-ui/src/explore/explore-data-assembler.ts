@@ -1882,6 +1882,7 @@ async function runTimeRangeTasks(tasks: readonly TimeRangeTask[], deadlineAt: nu
 }
 
 async function loadTimeRangeFeed(
+  unreadableConnectorIds: ReadonlySet<string>,
   since: string,
   until: string,
   filteredSummaries: RefConnectorIdentitySummary[],
@@ -1900,6 +1901,7 @@ async function loadTimeRangeFeed(
   const sinceMs = since ? zoneRangeBoundMs(since, "start", timeZone) : null;
   const untilMs = until ? zoneRangeBoundMs(until, "end", timeZone) : null;
   const tasks: TimeRangeTask[] = [];
+  let unreadable = false;
   let leftOutKinds = false;
 
   for (const summary of filteredSummaries) {
@@ -1908,6 +1910,12 @@ async function loadTimeRangeFeed(
       exclude.instanceIds.size > 0 &&
       (exclude.instanceIds.has(summary.connector_instance_id) || exclude.instanceIds.has(summary.connection_id))
     ) {
+      continue;
+    }
+    if (unreadableConnectorIds.has(summary.connector_id)) {
+      // The declaration can be the only source of the stream names.
+      unreadable ||= !summary.streams?.length || summary.streams.some(name =>
+        (!filterStreams.size || filterStreams.has(name)) && !exclude.streams.has(name));
       continue;
     }
     const eligibleTargets = timeRangeStreamTargets(summary, timestampMetadata, filterStreams);
@@ -1932,6 +1940,7 @@ async function loadTimeRangeFeed(
 
   const results = await runTimeRangeTasks(tasks, Date.now() + TIME_RANGE_LIMITS.deadlineMs);
   const { entries: collected, exactWindows, failures, okCount, streamInfos, warnings } = collectStreamFetchResults(results);
+  const failed = unreadable || failures.length > 0;
   // A source that repeats a record (a page that did not advance) lists it once.
   const seenRecords = new Set<string>();
   const entries = collected.filter((entry) => {
@@ -1943,6 +1952,9 @@ async function loadTimeRangeFeed(
     return true;
   });
   warnings.push(...summarizeFanInFailures(failures));
+  if (unreadable && !warnings.some(w => w.code === "partial_fan_in_error")) {
+    warnings.push({ code: "partial_fan_in_error", message: "Some source details could not be read." });
+  }
   if (leftOutKinds) warnings.push({
     code: "time_range_undated_kinds",
     message: "Kinds of records without a time are not in this date range.",
@@ -1978,7 +1990,7 @@ async function loadTimeRangeFeed(
   // descriptor reflects that: the per-source escape doors point to complete
   // chronological pages for each stream individually.
   const timeRangeTotal = exactWindows.reduce((sum, w) => sum + w.total, 0);
-  const timeRangeTruncated = truncated || failures.length > 0 || streamInfos.some((si) => si.hasMore);
+  const timeRangeTruncated = truncated || failed || streamInfos.some((si) => si.hasMore);
   return {
     // Time-range: relevance_bounded when truncated (bounded sample with escape ramps);
     // filtered_exact when all streams are within cap and we have exact totals.
@@ -2000,7 +2012,7 @@ async function loadTimeRangeFeed(
           total: timeRangeTotal,
         },
     entries: entries.slice(0, TIME_RANGE_TOTAL_CAP),
-    exactWindowComplete: failures.length === 0 && okCount > 0 && exactWindows.length === okCount,
+    exactWindowComplete: !failed && okCount > 0 && exactWindows.length === okCount,
     exactWindows,
     fromSearch: false,
     hybridUsed: false,
@@ -2361,6 +2373,7 @@ interface FeedDispatch {
 }
 
 async function dispatchFeed(args: {
+  unreadableConnectorIds: ReadonlySet<string>;
   query: string;
   /** Order of a search: newest first instead of best match. */
   newestFirst: boolean;
@@ -2455,6 +2468,7 @@ async function dispatchFeed(args: {
   }
   if (hasTimeWindow && !query) {
     const feed = await loadTimeRangeFeed(
+      args.unreadableConnectorIds,
       since,
       until,
       filteredSummaries,
@@ -2499,6 +2513,7 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
+  unreadableConnectorIds: ReadonlySet<string>;
   serviceNames: Map<string, string>;
   /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
   parentKeys: Map<string, readonly string[]>;
@@ -2843,8 +2858,12 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
   return manifest.connector_id;
 }
 
-async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
+async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests" | "readConnectorManifests">): Promise<ManifestMetadata> {
+  const { manifests, unreadableConnectorIds } = dataSource.readConnectorManifests
+    ? await dataSource.readConnectorManifests()
+    : { manifests: await dataSource.listConnectorManifests(), unreadableConnectorIds: [] };
   const maps = {
+    unreadableConnectorIds: new Set(unreadableConnectorIds),
     serviceNames: new Map<string, string>(),
     parentKeys: new Map<string, readonly string[]>(),
     contentFields: new Map<string, readonly string[]>(),
@@ -2861,7 +2880,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     streamDisplayLabels: new Map<string, string>(),
     timestampMetadata: new Map<string, ListTimestampMetadata>(),
   };
-  for (const manifest of await dataSource.listConnectorManifests()) {
+  for (const manifest of manifests) {
     const connectorKey = manifestConnectorKey(manifest);
     maps.serviceNames.set(connectorKey, dataSourceServiceName(manifest, connectorKey));
     const summary = (manifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}}).mobile?.pageshim?.summary;
@@ -3614,6 +3633,7 @@ export async function assembleExplorerData(
 
   const [feedDispatch, peek] = await Promise.all([
     dispatchFeed({
+      unreadableConnectorIds: manifestMetadata.unreadableConnectorIds,
       attachments: manifestMetadata.attachments,
       fieldSchemas: manifestMetadata.fieldSchemas,
       cursorTrail,
