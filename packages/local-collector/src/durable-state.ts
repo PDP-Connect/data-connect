@@ -162,6 +162,17 @@ export function canonicalCollectorQueuePath(input: {
 /** SQLite sidecar suffixes that travel with a database file. */
 const QUEUE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
 
+function hasUnfoldedSidecars(path: string): boolean {
+  return ["-wal", "-journal"].some((suffix) => (statSync(`${path}${suffix}`, { throwIfNoEntry: false })?.size ?? 0) > 0);
+}
+
+function unsettledLegacyQueue(path: string): CollectorStateResolutionError {
+  return new CollectorStateResolutionError(
+    "legacy_state_migration_failed",
+    `could not confirm that the legacy queue ${path} has no uncheckpointed writes; stop the older collector before trying again`
+  );
+}
+
 /**
  * Fold a queue's write-ahead log into the main database file so the main file
  * alone holds every committed row, and keep every other connection out until
@@ -183,9 +194,7 @@ function foldAndLockQueue(path: string): { release: () => void } | "missing" | "
     db.exec("BEGIN EXCLUSIVE; COMMIT");
     const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy?: number } | undefined;
     // The `-shm` index is not used under this lock and holds no rows.
-    const folded =
-      !row?.busy &&
-      ["-wal", "-journal"].every((suffix) => !existsSync(`${path}${suffix}`) || statSync(`${path}${suffix}`).size === 0);
+    const folded = !row?.busy && !hasUnfoldedSidecars(path);
     if (folded) {
       const held = db;
       db = undefined;
@@ -245,13 +254,19 @@ function migrateUnderscoreSpelledQueue(
     sourceInstanceId,
     stateRoot,
   });
-  if (legacyPath === canonicalPath || !existsSync(legacyPath)) {
+  if (legacyPath === canonicalPath) {
+    return;
+  }
+  if (!existsSync(legacyPath)) {
+    // A process could have stopped just after unlinking on Windows. Do not
+    // open the new name while a write might still live under the old one.
+    if (hasUnfoldedSidecars(legacyPath)) throw unsettledLegacyQueue(legacyPath);
     return;
   }
   // Two different files: nothing to change, only to report. When both names are
   // one file a move is unfinished, and only the lock owner may finish it.
   if (existsSync(canonicalPath) && !isSameFile(canonicalPath, legacyPath)) {
-    settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+    warnAboutUnderscoreQueue(canonicalPath, legacyPath, sourceInstanceId);
     return;
   }
   const lockPath = `${canonicalPath}.handoff.lock`;
@@ -284,6 +299,7 @@ function moveUnderscoreSpelledQueue(
 ): void {
   // The state the caller checked may have changed before the lock was taken.
   if (!existsSync(legacyPath)) {
+    if (hasUnfoldedSidecars(legacyPath)) throw unsettledLegacyQueue(legacyPath);
     requireQueueAtCanonicalPath(canonicalPath, legacyPath);
     return;
   }
@@ -301,16 +317,12 @@ function moveUnderscoreSpelledQueue(
     return;
   }
   let held = true;
-  // Windows cannot remove a file that is still open here, neither a sidecar nor
-  // a name of the queue. There the sidecars go once the queue is released.
+  // Windows cannot remove an open queue or sidecar.
   const removesOpenFiles = process.platform !== "win32";
   const release = () => {
     if (held) {
       held = false;
       fold.release();
-      if (!removesOpenFiles) {
-        dropRowlessSidecars(legacyPath);
-      }
     }
   };
   try {
@@ -333,19 +345,17 @@ function moveUnderscoreSpelledQueue(
       }
       throw error;
     }
+    if (!removesOpenFiles) release();
     hooks.afterLink?.();
     if (isSameFile(canonicalPath, legacyPath)) {
       if (!removesOpenFiles) {
-        release();
+        // A writer may have used the old name after we closed it. Read that
+        // name again before dropping it.
+        settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+      } else {
+        unlinkSettledQueue(canonicalPath, legacyPath);
       }
-      try {
-        unlinkSync(legacyPath);
-        return;
-      } catch (error) {
-        if (!isNotFoundError(error)) {
-          throw error;
-        }
-      }
+      return;
     } else if (existsSync(legacyPath)) {
       throw new CollectorStateResolutionError(
         "legacy_state_migration_failed",
@@ -355,6 +365,7 @@ function moveUnderscoreSpelledQueue(
     // The old name was dropped by someone else. The move is complete only if the
     // canonical queue is a usable queue.
     release();
+    if (hasUnfoldedSidecars(legacyPath)) throw unsettledLegacyQueue(legacyPath);
     requireQueueAtCanonicalPath(canonicalPath, legacyPath);
   } finally {
     release();
@@ -379,6 +390,44 @@ function dropRowlessSidecars(path: string): void {
   }
 }
 
+/** The caller has folded the old log and still owns the handoff. */
+function unlinkSettledQueue(canonicalPath: string, legacyPath: string): void {
+  if (hasUnfoldedSidecars(legacyPath)) throw unsettledLegacyQueue(legacyPath);
+  const oldFile = statSync(legacyPath, { throwIfNoEntry: false });
+  try {
+    unlinkSync(legacyPath);
+  } catch (error) {
+    if (!isNotFoundError(error)) {
+      throw new CollectorStateResolutionError(
+        "legacy_state_migration_failed",
+        `could not remove the old queue name ${legacyPath}`,
+        { cause: error }
+      );
+    }
+  }
+  // Windows refuses the unlink while a writer is open. A writer that died
+  // immediately before unlink may have left a log. Restore the old name so a
+  // later attempt can fold that log before opening the canonical queue.
+  if (hasUnfoldedSidecars(legacyPath)) {
+    const newFile = statSync(canonicalPath, { throwIfNoEntry: false });
+    if (oldFile && newFile?.dev === oldFile.dev && newFile.ino === oldFile.ino && !existsSync(legacyPath)) {
+      try {
+        linkSync(canonicalPath, legacyPath);
+      } catch (error) {
+        if (!isAlreadyExistsError(error)) {
+          throw new CollectorStateResolutionError(
+            "legacy_state_migration_failed",
+            `could not restore the old queue name ${legacyPath}; its log was retained`,
+            { cause: error }
+          );
+        }
+      }
+    }
+    throw unsettledLegacyQueue(legacyPath);
+  }
+  dropRowlessSidecars(legacyPath);
+}
+
 /**
  * A legacy queue beside the canonical one is left alone and reported, with one
  * exception: when both names are the same file, a move that linked the new
@@ -388,9 +437,29 @@ function dropRowlessSidecars(path: string): void {
  */
 function settleLegacyQueueBesideCanonical(canonicalPath: string, legacyPath: string, sourceInstanceId: string): void {
   if (isSameFile(canonicalPath, legacyPath)) {
-    rmSync(legacyPath, { force: true });
+    const fold = foldAndLockQueue(legacyPath);
+    if (fold === "missing") {
+      if (hasUnfoldedSidecars(legacyPath)) throw unsettledLegacyQueue(legacyPath);
+      requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+      return;
+    }
+    if (fold === "unprovable") throw unsettledLegacyQueue(legacyPath);
+    if (process.platform === "win32") {
+      fold.release();
+      unlinkSettledQueue(canonicalPath, legacyPath);
+    } else {
+      try {
+        unlinkSettledQueue(canonicalPath, legacyPath);
+      } finally {
+        fold.release();
+      }
+    }
     return;
   }
+  warnAboutUnderscoreQueue(canonicalPath, legacyPath, sourceInstanceId);
+}
+
+function warnAboutUnderscoreQueue(canonicalPath: string, legacyPath: string, sourceInstanceId: string): void {
   warnLegacyQueuePending({
     canonicalPath,
     legacyPath,
