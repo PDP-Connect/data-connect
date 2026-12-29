@@ -445,14 +445,17 @@ test("Explore reads calendar and instant fields through the records route with e
     const token = await issueOwnerToken(asUrl);
     const days = ["2026-03-07", "2026-03-08", "2026-03-09"];
     const instants = ["2026-03-08T05:30:00.000Z", "2026-03-08T06:00:00Z", "2026-03-09T05:00:00Z"];
-    const lastSecond = ["2026-03-09T04:59:59Z", "2026-03-09T04:59:59.999Z"];
+    // More records of March 8 in Chicago: its first moment in other spellings, and its last second.
+    const sameDay = ["2026-03-08T06:00:00+00:00", "2026-03-08T06:00:00.000+00:00", "2026-03-09T04:59:59Z", "2026-03-09T04:59:59.999Z"];
+    // The first moment of March 9, in other spellings.
+    const nextDay = ["2026-03-09T05:00:00+00:00", "2026-03-09T05:00:00.000+00:00"];
     for (const { name } of kinds) {
       await seedStream(rsUrl, token, manifest.connector_id, name, days.map((day, i) => ({
         id: String(i), created_at: instants[i], observed: name === "times" ? instants[i] : day,
       })), "created_at");
     }
-    await seedStream(rsUrl, token, manifest.connector_id, "times", lastSecond.map((observed, i) => ({
-      id: "last-" + i, created_at: observed, observed,
+    await seedStream(rsUrl, token, manifest.connector_id, "times", [...sameDay, ...nextDay].map((observed, i) => ({
+      id: "edge-" + i, created_at: observed, observed,
     })), "created_at");
     const calls = new Map<string, Record<string, string>>();
     const source = {
@@ -485,7 +488,7 @@ test("Explore reads calendar and instant fields through the records route with e
         since: req.since, until: req.until || null,
       }, buildExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner_local" } })));
       assert.equal(bars.extent.count, result.feed.length);
-      assert.deepEqual(bars.buckets.map(bar => bar.count), expected.map(i => kinds.length + (i === 1 ? lastSecond.length : 0)));
+      assert.deepEqual(bars.buckets.map(bar => bar.count), expected.map(i => kinds.length + [0, sameDay.length, nextDay.length][i]!));
       for (const { name } of kinds) {
         const timed = name === "times";
         assert.deepEqual(calls.get(name), {
@@ -494,7 +497,7 @@ test("Explore reads calendar and instant fields through the records route with e
         }, name);
         assert.deepEqual(result.feed.filter(row => row.stream === name).map(row => row.displayAt).sort(),
           timed
-            ? [...expected.map(i => instants[i]!), ...lastSecond].map(value => new Date(value).toISOString()).sort()
+            ? expected.flatMap(i => [instants[i]!, ...[[], sameDay, nextDay][i]!]).map(value => new Date(value).toISOString()).sort()
             : expected.map(i => days[i]), name);
       }
     }
