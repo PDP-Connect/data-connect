@@ -14,26 +14,26 @@ export const COLLECTION_PROFILE_PINS: readonly CollectionProfilePin[] = Object.f
   {
     "connectorId": "claude-code",
     "connectorKey": "claude-code",
-    "version": "0.3.61",
-    "digest": "sha256:68a6223e689ef37cf7620965d795f9174ce8989142b4931822e73d3d3a29b307",
-    "profileSha256": "sha256:5381470488e2cfcb7d447cb06a85c8c0c0747dfb89011bbe981dee0df0875424",
-    "entrypointSha256": "sha256:1f57a1140d71be56cc4260754bd8b865c0657bb2edf200811f1191a933c22a70"
+    "version": "0.3.62",
+    "digest": "sha256:16604175fdebc465d2791cf2ccc93dc434250e8d6d4298cb9861acfad68e38de",
+    "profileSha256": "sha256:dba38d42285eb415e7ad0d3a276412b2b223bfc4cae0a0873a9ddb04c4b82634",
+    "entrypointSha256": "sha256:c9322b8b883e56d8f59ee2f9add69ef72007bba0d395a6e2adc0db35f544b729"
   },
   {
     "connectorId": "codex",
     "connectorKey": "codex",
-    "version": "0.3.47",
-    "digest": "sha256:9bd21f08ecfba131cd61e72245e42d0e84d4b2e87133d99b5b44e9448a44e961",
-    "profileSha256": "sha256:fcf10ac7c646ba90a284ed59c8eb35cabec81578dc1bbcdec7be6238ae564a37",
-    "entrypointSha256": "sha256:7f85713bd3f36090c5ebed1697fd0ff11990a78fae2b76f6955ab679b42ad26a"
+    "version": "0.3.48",
+    "digest": "sha256:59442d5519fd05586cd8a6293a221ff8cda30ecd4d0415842fb6b87757b3809c",
+    "profileSha256": "sha256:a9826245402be31d4c81b1c760a7c69781d56e93b2fb9a25155728cab5dc0388",
+    "entrypointSha256": "sha256:6ab4d426acff5c05541586bafdbad9bf76c96fc28ad8cb4df45e5ed9be36db66"
   },
   {
     "connectorId": "google-takeout",
     "connectorKey": "google-takeout",
-    "version": "0.1.46",
-    "digest": "sha256:c8c3dbb6a97211ce087080365c62134e6cba06e503875a98a7077721093e9103",
-    "profileSha256": "sha256:8f1aef9513dfd5fde1039f62b0cde05120be5221b640ffcccf006a6f6a51cff4",
-    "entrypointSha256": "sha256:4e034023b229d2f643ef17c20de34a959b04be472de40ed69b3182d67cba0668"
+    "version": "0.1.48",
+    "digest": "sha256:cb6dcc08715b945a9eff79b4c4a0565bee54259899a8d8cd91b927080916e3a8",
+    "profileSha256": "sha256:9a3bb3990531d0b290cdaa1f7cd22ec07741810796afe5040e120883959b855d",
+    "entrypointSha256": "sha256:bc592962cd083486edc15b5b97bb7a5009717b27f6993426daf8f160974bf436"
   },
   {
     "connectorId": "imessage",
@@ -46,9 +46,9 @@ export const COLLECTION_PROFILE_PINS: readonly CollectionProfilePin[] = Object.f
   {
     "connectorId": "apple-photos",
     "connectorKey": "apple-photos",
-    "version": "0.1.45",
-    "digest": "sha256:36002e95c81b732157d3a392962c7eb31c5d0e659b0355e3c70bafb73b8e2cbc",
-    "profileSha256": "sha256:d3bb86ffecb70c8a92a029bb3d935f09d32e00d986b9af928585ee1ebae49032",
-    "entrypointSha256": "sha256:71f4c14831cf70f9424e26110dc7ea623508753c3e1ae9b21ce588aedcc4706e"
+    "version": "0.1.46",
+    "digest": "sha256:edf2a2b0b611279432ff3004de622dd2987436f081d923a4abbf7a0006bf3ada",
+    "profileSha256": "sha256:d383c1ad3bccb54811febcf754f88567faa35097f60b2e7ee2095de6ecad353a",
+    "entrypointSha256": "sha256:5d09d60759bcc7b8dee800d0a05bce80dc51e80695399422c2b9dfe7b1a363a4"
   },
 ]);
