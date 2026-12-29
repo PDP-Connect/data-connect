@@ -5328,6 +5328,17 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         PRIMARY KEY(connector_instance_id, stream)
       );
 
+      -- One high per UTC day, only for kinds a sync asked to shrink. Even a
+      -- server predating this table removes the samples when it clears the kind.
+      CREATE TABLE IF NOT EXISTS connector_deletion_peaks (
+        connector_instance_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        day TEXT NOT NULL,
+        peak BIGINT NOT NULL,
+        PRIMARY KEY (connector_instance_id, stream, day),
+        FOREIGN KEY (connector_instance_id, stream) REFERENCES version_counter(connector_instance_id, stream) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS blobs (
         blob_id TEXT PRIMARY KEY,
         connector_id TEXT NOT NULL,

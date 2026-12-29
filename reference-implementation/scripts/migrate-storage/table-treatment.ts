@@ -62,6 +62,7 @@ export const TABLE_TREATMENTS: Readonly<Record<string, TableTreatment>> = {
   connector_lifecycle_locks: "not moved",
   connector_maintenance_cursor: "not moved",
   connector_observation_runs: "copied",
+  connector_deletion_peaks: "copied",
   connector_requested_deletions: "copied",
   connector_schedules: "converted",
   connector_state: "converted",

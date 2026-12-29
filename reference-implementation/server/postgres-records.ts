@@ -131,6 +131,7 @@ import {
   forgetDeletionsPostgres,
   isDeletionApprovedPostgres,
   isDeletionToDecide,
+  removeOutsideSyncPostgres,
 } from "./stores/requested-deletion-store.ts";
 import { markSearchIndexDirtyPostgres } from "./stores/search-index-dirty-store.ts";
 
@@ -2618,6 +2619,9 @@ export async function postgresIngestRecord(
       }
       const selfHeal = ingestDisposition === "self_heal";
 
+      if (op === "delete" && !options.approvedDeletion) {
+        await removeOutsideSyncPostgres(scope, client, requestedKey);
+      }
       const nextVersion = await allocateNextVersion(client, resolvedConnectorId, connectorInstanceId, stream);
       crashPoint("ingest:after-version-allocation");
       const currentRecordJsonBytes = current && !current.deleted ? Number(current.record_json_bytes || 0) : 0;

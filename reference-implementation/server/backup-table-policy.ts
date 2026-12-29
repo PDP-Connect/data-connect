@@ -191,6 +191,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "Collection Profile diagnostic record per completed run (runtime observation snapshot and diagnosis, bounded to 8 runs per connector). It is owner-visible evidence that cannot be rebuilt from connector state or records, so a restore that drops it loses the diagnosis of recent failed runs.",
   },
+  connector_deletion_peaks: {
+    classification: "backup_required",
+    reason: "Restoring a source must preserve the count used to ask before further deletions.",
+  },
   connector_requested_deletions: {
     classification: "backup_required",
     reason:

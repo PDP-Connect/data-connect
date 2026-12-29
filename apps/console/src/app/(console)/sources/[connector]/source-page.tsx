@@ -24,7 +24,7 @@ import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceHasNoRecords, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceHoldsNoRecords, sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
-import { midSentenceKind, sourceRecordLabel } from "../../lib/source-record-label.ts";
+import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { presentSourceApps, readSourceApps, SourceAppRows, SourceApps, sourceRemovalAppNames } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { buildAppPractice } from "../../apps/app-practice.ts";
@@ -1387,17 +1387,17 @@ function RequestedDeletionsNotice({ connectionId, language, manifest, requested,
       }, language)}
     </p> : null;
   }
-  const kind = (stream: string) => {
-    const noun = midSentenceKind(sourceRecordLabel(stream, manifest.streams as StreamManifestEntry[]), { displayName: serviceName });
-    return noun && !/^the /iu.test(noun) ? noun : "records";
-  };
   return (
-    <RowGroup label="Many records are gone at the source">
+    <RowGroup label={`Review removals from ${serviceName}`}>
       <div data-testid="held-deletions">
-        {held.map(({ count, stored, stream }) => <p key={stream}>
-          {serviceName} no longer lists {count >= stored ? "any" : formatCount(count, language)} of your {formatCount(stored, language)} {kind(stream)}.
+        <p>We ask before syncs remove more than five records and leave fewer than half of one kind compared with the highest count in the last 30 days.</p>
+        {held.map(({ count, peak, stored, stream }) => <p key={stream}>
+          <strong>{sourceRecordLabel(stream, manifest.streams as StreamManifestEntry[])}</strong>{" "}
+          {peak == null ? "You have" : "You had"} {countWords(peak ?? stored, { one: "record", other: "records" }, language)}.{" "}
+          Removing {formatCount(count, language)} now would leave {formatCount(stored - count, language)}.
         </p>)}
-        <p>We kept them here. If you deleted them at {serviceName} yourself, you can remove them here too.</p>
+        <p><strong>Keep them</strong> leaves these copies here. We won’t ask again about them unless the source sends them again.</p>
+        <p><strong>Remove them</strong> removes these copies here and starts a new count for each kind shown.</p>
         {requested?.decision_id
           ? <RequestedDeletionsAnswer connectionId={connectionId} decisionId={requested.decision_id} />
           : <p>Update the server before answering this question.</p>}

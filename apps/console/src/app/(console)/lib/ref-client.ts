@@ -840,7 +840,7 @@ export interface RefConnectorSummary {
   requested_deletions?: {
     readonly decided_at: string | null;
     readonly decision_id?: string | null;
-    readonly held: readonly { readonly count: number; readonly stored: number; readonly stream: string }[];
+    readonly held: readonly { readonly count: number; readonly peak?: number | null; readonly stored: number; readonly stream: string }[];
     readonly waiting: number;
   };
   last_run: RefConnectorRunSummary | null;
