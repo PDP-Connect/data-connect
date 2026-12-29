@@ -180,18 +180,22 @@ Download the Compose file, example configuration, and secret helper into an empt
 
 ```sh
 FROM=https://raw.githubusercontent.com/PDP-Connect/data-connect/main/deploy/docker
-mkdir pdpp && cd pdpp &&
+mkdir -p pdpp && cd pdpp &&
   curl -fsSL --fail-early --remote-name-all \
     "$FROM/docker-compose.yml" "$FROM/.env.example" "$FROM/generate-secrets.sh" &&
-  (umask 077 && cp .env.example .env) &&
+  (umask 077 && { [ -e .env ] || cp .env.example .env; }) &&
   bash generate-secrets.sh --write .env &&
   docker compose pull &&
   docker compose up -d
 ```
 
+If the block stops halfway, return to the parent folder and run it again. Never
+copy `.env.example` over an existing `.env`.
+
 The helper fills the credential encryption key and Postgres password without printing their values. It preserves any value already set. Both values are used by `docker-compose.yml`; the credential encryption key is required for Core to boot. The Postgres password otherwise defaults to `pdpp`, so generate it before starting a production node. Keep `.env` with your backups and out of version control.
 
-Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup` with the one-time setup token from `docker compose --env-file .env logs core`. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard. If the server has no screen, see [Open a server without a screen](#open-a-server-without-a-screen). Then [connect your first data source](#connect-your-first-data-source).
+Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup`.
+Follow `docker compose logs -f core` until the one-time setup token appears. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard. If the server has no screen, see [Open a server without a screen](#open-a-server-without-a-screen). Then [connect your first data source](#connect-your-first-data-source).
 
 For a local port other than 7662, for example 8080, set `PDPP_WEB_PORT=127.0.0.1:8080` and `PDPP_REFERENCE_ORIGIN=http://localhost:8080` in `.env`. The optional variables in `.env.example` are all read by this Compose file. For public access, configure HTTPS and the trusted host as described below.
 
@@ -440,6 +444,8 @@ locked out to the end of the command.
   files and first-boot state live in `pdpp-data`, and secrets live in `.env`.
   Back up all three together.
 
+  `pdpp-data` and `pdpp-postgres-data` are logical Compose volume keys. Unless the configuration explicitly overrides a volume name, Docker Compose prefixes the actual volume name with the Compose project name (for example `myproject_pdpp-data`). A different project has different volumes. The quickstart’s `pdpp_data` is a literal Docker volume name, not a Compose key.
+
 **Back up before you recreate the container, also when you only change a
 setting.** Going back to an older version on the same data is not supported, and
 a recreated container can be a newer version than the one it replaces:
@@ -530,7 +536,9 @@ Updates are not the only risk: a disk can fail. Make a backup with step 2 of the
 steps ([quickstart](../../README.md#update-your-server),
 [Compose](../../README.md#update-a-docker-compose-server)), then start the server again
 with `docker start pdpp` or `docker compose start core`. Nothing in DataConnect does this
-for you.
+for you. Backups and restores can be quiet for a long time; follow the existing completion checks instead of relying on progress messages.
+
+Restarting an already-created stopped container can use its locally cached images without an internet connection. That is not an update: pulling or building an image, or recreating containers whose images are missing, may need network access. It also does not establish that external data sources work offline.
 
 Write the version you have next to the backup, and copy both to another computer. The
 backup contains your data, your keys and your saved sign-ins, so keep every copy private.
@@ -549,11 +557,16 @@ would sync the same accounts.
    cp "$BACKUP"/.env "$BACKUP"/docker-compose.yml .
    ```
 
+   If the address or port changes, first make a private working copy of the backup
+   folder. Edit `PDPP_WEB_PORT`, `PDPP_REFERENCE_ORIGIN` and `PDPP_TRUSTED_HOSTS`
+   in the working copy's `.env` before restoring. Keep the original backup unchanged;
+   use the working copy's folder name in the restore block.
 3. In the folder that holds the backup, follow "To go back" in the README, with the
    version you had: [quickstart](../../README.md#update-your-server) or
    [Compose](../../README.md#update-a-docker-compose-server).
-4. If the address changes, set `PDPP_REFERENCE_ORIGIN` and `PDPP_TRUSTED_HOSTS` to the new
-   one: in the `docker run` command, or in `.env` followed by `docker compose up -d`.
+4. For quickstart, set a new address and port in the `docker run` command before
+   starting. For Compose, if only the final start fails on the port, correct the
+   port and matching origin in `.env` and run `docker compose up -d`; do not restore again.
 5. Sign in and check that your records are there. Until then, keep the old server's data.
    After a test, stop the new server before you start the old one again.
 

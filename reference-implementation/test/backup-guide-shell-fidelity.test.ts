@@ -30,7 +30,7 @@ function withFixture(fn: (dir: string) => void) {
   }
 }
 
-function execute(dir: string, block: string, fail: string) {
+function execute(dir: string, block: string, fail: string, existingContainer = true) {
   const driver = `
 date() { printf '%s\\n' 20261227_070000; }
 docker() {
@@ -38,11 +38,14 @@ docker() {
   case "$*" in
     *"$FAIL"*) printf 'invented command failure\\n' >&2; return 13 ;;
   esac
+  if [ "$1 $2" = "container ls" ] && [ "$EXISTING_CONTAINER" = yes ]; then
+    printf '%s\\n' pdpp
+  fi
   return 0
 }
 `;
   const run = spawnSync("sh", ["-c", driver + "\n" + block], {
-    cwd: dir, env: { ...process.env, FAIL: fail }, encoding: "utf8",
+    cwd: dir, env: { ...process.env, FAIL: fail, EXISTING_CONTAINER: existingContainer ? "yes" : "no" }, encoding: "utf8",
   });
   assert.ifError(run.error);
   return { status: run.status, stdout: run.stdout, stderr: run.stderr,
@@ -82,6 +85,16 @@ test("restore refuses to announce ready when the old named container could not b
       { status: 13, announced: false },
       "volume can have been restored, but the next named-container start is not ready",
     );
+  });
+});
+
+test("restore on a fresh host does not remove a nonexistent container", () => {
+  withFixture((dir) => {
+    const execution = execute(dir, singleRestore, "rm -f pdpp", false);
+    assert.equal(execution.status, 0);
+    assert.match(execution.calls, /container ls/);
+    assert.doesNotMatch(execution.calls, /rm -f pdpp/);
+    assert.match(execution.stdout, /Restored into the volume/);
   });
 });
 
