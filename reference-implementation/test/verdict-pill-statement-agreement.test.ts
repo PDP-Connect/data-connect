@@ -67,6 +67,22 @@ const ACKNOWLEDGES_STALENESS_RE = /not current|refresh|catch it up/i;
 /** The trouble labels that must never sit above the all-clear sentence. */
 const TROUBLE_LABELS = ["Missing data", "Missing optional data", "Some records stuck", "Can’t collect"];
 
+test("a source blocked by repeated failures can still have complete data from earlier runs", () => {
+  const snap = computeConnectionHealth({
+    ...baseInput(),
+    run: { ...baseInput().run!, latestStatus: "failed", reasonCode: "example_read_failed" },
+    backoff: {
+      backoffApplied: true,
+      consecutiveFailures: 7,
+      nextRunAt: "2026-08-26T12:00:00.000Z",
+      reasonClass: "connector:example_read_failed",
+    },
+  });
+  const verdict = synthesizeRenderedVerdict(snap, [completeStream()], SCHEDULABLE_REFRESH, true);
+  assert.equal(verdict.pill.code, "cannot_collect");
+  assert.match(verdict.forward_statement, /can’t sync/u);
+});
+
 /**
  * The refresh posture Jellyfin, Notion and Steam actually declare
  * (`packages/polyfill-connectors/manifests/{jellyfin,notion,steam}.json`, each

@@ -1017,6 +1017,25 @@ test("degraded: failed last run with no backoff applied yet", () => {
   assert.equal(snap.reason_code, "transient_400");
 });
 
+test("credential: incidental parts of failure codes do not ask for a new sign-in", () => {
+  for (const reasonCode of ["token_endpoint_timeout", "oauth_provider_unavailable", "login_page_unavailable", "request_4018_failed"]) {
+    const snap = computeConnectionHealth(input({ run: run({ latestStatus: "failed", reasonCode }) }));
+    assert.notEqual(findCondition(snap, "CredentialsValid")?.status, "false", reasonCode);
+  }
+});
+
+test("a prolonged service outage keeps its service remedy when the retry time passes", () => {
+  for (const nextRunAt of ["2026-05-19T13:00:00.000Z", OLD]) {
+    const snap = computeConnectionHealth(input({
+      backoff: backoff({ consecutiveFailures: BLOCKED_PROMOTION_THRESHOLD, nextRunAt, reasonClass: "connector:upstream_unavailable" }),
+      observedAt: NOW,
+      run: run({ latestStatus: "failed", reasonCode: "upstream_unavailable" }),
+    }));
+    assert.equal(snap.state, "blocked");
+    assert.equal(findCondition(snap, "RetryPolicyClear")?.remediation?.action, "wait");
+  }
+});
+
 test("retryable_gap coverage remediation is owner-actionable, not a passive wait", () => {
   // The console's connection detail header already offers an owner-runnable
   // Retry/Refresh now button whenever a source is owner-runnable, including

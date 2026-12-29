@@ -1603,6 +1603,40 @@ test("channel: a retryable gap whose only contributing stream is retry_by_runtim
   assert.equal(v.pill.label, "Missing data");
 });
 
+test("a confirmed loss leaves room for another stream's automatic retry", () => {
+  const v = synthesizeRenderedVerdict(
+    snapshot({
+      axes: { coverage: "retryable_gap", freshness: "stale", outbox: "unknown" },
+      forward_disposition: "resumable",
+      state: "degraded",
+    }),
+    [
+      stream({ coverage: "terminal_gap", priority: "optional", stream_id: "old_messages" }),
+      stream({
+        coverage: "retryable_gap",
+        gap_retryable: true,
+        recovery_action: "retry_by_runtime",
+        stream_id: "new_messages",
+      }),
+    ],
+    ASSISTED_REFRESH,
+    true,
+    null,
+    { hasPriorSuccess: true, mode: "scheduled-active" },
+    null,
+    {
+      acknowledgedAt: "2026-08-21T00:00:00.000Z",
+      acknowledgedBy: "Owner",
+      cause: "provider_deleted_upstream",
+      scope: "partial",
+      streams: ["old_messages"],
+    },
+  );
+  assert.deepEqual(v.required_actions.map(({ kind, affects }) => [kind, affects]), [["wait", ["new_messages"]]]);
+  assert.match(v.forward_statement, /next run/u);
+  assert.equal(v.detail.acknowledged_loss?.cause, "provider_deleted_upstream");
+});
+
 test("channel: retry_by_runtime without an active schedule still offers Retry now", () => {
   const v = synthesizeRenderedVerdict(
     snapshot({

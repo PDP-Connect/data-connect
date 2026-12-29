@@ -2604,6 +2604,12 @@ function buildForwardStatement(
   if (primary?.kind === "wait" && primary.remediation?.cause === "transient_upload_failure") {
     return primary.remediation.summary;
   }
+  if (snapshot.conditions.some(
+    (condition) => condition.current && condition.status === "false" &&
+      condition.type === "RetryPolicyClear" && condition.reason === "upstream_unavailable"
+  )) {
+    return "The service is unavailable. Try again when it’s back.";
+  }
 
   switch (disposition) {
     case "checking":
@@ -2635,6 +2641,9 @@ function buildForwardStatement(
 function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, streams: readonly StreamRollup[]): string {
   if (snapshot.axes.outbox === "active") {
     return "DataConnect on that computer is uploading saved records.";
+  }
+  if (snapshot.state === "blocked") {
+    return "DataConnect can’t sync this source right now.";
   }
   if (freshnessNotApplicable(snapshot)) {
     return "This one-time import finished. There is nothing left to run.";
@@ -3421,7 +3430,9 @@ export function synthesizeRenderedVerdict(
   // does not name keeps its own sentence and headline, and so does a step that
   // still brings data back.
   const dataCanComeBack = actions.some(
-    (action) => RECOVERY_PROMISING_ACTION_KINDS.has(action.kind) || action.remediation?.kind === "local_collector_recovery"
+    (action) => RECOVERY_PROMISING_ACTION_KINDS.has(action.kind) ||
+      action.remediation?.kind === "local_collector_recovery" ||
+      (action.kind === "wait" && confirmedStreams.size > 0 && action.affects.some((id) => !confirmedStreams.has(id)))
   );
   const speakingLoss = newLosses.length === 0 && !dataCanComeBack ? acknowledgedLoss : null;
   const forwardStatement = speakingLoss

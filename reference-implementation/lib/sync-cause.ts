@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { isSlowedDownReason } from "../runtime/recovery-reason-codes.ts";
+import { isSlowedDownReason, isSourceUnavailableReason } from "../runtime/recovery-reason-codes.ts";
 /** needsPerson: the owner must act (sign in, finish a check); a retry cannot happen by itself. Separate from the button label, which depends on the kind of source. */
 /** The one label for running a sync again after a failure, on every page that offers it. */
 export const RETRY_AFTER_FAILURE_LABEL = "Try again";
@@ -60,8 +60,11 @@ export const SIGN_IN_PAGE_BROWSER_UNAVAILABLE = "There is no visible browser to 
 export function signInPageNeedsYou(name: string): string {
   return `${name} needs you to get past a page.`;
 }
+const MAINTENANCE_PAGE = /\b(?:maintenance page|(?:down for|undergoing) (?:scheduled )?maintenance)\b/iu;
+
 export function isSignInPageUnexpected(code: unknown, message: unknown): boolean {
   if (typeof message !== "string" || message.length > 16_384) return false;
+  if (MAINTENANCE_PAGE.test(message) || NOT_REACHED.test(message)) return false;
   const usaa = code === "usaa_session_failed" || ((code === undefined || code === null) && /^usaa_session_failed:\s/i.test(message));
   // First USAA sign-in input only; an arbitrary missing field (including a
   // later password, challenge or record field) does not prove no credentials were tried.
@@ -512,6 +515,9 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
+  if (values.some(isSourceUnavailableReason) || MAINTENANCE_PAGE.test(text)) {
+    return ordinaryCause({ fact: `${name} was not available.` }, { action: "Try again", known: true, needsPerson: false, unavailable: true });
+  }
   // Connector hints are display claims; an explicit rejection code retains its existing result.
   const hints = recoveryActionsOf(evidence.connector_error).filter((hint) => !reasonGiven ||
     !((hint === "refresh_credentials" && REJECTED_SIGN_IN_CODE.test(reasonGiven)) || (hint === "manual_action_required" && SESSION_ENDED_CODE.test(reasonGiven))));
@@ -552,7 +558,6 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
     }
     if (!typedRecovery && /\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn’t let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
     if (!typedRecovery && /\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn’t finished.", action: "Try again", known: true, needsPerson: true };
-    if (/\bupstream_unavailable\b/.test(text)) return ordinaryCause({ fact: `${name} was not available.` }, { action: "Try again", known: true, needsPerson: false, unavailable: true });
     if ((text.match(/[a-z0-9_]+/g) ?? []).some(isSlowedDownReason)) return ordinaryCause({ fact: `${name} asked DataConnect to slow down.` }, { action: null, known: true, needsPerson: false, slowDown: true });
     if (!typedRecovery && /\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
     if (new RegExp(`\\b${PRIVATE_DISPLAY_UNAVAILABLE}\\b`).test(text)) return ordinaryCause(DISPLAY_WORDS, { action: null, known: true, needsPerson: true });

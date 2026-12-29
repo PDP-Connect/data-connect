@@ -57,6 +57,7 @@ import {
   OUTBOX_STALE_RETRYING_BACKLOG_AGE_MS,
 } from "./connection-health-policy.ts";
 import type { ConnectionCoverageHorizon } from "./coverage-horizon.ts";
+import { isSourceUnavailableReason } from "./recovery-reason-codes.ts";
 import { type PendingPressureGap, SOURCE_PRESSURE_GAP_REASONS } from "./scheduler-source-pressure-cooldown.ts";
 
 // ─── Public types ──────────────────────────────────────────────────────────
@@ -987,6 +988,7 @@ export interface ConnectionRunEvidence {
   /** `null` when no terminal run has ever completed. */
   readonly latestStatus: "failed" | "succeeded" | null;
   readonly reasonCode: string | null;
+  readonly sourceUnavailable?: boolean;
 }
 
 /**
@@ -2336,7 +2338,12 @@ function retryPolicyClearCondition(input: ComputeConnectionHealthInput): Connect
       type: "RetryPolicyClear",
     });
   }
-  if (!input.backoff || (!input.backoff.dailySlotBlocked && conditionExpired(input.backoff.nextRunAt, input.observedAt ?? null))) {
+  const reason = stripClassPrefix(input.backoff?.reasonClass ?? null);
+  const outage = input.run?.latestStatus === "failed" &&
+    (input.run.sourceUnavailable === true || isSourceUnavailableReason(input.run.reasonCode) || isSourceUnavailableReason(reason));
+  const blocked = input.backoff?.dailySlotBlocked === true || (input.backoff?.consecutiveFailures ?? 0) >= BLOCKED_PROMOTION_THRESHOLD;
+  const prolongedOutage = outage && blocked;
+  if (!input.backoff || (!input.backoff.dailySlotBlocked && !prolongedOutage && conditionExpired(input.backoff.nextRunAt, input.observedAt ?? null))) {
     return condition({
       message: input.backoff
         ? "The previous retry backoff has expired."
@@ -2348,14 +2355,18 @@ function retryPolicyClearCondition(input: ComputeConnectionHealthInput): Connect
       type: "RetryPolicyClear",
     });
   }
-  const blocked = input.backoff.dailySlotBlocked === true || input.backoff.consecutiveFailures >= BLOCKED_PROMOTION_THRESHOLD;
   const retryable = !blocked;
   return condition({
-    expiresAt: input.backoff.dailySlotBlocked ? null : input.backoff.nextRunAt,
+    expiresAt: input.backoff.dailySlotBlocked || prolongedOutage ? null : input.backoff.nextRunAt,
     message: blocked ? "Retry policy has reached the blocked threshold." : "Retry policy is delaying the next attempt.",
     origin: "scheduler",
-    reason: stripClassPrefix(input.backoff.reasonClass) ?? CONDITION_REASON.SCHEDULER_BACKOFF_ACTIVE,
-    remediation: {
+    reason: outage ? "upstream_unavailable" : reason ?? CONDITION_REASON.SCHEDULER_BACKOFF_ACTIVE,
+    remediation: outage ? {
+      action: "wait",
+      label: "Wait for the service to come back",
+      retryable: true,
+      target: "schedule",
+    } : {
       action: retryable ? "retry_by_runtime" : "update_connector",
       label: retryable ? "Wait for the scheduled retry" : "Review the repeated scheduler failure",
       retryable,
@@ -2578,7 +2589,7 @@ function browserSessionRepairCapabilityUnknownCondition(reason: string): Connect
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 function credentialsValidCondition(input: ComputeConnectionHealthInput): ConnectionHealthCondition {
-  const reason = firstReasonCode(input);
+  const reason = input.run?.sourceUnavailable ? null : firstReasonCode(input);
   const credential = input.credential ?? null;
   const credentialNeeded = credential?.capable === true && credential.optional !== true;
   const credentialAbsent = credentialNeeded && credential.present !== true;
@@ -3852,44 +3863,22 @@ function firstReasonCode(input: ComputeConnectionHealthInput): string | null {
 }
 
 function isCredentialReason(reason: string): boolean {
-  const normalized = conditionClassifierText(reason);
-  return (
-    normalized.includes("auth") ||
-    normalized.includes("credential") ||
-    normalized.includes("login") ||
-    normalized.includes("reauth") ||
-    normalized.includes("session_expired") ||
-    normalized.includes("session_required") ||
-    normalized.includes("session_failed") ||
-    normalized.includes("token") ||
-    normalized.includes("bad_credentials") ||
-    normalized.includes("invalid_grant") ||
-    normalized.includes("invalid_client") ||
-    normalized.includes("invalid_token") ||
-    normalized.includes("401")
-  );
+  return isBrowserSessionRepairReason(reason) || isDefinitiveStoredCredentialRejectionReason(reason) ||
+    /(?:^|_)(?:auth_expired|credential_expired|credentials_expired|token_expired|reauth_required|source_auth_or_challenge)$/u.test(failureCode(reason));
 }
 
 function isBrowserSessionRepairReason(reason: string): boolean {
-  const normalized = conditionClassifierText(reason);
-  return (
-    normalized.includes("session_required") ||
-    normalized.includes("session_failed") ||
-    normalized.includes("session_expired")
-  );
+  return /(?:^|_)session_(?:required|failed|expired|inactive)$/u.test(failureCode(reason));
 }
 
 function isDefinitiveStoredCredentialRejectionReason(reason: string): boolean {
-  const normalized = conditionClassifierText(reason);
-  return (
-    normalized.includes("stored_credential_rejected") ||
-    normalized.includes("bad_credentials") ||
-    normalized.includes("credential_rejected") ||
-    normalized.includes("invalid_password") ||
-    normalized.includes("wrong_password") ||
-    normalized.includes("401") ||
-    normalized.includes("403")
-  );
+  return /^(?:http[ _-]+|status[ _-]+)?(?:401|403)\b/iu.test(reason.trim()) ||
+    /(?:^|_)(?:http_40[13]|auth_fail(?:ed|ure)|authentication_(?:failed|error)|login_failed|bad_credentials|invalid_credentials|credential_rejected|credential_invalid|credentials_invalid|invalid_password|wrong_password|invalid_grant|invalid_client|invalid_token)$/u.test(failureCode(reason));
+}
+
+/** Diagnostics after the leading code must not be mistaken for the code itself. */
+function failureCode(reason: string): string {
+  return conditionClassifierText(reason.trim().split(/[:\s]/u, 1)[0] ?? "");
 }
 
 function runtimeDependencyReason(reason: string): string | null {

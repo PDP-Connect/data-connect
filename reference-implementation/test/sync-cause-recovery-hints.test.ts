@@ -180,3 +180,17 @@ test("a USAA sign-in page without its first field is known in both ways Playwrig
   assert.equal(isSignInPageUnexpected("usaa_session_failed", message(`input[name="memberId"]`)), true);
   assert.equal(isSignInPageUnexpected("usaa_session_failed", message(`'input[name="password"]'`)), false);
 });
+
+test("a maintenance page that never showed sign-in calls for a later try", () => {
+  const message = `page.waitForSelector: Timeout 30000ms exceeded.
+waiting for locator(input[name="memberId"]) to be visible
+The service is down for scheduled maintenance.`;
+  const cause = resolveSyncCause({
+    reason: "sign_in_page_unexpected",
+    connector_error: { code: "usaa_session_failed", message, recovery_hint: "refresh_credentials" },
+  }, "The service");
+  assert.equal(cause.unavailable, true);
+  assert.equal(cause.needsPerson, false);
+  assert.equal(cause.action, "Try again");
+  assert.equal(isSignInPageUnexpected("usaa_session_failed", message), false);
+});

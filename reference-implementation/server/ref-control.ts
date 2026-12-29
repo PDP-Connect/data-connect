@@ -6389,6 +6389,10 @@ export function projectConnectorSummaryConnectionHealth(input: {
         latestRunForHealth?.failure_reason ??
         firstPendingDetailGapReason(pendingDetailGaps) ??
         scheduleEvidence.lastErrorCode,
+      ...(latestRunForHealth?.status === "failed" && resolveSyncCause({
+        reason: latestRunForHealth.failure_reason ?? latestRunForHealth.terminal_reason,
+        connector_error: latestRunForHealth.connector_error,
+      }, "").unavailable === true ? { sourceUnavailable: true } : {}),
     },
     schedule: scheduleEvidence.schedule,
   });
