@@ -1119,6 +1119,9 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   const hold = source.schedule?.hold;
   if (hold?.start === "person" && (hold.reason === "asked" || hold.reason === "sign_in_repair")) {
+    // A hold may outlive the run that asked. Keep a specific repair when the latest run still names it.
+    const repair = failedRunAnswer(source, options, name);
+    if (repair?.action?.kind === "repair_sign_in") return repair;
     const text = `${name} is waiting for you to sign in.`;
     return { row: 16, words: text, tone: "attention", needsOwner: true, problem: true,
       action: canStartSync(source) ? action("sync_now", syncAgainLabel(), true) : null, sentence: { text, slot: null } };

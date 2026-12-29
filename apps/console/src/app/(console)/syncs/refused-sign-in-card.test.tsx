@@ -87,3 +87,12 @@ test("a step the server names itself stays for a sign-in; a saved key still says
   const key = card(refusedRow("YNAB", { credential_kind: "personal_access_token", source_binding_kind: "static_secret" }, hinted, says, reconnect));
   assert.deepEqual([key.reason, key.links], ["YNAB didn’t accept the key.", [["Enter the key again", "/data-sources/cin_refused"]]]);
 });
+
+test("waiting for a new sign-in keeps the source and the repair step in sync history", () => {
+  const row = refusedRow("Amazon", {
+    credential_kind: null,
+    source_binding_kind: "account",
+    schedule: { enabled: true, hold: { crashes: 0, reason: "sign_in_repair", start: "person" } } as RefConnectorSummary["schedule"],
+  }, { ...hinted, code: "session_expired", message: "The sync stopped.", recovery_hint: undefined });
+  assert.match(historyDay(row), /Open Amazon to sign in again</);
+});
