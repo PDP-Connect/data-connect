@@ -28,6 +28,7 @@
  * the counter resets.
  */
 
+import { RESTART_TERMINAL_REASONS } from "../lib/restart-reasons.ts";
 import { BLOCKED_PROMOTION_THRESHOLD } from "./connection-health-policy.ts";
 import type { RunRecord, RunStatus } from "./scheduler-domain-types.ts";
 
@@ -50,15 +51,19 @@ export const DEFAULT_BACKOFF_THRESHOLD = 3;
 export const DEFAULT_MAX_BACKOFF_EXP = 8;
 
 /**
- * Absolute ceiling on the back-off delay (24 hours by default). Even a
- * deeply-degraded connector will be retried at least once a day so the
- * owner sees either fresh evidence the failure persists or — if conditions
- * have changed — a recovery without manual intervention.
+ * Ceiling on exponential back-off before promotion. The slower schedule for
+ * blocked ordinary reads is planned separately in scheduler-daily-slot.ts.
  */
 export const DEFAULT_MAX_BACKOFF_MS = 24 * 60 * 60 * 1000;
 
 /** The runs read per source to count its failures in a row: more than any count that still changes the wait. */
 export const SOURCE_HISTORY_ROWS = 60;
+
+export const BROWSER_WAIT_PREFIX = "browser_surface_unavailable: ";
+
+export function isBrowserWait(record: { status: string; error?: string | null }): boolean {
+  return record.status === "skipped" && record.error?.startsWith(BROWSER_WAIT_PREFIX) === true;
+}
 
 export interface ComputeBackoffOptions {
   /** Threshold N: consecutive failures before back-off engages. */
@@ -316,11 +321,8 @@ export function computeNextRunWithBackoff(
   const rawDelay = normalizedBaseIntervalMs * 2 ** exponent;
   const effectiveIntervalMs = Math.min(rawDelay, maxMs);
 
-  // Promote `cooling_off` → `blocked` once the streak has crossed the
-  // ceiling. Worker C's curve plateaus at the 24h cap, so a connector
-  // hitting `consecutiveFailures = BLOCKED_PROMOTION_THRESHOLD` has been
-  // failing daily for at least a week — it is not "cooling off", it is
-  // broken. See brief §1.3.
+  // Promotion counts failures. Seven hourly failures can take only
+  // 17 hours plus run time (1 + 1 + 1 + 2 + 4 + 8).
   const recommendedHealthState: "blocked" | "cooling_off" =
     consecutiveFailures >= BLOCKED_PROMOTION_THRESHOLD && reasonClass !== RUN_CONFIG_STORE_FAILURE_CLASS
       ? "blocked"
@@ -384,6 +386,9 @@ function countConsecutiveSameClassFailures(
       // Success resets the counter, full stop.
       break;
     }
+    // Older controllers stored interruptions as failures. They say nothing
+    // about the source, just like the abandoned rows boot writes today.
+    if (RESTART_TERMINAL_REASONS.has(record.terminalReason ?? "")) continue;
     if (record.status !== "failed") {
       // Skipped records are not failures and not successes — they neither
       // reset nor extend the streak. Skip past them.

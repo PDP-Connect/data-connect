@@ -460,6 +460,8 @@ export type RunManagedConnectorViaController = (
      * unless the schedule still has it. Absent for a scheduler with no schedule table.
      */
     scheduleGeneration?: string;
+    /** Final scheduler admission once a browser is ready, including queue promotion. */
+    beforeScheduledStart?: () => Promise<boolean>;
     triggerKind: "scheduled";
     runId?: string;
     traceContext?: unknown;

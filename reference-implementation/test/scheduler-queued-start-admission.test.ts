@@ -180,7 +180,7 @@ type Change = "disable" | "edit" | "none" | "re-enable" | "retire" | "stop";
 
 // Queues a scheduled run for QUEUED_INSTANCE behind a busy surface, as the
 // scheduler does: under the generation the schedule has now.
-async function queueScheduledRun(w: Awaited<ReturnType<typeof world>>, controller: Awaited<ReturnType<typeof w.boot>>["controller"]) {
+async function queueScheduledRun(w: Awaited<ReturnType<typeof world>>, controller: Awaited<ReturnType<typeof w.boot>>["controller"], beforeScheduledStart?: () => Promise<boolean>) {
   // After a restart `runNow` finds the connector's manifest in the database, not in
   // the options the first process was handed.
   seedBackgroundSafeConnection(QUEUED, QUEUED_INSTANCE, OWNER);
@@ -198,6 +198,7 @@ async function queueScheduledRun(w: Awaited<ReturnType<typeof world>>, controlle
     ownerToken: "t",
     priorityClass: "background",
     runId: "run_queued",
+    ...(beforeScheduledStart ? { beforeScheduledStart } : {}),
     triggerKind: "scheduled",
     ...(generation === undefined ? {} : { scheduleGeneration: generation }),
   });
@@ -271,6 +272,20 @@ async function restartProcess(w: Awaited<ReturnType<typeof world>>) {
   await invalidateAdmittedWorkAtBoot(store);
   return w.boot(store);
 }
+
+test("a browser retry claims its slot only on promotion and refuses a lost claim", HANG_GUARD, async t => {
+  const w = await world(t);
+  const first = await w.boot();
+  let claims = 0;
+  await queueScheduledRun(w, first.controller, async () => { claims++; return false; });
+  assert.equal(claims, 0);
+  w.releaseOccupant();
+  await first.controller.drainActiveRuns(1000);
+  await promoteQueuedRun(w, first.controller);
+  assert.equal(claims, 1);
+  assert.deepEqual(w.launched, ["run_occupant"]);
+  assert.equal((await w.leaseStore.listLeases()).find(row => row.run_id === "run_queued")?.status, "released");
+});
 
 for (const restart of [false, true]) {
   for (const change of ["none", "retire", "disable", "re-enable", "edit", "stop"] as const) {

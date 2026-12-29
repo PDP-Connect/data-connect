@@ -1111,7 +1111,9 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
       ? "Syncs have stopped until you start one."
       : dailySlot.interval_seconds <= 86400
         ? "After repeated failures, DataConnect will try once a day."
-        : "After repeated failures, DataConnect will try on your usual schedule.";
+        : dailySlot.interval_seconds === 604800
+          ? "After repeated failures, DataConnect will try once a week."
+          : "After repeated failures, DataConnect will try on your usual schedule.";
     return { row: 16, words: text, tone: "attention", action: syncAction(source), sentence: { text, slot: null }, problem: true,
       needsOwner: exhausted ? true : undefined };
   }

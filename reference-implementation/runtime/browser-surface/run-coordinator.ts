@@ -1639,6 +1639,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       ...(options.ownerToken ? { ownerToken: options.ownerToken } : {}),
       ...(options.ownerSubjectId ? { ownerSubjectId: options.ownerSubjectId } : {}),
       ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
+      ...(options.beforeScheduledStart ? { beforeScheduledStart: options.beforeScheduledStart } : {}),
       ...(options.scheduleGeneration === undefined ? {} : { scheduleGeneration: options.scheduleGeneration }),
     });
   }

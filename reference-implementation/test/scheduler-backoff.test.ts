@@ -445,3 +445,10 @@ test("failures from before a success outside the history do not add to the strea
   assert.equal(decision.backoffApplied, false);
   assert.equal(decision.effectiveIntervalMs, BASE_INTERVAL_MS);
 });
+
+test("old failed restart rows neither promote a source nor erase genuine failures", () => {
+  const restarts = Array.from({ length: 7 }, () => failedRun({ terminalReason: "controller_restarted" }));
+  assert.equal(computeNextRunWithBackoff(restarts, BASE_INTERVAL_MS, T0).consecutiveFailures, 0);
+  const history = [failedRun(), ...restarts, failedRun(), failedRun()];
+  assert.equal(computeNextRunWithBackoff(history, BASE_INTERVAL_MS, T0).consecutiveFailures, 3);
+});

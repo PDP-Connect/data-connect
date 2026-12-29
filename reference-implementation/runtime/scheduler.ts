@@ -29,7 +29,7 @@ import {
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER } from "./run-logger.ts";
-import type { DailySlotStart } from "./scheduler-daily-slot.ts";
+import type { DailySlotReservation } from "./scheduler-daily-slot.ts";
 import { SOURCE_HISTORY_ROWS } from "./scheduler-backoff.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
 import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
@@ -504,6 +504,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   // When this start was asked for, and which start it is: what an earlier one left waiting does nothing.
   let startedAtMs = 0;
   let startNumber = 0;
+  let retired = false;
   const hydrationWaits = new Set<() => void>();
   // The history writes begun so far. A run's own end must be stored before it is read back.
   let historyWrites: Promise<unknown> = Promise.resolve();
@@ -851,11 +852,32 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
+  // The executor holds the active-run row and any browser it needs.
+  // A refresh preserves queued work, but a stop fences the old ticket.
+  async function claimRetry(ticket: DispatchTicket, retry: DailySlotReservation, started: number): Promise<boolean> {
+    const current = () => started === startNumber && (runtime.running || (retired && !!readSchedule));
+    const valid = async () => current() && (!readSchedule || await admitAutomaticStart(readSchedule, ticket)) && current();
+    if (!dailySlotScope || !schedulerStore?.reserveDailySlot || !(await valid())) return false;
+    const { runId, previous, count, failureClass } = retry;
+    try {
+      const won = await schedulerStore.reserveDailySlot(dailySlotScope, ticket.connectorInstanceId, runId,
+        { at: new Date(schedulerNow()).toISOString(), count, failureClass }, previous);
+      // The owner can pause or edit the schedule during the write.
+      return won && await valid();
+    } catch (err) {
+      // A failed write says nothing about the source. Returning false
+      // releases the active run without recording an attempt.
+      console.error("[scheduler] could not claim scheduled retry", err);
+      return false;
+    }
+  }
+
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
-    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket; dailySlot?: DailySlotStart & { runId: string } } = {}
+    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket; dailySlot?: DailySlotReservation } = {}
   ): Promise<RunRecord | null> {
+    const started = startNumber;
     const { connectorInstanceId, manifest } = schedule;
     if (!connectorInstanceId) {
       throw new Error("scheduler requires an admitted connectorInstanceId before creating a run");
@@ -886,15 +908,13 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
           runtime.markedRun = key;
         }
       }
-      if (options.dailySlot) {
-        const { runId, ...marker } = options.dailySlot;
-        if (!dailySlotScope || !options.ticket || !(await dispatchStillValid(options.ticket)) ||
-            !(await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker))) return null;
-      }
+      const { ticket, dailySlot } = options;
+      if (dailySlot && !ticket) return null;
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
       const record = await runExecutor.launchRun(options.dailySlot ? { ...schedule, maxRetries: 0 } : schedule, isManual, automationPolicy, {
         recoveryOnly,
+        ...(dailySlot && ticket ? { beforeScheduledStart: () => claimRetry(ticket, dailySlot, started) } : {}),
         ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
         ...(options.ticket ? { ticket: options.ticket } : {}),
       });
@@ -940,6 +960,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (runtime.running) {
       return;
     }
+    retired = false;
     runtime.running = true;
     startedAtMs = schedulerNow();
     startNumber += 1;
@@ -1219,7 +1240,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   function retire(): void {
-    haltDispatching();
+    if (haltDispatching()) retired = true;
   }
 
   function stop(): Promise<StopResult> {

@@ -2464,7 +2464,7 @@ test("a limit at the service: with a sync coming there is no retry to press, wit
   assert.equal(waiting.action?.label, "Try again");
 });
 
-test("an ordinary blocked schedule describes daily checks and the seven-slot stop without promising a successful sync", () => {
+test("an ordinary blocked schedule describes daily and weekly checks without promising a successful sync", () => {
   const base = unknownFailure(7, true);
   const schedule = {
     ...base.schedule!,
@@ -2486,9 +2486,13 @@ test("an ordinary blocked schedule describes daily checks and the seven-slot sto
   const busy = sourceAnswer({ ...base, schedule, manual_start: { admitted: false, reason: "run_already_active", until: null } }, { now: NOW });
   assert.equal(busy.action, null, "ordinary daily copy cannot override the existing manual-start admission");
   const slower = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff,
-    daily_slot: { ...schedule.scheduler_backoff.daily_slot, interval_seconds: 604800 } } } }, { now: NOW });
+    daily_slot: { ...schedule.scheduler_backoff.daily_slot, interval_seconds: 691200 } } } }, { now: NOW });
   assert.match(slower.sentence.text, /usual schedule/);
   assert.doesNotMatch(slower.sentence.text, /once a day/);
+  const weekly = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff,
+    daily_slot: { ...schedule.scheduler_backoff.daily_slot, interval_seconds: 604800, slots_started: 7 } } } }, { now: NOW });
+  assert.match(weekly.sentence.text, /will try once a week/);
+  assert.equal(weekly.action?.label, "Sync now");
   const exhausted = sourceAnswer({ ...base, schedule: { ...schedule, scheduler_backoff: { ...schedule.scheduler_backoff, next_run_at: null,
     daily_slot: { ...schedule.scheduler_backoff.daily_slot, state: "exhausted", slots_started: 7 } } } }, { now: NOW });
   assert.match(exhausted.sentence.text, /Syncs have stopped until you start one/);
