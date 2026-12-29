@@ -697,14 +697,28 @@ export class LocalDeviceOutbox {
     this.#db
       .prepare("DELETE FROM local_device_delivered_record WHERE source_instance_id = ? AND waiting_batch_id IS NULL")
       .run(input.sourceInstanceId);
-    this.#db
-      .prepare("DELETE FROM local_device_refused_record_count WHERE source_instance_id = ?")
-      .run(input.sourceInstanceId);
   }
 
   /**
-   * How many records the server refused since the source's last committed position. An import can take several runs, and
-   * a later one does not send the refused records again: its final record still has to count them.
+   * Forget how many records the server refused. Only for a run that reads the source from the beginning: it offers them
+   * all again, and counts what is refused then. Nothing is forgotten while there are records that a scan passes by
+   * because an earlier one delivered them.
+   */
+  forgetRefusedRecords(sourceInstanceId: string): void {
+    this.#db
+      .prepare(
+        `DELETE FROM local_device_refused_record_count
+          WHERE source_instance_id = ?
+            AND NOT EXISTS (
+              SELECT 1 FROM local_device_delivered_record WHERE source_instance_id = ? AND waiting_batch_id IS NULL
+            )`
+      )
+      .run(sourceInstanceId, sourceInstanceId);
+  }
+
+  /**
+   * How many records the server refused since the source was last read from the beginning. A later run does not send
+   * them again, so its final record still has to count them.
    */
   refusedRecordCount(sourceInstanceId: string): number {
     const row = this.#db

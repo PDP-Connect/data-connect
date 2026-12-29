@@ -1164,6 +1164,10 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         streams: priorStateProjection.streams,
       },
     };
+    // Names that start with "$" are the server's own. With no other one there is no saved place.
+    if (Object.keys(priorState ?? {}).every((name) => name.startsWith("$"))) {
+      outbox.forgetRefusedRecords(config.sourceInstanceId);
+    }
     const streamResult = await streamConnectorIntoOutbox({
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
       batchSize: config.batchSize ?? 100,
