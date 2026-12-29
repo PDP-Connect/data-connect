@@ -554,23 +554,33 @@ function planStreamsOff(
   const activeRevision = Number(pointer?.active_revision ?? 0);
   const active = stored.find((row) => Number(row.revision) === activeRevision);
   const merged = withStreamsOff(active ? String(active.config_json) : "{}", streams);
-  if (!merged?.added) return [];
-  let revision = Number(stored.at(-1)?.revision ?? 0) + 1;
-  const writes: [string, unknown[]][] = [
-    [sql.insertDefault, [connectorInstanceId, revision, merged.config, CONNECTOR_CONFIG_CONTRACT_ID,
-      CONNECTOR_CONFIG_CONTRACT_VERSION, START_ORIGIN, START_SET_BY, setAt]],
-    [sql.supersede, [connectorInstanceId, activeRevision]],
-    [sql.setCurrent, [connectorInstanceId, revision, Number(pointer?.storage_epoch ?? 1), setAt]],
-  ];
-  // A proposal older than the settings in force cannot be confirmed, so each waiting one is written again after them.
-  for (const proposal of stored) {
-    if (proposal.status !== "proposed" || Number(proposal.revision) <= activeRevision) continue;
-    const carried = withStreamsOff(String(proposal.config_json), streams);
-    if (!carried) continue;
+  if (!merged) return [];
+  const proposals = stored.flatMap((row) => {
+    const revision = Number(row.revision);
+    if (row.status !== "proposed" || revision <= activeRevision) return [];
+    const merged = withStreamsOff(String(row.config_json), streams);
+    return merged ? [{ revision, merged }] : [];
+  });
+  if (!merged.added && !proposals.some((proposal) => proposal.merged.added)) return [];
+
+  let revision = Number(stored.at(-1)?.revision ?? 0);
+  const writes: [string, unknown[]][] = [];
+  if (merged.added) {
     revision += 1;
     writes.push(
-      [sql.copyProposal, [revision, carried.config, connectorInstanceId, Number(proposal.revision)]],
-      [sql.supersede, [connectorInstanceId, Number(proposal.revision)]]
+      [sql.insertDefault, [connectorInstanceId, revision, merged.config, CONNECTOR_CONFIG_CONTRACT_ID,
+        CONNECTOR_CONFIG_CONTRACT_VERSION, START_ORIGIN, START_SET_BY, setAt]],
+      [sql.supersede, [connectorInstanceId, activeRevision]],
+      [sql.setCurrent, [connectorInstanceId, revision, Number(pointer?.storage_epoch ?? 1), setAt]]
+    );
+  }
+  // Preserve proposal order when assigning new revision numbers. A proposal can lack the stream even when the active
+  // settings already name it, if that proposal was made on a version that did not have the stream.
+  for (const proposal of proposals) {
+    revision += 1;
+    writes.push(
+      [sql.copyProposal, [revision, proposal.merged.config, connectorInstanceId, proposal.revision]],
+      [sql.supersede, [connectorInstanceId, proposal.revision]]
     );
   }
   return writes;

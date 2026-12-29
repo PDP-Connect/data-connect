@@ -102,6 +102,26 @@ async function scenario({ addSource, register, unreadable }: Backend): Promise<v
   const written = await settings.getActiveRevision("before");
   assert.deepEqual([written?.origin, written?.isExplicit, written?.confirmedBy], ["default", false, null]);
 
+  // A proposal made after a rollback cannot name the stream that the update added.
+  await register(JSON.stringify(withAdded));
+  await register(manifest({}));
+  const rollbackBase = await settings.getCurrentPointer("second");
+  assert.ok(rollbackBase);
+  await settings.propose({
+    baseEpoch: rollbackBase.storageEpoch,
+    baseRevision: rollbackBase.activeRevision,
+    config: { $streams: { sessions: false, tool_calls: false } },
+    connectorInstanceId: "second",
+    provenance: { isExplicit: true, origin: "agent", setAt: NOW, setBy: "agent", sourceOfChange: "test" },
+  });
+  await leaveAddedStreamsOff(CONNECTOR, JSON.parse(manifest({})), withAdded);
+  await register(JSON.stringify(withAdded));
+  assert.deepEqual(await settings.getCurrentPointer("second"), rollbackBase, "the active settings already keep the stream off");
+  const afterRollback = (await settings.listRevisions("second")).filter((revision) => revision.status === "proposed");
+  assert.equal(afterRollback.length, 1);
+  await settings.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: "second", revision: afterRollback[0]!.revision });
+  assert.deepEqual((await leftOut("second")).sort(), ["raw_output", "sessions", "tool_calls"]);
+
   // A proposal that waits for the owner still waits after the write, and confirming it keeps the new stream off.
   const base = await settings.getCurrentPointer("before");
   await settings.propose({
