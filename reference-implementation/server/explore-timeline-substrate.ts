@@ -536,9 +536,9 @@ function placementBound(
   const ms = Date.parse(instant);
   if (!Number.isFinite(ms)) return `${expression} ${op} ${bind(instant)}`;
   const day = op === ">=" || op === "<" ? firstDayStartingAtOrAfter(ms, zone ?? "UTC") : zoneDayOfMs(ms, zone ?? "UTC");
-  // The edge of a "[start, end)" range goes without its ending: "…T05:00:00" sorts before every spelling of that
+  // The edge of a "[start, end)" range on a full second goes without its ending: "…T05:00:00" sorts before every spelling of that
   // moment ("Z", ".000Z", "+00:00"), so a record exactly at the start is in and one exactly at the end is out.
-  const edge = op === ">=" || op === "<" ? new Date(ms).toISOString().replace(/(\.000)?Z$/, "") : instant;
+  const edge = op === ">=" || op === "<" ? new Date(ms).toISOString().replace(/\.000Z$/, "") : instant;
   const broad = (op === "<=" || op === "<" ? day > edge : day < edge) ? day : edge;
   const limit = bind(broad);
   return `${expression} ${op} ${limit} AND ${expression} ${op} CASE WHEN length(${expression}) = 10 THEN ${bind(day)} ELSE ${bind(edge)} END`;
