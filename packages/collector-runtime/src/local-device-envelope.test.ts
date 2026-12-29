@@ -493,3 +493,13 @@ test("collector canonicalizer is byte-identical to the server vendor's pdpp sour
   });
   assert.equal(readFileSync(new URL("./terminal-run-commit.ts", import.meta.url), "utf8"), canonicalSource);
 });
+
+test("a local record and its deletion use the same id for one key part in either spelling", () => {
+  const input = { ...envelopeFixture, sourceInstanceId: fixtureSource };
+  const stored = buildLocalDeviceRecordEnvelope(input);
+  const removed = buildLocalDeviceRecordEnvelope({
+    ...input,
+    record: { ...input.record, key: [input.record.key], op: "delete" },
+  });
+  assert.equal(removed.record_key, stored.record_key);
+});
