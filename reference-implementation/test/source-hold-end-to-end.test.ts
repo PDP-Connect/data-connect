@@ -365,7 +365,7 @@ async function chosenSchedule(t: TestContext, databaseUrl = "") {
 }
 
 test("an owner schedules a source that asks for a code on SQLite", (t) => chosenSchedule(t));
-test("an owner schedules a source that asks for a code on PostgreSQL", { skip: !configuredPostgresTestUrl }, async (t) => {
+test("an owner schedules a source that asks for a code on PostgreSQL", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async (t) => {
   await withTemporaryPostgresDatabase(
     { connectionString: configuredPostgresTestUrl!, databaseName: "pdpp_owner_schedule" },
     async (url) => { await t.test("an owner schedules a daily sync", (child) => chosenSchedule(child, url)); }
@@ -380,7 +380,7 @@ test("an owner schedules no paused source", async (t) => {
 // These cases share the real server, schedule routes and clock on each storage backend.
 function scheduleCase(name: string, check: (t: TestContext, connector: string, databaseUrl: string) => Promise<void>) {
   test(`schedule guard ${name} on SQLite`, (t) => check(t, `guard-${name}-sqlite`, ""));
-  test(`schedule guard ${name} on PostgreSQL`, { skip: !configuredPostgresTestUrl }, async (t) => {
+  test(`schedule guard ${name} on PostgreSQL`, { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async (t) => {
     await withTemporaryPostgresDatabase(
       { connectionString: configuredPostgresTestUrl!, databaseName: "pdpp_schedule_guard" },
       async (url) => { await t.test(name, (child) => check(child, `guard-${name}-postgres`, url)); }
