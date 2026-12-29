@@ -545,7 +545,8 @@ const HOUR_MS = 3_600_000;
 
 /**
  * One edge of a "[start, end)" range over stored times in any spelling. A written day is compared as a day in the
- * viewer's zone, a time with an offset as the moment it names (`moment` reads it), any other time as UTC text.
+ * viewer's zone, a time with an offset as the moment it names, any other time as UTC text. `moment` answers null for an
+ * offset the database cannot read ("-0500" on SQLite); such a time is compared as text too.
  * The first condition is a plain bound for the index: a written clock is at most 12 hours behind UTC and 14 ahead.
  */
 function rangeEdge(
@@ -566,14 +567,15 @@ function rangeEdge(
   const clock = `substr(${expression}, 11)`;
   return `${expression} ${op} ${limit} AND CASE
     WHEN length(${expression}) = 10 THEN ${expression} ${op} ${bind(day)}
-    WHEN ${clock} LIKE '%+%' OR ${clock} LIKE '%-%' THEN ${moment(expression)} ${op} ${moment(bind(new Date(ms).toISOString()))}
+    WHEN ${clock} LIKE '%+%' OR ${clock} LIKE '%-%'
+      THEN COALESCE(${moment(expression)} ${op} ${moment(bind(new Date(ms).toISOString()))}, ${expression} ${op} ${bind(edge)})
     ELSE ${expression} ${op} ${bind(edge)} END`;
 }
 
 /** RFC 3339 allows a small "t"; SQLite reads only the capital. */
 const sqliteMoment = (value: string) => `julianday(upper(${value}))`;
 const postgresMoment = (value: string) => `(${value}::text)::timestamptz`;
-/** For a scope that holds a damaged time: that record is in no range. */
+/** For a scope that holds a time PostgreSQL cannot read. */
 const postgresCheckedMoment = (value: string) =>
   `CASE WHEN pg_input_is_valid(${value}::text, 'timestamp with time zone') THEN (${value}::text)::timestamptz END`;
 
@@ -1997,7 +1999,7 @@ async function postgresFetchExploreBucketRows(
     result = await postgresQuery(sql, params);
   } catch (error) {
     // Retry the same person's scope once if a damaged time needs validation.
-    if (validateDates || !(error instanceof Error && "code" in error && ["22007", "22008", "22009"].includes(String(error.code)))) {
+    if (validateDates || !(error instanceof Error && "code" in error && ["22007", "22008", "22009", "22023"].includes(String(error.code)))) {
       throw error;
     }
     return postgresFetchExploreBucketRows(input, person, true);

@@ -133,6 +133,13 @@ test("Postgres: listing partitions returns the declarations in one statement and
     const damaged = await executeExploreRecordBuckets({ ...request, until: "2027-01-01" }, chart);
     assert.equal(damaged.extent.count, 2);
     assert.deepEqual(damaged.buckets.map(bar => bar.count), [1]);
+    // The same holds for a zone name PostgreSQL does not know; it reports that as another kind of error.
+    await postgresQuery("UPDATE records SET first_copied_at = '2026-03-08 12:00:00 GMT-0500x', emitted_at = '2026-03-08 12:00:00 GMT-0500x' WHERE connector_instance_id = 'owner-connection' AND record_key = 'blank'");
+    const unknownZone = await executeExploreRecordBuckets({ ...request, until: "2027-01-01" }, chart);
+    assert.deepEqual(unknownZone.buckets.map(bar => bar.count), [1]);
+    await postgresQuery("UPDATE records SET first_copied_at = '2026-03-08 12:00:00 GMT-0500', emitted_at = '2026-03-08 12:00:00 GMT-0500' WHERE connector_instance_id = 'owner-connection' AND record_key = 'blank'");
+    const oddZone = await executeExploreRecordBuckets({ ...request, until: "2027-01-01" }, chart);
+    assert.ok(oddZone.buckets.length >= 1);
     await instance("late-connection", "late");
     await record("late-connection", "bucket", "first", '{"total":null}');
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 2, "a connection first seen after the listing is not counted");
