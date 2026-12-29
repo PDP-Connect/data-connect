@@ -1733,6 +1733,10 @@ function sqliteFetchExploreBucketRows(
   if (input.since) whereParts.push(placementBound(semExpr, ">=", input.since, input.timeZone, bind));
 
   ensureZoneBucketFunction();
+  // Group first. A quarter whose extremes have different keys (e.g. Monrovia
+  // before 1972) is counted from its own rows in the same snapshot. Offset
+  // from year 0001 so integer division floors pre-1970 instants too.
+  const quarter = "CAST((ms + 62135596800000) / 900000 AS INTEGER)";
   binds.push(input.timeZone);
   const sql = `
     WITH ${hiddenPairs} scoped AS MATERIALIZED (
@@ -1747,9 +1751,24 @@ function sqliteFetchExploreBucketRows(
     resolved AS (
       SELECT *, ${sqliteGranularityExpression(input)} AS granularity, ? AS zone FROM extent
     ),
+    quarters AS (
+      SELECT ${quarter} AS slot, MIN(ms) AS lo, MAX(ms) AS hi, COUNT(*) AS n
+      FROM scoped GROUP BY slot ORDER BY slot
+    ),
+    classified AS MATERIALIZED (
+      SELECT slot, n, pdpp_zone_bucket(lo, granularity, zone) AS first_key,
+                      pdpp_zone_bucket(hi, granularity, zone) AS last_key
+      FROM quarters CROSS JOIN resolved
+    ),
+    parts AS (
+      SELECT first_key AS bucket_start, n FROM classified WHERE first_key IS last_key
+      UNION ALL
+      SELECT pdpp_zone_bucket(ms, granularity, zone), 1 FROM scoped CROSS JOIN resolved
+      WHERE EXISTS (SELECT 1 FROM classified WHERE first_key IS NOT last_key)
+        AND ${quarter} IN (SELECT slot FROM classified WHERE first_key IS NOT last_key)
+    ),
     bucketed AS (
-      SELECT pdpp_zone_bucket(ms, granularity, zone) AS bucket_start, COUNT(*) AS count
-      FROM scoped CROSS JOIN resolved GROUP BY bucket_start
+      SELECT bucket_start, SUM(n) AS count FROM parts GROUP BY bucket_start
     )
     SELECT bucketed.bucket_start AS bucketStart, COALESCE(bucketed.count, 0) AS count,
       resolved.first_ms AS firstMs, resolved.last_ms AS lastMs,
