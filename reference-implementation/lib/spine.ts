@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { discoverySourceRunPage } from "../server/discovery-read-concurrency.ts";
 import { deriveTokenAuditId, historyTokenNames } from "./access-token-id.ts";
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
@@ -246,7 +245,6 @@ interface SpineEventRow {
 }
 
 export interface SpineCorrelationFilters {
-  readonly discoveryPerson?: PersonScope;
   readonly subjectId: string;
   readonly clientId?: string | null;
   readonly connectorInstanceId?: string | null;
@@ -1770,35 +1768,21 @@ type ConnectorRunAggregate = CorrelationAggregateRow & { readonly source_id: str
 function sqliteNewestSourceRuns(
   ids: readonly string[],
   person: PersonScope,
-  limit: number,
-  connectionId: string | null = null,
-  after: { lastAt: string; id: string } | null = null
+  limit: number
 ): ConnectorRunAggregate[] {
-  const eventConnection = connectionId ? "AND event.connector_instance_id = (SELECT instance FROM args)" : "";
-  // On a subsequent page, a run with an event on an earlier page must
-  // stay there. Check for that event with a point/range probe by run id.
-  const afterFilter = after ? `
-    AND NOT EXISTS (
-      SELECT 1 FROM spine_events e
-      WHERE e.source_kind = 'connector' AND e.source_id = newest.source_id
-        AND e.run_id = event.run_id AND e.connector_instance_id = (SELECT instance FROM args)
-        AND e.occurred_at >= (SELECT after_at FROM args)
-        AND (e.occurred_at > (SELECT after_at FROM args) OR e.run_id >= (SELECT after_id FROM args))
-        AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "e")}
-    )` : "";
   // The partial source/run index answers the existence check without walking
   // events with no run. Each step then seeks the newest remaining event in
   // the time index. The previous page used descending run ids for tied times.
   return [...iterateDynamicSqlAcknowledged<ConnectorRunAggregate>(
-    `WITH RECURSIVE args(ids, subject_id, max_runs, instance, after_at, after_id) AS (
-       SELECT ?, subject_id, ?, ?, ?, ? FROM people WHERE subject_id = ?
+    `WITH RECURSIVE args(ids, subject_id, max_runs) AS (
+       SELECT ?, subject_id, ? FROM people WHERE subject_id = ?
      ),
      newest(source_id, visited, ceiling) AS (
-       SELECT source.value, json('[]'), COALESCE((SELECT after_at FROM args), (
+       SELECT source.value, json('[]'), (
          SELECT upper_bound.occurred_at FROM spine_events upper_bound
          WHERE upper_bound.source_kind = 'connector' AND upper_bound.source_id = source.value
          ORDER BY upper_bound.occurred_at DESC LIMIT 1
-       ))
+       )
        FROM json_each((SELECT ids FROM args)) source
        WHERE EXISTS (
          SELECT 1 FROM spine_events
@@ -1809,13 +1793,12 @@ function sqliteNewestSourceRuns(
          SELECT json_array(event.run_id, event.occurred_at)
          FROM spine_events event
          WHERE event.source_kind = 'connector' AND event.source_id = newest.source_id
-           AND event.run_id IS NOT NULL AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "event")} ${eventConnection}
+           AND event.run_id IS NOT NULL AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "event")}
            AND event.occurred_at <= COALESCE(json_extract(newest.visited, '$[#-1][1]'), newest.ceiling)
            AND NOT EXISTS (
              SELECT 1 FROM json_each(newest.visited) picked
              WHERE json_extract(picked.value, '$[0]') = event.run_id
            )
-         ${afterFilter}
          ORDER BY event.occurred_at DESC, event.run_id DESC
          LIMIT 1
        ))), newest.ceiling
@@ -1831,10 +1814,10 @@ function sqliteNewestSourceRuns(
             candidates.last_at, COUNT(*) AS event_count
      FROM candidates CROSS JOIN spine_events event
      WHERE event.source_kind = 'connector' AND event.source_id = candidates.source_id
-       AND event.run_id = candidates.id AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "event")} ${eventConnection}
+       AND event.run_id = candidates.id AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "event")}
      GROUP BY candidates.source_id, candidates.id, candidates.last_at
      ORDER BY candidates.source_id ASC, candidates.last_at DESC, candidates.id DESC`,
-    [JSON.stringify(ids), limit, connectionId, after?.lastAt ?? null, after?.id ?? null, requirePersonScope(person).personId]
+    [JSON.stringify(ids), limit, requirePersonScope(person).personId]
   )];
 }
 
@@ -2136,13 +2119,8 @@ function listSpineCorrelationsSqlite(
   const hydrateFilters = exact ? { ...filters, status: null } : filters;
 
   // One lookahead row past the window says whether the window ended before the runs did.
-  const discovery = column === "run_id" ? discoverySourceRunPage(filters) : null;
-  const { lastAt, id } = parseCursor(decodeCursor(filters.cursor));
   const { sql, binds } = buildCorrelationAggregateSql(column, filters, scanLimit + 1);
-  const fetched = discovery
-    ? sqliteNewestSourceRuns([discovery.connectorId], discovery.person, scanLimit + 1, discovery.connectionId,
-        lastAt && id ? { lastAt, id } : null)
-    : [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
+  const fetched = [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
   const aggRows = fetched.slice(0, scanLimit);
 
   const correlationKind = CORRELATION_KIND_FOR_COLUMN[column];

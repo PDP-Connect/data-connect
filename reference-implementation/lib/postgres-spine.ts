@@ -7,7 +7,6 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
-import { discoverySourceRunPage, isDiscoveryRead } from "../server/discovery-read-concurrency.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { deriveTokenAuditId, historyTokenNames } from "./access-token-id.ts";
 import type { PoolClient } from "pg";
@@ -305,7 +304,6 @@ interface SpineEventPageOptions {
 }
 
 interface SpineCorrelationFilters {
-  readonly discoveryPerson?: PersonScope;
   readonly subjectId: string;
   readonly clientId?: string | null;
   readonly connectorInstanceId?: string | null;
@@ -1230,7 +1228,7 @@ async function fetchRowsForSummaries(
   // scans for status/browser-surface state), so the outer SELECT needs its
   // own explicit ORDER BY the same way the old per-row `ORDER BY event_seq
   // ASC` query did.
-  const joinOwner = subjectId !== INSTANCE_MAINTENANCE && (schemaFreshness || isDiscoveryRead());
+  const joinOwner = subjectId !== INSTANCE_MAINTENANCE && schemaFreshness;
   // A selected run can contain many events from one connection. Join its
   // owner once via the query plan instead of probing the owner per event.
   const ownerJoin = joinOwner
@@ -1263,28 +1261,25 @@ async function fetchRowsForSummaries(
   // correctness — it's added anyway so every batched query in this function
   // carries the same explicit-ordering discipline, rather than some of them
   // relying on a downstream sort to paper over their own unordered output.
-  const [tail, terminal] = await Promise.all([
-    read<SpineEventRow>(
-      `SELECT * FROM (
-         SELECT spine_events.*, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
-         FROM spine_events ${ownerJoin}
-         WHERE ${column} = ANY($1) ${ownerFilter}
-       ) ranked
-       WHERE rn <= $2
-       ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, SUMMARY_EVENT_TAIL_LIMIT, ...ownerBind]
-    ),
-    read<SpineEventRow>(
-      `SELECT * FROM (
-         SELECT spine_events.*, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
-         FROM spine_events ${ownerJoin}
-         WHERE ${column} = ANY($1) ${ownerFilter} AND event_type = ANY($2::text[])
-       ) ranked
-       WHERE rn <= 10
-       ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, RUN_TERMINAL_EVENT_TYPE_LIST, ...ownerBind]
-    ),
-  ]);
+  const tailSql = `SELECT * FROM (
+     SELECT spine_events.*, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
+     FROM spine_events ${ownerJoin}
+     WHERE ${column} = ANY($1) ${ownerFilter}
+   ) ranked
+   WHERE rn <= $2
+   ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`;
+  const terminalSql = `SELECT * FROM (
+     SELECT spine_events.*, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
+     FROM spine_events ${ownerJoin}
+     WHERE ${column} = ANY($1) ${ownerFilter} AND event_type = ANY($2::text[])
+   ) ranked
+   WHERE rn <= 10
+   ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`;
+  const readTail = () => read<SpineEventRow>(tailSql, [ids, SUMMARY_EVENT_TAIL_LIMIT, ...ownerBind]);
+  const readTerminal = () => read<SpineEventRow>(terminalSql, [ids, RUN_TERMINAL_EVENT_TYPE_LIST, ...ownerBind]);
+  const [tail, terminal] = schemaFreshness
+    ? [await readTail(), await readTerminal()]
+    : await Promise.all([readTail(), readTerminal()]);
 
   return mergeRunEventWindows(ids, [head.rows, tail.rows, terminal.rows], column);
 }
@@ -2012,14 +2007,8 @@ function buildCorrelationAggregateQuery(
 async function postgresNewestSourceRuns(
   ids: readonly string[],
   person: PersonScope,
-  limit: number,
-  connectionId: string | null = null
+  limit: number
 ) {
-  const connectionScope = connectionId ? "AND connection.connector_instance_id = $4" : "";
-  const eventConnection = connectionId ? "AND event.connector_instance_id = $4" : "";
-  const legacyPageScope = connectionId
-    ? "event.connector_instance_id = $4 AND event.run_id IS NOT NULL"
-    : "event.source_kind = 'connector' AND event.source_id = source.source_id";
   // A recorded connection owner takes precedence over every field on its
   // events. Seek each owned connection's time index before merging by run ID.
   // A run outside its connection's window already has enough distinct runs
@@ -2036,13 +2025,13 @@ async function postgresNewestSourceRuns(
          AND EXISTS (
            SELECT 1 FROM spine_events event
            WHERE event.source_kind = 'connector' AND event.source_id = source.id
-             AND event.run_id IS NOT NULL ${eventConnection}
+             AND event.run_id IS NOT NULL
          )
      ), owned_runs(source_id, connection_id, visited, id, last_at) AS (
        SELECT source.source_id, connection.connector_instance_id, ARRAY[]::text[], NULL::text, newest.occurred_at
        FROM sources source
        JOIN connector_instances connection ON connection.connector_id = source.source_id
-         AND connection.owner_subject_id = $2 ${connectionScope}
+         AND connection.owner_subject_id = $2
        CROSS JOIN LATERAL (
          SELECT event.occurred_at FROM spine_events event
          WHERE event.connector_instance_id = connection.connector_instance_id AND event.run_id IS NOT NULL
@@ -2085,12 +2074,12 @@ async function postgresNewestSourceRuns(
        LEFT JOIN owned_floor USING (source_id)
        CROSS JOIN LATERAL (
          SELECT event.occurred_at FROM spine_events event
-         WHERE ${legacyPageScope}
+         WHERE event.source_kind = 'connector' AND event.source_id = source.source_id
          ORDER BY event.occurred_at DESC LIMIT 1
        ) newest
        LEFT JOIN LATERAL (
          SELECT event.occurred_at FROM spine_events event
-         WHERE ${legacyPageScope}
+         WHERE event.source_kind = 'connector' AND event.source_id = source.source_id
          ORDER BY event.occurred_at ASC LIMIT 1
        ) oldest ON owned_floor.last_at IS NULL
        UNION ALL
@@ -2101,7 +2090,7 @@ async function postgresNewestSourceRuns(
            SELECT event.run_id, event.occurred_at, event.source_kind, event.source_id, event.connector_instance_id,
                   event.subject_id, event.grant_id, event.actor_type, event.actor_id
            FROM spine_events event
-           WHERE ${legacyPageScope}
+           WHERE event.source_kind = 'connector' AND event.source_id = source.source_id
              AND event.occurred_at >= source.floor_at AND event.occurred_at <= source.edge_at
              AND (source.first_page OR event.occurred_at < source.edge_at)
            ORDER BY event.occurred_at DESC FETCH FIRST 128 ROWS WITH TIES
@@ -2146,14 +2135,14 @@ async function postgresNewestSourceRuns(
                 MIN(event.occurred_at) AS first_at, COUNT(*) AS n
          FROM spine_events event
          WHERE event.source_kind = 'connector' AND event.source_id = newest.source_id
-           AND event.run_id = newest.id ${eventConnection}
+           AND event.run_id = newest.id
          GROUP BY event.connector_instance_id, event.subject_id, event.grant_id, event.actor_type, event.actor_id
        )
        SELECT MIN(event.first_at) AS first_at, SUM(event.n)::int AS event_count
        FROM ownership event WHERE ${spineOwnerPredicate("$2", "event")}
      ) totals
      ORDER BY newest.source_id ASC, newest.last_at DESC, newest.id ASC`,
-    [[...ids], requirePersonScope(person).personId, limit, ...(connectionId ? [connectionId] : [])]
+    [[...ids], requirePersonScope(person).personId, limit]
   );
 }
 
@@ -2169,16 +2158,8 @@ async function loadCorrelationAggregates(
   if (connection === "empty") {
     return [];
   }
-  const after = parseSummaryCursor(filters.cursor);
   if (connection) {
-    return recentCorrelationAggregates(column, limit, connection, undefined, after);
-  }
-  // A legacy connection without a recorded owner cannot use the
-  // connection-index path above. Its first page can still seek from the
-  // newest end with the usual per-event owner check.
-  const discovery = column === "run_id" && !after ? discoverySourceRunPage(filters) : null;
-  if (discovery) {
-    return (await postgresNewestSourceRuns([discovery.connectorId], discovery.person, limit + 1, discovery.connectionId)).rows;
+    return recentCorrelationAggregates(column, limit, connection, undefined, parseSummaryCursor(filters.cursor));
   }
   const query = buildCorrelationAggregateQuery(column, filters, limit);
   const result = await postgresQuery<CorrelationAggregateRow>(query.sql, query.params);

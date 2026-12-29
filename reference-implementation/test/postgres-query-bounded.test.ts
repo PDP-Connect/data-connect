@@ -34,9 +34,6 @@
  */
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { createServer } from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import {
   reconcileConnectorSummaryEvidence,
@@ -50,7 +47,6 @@ import {
   postgresQuery,
   postgresQueryBounded,
 } from "../server/postgres-storage.ts";
-import { withDiscoveryReadConcurrency } from "../server/discovery-read-concurrency.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { systemScope } from "../server/person-scope.ts";
@@ -199,56 +195,3 @@ test(
     }
   })
 );
-
-test("discovery for one person can finish while another person's reads wait on a PostgreSQL lock", {
-  skip: !POSTGRES_URL,
-}, withPostgres(async () => {
-  const lock = await getPostgresPool().connect();
-  const lockKey = 1229_541;
-  const waitingReads: Promise<Response>[] = [];
-  const server = createServer((req, res) => {
-    const blockedPerson = req.url !== "/other-person";
-    // A second request by the blocked person also exercises contention across requests.
-    const reads = req.url === "/blocked-person" ? 5 : req.url === "/blocked-person-again" ? 2 : 1;
-    void withDiscoveryReadConcurrency(async () => {
-      await Promise.all(Array.from({ length: reads }, () => postgresQuery(
-        blockedPerson ? "SELECT pg_advisory_xact_lock_shared($1::bigint)" : "SELECT 1",
-        blockedPerson ? [lockKey] : []
-      )));
-      res.end("complete");
-    }).catch(() => res.writeHead(500).end());
-  });
-  server.listen(0, "127.0.0.1");
-  try {
-    await once(server, "listening");
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    const origin = `http://127.0.0.1:${address.port}`;
-    await lock.query("BEGIN");
-    await lock.query("SELECT pg_advisory_xact_lock($1::bigint)", [lockKey]);
-    waitingReads.push(fetch(`${origin}/blocked-person`), fetch(`${origin}/blocked-person-again`));
-
-    // Observe actual lock waiters before starting the independent request.
-    let waiting = 0;
-    const deadline = Date.now() + 5000;
-    while (waiting < 4 && Date.now() < deadline) {
-      const result = await lock.query<{ waiting: number }>(
-        "SELECT COUNT(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND NOT granted",
-        [lockKey]
-      );
-      waiting = result.rows[0]?.waiting ?? 0;
-      if (waiting < 4) await delay(20);
-    }
-    assert.ok(waiting >= 4, "the blocked person's requests must occupy at least four discovery reads");
-
-    const other = await fetch(`${origin}/other-person`, { signal: AbortSignal.timeout(3000) });
-    assert.equal(other.status, 200);
-    assert.equal(await other.text(), "complete");
-  } finally {
-    await lock.query("ROLLBACK");
-    lock.release();
-    await Promise.allSettled(waitingReads);
-    server.close();
-    await once(server, "close");
-  }
-}));

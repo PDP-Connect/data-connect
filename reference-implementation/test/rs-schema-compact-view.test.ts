@@ -30,6 +30,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { buildRegisteredOwnerSchemaItems } from "../server/connector-schema-builder.ts";
+import { mountRsSchema, type MountRsReadContext } from "../server/routes/rs-read.ts";
 import type { ConnectorSchemaItem } from "../operations/rs-schema-get/index.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -539,6 +542,60 @@ async function seedConnection(instanceId: string, displayName: string, account: 
   );
 }
 
+test("owner schema reports an invalid manifest while another connector read is still blocked", async () => {
+  await withHttpHarness(async () => {
+    let releaseBlocked!: (value: Record<string, unknown>) => void;
+    let signalStarted!: () => void;
+    const blocked = new Promise<Record<string, unknown>>((resolve) => { releaseBlocked = resolve; });
+    const started = new Promise<void>((resolve) => { signalStarted = resolve; });
+    const invalid = new Error("invalid connector manifest");
+    type MountedHandler = (req: unknown, res: unknown) => Promise<unknown>;
+    let handler: MountedHandler | undefined;
+    const context = {
+      buildOwnerQuerySourceDescriptor: () => null,
+      buildQueryActorContext: () => ({}),
+      buildRegisteredOwnerSchemaItems,
+      emitQueryReceived: async () => undefined,
+      ensureRequestId: () => "schema-test",
+      handleError: (_res: unknown, err: unknown) => err,
+      listRegisteredConnectorIds: async () => ["blocked", "invalid"],
+      rejectQuery: (_res: unknown, _req: unknown, _query: unknown, err: unknown) => err,
+      resolveNativeManifest: () => null,
+      resolveNativeStorageBinding: () => null,
+      resolveRegisteredConnectorManifest: async (id: string) => {
+        if (id === "blocked") {
+          signalStarted();
+          return blocked;
+        }
+        await started;
+        throw invalid;
+      },
+      setReferenceTraceId: () => undefined,
+    } as unknown as MountRsReadContext;
+    mountRsSchema({
+      get(path: string, ...handlers: unknown[]) {
+        assert.equal(path, "/v1/schema");
+        handler = handlers.at(-1) as MountedHandler;
+      },
+    } as Parameters<typeof mountRsSchema>[0], context);
+    assert.ok(handler);
+
+    const response = handler({
+      query: {},
+      tokenInfo: { pdpp_token_kind: "owner", subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID },
+    }, {});
+    const timer = new AbortController();
+    try {
+      const result = await Promise.race([response, delay(1500, "blocked", { signal: timer.signal })]);
+      assert.equal(result, invalid, "the blocked manifest must not delay the error");
+    } finally {
+      timer.abort();
+      releaseBlocked({ streams: [] });
+      await response;
+    }
+  }, { manifest: makeLargeManifest({ fieldsPerStream: 1 }) });
+});
+
 test("owner schema batches the record update times as connections are added", async (t) => {
   await withHttpHarness(async ({ rsUrl, ownerToken }) => {
     const request = () => fetchJson(schemaUrl(rsUrl), {
@@ -582,33 +639,6 @@ test("owner schema batches the record update times as connections are added", as
     assert.ok(one.reads > 0);
     assert.equal(three.reads, one.reads, "adding connections does not add record-time reads");
   }, { manifest: makeLargeManifest({ fieldsPerStream: 3 }) });
-});
-
-test("owner schema shows a connector's new field after its manifest is updated", async () => {
-  const original = makeLargeManifest({ fieldsPerStream: 1 });
-  await withHttpHarness(async ({ asUrl, rsUrl, ownerToken }) => {
-    const fields = async () => {
-      const { body, status } = await fetchJson(schemaUrl(rsUrl), {
-        headers: { Authorization: `Bearer ${ownerToken}` },
-      });
-      assert.equal(status, 200);
-      const stream = body.connectors?.find(({ connector_id }) => connector_id === CONNECTOR_ID)?.streams[0];
-      assert.ok(stream?.field_capabilities);
-      return Object.keys(stream.field_capabilities);
-    };
-    assert.deepEqual(await fields(), ["id", "received_at", "field_0"]);
-    const update = withFixtureSourceDeclaration(
-      { ...makeLargeManifest({ fieldsPerStream: 2 }), version: "1.0.1" },
-      { sourceId: `https://sources.example/${CONNECTOR_ID}` }
-    );
-    const registration = await fetch(`${asUrl}/connectors`, {
-      body: JSON.stringify(update),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-    assert.equal(registration.status, 201, await registration.text());
-    assert.deepEqual(await fields(), ["id", "received_at", "field_0", "field_1"]);
-  }, { manifest: original });
 });
 
 test("view=compact preserves multi-connection identity on granted_connections", async () => {

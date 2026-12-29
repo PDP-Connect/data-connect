@@ -121,7 +121,6 @@ import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
 import { clampRecordsPageLimit } from "../connection-id-request.ts";
 import { type buildRegisteredOwnerSchemaItems, listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
-import { withDiscoveryReadConcurrency } from "../discovery-read-concurrency.ts";
 import { sharedRunPages } from "../connector-run-evidence.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
@@ -677,7 +676,7 @@ export interface MountRsReadContext {
     connectionIds?: readonly string[] | null;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
-    person: PersonScope;
+    ownerSubjectId: string | null;
   }) => Promise<unknown>;
   getOwnerTokenSubjectId: (req: unknown) => string | null;
   getRecord: (
@@ -1979,13 +1978,27 @@ function buildOwnerSchemaGetPlan(
   return {
     dependencies: {
       getSourceDescriptor: () => null,
-      listConnectorItems: () => ctx.buildRegisteredOwnerSchemaItems({
-        connectionId,
-        describeSource: ctx.buildSourceDescriptor,
-        listConnectorIds: ctx.listRegisteredConnectorIds,
-        person,
-        resolveManifest: ctx.resolveRegisteredConnectorManifest,
-      }),
+      listConnectorItems: async () => {
+        const connectorIds = await ctx.listRegisteredConnectorIds();
+        if (!connectionId) {
+          return ctx.buildRegisteredOwnerSchemaItems({
+            connectorIds,
+            describeSource: ctx.buildSourceDescriptor,
+            person,
+            resolveManifest: ctx.resolveRegisteredConnectorManifest,
+          });
+        }
+        return Promise.all(connectorIds.map(async (connectorId) => {
+          const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
+          return ctx.buildConnectorSchemaItem({
+            connectionId,
+            manifest,
+            person,
+            source: ctx.buildSourceDescriptor({ id: connectorId, kind: "connector" }),
+            storageBinding: { connector_id: connectorId },
+          });
+        }));
+      },
     },
     operationInput,
   };
@@ -2128,7 +2141,7 @@ function buildSchemaQueryData(selectors: SchemaRequestSelectors): Record<string,
 
 // GET /v1/schema — one-shot capability/schema discovery for the bearer
 export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
-  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected(ctx, { project: projectClientSchema, queryData: (query) => buildSchemaQueryData({ compactView: readSchemaView(query) === "compact", connectionScope: null, explicitFullDetail: readSchemaView(query) !== "compact" && readSchemaDetail(query) === "full", streamScope: readSchemaStreamScope(query) }), validateSyntax: async (query, tokenInfo, _req, sentSelectorKeys) => { validateReadQueryKeys("schema", query); if (!earlyFullDetailCheckApplies(query, sentSelectorKeys)) return; if (!readSchemaStreamScope(query)) throw buildFullDetailConstraintError(true, null, null, null); const plan = await buildClientSchemaGetPlan(ctx, tokenInfo, { queryData: {}, sourceDescriptor: null }, null, { query, sentSelectorKeys }); if (plan.fullDetailError) throw plan.fullDetailError; } }, (req: RouteRequest, res: RouteResponse) => withDiscoveryReadConcurrency(async () => {
+  app.get("/v1/schema", { contract: "getSchema" }, listSelectorPrelude(ctx), ctx.requireToken, ctx.requireCoreEndpointToken, settleListSelector(ctx), clientProjected(ctx, { project: projectClientSchema, queryData: (query) => buildSchemaQueryData({ compactView: readSchemaView(query) === "compact", connectionScope: null, explicitFullDetail: readSchemaView(query) !== "compact" && readSchemaDetail(query) === "full", streamScope: readSchemaStreamScope(query) }), validateSyntax: async (query, tokenInfo, _req, sentSelectorKeys) => { validateReadQueryKeys("schema", query); if (!earlyFullDetailCheckApplies(query, sentSelectorKeys)) return; if (!readSchemaStreamScope(query)) throw buildFullDetailConstraintError(true, null, null, null); const plan = await buildClientSchemaGetPlan(ctx, tokenInfo, { queryData: {}, sourceDescriptor: null }, null, { query, sentSelectorKeys }); if (plan.fullDetailError) throw plan.fullDetailError; } }, async (req: RouteRequest, res: RouteResponse) => {
     let queryContext: QueryContext | null = null;
     try {
       const { tokenInfo } = req;
@@ -2224,7 +2237,7 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
       }
       return ctx.handleError(res, err);
     }
-  })));
+  }));
 }
 
 // The owner/client branch of `/v1/streams` builds the operation input and
@@ -2247,26 +2260,16 @@ function ownerFreshnessReader(
   defaultConnectorId: string | null
 ): StreamsListPlan["freshnessEntries"] {
   const runs = sharedRunPages();
-  // Owner binding admission is independent of which stream is named. Use
-  // the same request-local connection list for every row of one connector.
-  const connections = new Map<string, Promise<string[]>>();
-  const readConnections = (connectorId: string, streamName: string) => {
-    const known = connections.get(connectorId);
-    if (known) return known;
-    const pending = listOwnerStreamInstanceIds({
-      person,
-      storageBinding: { connector_id: connectorId },
-      streamName,
-    });
-    connections.set(connectorId, pending);
-    return pending;
-  };
   return async (summary) => {
     const connectorId = typeof summary.connector_id === "string" ? summary.connector_id : defaultConnectorId;
     if (!connectorId || typeof summary.name !== "string") {
       return null;
     }
-    const instanceIds = await readConnections(connectorId, summary.name);
+    const instanceIds = await listOwnerStreamInstanceIds({
+      person,
+      storageBinding: { connector_id: connectorId },
+      streamName: summary.name,
+    });
     return instanceIds.length === 0
       ? null
       : readRsFreshness({ audience: "owner", connectorId, instanceIds, person, runs, stream: { name: summary.name } });
@@ -2324,8 +2327,18 @@ async function listOwnerStreamsForConnector(
   });
   req._pdpp_resolver_warnings = [...(req._pdpp_resolver_warnings || []), ...(resolverWarnings || [])];
   const summaries = await ctx.listStreamsAcrossBindings(bindings, grant, ownerResolved.manifest, {
-    // Keep stream-major row order while reusing the owner's admitted bindings.
-    resolveBindingsForStream: () => Promise.resolve(bindings),
+    resolveBindingsForStream: async (streamGrant: GrantStreamLike) => {
+      const { bindings: streamBindings } = await ctx.resolveReadRequestBindings({
+        grant,
+        ownerRead: true,
+        person,
+        requestParams,
+        storageBinding: ownerResolved.storageBinding,
+        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+        streamName: streamGrant?.name || null,
+      });
+      return streamBindings;
+    },
   });
   return summaries.map((summary) => ({
     ...summary,
@@ -2375,21 +2388,19 @@ async function listOwnerStreamsAcrossRegisteredConnectors(
   const connectorIds = await ctx.listRegisteredConnectorIds();
   const requestedConnectionId = resolveRequestConnectionId(req.query);
   const skippedConnectionErrors: Error[] = [];
-  const streamsByConnector = await Promise.allSettled(connectorIds.map(async (connectorId) => {
-    try {
-      return await listOwnerStreamsForConnector(ctx, req, connectorId);
-    } catch (err) {
-      if (err instanceof Error && (err as Error & { code?: string }).code === "connection_not_found") {
-        skippedConnectionErrors.push(err);
-        return [];
+  const streamsByConnector = await Promise.all(
+    connectorIds.map(async (connectorId) => {
+      try {
+        return await listOwnerStreamsForConnector(ctx, req, connectorId);
+      } catch (err) {
+        if (err instanceof Error && (err as Error & { code?: string }).code === "connection_not_found") {
+          skippedConnectionErrors.push(err);
+          return [];
+        }
+        throw err;
       }
-      throw err;
-    }
-  }));
-  const streams = streamsByConnector.flatMap((result) => {
-    if (result.status === "rejected") throw result.reason;
-    return result.value;
-  });
+    })
+  );
   if (
     requestedConnectionId &&
     skippedConnectionErrors.length > 0 &&
@@ -2397,7 +2408,7 @@ async function listOwnerStreamsAcrossRegisteredConnectors(
   ) {
     throw skippedConnectionErrors[0];
   }
-  return streams;
+  return streamsByConnector.flat();
 }
 
 async function buildStreamsListOwnerPlan(
@@ -2547,7 +2558,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
     ctx.requireCoreEndpointToken,
     ctx.rejectUnsupportedCoreVersion,
     settleListSelector(ctx),
-    (incoming: RouteRequest, res: RouteResponse) => withDiscoveryReadConcurrency(async () => {
+    async (incoming: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       let req = incoming;
       let scope: ClientReadScope | null = null;
@@ -2647,7 +2658,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
         }
         return ctx.handleError(res, err);
       }
-    })
+    }
   );
 }
 

@@ -119,7 +119,7 @@ test("spine reads use the same result for foreign and unknown runs", async (t) =
     await t.test("connector freshness uses the person's run dates", async () => {
       const evidenceFor = (ownerSubjectId: string) => getConnectorFreshnessEvidence({
         manifest: null,
-        person: personScopeFromBearer({ subject_id: ownerSubjectId }),
+        ownerSubjectId,
         storageBinding: { connector_id: A.connectorId },
       });
       const beforeB = await evidenceFor(B.subject);
