@@ -47,7 +47,7 @@ import {
   getDefaultConnectorInstanceConfigStore,
 } from "../server/stores/connector-instance-config-store.ts";
 import { type ActiveRunRecord, createSqliteSchedulerStore, type SchedulerStore } from "../server/stores/scheduler-store.ts";
-import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
+import { seedBackgroundSafeConnection, seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 
 const REGEXP_1 = /run_id=run_launch_crash/;
 const REGEXP_2 = /executable missing/;
@@ -149,6 +149,7 @@ async function freshDb(t: TestContext): Promise<void> {
 async function scheduleConfigLaunches(t: TestContext) {
   await freshDb(t);
   const connectorInstanceId = "cin_config_launch";
+  seedBackgroundSafeConnection(CONNECTOR_ID, connectorInstanceId, "owner_local");
   const schedulerStore = createSqliteSchedulerStore();
   // An automatic launch is admitted only while its schedule is enabled in the store.
   await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, connectorInstanceId);
