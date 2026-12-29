@@ -32,7 +32,7 @@ import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields
 import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "./request-store-factories.ts";
-import { readSchemaRecordTimes } from "./schema-record-times.ts";
+import { readSchemaRecordTimes } from "./stores/schema-record-times.ts";
 import { deepFreezeJson } from "./source-declaration.ts";
 import { isReadableConnection } from "./stores/connector-instance-store.ts";
 import { declaredGrantedStreams } from "./manifest-read-authority.ts";
@@ -97,28 +97,24 @@ export async function getConnectorFreshnessEvidence({
   storageBinding,
   manifest,
   connectionIds = null,
-  ownerSubjectId,
+  person,
 }: {
   storageBinding: StorageBinding;
   manifest: Record<string, unknown> | null | undefined;
   connectionIds?: readonly string[] | null;
-  /** Whose runs count. Null (no person resolved) shows no run evidence at all. */
-  ownerSubjectId: string | null;
+  person: PersonScope;
 }) {
   const connectorId = storageBinding.connector_id ?? null;
   const refreshPolicy = getManifestRefreshPolicy(manifest);
   const boundInstanceId = storageBinding.connector_instance_id ?? null;
   const latest = (status: string | null) => {
-    if (!ownerSubjectId) {
-      return Promise.resolve(null);
-    }
     if (connectionIds) {
       const ids = boundInstanceId ? connectionIds.filter((id) => id === boundInstanceId) : connectionIds;
-      return getLatestRunSummaryAmongConnections(connectorId, ownerSubjectId, status, ids);
+      return getLatestRunSummaryAmongConnections(connectorId, person, status, ids);
     }
     return boundInstanceId
-      ? getLatestConnectorRunSummary(connectorId, ownerSubjectId, status, boundInstanceId)
-      : getLatestRunSummaryAcrossConnections(connectorId, ownerSubjectId, status);
+      ? getLatestConnectorRunSummary(connectorId, person, status, boundInstanceId)
+      : getLatestRunSummaryAcrossConnections(connectorId, person, status);
   };
   try {
     const [lastRun, lastSuccessfulRun] = await Promise.all([latest(null), latest("succeeded")]);
@@ -158,7 +154,7 @@ async function getDiscoveryFreshnessEvidence({
     : await getConnectorFreshnessEvidence({
         connectionIds: connectionId ? [connectionId] : null,
         manifest,
-        ownerSubjectId: person.personId,
+        person,
         storageBinding,
       });
 }
@@ -795,7 +791,7 @@ export async function buildRegisteredOwnerSchemaItems({
     };
   });
   const [recordTimes, scopeKeys, runCandidates] = await Promise.all([
-    readSchemaRecordTimes(inputs.flatMap(({ recordConnectionIds, schema }) =>
+    readSchemaRecordTimes(person, inputs.flatMap(({ recordConnectionIds, schema }) =>
       recordConnectionIds.flatMap((id) => schema.streams.map(({ name }) => ({ connector_instance_id: id, stream: name })))
     )),
     listSearchableScopeKeys(inputs.flatMap(({ semanticConnectionIds, schema }) =>
@@ -803,7 +799,7 @@ export async function buildRegisteredOwnerSchemaItems({
     )),
     connectionId ? null : listRunSummariesByConnectorIds(
       inputs.map(({ connectorId }) => connectorId),
-      person.personId,
+      person,
       null,
       { schemaFreshness: true }
     ),
@@ -823,7 +819,7 @@ export async function buildRegisteredOwnerSchemaItems({
       ? await getConnectorFreshnessEvidence({
           connectionIds: [connectionId],
           manifest: schema.manifest,
-          ownerSubjectId: person.personId,
+          person,
           storageBinding: { connector_id: connectorId },
         })
       : {

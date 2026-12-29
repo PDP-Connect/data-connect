@@ -5,7 +5,7 @@ import { discoverySourceRunPage } from "../server/discovery-read-concurrency.ts"
 import { deriveTokenAuditId, historyTokenNames } from "./access-token-id.ts";
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
-import { type PersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
+import { type PersonScope, requirePersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
@@ -246,6 +246,7 @@ interface SpineEventRow {
 }
 
 export interface SpineCorrelationFilters {
+  readonly discoveryPerson?: PersonScope;
   readonly subjectId: string;
   readonly clientId?: string | null;
   readonly connectorInstanceId?: string | null;
@@ -1768,7 +1769,7 @@ type ConnectorRunAggregate = CorrelationAggregateRow & { readonly source_id: str
 
 function sqliteNewestSourceRuns(
   ids: readonly string[],
-  subjectId: string,
+  person: PersonScope,
   limit: number,
   connectionId: string | null = null,
   after: { lastAt: string; id: string } | null = null
@@ -1783,13 +1784,15 @@ function sqliteNewestSourceRuns(
         AND e.run_id = event.run_id AND e.connector_instance_id = (SELECT instance FROM args)
         AND e.occurred_at >= (SELECT after_at FROM args)
         AND (e.occurred_at > (SELECT after_at FROM args) OR e.run_id >= (SELECT after_id FROM args))
-        AND ${spineOwnerPredicate("(SELECT person FROM args)", "e")}
+        AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "e")}
     )` : "";
   // The partial source/run index answers the existence check without walking
   // events with no run. Each step then seeks the newest remaining event in
   // the time index. The previous page used descending run ids for tied times.
   return [...iterateDynamicSqlAcknowledged<ConnectorRunAggregate>(
-    `WITH RECURSIVE args(ids, person, max_runs, instance, after_at, after_id) AS (VALUES (?, ?, ?, ?, ?, ?)),
+    `WITH RECURSIVE args(ids, subject_id, max_runs, instance, after_at, after_id) AS (
+       SELECT ?, subject_id, ?, ?, ?, ? FROM people WHERE subject_id = ?
+     ),
      newest(source_id, visited, ceiling) AS (
        SELECT source.value, json('[]'), COALESCE((SELECT after_at FROM args), (
          SELECT upper_bound.occurred_at FROM spine_events upper_bound
@@ -1806,7 +1809,7 @@ function sqliteNewestSourceRuns(
          SELECT json_array(event.run_id, event.occurred_at)
          FROM spine_events event
          WHERE event.source_kind = 'connector' AND event.source_id = newest.source_id
-           AND event.run_id IS NOT NULL AND ${spineOwnerPredicate("(SELECT person FROM args)", "event")} ${eventConnection}
+           AND event.run_id IS NOT NULL AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "event")} ${eventConnection}
            AND event.occurred_at <= COALESCE(json_extract(newest.visited, '$[#-1][1]'), newest.ceiling)
            AND NOT EXISTS (
              SELECT 1 FROM json_each(newest.visited) picked
@@ -1828,10 +1831,10 @@ function sqliteNewestSourceRuns(
             candidates.last_at, COUNT(*) AS event_count
      FROM candidates CROSS JOIN spine_events event
      WHERE event.source_kind = 'connector' AND event.source_id = candidates.source_id
-       AND event.run_id = candidates.id AND ${spineOwnerPredicate("(SELECT person FROM args)", "event")} ${eventConnection}
+       AND event.run_id = candidates.id AND ${spineOwnerPredicate("(SELECT subject_id FROM args)", "event")} ${eventConnection}
      GROUP BY candidates.source_id, candidates.id, candidates.last_at
      ORDER BY candidates.source_id ASC, candidates.last_at DESC, candidates.id DESC`,
-    [JSON.stringify(ids), subjectId, limit, connectionId, after?.lastAt ?? null, after?.id ?? null]
+    [JSON.stringify(ids), limit, connectionId, after?.lastAt ?? null, after?.id ?? null, requirePersonScope(person).personId]
   )];
 }
 
@@ -1842,20 +1845,21 @@ function sqliteNewestSourceRuns(
  */
 export function listRunSummariesByConnectorIds(
   connectorIds: readonly string[],
-  subjectId: string,
+  person: PersonScope,
   status: string | null = null,
   options: { schemaFreshness?: boolean } = {}
 ): Promise<ReadonlyMap<string, readonly SpineSummary[]>> {
+  const { personId: subjectId } = requirePersonScope(person);
   const ids = [...new Set(connectorIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (isPostgresStorageBackend()) {
-    return postgresListRunSummariesByConnectorIds(ids, subjectId, status, options) as Promise<ReadonlyMap<string, readonly SpineSummary[]>>;
+    return postgresListRunSummariesByConnectorIds(ids, person, status, options) as Promise<ReadonlyMap<string, readonly SpineSummary[]>>;
   }
   const byConnector = new Map<string, SpineSummary[]>(ids.map((id) => [id, []]));
   if (ids.length === 0 || !(getDb() as SpineDatabase | undefined)) {
     return Promise.resolve(byConnector);
   }
   const placeholders = ids.map(() => "?").join(", ");
-  const rows = options.schemaFreshness ? sqliteNewestSourceRuns(ids, subjectId, 4) : [
+  const rows = options.schemaFreshness ? sqliteNewestSourceRuns(ids, person, 4) : [
     ...iterateDynamicSqlAcknowledged<ConnectorRunAggregate>(
       `WITH grouped AS (
          SELECT source_id, run_id AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*) AS event_count
@@ -2136,7 +2140,7 @@ function listSpineCorrelationsSqlite(
   const { lastAt, id } = parseCursor(decodeCursor(filters.cursor));
   const { sql, binds } = buildCorrelationAggregateSql(column, filters, scanLimit + 1);
   const fetched = discovery
-    ? sqliteNewestSourceRuns([discovery.connectorId], filters.subjectId, scanLimit + 1, discovery.connectionId,
+    ? sqliteNewestSourceRuns([discovery.connectorId], discovery.person, scanLimit + 1, discovery.connectionId,
         lastAt && id ? { lastAt, id } : null)
     : [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
   const aggRows = fetched.slice(0, scanLimit);

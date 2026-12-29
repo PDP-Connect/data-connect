@@ -440,7 +440,7 @@ test("one connection's runs are found by status without reading its whole histor
             getConnectorFreshnessEvidence({
               connectionIds: [MIXED],
               manifest: { capabilities: { refresh_policy: { maximum_staleness_seconds: 60 } } },
-              ownerSubjectId: OWNER,
+              person: personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } }),
               storageBinding: { connector_id: CONNECTOR },
             });
           assert.notEqual(buildConnectorAwareFreshness(await evidence(), NOW).status, "unknown");

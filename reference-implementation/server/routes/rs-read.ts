@@ -121,7 +121,6 @@ import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
 import { clampRecordsPageLimit } from "../connection-id-request.ts";
 import { type buildRegisteredOwnerSchemaItems, listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
-import { mapWithConcurrency } from "../concurrency.ts";
 import { withDiscoveryReadConcurrency } from "../discovery-read-concurrency.ts";
 import { sharedRunPages } from "../connector-run-evidence.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
@@ -678,7 +677,7 @@ export interface MountRsReadContext {
     connectionIds?: readonly string[] | null;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
-    ownerSubjectId: string | null;
+    person: PersonScope;
   }) => Promise<unknown>;
   getOwnerTokenSubjectId: (req: unknown) => string | null;
   getRecord: (
@@ -2376,19 +2375,21 @@ async function listOwnerStreamsAcrossRegisteredConnectors(
   const connectorIds = await ctx.listRegisteredConnectorIds();
   const requestedConnectionId = resolveRequestConnectionId(req.query);
   const skippedConnectionErrors: Error[] = [];
-  const streamsByConnector = await mapWithConcurrency(
-    connectorIds, 2, async (connectorId) => {
-      try {
-        return await listOwnerStreamsForConnector(ctx, req, connectorId);
-      } catch (err) {
-        if (err instanceof Error && (err as Error & { code?: string }).code === "connection_not_found") {
-          skippedConnectionErrors.push(err);
-          return [];
-        }
-        throw err;
+  const streamsByConnector = await Promise.allSettled(connectorIds.map(async (connectorId) => {
+    try {
+      return await listOwnerStreamsForConnector(ctx, req, connectorId);
+    } catch (err) {
+      if (err instanceof Error && (err as Error & { code?: string }).code === "connection_not_found") {
+        skippedConnectionErrors.push(err);
+        return [];
       }
+      throw err;
     }
-  );
+  }));
+  const streams = streamsByConnector.flatMap((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
   if (
     requestedConnectionId &&
     skippedConnectionErrors.length > 0 &&
@@ -2396,7 +2397,7 @@ async function listOwnerStreamsAcrossRegisteredConnectors(
   ) {
     throw skippedConnectionErrors[0];
   }
-  return streamsByConnector.flat();
+  return streams;
 }
 
 async function buildStreamsListOwnerPlan(

@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { getDb } from "./db.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 interface SchemaRecordTimeTarget {
   readonly connector_instance_id: string;
@@ -21,6 +22,8 @@ const POSTGRES_SCHEMA_RECORD_TIMES = `
      WHERE r.connector_instance_id = target.connector_instance_id
        AND r.stream = target.stream AND r.deleted = FALSE) AS last_updated
   FROM jsonb_to_recordset($1::jsonb) AS target(connector_instance_id text, stream text)
+  JOIN connector_instances owned ON owned.connector_instance_id = target.connector_instance_id
+    AND owned.owner_subject_id = $2
   WHERE NOT EXISTS (
     SELECT 1 FROM record_live_count_seeds s
     WHERE s.connector_instance_id = target.connector_instance_id AND s.seeded_at IS NOT NULL
@@ -44,6 +47,8 @@ const SQLITE_SCHEMA_RECORD_TIMES = `
      WHERE r.connector_instance_id = target.connector_instance_id
        AND r.deleted = 0 AND r.stream = target.stream) AS last_updated
   FROM targets target
+  JOIN connector_instances owned ON owned.connector_instance_id = target.connector_instance_id
+    AND owned.owner_subject_id = ?
   WHERE NOT EXISTS (
     SELECT 1 FROM record_live_count_seeds s
     WHERE s.connector_instance_id = target.connector_instance_id
@@ -56,15 +61,18 @@ const SQLITE_SCHEMA_RECORD_TIMES = `
 
 /** Reads the update times for the connection and stream pairs already selected for this owner. */
 export async function readSchemaRecordTimes(
+  person: PersonScope,
   targets: readonly SchemaRecordTimeTarget[]
 ): Promise<ReadonlyMap<string, ReadonlyMap<string, string>>> {
+  const { personId } = requirePersonScope(person);
   const byInstance = new Map<string, Map<string, string>>();
   if (targets.length === 0) return byInstance;
 
-  const argument = JSON.stringify(targets);
+  const args = [JSON.stringify(targets), personId];
   const rows = isPostgresStorageBackend()
-    ? (await postgresQuery<SchemaRecordTimeRow>(POSTGRES_SCHEMA_RECORD_TIMES, [argument])).rows
-    : (getDb().prepare(SQLITE_SCHEMA_RECORD_TIMES).all(argument) as SchemaRecordTimeRow[]);
+    ? (await postgresQuery<SchemaRecordTimeRow>(POSTGRES_SCHEMA_RECORD_TIMES, args)).rows
+    // REVIEWED-DYNAMIC: fixed query, one row at most for each requested connection and stream.
+    : iterateDynamicSqlAcknowledged<SchemaRecordTimeRow>(SQLITE_SCHEMA_RECORD_TIMES, args);
   for (const row of rows) {
     if (!row.last_updated) continue;
     let streams = byInstance.get(row.connector_instance_id);

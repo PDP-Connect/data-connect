@@ -9,6 +9,7 @@ import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { getConnectorFreshnessEvidence as getSchemaBuilderFreshnessEvidence } from "../server/connector-schema-builder.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromBearer } from "../server/person-scope.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -186,7 +187,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
     });
     await emitSpineEvent({ ...run, data: runData, event_type: "run.completed", occurred_at: runAt, status: "succeeded" });
     const schemaBuilderEvidence = await getSchemaBuilderFreshnessEvidence({
-      ownerSubjectId: OWNER_ID,
+      person: personScopeFromBearer({ subject_id: OWNER_ID }),
       manifest: runtimeManifest(connectorKey),
       storageBinding: { connector_id: connectorKey },
     });

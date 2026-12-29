@@ -7,6 +7,7 @@ import test from "node:test";
 import { emitSpineEvent, listRunSummariesByConnectorIds, listSpineCorrelations } from "../lib/spine.ts";
 import { CLOSED_INTERVAL_MAX_PAGES, getLatestConnectorRunSummaryBefore, runCouldTouch } from "../server/connector-run-evidence.ts";
 import { withDiscoveryReadConcurrency } from "../server/discovery-read-concurrency.ts";
+import { personScopeFromBearer } from "../server/person-scope.ts";
 import {
 	CLIENT_A,
 	CLIENT_B,
@@ -325,13 +326,15 @@ test("discovery ranks recent owned runs alongside visible events with missing co
 		});
 	}
 
-	const sourceRuns = await listRunSummariesByConnectorIds([CONNECTOR_ID], OWNER_SUBJECT, null, { schemaFreshness: true });
+	const person = personScopeFromBearer({ subject_id: OWNER_SUBJECT });
+	const sourceRuns = await listRunSummariesByConnectorIds([CONNECTOR_ID], person, null, { schemaFreshness: true });
 	assert.deepEqual(sourceRuns.get(CONNECTOR_ID)?.map(({ run_id, event_count }) => [run_id, event_count]), [
 		["unbound", 1], ["deleted", 1], ["shared", 2], [fx.backend === "postgres" ? "tie-0-unbound" : "tie-z", 1],
 	]);
 
 	const page = await withDiscoveryReadConcurrency(() => listSpineCorrelations("run", {
-		connectorInstanceId: deletedConnection, limit: 1, sourceId: CONNECTOR_ID, sourceKind: "connector", subjectId: OWNER_SUBJECT,
+		connectorInstanceId: deletedConnection, discoveryPerson: person, limit: 1,
+		sourceId: CONNECTOR_ID, sourceKind: "connector", subjectId: person.personId,
 	}));
 	assert.equal(page.hasMore, false);
 	assert.deepEqual(page.summaries.map(({ run_id }) => run_id), ["deleted"]);

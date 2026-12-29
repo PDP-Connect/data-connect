@@ -13,6 +13,7 @@
  */
 
 import assert from "node:assert/strict";
+import { personScopeFromBearer } from "../server/person-scope.ts";
 import test from "node:test";
 
 import { emitSpineEvent, listSpineCorrelations, type SpineCorrelationPage } from "../lib/spine.ts";
@@ -30,6 +31,8 @@ import {
 import { getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+
+const ownerScope = personScopeFromBearer({ subject_id: "owner_local" });
 
 async function withSpine(fn: () => Promise<void>): Promise<void> {
   initDb();
@@ -96,7 +99,7 @@ test("getLatestConnectorRunSummary scopes success evidence to the connector inst
       status: "succeeded",
     });
 
-    const summary = await getLatestConnectorRunSummary("amazon", "owner_local", "succeeded", "cin_amazon_a");
+    const summary = await getLatestConnectorRunSummary("amazon", ownerScope, "succeeded", "cin_amazon_a");
     assert.equal(summary?.last_at, "2026-08-01T00:00:00.000Z");
   });
 });
@@ -126,10 +129,10 @@ test("getLatestConnectorRunSummary shows a connection its own run, not a sibling
       status: "failed",
     });
 
-    const b = await getLatestConnectorRunSummary("amazon", "owner_local", null, "cin_amazon_b");
+    const b = await getLatestConnectorRunSummary("amazon", ownerScope, null, "cin_amazon_b");
     assert.deepEqual(b, { last_at: "2026-08-01T00:00:00.000Z", status: "failed" });
-    assert.equal(await getLatestConnectorRunSummary("amazon", "owner_local", null, null), null);
-    const any = await getLatestRunSummaryAcrossConnections("amazon", "owner_local");
+    assert.equal(await getLatestConnectorRunSummary("amazon", ownerScope, null, null), null);
+    const any = await getLatestRunSummaryAcrossConnections("amazon", ownerScope);
     assert.equal(any?.last_at, "2026-08-03T00:00:00.000Z");
   });
 });
@@ -157,26 +160,26 @@ test("run evidence covers only the connections it is given, never a sibling's ne
     const scoped = await getConnectorFreshnessEvidence({
       connectionIds: ["cin_amazon_b"],
       manifest: null,
-      ownerSubjectId: "owner_local",
+      person: ownerScope,
       storageBinding,
     });
     assert.deepEqual(scoped.lastRun, { last_at: "2026-08-01T00:00:00.000Z", status: "failed" });
     assert.equal(scoped.lastSuccessfulRun, null);
 
-    const none = await getConnectorFreshnessEvidence({ connectionIds: [], manifest: null, ownerSubjectId: "owner_local", storageBinding });
+    const none = await getConnectorFreshnessEvidence({ connectionIds: [], manifest: null, person: ownerScope, storageBinding });
     assert.equal(none.lastRun, null);
 
     // A bound instance never widens the given set: it counts only if the set holds it.
     const boundOutside = await getConnectorFreshnessEvidence({
       connectionIds: ["cin_amazon_b"],
       manifest: null,
-      ownerSubjectId: "owner_local",
+      person: ownerScope,
       storageBinding: { connector_id: "amazon", connector_instance_id: "cin_amazon_a" },
     });
     assert.equal(boundOutside.lastRun, null);
 
     // Owner-wide surfaces (no set) still see the newest run of any connection.
-    const owner = await getConnectorFreshnessEvidence({ manifest: null, ownerSubjectId: "owner_local", storageBinding });
+    const owner = await getConnectorFreshnessEvidence({ manifest: null, person: ownerScope, storageBinding });
     assert.equal(owner.lastRun?.last_at, "2026-08-03T00:00:00.000Z");
   });
 });

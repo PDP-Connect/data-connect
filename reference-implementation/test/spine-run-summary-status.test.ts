@@ -33,6 +33,7 @@ const TOP_LEVEL_REGEX_6 = /ORDER BY/i;
  */
 
 import assert from "node:assert/strict";
+import { personScopeFromBearer } from "../server/person-scope.ts";
 import test from "node:test";
 import { emitSpineEvent, listRunSummariesByConnectorIds, listSpineCorrelations } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -113,12 +114,13 @@ test("page-batched succeeded runs retain an older success behind 70 newer failur
       source_kind: "connector",
       status: "succeeded",
     });
-    const succeeded = await listRunSummariesByConnectorIds([connectorId], "owner_local", "succeeded");
+    const person = personScopeFromBearer({ subject_id: "owner_local" });
+    const succeeded = await listRunSummariesByConnectorIds([connectorId], person, "succeeded");
     assert.deepEqual(
       (succeeded.get(connectorId) ?? []).map((summary) => [summary.run_id, summary.status]),
       [["run_old_success", "succeeded"]]
     );
-    const schemaRuns = await listRunSummariesByConnectorIds([connectorId], "owner_local", null, {
+    const schemaRuns = await listRunSummariesByConnectorIds([connectorId], person, null, {
       schemaFreshness: true,
     });
     assert.deepEqual(

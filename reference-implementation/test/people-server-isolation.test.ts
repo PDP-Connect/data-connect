@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { personScopeFromBearer } from "../server/person-scope.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -18,6 +19,7 @@ import {
   searchSpine,
 } from "../lib/spine.ts";
 import { getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
+import { readSchemaRecordTimes } from "../server/stores/schema-record-times.ts";
 import { getDb } from "../server/db.ts";
 import { postgresQuery } from "../server/postgres-storage.ts";
 import { runRunHistoryBackfillRound } from "../server/stores/run-history-backfill-stage.ts";
@@ -41,6 +43,8 @@ import {
 test("spine reads use the same result for foreign and unknown runs", async (t) => {
   await freshWorld(async (world) => {
     const { A, B } = world.people;
+    const personA = personScopeFromBearer({ subject_id: A.subject });
+    const personB = personScopeFromBearer({ subject_id: B.subject });
     const runId = A.runs.finished;
     const unknownId = "run_missing_isolation_test";
     await emitSpineEvent({
@@ -74,14 +78,25 @@ test("spine reads use the same result for foreign and unknown runs", async (t) =
     }
 
     await t.test("connector batch excludes other people's runs and counts", async () => {
-      const forA = await listRunSummariesByConnectorIds([A.connectorId], A.subject);
-      const forB = await listRunSummariesByConnectorIds([A.connectorId], B.subject);
+      const forA = await listRunSummariesByConnectorIds([A.connectorId], personA);
+      const forB = await listRunSummariesByConnectorIds([A.connectorId], personB);
       const summariesA = forA.get(A.connectorId) ?? [];
       const summariesB = forB.get(A.connectorId) ?? [];
       assert.ok(summariesA.some((summary) => summary?.run_id === runId));
       assert.ok(summariesB.some((summary) => summary?.run_id === B.runs.finished));
       assert.deepEqual(summariesB.filter((summary) => summary?.run_id === runId),
         summariesB.filter((summary) => summary?.run_id === unknownId));
+    });
+
+    await t.test("schema reads only the viewer's update times and runs even for a mixed batch", async () => {
+      const targets = [A, B].map(({ connectionId }) => ({ connector_instance_id: connectionId, stream: "messages" }));
+      const times = await readSchemaRecordTimes(personB, targets);
+      assert.ok(times.get(B.connectionId)?.get("messages"));
+      assert.equal(times.has(A.connectionId), false);
+      const recent = await listRunSummariesByConnectorIds([A.connectorId], personB, null, { schemaFreshness: true });
+      const runs = recent.get(A.connectorId)?.map((summary) => summary.run_id);
+      assert.ok(runs && runs.includes(B.runs.finished));
+      assert.ok(!runs.includes(runId));
     });
 
     await t.test("recent run listing only counts the person's events", async () => {
@@ -104,7 +119,7 @@ test("spine reads use the same result for foreign and unknown runs", async (t) =
     await t.test("connector freshness uses the person's run dates", async () => {
       const evidenceFor = (ownerSubjectId: string) => getConnectorFreshnessEvidence({
         manifest: null,
-        ownerSubjectId,
+        person: personScopeFromBearer({ subject_id: ownerSubjectId }),
         storageBinding: { connector_id: A.connectorId },
       });
       const beforeB = await evidenceFor(B.subject);

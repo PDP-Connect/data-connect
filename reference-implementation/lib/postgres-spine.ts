@@ -305,6 +305,7 @@ interface SpineEventPageOptions {
 }
 
 interface SpineCorrelationFilters {
+  readonly discoveryPerson?: PersonScope;
   readonly subjectId: string;
   readonly clientId?: string | null;
   readonly connectorInstanceId?: string | null;
@@ -2010,7 +2011,7 @@ function buildCorrelationAggregateQuery(
 
 async function postgresNewestSourceRuns(
   ids: readonly string[],
-  subjectId: string,
+  person: PersonScope,
   limit: number,
   connectionId: string | null = null
 ) {
@@ -2152,7 +2153,7 @@ async function postgresNewestSourceRuns(
        FROM ownership event WHERE ${spineOwnerPredicate("$2", "event")}
      ) totals
      ORDER BY newest.source_id ASC, newest.last_at DESC, newest.id ASC`,
-    [[...ids], subjectId, limit, ...(connectionId ? [connectionId] : [])]
+    [[...ids], requirePersonScope(person).personId, limit, ...(connectionId ? [connectionId] : [])]
   );
 }
 
@@ -2177,7 +2178,7 @@ async function loadCorrelationAggregates(
   // newest end with the usual per-event owner check.
   const discovery = column === "run_id" && !after ? discoverySourceRunPage(filters) : null;
   if (discovery) {
-    return (await postgresNewestSourceRuns([discovery.connectorId], filters.subjectId, limit + 1, discovery.connectionId)).rows;
+    return (await postgresNewestSourceRuns([discovery.connectorId], discovery.person, limit + 1, discovery.connectionId)).rows;
   }
   const query = buildCorrelationAggregateQuery(column, filters, limit);
   const result = await postgresQuery<CorrelationAggregateRow>(query.sql, query.params);
@@ -2279,10 +2280,11 @@ export async function postgresListSpineCorrelations(
  */
 export async function postgresListRunSummariesByConnectorIds(
   connectorIds: readonly string[],
-  subjectId: string,
+  person: PersonScope,
   status: string | null,
   options: { schemaFreshness?: boolean } = {}
 ): Promise<Map<string, Summary[]>> {
+  const { personId: subjectId } = requirePersonScope(person);
   const ids = [...new Set(connectorIds.filter((id) => typeof id === "string" && id.length > 0))];
   const byConnector = new Map<string, Summary[]>(ids.map((id) => [id, []]));
   if (ids.length === 0) {
@@ -2291,7 +2293,7 @@ export async function postgresListRunSummariesByConnectorIds(
   // Schema inspects the four candidates of its former limit-one status
   // read. Unlike the longer list, it filters status after ranking.
   const schemaCandidates = options.schemaFreshness
-    ? await postgresNewestSourceRuns(ids, subjectId, 4)
+    ? await postgresNewestSourceRuns(ids, person, 4)
     : null;
   // The longer list gets its 64-row page plus one lookahead candidate.
   const aggregates = schemaCandidates ?? await postgresQuery<CorrelationAggregateRow & { readonly source_id: string }>(

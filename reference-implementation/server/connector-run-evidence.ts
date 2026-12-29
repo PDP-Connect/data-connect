@@ -15,7 +15,8 @@ import { listEndedRuns, listSpineCorrelations, type SpineCorrelationPage, type S
 import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
 import { createTurns } from "./concurrency.ts";
-import type { PersonScope } from "./person-scope.ts";
+import { isDiscoveryRead } from "./discovery-read-concurrency.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
   const connectorId =
@@ -25,9 +26,8 @@ export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): str
   return typeof connectorId === "string" && connectorId ? connectorId : null;
 }
 
-async function latestRunSummary(filters: {
+async function latestRunSummary(person: PersonScope, filters: {
   readonly connectorId: string;
-  readonly subjectId: string;
   readonly status: string | null;
   readonly connectorInstanceId?: string;
 }): Promise<{ last_at: string; status: string } | null> {
@@ -35,7 +35,8 @@ async function latestRunSummary(filters: {
     limit: 1,
     sourceId: filters.connectorId,
     sourceKind: "connector",
-    subjectId: filters.subjectId,
+    discoveryPerson: person,
+    subjectId: requirePersonScope(person).personId,
     ...(filters.status ? { status: filters.status } : {}),
     ...(filters.connectorInstanceId ? { connectorInstanceId: filters.connectorInstanceId } : {}),
   });
@@ -46,14 +47,14 @@ async function latestRunSummary(filters: {
 /** Latest run of one connection. A missing id means no evidence, never another connection's run. */
 export async function getLatestConnectorRunSummary(
   connectorId: string | null | undefined,
-  subjectId: string,
+  person: PersonScope,
   status: string | null,
   connectorInstanceId: string | null | undefined
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId || !connectorInstanceId) {
     return null;
   }
-  return latestRunSummary({ connectorId, connectorInstanceId, status, subjectId });
+  return latestRunSummary(person, { connectorId, connectorInstanceId, status });
 }
 
 /** A source whose newest run stopped because DataConnect could not save, or was cut short while resuming such a stop. */
@@ -124,20 +125,20 @@ export const CLOSED_INTERVAL_MAX_PAGES = 10;
 export type RunPageReader = typeof listSpineCorrelations & { ended?: typeof listEndedRuns };
 
 /**
- * How many pages of runs are read at once for all answers together. The app's pages and sign-ins share the same eight
- * database connections (POSTGRES_INTERACTIVE_POOL_MAX), and a page uses at most two of them at a time.
+ * Limit concurrent history pages for callers outside the discovery request scope. Discovery already limits each
+ * database operation before it takes a connection.
  */
 export const RUN_PAGE_READS_AT_ONCE = 2;
 const newLine = createTurns(RUN_PAGE_READS_AT_ONCE);
 
 /**
  * A page reader for one answer. The streams of a connection ask for the same pages of its runs and only then look at
- * different parts of them, so each page is read once. Make a new one for each answer: it never reads a page again, and
- * the answers take turns, so a read of one stream does not wait for a whole list of streams.
+ * different parts of them, so each page is read once. Outside discovery, the page readers take turns so a read of
+ * one stream does not wait for a whole list of streams.
  */
 export function sharedRunPages(readPage: RunPageReader = listSpineCorrelations): RunPageReader {
   const pages = new Map<string, Promise<SpineCorrelationPage>>();
-  const inTurn = newLine();
+  const inTurn = isDiscoveryRead() ? <T>(read: () => Promise<T>) => read() : newLine();
   const reader: RunPageReader = (kind, filters) => {
     const key = JSON.stringify([kind, filters]);
     const known = pages.get(key);
@@ -251,6 +252,7 @@ export async function getLatestConnectorRunSummaryBefore(
     const page: SpineCorrelationPage = await readPage("run", {
       connectorInstanceId,
       cursor,
+      discoveryPerson: person,
       limit: pageNumber === 0 ? FIRST_RUN_PAGE_SIZE : RUN_PAGE_SIZE,
       sourceId: connectorId,
       sourceKind: "connector",
@@ -275,14 +277,14 @@ export async function getLatestConnectorRunSummaryBefore(
 /** Latest run among the given connections only; none when the list is empty. */
 export async function getLatestRunSummaryAmongConnections(
   connectorId: string | null | undefined,
-  subjectId: string,
+  person: PersonScope,
   status: string | null,
   connectorInstanceIds: readonly string[]
 ): Promise<{ last_at: string; status: string } | null> {
   // One query per connection: the spine filter takes a single instance id, and a
   // grant names few connections, so a multi-id filter is not worth a new code path.
   const summaries = await Promise.all(
-    connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, subjectId, status, id))
+    connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, person, status, id))
   );
   let latest: { last_at: string; status: string } | null = null;
   for (const summary of summaries) {
@@ -296,13 +298,13 @@ export async function getLatestRunSummaryAmongConnections(
 /** Latest run of any of the person's connections of a connector, for callers that have no connection in scope. */
 export async function getLatestRunSummaryAcrossConnections(
   connectorId: string | null | undefined,
-  subjectId: string,
+  person: PersonScope,
   status: string | null = null
 ): Promise<{ last_at: string; status: string } | null> {
   if (!connectorId) {
     return null;
   }
-  return latestRunSummary({ connectorId, status, subjectId });
+  return latestRunSummary(person, { connectorId, status });
 }
 
 export function getManifestRefreshPolicy(manifest: Record<string, unknown> | null | undefined) {
