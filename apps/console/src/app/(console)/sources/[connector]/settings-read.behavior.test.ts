@@ -55,7 +55,9 @@ test("a running sync of a half set-up source is the one its delete stops", async
 });
 
 test("the page's data carries the optional extra it read", async () => {
-  const { loadConnectorPageModel } = await setup;
+  const { loadConnectorPageModel, loadSourcePageModel } = await setup;
   unavailable = "none";
-  assert.deepEqual((await loadConnectorPageModel(fixture.connectionId)).optionalExtra, { label: "Invented backup", saved: false });
+  assert.deepEqual((await loadSourcePageModel(fixture.connectionId)).optionalExtra, { label: "Invented backup", saved: false });
+  // The technical page shows no extra, so its data is loaded without asking for one.
+  assert.equal((await loadConnectorPageModel(fixture.connectionId)).optionalExtra, undefined);
 });
