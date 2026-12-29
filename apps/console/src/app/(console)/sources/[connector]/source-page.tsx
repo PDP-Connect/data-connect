@@ -1390,10 +1390,14 @@ function RequestedDeletionsNotice({ connectionId, language, manifest, requested,
   return (
     <RowGroup label={`Review removals from ${serviceName}`}>
       <div data-testid="held-deletions">
-        <p>We ask before syncs remove more than five records and leave fewer than half of one kind compared with the highest count in the last 30 days.</p>
+        <p>
+          We compare totals for each kind of record. We use the highest total seen before a removal request today or in
+          the previous 29 days (UTC). We ask if more than five records would be gone and fewer than half would remain.
+          A temporary increase can make us ask about a later removal.
+        </p>
         {held.map(({ count, peak, stored, stream }) => <p key={stream}>
           <strong>{sourceRecordLabel(stream, manifest.streams as StreamManifestEntry[])}</strong>{" "}
-          {peak == null ? "You have" : "You had"} {countWords(peak ?? stored, { one: "record", other: "records" }, language)}.{" "}
+          {peak == null ? "The earlier total is unavailable. You have" : "You had"} {countWords(peak ?? stored, { one: "record", other: "records" }, language)}.{" "}
           Removing {formatCount(count, language)} now would leave {formatCount(stored - count, language)}.
         </p>)}
         <p><strong>Keep them</strong> leaves these copies here. We won’t ask again about them unless the source sends them again.</p>

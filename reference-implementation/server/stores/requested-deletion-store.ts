@@ -552,7 +552,7 @@ function noticeQuery(scope: PersonScope, connectorInstanceIds: readonly string[]
   const sql = `SELECT d.connector_instance_id, d.stream, d.state, COUNT(*) AS count, MAX(d.decided_at) AS decided_at,
       CAST(${members} FILTER (WHERE d.state = 'held') AS TEXT) AS members,
       (SELECT MAX(p.peak) FROM connector_deletion_peaks p
-        WHERE p.connector_instance_id = d.connector_instance_id AND p.stream = d.stream) AS peak,
+        WHERE p.connector_instance_id = d.connector_instance_id AND p.stream = d.stream AND p.day >= ?) AS peak,
       CASE WHEN d.state = 'held' THEN ${liveCountSql(isPostgresStorageBackend())}
         - (SELECT COUNT(*) FROM connector_requested_deletions a JOIN records b
              ON b.connector_instance_id = a.connector_instance_id AND b.stream = a.stream AND b.record_key = a.record_key
@@ -567,7 +567,7 @@ function noticeQuery(scope: PersonScope, connectorInstanceIds: readonly string[]
      AND d.state IN ('held', 'waiting')
    GROUP BY d.connector_instance_id, d.stream, d.state
    ORDER BY d.connector_instance_id, d.stream`;
-  return { sql, params: [...connectorInstanceIds, personId] };
+  return { sql, params: [windowDays(new Date()).first, ...connectorInstanceIds, personId] };
 }
 
 function noticesFromRows(rows: unknown[]): Map<string, RequestedDeletionNotice> {
@@ -615,7 +615,6 @@ export async function answerHeldDeletions(
   now: string
 ): Promise<number> {
   const { personId } = requirePersonScope(scope);
-  const question = noticeQuery(scope, [answer.connectorInstanceId]);
   const matchingQuestion = (rows: unknown[]) => {
     const current = noticesFromRows(rows).get(answer.connectorInstanceId);
     return current?.decision_id && current.decision_id === answer.decisionId ? current : null;
@@ -632,6 +631,7 @@ export async function answerHeldDeletions(
   const params = [answer.remove ? "approved" : "kept", now, answer.connectorInstanceId, personId];
   if (!isPostgresStorageBackend()) {
     const covered = getDb().transaction(() => {
+      const question = noticeQuery(scope, [answer.connectorInstanceId]);
       // REVIEWED-DYNAMIC: one connection, checked under the same write lock as the answer.
       if (!matchingQuestion([...iterateDynamicSqlAcknowledged(question.sql, question.params)])) {
         return 0;
@@ -659,6 +659,7 @@ export async function answerHeldDeletions(
       [answer.connectorInstanceId, personId]
     );
     await lockPeaks(client, answer.connectorInstanceId);
+    const question = noticeQuery(scope, [answer.connectorInstanceId]);
     const rows = (await client.query(numbered(question.sql), question.params)).rows;
     const current = matchingQuestion(rows);
     if (!current || current.held.reduce((sum, group) => sum + group.count, 0) !== locked.rows.length) {

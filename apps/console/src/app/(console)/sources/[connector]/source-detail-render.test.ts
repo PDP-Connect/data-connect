@@ -1774,7 +1774,7 @@ test("the source’s page asks before many records are removed, and only mention
   };
   const { held } = await shown();
   const lines = [...held?.querySelectorAll("p") ?? []].map((line) => line.textContent ?? "");
-  assert.match(lines[0] ?? "", /more than five records.*fewer than half.*30 days/u);
+  assert.match(lines[0] ?? "", /totals.*today.*29.*UTC.*more than five.*fewer than half.*temporary increase/iu);
   assert.match(lines[1] ?? "", /100 .*Removing 1 now would leave 49\./u);
   assert.match(lines[2] ?? "", /9 records.*Removing 9 now would leave 0\./u);
   assert.match(lines[3] ?? "", /Keep them.*copies here/u);
@@ -1783,7 +1783,7 @@ test("the source’s page asks before many records are removed, and only mention
   assert.equal(held?.querySelector<HTMLInputElement>('input[name="decision_id"]')?.value, "question-1");
   assert.equal(held?.querySelector('input[name="shown_until"]'), null);
   model.source.requested_deletions = { ...model.source.requested_deletions, held: [{ count: 1, peak: null, stored: 5, stream: "messages" }] };
-  assert.match((await shown()).held?.textContent ?? "", /You have 5 records.*Removing 1 now would leave 4/u);
+  assert.match((await shown()).held?.textContent ?? "", /earlier total is unavailable.*You have 5 records.*Removing 1 now would leave 4/u);
   model.source.requested_deletions = { ...model.source.requested_deletions, decision_id: null };
   const older = await shown();
   assert.equal(older.held?.querySelector("form"), null);

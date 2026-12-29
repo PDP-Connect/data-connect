@@ -338,6 +338,15 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     assert.deepEqual((await source.notice())?.held, [{ count: 1, peak: null, stored: 10, stream: LIKES }]);
     assert.deepEqual(await source.live(), keys(1, 10));
   },
+  "a paused source drops the expired total from the question and rejects the old answer": async (source) => {
+    await source.save(undefined, keys(1, 10));
+    await source.sync(keys(1, 5));
+    await source.sync(["r006"]);
+    const decisionId = (await source.notice())?.decision_id ?? "";
+    await source.sql("UPDATE connector_deletion_peaks SET day = '2000-01-01' WHERE connector_instance_id = ?", [source.id]);
+    assert.deepEqual((await source.notice())?.held, [{ count: 1, peak: null, stored: 5, stream: LIKES }]);
+    assert.equal(await answerHeldDeletions(OWNER, { connectorInstanceId: source.id, decisionId, remove: true }, later()), 0);
+  },
   "an expired high does not release a held request or invent a past count": async (source) => {
     await source.save(undefined, keys(1, 10));
     await source.sync(keys(1, 5));
