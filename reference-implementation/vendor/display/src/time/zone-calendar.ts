@@ -149,6 +149,13 @@ export function startOfZoneDayMs(day: string, timeZone: string): number {
   return instantOfWall(year, month, date, 0, timeZone);
 }
 
+/** Resolve a [start, end) range. A named last day includes the whole day.
+ * An instant, including a chart bar's exclusive end, passes through unchanged. */
+export function zoneRangeBoundMs(value: string, boundary: "start" | "end", timeZone: string): number {
+  if (!isRealCalendarDay(value)) return Date.parse(value);
+  return boundary === "start" ? startOfZoneDayMs(value, timeZone) : startOfNextZoneDayMs(value, timeZone);
+}
+
 /** The first written day whose start is on or after a half-open window boundary. */
 export function firstDayStartingAtOrAfter(ms: number, timeZone: string): string {
   const day = zoneDayOfMs(ms, timeZone);

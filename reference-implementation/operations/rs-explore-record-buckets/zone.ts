@@ -23,6 +23,7 @@ export {
   isValidTimeZone,
   nextBucketStartMsInZone,
   startOfZoneDayMs as dayStartMsInZone,
+  zoneRangeBoundMs,
 } from "@pdpp/display/zone";
 
 const NAIVE_INSTANT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;

@@ -11,7 +11,7 @@
 
 import {
   bucketStartMsInZone,
-  dayStartMsInZone,
+  zoneRangeBoundMs,
   hourBucketEndMsInZone,
   hourBucketRunStartMsInZone,
   isRealCalendarDay,
@@ -129,7 +129,7 @@ function normalizeGranularity(raw: ExploreRecordBucketsInput["granularity"]): Ex
 
 /**
  * A `since`/`until` bound as an ISO instant. A bare date is a calendar day in the
- * caller's zone: its first instant for `since`, its last millisecond for `until`.
+ * caller's zone: the start of that day for `since`, the start of the next for `until`.
  */
 function normalizeInstant(raw: string | null | undefined, boundary: "start" | "end", timeZone: string): string | undefined {
   if (raw === null || raw === undefined || raw === "") {
@@ -143,21 +143,13 @@ function normalizeInstant(raw: string | null | undefined, boundary: "start" | "e
       `${boundary === "start" ? "since" : "until"} must be a date that exists (YYYY-MM-DD), got ${value}`
     );
   }
-  const ms = isDay
-    ? boundary === "start"
-      ? dayStartMsInZone(value, timeZone)
-      : nextDayStartMs(value, timeZone) - 1
-    : Date.parse(value);
+  const ms = zoneRangeBoundMs(value, boundary, timeZone);
   if (!Number.isFinite(ms)) {
     throw new InvalidExploreRecordBucketsRequestError(
       `${boundary === "start" ? "since" : "until"} must be a date or date-time`
     );
   }
   return new Date(ms).toISOString();
-}
-
-function nextDayStartMs(day: string, timeZone: string): number {
-  return nextBucketStartMsInZone(dayStartMsInZone(day, timeZone), "day", timeZone);
 }
 
 function normalizeNow(raw: string | null | undefined): string {

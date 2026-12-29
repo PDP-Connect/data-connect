@@ -24,7 +24,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bucketRequestUntil } from "../vendor/operator-ui/src/explore/over-time-chart.ts";
 import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
 import { buildExploreRecordBucketsDeps } from "../server/explore-timeline-substrate.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
@@ -445,12 +444,16 @@ test("Explore reads calendar and instant fields through the records route with e
     await registerManifest(asUrl, manifest);
     const token = await issueOwnerToken(asUrl);
     const days = ["2026-03-07", "2026-03-08", "2026-03-09"];
-    const instants = ["2026-03-08T05:30:00.000Z", "2026-03-09T04:30:00.000Z", "2026-03-09T05:00:00.000Z"];
+    const instants = ["2026-03-08T05:30:00.000Z", "2026-03-08T06:00:00Z", "2026-03-09T05:00:00Z"];
+    const lastSecond = ["2026-03-09T04:59:59Z", "2026-03-09T04:59:59.999Z"];
     for (const { name } of kinds) {
       await seedStream(rsUrl, token, manifest.connector_id, name, days.map((day, i) => ({
         id: String(i), created_at: instants[i], observed: name === "times" ? instants[i] : day,
       })), "created_at");
     }
+    await seedStream(rsUrl, token, manifest.connector_id, "times", lastSecond.map((observed, i) => ({
+      id: "last-" + i, created_at: observed, observed,
+    })), "created_at");
     const calls = new Map<string, Record<string, string>>();
     const source = {
       listConnectorManifests: async () => [manifest],
@@ -479,10 +482,10 @@ test("Explore reads calendar and instant fields through the records route with e
       assert.ok(req);
       const bars = await executeExploreRecordBuckets({
         granularity: "day", streams: req.streams, timeZone: "America/Chicago",
-        since: req.since, until: bucketRequestUntil(req.until, req.defaultRange) ?? null,
+        since: req.since, until: req.until || null,
       }, buildExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner_local" } })));
       assert.equal(bars.extent.count, result.feed.length);
-      assert.deepEqual(bars.buckets.map(bar => bar.count), expected.map(() => kinds.length));
+      assert.deepEqual(bars.buckets.map(bar => bar.count), expected.map(i => kinds.length + (i === 1 ? lastSecond.length : 0)));
       for (const { name } of kinds) {
         const timed = name === "times";
         assert.deepEqual(calls.get(name), {
@@ -490,7 +493,9 @@ test("Explore reads calendar and instant fields through the records route with e
           ...(until && { "filter[observed][lt]": timed ? end : days[2] }),
         }, name);
         assert.deepEqual(result.feed.filter(row => row.stream === name).map(row => row.displayAt).sort(),
-          expected.map(i => (timed ? instants : days)[i]), name);
+          timed
+            ? [...expected.map(i => instants[i]!), ...lastSecond].map(value => new Date(value).toISOString()).sort()
+            : expected.map(i => days[i]), name);
       }
     }
   }, configuredPostgresTestUrl);

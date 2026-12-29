@@ -76,7 +76,7 @@ import { chartIsVisible } from "./over-time-chart.ts";
 import { buildPeekReadUrl, RECORD_ADDRESS_UNAVAILABLE } from "./peek-read-url.ts";
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
-import { firstDayStartingAtOrAfter, isRealCalendarDay, startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-day.ts";
+import { firstDayStartingAtOrAfter, isRealCalendarDay, startOfZoneDayMs, zoneRangeBoundMs } from "./zone-day.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
@@ -1897,9 +1897,8 @@ async function loadTimeRangeFeed(
   timeZone: string,
 ): Promise<FeedLoadResult> {
   // Time-anchored cross-stream feed. Connection-first so row attribution stays exact.
-  // The date chip includes the named last day. An instant already denotes the exclusive end.
-  const sinceMs = !since ? null : isRealCalendarDay(since) ? startOfZoneDayMs(since, timeZone) : Date.parse(since);
-  const untilMs = !until ? null : isRealCalendarDay(until) ? startOfNextZoneDayMs(until, timeZone) : Date.parse(until);
+  const sinceMs = since ? zoneRangeBoundMs(since, "start", timeZone) : null;
+  const untilMs = until ? zoneRangeBoundMs(until, "end", timeZone) : null;
   const tasks: TimeRangeTask[] = [];
   let leftOutKinds = false;
 
