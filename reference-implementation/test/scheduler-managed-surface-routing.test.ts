@@ -1842,3 +1842,45 @@ test("T9: non-managed connector with no routing seam still uses runConnector (de
     rmSync(tmpDir, { force: true, recursive: true });
   }
 });
+
+test("browser waits keep trying without burying failures and a new wait is visible after a run", async (t) => {
+  const ticks = new Set<() => void>();
+  const recorded: RunRecord[] = [];
+  let calls = 0;
+  let now = Date.now();
+  const scheduler = createScheduler({
+    connectors: [{
+      connectorId: "invented", connectorInstanceId: "invented-one", connectorPath: "/unused",
+      intervalMs: 3_600_000, manifest: BACKGROUND_SAFE_MANIFEST, maxRetries: 0,
+      ownerSubjectId: "owner-managed", ownerToken: "owner-token",
+    }],
+    clearInterval: ((timer: unknown) => { ticks.delete(timer as () => void); }) as typeof clearInterval,
+    setInterval: ((callback: () => void) => {
+      ticks.add(callback);
+      return callback as unknown as ReturnType<typeof setInterval>;
+    }) as typeof setInterval,
+    now: () => now,
+    onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+    onRunComplete: (record) => recorded.push(record),
+    rsUrl: "http://localhost.invalid",
+    runManagedConnectorViaController: async () => {
+      calls += 1;
+      if (calls === 2 || calls === 70) {
+        return { run_id: String(calls), status: "failed", failure_reason: "invented", trace_id: "trace" };
+      }
+      if (calls % 2 === 0) throw new Error("browser_surface_leases");
+      return { run_id: String(calls), status: "deferred", trace_id: "trace" };
+    },
+  });
+  t.after(() => scheduler.stop());
+  scheduler.start();
+  await new Promise(resolve => setImmediate(resolve));
+  for (let i = 1; i < 74; i += 1) {
+    now += i === 2 || i === 70 ? 3_660_000 : 60_000;
+    for (const tick of [...ticks]) tick();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(calls, 74, "every look can find a free browser");
+  assert.deepEqual(recorded.map(row => row.status), ["skipped", "failed", "skipped", "failed", "skipped"]);
+  assert.equal(scheduler.getHistory()[1]?.runId, "2");
+});

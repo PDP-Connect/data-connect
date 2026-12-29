@@ -64,7 +64,7 @@ import type {
   SchedulerOptions,
   SetStateHandler,
 } from "../scheduler-domain-types.ts";
-import { endsFailureStreak } from "../scheduler-backoff.ts";
+import { BROWSER_WAIT_PREFIX, endsFailureStreak, isBrowserWait } from "../scheduler-backoff.ts";
 import {
   type RunConnectorError,
   isRunTokenRefused,
@@ -804,7 +804,7 @@ function buildBrowserSurfaceUnavailableSkip(
     completedAt: nowIso(),
     connectorId,
     connectorInstanceId: connectorInstanceId ?? null,
-    error: `browser_surface_unavailable: ${status}`,
+    error: `${BROWSER_WAIT_PREFIX}${status}`,
     knownGaps: [],
     recordsEmitted: 0,
     source: buildScheduledRunSource(connectorId),
@@ -1640,6 +1640,16 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     };
   }
 
+  // Lease states can change on every look while the source is still
+  // waiting. Keep one entry until an attempt ends for this same source.
+  function noteBrowserWait(connectorId: string, key: string, reason: string) {
+    const latest = runtime.history.findLast(record =>
+      (record.connectorInstanceId || record.connectorId) === key && (record.status !== "skipped" || isBrowserWait(record))
+    );
+    if (latest && isBrowserWait(latest)) return MANAGED_DISPATCH_DROPPED;
+    return recordAndNotify(buildBrowserSurfaceUnavailableSkip(connectorId, reason, key));
+  }
+
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
   async function routeScheduledManagedRun(
     via: RunManagedConnectorViaController,
@@ -1700,7 +1710,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           return MANAGED_DISPATCH_DROPPED;
         }
         if (deferReason) {
-          return recordAndNotify(buildBrowserSurfaceUnavailableSkip(connectorId, deferReason, connectorInstanceId));
+          return noteBrowserWait(connectorId, connectorInstanceId, deferReason);
         }
         const message = err instanceof Error ? err.message : String(err);
         persistLastRunTime(connectorId, connectorInstanceId, Date.now(), recoveryOnly);
@@ -1741,9 +1751,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       }
 
       if (BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) {
-        return recordAndNotify(
-          buildBrowserSurfaceUnavailableSkip(connectorId, runNowResult.status, connectorInstanceId)
-        );
+        return noteBrowserWait(connectorId, connectorInstanceId, runNowResult.status);
       }
 
       if (

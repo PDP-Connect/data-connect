@@ -298,7 +298,7 @@ interface SchedulerRuntime {
   readonly notifiedNeedsHumanSkips: Set<string>;
   readonly notifiedNotReadySkips: Map<string, string>;
   running: boolean;
-  readonly timers: ReturnType<typeof globalThis.setInterval>[];
+  readonly timers: Set<() => void>;
 }
 
 function buildRuntime(): SchedulerRuntime {
@@ -315,7 +315,7 @@ function buildRuntime(): SchedulerRuntime {
     notifiedNeedsHumanSkips: new Set(),
     notifiedNotReadySkips: new Map(),
     running: false,
-    timers: [],
+    timers: new Set(),
   };
 }
 
@@ -505,7 +505,6 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   let startedAtMs = 0;
   let startNumber = 0;
   const hydrationWaits = new Set<() => void>();
-  let startTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   // The history writes begun so far. A run's own end must be stored before it is read back.
   let historyWrites: Promise<unknown> = Promise.resolve();
   // `stop()` gives each of this scheduler's schedules a fresh durable
@@ -967,17 +966,25 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     });
   }
 
-  // Runs `act` once, unless the scheduler is stopped first.
-  function waitFor(ms: number, act: () => void): void {
+  // All scheduler timers belong to one start. A late callback from a
+  // cancelled timer must not start work after a stop and restart.
+  function repeat(ms: number, act: () => void, timers = runtime.timers): () => void {
     const cancel = () => {
+      timers.delete(cancel);
       clearDispatchInterval(timer);
-      hydrationWaits.delete(cancel);
     };
     const timer = setDispatchInterval(() => {
+      if (runtime.running && timers.has(cancel)) act();
+    }, ms);
+    timers.add(cancel);
+    return cancel;
+  }
+
+  function waitFor(ms: number, act: () => void): void {
+    const cancel = repeat(ms, () => {
       cancel();
       act();
-    }, ms);
-    hydrationWaits.add(cancel);
+    }, hydrationWaits);
   }
 
   function cancelHydrationWaits(): void {
@@ -1009,7 +1016,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         }
         const retryMs = HYDRATION_RETRY_PAUSES_MS[failures] ?? HYDRATION_BACKGROUND_RETRY_MS;
         console.error(
-          schedulerHydrationFailureMessage(message, { retryMs, scheduling: runtime.timers.length > 0 })
+          schedulerHydrationFailureMessage(message, { retryMs, scheduling: runtime.timers.size > 0 })
         );
         waitFor(retryMs, () => {
           startOnceHydrated(started, failures + 1);
@@ -1091,7 +1098,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   function startScheduledLoops(): void {
-    if (runtime.timers.length > 0) {
+    if (runtime.timers.size > 0) {
       return;
     }
     // A wake or restart can make every source due at once. Space starts,
@@ -1099,23 +1106,23 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     // and admission again, including a manual run or pause during the wait.
     const waiting = new Map<string, ConnectorSchedule>();
     const started = startNumber;
+    let stopTurns: (() => void) | null = null;
     function takeTurn(schedule: ConnectorSchedule): boolean {
       if (connectors.length < 2) return true;
-      if (startTimer !== null) {
+      if (stopTurns) {
         waiting.set(runtimeKey(schedule), schedule);
         return false;
       }
-      startTimer = setDispatchInterval(() => {
-        if (!runtime.running || started !== startNumber) return;
+      stopTurns = repeat(1000, () => {
         const next = waiting.values().next().value;
         if (next) {
           waiting.delete(runtimeKey(next));
           tick(next, true);
-        } else if (startTimer !== null) {
-          clearDispatchInterval(startTimer);
-          startTimer = null;
+        } else {
+          stopTurns?.();
+          stopTurns = null;
         }
-      }, 1000);
+      });
       return true;
     }
 
@@ -1201,17 +1208,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // not bypass a connector's configured interval.
       tick(schedule);
 
-      const timer = setDispatchInterval(
-        () => {
-          if (!runtime.running) {
-            return;
-          }
-          tick(schedule);
-        },
-        Math.min(normalizeScheduleIntervalMs(schedule.intervalMs), 60_000)
-      );
-
-      runtime.timers.push(timer);
+      repeat(Math.min(normalizeScheduleIntervalMs(schedule.intervalMs), 60_000), () => tick(schedule));
     }
   }
 
@@ -1222,14 +1219,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     runtime.running = false;
     cancelHydrationWaits();
-    if (startTimer !== null) {
-      clearDispatchInterval(startTimer);
-      startTimer = null;
-    }
-    for (const timer of runtime.timers) {
-      clearDispatchInterval(timer);
-    }
-    runtime.timers.length = 0;
+    for (const cancel of runtime.timers) cancel();
     return true;
   }
 

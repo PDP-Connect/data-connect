@@ -58,6 +58,7 @@ function freshRuntime(): DispatchGovernorRuntimeState {
 
 function makeGovernor(runtime: DispatchGovernorRuntimeState, overrides: Partial<DispatchGovernorDeps> = {}) {
   return createDispatchGovernor({
+    ...(overrides.getDailySlotHistory && { getDailySlotHistory: overrides.getDailySlotHistory }),
     getHistoryImport: overrides.getHistoryImport ?? (() => []),
     getSourcePressureGaps: overrides.getSourcePressureGaps ?? (() => []),
     // biome-ignore lint/suspicious/noEmptyBlockStatements: this suite asserts on dispatch eligibility, not escalation.
@@ -209,4 +210,24 @@ test("a last run dated in the future does not hold the source until the clock ca
   });
 
   assert.equal((await governor.evaluateBackoffDispatch(schedule(), NOW)).eligible, true);
+});
+
+test("a restart at the seventh failure records the scheduled retry in the wait entry", async () => {
+  const runtime = freshRuntime();
+  const completedAt = new Date(NOW).toISOString();
+  for (let i = 0; i < 7; i++) {
+    runtime.history.push(runRecord({
+      completedAt, runId: String(i), status: "failed", terminalReason: "connector_reported_failed",
+    }));
+  }
+  const governor = makeGovernor(runtime, {
+    getDailySlotHistory: () => [{
+      completedAt, marker: null, ordinaryRead: true, recoveryOnly: false, runId: "6",
+      startedAt: completedAt, status: "failed", triggerKind: "scheduled",
+    }],
+  });
+  const result = await governor.evaluateBackoffDispatch(schedule(), NOW);
+  const tomorrow = new Date(NOW + 24 * 60 * 60 * 1000).toISOString();
+  assert.equal(result.dailySlot?.nextAt, tomorrow);
+  assert.equal(result.skipToEmit?.error?.endsWith(tomorrow), true, result.skipToEmit?.error ?? "missing wait");
 });

@@ -59,6 +59,12 @@ export const DEFAULT_MAX_BACKOFF_MS = 24 * 60 * 60 * 1000;
 /** The runs read per source to count its failures in a row: more than any count that still changes the wait. */
 export const SOURCE_HISTORY_ROWS = 60;
 
+export const BROWSER_WAIT_PREFIX = "browser_surface_unavailable: ";
+
+export function isBrowserWait(record: RunRecord): boolean {
+  return record.status === "skipped" && record.error?.startsWith(BROWSER_WAIT_PREFIX) === true;
+}
+
 export interface ComputeBackoffOptions {
   /** Threshold N: consecutive failures before back-off engages. */
   readonly backoffThreshold?: number;
