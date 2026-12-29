@@ -471,6 +471,7 @@ interface RouteRequest {
 }
 
 interface RouteResponse {
+  raw?: import("node:http").ServerResponse;
   json: (body: unknown) => unknown;
   send: (body: unknown) => unknown;
   setHeader: (name: string, value: string) => unknown;
@@ -3667,6 +3668,13 @@ async function runSearchRouteHandler(
     runSearch: (args: Record<string, unknown>) => Promise<{ envelope: unknown; disclosureData: unknown }>;
   }
 ): Promise<unknown> {
+  const stop = new AbortController();
+  const response = opts.queryShape === "search" ? undefined : res.raw;
+  const onClose = () => stop.abort();
+  // Request-body completion may close the incoming stream before the search
+  // begins; the response stream closes when the caller stops waiting.
+  response?.once("close", onClose);
+  if (response?.destroyed) onClose();
   let queryContext: QueryContext | null = null;
   try {
     const { tokenInfo } = req;
@@ -3701,9 +3709,11 @@ async function runSearchRouteHandler(
     const { envelope, disclosureData } = await opts.runSearch({
       opts: ctx.opts,
       req,
+      signal: stop.signal,
       tokenInfo,
       ...buildSearchHelpers(req, ctx),
     });
+    stop.signal.throwIfAborted();
 
     await emitDisclosureServed(ctx, {
       actorId,
@@ -3745,10 +3755,13 @@ async function runSearchRouteHandler(
 
     return res.json(ctx.finalizeCanonicalEnvelope(envelope, req));
   } catch (err) {
+    if (stop.signal.aborted) return;
     if (queryContext) {
       return await ctx.rejectQuery(res, req, queryContext, err);
     }
     return ctx.handleError(res, err);
+  } finally {
+    response?.off("close", onClose);
   }
 }
 

@@ -79,6 +79,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
+import { CANONICAL_WARNING_CODES } from "./connection-id-request.ts";
 import { listSearchIndexBacklog, rearmUnavailableSemanticModelScopes, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { createLastKnownList } from "./last-known-list.ts";
@@ -111,6 +112,7 @@ import {
   postgresSemanticIndexPublishWithClient,
   postgresSemanticRecordsPage,
   postgresSemanticSearch,
+  POSTGRES_SEMANTIC_JSONB_SCAN_MS,
   postgresUpsertSemanticMetaWithClient,
   postgresUpsertSemanticProgress,
   type SemanticIndexCandidate,
@@ -226,6 +228,7 @@ interface SemanticRunArgs {
   resolveOwnerManifestFromScope: (scope: Record<string, unknown>) => Promise<SemanticResolvedGrant>;
   resolveOwnerScopeForConnector: (connectorId: string) => Record<string, unknown>;
   resolveOwnerVisibleConnectorIds: () => Promise<string[]>;
+  signal?: AbortSignal | undefined;
   tokenInfo: SemanticRequestTokenInfo;
 }
 
@@ -5306,7 +5309,9 @@ export async function runSemanticSearch({
   searchScope,
   resolveGrantManifest,
   getOwnerSubjectId,
+  signal,
 }: SemanticRunArgs): Promise<{ disclosureData: unknown; envelope: Record<string, unknown> }> {
+  signal?.throwIfAborted();
   if (!backend?.available()) {
     // Route registration should prevent reaching this helper when no backend
     // is configured, but defend in depth.
@@ -5382,6 +5387,7 @@ export async function runSemanticSearch({
       buildSemanticSnapshot({
         ...args,
         perConnectorPlans: args.perConnectorPlans as SemanticConnectorPlan[],
+        signal,
         subjectId: actor.subject_id,
       }),
     formatRecordUrl: searchRecordUrl,
@@ -5549,15 +5555,22 @@ async function queryPostgresSemanticPlanEntries({
   planEntries,
   perConnectorLimit,
   queryVector,
+  deadline,
+  onIncomplete,
+  signal,
 }: {
   connectorId: string;
   planEntries: SemanticPlanEntry[];
   perConnectorLimit: number;
   queryVector: SemanticVector;
+  deadline: number;
+  onIncomplete: () => void;
+  signal: AbortSignal | undefined;
 }): Promise<SemanticIndexHit[]> {
   const requests = buildPostgresSemanticPlanRequests(planEntries);
   const hits = await Promise.all(
     requests.map(async (request) => {
+      signal?.throwIfAborted();
       const recordKeys =
         request.candidateRecordKeys ??
         (request.postgresCandidateFilter
@@ -5571,10 +5584,13 @@ async function queryPostgresSemanticPlanEntries({
       return postgresSemanticSearch({
         connectorId,
         connectorInstanceId: request.connectorInstanceId as string,
+        deadline,
         limit: perConnectorLimit,
+        onIncomplete,
         queryVector: Array.from(queryVector),
         recordKeys,
         scopeKeys: request.scopeKeys,
+        signal,
         stream: request.streamName ?? "",
       });
     })
@@ -5649,15 +5665,21 @@ async function buildSemanticSnapshot({
   perConnectorPlans,
   isOwner,
   pageLimit = 25,
+  signal,
   subjectId,
 }: {
   q: string;
   perConnectorPlans: SemanticConnectorPlan[];
   isOwner: boolean;
   pageLimit?: number;
+  signal?: AbortSignal | undefined;
   subjectId: string | null;
 }): Promise<SearchSemanticSnapshot> {
+  signal?.throwIfAborted();
   const queryVector = await embedSemanticQueryWithCache(q, subjectId);
+  signal?.throwIfAborted();
+  const deadline = Date.now() + POSTGRES_SEMANTIC_JSONB_SCAN_MS;
+  let incomplete = false;
   const index = isPostgresStorageBackend() ? null : ensureVectorIndex();
 
   // Fetch enough per connector to survive field-level duplicate collapse
@@ -5670,9 +5692,12 @@ async function buildSemanticSnapshot({
       const entryHits = isPostgresStorageBackend()
         ? await queryPostgresSemanticPlanEntries({
             connectorId: connectorId as string,
+            deadline,
+            onIncomplete: () => { incomplete = true; },
             perConnectorLimit,
             planEntries,
             queryVector,
+            signal,
           })
         : await queryVectorSemanticPlanEntries({
             connectorId: connectorId as string,
@@ -5686,6 +5711,7 @@ async function buildSemanticSnapshot({
     { isPostgres: isPostgresStorageBackend() }
   );
 
+  signal?.throwIfAborted();
   // Merge under total order.
   const merged = perConnectorHits.flat().sort(compareHits);
 
@@ -5757,6 +5783,12 @@ async function buildSemanticSnapshot({
     query: q,
     results: collapsedArr as unknown as SearchSemanticSnapshotResult[],
     snapshot_id: generateSnapshotId(),
+    ...(incomplete ? {
+      warnings: [{
+        code: CANONICAL_WARNING_CODES.PARTIAL_RESULTS,
+        message: "Search ran out of time. Part of your data could not be searched.",
+      }],
+    } : {}),
   };
 }
 
@@ -6041,6 +6073,7 @@ async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot): Promis
     authority: snapshot.authority_key,
     backend: snapshot.backend_hash,
     plan: snapshot.plan_hash,
+    warnings: snapshot.warnings,
   });
   const resultsJson = JSON.stringify(snapshot.results);
 
@@ -6069,7 +6102,12 @@ function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticS
   if (Number.isFinite(createdAt) && Date.now() - createdAt > SNAPSHOT_TTL_MS) {
     return null;
   }
-  let planEnvelope: { authority?: string; backend?: string; plan?: string };
+  let planEnvelope: {
+    authority?: string;
+    backend?: string;
+    plan?: string;
+    warnings?: SearchSemanticSnapshot["warnings"];
+  };
   try {
     planEnvelope = JSON.parse(String(row.plan_hash));
   } catch {
@@ -6082,5 +6120,6 @@ function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticS
     query: String(row.query),
     results: JSON.parse(String(row.results_json)) as SearchSemanticSnapshotResult[],
     snapshot_id: String(row.snapshot_id),
+    ...(Array.isArray(planEnvelope.warnings) ? { warnings: planEnvelope.warnings } : {}),
   };
 }

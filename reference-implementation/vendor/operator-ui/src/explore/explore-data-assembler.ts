@@ -2192,6 +2192,7 @@ async function loadSearchFeed(
   const warnings: ExplorerWarning[] = [];
   let hits: Awaited<ReturnType<typeof dataSource.searchRecordsLexical>>["data"] = [];
   let hybridUsed = false;
+  let hybridIncomplete = false;
   let lexicalNextCursor: string | null = null;
   let lexicalHasMore = false;
   // RECALL HONESTY: true only when the server proved the ranking saw the whole
@@ -2207,6 +2208,7 @@ async function loadSearchFeed(
       const page = await dataSource.searchRecordsHybrid(query, { limit: SEARCH_PAGE_LIMIT, scope });
       hits = page.data;
       hybridUsed = true;
+      hybridIncomplete = page.warnings?.some(({ code }) => code === "partial_results") === true;
       // Hybrid does not return a next_cursor by design — not a bug.
     } catch {
       // Owner-facing copy carries no engine vocabulary and no raw error detail: the
@@ -2243,7 +2245,9 @@ async function loadSearchFeed(
     });
   });
 
-  if (filtered.length === 0 && !searchCursor) {
+  if (hybridIncomplete) {
+    warnings.push(searchIncompleteWarning(filtered.length === 0, selectedConnectionIds.size === 1));
+  } else if (filtered.length === 0 && !searchCursor) {
     // A search by meaning doesn't say whether it saw everything; the search by words does.
     const complete = hybridUsed
       ? await probeLexical(query, null, scope, dataSource).then(

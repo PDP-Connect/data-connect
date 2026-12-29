@@ -19,16 +19,17 @@ mock.module("next/navigation", {
 
 const CUT = "This date range holds more records than are shown here: Mail · messages. Open a source to see all of its records.";
 
-async function render(feed: unknown[]) {
+async function render(feed: unknown[], warning = { code: "time_range_cut", message: CUT }) {
   const { ExploreCanvas } = await import("./explore-canvas.tsx");
   const { buildExploreDemoData } = await import("./explore-demo-data.ts");
   const base = buildExploreDemoData("results");
   const data = {
     ...base,
     feed,
+    fromSearch: warning.code === "search_coverage_reduced",
     since: "2026-12-04T08:00:00.000Z",
     until: "2026-12-05T08:00:00.000Z",
-    warnings: [{ code: "time_range_cut", message: CUT }],
+    warnings: [warning],
   };
   return renderToStaticMarkup(
     createElement(ExploreCanvas, {
@@ -51,4 +52,11 @@ test("a list with records from a cut window carries the notice too", async () =>
   const base = (await import("./explore-demo-data.ts")).buildExploreDemoData("results");
   const html = await render(base.feed.slice(0, 2));
   assert.match(html, /This date range holds more records than are shown here: Mail · messages\./);
+});
+
+test("a list of search matches still says when part of the data could not be searched", async () => {
+  const base = (await import("./explore-demo-data.ts")).buildExploreDemoData("results");
+  const message = "Part of your data could not be searched. Try again later.";
+  const html = await render(base.feed.slice(0, 2), { code: "search_coverage_reduced", message });
+  assert.match(html, /Part of your data could not be searched/);
 });

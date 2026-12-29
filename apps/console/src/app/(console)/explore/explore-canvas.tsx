@@ -2577,6 +2577,9 @@ function FeedBody({
   const { language } = usePersonDate();
   // Grouping by date would move a lower-ranked result ahead of a better match.
   const rankedResults = data.fromSearch && !data.wordSearch;
+  const searchCoverageMessage = rankedResults
+    ? data.warnings.find((warning) => warning.code === "search_coverage_reduced")?.message
+    : undefined;
   // A run of matches is never folded away: each one is a result.
   const everyRow = kindChosen || Boolean(data.wordSearch);
   const past = useMemo(() => {
@@ -2674,6 +2677,7 @@ function FeedBody({
 
       {/* A window the page could not read to its end: the list above is a part of it. */}
       {windowCutMessage && data.feed.length > 0 ? <StateMark tone="attention">{windowCutMessage}</StateMark> : null}
+      {searchCoverageMessage && data.feed.length > 0 ? <StateMark tone="attention">{searchCoverageMessage}</StateMark> : null}
 
       {/* ── Per-stream escape ramps: "See all N records" for bounded groups ── */}
       {!data.fromSearch && data.streamSeeAllLinks.length > 0 ? (
