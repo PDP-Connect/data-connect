@@ -8,7 +8,7 @@
  *     value the installed setup does not have;
  *   - asks for different access: `runtime_requirements`, wherever it stands, or a sign-in scope or address;
  *   - stops copying something: a stream removed or renamed, or a field gone;
- *   - names its records differently (`capabilities.record_identity`);
+ *   - names its records differently (`capabilities.record_identity`, or a stream's `primary_key`);
  *   - comes from another publisher or names another source;
  *   - says something in a top-level or stream key this list does not know, or cannot be read.
  *
@@ -170,7 +170,7 @@ function labelOf(stream: Json): string {
   return String(stream.name);
 }
 
-/** Streams and fields that are gone, and stream keys that cannot be placed. */
+/** Streams and fields that are gone, records named by other fields, and stream keys that cannot be placed. */
 function judgeStreams(before: Json[], after: Json[], found: Findings): void {
   const next = new Map(after.map((stream) => [String(stream.name), stream]));
   const previous = new Map(before.map((stream) => [String(stream.name), stream]));
@@ -179,9 +179,11 @@ function judgeStreams(before: Json[], after: Json[], found: Findings): void {
     if (!now) {
       found.reasons.add("removed_streams");
       found.removed.add(labelOf(stream));
-    } else if (fieldIsGone(stream.schema, now.schema)) {
-      found.reasons.add("removed_streams");
+      continue;
     }
+    if (fieldIsGone(stream.schema, now.schema)) found.reasons.add("removed_streams");
+    // Under another key the next sync would store the same records a second time.
+    if (!isDeepStrictEqual(stream.primary_key, now.primary_key)) found.reasons.add("renames_records");
   }
   for (const [name, stream] of next) {
     const was = previous.get(name) ?? {};

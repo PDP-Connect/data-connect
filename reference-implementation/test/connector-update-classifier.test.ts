@@ -181,12 +181,11 @@ test("a field removed from a stream of real amazon 0.2.18 (minimal edit) is held
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "removed_streams" });
 });
 
-test("changed semantics, query, keys, field types and compaction of real amazon 0.2.18 (minimal edits) install", () => {
+test("changed semantics, query, field types and compaction of real amazon 0.2.18 (minimal edits) install", () => {
   const before = released("amazon-0.2.18");
   for (const edit of [
     (m: Manifest) => { streamAt(m, 0).semantics = "mutable_state"; },
     (m: Manifest) => { streamAt(m, 0).query = { search: { lexical_fields: ["x"] } }; },
-    (m: Manifest) => { streamAt(m, 0).primary_key = [...streamAt(m, 0).primary_key, "extra"]; },
     (m: Manifest) => { streamAt(m, 0).required = true; },
     (m: Manifest) => { streamAt(m, 0).compaction_fingerprint = { exclude_keys: ["x"] }; },
     (m: Manifest) => { streamAt(m, 0).relationships = [{ name: "invented", stream: "orders" }]; },
@@ -253,6 +252,18 @@ test("an update that names records differently waits", () => {
     m.capabilities = { ...m.capabilities, record_identity: { generation: 2 } };
   });
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), renumbered), heldFor("renames_records"));
+});
+
+test("a changed primary key waits as renamed records, also when only the declaration says it", () => {
+  const rekeyed = edited("amazon-0.2.18", (m) => {
+    streamAt(m, 0).primary_key = [...streamAt(m, 0).primary_key, "extra"];
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), rekeyed), heldFor("renames_records"));
+  const before = installed(released("amazon-0.2.18"));
+  const declaration = before.source_declaration as { streams: Record<string, unknown>[] };
+  const [first, ...others] = declaration.streams;
+  const after = { ...before, source_declaration: { ...declaration, streams: [{ ...first, primary_key: ["other"] }, ...others] } };
+  assert.deepEqual(classifyUpdate(before, after), heldFor("renames_records"));
 });
 
 test("a new scope or address of a sign-in waits for access, a new kind or required value of it for sign-in", () => {
