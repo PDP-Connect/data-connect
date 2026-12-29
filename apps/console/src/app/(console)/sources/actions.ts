@@ -30,6 +30,7 @@ export type RunNowResult =
    * install route accepts, so the UI can offer to reinstall it in place.
    */
   | { ok: false; reason: "connector_not_installed" | "connector_install_invalid"; connector_id: string; message: string }
+  | { ok: false; reason: "saved_key"; message: string }
   | { ok: false; reason: "error"; phase: RunStartFailurePhase; reached_server: boolean; message: string };
 
 export interface RunConnectorNowOptions {
@@ -40,6 +41,7 @@ export interface RunConnectorNowOptions {
 const ALREADY_ACTIVE_RE = /already.*active/i;
 const RUN_ALREADY_ACTIVE_RE = /run_already_active/i;
 const RUN_ID_MATCH_RE = /\brun[_:][A-Za-z0-9]+/;
+const CONNECTION_ID_MATCH_RE = /'?\bcin_[A-Za-z0-9_-]+'?/g;
 
 /** Server action: start a connector run. Designed to never throw — the UI
  *  uses the discriminated-union return to render a toast/badge.
@@ -91,6 +93,7 @@ export async function runConnectorNowAction(
         reason: "error",
       };
     }
+    const { savedKeyRefusalWords, isSavedKeyRefusal } = await import("../lib/connection-evidence.ts");
     // Typed refusal: no implementation can run this connector. Branch on the
     // envelope code, never the message, and hand back plain copy plus the key
     // the install action needs.
@@ -103,7 +106,16 @@ export async function runConnectorNowAction(
         reason: "connector_not_installed",
       };
     }
-    const message = err instanceof Error ? err.message : String(err);
+    if (isSavedKeyRefusal(rejection.code)) {
+      // What the source saved, for the word to use. Unread, the words name sign-in details.
+      const { listConnectorSummaries } = await import("../lib/ref-client.ts");
+      const saved = connectionId
+        ? await listConnectorSummaries({ connectionRouteId: connectionId }).then((list) => list.data[0], () => undefined)
+        : undefined;
+      return { message: savedKeyRefusalWords(saved), ok: false, reason: "saved_key" };
+    }
+    // A connection's id means nothing to a person, so no message carries one.
+    const message = (err instanceof Error ? err.message : String(err)).replace(CONNECTION_ID_MATCH_RE, "this data source");
     // A developer-local source can produce the same code. Reinstalling a
     // catalog release only repairs the managed install.
     if (rejection.code === "connector_install_invalid" && message.startsWith("Active connector install is invalid for ")) {

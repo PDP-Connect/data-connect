@@ -563,11 +563,11 @@ test("Home counts the scripts Apps lists under Full access: not a small approval
   assert.match(small, /Atlas/);
   assert.doesNotMatch(small, /full access/);
 
-  fullKeys = [{ id: "console-key", clientId: "dataconnect-console", label: "DataConnect console", createdAt: "2026-12-01T12:00:00Z", expiresAt: null }];
+  fullKeys = [{ id: "console-key", clientId: "dataconnect-console", label: "DataConnect web pages", createdAt: "2026-12-01T12:00:00Z", expiresAt: null }];
   assert.match(await appsHtml(await Page({ searchParams: Promise.resolve({}) })), />1 script or tool has full access</);
 
   // Two keys of one script are one row on Apps, so one script here.
-  fullKeys = [...fullKeys, { id: "console-key-2", clientId: "dataconnect-console", label: "DataConnect console", createdAt: "2026-12-02T12:00:00Z", expiresAt: null }];
+  fullKeys = [...fullKeys, { id: "console-key-2", clientId: "dataconnect-console", label: "DataConnect web pages", createdAt: "2026-12-02T12:00:00Z", expiresAt: null }];
   assert.match(await appsHtml(await Page({ searchParams: Promise.resolve({}) })), />1 script or tool has full access</);
 
   // A read that may have missed some gives no number.

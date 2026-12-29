@@ -23,7 +23,7 @@ import { readStoredTime } from "../../vendor/display/src/time/read-stored-time.t
 import type { ConnectorInstallRecord } from "./index.ts";
 import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
 import type { ManualUpdateBatch, ManualUpdateBatchStore } from "./update-batch.ts";
-import { HOLD_PRECEDENCE, type UpdateHoldReason } from "./update-classifier.ts";
+import { UPDATE_RULE, type UpdateHoldReason, type UpdateVerdict } from "./update-classifier.ts";
 
 export type AutoUpdatePhaseName =
   /** An update installed on its own; waiting for the first sync of each source after it. */
@@ -31,14 +31,37 @@ export type AutoUpdatePhaseName =
   /** DataConnect went back to the previous version; waiting for the first sync after that. */
   | "verifying-rollback-sync";
 
+/**
+ * The reasons a stored record names in `reason`: the ones an older server can read. A newer reason is stored as
+ * `unknown` with its name in `why`. `new_streams` is only read; the rule before numbers held every added stream.
+ */
+const STORED_HOLD_REASONS = ["sign_in", "permissions", "new_streams", "removed_streams", "unknown"] as const;
+type StoredHoldReason = (typeof STORED_HOLD_REASONS)[number];
+const isStored = (reason: string): reason is StoredHoldReason => (STORED_HOLD_REASONS as readonly string[]).includes(reason);
+
 export interface HeldUpdate {
   readonly at: string | null;
   readonly digest: string;
   /** Legacy rows without a base are reclassified on the next unattended round. */
   readonly fromDigest?: string;
   readonly kinds: readonly string[];
-  readonly reason: UpdateHoldReason;
+  readonly reason: StoredHoldReason;
+  /** The rule that judged it (`UPDATE_RULE`). Absent on records written before the rule had a number. */
+  readonly rule?: number;
   readonly version: string | null;
+  readonly why?: UpdateHoldReason;
+}
+
+/** The record of an update the classifier holds. */
+export function heldUpdate(
+  at: string,
+  digests: { readonly fromDigest: string; readonly toDigest: string },
+  version: string | null,
+  verdict: Extract<UpdateVerdict, { action: "hold" }>
+): HeldUpdate {
+  const { kinds, reason } = verdict;
+  const named = isStored(reason) ? { reason } : { reason: "unknown" as const, why: reason };
+  return { at, digest: digests.toDigest, fromDigest: digests.fromDigest, kinds, ...named, rule: UPDATE_RULE, version };
 }
 
 export interface SkippedDigest {
@@ -93,7 +116,7 @@ export interface ConnectorAutoUpdateState {
   /** Unattended installs per digest. At most two. The second waits until the version before it synced successfully again. */
   attempts?: Readonly<Record<string, { /** Sources whose restored sync must recover before an unattended retry. */ readonly affectedSourceIds?: readonly string[]; readonly awaitingOldSuccess: boolean; readonly count: number; /** After a rollback the older version failed too. Kept, so a skip after a second rollback says which case it was. */ readonly olderFailed?: boolean; /** The digest that was restored and failed too. Only a sync on it, after it was activated, clears the wait. */ readonly restoredDigest?: string; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
   /** Updates whose automatic install failed (not one postponed by a held lock). Settings says so until that version or a newer one installs. */
-  failedAttempt?: { readonly at: string | null; readonly digest: string; readonly fromDigest?: string; readonly version: string | null } | undefined;
+  failedAttempt?: { readonly at: string | null; readonly digest: string; readonly fromDigest?: string; readonly rule?: number; readonly version: string | null } | undefined;
   /** The update held for the owner: the one the classifier would not install on its own. */
   held?: HeldUpdate | undefined;
   intent?: SwapIntent | undefined;
@@ -209,7 +232,7 @@ const previousRecord = fields({
   registry: oneOf("ghcr.io"), repository: text, root: text, sourceDeclarationSha256: optional(text),
   tier: versionString, version: versionString,
 });
-const candidateFields = { digest, fromDigest: optional(digest), version: versionString };
+const candidateFields = { digest, fromDigest: optional(digest), rule: optional(count), version: versionString };
 const skippedDigest = fields({
   digest, cause: optional(oneOf("stopped_sync", "two_tries")), ownerSubjectIds: optional(arrayOf(text)), version: versionString,
 });
@@ -217,7 +240,7 @@ const connectorFields: Readonly<Record<string, Validator>> = {
   attempts: optional(eachValue(fields({ affectedSourceIds: optional(arrayOf(text)), awaitingOldSuccess: bool, count, olderFailed: optional(bool), restoredDigest: optional(digest), since: optional(text) }))),
   blocked: optional(fields({ reason: text })),
   failedAttempt: optional(fields(candidateFields)),
-  held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
+  held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...STORED_HOLD_REASONS), why: optional(text) })),
   intent: optional(fields({
     affectedSourceIds: optional(arrayOf(text)),
     fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),
@@ -256,8 +279,13 @@ function parseState(key: string, json: string): ConnectorAutoUpdateState {
   }
   const state = value as ConnectorAutoUpdateState;
   if (state.blocked) state.blocked = { ...state.blocked, at: displayTime(state.blocked.at) };
-  if (state.held) state.held = { ...state.held, at: displayTime(state.held.at) };
-  if (state.failedAttempt) state.failedAttempt = { ...state.failedAttempt, at: displayTime(state.failedAttempt.at) };
+  // Only an answer of the rule in use now stands. What another rule held or refused is judged again, once.
+  if (state.held) state.held = state.held.rule === UPDATE_RULE ? { ...state.held, at: displayTime(state.held.at) } : undefined;
+  if (state.failedAttempt) {
+    state.failedAttempt = state.failedAttempt.rule === UPDATE_RULE
+      ? { ...state.failedAttempt, at: displayTime(state.failedAttempt.at) }
+      : undefined;
+  }
   if (state.maybeCause) state.maybeCause = { ...state.maybeCause, at: displayTime(state.maybeCause.at) };
   if (state.skipped) state.skipped = normalizeSkippedDates(state.skipped);
   if (Object.hasOwn(value, "updatedAt")) state.updatedAt = displayTime(value.updatedAt);

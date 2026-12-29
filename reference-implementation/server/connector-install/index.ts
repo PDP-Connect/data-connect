@@ -46,11 +46,16 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { classifyUpdate, type UpdateHoldReason } from "./update-classifier.ts";
+import { leaveAddedStreamsOff } from "./manifest-registration.ts";
+import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
+import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
+import { classifyUpdate, type UpdateVerdict } from "./update-classifier.ts";
 import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, holdAppliesTo, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
+import { developmentOffer } from "./development-offer.ts";
 import {
   AutoUpdateStateUnreadableError,
   createAutoUpdateStateStore,
+  heldUpdate,
   isSkippedDigest,
   type AutoUpdateStateStore,
   type ConnectorAutoUpdateState,
@@ -781,7 +786,7 @@ function verifyStoredRecord(root: string, active: ConnectorInstallRecord, dataDi
   }
   return {
     ...active,
-    manifest: withVerifiedSourceDeclaration(normalizedRoot, active, manifest),
+    manifest: withVerifiedSourceDeclaration(normalizedRoot, active.sourceDeclarationSha256, manifest),
     root: normalizedRoot,
   };
 }
@@ -793,10 +798,10 @@ function verifyStoredRecord(root: string, active: ConnectorInstallRecord, dataDi
  */
 function withVerifiedSourceDeclaration(
   root: string,
-  active: ConnectorInstallRecord,
+  declarationSha256: string | undefined,
   manifest: Record<string, unknown>
 ): Record<string, unknown> {
-  if (active.sourceDeclarationSha256 === undefined) {
+  if (declarationSha256 === undefined) {
     return manifest;
   }
   const file = confinedFile(root, SOURCE_DECLARATION_PATH);
@@ -807,10 +812,15 @@ function withVerifiedSourceDeclaration(
     checkConfinedFile(root, SOURCE_DECLARATION_PATH, "Active source declaration"),
     MAX_CONFIG_BYTES, "Active source declaration bytes failed integrity verification."
   );
-  if (sha256(bytes) !== active.sourceDeclarationSha256) {
+  if (sha256(bytes) !== declarationSha256) {
     throw new Error("Active source declaration bytes failed integrity verification.");
   }
-  const declaration = snapshotSourceDeclaration(JSON.parse(bytes.toString("utf8")));
+  return withSourceDeclaration(manifest, bytes);
+}
+
+/** The profile manifest as this server holds it, bound to the declaration bytes its artifact carries. */
+function withSourceDeclaration(manifest: Record<string, unknown>, bytes: Uint8Array): Record<string, unknown> {
+  const declaration = snapshotSourceDeclaration(JSON.parse(Buffer.from(bytes).toString("utf8")));
   if (manifest.source_declaration !== undefined && !isDeepStrictEqual(manifest.source_declaration, declaration)) {
     throw new Error(
       "Connector profile embeds a source declaration that conflicts with the verified source declaration."
@@ -931,7 +941,8 @@ function readVerifiedRecord(
     digest: entry.digest,
     entrypointPath,
     entrypointSha256: sha256(readFileSync(entrypointFile)),
-    manifest: manifestRecord,
+    // The installed form, as `verifyStoredRecord` and `catalogManifest` give it: admission compares these two.
+    manifest: withVerifiedSourceDeclaration(root, sourceDeclarationSha256, manifestRecord),
     manifestPath,
     manifestSha256: sha256(manifestBytes),
     provenancePath,
@@ -1044,7 +1055,6 @@ async function installStagedEntry(options: {
   readonly existing: ConnectorInstallRecord | null;
   readonly installArtifact: InstallArtifact;
   readonly registerManifest: RegisterInstalledManifest;
-  readonly replaceOrphan: boolean;
   readonly root: string;
   readonly signal: AbortSignal;
   readonly store: ConnectorInstallStore;
@@ -1052,7 +1062,9 @@ async function installStagedEntry(options: {
 }): Promise<ConnectorInstallRecord> {
   const transaction = mkdtempSync(join(dirname(options.root), `.${options.entry.digest.replace(":", "-")}-install-`));
   const staged = join(transaction, "next");
+  const orphan = join(transaction, "orphan");
   let published = false;
+  let succeeded = false;
   try {
     const installed = installResultOf(await options.installArtifact(staged, options.entry, options.signal));
     options.signal.throwIfAborted();
@@ -1063,12 +1075,13 @@ async function installStagedEntry(options: {
     const record = readVerifiedRecord(staged, verifiedEntry, installed.sourceDeclarationSha256);
     // The verified bytes are known and nothing is published yet: the last place to refuse them cheaply.
     await options.admission?.before(record);
-    if (options.replaceOrphan && existsSync(options.root)) {
+    if (existsSync(options.root)) {
       // The install locks are held and no active record points here. A
-      // stopped install can leave this root behind. Replace it only after
-      // freshly verifying the catalog-pinned download.
+      // stopped install or a rollback can leave this root behind, and a later
+      // rollback may need it. Replace it only after freshly verifying the
+      // catalog-pinned download, and put it back when this install fails.
       assertNoSymlinkBelowDataDir(connectorDataDir(options.dataDir), options.root);
-      renameSync(options.root, join(transaction, "orphan"));
+      renameSync(options.root, orphan);
     }
     renameSync(staged, options.root);
     published = true;
@@ -1080,6 +1093,7 @@ async function installStagedEntry(options: {
     options.signal.throwIfAborted();
     await options.registerManifest(verifiedActive.manifest, installedManifestProvenance(verifiedActive));
     crashPoint("connector-install:after-register");
+    succeeded = true;
     return verifiedActive;
   } catch (error) {
     if (published) {
@@ -1090,9 +1104,19 @@ async function installStagedEntry(options: {
       }
       removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
     }
+    if (existsSync(orphan) && !existsSync(options.root)) {
+      try {
+        renameSync(orphan, options.root);
+      } catch {
+        // It stays in the transaction folder.
+      }
+    }
     throw error;
   } finally {
-    rmSync(transaction, { force: true, recursive: true });
+    // After a failure, an earlier folder that is not back in its place may be the only good copy: a person can still move it.
+    if (succeeded || !existsSync(orphan)) {
+      rmSync(transaction, { force: true, recursive: true });
+    }
   }
 }
 
@@ -1625,7 +1649,7 @@ export function createConnectorInstallService(options: {
     if (latest && latest.digest !== digest) {
       throw new ConnectorAddInstallRefusal(ADD_RELEASE_CHANGED, "A newer version of this service is available.");
     }
-    if (!latest || !isAddInstallTarget(latest)) {
+    if (!latest || !isAddInstallTarget({ ...latest, runs_here: (await developmentOffer())(latest) })) {
       throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
     }
     assertCatalogEntry(latest, connectorId, digest);
@@ -1636,11 +1660,11 @@ export function createConnectorInstallService(options: {
     connectorId: string,
     existing: ConnectorInstallRecord,
     staged: ConnectorInstallRecord,
-    verdict: { readonly kinds: readonly string[]; readonly reason: UpdateHoldReason }
+    verdict: Extract<UpdateVerdict, { action: "hold" }>
   ): Promise<void> => {
     await autoUpdateState.mutate(connectorId, (state) => ({
       ...state,
-      held: { at: new Date().toISOString(), digest: staged.digest, fromDigest: existing.digest, kinds: verdict.kinds, reason: verdict.reason, version: staged.version },
+      held: heldUpdate(new Date().toISOString(), { fromDigest: existing.digest, toDigest: staged.digest }, staged.version, verdict),
     })).catch(() => undefined);
   };
   /**
@@ -1681,6 +1705,8 @@ export function createConnectorInstallService(options: {
         ) {
           throw new ConnectorSyncRunningError();
         }
+        // Written before the swap, under the lock a sync also takes, so no run sees the new stream switched on.
+        if (existing) await leaveAddedStreamsOff(connectorId, existing.manifest, staged.manifest);
       },
     };
   };
@@ -1689,7 +1715,6 @@ export function createConnectorInstallService(options: {
     entry: ConnectorCatalogEntry,
     existing: ConnectorInstallRecord | null,
     signal: AbortSignal,
-    replaceOrphan: boolean,
     admission?: Admission
   ): Promise<ConnectorInstallRecord> => {
       const root = installedReleaseRoot(dataDir, connectorId, entry.digest);
@@ -1713,7 +1738,7 @@ export function createConnectorInstallService(options: {
           if (existsSync(root)) {
             throw new Error("Connector digest root already exists without a matching active record.");
           }
-        } else if (existing) {
+        } else if (existing && entry.config_digest !== undefined) {
           return await reuseExistingInstall(
             root,
             entry,
@@ -1741,7 +1766,6 @@ export function createConnectorInstallService(options: {
         existing,
         installArtifact: options.installArtifact ?? installPinnedArtifact,
         registerManifest: options.registerManifest,
-        replaceOrphan,
         root,
         signal,
         store,
@@ -2180,11 +2204,14 @@ export function createConnectorInstallService(options: {
             const admission = swapAdmission(connectorId, existing, installOptions, intent ? plan : undefined);
             let record: ConnectorInstallRecord;
             try {
-              record = await installEntryCore(connectorId, entry, existing, signal, existing === null, admission);
+              record = await installEntryCore(connectorId, entry, existing, signal, admission);
               clearConnectorLifecycleUninstalled(dataDir, connectorId);
             } catch (error) {
-              // A switch turned off before the activation proves nothing was installed: the try is not spent.
-              if (intent) await abandonSwapIntent(connectorId, intent, error instanceof UnattendedSwapRefusedError && error.why === "switch_off");
+              // A switch turned off before the activation proves nothing was installed, and a source whose writer was
+              // busy is tried again: neither spends the try.
+              const spentNothing = (error instanceof UnattendedSwapRefusedError && error.why === "switch_off") ||
+                error instanceof ConnectorInstanceAdmissionError || error instanceof ConfigStaleWriteError;
+              if (intent) await abandonSwapIntent(connectorId, intent, spentNothing);
               throw error;
             }
             if (intent) {
@@ -2431,7 +2458,7 @@ export function createConnectorInstallService(options: {
         retryOptions: download.retryOptions,
       }
     ));
-    const manifest = isRecord(artifact) && isRecord(artifact.manifest) ? artifact.manifest : null;
+    const manifest = catalogManifest(artifact);
     if (!manifest || canonicalManifestKey(manifest) !== entry.connector_key) {
       throw new Error("Signed connector manifest identity does not match the catalog entry.");
     }
@@ -2641,6 +2668,17 @@ function callRepairReporter(
 
 function reportDerivedRepairError(connectorId: string, error: unknown): void {
   console.error(`[connector-install] Derived-state repair for ${connectorId} failed after install:`, error);
+}
+
+/**
+ * A catalog release's manifest in the form an install of it has. The core hands the signed declaration beside the
+ * profile; an update is judged, and then checked before activation, against the installed form of the same release.
+ */
+export function catalogManifest(artifact: unknown): Record<string, unknown> | null {
+  if (!(isRecord(artifact) && isRecord(artifact.manifest))) return null;
+  return artifact.sourceDeclarationBuffer instanceof Uint8Array
+    ? withSourceDeclaration(artifact.manifest, artifact.sourceDeclarationBuffer)
+    : artifact.manifest;
 }
 
 async function loadPinnedCore(): Promise<InstallerCore> {

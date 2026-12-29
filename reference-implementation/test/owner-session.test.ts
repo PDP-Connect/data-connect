@@ -120,7 +120,8 @@ test("owner-session controller issues opaque cookies backed by the server-side s
 
 async function checkLegacyOwnerKeyInventory(
   register: (id: string, label: string) => unknown | Promise<unknown>,
-  issue: (id: string, kind: "owner" | "client") => unknown | Promise<unknown>
+  issue: (id: string, kind: "owner" | "client") => unknown | Promise<unknown>,
+  rename: (id: string, label: string) => unknown | Promise<unknown>
 ) {
   const clientId = "pdpp-polyfill-owner-bootstrap";
   const appId = "unrelated-app";
@@ -131,6 +132,9 @@ async function checkLegacyOwnerKeyInventory(
   await issue(appId, "client");
   const bearers = await getOwnerSessionStore().listOwnerBearers("legacy_inventory", Math.floor(Date.now() / 1000));
   assert.deepEqual(bearers.map((bearer) => bearer.label), ["You (owner key)"]);
+  await rename(clientId, "Invented laptop scripts");
+  const renamed = await getOwnerSessionStore().listOwnerBearers("legacy_inventory", Math.floor(Date.now() / 1000));
+  assert.deepEqual(renamed.map((bearer) => bearer.label), ["Invented laptop scripts"]);
 }
 
 test("SQLite token inventory lists the legacy owner bearer by provenance", async () => {
@@ -145,7 +149,9 @@ test("SQLite token inventory lists the legacy owner bearer by provenance", async
       (id, kind) => getDb().prepare(
         `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, created_at)
          VALUES(?, 'legacy_inventory', ?, ?, ?)`
-      ).run(`fixture-${id}`, id, kind, now)
+      ).run(`fixture-${id}`, id, kind, now),
+      (id, label) => getDb().prepare("UPDATE oauth_clients SET metadata_json = ? WHERE client_id = ?")
+        .run(JSON.stringify({ client_name: label }), id)
     );
   } finally {
     closeDb();
@@ -215,7 +221,11 @@ test("Postgres owner-session store supports device replacement, revocation, and 
             `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, created_at)
              VALUES($1, 'legacy_inventory', $2, $3, $4)`,
             [`fixture-${id}`, id, kind, now]
-          )
+          ),
+          (id, label) => postgresQuery("UPDATE oauth_clients SET metadata_json = $1::jsonb WHERE client_id = $2", [
+            JSON.stringify({ client_name: label }),
+            id,
+          ])
         );
         const bearerSecret = "postgres-owner-bearer-test-secret";
         await postgresQuery(

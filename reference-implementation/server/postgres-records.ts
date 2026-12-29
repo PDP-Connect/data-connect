@@ -4499,7 +4499,6 @@ export async function postgresListStreams(
   const byName = new Map(rows.map((row) => [row.name, row]));
   const summaries: JsonObject[] = [];
   await sequentially(entries, async ({ streamGrant, effective }) => {
-    const manifestStream = getManifestStream(manifest, streamGrant.name);
     let stored = byName.get(streamGrant.name);
     if (effective.resources || effective.timeConstraint) {
       const params: unknown[] = [connectorInstanceId, streamGrant.name];
@@ -4515,8 +4514,8 @@ export async function postgresListStreams(
     summaries.push({
       last_updated: stored?.last_updated || null,
       name: streamGrant.name,
+      object: "stream",
       record_count: stored?.record_count || 0,
-      schema: manifestStream?.schema || null,
     });
   });
   return summaries;

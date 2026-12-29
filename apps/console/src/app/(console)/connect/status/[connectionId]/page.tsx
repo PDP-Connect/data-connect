@@ -31,11 +31,13 @@ import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kin
 import { mapRunHandleStatusToDisplay } from "../../../syncs/[runId]/run-terminal-status.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { displayRecoveryHint } from "../../../lib/sync-cause.ts";
+import { personMayChangeInstall } from "../../../settings/owner-sessions-data.ts";
+import { flatConnectorError } from "../../../lib/sync-cause.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
+import { DeleteUnfinishedSetup } from "./delete-unfinished-setup.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { appsThatRead } from "./no-app-connected.ts";
@@ -46,16 +48,6 @@ export const dynamic = "force-dynamic";
 
 function firstValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
-}
-
-/** The terminal event's connector error as the list row's run summary carries it. */
-function terminalConnectorError(event: ReturnType<typeof getCollectionTerminalEvent>): unknown {
-  const data = event?.data;
-  const displayHint = displayRecoveryHint(data?.connector_error_recovery_hint);
-  if (typeof data?.connector_error_code !== "string" && !displayHint) {
-    return undefined;
-  }
-  return { code: typeof data?.connector_error_code === "string" ? data.connector_error_code : null, message: data?.connector_error_message ?? null, ...(displayHint ? { recovery_hint: displayHint } : {}) };
 }
 
 function readResult<T>(read: Promise<T>, isUnavailable?: (error: RefRequestError) => boolean) {
@@ -145,9 +137,7 @@ async function readFacts(
     gapsTruncated: summary?.truncated === true,
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
     // The end of the timeline can be missing when its read failed; the run itself then still says why it stopped.
-    connectorError: terminalConnectorError(terminal) ?? (runStatus?.failure?.connector_error_recovery_hint
-      ? { message: runStatus.failure.connector_error_message, recovery_hint: runStatus.failure.connector_error_recovery_hint }
-      : runStatus?.failure?.connector_error_message),
+    connectorError: flatConnectorError(terminal?.data) ?? flatConnectorError(runStatus?.failure),
     runStatus: runStatus?.status,
     timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
     signedIn: hasResolvedBrowserSurfaceAssistance(signInEvents),
@@ -245,6 +235,7 @@ export default async function ConnectionSetupStatusPage({
   const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
     manualStart,
+    viewerMayUpdate: await personMayChangeInstall(),
     now: new Date(),
     language: await readPersonLanguage(),
     zone: await readPersonZone(),
@@ -283,6 +274,7 @@ export default async function ConnectionSetupStatusPage({
         resumeAction={resumeConnectionAction}
         retryAction={retryAction}
         retryFailed={firstValue(query.retry) === "failed"}
+        below={<DeleteUnfinishedSetup holdsRecords={Boolean(outcome.collected?.length)} name={name} serviceName={serviceName} status={status} />}
       />
     </RecordroomShellWithPalette>
   );

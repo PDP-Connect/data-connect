@@ -11,6 +11,7 @@
  * See openspec/changes/add-mcp-cimd-client-identity/design.md
  */
 
+import { isBuiltInClientName } from "./reference-local-defaults.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { createHash } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -621,7 +622,8 @@ export function buildCimdRegisteredClient(clientId: string, doc: CimdDocument) {
     client_secret: null,
     created_at: null,
     metadata: {
-      client_name: doc.client_name || null,
+      // A built-in name is not the app's to use: the pages then show its address.
+      client_name: isBuiltInClientName(doc.client_name, clientId) ? null : doc.client_name || null,
       client_uri: doc.client_uri || null,
       logo_uri: doc.logo_uri || null,
       // Client-display metadata (spec-core.md:674) — carried through so the

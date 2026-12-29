@@ -14,6 +14,7 @@ import { recountRenderCounts } from "../../../../../../../reference-implementati
 import { hasPrimaryOwnerLocalDeviceRemediation, primaryRequiredAction } from "../../lib/source-actionability.ts";
 import type { RefConnectorSummary } from "../../lib/ref-client.ts";
 import { canStartSync, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
+import { lifecycleCases, START_LABELS, startCases } from "../../lib/start-control.matrix.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import * as practice from "./source-page-practice.ts";
@@ -2162,4 +2163,68 @@ test("a problem page says when the source last synced, once", async () => {
   const { document } = await renderModelPage(model);
   const state = document.querySelector("header .rr-g-page__state")?.textContent ?? "";
   assert.equal(state.match(/last synced/giu)?.length, 1, state);
+});
+
+test("the source page offers one start exactly when the server admits one", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const wrong: string[] = [];
+  for (const state of startCases(base.source)) {
+    const action = state.source.rendered_verdict?.required_actions[0] ?? null;
+    const model: ReturnType<typeof buildRecoveryDemoModel> = {
+      ...base,
+      connectionPrimaryAction: action,
+      connectionRenderedVerdict: state.source.rendered_verdict ?? null,
+      overview: { ...base.overview, connectionStatus: "active", isRunning: false, localDeviceProgress: null },
+      source: state.source,
+      sourceInstances: [],
+    };
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+    const starts = [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/gu)].map((match) => match[1] ?? "").filter((text) => START_LABELS.has(text));
+    if (starts.length !== (state.admitted ? 1 : 0) || (state.addsNoRetry && starts.includes("Try again"))) {
+      wrong.push(`${state.name}: ${starts.join(", ") || "none"}`);
+    }
+  }
+  // Not a deep comparison: its diff of hundreds of lines takes minutes.
+  assert.equal(wrong.length, 0, `${wrong.length} states are wrong:\n${wrong.join("\n")}`);
+});
+
+test("the source page offers no Sync now for a source that is half set up, paused, removed, archived or failed setup", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const wrong: string[] = [];
+  for (const state of lifecycleCases(base.source)) {
+    const action = state.source.rendered_verdict?.required_actions[0] ?? null;
+    const model: ReturnType<typeof buildRecoveryDemoModel> = {
+      ...base,
+      connectionPrimaryAction: action,
+      connectionRenderedVerdict: state.source.rendered_verdict ?? null,
+      overview: { ...base.overview, connectionStatus: state.source.status as "active", isRunning: false, localDeviceProgress: null },
+      source: state.source,
+      sourceInstances: [],
+    };
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+    const starts = [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/gu)].map((match) => match[1] ?? "").filter((text) => START_LABELS.has(text));
+    if (starts.length > 1 || starts.some((start) => !state.allowed.has(start))) {
+      wrong.push(`${state.name}: ${starts.join(", ")}`);
+    }
+  }
+  // Not a deep comparison: its diff of hundreds of lines takes minutes.
+  assert.equal(wrong.length, 0, `${wrong.length} states are wrong:\n${wrong.join("\n")}`);
+});
+
+test("an optional extra is added or changed on the source's page, never called a sign-in or a saved key", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const capture = { fields: [{ name: "key", label: "Key", type: "password", secret: true, required: true, env: ["INVENTED_KEY"] }], kind: "secret_bundle", label: "Optional invented backup", required: false };
+  const manifest = { ...base.manifest, setup: { credential_capture: capture } } as typeof base.manifest;
+  for (const [saved, words] of [[false, "Add invented backup"], [true, "Change invented backup"]] as const) {
+    const model = { ...base, manifest, optionalExtra: { label: capture.label, saved } };
+    const dom = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null })));
+    const row = [...dom.window.document.querySelectorAll('a[href*="/connect/static-secret/"]')].find((link) => link.textContent?.includes(words));
+    assert.ok(row, `${words} is offered`);
+    assert.match(row.textContent ?? "", /Stored encrypted on your server\. Used only for this data source\./);
+    assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Enter the key again|Replace the saved/);
+    assert.match(dom.window.document.body.textContent ?? "", /Your records and sign-in are kept while it runs\./);
+  }
 });

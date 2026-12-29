@@ -434,3 +434,14 @@ test("a source with unchecked settings has its own non-actionable setup message"
   assert.equal(sourceSetupGuidance(entry), "Couldn’t check this source’s setup. Try again.");
   assert.equal(sourceSetupAction(entry), null);
 });
+
+test("a source in development is offered from its package only where the server says it runs here", () => {
+  const listed = parseConnectorInstallCatalogResponse({
+    ...connectorInstallCatalogFixture,
+    data: [{ bindings: { network: { required: true } }, connector_id: "invented", connector_key: "invented", digest: `sha256:${"c".repeat(64)}`, latest: true, runs_here: true, setup_modality: "static_secret", tier: "development", version: "0.1.0" }],
+  }).data[0]!;
+  const unmarked = { ...listed, runs_here: undefined };
+  const entry = makeEntry({ connectorKey: "invented", disposition: "api_network_unsupported", ownerActionable: false, publicTier: "development", registrationStatus: null, setupModality: "static_secret" });
+  assert.equal(sourceSetupCardModel(entry, { catalog: listed, installed: null }, false).state, "needs_install");
+  assert.equal(sourceSetupCardModel(entry, { catalog: unmarked, installed: null }, false).state, "no_setup_path");
+});

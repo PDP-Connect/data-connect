@@ -51,7 +51,7 @@ test("a multi-source permission event separates the past grant from the app's co
 
 test("DataConnect's own sync is named as itself, never as 'connector runtime'", () => {
   const base = buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
-  const runtime = { ...base, name: "DataConnect connector runtime", clientIds: ["dataconnect-connector-runtime"] };
+  const runtime = { ...base, name: "DataConnect syncs", clientIds: ["dataconnect-connector-runtime"] };
   const sentence = changeSentence({ id: "e", trace_id: "t", day: "2026-11-25", at: "2026-11-25T12:00:00Z", client_id: "dataconnect-connector-runtime", change: "allowed", source_id: "steam", source_kind: "connector", connection_id: null }, runtime, [{ id: "s", connector: "steam", name: "Steam", serviceName: "Steam" }]);
   assert.doesNotMatch(sentence, /connector runtime/i);
   assert.match(sentence, /DataConnect/);

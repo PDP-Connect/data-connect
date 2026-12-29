@@ -48,6 +48,7 @@ import {
 import { personScopeFromCheckedSubject, type SystemScope } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
+import { BindingPlacementError } from "./binding-declarations.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
 import { withoutLeftOutStreams } from "../server/stream-choice.ts";
 import {
@@ -119,6 +120,7 @@ import {
   type RecoveryAdmissionDenialReason,
 } from "./recovery-decision.ts";
 import { DetailScanError, nextDetailTurnAt, type RecoveryTurn } from "./recovery-due.ts";
+import type { ConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { noteSavedKey, type SavedKeyStore } from "./refused-saved-key.ts";
 import type { RequiredAction } from "./rendered-verdict.ts";
 import {
@@ -135,7 +137,9 @@ import {
   type ManualStartAdmission,
   PROVIDER_PRESSURE_COOLDOWN_REFUSAL,
   RUN_ALREADY_ACTIVE_REFUSAL,
+  SAVED_KEY_REFUSALS,
 } from "./manual-start-admission.ts";
+import { type PersonScope, requirePersonScope } from "../server/person-scope.ts";
 import { type SatisfactionEvidenceBag, satisfiedOwnerActions } from "./satisfaction-watcher.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from "../server/schedule-generation.ts";
 import { admitAutomaticStart } from "./scheduler/admission.ts";
@@ -739,7 +743,7 @@ export interface ControllerOptions {
    * Where a run marks the saved key it used when the provider refuses it
    * (`refused-saved-key.ts`). Absent: no key is marked.
    */
-  savedKeyStore?: SavedKeyStore;
+  savedKeyStore?: SavedKeyStore & Partial<Pick<ConnectorInstanceCredentialStore, "getMetadataByInstanceIds">>;
   /**
    * Maximum wall-clock milliseconds a single run may remain active before the
    * watchdog force-finalizes it with a `run.failed` (reason: `run_timed_out`).
@@ -1049,7 +1053,8 @@ export interface Controller {
    * See `ManualStartAdmission`.
    */
   manualStartAdmissions?: (
-    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[],
+    scope: PersonScope
   ) => Promise<ReadonlyMap<string, ManualStartAdmission | null>>;
   respondToInteraction: (runId: string, input?: RunInteractionResponseInput) => RunInteractionAck;
   runNow: (connectorId: string, options?: RunNowOptions) => Promise<RunNowResult>;
@@ -2733,6 +2738,8 @@ export class ConnectorImplementationChangedBeforeLaunchError extends ControllerE
  */
 export function launchFailureReason(err: unknown): string {
   if (err instanceof ConnectorImplementationChangedBeforeLaunchError) return RUN_IMPLEMENTATION_CHANGED_BEFORE_LAUNCH;
+  // A connector version that asks for something this DataConnect does not supply: no retry starts it.
+  if (err instanceof BindingPlacementError) return err.code;
   return err instanceof ControllerError && err.code === RUN_REFUSED_BEFORE_LAUNCH_CODE
     ? RUN_REFUSED_BEFORE_LAUNCH
     : LAUNCH_FAILED_RUN_REASON;
@@ -4419,7 +4426,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
    * A connection whose facts cannot be read has no answer (`null`), never "admitted" and never "refused".
    */
   async function manualStartAdmissions(
-    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[],
+    scope: PersonScope
   ): Promise<ReadonlyMap<string, ManualStartAdmission | null>> {
     const answers = new Map<string, ManualStartAdmission | null>();
     if (items.length === 0) {
@@ -4438,6 +4446,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
       ).catch(() => null),
       listPersistedActiveRuns().catch(() => null),
     ]);
+    // Where each source's saved key stands, from its row and in one read. A list never opens a key: opening one is
+    // slow on purpose and runs on the thread that serves every request.
+    const savedKeys = opts.savedKeyStore?.getMetadataByInstanceIds
+      ? await opts.savedKeyStore.getMetadataByInstanceIds(items.map((item) => item.connectorInstanceId)).catch(() => null)
+      : undefined;
     const storedRunByInstanceId = new Map<string, PersistedActiveRun>();
     for (const run of storedRuns ?? []) {
       storedRunByInstanceId.set(run.connector_instance_id ?? run.connector_id, run);
@@ -4490,9 +4503,13 @@ export function createController(opts: ControllerOptions = {}): Controller {
           const activeRun =
             liveActiveRunId(runtimeKey(connectorId, connectorInstanceId), true) !== null ||
             (await liveDurableActiveRunId(connectorInstanceId, true, stored)) !== null;
+          const answer = decideManualStart({ activeRun, implementationRefusal, runnable: RUNNABLE_IMPLEMENTATION_STATES.has(state) });
+          // Read last, as `runNow` does, and only for a start nothing else refuses.
           answers.set(
             connectorInstanceId,
-            decideManualStart({ activeRun, implementationRefusal, runnable: RUNNABLE_IMPLEMENTATION_STATES.has(state) })
+            answer.admitted
+              ? decideManualStart({ savedKeyRefusal: await savedKeyRefusal(connectorId, connectorInstanceId, scope, savedKeys) })
+              : answer
           );
         } catch {
           answers.set(connectorInstanceId, null);
@@ -4500,6 +4517,34 @@ export function createController(opts: ControllerOptions = {}): Controller {
       })
     );
     return answers;
+  }
+
+  /**
+   * Whether the run's own saved-key read (`resolveStaticSecretRunEnv`, the one `runNow` calls) would refuse this
+   * connection for its key. Any other failure of the read is thrown: it is no answer, not a refusal.
+   *
+   * A key whose row says `active` is not refused here and is left shut; the start opens it. Without an active row the
+   * read refuses before it opens anything, so asking it costs no more than the row.
+   */
+  async function savedKeyRefusal(
+    connectorId: string,
+    connectorInstanceId: string,
+    scope: PersonScope,
+    savedKeys: ReadonlyMap<string, { readonly status?: string | null }> | null | undefined
+  ): Promise<string | null> {
+    if (savedKeys === null) throw new Error("the saved keys could not be listed");
+    if (savedKeys?.get(connectorInstanceId)?.status === "active") return null;
+    try {
+      const { personId } = requirePersonScope(scope);
+      await opts.resolveStaticSecretRunEnv?.({ connectorId, connectorInstanceId, ownerSubjectId: personId });
+      return null;
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      if (typeof code === "string" && SAVED_KEY_REFUSALS.has(code)) {
+        return code;
+      }
+      throw err;
+    }
   }
 
   async function inspectConnectorImplementations(
@@ -4909,7 +4954,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // undeclared provider-account secret. A `null` return means either the
     // connector is not static-secret-backed or this browser-session source has
     // no optional stored login credential.
-    const markKeyIfRefused = await noteSavedKey(opts.savedKeyStore, connectorInstanceId, (message) =>
+    const markKeyIfRefused = await noteSavedKey(opts.savedKeyStore, connectorInstanceId, manifest, (message) =>
       log.warn?.(
         `[controller] could not check or mark the saved key of ${connectorId} (connection=${connectorInstanceId}): ${message}`
       )

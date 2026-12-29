@@ -9,7 +9,7 @@
 	},
 	"connector_key": "google-takeout",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/google-takeout",
-	"version": "0.1.46",
+	"version": "0.1.48",
 	"display_name": "Google Takeout",
 	"brand": {
 		"icon": "icon.svg",
@@ -25,6 +25,29 @@
 			}
 		},
 		"environment_variables": ["GOOGLE_TAKEOUT_DIR"]
+	},
+	"setup": {
+		"manual_or_upload": {
+			"label": "Google Takeout export",
+			"description": "Request an export of your Google data from Google Takeout, then put the unzipped folders in the import folder.",
+			"acquisition_methods": [
+				{
+					"label": "Request an export from Google Takeout",
+					"platform": "takeout",
+					"posture": "primary",
+					"detail": "Go to takeout.google.com, choose the data you want (Location History, YouTube and YouTube Music, My Activity, Google Photos), and create the export. Download the .zip when Google tells you it is ready.",
+					"help_url": "https://takeout.google.com/"
+				},
+				{
+					"label": "Unzip it into the import folder",
+					"platform": "device",
+					"posture": "primary",
+					"detail": "Unzip the download and put the folders inside it, such as My Activity and Google Photos, directly in the import folder."
+				}
+			],
+			"import_dir_env_var": "GOOGLE_TAKEOUT_DIR",
+			"help_text": "Google Takeout is an export you request yourself, with no sign-in used here. This source reads the unzipped export from the import folder."
+		}
 	},
 	"capabilities": {
 		"human_interaction": [],
@@ -321,6 +344,7 @@
 		"directory_read_failed": "We couldn't read a folder in your Google Takeout export",
 		"export_file_damaged": "This file is damaged or incomplete. Download the export again.",
 		"export_file_unreadable": "A file in your Google Takeout export could not be read, so nothing from it was imported",
+		"history_files_unreadable": "One or more files of your Google Takeout export are damaged. Everything in the other files was imported. Download the export again to get the rest.",
 		"history_not_found": "We couldn't find any history to import. In Google Takeout, choose JSON as the file format for your history and activity",
 		"location_records_malformed": "Your Google Takeout location history file is in a format we couldn't read, so no locations were imported",
 		"photo_blob_upload_incomplete": "Some photos or videos could not be uploaded. Retry to upload their bytes.",

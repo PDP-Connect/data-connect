@@ -20,6 +20,7 @@ import { randomBytes } from "node:crypto";
 
 import { credentialValidationMode } from "../polyfill-connectors-runtime.ts";
 import {
+  isSignInCapture,
   type ConnectorManifestLike,
   displayNameForConnector,
   expectedStaticSecretCredentialKind,
@@ -253,6 +254,7 @@ function projectSetup(connectorId: string, manifest: ConnectorManifestLike): Rec
       kind: capture.kind,
       label: capture.label,
       required: capture.required,
+      sign_in: isSignInCapture(capture),
       submit_label: capture.submitLabel,
     },
     credential_kind: credentialKind,

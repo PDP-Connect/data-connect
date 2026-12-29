@@ -7,6 +7,7 @@ import { appendPostgresSpineEventInTransaction, type PostgresSpineEventInput } f
 import { appendSqliteSpineEventInTransaction, type SpineDatabase, type SpineEventInput } from "../../lib/spine.ts";
 import { getDb } from "../db.ts";
 import { LOCAL_DEVICE_ACTOR_TYPE } from "../connector-instance-placement.ts";
+import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
   requirePostgresCollectionObservationInTransaction,
@@ -365,7 +366,12 @@ async function commitPostgres(input: ResolvedTerminalRunCommit): Promise<Termina
 }
 
 export async function commitTerminalRun(input: ResolvedTerminalRunCommit): Promise<TerminalRunCommitResult> {
-  return isPostgresStorageBackend() ? await commitPostgres(input) : commitSqlite(input);
+  if (!isPostgresStorageBackend()) {
+    return commitSqlite(input);
+  }
+  // The transaction's source lock alone allows only the short wait between two saves. An index upkeep step holds that
+  // lock for longer, so the commit first joins the source's writer queue, where it waits such a step out.
+  return await withConnectorInstanceControlPlaneWrite(input.connectorInstanceId, () => commitPostgres(input));
 }
 
 /**
@@ -438,7 +444,7 @@ function legacyReportIdentity(data: unknown): string | null {
  * replay: it allocates no revision and so retires nothing. A different report
  * for the same run is a conflict. Neither writes anything.
  */
-export async function commitLegacyTerminalCollection(input: {
+async function commitLegacyTerminalCollection(input: {
   readonly connectorInstanceId: string;
   /** The run event, without `data.collection_revision`; the store adds the allocated revision. */
   readonly event: SpineEventInput &
@@ -503,4 +509,16 @@ export async function commitLegacyTerminalCollection(input: {
     rollbackSqlite(db);
     throw error;
   }
+}
+
+/** `commitLegacyTerminalCollection`, taking the same place in the source's writer queue as `commitTerminalRun`. */
+export async function commitQueuedLegacyTerminalCollection(
+  input: Parameters<typeof commitLegacyTerminalCollection>[0]
+): Promise<{ readonly replayed: boolean }> {
+  if (!isPostgresStorageBackend()) {
+    return commitLegacyTerminalCollection(input);
+  }
+  return await withConnectorInstanceControlPlaneWrite(input.connectorInstanceId, () =>
+    commitLegacyTerminalCollection(input)
+  );
 }

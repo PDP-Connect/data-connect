@@ -570,8 +570,8 @@ interface FeedLoadResult {
    * Null when the future set is fully loaded. From page 1's `upcoming_next_cursor`.
    */
   upcomingNextCursor?: string | null;
-  /** True server-side count of ALL future records, for the "N upcoming" pill. */
-  upcomingTotal?: number;
+  /** True server-side count of ALL future records, for the "N upcoming" pill; null when it is not known. */
+  upcomingTotal?: number | null;
   warnings: ExplorerWarning[];
 }
 
@@ -1143,11 +1143,13 @@ interface UpcomingPresentationCtx {
 function capturePage1Upcoming(
   page: ExploreTimelinePage,
   ctx: UpcomingPresentationCtx
-): { entries: ExplorerFeedEntry[]; total: number; nextCursor: string | null; hasMore: boolean } {
+): { entries: ExplorerFeedEntry[]; total: number | null; nextCursor: string | null; hasMore: boolean } {
   const nextCursor = typeof page.upcoming_next_cursor === "string" ? page.upcoming_next_cursor : null;
   const hasMore = page.upcoming_has_more === true;
+  // A search by words gives no total when it did not read every upcoming record; then only a full read can be counted.
+  const unknown = typeof page.upcoming_total !== "number" && hasMore;
   if (!(Array.isArray(page.upcoming) && page.upcoming.length > 0)) {
-    return { entries: [], hasMore, nextCursor, total: 0 };
+    return { entries: [], hasMore, nextCursor, total: unknown ? null : 0 };
   }
   const entries = mergedTimelinePageEntries(
     { ...page, data: page.upcoming },
@@ -1166,8 +1168,18 @@ function capturePage1Upcoming(
   // The server's upcoming_total is EXACT and already excludes the excluded partitions
   // (exclusion is applied server-side at partition enumeration), so it is used as-is —
   // count==reachability holds at any scale, with no client-side shrinking.
-  const total = typeof page.upcoming_total === "number" ? page.upcoming_total : page.upcoming.length;
+  const total = unknown ? null : (page.upcoming_total ?? page.upcoming.length);
   return { entries, hasMore, nextCursor, total };
+}
+
+/** A total that was not given is the number loaded once nothing is left to read, and unknown until then. */
+function settledUpcomingTotal(total: number | null, loaded: number, hasMore: boolean): number | null {
+  return total ?? (hasMore ? null : loaded);
+}
+
+/** A search by words never shows a total below what it loaded. */
+function atLeastLoaded(total: number | null, loaded: number): number | null {
+  return total === null ? null : Math.max(total, loaded);
 }
 
 /**
@@ -1339,7 +1351,7 @@ async function loadMergedTimelineFeed(
   // scoped + snapshot-bound to the same view). The server OWNS the past/future split
   // — the client renders what it declares, never re-derives the boundary.
   let upcomingEntries: ExplorerFeedEntry[] = [];
-  let upcomingTotal = 0;
+  let upcomingTotal: number | null = 0;
   let upcomingNextCursor: string | null = null;
   let upcomingHasMore = false;
 
@@ -1417,6 +1429,7 @@ async function loadMergedTimelineFeed(
     upcomingNextCursor = walked.nextCursor;
     upcomingHasMore = walked.hasMore;
   }
+  upcomingTotal = settledUpcomingTotal(upcomingTotal, upcomingEntries.length, upcomingHasMore);
 
   const mergedNextCursor = lastHasMore ? lastNextCursor : null;
   const lastPage = pages.at(-1);
@@ -1440,7 +1453,7 @@ async function loadMergedTimelineFeed(
       upcoming: upcomingEntries,
       upcomingHasMore,
       upcomingNextCursor,
-      upcomingTotal: Math.max(upcomingTotal, upcomingEntries.length),
+      upcomingTotal: atLeastLoaded(upcomingTotal, upcomingEntries.length),
       warnings: lastPage.words_incomplete ? [searchIncompleteWarning(accumulated.length === 0, filterConnections.size === 1)] : [],
       wordSearch: { cursor: lastPage.page_cursor, hasMore: lastHasMore, searchedBackTo, tookMs },
     };
@@ -3738,7 +3751,7 @@ export async function assembleExplorerData(
     upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities, formatSourceDate),
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
-    upcomingTotal: feedResult.upcomingTotal ?? 0,
+    upcomingTotal: feedResult.upcomingTotal === undefined ? 0 : feedResult.upcomingTotal,
     upcomingTrail: keepsTrail ? upcomingTrail : [],
     warnings,
     ...(feedResult.wordSearch && { wordSearch: feedResult.wordSearch }),

@@ -35,6 +35,7 @@ import {
   type SetupStatusRun,
 } from "../../runtime/static-secret-setup-status.ts";
 import {
+  isSignInCapture,
   type ConnectorManifestLike,
   staticSecretCredentialCaptureFromManifest,
 } from "../connection-setup-plan.ts";
@@ -560,10 +561,14 @@ async function resolveSetupStatusInstance(
 // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
 async function readCredentialMetadata(
   setupKind: ConnectionSetupKind,
+  manifest: ConnectorManifestLike,
   credentialStore: ConnectorInstanceCredentialStore,
   connectorInstanceId: string
 ): Promise<CredentialMetadata | null> {
-  if (setupKind !== "static_secret") {
+  // A browser source signs in with no saved credential, but it can hold a saved extra.
+  const capture = staticSecretCredentialCaptureFromManifest(manifest);
+  const hasExtra = setupKind === "browser_session" && capture !== null && !isSignInCapture(capture);
+  if (setupKind !== "static_secret" && !hasExtra) {
     return null;
   }
   return credentialStore.getMetadata(connectorInstanceId);
@@ -639,7 +644,7 @@ async function handleRefStaticSecretSetupStatus(
     const manifest = await ctx.resolveRegisteredConnectorManifest(instance.connectorId);
     const credentialStore = ctx.createRequestConnectorInstanceCredentialStore();
     const setupKind = setupKindForConnection(instance.sourceBinding, manifest);
-    const credentialMeta = await readCredentialMetadata(setupKind, credentialStore, namespace.connectorInstanceId);
+    const credentialMeta = await readCredentialMetadata(setupKind, manifest, credentialStore, namespace.connectorInstanceId);
     const requestedRunId = firstQueryValue(req.query?.run_id);
     const { activeRun, lastRun } = await resolveRunEvidence(ctx, store, namespace.connectorInstanceId, requestedRunId);
     const acquisitionStore = ctx.createRequestAcquisitionBatchStore();

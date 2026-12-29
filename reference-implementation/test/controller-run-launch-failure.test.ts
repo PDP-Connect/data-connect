@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
+import { normalizeBindingDeclarations, planBindingPlacement } from "../runtime/binding-declarations.ts";
 import { emitSpineEvent, getRunTerminalEvent, listSpineEventsPage } from "../lib/spine.ts";
 import {
   __resetControllerInteractionStateForTests,
@@ -504,4 +505,22 @@ test("findActiveRunByRunId returns null for unknown or empty run ids", async (t)
   });
   assert.equal(controller.findActiveRunByRunId("run_unknown"), null);
   assert.equal(controller.findActiveRunByRunId(""), null);
+});
+
+test("a connector version this server refuses to run is recorded as one that needs an update", async (t) => {
+  await freshDb(t);
+  const controller = createController({
+    admitRunConnection: fakeAdmitRunConnection(),
+    connectorPathResolver: () => "fixture-connector.js",
+    runConnectorImpl: () => {
+      planBindingPlacement(normalizeBindingDeclarations({ network: { required: true, constraints: { hosts: ["example.com"] } } }));
+      throw new Error("the constrained binding was placed");
+    },
+    schedulerStore: createSchedulerStore(),
+  });
+  await controller.runNow(CONNECTOR_ID, { manifest: MANIFEST, ownerToken: "test-owner-token", runId: "run_refused_binding" });
+  await controller.drainActiveRuns?.(1000);
+
+  const terminal = await getRunTerminalEvent("run_refused_binding", "owner_local");
+  assert.equal((terminal?.data as { reason?: unknown } | undefined)?.reason, "unsupported_required_binding");
 });

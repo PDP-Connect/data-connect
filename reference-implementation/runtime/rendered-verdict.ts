@@ -561,6 +561,55 @@ const RECOVERY_PROMISING_ACTION_KINDS: ReadonlySet<RequiredActionKind> = new Set
 const ACKNOWLEDGED_LOSS_TONE_AXES: ReadonlySet<string> = new Set(["coverage", "disposition"]);
 
 /**
+ * The streams holding a loss the record does not name. A record with no stream
+ * list covers the whole source, so it leaves none.
+ */
+function unacknowledgedLosses(streams: readonly StreamRollup[], confirmed: ReadonlySet<string>): StreamRollup[] {
+  if (confirmed.size === 0) {
+    return [];
+  }
+  return streams.filter(
+    (stream) =>
+      !confirmed.has(stream.stream_id) &&
+      (isOptionalTerminalLoss(stream) || worstStreamCoverageTone([stream]) === "red")
+  );
+}
+
+/**
+ * Withdraw the recovery actions an acknowledged loss makes false, for the
+ * streams it names only. An action with no `affects` reaches every stream, so
+ * it goes only when the record names them all. A list the connector itself
+ * declares unavailable gives a maintainer nothing to repair.
+ */
+function withoutAcknowledgedRecovery(
+  actions: readonly RequiredAction[],
+  streams: readonly StreamRollup[],
+  confirmed: ReadonlySet<string>
+): RequiredAction[] {
+  const declaredAbsent = streams.filter((stream) => stream.priority === "accepted_absence");
+  return actions.flatMap((action) => {
+    if (!RECOVERY_PROMISING_ACTION_KINDS.has(action.kind)) {
+      return [action];
+    }
+    if (confirmed.size === 0) {
+      return [];
+    }
+    const reach = action.affects.length > 0 ? action.affects : streams.map((stream) => stream.stream_id);
+    const rest = reach.filter(
+      (streamId) =>
+        !(
+          confirmed.has(streamId) ||
+          (action.audience === "maintainer" && declaredAbsent.some((stream) => stream.stream_id === streamId))
+        )
+    );
+    if (rest.length === 0) {
+      return [];
+    }
+    return [action.affects.length > 0 ? { ...action, affects: rest } : action];
+  });
+}
+
+/**
  * True when every axis voting `red` is one an acknowledged loss can explain.
  * If any other axis is red, the connection has a second, unacknowledged problem
  * and must keep its red tone.
@@ -580,9 +629,9 @@ const TONE_TO_CODE: Record<VerdictTone, VerdictPillCode> = {
  * Axes whose amber-or-worse tone always means real collection trouble, never a
  * routine nudge: `coverage` (a stream gap), `attention` (owner-attention open),
  * `outbox` (stalled uploads). `state` reaching `degraded`/`needs_attention` is
- * likewise always real trouble. The amber-but-not-broken states are `idle`
- * with a prior success and `cooling_off`, whose health authority requires
- * affirmative passive-recovery evidence.
+ * likewise always real trouble. The amber-but-not-broken state is `idle`
+ * with a prior success. `cooling_off` is listed with it so that another amber
+ * axis, never the wait itself, decides the label.
  * `disposition` similarly is always real trouble EXCEPT `owner_refresh_due`
  * (`resumable`/`awaiting_owner` only ever arise from an outstanding coverage
  * gap — `deriveForwardDisposition`, `connection-health.ts` — so they always
@@ -665,10 +714,7 @@ function minorityDeadLetterIsSoleDegradation(
   if (nonOutboxDegrading) {
     return false;
   }
-  if (
-    NON_DEGRADING_AMBER_STATES.has(snapshot.state) ||
-    TONE_RANK[baseStateTone(snapshot.state, snapshot.last_success_at)] < TONE_RANK.amber
-  ) {
+  if (NON_DEGRADING_AMBER_STATES.has(snapshot.state) || TONE_RANK[baseStateTone(snapshot)] < TONE_RANK.amber) {
     return true;
   }
   // `degraded` is the one amber state a dead-letter stall derives by itself.
@@ -810,8 +856,7 @@ export function staleFreshnessIsSoleDegradation(snapshot: ConnectionHealthSnapsh
  *     non-required stream (owner decision 2026-08-23).
  *   - "Needs refresh" when EVERY reason the tone reached amber-or-worse is one
  *     of the not-actually-broken shapes: `state: idle` (with a prior success),
- *     `state: cooling_off`, `freshness: stale`, or `disposition:
- *     owner_refresh_due`.
+ *     `freshness: stale`, or `disposition: owner_refresh_due`.
  *   - "Missing data" otherwise — any other axis reaching amber-or-worse, `state`
  *     outside those non-degrading states, or `disposition` being anything other
  *     than `owner_refresh_due` means real trouble.
@@ -834,8 +879,7 @@ function amberPillCode(
   }
   const stateIsNotActuallyBroken =
     NON_DEGRADING_AMBER_STATES.has(snapshot.state) || staleFreshnessIsSoleDegradation(snapshot);
-  const stateIsBroken =
-    !stateIsNotActuallyBroken && TONE_RANK[baseStateTone(snapshot.state, snapshot.last_success_at)] >= TONE_RANK.amber;
+  const stateIsBroken = !stateIsNotActuallyBroken && TONE_RANK[baseStateTone(snapshot)] >= TONE_RANK.amber;
   const dispositionIsBroken =
     disposition !== "owner_refresh_due" && TONE_RANK[dispositionTone(disposition)] >= TONE_RANK.amber;
   const hasDegradingAxis = toneInputs.some(
@@ -897,6 +941,29 @@ function worse(a: VerdictTone, b: VerdictTone): VerdictTone {
 }
 
 /**
+ * A scheduled source that is only between two runs, or one interval late
+ * (`classifyCadenceStaleAdvisory`, the sole producer of `idle` with reason
+ * `stale`). Nothing is asked of the owner, so it tones like a current source.
+ * Fails closed: any other current false condition (a refused sign-in, say)
+ * keeps the amber it has. A scheduled retry and uploads in progress are not
+ * faults.
+ */
+function isOnScheduleStale(snapshot: ConnectionHealthSnapshot): boolean {
+  return (
+    snapshot.state === "idle" &&
+    snapshot.reason_code === CONNECTION_CONDITION_REASONS.STALE &&
+    snapshot.conditions.every(
+      (condition) =>
+        !condition.current ||
+        condition.status !== "false" ||
+        condition.type === "Fresh" ||
+        condition.type === "RetryPolicyClear" ||
+        (condition.type === "BacklogClear" && condition.severity === "info")
+    )
+  );
+}
+
+/**
  * Base tone implied by the headline state — NEVER read straight as the pill tone.
  *
  * `idle` covers two distinct shapes: a genuinely never-run connection with no
@@ -906,16 +973,21 @@ function worse(a: VerdictTone, b: VerdictTone): VerdictTone {
  * `classifyStaleAdvisory`, `connection-health.ts`). The first case has nothing
  * to act on and stays green. The second case is a live connection sitting on
  * old data or a paused schedule; the owner has a legible action (resume the
- * schedule, run a refresh) so it must not read as `Healthy`.
+ * schedule, run a refresh) so it must not read as `Healthy`. A scheduled
+ * source that is on time or one interval late owes no action
+ * (`isOnScheduleStale`) and stays green.
+ *
+ * `cooling_off` is green: `classifyCoolingOff` grants it only on complete,
+ * fresh, successful evidence, so the wait is not something to act on.
  */
-function baseStateTone(state: ConnectionHealthSnapshot["state"], lastSuccessAt: string | null): VerdictTone {
+function baseStateTone(snapshot: ConnectionHealthSnapshot): VerdictTone {
+  const { state } = snapshot;
   switch (state) {
     case "healthy":
+    case "cooling_off":
       return "green";
     case "idle":
-      return lastSuccessAt === null ? "green" : "amber";
-    case "cooling_off":
-      return "amber";
+      return snapshot.last_success_at === null || isOnScheduleStale(snapshot) ? "green" : "amber";
     case "needs_attention":
       return "amber";
     case "degraded":
@@ -1009,7 +1081,7 @@ export function importCompletionProven(snapshot: ConnectionHealthSnapshot): bool
 }
 
 function freshnessHealthTone(snapshot: ConnectionHealthSnapshot): VerdictTone {
-  if (freshnessNotApplicable(snapshot)) {
+  if (freshnessNotApplicable(snapshot) || isOnScheduleStale(snapshot)) {
     return "green";
   }
   switch (snapshot.axes.freshness) {
@@ -1451,17 +1523,13 @@ export function isPassiveScheduledRecovery(
 /**
  * Whether a stalled outbox is eligible to add an action (`wait` or
  * `add_info`, chosen by the caller on `hasTransientUploadFailure`): durable
- * work is stuck outside the server, the disposition is not already terminal
- * (a terminal connection gets `code_fix` instead), and nothing
- * owner-actionable already covers the connection (a stalled outbox never
- * competes with a real defect already found above).
+ * work is stuck outside the server and nothing owner-actionable already covers
+ * the connection (a stalled outbox never competes with a real defect already
+ * found above). A terminal disposition does not withhold it: `code_fix` does
+ * not upload stuck records, and only the owner can.
  */
-function isStalledOutboxActionable(
-  snapshot: ConnectionHealthSnapshot,
-  disposition: ForwardDisposition,
-  actions: readonly RequiredAction[]
-): boolean {
-  return snapshot.axes.outbox === "stalled" && disposition !== "terminal" && !hasOwnerAction(actions);
+function isStalledOutboxActionable(snapshot: ConnectionHealthSnapshot, actions: readonly RequiredAction[]): boolean {
+  return snapshot.axes.outbox === "stalled" && !hasOwnerAction(actions);
 }
 
 /**
@@ -2017,7 +2085,7 @@ function buildRequiredActions(
   // A stalled outbox means durable work is stuck outside the server. Coverage may
   // still be "complete" because the records already accepted are valid, but the
   // source cannot keep making progress until the owner checks the collector host.
-  if (isStalledOutboxActionable(snapshot, disposition, actions) && hasTransientUploadFailure(snapshot)) {
+  if (isStalledOutboxActionable(snapshot, actions) && hasTransientUploadFailure(snapshot)) {
     const remediation = stalledOutboxRemediation(snapshot);
     actions.push({
       affects: [],
@@ -2027,12 +2095,12 @@ function buildRequiredActions(
       remediation,
       satisfied_when: { kind: "none" },
       surface: { kind: "local_device" },
-      terminal: false,
+      terminal,
       urgency: "verifying",
     });
   }
 
-  if (isStalledOutboxActionable(snapshot, disposition, actions) && !hasTransientUploadFailure(snapshot)) {
+  if (isStalledOutboxActionable(snapshot, actions) && !hasTransientUploadFailure(snapshot)) {
     const remediation = stalledOutboxRemediation(snapshot);
     actions.push({
       affects: [],
@@ -2042,7 +2110,7 @@ function buildRequiredActions(
       remediation,
       satisfied_when: { kind: "attention_resolved" },
       surface: { kind: "local_device" },
-      terminal: false,
+      terminal,
       urgency: "now",
     });
   }
@@ -2459,6 +2527,9 @@ function terminalForwardStatement(
   if (primary?.kind === "reauth") {
     return "Reconnect this account before further collection.";
   }
+  if (primary?.remediation?.kind === "local_collector_recovery") {
+    return primary.remediation.summary;
+  }
   if (primary?.kind === "code_fix") {
     if (softensTerminalCoverageToDegraded(snapshot, disposition, progress)) {
       return "Latest collection completed with known coverage gaps.";
@@ -2580,9 +2651,13 @@ function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, stream
   // up on its own, so this states the fact without asking the owner for an
   // action they do not owe.
   if (snapshot.axes.freshness === "stale") {
-    return snapshot.badges.syncing
-      ? "Refreshing now."
-      : "Not current — the next scheduled run is expected to catch it up.";
+    if (snapshot.badges.syncing) {
+      return "Refreshing now.";
+    }
+    if (isOnScheduleStale(snapshot)) {
+      return onScheduleForwardStatement(snapshot);
+    }
+    return "Not current — the next scheduled run is expected to catch it up.";
   }
   // Nor does `complete` mean the last RUN went well. A failed run leaves
   // coverage complete (earlier runs still proved it) and the disposition
@@ -2610,7 +2685,29 @@ function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, stream
   if (coverageIsReportedOnly(snapshot)) {
     return "The connector reports it collected everything. PDP Connect has not independently checked that.";
   }
+  if (snapshot.state === "cooling_off" && !snapshot.badges.syncing) {
+    return plannedTryStatement(snapshot) ?? "The next try is planned.";
+  }
   return "Current and collecting normally.";
+}
+
+/** The planned retry, when the snapshot holds its time. */
+function plannedTryStatement(snapshot: ConnectionHealthSnapshot): string | null {
+  const iso = snapshot.next_attempt_at;
+  const day = shortMonthDay(iso);
+  if (!(iso && day)) {
+    return null;
+  }
+  return `The next try is planned for ${day} at ${new Date(iso).toISOString().slice(11, 16)} UTC.`;
+}
+
+/** For `isOnScheduleStale`: when the source next runs, or that it is late. */
+function onScheduleForwardStatement(snapshot: ConnectionHealthSnapshot): string {
+  const planned = plannedTryStatement(snapshot);
+  if (snapshot.lateness?.state === "late") {
+    return `The next sync is late. ${planned ?? "DataConnect will try again on its own."}`;
+  }
+  return planned ?? "The next sync is not due yet.";
 }
 
 // ─── Progress ───────────────────────────────────────────────────────────────
@@ -2934,8 +3031,22 @@ function streamCollectionCountViolation(row: VerdictStreamRow): string | null {
   return null;
 }
 
+/**
+ * The forward statement without the owner's note: the words this module wrote,
+ * which are the only ones the resume check may judge.
+ */
+function programWrittenForwardStatement(verdict: RenderedVerdict): string {
+  const loss = verdict.detail.acknowledged_loss;
+  return loss && verdict.forward_statement === acknowledgedLossStatement(loss)
+    ? acknowledgedLossStatement({ ...loss, note: null })
+    : verdict.forward_statement;
+}
+
 function terminalForwardStatementResumeViolation(verdict: RenderedVerdict): string | null {
-  if (verdict.detail.forward_disposition === "terminal" && RESUME_CLAIM_RE.test(verdict.forward_statement)) {
+  if (
+    verdict.detail.forward_disposition === "terminal" &&
+    RESUME_CLAIM_RE.test(programWrittenForwardStatement(verdict))
+  ) {
     return "forward_statement claims recovery on a terminal disposition (inv 3)";
   }
   return null;
@@ -2956,7 +3067,7 @@ function connectionActionTerminalViolation(action: RequiredAction, dispositionTe
 }
 
 function toneBelowBaseStateViolation(verdict: RenderedVerdict, snapshot: ConnectionHealthSnapshot): string | null {
-  if (TONE_RANK[verdict.pill.tone] < TONE_RANK[baseStateTone(snapshot.state, snapshot.last_success_at)]) {
+  if (TONE_RANK[verdict.pill.tone] < TONE_RANK[baseStateTone(snapshot)]) {
     return "pill.tone is below the base state tone — not worst-wins (inv 5)";
   }
   return null;
@@ -3073,7 +3184,14 @@ function healthyPillStaleStatementViolation(
   verdict: RenderedVerdict,
   snapshot: ConnectionHealthSnapshot
 ): string | null {
-  if (verdict.pill.tone === "green" && snapshot.axes.freshness === "stale" && verdict.pill.code === "healthy") {
+  // A source on its schedule is stale by policy only; its sentence says when
+  // it next runs or that it is late, so "Healthy" does not contradict it.
+  if (
+    verdict.pill.tone === "green" &&
+    snapshot.axes.freshness === "stale" &&
+    verdict.pill.code === "healthy" &&
+    !isOnScheduleStale(snapshot)
+  ) {
     return 'pill "Healthy" contradicts stale freshness evidence (inv 8)';
   }
   return null;
@@ -3234,7 +3352,7 @@ export function synthesizeRenderedVerdict(
   const coverageHealthTone = terminalAwareTone(worstStreamCoverageTone(streams), snapshot, disposition, progress);
   const dispositionHealthTone = terminalAwareTone(dispositionTone(disposition), snapshot, disposition, progress);
   const toneInputs: { axis: string; tone: VerdictTone }[] = [
-    { axis: "state", tone: baseStateTone(snapshot.state, snapshot.last_success_at) },
+    { axis: "state", tone: baseStateTone(snapshot) },
     { axis: "freshness", tone: freshnessHealthTone(snapshot) },
     { axis: "coverage", tone: coverageHealthTone },
     { axis: "disposition", tone: dispositionHealthTone },
@@ -3251,14 +3369,20 @@ export function synthesizeRenderedVerdict(
   // The softening applies ONLY when coverage/disposition is what made it red. A
   // red arriving from any other axis (a rejected credential, a stalled outbox)
   // is a separate, still-fixable defect that an acknowledgement must not mask,
-  // so it survives unchanged.
+  // so it survives unchanged. So does a red from a stream the record does not
+  // name.
+  const confirmedStreams: ReadonlySet<string> = new Set(acknowledgedLoss?.streams ?? []);
+  const newLosses = unacknowledgedLosses(streams, confirmedStreams);
   const synthesizedTone = toneInputs.reduce<VerdictTone>((acc, input) => worse(acc, input.tone), "green");
   // Softening can never sink below the base state tone (honesty invariant 5,
   // `toneBelowBaseStateViolation`): a `blocked`/`broken` headline state outranks
   // any acknowledgement, so `worse()` re-floors the result.
   const tone =
-    acknowledgedLoss && synthesizedTone === "red" && redIsOnlyFromCoverage(toneInputs)
-      ? worse(acknowledgedLossTone(), baseStateTone(snapshot.state, snapshot.last_success_at))
+    acknowledgedLoss &&
+    synthesizedTone === "red" &&
+    redIsOnlyFromCoverage(toneInputs) &&
+    worstStreamCoverageTone(newLosses) !== "red"
+      ? worse(acknowledgedLossTone(), baseStateTone(snapshot))
       : synthesizedTone;
   const pill = { ...verdictPillIdentity(codeForPill(tone, snapshot, disposition, toneInputs, streams)), tone };
 
@@ -3278,7 +3402,7 @@ export function synthesizeRenderedVerdict(
   // credential, for instance — are untouched: an acknowledged purge does not
   // excuse a separate, still-fixable defect.
   const actions = acknowledgedLoss
-    ? synthesizedActions.filter((action) => !RECOVERY_PROMISING_ACTION_KINDS.has(action.kind))
+    ? withoutAcknowledgedRecovery(synthesizedActions, streams, confirmedStreams)
     : synthesizedActions;
 
   // ── channel: computed AFTER tone in the same pass; runtime fault caps at calm ──
@@ -3293,16 +3417,22 @@ export function synthesizeRenderedVerdict(
   // The stamped record is the most specific true thing known about this
   // connection's missing data, so it OUTRANKS every derived sentence. This is
   // the whole point of stamping it: the writer stated the truth, so the
-  // renderer does not fall back to a generic guess.
-  const forwardStatement = acknowledgedLoss
-    ? acknowledgedLossStatement(acknowledgedLoss)
+  // renderer does not fall back to a generic guess. A newer loss the record
+  // does not name keeps its own sentence and headline, and so does a step that
+  // still brings data back.
+  const dataCanComeBack = actions.some(
+    (action) => RECOVERY_PROMISING_ACTION_KINDS.has(action.kind) || action.remediation?.kind === "local_collector_recovery"
+  );
+  const speakingLoss = newLosses.length === 0 && !dataCanComeBack ? acknowledgedLoss : null;
+  const forwardStatement = speakingLoss
+    ? acknowledgedLossStatement(speakingLoss)
     : buildForwardStatement(disposition, actions, snapshot, progress, streams);
   const streamRows = buildStreamRows(streams, snapshot, refresh, scheduleEvidence, actions);
   const synthesizedProgress = buildProgress(progress, disposition, actions, snapshot.badges.syncing);
-  const renderedProgress = acknowledgedLoss
+  const renderedProgress = speakingLoss
     ? {
         ...synthesizedProgress,
-        headline: acknowledgedLossProgressHeadline(acknowledgedLoss, synthesizedProgress.retained_records),
+        headline: acknowledgedLossProgressHeadline(speakingLoss, synthesizedProgress.retained_records),
       }
     : synthesizedProgress;
 

@@ -2793,3 +2793,49 @@ test("ordinary daily stint remains blocked when today's slot becomes due or the 
   const cleared = computeConnectionHealth(input({ backoff: null, observedAt: NOW, run: run({ latestStatus: "succeeded" }) }));
   assert.equal(findCondition(cleared, "RetryPolicyClear")?.status, "true");
 });
+
+// ─── A sync that succeeded does not outrank a saved sign-in that is gone ─────
+
+for (const [word, credential, reason] of [
+  ["refused", { capable: true, present: false, rejected: true }, CONNECTION_CONDITION_REASONS.CREDENTIAL_REJECTED],
+  ["missing", { capable: true, present: false }, CONNECTION_CONDITION_REASONS.CREDENTIAL_REQUIRED],
+] as const) {
+  test(`credential: a required saved sign-in that is ${word} after a successful sync is not healthy`, () => {
+    const snap = computeConnectionHealth(healthySelfHostedInput({ credential }));
+
+    assert.equal(snap.state, "blocked");
+    assert.equal(snap.reason_code, reason);
+    assert.equal(findCondition(snap, "CredentialsValid")?.remediation?.action, "refresh_credentials");
+  });
+}
+
+for (const [source, overrides] of [
+  ["an optional extra that is missing", { credential: { capable: true, optional: true, present: false } }],
+  [
+    "an optional sign-in that was refused",
+    { credential: { capable: true, optional: true, present: false, rejected: true } },
+  ],
+  ["a browser source signed in by its own window", { browserSessionRepairCapable: true, credential: null }],
+  ["a source whose sign-in is stored at the service", { credential: null }],
+  [
+    "a source another computer collects with its own sign-in",
+    { credential: { capable: true, present: false }, localDeviceBacked: true },
+  ],
+] as const) {
+  test(`credential: ${source} stays healthy after a successful sync`, () => {
+    const healthy = computeConnectionHealth(healthySelfHostedInput({ credential: { capable: true, present: true } }));
+    const snap = computeConnectionHealth(healthySelfHostedInput(overrides));
+
+    assert.equal(snap.state, healthy.state);
+    assert.notEqual(snap.state, "blocked");
+  });
+}
+
+test("credential: a missing optional extra asks a source that never synced for nothing", () => {
+  const snap = computeConnectionHealth(
+    input({ credential: { capable: true, optional: true, present: false }, run: null })
+  );
+
+  assert.notEqual(snap.state, "blocked");
+  assert.notEqual(findCondition(snap, "CredentialsValid")?.status, "false");
+});

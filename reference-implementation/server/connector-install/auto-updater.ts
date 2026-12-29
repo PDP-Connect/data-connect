@@ -29,10 +29,13 @@
  * cannot read.
  */
 import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
-import { ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
+import { ConnectorInstallTimeoutError, ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
 import { DirectoryLockBusyError } from "./directory-lock.ts";
+import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
+import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
 import { ConnectorDownloadRefused } from "./registry-fetch.ts";
 import {
+  heldUpdate,
   AutoUpdateStateUnreadableError,
   isSkippedDigest,
   readAutoUpdateInstantMs,
@@ -41,7 +44,7 @@ import {
   type FirstRunEvidence,
 } from "./auto-update-state.ts";
 import { isDeepStrictEqual } from "node:util";
-import { classifyUpdate } from "./update-classifier.ts";
+import { classifyUpdate, UPDATE_RULE } from "./update-classifier.ts";
 
 /** A settled run that says something about the version it ran on. */
 export interface SettledRun {
@@ -59,6 +62,8 @@ export interface AutoUpdaterDeps {
   readonly installed: () => Promise<readonly ConnectorInstallRecord[]>;
   readonly now?: () => Date;
   readonly onChanged?: (connectorId: string) => void;
+  /** Told which update was not installed, once for each release that is not tried again. The error's text can name files. */
+  readonly onInstallFailed?: (update: string, error: unknown) => void;
   /** Settles interrupted work. Returned connector failures are isolated from other installed sources. */
   readonly reconcile: () => Promise<void | ReadonlySet<string>>;
   readonly rollback: (connectorId: string, fromDigest: string) => Promise<ConnectorInstallRecord>;
@@ -86,6 +91,8 @@ const INSTALL_BUSY = /installation is in progress/i;
  */
 function isPassingCondition(error: unknown): boolean {
   return error instanceof DirectoryLockBusyError || error instanceof ConnectorDownloadRefused ||
+    error instanceof ConnectorInstallTimeoutError ||
+    error instanceof ConnectorInstanceAdmissionError || error instanceof ConfigStaleWriteError ||
     (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
 }
 
@@ -304,8 +311,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     }
     if (state.blocked) return { connectorId, outcome: "skipped", why: "blocked" };
     if (isSkippedDigest(state, candidate.digest)) return { connectorId, outcome: "skipped", why: "skipped version" };
-    if (state.held?.digest === candidate.digest && state.held.fromDigest === record.digest) return { connectorId, outcome: "held" };
-    if (state.failedAttempt?.digest === candidate.digest && state.failedAttempt.fromDigest === record.digest) {
+    const judged = (noted: { readonly digest: string; readonly fromDigest?: string } | undefined) =>
+      noted?.digest === candidate.digest && noted.fromDigest === record.digest;
+    if (judged(state.held)) return { connectorId, outcome: "held" };
+    if (judged(state.failedAttempt)) {
       return { connectorId, outcome: "skipped", why: "failed before" };
     }
     const attempt = state.attempts?.[candidate.digest];
@@ -323,10 +332,16 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     if (verdict.action === "hold") {
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,
-        held: { at: now(), digest: candidate.digest, fromDigest: record.digest, kinds: verdict.kinds, reason: verdict.reason, version: candidate.version ?? null },
+        failedAttempt: undefined,
+        held: heldUpdate(now(), { fromDigest: record.digest, toDigest: candidate.digest }, candidate.version ?? null, verdict),
       }));
       changed(connectorId);
       return { connectorId, outcome: "held" };
+    }
+    // A hold that the rule no longer asks for is not shown while the install waits.
+    if (state.held) {
+      await deps.state.mutate(connectorId, (fresh) => ({ ...fresh, held: undefined }));
+      changed(connectorId);
     }
     const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null, { before: now() }));
     try {
@@ -335,11 +350,20 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       changed(connectorId);
       return { connectorId, outcome: "installed" };
     } catch (error) {
+      const report = () => {
+        try {
+          const update = `${connectorId} ${record.version ?? record.digest} to ${candidate.version ?? candidate.digest}`;
+          deps.onInstallFailed?.(error instanceof UnattendedSwapRefusedError ? `${update}: ${error.why}` : update, error);
+        } catch {
+          // The record below must be written even when nobody can be told.
+        }
+      };
       if (error instanceof UnattendedSwapRefusedError && error.why === "manifest_changed") {
+        report();
         // What the registry served is not what was classified. Nothing was activated; the release is not tried again.
         await deps.state.mutate(connectorId, (fresh) => ({
           ...fresh,
-          failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
+          failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, rule: UPDATE_RULE, version: candidate.version ?? null },
         }));
         changed(connectorId);
         return { connectorId, outcome: "skipped", why: "installed bytes differ from the classified manifest" };
@@ -351,9 +375,10 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       if (isPassingCondition(error)) {
         return { connectorId, outcome: "skipped", why: error instanceof Error && INSTALL_BUSY.test(error.message) ? "install lock held" : "busy or registry unreachable" };
       }
+      report();
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,
-        failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
+        failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, rule: UPDATE_RULE, version: candidate.version ?? null },
       }));
       changed(connectorId);
       return { connectorId, outcome: "skipped", why: "install did not run" };

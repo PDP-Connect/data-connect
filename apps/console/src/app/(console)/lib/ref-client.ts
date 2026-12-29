@@ -2894,6 +2894,8 @@ export interface StaticSecretSetup {
      * enforcement.
      */
     required: boolean;
+    /** False for an optional extra the source can use without it: no page calls that a sign-in. */
+    sign_in?: boolean;
     submit_label: string | null;
   };
   credential_kind: string;

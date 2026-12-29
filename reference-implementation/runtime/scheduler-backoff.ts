@@ -288,28 +288,15 @@ export function computeNextRunWithBackoff(
     };
   }
 
-  const { consecutiveFailures, reasonClass, newestFailureAtMs } = countConsecutiveSameClassFailures(history);
-
   // Cross-path success recovery: a genuine success recorded on a path the
-  // `history` argument cannot see (manual/owner `controller.runNow`) breaks the
-  // streak when it is at or after the newest failure in that streak. This is
-  // the same semantic as a `succeeded` record appearing in `history` (which the
-  // walk above already honours), extended to successes the scheduler did not
-  // itself dispatch. Without it, a connection whose only successes are manual
-  // stays wedged on an inflated back-off curve forever.
-  const externalSuccessAtMs = normalizeOptionalEpochMs(options.lastSuccessAtMs);
-  const externalSuccessBreaksStreak =
-    externalSuccessAtMs !== null && (newestFailureAtMs === null || externalSuccessAtMs >= newestFailureAtMs);
-  if (externalSuccessBreaksStreak) {
-    return {
-      backoffApplied: false,
-      consecutiveFailures: 0,
-      effectiveIntervalMs: normalizedBaseIntervalMs,
-      nextRunAt: toIsoTimestamp(normalizedLastRunAtMs + normalizedBaseIntervalMs),
-      reasonClass: null,
-      recommendedHealthState: null,
-    };
-  }
+  // `history` argument cannot see (manual/owner `controller.runNow`) ends the
+  // streak like a `succeeded` record would: no failure at or before it counts.
+  // Without it, a connection whose only successes are manual stays wedged on an
+  // inflated back-off curve forever.
+  const { consecutiveFailures, reasonClass } = countConsecutiveSameClassFailures(
+    history,
+    normalizeOptionalEpochMs(options.lastSuccessAtMs)
+  );
 
   if (consecutiveFailures < threshold || reasonClass === null) {
     return {
@@ -375,20 +362,16 @@ function toIsoTimestamp(epochMs: number): string {
   return new Date(safeEpochMs).toISOString();
 }
 
-function countConsecutiveSameClassFailures(history: readonly RunRecord[]): {
+function countConsecutiveSameClassFailures(
+  history: readonly RunRecord[],
+  /** A success the history does not hold, or `null` when none is known. */
+  externalSuccessAtMs: number | null
+): {
   consecutiveFailures: number;
   reasonClass: string | null;
-  /**
-   * Epoch ms of the NEWEST failure in the trailing streak (the first failure
-   * encountered when walking newest→oldest), or `null` when there is no streak.
-   * Lets the caller compare an out-of-history success timestamp against the
-   * streak to decide whether a genuine success has occurred since.
-   */
-  newestFailureAtMs: number | null;
 } {
   let consecutiveFailures = 0;
   let reasonClass: string | null = null;
-  let newestFailureAtMs: number | null = null;
 
   // Walk newest -> oldest until we hit a non-failure or a different class.
   // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
@@ -420,6 +403,12 @@ function countConsecutiveSameClassFailures(history: readonly RunRecord[]): {
       // `back_off.started` / `gave_up` uses the same boundary (`endsFailureStreak`).
       break;
     }
+    if (externalSuccessAtMs !== null) {
+      const failedAtMs = recordTimestampMs(record);
+      if (failedAtMs === null || externalSuccessAtMs >= failedAtMs) {
+        break;
+      }
+    }
     const candidate = reasonClassOf(record);
     if (candidate === null) {
       // Defensive: a failed record with no class shouldn't happen, but if
@@ -431,15 +420,11 @@ function countConsecutiveSameClassFailures(history: readonly RunRecord[]): {
     } else if (candidate !== reasonClass) {
       break;
     }
-    if (newestFailureAtMs === null) {
-      // First (newest) failure of the streak anchors the recovery comparison.
-      newestFailureAtMs = recordTimestampMs(record);
-    }
     // biome-ignore lint/style/noIncrementDecrement: The explicit counter update preserves this loop’s evaluation order.
     consecutiveFailures++;
   }
 
-  return { consecutiveFailures, newestFailureAtMs, reasonClass };
+  return { consecutiveFailures, reasonClass };
 }
 
 /**

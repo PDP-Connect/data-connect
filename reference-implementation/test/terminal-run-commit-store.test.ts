@@ -7,6 +7,7 @@ import { copyFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { appendSqliteSpineEventInTransaction } from "../lib/spine.ts";
+import { withConnectorInstanceWrite } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   __setTerminalRunCommitFaultHookForTest,
@@ -14,6 +15,7 @@ import {
   type ResolvedTerminalRunCommit,
   TerminalRunCommitConflictError,
 } from "../server/stores/terminal-run-commit-store.ts";
+import { duringLongIndexStep } from "./helpers/during-long-index-step.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 const NOW = "2026-08-11T12:00:00.000Z";
@@ -92,6 +94,21 @@ test("SQLite terminal commit is atomic and exact replay ignores later state", as
     assert.deepEqual(JSON.parse(state.state_json), { cursor: "later" });
   } finally {
     __setTerminalRunCommitFaultHookForTest(null);
+    closeDb();
+  }
+});
+
+test("SQLite commits a finished run while an index step holds its source", async () => {
+  initDb(makeTemporaryDbPath("pdpp-terminal-commit-upkeep-sqlite-"));
+  try {
+    seedConnection();
+    const result = await duringLongIndexStep(
+      (held) => withConnectorInstanceWrite("cin_terminal", held, undefined, { background: true }),
+      () => commitTerminalRun(input())
+    );
+    assert.equal(result.replayed, false);
+    assert.equal(count("spine_events"), 1);
+  } finally {
     closeDb();
   }
 });

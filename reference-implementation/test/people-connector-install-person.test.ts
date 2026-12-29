@@ -30,6 +30,7 @@ import {
 	createConnectorInstallService,
 	createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
+import { UPDATE_RULE } from "../server/connector-install/update-classifier.ts";
 import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
 import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
@@ -358,7 +359,7 @@ test("a hold and a skipped release the server stored are read by the console's s
 		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
 			...state,
 			blocked: undefined,
-			held: { at: AT, digest: CURRENT_DIGEST, fromDigest: OLD_DIGEST, kinds: [], reason: "sign_in", version: "2.0.0" },
+			held: { at: AT, digest: CURRENT_DIGEST, fromDigest: OLD_DIGEST, kinds: [], reason: "sign_in", rule: UPDATE_RULE, version: "2.0.0" },
 			skipped: [{ at: AT, cause: "stopped_sync", digest: OLD_DIGEST, version: "1.0.0" }],
 		}));
 		const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/auto-update`, {

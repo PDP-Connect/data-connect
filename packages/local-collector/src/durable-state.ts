@@ -164,31 +164,39 @@ const QUEUE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
 
 /**
  * Fold a queue's write-ahead log into the main database file so the main file
- * alone holds every committed row. The file must already exist: the open uses
- * SQLite's `mode=rw`, which never creates it, so a source another process has
- * just moved away is reported as `missing` instead of being recreated empty.
+ * alone holds every committed row, and keep every other connection out until
+ * the caller releases it: a row written after the fold would sit in a sidecar
+ * of a name the caller is about to drop. The file must already exist: the open
+ * uses SQLite's `mode=rw`, which never creates it, so a source another process
+ * has just moved away is reported as `missing` instead of being recreated empty.
  * `unprovable` means the fold cannot be proven: the file is not a readable
- * database, another process holds it (a running collector), or a sidecar still
- * has content afterwards. Callers then leave the file where it is.
+ * database, another process has it open (a running collector), or a sidecar
+ * still has content afterwards. Callers then leave the file where it is.
  */
-function foldQueueIntoMainFile(path: string): "folded" | "missing" | "unprovable" {
+function foldAndLockQueue(path: string): { release: () => void } | "missing" | "unprovable" {
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(`${pathToFileURL(path).href}?mode=rw`);
+    // With this locking mode the file lock the transaction takes is kept until
+    // the connection closes, and it keeps out readers too.
+    db.exec("PRAGMA locking_mode = EXCLUSIVE");
+    db.exec("BEGIN EXCLUSIVE; COMMIT");
     const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy?: number } | undefined;
-    if (row?.busy) {
-      return "unprovable";
+    // The `-shm` index is not used under this lock and holds no rows.
+    const folded =
+      !row?.busy &&
+      ["-wal", "-journal"].every((suffix) => !existsSync(`${path}${suffix}`) || statSync(`${path}${suffix}`).size === 0);
+    if (folded) {
+      const held = db;
+      db = undefined;
+      return { release: () => held.close() };
     }
+    return "unprovable";
   } catch {
     return existsSync(path) ? "unprovable" : "missing";
   } finally {
     db?.close();
   }
-  const sidecarsEmpty = QUEUE_SIDECAR_SUFFIXES.every((suffix) => {
-    const sidecar = `${path}${suffix}`;
-    return !existsSync(sidecar) || statSync(sidecar).size === 0;
-  });
-  return sidecarsEmpty ? "folded" : "unprovable";
 }
 
 /**
@@ -284,7 +292,7 @@ function moveUnderscoreSpelledQueue(
     return;
   }
   hooks.beforeFold?.();
-  const fold = foldQueueIntoMainFile(legacyPath);
+  const fold = foldAndLockQueue(legacyPath);
   if (fold === "missing") {
     requireQueueAtCanonicalPath(canonicalPath, legacyPath);
     return;
@@ -292,41 +300,83 @@ function moveUnderscoreSpelledQueue(
   if (fold === "unprovable") {
     return;
   }
-  for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
-    rmSync(`${legacyPath}${suffix}`, { force: true });
-  }
-  try {
-    linkSync(legacyPath, canonicalPath);
-  } catch (error) {
-    if (isAlreadyExistsError(error)) {
-      settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
-      return;
-    }
-    if (isNotFoundError(error)) {
-      requireQueueAtCanonicalPath(canonicalPath, legacyPath);
-      return;
-    }
-    throw error;
-  }
-  hooks.afterLink?.();
-  if (isSameFile(canonicalPath, legacyPath)) {
-    try {
-      unlinkSync(legacyPath);
-      return;
-    } catch (error) {
-      if (!isNotFoundError(error)) {
-        throw error;
+  let held = true;
+  // Windows cannot remove a file that is still open here, neither a sidecar nor
+  // a name of the queue. There the sidecars go once the queue is released.
+  const removesOpenFiles = process.platform !== "win32";
+  const release = () => {
+    if (held) {
+      held = false;
+      fold.release();
+      if (!removesOpenFiles) {
+        dropRowlessSidecars(legacyPath);
       }
     }
-  } else if (existsSync(legacyPath)) {
-    throw new CollectorStateResolutionError(
-      "legacy_state_migration_failed",
-      `the canonical queue ${canonicalPath} is not the legacy queue ${legacyPath} that was moved to it; the legacy queue was left in place`
-    );
+  };
+  try {
+    if (removesOpenFiles) {
+      for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
+        rmSync(`${legacyPath}${suffix}`, { force: true });
+      }
+    }
+    try {
+      linkSync(legacyPath, canonicalPath);
+    } catch (error) {
+      release();
+      if (isAlreadyExistsError(error)) {
+        settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+        return;
+      }
+      if (isNotFoundError(error)) {
+        requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+        return;
+      }
+      throw error;
+    }
+    hooks.afterLink?.();
+    if (isSameFile(canonicalPath, legacyPath)) {
+      if (!removesOpenFiles) {
+        release();
+      }
+      try {
+        unlinkSync(legacyPath);
+        return;
+      } catch (error) {
+        if (!isNotFoundError(error)) {
+          throw error;
+        }
+      }
+    } else if (existsSync(legacyPath)) {
+      throw new CollectorStateResolutionError(
+        "legacy_state_migration_failed",
+        `the canonical queue ${canonicalPath} is not the legacy queue ${legacyPath} that was moved to it; the legacy queue was left in place`
+      );
+    }
+    // The old name was dropped by someone else. The move is complete only if the
+    // canonical queue is a usable queue.
+    release();
+    requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+  } finally {
+    release();
   }
-  // The old name was dropped by someone else. The move is complete only if the
-  // canonical queue is a usable queue.
-  requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+}
+
+/**
+ * Remove the sidecars that a released queue left behind. One that holds rows, or
+ * that another process has opened since the release, stays.
+ */
+function dropRowlessSidecars(path: string): void {
+  for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
+    const sidecar = `${path}${suffix}`;
+    try {
+      // The `-shm` index holds no rows.
+      if (suffix === "-shm" || statSync(sidecar).size === 0) {
+        rmSync(sidecar, { force: true });
+      }
+    } catch {
+      // Gone already, or in use.
+    }
+  }
 }
 
 /**

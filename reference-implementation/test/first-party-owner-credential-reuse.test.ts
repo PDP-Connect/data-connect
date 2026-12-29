@@ -594,7 +594,7 @@ test(
           assert.deepEqual(await liveSessionLabels(), ["This computer"]);
           assert.deepEqual(
             await liveBearerLabels(),
-            ["DataConnect connector runtime", "DataConnect console"],
+            ["DataConnect syncs", "DataConnect web pages"],
             `after ${i + 1} starts x (1 console mint + ${runsPerStart} runtime mints)`
           );
           const bearers = await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds());

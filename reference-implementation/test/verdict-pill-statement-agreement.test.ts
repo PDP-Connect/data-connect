@@ -375,3 +375,93 @@ test("inv 8 is wired into the verdict gate", () => {
   assert.notEqual(verdict.pill.label, "Not measured");
   assert.notEqual(verdict.forward_statement, "Status could not be classified.");
 });
+
+// ─── A scheduled source between two runs ─────────────────────────────────────
+
+function renderStaleWithLateness(
+  state: "late" | "on_time" | "overdue" | "unknown",
+  overrides: Partial<ComputeConnectionHealthInput> = {}
+) {
+  return render(
+    { ...baseInput(), freshness: { axis: "stale" }, lateness: { state }, ...overrides },
+    [completeStream()],
+    SCHEDULABLE_REFRESH
+  );
+}
+
+for (const [lateness, sentence] of [
+  ["on_time", "The next sync is not due yet."],
+  ["late", "The next sync is late. DataConnect will try again on its own."],
+] as const) {
+  test(`a ${lateness} scheduled source is healthy and says where its next sync stands`, () => {
+    const { snapshot, verdict } = renderStaleWithLateness(lateness);
+
+    assert.equal(snapshot.state, "idle");
+    assert.deepEqual([verdict.pill.code, verdict.pill.tone, verdict.pill.label], ["healthy", "green", "Healthy"]);
+    assert.equal(verdict.forward_statement, sentence);
+    assert.deepEqual(verdict.required_actions, []);
+  });
+}
+
+for (const lateness of ["overdue", "unknown"] as const) {
+  test(`a scheduled source with ${lateness} lateness still needs a refresh`, () => {
+    const { snapshot, verdict } = renderStaleWithLateness(lateness);
+
+    assert.equal(snapshot.state, "degraded");
+    assert.equal(verdict.pill.code, "needs_refresh");
+  });
+}
+
+test("an on-time source gives the time of its planned try", () => {
+  const { verdict } = renderStaleWithLateness("on_time", {
+    backoff: {
+      backoffApplied: false,
+      consecutiveFailures: 0,
+      nextRunAt: "2026-08-26T09:30:00.000Z",
+      reasonClass: null,
+    },
+  });
+
+  assert.equal(verdict.forward_statement, "The next try is planned for Aug 26 at 09:30 UTC.");
+});
+
+test("an on-schedule source with another current fault is not turned green", () => {
+  const { snapshot } = renderStaleWithLateness("on_time");
+  const [fresh] = snapshot.conditions.filter((condition) => condition.type === "Fresh");
+  assert.ok(fresh);
+  const verdict = synthesizeRenderedVerdict(
+    {
+      ...snapshot,
+      conditions: [...snapshot.conditions, { ...fresh, id: "other-fault", type: "CredentialsValid" }],
+    },
+    [completeStream()],
+    SCHEDULABLE_REFRESH,
+    true
+  );
+
+  assert.notEqual(verdict.pill.tone, "green");
+});
+
+// ─── A source waiting before its next try ────────────────────────────────────
+
+test("a waiting source reads healthy and says the next try is planned", () => {
+  const { snapshot, verdict } = render(
+    {
+      ...baseInput(),
+      backoff: {
+        backoffApplied: true,
+        consecutiveFailures: 1,
+        nextRunAt: "2026-08-25T18:05:00.000Z",
+        reasonClass: "rate_limit",
+      },
+      projection: { unreliableSources: [] },
+    },
+    [completeStream()],
+    SCHEDULABLE_REFRESH
+  );
+
+  assert.equal(snapshot.state, "cooling_off");
+  assert.deepEqual([verdict.pill.code, verdict.pill.tone, verdict.pill.label], ["healthy", "green", "Healthy"]);
+  assert.equal(verdict.forward_statement, "The next try is planned for Aug 25 at 18:05 UTC.");
+  assert.deepEqual(verdict.required_actions, []);
+});

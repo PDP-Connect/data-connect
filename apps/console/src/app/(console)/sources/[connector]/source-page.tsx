@@ -5,7 +5,7 @@ import { selectNewestRecords } from "./newest-records.ts";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { personDate, type PersonZone } from "../../history/day-cut.ts";
-import { collectorDeviceName } from "../add/connect-copy.ts";
+import { collectorDeviceName, extraCopy } from "../add/connect-copy.ts";
 import { LAST_SYNCED_LABEL } from "../sources-copy.ts";
 import { recordDateLabel, sourceDateLabel } from "./source-dates.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -116,7 +116,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, leftOutLine, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canOfferSyncNow, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection } from "../connection-id.ts";
@@ -154,7 +154,9 @@ import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
 import { sourceHeaderLines, sourceOwnName } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
+import { extraActionWords } from "../../lib/credential-setup-kind.ts";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
+import { loadOptionalExtra } from "../../lib/saved-extra.ts";
 import { SyncAgain } from "./sync-again-button.tsx";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
@@ -269,6 +271,8 @@ export interface ConnectorPageModel {
   latestKnownGaps: readonly unknown[] | null | undefined;
   manifest: ConnectorManifest;
   manualUploadHref: string | null;
+  /** An optional extra this source can save (never a sign-in), and whether it has. */
+  optionalExtra?: { label: string; saved: boolean } | null;
   overview: ConnectorOverview;
   /** Public reference origin, for resolving `<provider-url>` in remediation
    *  command templates. `null` when unavailable → command fails closed. */
@@ -497,7 +501,7 @@ export default async function ConnectorPage({
     if (model.otherAccounts) otherAccounts = <OtherAccountsLine accounts={model.otherAccounts.filter((account) => account.connectionId !== model.connectionId && account.connectionId !== model.connectorInstanceId)} />;
   } else {
     try {
-      model = await loadConnectorPageModel(routeId, sp.connection_id ?? null);
+      model = await loadSourcePageModel(routeId, sp.connection_id ?? null);
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
         return (
@@ -607,6 +611,12 @@ function practiceSourceApps(demo: string | undefined, { connectionId, connectorI
 function isSourceSettingsUnavailable(error: unknown): boolean {
   return error instanceof ConnectionConfigHttpError && error.status === 400 &&
     (error.code === "connector_instance_inactive" || error.code === "connector_invalid");
+}
+
+/** The page's data with the optional extra, which the technical page does not show and so does not read. */
+export async function loadSourcePageModel(routeId: string, explicitConnectionId?: string | null): Promise<ConnectorPageModel> {
+  const model = await loadConnectorPageModel(routeId, explicitConnectionId);
+  return { ...model, optionalExtra: await loadOptionalExtra(model.manifest, model.connectorId, model.connectorInstanceId ?? model.connectionId, model.sourceBindingKind) };
 }
 
 export async function loadConnectorPageModel(
@@ -727,7 +737,8 @@ export async function loadConnectorPageModel(
     : (summary.display_name ?? "");
 
   return {
-    activeRunId: schedule?.active_run_id ?? null,
+    // A half set-up source has no schedule to name its run, and it can be waiting for a sign-in.
+    activeRunId: schedule?.active_run_id ?? (overview.isRunning ? (overview.lastRun?.run_id ?? null) : null),
     configRevisions,
     configurationUnavailable,
     configuration,
@@ -885,6 +896,7 @@ export function ConnectorPageView({
     connectionLabelSeed,
     manifest,
     manualUploadHref,
+    optionalExtra,
     overview,
     recentRuns,
     schedule,
@@ -1011,7 +1023,7 @@ export function ConnectorPageView({
             <ConnectionDeviceRecoverySteps language={language} connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
           </DeviceSteps> : null : running && pageStatusAction?.kind !== "sync_again" && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
             browserSessionRepairHref,
-            canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true && sourceStatus.seeLastSync !== true),
+            canStartSync: !archived && canOfferSyncNow(source),
             connectionId: connectorInstanceId,
             connectorId,
             credentialUpdateHref,
@@ -1139,6 +1151,7 @@ export function ConnectorPageView({
               topButtonShown={sourceStatus.action?.kind === "repair_sign_in"}
               label={sourceStatus.action?.kind === "repair_sign_in" ? sourceStatus.action.label : savedSecretUpdateLabel(manifestCredentialKind(manifest))}
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
+              extra={optionalExtra && storedCredentialUpdateHref ? { href: storedCredentialUpdateHref, words: extraActionWords(optionalExtra.label, optionalExtra.saved) } : null}
             />
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring && (hasSynced || (deviceSource && !running)) ? <ConnectionDangerZone
@@ -1150,7 +1163,7 @@ export function ConnectorPageView({
               displayName={displayName}
               firstCopy={!hasSynced}
               serviceName={serviceName}
-              credentialKind={manifestCredentialKind(manifest)}
+              credentialKind={source.credential_kind}
               initialDialog={model.initialDialog}
               error={dangerError}
               message={dangerMessage ? "Done." : undefined}
@@ -1168,7 +1181,7 @@ export function ConnectorPageView({
             connectionId={connectionId}
             displayName={displayName}
             serviceName={serviceName}
-            credentialKind={manifestCredentialKind(manifest)}
+            credentialKind={source.credential_kind}
             initialDialog={model.initialDialog}
             error={dangerError}
             message={dangerMessage ? "Done." : undefined}
@@ -1592,16 +1605,37 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
   </>;
 }
 
-function renderConnectorHeaderAction({
+/**
+ * The row's own step, and beside it a plain "Sync now" when a start is on offer and that step is not one. The list's
+ * row menu follows the same rule, so a source never loses every way to sync because of what its row says.
+ */
+function renderConnectorHeaderAction(props: Parameters<typeof renderStatusStep>[0] & { canStartSync: boolean; primaryAction: PrimaryRowAction }) {
+  const step = renderStatusStep(props);
+  const { canStartSync, connectionId, connectorId, displayName, installPromptShown, primaryAction, renderedAction, running, statusAction } = props;
+  // During a source-pressure cooldown the ordinary sync waits; the page keeps
+  // only the named "Force run anyway" override in Sync options.
+  if (!canStartSync || primaryAction.kind !== "sync" || statusStepStartsSync(statusAction, renderedAction)) return step;
+  const plain = <SyncNowButton connectionId={connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Sync now" initialRunning={running} variant="outline" />;
+  return step ? <>{step}{plain}</> : plain;
+}
+
+/** Whether what `renderStatusStep` draws for this step is a button that starts a sync, not a link or a repair. */
+function statusStepStartsSync(statusAction: SourceStatusAction | null, renderedAction: RefRequiredAction | null): boolean {
+  if (statusAction?.kind === "sync_now") return true;
+  if (statusAction?.kind !== "server_cta" && statusAction?.kind !== "retry_first_sync" && statusAction?.kind !== "review_setup" && statusAction?.kind !== "review_result") return false;
+  const owned = renderedAction && renderedAction.audience === "owner" && renderedAction.satisfied_when.kind !== "none" ? renderedAction : null;
+  if (!owned) return statusAction.kind === "retry_first_sync";
+  return owned.kind !== "reauth" && owned.kind !== "add_info";
+}
+
+function renderStatusStep({
   browserSessionRepairHref,
-  canStartSync,
   connectionId,
   connectorId,
   credentialUpdateHref,
   displayName,
   installPromptShown,
   installKey,
-  primaryAction,
   renderedAction,
   running,
   storedCredentialUpdateHref,
@@ -1616,7 +1650,6 @@ function renderConnectorHeaderAction({
   totalRecords: number;
   totalRecordsState?: RefConnectorSummary["total_records_state"] | undefined;
   browserSessionRepairHref: string | null;
-  canStartSync: boolean;
   /** The route's connection id; `resumeSetupConnectionAction` matches on `connection_id`. */
   routeConnectionId: string;
   connectionId: string | null;
@@ -1625,7 +1658,6 @@ function renderConnectorHeaderAction({
   displayName: string;
   installPromptShown: boolean;
   installKey: string;
-  primaryAction: PrimaryRowAction;
   renderedAction: RefRequiredAction | null;
   running: boolean;
   storedCredentialUpdateHref: string | null;
@@ -1707,14 +1739,6 @@ function renderConnectorHeaderAction({
         variant={statusAction.filled ? "default" : "outline"}
       />
     ) : null;
-  }
-  // During a source-pressure cooldown the ordinary sync waits; the page keeps
-  // only the named "Force run anyway" override in Sync options.
-  if ((statusAction === null || statusAction.kind === "update_connector") && canStartSync && primaryAction.kind === "sync") {
-    return <SyncNowButton connectionId={connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Sync now" initialRunning={running} variant="outline" />;
-  }
-  if (statusAction === null && primaryAction.kind === "device_wait") {
-    return null;
   }
   return null;
 }
@@ -2302,7 +2326,10 @@ function CredentialRepairLinks({
   label,
   noun,
   topButtonShown,
+  extra,
 }: {
+  /** Set when the capture is an optional extra: its own page and its own words, never a sign-in to replace. */
+  extra: { href: string; words: string } | null;
   /** The saved secret's one name ("key" or "sign-in details"). */
   noun: string;
   /** The top of the page already offers this step: Manage does not repeat the button. */
@@ -2314,6 +2341,7 @@ function CredentialRepairLinks({
   storedCredentialUpdateHref: string | null;
   hasStaticSecretCredentialUpdate: boolean;
 }) {
+  if (extra && !setupFailed) return revoked ? null : <Row href={extra.href} label="replace-sign-in" name={extra.words} second={extraCopy.storage} />;
   if (setupFailed || topButtonShown) return null;
   return storedCredentialUpdateHref && !revoked && hasStaticSecretCredentialUpdate ? (
     <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. ${recordsKept("en-US")}`} />

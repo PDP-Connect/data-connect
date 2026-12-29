@@ -137,7 +137,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
         : null;
       return <Row
         key={row.kind ?? "records"}
-        name={row.kind === null ? "Some records" : row.name}
+        name={row.kind === null ? (m.total === 0 ? "The records" : "Some records") : row.name}
         second={[reason, next].filter(Boolean).join(" ") || undefined}
         action={retryHref ? <Link className={buttonClass({ tone: "outlined" })} href={retryHref}>Try again</Link> : undefined}
       />;

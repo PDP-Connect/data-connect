@@ -52,6 +52,12 @@ test("the partial-coverage explanation is gated on there being coverage gaps", a
   );
 });
 
+test("partial-gap explanation does not claim records were collected", async () => {
+  const src = await readPageWithoutComments();
+  assert.match(src, /This run reported gaps in what it could copy\./);
+  assert.doesNotMatch(src, /This run collected some of what was asked for/);
+});
+
 test("the no-missing-sources claim is gated on nothing being silently skipped", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(
