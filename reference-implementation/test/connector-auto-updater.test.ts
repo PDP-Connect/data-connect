@@ -28,6 +28,7 @@ import {
   createFileConnectorInstallStore,
   ConnectorNotInstalledError,
   ConnectorSyncRunningError,
+  ConnectorInstallTimeoutError,
   ConnectorUpdateReleaseChangedError,
   UnattendedSwapRefusedError,
 } from "../server/connector-install/index.ts";
@@ -680,6 +681,7 @@ test("a rollback that finds the install lock busy waits for the next round, and 
 for (const [name, busy] of [
   ["the catalog refresh lock is busy", () => new DirectoryLockBusyError(".connector-catalog.lock", "Another connector catalog refresh is in progress.")],
   ["a download check stopped it", () => new ConnectorDownloadRefused("the proxy needs a sign-in", "connector_download_proxy_sign_in")],
+  ["the download took too long", () => new ConnectorInstallTimeoutError(ID, 1000)],
   ["the registry cannot be reached", () => Object.assign(new TypeError("fetch failed"), {})],
 ] as const) {
   test(`an install that fails because ${name} is tried again next round and says nothing meanwhile`, () =>
@@ -1100,7 +1102,7 @@ test("Update all installs only what the classifier would install: a release that
 test("a hold on one release does not stop a newer release: Update all and the console rows read it the same way", () =>
   withWorld(async (w) => {
     const { service, state } = await installedV1ThenPublish(w);
-    await state.mutate(ID, (s) => ({ ...s, held: { at: new Date(w.clock).toISOString(), digest: digestOf(2), fromDigest: digestOf(1), kinds: [], reason: "unknown" as const, version: "1.1.0" } }));
+    await state.mutate(ID, (s) => ({ ...s, held: { at: new Date(w.clock).toISOString(), digest: digestOf(2), fromDigest: digestOf(1), kinds: [], reason: "unknown" as const, rule: UPDATE_RULE, version: "1.1.0" } }));
     w.manifests.set(digestOf(3), manifestV("1.2.0"));
     w.catalog = [entryFor(3, "1.2.0")];
     // The console's rule, applied to the very same recorded hold.

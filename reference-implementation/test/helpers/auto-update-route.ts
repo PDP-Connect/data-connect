@@ -9,6 +9,7 @@ import {
   type ConnectorAutoUpdateState,
   isSkippedDigest,
 } from "../../server/connector-install/auto-update-state.ts";
+import { UPDATE_RULE } from "../../server/connector-install/update-classifier.ts";
 import { mountOwnerConnectorInstall } from "../../server/routes/owner-connector-install.ts";
 
 type Payload = {
@@ -138,7 +139,7 @@ export async function assertStoredAutoUpdateTimes(store: AutoUpdateStateStore, p
   await Promise.all(inputs.map(async ({ name, at, readable }) => {
     const id = `${prefix}_display_${name}`;
     const state: ConnectorAutoUpdateState = {
-      failedAttempt: { at, digest: newDigest, fromDigest: oldDigest, version: "2" },
+      failedAttempt: { at, digest: newDigest, fromDigest: oldDigest, rule: UPDATE_RULE, version: "2" },
       maybeCause: { at, digest: newDigest },
       phase: { ...phase, evidence: { source: { ...phase.evidence.source, startedAt: at } }, updatedAt: at },
       skipped: [{ at, digest: oldDigest, version: "1" }],

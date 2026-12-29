@@ -26,9 +26,10 @@ import { isDeepStrictEqual } from "node:util";
 
 /**
  * The number of this rule. A held or failed update records it, and one recorded under another number is judged again.
- * Raise it whenever `classifyUpdate` can answer differently for the same two manifests.
+ * Raise it whenever `classifyUpdate` can answer differently for the same two manifests, and after a repair of a fault
+ * that refused good updates.
  */
-export const UPDATE_RULE = 2;
+export const UPDATE_RULE = 3;
 
 export type UpdateHoldReason =
   /** The update removes a stream or a field. */
