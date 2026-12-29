@@ -140,8 +140,8 @@ const MANIFEST = withFixtureSourceDeclaration(
 const SCHEDULED_POLICY = projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" });
 
 // `maxRunWallClockMs` is a RESETTABLE no-progress allowance, not a total-run
-// budget: `createAttemptWatchdog`'s `markProgress` re-arms the timer on
-// advancing counts (run-executor.ts `arm()`), and a `local_only_phase_started`
+// budget: `createAttemptWatchdog`'s `markProgress` re-arms the timer on every
+// PROGRESS message (run-executor.ts `arm()`), and a `local_only_phase_started`
 // boundary replaces it with a ceiling of four allowances.
 //
 // These tests do not race that allowance against the clock. Process startup,
@@ -820,7 +820,8 @@ test(
     // phase_boundary signal, not merely "the connector kept emitting
     // PROGRESS", that replaces the primary budget. This connector DOES emit a
     // plain "ready" PROGRESS, so that distinction is exercised rather than
-    // assumed: a plain message leaves the primary deadline in place.
+    // assumed: a plain PROGRESS re-arms the primary budget, it does not
+    // replace it with the local-only ceiling.
     const { armedDelayMs, record } = await runHangingConnectorUntilWatchdogFires(ctx, 5);
 
     assert.equal(armedDelayMs, WALL_CLOCK_BUDGET_MS);

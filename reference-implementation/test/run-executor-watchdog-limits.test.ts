@@ -89,7 +89,7 @@ test("a phase boundary on an armed watchdog latches exactly once", () => {
   }
 });
 
-test("only higher stream counts or more accepted records renew a direct run", (t) => {
+test("text-only progress keeps a healthy long import running", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const watchdog = createAttemptWatchdog(100, {
     setTimeout(callback, ms) {
@@ -98,30 +98,12 @@ test("only higher stream counts or more accepted records renew a direct run", (t
     },
   });
   t.after(() => watchdog.clear());
-  for (const message of [
-    { type: "PROGRESS", stream: "items", count: 10 },
-    { type: "PROGRESS", stream: "items", count: 11 },
-    { type: "PROGRESS", stream: "other", count: 1 },
-    { type: "ingest", total_records_flushed: 20 },
-    { type: "ingest", total_records_flushed: 21 },
-  ]) {
+  for (let page = 1; page <= 10; page++) {
     t.mock.timers.tick(90);
-    assert.equal(watchdog.timedOut(), false, "an advancing import can outlive many budgets");
+    const message = { type: "PROGRESS", message: `Reading page ${page}`, phase_boundary: "reading" };
     watchdog.markProgress(message);
+    assert.equal(watchdog.timedOut(), false);
   }
-  for (const message of [
-    { type: "PROGRESS", stream: "items", count: 0 },
-    { type: "PROGRESS", stream: "items", count: 11 },
-    { type: "PROGRESS", stream: "other", count: 1, total: 42 },
-    { type: "ingest", total_records_flushed: 21 },
-    { type: "ingest_retry", attempt: 100 },
-    { type: "PROGRESS", message: "retrying again" },
-    { type: "stderr", message: "busy" },
-  ]) {
-    t.mock.timers.tick(14);
-    watchdog.markProgress(message);
-  }
-  assert.equal(watchdog.signal.aborted, false);
-  t.mock.timers.tick(2);
-  assert.equal(watchdog.signal.reason, "run_timed_out");
+  t.mock.timers.tick(101);
+  assert.equal(watchdog.timedOut(), true);
 });

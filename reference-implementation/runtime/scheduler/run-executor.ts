@@ -137,8 +137,8 @@ export interface RunExecutorDeps {
   onConnectorSpawnedForTest?: (pid: number) => void;
   /** Test-only clock seam for retry backoff; production keeps the configured delay. */
   retryBackoffForTest?: (ms: number) => Promise<void>;
-  /** Test-only observer after the watchdog inspects each progress message. */
-  onProgressForTest?: (message: unknown) => void;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
   onRunComplete: RunCompleteHandler;
   /** `recoveryOnly`: the run only fetched left-over details, so its end is not the anchor of the next slot. */
   persistLastRunTime: (
@@ -286,6 +286,17 @@ function narrowState(state: unknown): Record<string, unknown> | null {
   return null;
 }
 
+// `onProgress` is typed `unknown` at this boundary (see RunConnectorCall);
+// only `phase_boundary` is read from it, so narrowing is intentionally this
+// narrow rather than casting the whole payload to a wider connector-message type.
+function extractPhaseBoundary(msg: unknown): { phase_boundary?: string } | undefined {
+  const record = narrowState(msg);
+  if (!record || typeof record.phase_boundary !== "string") {
+    return;
+  }
+  return { phase_boundary: record.phase_boundary };
+}
+
 function displayNameForScheduledConnector(manifest: SchedulerManifest, connectorId: string): string {
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   return typeof manifest?.display_name === "string" && manifest.display_name.trim()
@@ -364,7 +375,12 @@ interface RunConnectorCall {
   ingestRetrySleep?: (ms: number) => Promise<void>;
   manifest: SchedulerManifest;
   onInteraction: InteractionHandler;
-  // The runtime reports accepted batches as well as connector progress and diagnostics.
+  // `runtime/index.ts` (still JS) always calls this with the connector's raw
+  // PROGRESS payload, typed `unknown` here to match RuntimeRunConnectorOptions
+  // (runtime/index.d.ts). `msg.phase_boundary` (see
+  // connector-protocol-phase-boundary.d.ts) is the only field this layer
+  // reads from it, via the watchdog wrapper in createActiveRunAttemptLease,
+  // which narrows before use.
   onProgress: (msg?: unknown) => void;
   onStarted?: (run: { run_id?: string | null; scenario_id?: string | null; trace_id?: string | null }) => void;
   onConnectorSpawnedForTest?: (pid: number) => void;
@@ -447,7 +463,7 @@ interface AttemptWatchdog {
   cancel: () => void;
   clear: () => void;
   /**
-   * Called on every runtime update. A PROGRESS message can carry the
+   * Called on every PROGRESS message. `extra` carries the connector's
    * `phase_boundary` marker (see connector-protocol-phase-boundary.d.ts) when
    * present — used to detect the local-only-phase transition below. Returns
    * `true` exactly once, on the call that latches the local-only phase, so
@@ -458,7 +474,7 @@ interface AttemptWatchdog {
    * run exceed its ceiling could not tell "legitimately local-only" from
    * "the watchdog failed".
    */
-  markProgress: (message?: unknown) => boolean;
+  markProgress: (extra?: { phase_boundary?: string }) => boolean;
   readonly signal: AbortSignal;
   timedOut: () => boolean;
 }
@@ -504,26 +520,6 @@ export function createAttemptWatchdog(
   // ingest killed by this timer after slackdump's own external walk had
   // already finished).
   let localOnlyPhase = false;
-
-  // Counts belong to a stream. A page repeating, or a counter oscillating
-  // between two pages, must not buy another budget. Ingest is cumulative
-  // across the run and lets connectors without progress counts keep working.
-  const highestCount = new Map<string | null, number>();
-  let accepted = 0;
-  function advanced(event: Record<string, unknown>): boolean {
-    if (event.type === "ingest") {
-      const total = event.total_records_flushed;
-      if (typeof total !== "number" || !Number.isFinite(total) || total <= accepted) return false;
-      accepted = total;
-      return true;
-    }
-    const { count, stream } = event;
-    if (event.type !== "PROGRESS" || typeof count !== "number" || !Number.isFinite(count)) return false;
-    const key = typeof stream === "string" ? stream : null;
-    if (count <= (highestCount.get(key) ?? 0)) return false;
-    highestCount.set(key, count);
-    return true;
-  }
 
   const arm = () => {
     if (!isBoundedWallClock(maxRunWallClockMs) || timedOut || localOnlyPhase || cancellation.signal.aborted) {
@@ -571,8 +567,7 @@ export function createAttemptWatchdog(
       cancelTimer?.();
       cancelTimer = null;
     },
-    markProgress(message) {
-      const extra = narrowState(message);
+    markProgress(extra) {
       if (extra?.phase_boundary === "local_only_phase_started" && !localOnlyPhase && canSuppressPrimaryBudget()) {
         localOnlyPhase = true;
         cancelTimer?.();
@@ -580,7 +575,7 @@ export function createAttemptWatchdog(
         // TRUE only on the latching call — the caller emits the durable trace.
         return true;
       }
-      if (extra && !localOnlyPhase && advanced(extra)) arm();
+      arm();
       return false;
     },
     signal: cancellation.signal,
@@ -1274,7 +1269,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       blobUploadToken: null,
       cancelSignal: watchdog.signal,
       onProgress: (msg) => {
-        const suppressedWallClock = watchdog.markProgress(msg);
+        const suppressedWallClock = watchdog.markProgress(extractPhaseBoundary(msg));
         if (suppressedWallClock) {
           emitLocalOnlyPhaseLatchedEvent(
             connectorId,
@@ -1287,7 +1282,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         }
         originalOnProgress(msg);
         try {
-          deps.onProgressForTest?.(msg);
+          deps.onProgressForTest?.();
         } catch {
           // A test observer cannot change scheduler behavior.
         }

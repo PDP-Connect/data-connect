@@ -486,8 +486,8 @@ export interface SchedulerOptions {
   dispatchLivenessTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
   /** Test-only runtime ingest backoff; production keeps the runtime's real delay. */
   ingestRetrySleepForTest?: (ms: number) => Promise<void>;
-  /** Test-only observer after the watchdog inspects each progress message. */
-  onProgressForTest?: (message: unknown) => void;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
   /** Test-only watchdog timer seam; production keeps the executor's Node timer. */
   watchdogTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
   /** Test-only notification when a directly launched connector child has spawned. */
@@ -550,8 +550,9 @@ export interface SchedulerOptions {
    * whitespace-only `PDPP_MAX_RUN_WALL_CLOCK_MS` is treated as UNSET (falls
    * to the four-hour default), never as `0` -- `Number("")` coerces to `0`,
    * and this budget treats `0` as "disabled," so a blank env var must not
-   * silently disable the watchdog. Higher per-stream counts and increases
-   * in the number of accepted records renew the budget. Managed browser-surface runs route through
+   * silently disable the watchdog. Valid connector progress resets the
+   * budget, so long-running attempts are allowed when they continue
+   * publishing progress. Managed browser-surface runs route through
    * controller.runNow and use the controller watchdog.
    */
   maxRunWallClockMs?: number;

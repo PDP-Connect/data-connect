@@ -62,7 +62,6 @@ export interface DailySlotHistoryRow {
 
 export interface DailySlotPlan {
   readonly mode: "waiting" | "stopped";
-  readonly stopReason?: "veto_or_unknown";
   readonly intervalMs: number;
   readonly count: number;
   readonly nextAt: string | null;
@@ -102,7 +101,7 @@ export function planDailySlot(input: {
   const count = marker?.count ?? 0;
   const nextCount = lastRun?.marker ? count : count + 1;
   const intervalMs = Math.max(baseIntervalMs, DAILY_SLOT_INTERVAL_MS * (nextCount > DAILY_SLOT_LIMIT ? 7 : 1));
-  const stopped: DailySlotPlan = { intervalMs, mode: "stopped", stopReason: "veto_or_unknown", count, nextAt: null, failureClass, reservation: null };
+  const stopped: DailySlotPlan = { intervalMs, mode: "stopped", count, nextAt: null, failureClass, reservation: null };
   if (!lastRun || !isFailedRunStatus(lastRun.status) || lastRun.ordinaryRead !== true) return marker ? stopped : null;
   if (!lastRun.runId) return stopped;
   const ended = Date.parse(lastRun.completedAt ?? lastRun.startedAt ?? "");

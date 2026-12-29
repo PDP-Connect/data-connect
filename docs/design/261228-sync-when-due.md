@@ -22,11 +22,12 @@ can also stop the schedule, without that explanation.
 - Spread automatic starts after boot or sleep. Never wait for another run
   to finish. A browser wait stays due and gets one history entry until a
   real attempt breaks the wait.
-- A direct run can take hours. Renew its watchdog on a higher per-stream
-  progress count or an increase in the runtime's accepted record total.
-  Repeated messages, retries and diagnostics cannot keep a run alive.
-  A connector that keeps increasing a false count is indistinguishable from
-  an advancing one before the first records arrive.
+- A long archive or download may report only text. Keep the existing
+  inactivity timer. Before detecting loops, connectors need to report a
+  run-wide counter of completed work that never resets between streams
+  or phases. Include bytes saved during long transfers and pages processed
+  before the first upload. Repeating a message or retrying the same work
+  must leave the counter unchanged.
 
 ## Evidence and model
 

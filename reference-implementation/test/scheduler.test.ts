@@ -1541,11 +1541,7 @@ test("scheduler progress watchdog allows long direct runs that keep reporting pr
       ],
       getState: async () => null,
       maxRunWallClockMs: 2000,
-      // Simulate time between connector pages. Setup, stderr and terminal
-      // accounting can also report events without another page taking time.
-      onProgressForTest: (message) => {
-        if ((message as { type?: string })?.type === "PROGRESS") watchdog.advance(1500);
-      },
+      onProgressForTest: () => watchdog.advance(1500),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl,

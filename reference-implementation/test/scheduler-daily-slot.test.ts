@@ -65,7 +65,7 @@ test("durable reservation count and wall-clock bounds survive repeated ticks, re
   const weekly = plan([after,lastMarker],START+8*DAY+1000)?.reservation;
   assert.equal(weekly?.count,8);
   assert.equal(readDailySlotStart(weekly)?.count,8);
-  assert.equal(plan([failed(DAY+1000,{ordinaryRead:false}),lastMarker])?.stopReason,"veto_or_unknown");
+  assert.equal(plan([failed(DAY+1000,{ordinaryRead:false}),lastMarker])?.mode,"stopped");
   assert.equal(plan([failed(DAY+1000,{triggerKind:"manual",status:"succeeded",ordinaryRead:false}),lastMarker],START+2*DAY,DAY,false),null);
   const manualFailure = failed(DAY+1000,{triggerKind:"manual"});
   assert.equal(plan([manualFailure,lastMarker],START+3*DAY)?.reservation?.count,1);
