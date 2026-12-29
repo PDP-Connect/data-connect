@@ -1,0 +1,206 @@
+{
+	"protocol_version": "0.1.0",
+	"connector_id": "https://registry.pdpp.dev/connectors/twitter-archive",
+	"source": {
+		"id": "https://registry.pdpp.dev/sources/twitter_archive",
+		"display": {
+			"name": "X"
+		}
+	},
+	"connector_key": "twitter-archive",
+	"manifest_uri": "https://registry.pdpp.dev/connectors/twitter-archive",
+	"version": "0.1.43",
+	"display_name": "X",
+	"brand": {
+		"icon": "icon.svg",
+		"background_color": "#000000"
+	},
+	"runtime_requirements": {
+		"bindings": {
+			"filesystem": {
+				"required": true
+			}
+		},
+		"environment_variables": ["TWITTER_ARCHIVE_DIR"]
+	},
+	"setup": {
+		"manual_or_upload": {
+			"label": "X (Twitter) archive",
+			"description": "Request your data archive from X, then put its unzipped data folder in the import folder.",
+			"acquisition_methods": [
+				{
+					"label": "Request your archive from X",
+					"platform": "web",
+					"posture": "primary",
+					"detail": "On x.com open Settings and privacy > Your account > Download an archive of your data, confirm it is you, and request the archive. Download the .zip when X tells you it is ready.",
+					"help_url": "https://x.com/settings/download_your_data"
+				},
+				{
+					"label": "Unzip it into the import folder",
+					"platform": "device",
+					"posture": "primary",
+					"detail": "Unzip the download and put its data folder, which holds tweets.js, in the import folder."
+				}
+			],
+			"import_dir_env_var": "TWITTER_ARCHIVE_DIR",
+			"help_text": "X has no account API this source can use. It reads the archive you request yourself from the import folder."
+		}
+	},
+	"capabilities": {
+		"human_interaction": [],
+		"refresh_policy": {
+			"recommended_mode": "manual",
+			"interaction_posture": "manual_action_likely",
+			"rate_limit_sensitivity": "low",
+			"bot_detection_sensitivity": "low",
+			"background_safe": false,
+			"rationale": "Twitter/X archive must be requested from the platform; refresh cannot run in the background."
+		},
+		"public_listing": {
+			"tier": "development",
+			"rationale": "Imports your posts and direct messages from the archive file you download from X."
+		}
+	},
+	"streams": [
+		{
+			"name": "tweets",
+			"required": true,
+			"description": "Tweets (posts) authored by the user.",
+			"display": {
+				"label": "Your tweets",
+				"detail": "Tweet text, timestamps, reply/retweet/quote relationships, media counts."
+			},
+			"semantics": "mutable_state",
+			"schema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"text": {
+						"type": ["string", "null"],
+						"x_pdpp_role": "primary-title"
+					},
+					"created_at": {
+						"type": "string",
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
+					},
+					"favorite_count": {
+						"type": ["integer", "null"]
+					},
+					"retweet_count": {
+						"type": ["integer", "null"]
+					},
+					"in_reply_to_status_id": {
+						"type": ["string", "null"]
+					},
+					"in_reply_to_screen_name": {
+						"type": ["string", "null"]
+					},
+					"lang": {
+						"type": ["string", "null"]
+					},
+					"media_count": {
+						"type": ["integer", "null"]
+					},
+					"url_count": {
+						"type": ["integer", "null"]
+					}
+				},
+				"required": ["id", "created_at"]
+			},
+			"primary_key": ["id"],
+			"cursor_field": "created_at",
+			"consent_time_field": "created_at",
+			"selection": {
+				"fields": true,
+				"resources": true
+			},
+			"incremental": true,
+			"query": {
+				"search": {
+					"lexical_fields": ["text"],
+					"semantic_fields": ["text"]
+				},
+				"range_filters": {
+					"created_at": ["gte", "gt", "lte", "lt"]
+				},
+				"aggregations": {
+					"count": true,
+					"group_by_time": ["created_at"],
+					"group_by": ["lang"]
+				}
+			},
+			"coverage_strategy": "snapshot_import_receipt",
+			"freshness_strategy": "manual_as_of"
+		},
+		{
+			"name": "direct_messages",
+			"required": true,
+			"description": "Direct messages to/from the user.",
+			"display": {
+				"label": "Your DMs",
+				"detail": "Sender, recipient, timestamp, text per DM."
+			},
+			"semantics": "mutable_state",
+			"schema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"conversation_id": {
+						"type": ["string", "null"]
+					},
+					"sender_id": {
+						"type": ["string", "null"]
+					},
+					"recipient_id": {
+						"type": ["string", "null"]
+					},
+					"created_at": {
+						"type": "string",
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
+					},
+					"text": {
+						"type": ["string", "null"],
+						"x_pdpp_role": "primary-title"
+					}
+				},
+				"required": ["id", "created_at"]
+			},
+			"primary_key": ["id"],
+			"cursor_field": "created_at",
+			"consent_time_field": "created_at",
+			"selection": {
+				"fields": true,
+				"resources": true
+			},
+			"incremental": true,
+			"query": {
+				"search": {
+					"lexical_fields": ["text"],
+					"semantic_fields": ["text"]
+				},
+				"range_filters": {
+					"created_at": ["gte", "gt", "lte", "lt"]
+				},
+				"aggregations": {
+					"count": true,
+					"group_by_time": ["created_at"]
+				}
+			},
+			"coverage_strategy": "snapshot_import_receipt",
+			"freshness_strategy": "manual_as_of"
+		}
+	],
+	"reason_display_messages": {
+		"archive_incomplete": "Some posts were not read: files are missing, or the folder holds more than one archive. Put one complete archive in the folder.",
+		"archive_malformed": "A file of the export archive is damaged. What could be read was imported. Download the archive again to get the rest.",
+		"archive_unreadable_rows": "Some export entries could not be read",
+		"archive_not_found": "We couldn't find an export archive to read",
+		"invalid_record": "We skipped archive entries that could not be read"
+	}
+}

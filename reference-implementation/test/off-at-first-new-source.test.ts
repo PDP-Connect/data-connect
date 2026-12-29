@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { leaveNewStreamsOff } from "../server/connector-install/new-streams-off.ts";
 import { resolveRunSettings } from "../server/connector-run-config.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -88,6 +89,14 @@ async function scenario({ addSource, register }: Backend): Promise<void> {
   await register(manifest({}));
   await addSource("second", { displayName: "later" });
   assert.deepEqual(await leftOut("second"), ["tool_calls"], "only the owner changes a source that exists");
+
+  // An update that ADDS a stream marked off leaves it off for the sources that exist, beside what each already chose.
+  const withAdded = JSON.parse(manifest({})) as { streams: Record<string, unknown>[] };
+  withAdded.streams.push({ name: "raw_output", selected_by_default: false });
+  await leaveNewStreamsOff(CONNECTOR, JSON.parse(manifest({})), withAdded);
+  assert.deepEqual(await leftOut("before"), ["raw_output"]);
+  assert.deepEqual(await leftOut("new"), ["raw_output"], "the owner's earlier choice stays");
+  assert.deepEqual((await leftOut("second")).sort(), ["raw_output", "tool_calls"]);
 }
 
 test("SQLite: a new source starts without the streams marked as off at first", async () => {

@@ -88,7 +88,7 @@ async function projectAutoUpdate(service: ConnectorInstallService, caller: strin
         ? { at: state.failedAttempt.at, digest: state.failedAttempt.digest, version: state.failedAttempt.version }
         : null,
       held: state.held
-        ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.reason, version: state.held.version }
+        ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.why ?? state.held.reason, version: state.held.version }
         : null,
       may_be_cause: state.maybeCause ? { affects_you: ownedBy(state.maybeCause.ownerSubjectIds), at: state.maybeCause.at } : null,
       // `skipped` is the newest skipped release (the one the sentences date); `skipped_digests` is the whole set.

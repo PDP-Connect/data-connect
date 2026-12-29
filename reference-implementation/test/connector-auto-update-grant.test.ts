@@ -201,7 +201,7 @@ test("a grant's reads still succeed after a declaration-only update installs on 
     syncs.push({ runId: "run_1", sourceId: instance, startedAt: new Date(Date.now() + 1000).toISOString(), status: "succeeded" });
     await updater.runOnce();
     // A renamed stream is held, never installed on its own.
-    entries.splice(0, 1, publish("2.0.0", (m) => { m.streams[0].name = "grant_items_renamed"; }));
+    entries.splice(0, 1, publish("1.1.0", (m) => { m.streams[0].name = "grant_items_renamed"; }));
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["held"]);
     assert.equal((await service.status())[0]?.version, "1.1.0");
     assert.equal((await read()).status, 200);

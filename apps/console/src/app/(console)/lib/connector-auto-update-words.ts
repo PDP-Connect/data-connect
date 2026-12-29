@@ -11,6 +11,9 @@ import { midSentenceKind } from "./source-record-label.ts";
 import type { HeldUpdateView } from "./connector-auto-update-contract.ts";
 
 export const AUTO_UPDATE_SWITCH_LABEL = "Install updates on their own";
+/** Under the switch: what still waits when it is on. */
+export const AUTO_UPDATE_SWITCH_HINT =
+  "Updates that need you to sign in, ask for new access, stop copying something, or are a new major version wait for you.";
 export const AUTO_UPDATE_SWITCH_FAILED = "Couldn’t change this setting. Try again.";
 
 /** The button under a held update. */
@@ -45,9 +48,9 @@ function joinKinds(kinds: readonly string[], source: string): string {
 }
 
 /**
- * "An update for <service> needs you: it <asks you to sign in again / will copy <new kind> too / stops copying <kind>>."
+ * "An update for <service> needs you: it <asks you to sign in again / stops copying <kind> / is a new major version>."
  * One reason per line, the one the person will feel (the server picks it: removal, then signing in again, then
- * different access, then a new kind, then a change it cannot place).
+ * different access, then new record names, then another publisher, then a new major version, then a change it cannot place).
  */
 export function heldUpdateSentence(source: string, held: Pick<HeldUpdateView, "kinds" | "reason">): string {
   const kinds = joinKinds(held.kinds, source);
@@ -56,7 +59,10 @@ export function heldUpdateSentence(source: string, held: Pick<HeldUpdateView, "k
     permissions: `asks for different access to your ${source} account`,
     removed_streams: kinds ? `stops copying ${kinds}` : "stops copying some of your data",
     sign_in: "asks you to sign in again",
-    unknown: "changes how it copies your data, so DataConnect is asking first",
+    different_publisher: "comes from a different publisher",
+    new_major_version: "is a new major version",
+    renames_records: "gives the records it copies new names",
+    unknown: "has a change DataConnect can’t check on its own",
   }[held.reason];
   return `${needsYouOf(`An update for ${source}`)}: it ${ending}.`;
 }

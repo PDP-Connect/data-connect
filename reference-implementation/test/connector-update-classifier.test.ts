@@ -16,7 +16,7 @@ import test from "node:test";
 // @ts-expect-error The tools package ships this module without types.
 import { buildSourceDeclaration, serializeSourceDeclaration } from "../node_modules/@opendatalabs/data-connectors-tools/packages/connector-installer-core/source-declaration.mjs";
 import { catalogManifest } from "../server/connector-install/index.ts";
-import { classifyUpdate } from "../server/connector-install/update-classifier.ts";
+import { classifyUpdate, updateHoldReasons } from "../server/connector-install/update-classifier.ts";
 
 interface ManifestStream extends Record<string, unknown> {
   description: string;
@@ -42,6 +42,10 @@ interface Manifest extends Record<string, unknown> {
   streams: ManifestStream[];
   version: string;
 }
+
+const AUTO = { action: "auto" };
+const UNKNOWN = { action: "hold", kinds: [], reason: "unknown" };
+const heldFor = (reason: string) => ({ ...UNKNOWN, reason });
 
 function streamAt(manifest: Manifest, index: number): ManifestStream {
   const stream = manifest.streams[index];
@@ -75,36 +79,20 @@ test("a declaration-only edit of real amazon 0.2.18 (stream label and detail, re
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
 });
 
-test("a public listing tier change alone does not hold an update to an existing connector", () => {
-  const withTier = (tier: string) => edited("amazon-0.2.18", (m) => {
-    m.capabilities = { ...m.capabilities, public_listing: { tier } };
-  });
-  const before = withTier("supported");
-  for (const tier of ["preview", "development"]) {
-    assert.deepEqual(classifyUpdate(before, withTier(tier)), { action: "auto" });
+test("a change of what a connector says about itself (listing, refresh advice, moved start date) installs", () => {
+  for (const capability of [
+    { public_listing: { tier: "preview" } },
+    { refresh_policy: { recommended_mode: "manual" } },
+    { handles_moved_start_date: true },
+    { human_interaction: ["otp"] },
+  ]) {
+    const after = edited("amazon-0.2.18", (m) => {
+      m.capabilities = { ...m.capabilities, ...capability };
+    });
+    assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), AUTO, JSON.stringify(capability));
   }
-  assert.deepEqual(classifyUpdate(before, withTier("unrecognized-tier")), {
-    action: "hold",
-    kinds: [],
-    reason: "unknown",
-  });
-  const withOtherListingChange = withTier("development");
-  withOtherListingChange.capabilities!.public_listing = { tier: "development", other: true };
-  assert.deepEqual(classifyUpdate(before, withOtherListingChange), {
-    action: "hold",
-    kinds: [],
-    reason: "unknown",
-  });
 });
 
-test("saying that the connector handles a moved start date does not hold an update to an existing connector", () => {
-  const saying = (value: unknown) => edited("amazon-0.2.18", (m) => {
-    m.capabilities = { ...m.capabilities, handles_moved_start_date: value };
-  });
-  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), saying(true)), { action: "auto" });
-  assert.deepEqual(classifyUpdate(saying(true), released("amazon-0.2.18")), { action: "auto" });
-  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), saying("yes")), { action: "hold", kinds: [], reason: "unknown" });
-});
 
 test("a field added to a stream of real amazon 0.2.18 keeps every grant's access, so it installs on its own", () => {
   const after = edited("amazon-0.2.18", (m) => {
@@ -155,12 +143,8 @@ test("a new browser permission on real amazon 0.2.18 (minimal edit) is held for 
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "permissions" });
 });
 
-test("real pair: chatgpt 0.2.35 to 0.2.37 adds a stream, so it is held and names the new kind", () => {
-  assert.deepEqual(classifyUpdate(released("chatgpt-0.2.35"), released("chatgpt-0.2.37")), {
-    action: "hold",
-    kinds: ["Your ChatGPT plan"],
-    reason: "new_streams",
-  });
+test("real pair: chatgpt 0.2.35 to 0.2.37 adds a new kind of data, so it installs on its own", () => {
+  assert.deepEqual(classifyUpdate(released("chatgpt-0.2.35"), released("chatgpt-0.2.37")), AUTO);
 });
 
 test("real pair: chatgpt 0.2.37 to 0.2.35 removes a stream, so it is held and names the removed kind", () => {
@@ -190,102 +174,150 @@ test("removal outranks every other change: a removal together with a sign-in cha
   assert.equal((classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason, "removed_streams");
 });
 
-test("a field removed from a stream of real amazon 0.2.18 (minimal edit) is held: it cannot be told apart from a lost field", () => {
+test("a field removed from a stream of real amazon 0.2.18 (minimal edit) is held: the update stops copying it", () => {
   const after = edited("amazon-0.2.18", (m) => {
     delete streamAt(m, 0).schema.properties[Object.keys(streamAt(m, 0).schema.properties)[1] as string];
   });
-  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "unknown" });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "hold", kinds: [], reason: "removed_streams" });
 });
 
-test("a changed primary key on real amazon 0.2.18 (minimal edit) is held", () => {
-  const after = edited("amazon-0.2.18", (m) => {
-    streamAt(m, 0).primary_key = [...streamAt(m, 0).primary_key, "extra"];
+test("changed semantics, query, keys, field types and compaction of real amazon 0.2.18 (minimal edits) install", () => {
+  const before = released("amazon-0.2.18");
+  for (const edit of [
+    (m: Manifest) => { streamAt(m, 0).semantics = "mutable_state"; },
+    (m: Manifest) => { streamAt(m, 0).query = { search: { lexical_fields: ["x"] } }; },
+    (m: Manifest) => { streamAt(m, 0).primary_key = [...streamAt(m, 0).primary_key, "extra"]; },
+    (m: Manifest) => { streamAt(m, 0).required = true; },
+    (m: Manifest) => { streamAt(m, 0).compaction_fingerprint = { exclude_keys: ["x"] }; },
+    (m: Manifest) => { streamAt(m, 0).relationships = [{ name: "invented", stream: "orders" }]; },
+    (m: Manifest) => { streamAt(m, 0).consent_time_field = "another_field"; },
+    (m: Manifest) => { streamAt(m, 0).coverage_strategy = "changed"; },
+    (m: Manifest) => {
+      const [name] = Object.keys(streamAt(m, 0).schema.properties);
+      streamAt(m, 0).schema.properties[String(name)] = { type: "integer" };
+    },
+    (m: Manifest) => { m.profiles = [{ name: "changed" }]; },
+    (m: Manifest) => { m.mobile = { pageshim: { login_url: "https://example.test" } }; },
+  ]) {
+    assert.deepEqual(classifyUpdate(before, edited("amazon-0.2.18", edit)), AUTO, edit.toString());
+  }
+});
+
+test("real pairs: steam, jellyfin, google-maps, twitter-archive and chatgpt updates within a major version install", () => {
+  for (const [from, to] of [
+    ["steam-0.1.33", "steam-0.1.44"],
+    ["jellyfin-0.2.29", "jellyfin-0.2.42"],
+    ["google-maps-0.1.34", "google-maps-0.1.41"],
+    ["twitter-archive-0.1.42", "twitter-archive-0.1.43"],
+    ["chatgpt-0.3.35", "chatgpt-0.3.52"],
+  ] as const) {
+    assert.deepEqual(classifyUpdate(released(from), released(to)), AUTO, to);
+    assert.deepEqual(classifyUpdate(installed(released(from)), installed(released(to))), AUTO, `installed ${to}`);
+  }
+});
+
+test("a new major version waits", () => {
+  const major = edited("amazon-0.2.18", (m) => {
+    m.version = "1.0.0";
   });
-  assert.equal((classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason, "unknown");
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), major), heldFor("new_major_version"));
+  const unreadable = edited("amazon-0.2.18", (m) => {
+    m.version = "next";
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), unreadable), UNKNOWN);
 });
 
-test("when it cannot tell, it holds: a changed source identity, a manifest with no stream list, and non-manifests", () => {
+test("another source, connector name or publisher waits, also when only the declaration says it", () => {
+  const before = installed(released("amazon-0.2.18"));
   const moved = edited("amazon-0.2.18", (m) => {
     m.source.id = "https://registry.pdpp.dev/sources/amazon-other";
   });
+  const renamed = edited("amazon-0.2.18", (m) => {
+    m.connector_key = "amazon-other";
+  });
+  for (const after of [moved, renamed]) {
+    assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), heldFor("different_publisher"));
+  }
+  const declaration = before.source_declaration as Record<string, unknown>;
+  for (const other of [
+    { publisher: { id: "https://example.test/other" } },
+    { source: { kind: "connector", id: "https://registry.pdpp.dev/sources/amazon-other" } },
+  ]) {
+    const after = { ...before, source_declaration: { ...declaration, ...other } };
+    assert.deepEqual(classifyUpdate(before, after), heldFor("different_publisher"), JSON.stringify(other));
+  }
+});
+
+test("an update that names records differently waits", () => {
+  const renumbered = edited("amazon-0.2.18", (m) => {
+    m.capabilities = { ...m.capabilities, record_identity: { generation: 2 } };
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), renumbered), heldFor("renames_records"));
+});
+
+test("a new scope or address of a sign-in waits for access, a new kind or required value of it for sign-in", () => {
+  const auth = (value: Record<string, unknown>) => edited("amazon-0.2.18", (m) => {
+    m.capabilities = { ...m.capabilities, auth: value };
+  });
+  const before = auth({ kind: "oauth", scopes: ["read"], token_url: "https://a.test", required: ["TOKEN"] });
+  const reasonOf = (change: Record<string, unknown>) =>
+    (classifyUpdate(before, auth({ ...(before.capabilities?.auth as object), ...change })) as { reason?: string }).reason;
+  assert.equal(reasonOf({ scopes: ["read", "write"] }), "permissions");
+  assert.equal(reasonOf({ token_url: "https://b.test" }), "permissions");
+  assert.equal(reasonOf({ kind: "env" }), "sign_in");
+  assert.equal(reasonOf({ required: ["TOKEN", "SECOND"] }), "sign_in");
+  assert.equal(reasonOf({ required: [] }), undefined);
+  assert.equal(reasonOf({ provider_identity_label: "Said another way" }), undefined);
+});
+
+test("when it cannot tell, it holds: a manifest with no stream list and non-manifests", () => {
   const noStreams = edited("amazon-0.2.18", (m) => {
     Reflect.deleteProperty(m, "streams");
   });
-  for (const after of [moved, noStreams, null, "x", [], {}]) {
+  for (const after of [noStreams, null, "x", [], {}]) {
     assert.equal(classifyUpdate(released("amazon-0.2.18"), after).action, "hold");
   }
   assert.equal(classifyUpdate(undefined, released("amazon-0.2.18")).action, "hold");
 });
 
-test("precedence is explicit and one reason is given: removal, then sign-in, then permissions, then new kind, then unplaceable", async () => {
-  const { HOLD_PRECEDENCE } = await import("../server/connector-install/update-classifier.ts");
-  assert.deepEqual(HOLD_PRECEDENCE, ["removed_streams", "sign_in", "permissions", "new_streams", "unknown"]);
-  const reasonOf = (after: Manifest) => (classifyUpdate(released("amazon-0.2.18"), after) as { reason: string }).reason;
-  // Different access and a new sign-in field together: the person will feel signing in again, so sign-in wins.
-  assert.equal(
-    reasonOf(edited("amazon-0.2.18", (m) => {
-      m.runtime_requirements.bindings.filesystem = { required: true };
-      m.setup.credential_capture.fields.push({ name: "otp", type: "text", required: true, secret: true });
-    })),
-    "sign_in"
-  );
-  // Different access with a new stream: access wins over the new kind.
-  assert.equal(
-    reasonOf(edited("amazon-0.2.18", (m) => {
-      m.runtime_requirements.bindings.filesystem = { required: true };
-      m.streams.push({ ...streamAt(m, 2), name: "extra" });
-    })),
-    "permissions"
-  );
-  // A new stream with a change it cannot place: the new kind wins.
-  assert.equal(
-    reasonOf(edited("amazon-0.2.18", (m) => {
-      m.streams.push({ ...streamAt(m, 2), name: "extra" });
-      m.source.id = "https://registry.pdpp.dev/sources/other";
-    })),
-    "new_streams"
-  );
+test("one reason is given: removal, then sign-in, then access, then publisher, then major version", () => {
+  const verdictOf = (edit: (m: Manifest) => void) => classifyUpdate(released("amazon-0.2.18"), edited("amazon-0.2.18", edit));
+  const signIn = (m: Manifest) => m.setup.credential_capture.fields.push({ name: "otp", type: "text", required: true, secret: true });
+  const access = (m: Manifest) => { m.runtime_requirements.bindings.filesystem = { required: true }; };
+  const publisher = (m: Manifest) => { m.source.id = "https://registry.pdpp.dev/sources/other"; };
+  const major = (m: Manifest) => { m.version = "1.0.0"; };
+  assert.equal((verdictOf((m) => { access(m); signIn(m); }) as { reason: string }).reason, "sign_in");
+  assert.equal((verdictOf((m) => { publisher(m); access(m); }) as { reason: string }).reason, "permissions");
+  assert.deepEqual(verdictOf((m) => { major(m); publisher(m); }), heldFor("different_publisher"));
+  const all = edited("amazon-0.2.18", (m) => { major(m); publisher(m); access(m); signIn(m); m.streams.pop(); });
+  assert.deepEqual(updateHoldReasons(released("amazon-0.2.18"), all), [
+    "removed_streams",
+    "sign_in",
+    "permissions",
+    "different_publisher",
+    "new_major_version",
+  ]);
+  assert.deepEqual(updateHoldReasons(released("amazon-0.2.17"), released("amazon-0.2.18")), []);
 });
 
-test("allow-list: a key the classifier does not know, added or changed, holds as unplaceable (real amazon 0.2.18, minimal edits)", () => {
+test("a top-level or stream key the classifier does not know, added or changed, holds (real amazon 0.2.18, minimal edits)", () => {
   const before = released("amazon-0.2.18");
   for (const edit of [
     (m: Manifest) => { m.some_new_top_level_key = { anything: true }; },
-    (m: Manifest) => { m.mobile = { added: true }; },
-    (m: Manifest) => { m.profiles = [{ name: "changed" }]; },
-    (m: Manifest) => { m.capabilities = { ...m.capabilities, refresh_policy: { recommended_mode: "manual" } }; },
     (m: Manifest) => { streamAt(m, 0).some_new_stream_key = 1; },
-    (m: Manifest) => { streamAt(m, 0).coverage_strategy = "changed"; },
-    (m: Manifest) => { streamAt(m, 0).query = { search: { lexical_fields: ["x"] } }; },
+    (m: Manifest) => { m.streams.push({ ...streamAt(m, 2), name: "extra", some_new_stream_key: 1 }); },
   ]) {
-    const verdict = classifyUpdate(before, edited("amazon-0.2.18", edit));
-    assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });
+    assert.deepEqual(classifyUpdate(before, edited("amazon-0.2.18", edit)), UNKNOWN);
   }
 });
 
-test("allow-list: an existing schema property whose type changes holds; a property added alongside does not make it safe", () => {
-  const [referenceStream] = released("amazon-0.2.18").streams;
-  assert.ok(referenceStream, "released Amazon fixture needs a stream");
-  const [property] = Object.keys(referenceStream.schema.properties);
-  assert.ok(property, "released Amazon fixture needs an existing schema property");
-  const verdict = classifyUpdate(
-    released("amazon-0.2.18"),
-    edited("amazon-0.2.18", (m) => {
-      streamAt(m, 0).schema.properties[property] = { type: "integer", changed: true };
-      streamAt(m, 0).schema.properties.brand_new = { type: "string" };
-    })
-  );
-  assert.deepEqual(verdict, { action: "hold", kinds: [], reason: "unknown" });
-});
 
-test("allow-list: the exact candidate bytes decide: the same classification of a manifest is the same for equal bytes, and differs for a changed copy", () => {
+test("the exact candidate bytes decide: a changed copy of an installable manifest is judged on its own", () => {
   const before = released("amazon-0.2.17");
   const after = released("amazon-0.2.18");
-  assert.deepEqual(classifyUpdate(before, structuredClone(after)), { action: "auto" });
+  assert.deepEqual(classifyUpdate(before, structuredClone(after)), AUTO);
   const tampered = structuredClone(after);
-  const [tamperedStream] = tampered.streams;
-  assert.ok(tamperedStream, "released Amazon fixture needs a stream");
-  tamperedStream.primary_key = [...tamperedStream.primary_key, "extra"];
+  tampered.runtime_requirements.bindings.filesystem = { required: true };
   assert.equal(classifyUpdate(before, tampered).action, "hold");
 });
 
@@ -295,7 +327,6 @@ function installed(profile: Manifest, ...siblings: Manifest[]): Record<string, u
   return catalogManifest({ manifest: profile, sourceDeclarationBuffer }) as Record<string, unknown>;
 }
 
-const UNKNOWN = { action: "hold", kinds: [], reason: "unknown" };
 
 test("new words and added fields install, though the built declaration changes with them", () => {
   const before = released("amazon-0.2.18");
@@ -311,30 +342,15 @@ test("new words and added fields install, though the built declaration changes w
   }
 });
 
-test("a changed field type, changed semantics or another publisher waits for the person", () => {
+test("an install recorded without a declaration, or an update that drops it, waits", () => {
   const before = installed(released("amazon-0.2.18"));
-  const typed = edited("amazon-0.2.18", (m) => {
-    const [name] = Object.keys(streamAt(m, 0).schema.properties);
-    streamAt(m, 0).schema.properties[String(name)] = { type: "boolean" };
-  });
-  const semantics = edited("amazon-0.2.18", (m) => {
-    const stream = streamAt(m, 0);
-    stream.semantics = stream.semantics === "append_only" ? "mutable_state" : "append_only";
-  });
-  for (const after of [typed, semantics]) assert.deepEqual(classifyUpdate(before, installed(after)), UNKNOWN);
-
-  const declaration = before.source_declaration as Record<string, unknown>;
-  for (const other of [{ publisher: { id: "https://example.test/other" } }, { protocol_version: "0.2.0" }]) {
-    const after = { ...before, source_declaration: { ...declaration, ...other } };
-    assert.deepEqual(classifyUpdate(before, after), UNKNOWN, JSON.stringify(other));
-  }
   const bare = { ...before };
   delete bare.source_declaration;
   assert.deepEqual(classifyUpdate(before, bare), UNKNOWN);
   assert.deepEqual(classifyUpdate(bare, before), UNKNOWN);
 });
 
-test("a change to a list only another connector of the source collects waits for the person", () => {
+test("a list only another connector of the source collects may grow and change, but not go", () => {
   const profile = released("amazon-0.2.18");
   const sibling = (edit: (stream: ManifestStream) => void = () => undefined): Manifest =>
     edited("amazon-0.2.18", (m) => {
@@ -343,28 +359,12 @@ test("a change to a list only another connector of the source collects waits for
       edit(streamAt(m, 0));
     });
   const before = installed(profile, sibling());
-  const reworded = sibling((stream) => {
-    stream.description = "Said another way.";
-  });
-  assert.deepEqual(classifyUpdate(before, installed(profile, reworded)), { action: "auto" });
-  const grown = sibling((stream) => {
-    stream.schema.properties.invented_extra = { type: "string" };
-  });
-  assert.deepEqual(classifyUpdate(before, installed(profile, grown)), { action: "auto" });
   const retyped = sibling((stream) => {
     const [name] = Object.keys(stream.schema.properties);
     stream.schema.properties[String(name)] = { type: "boolean" };
   });
-  assert.deepEqual(classifyUpdate(before, installed(profile, retyped)), UNKNOWN);
-  assert.deepEqual(classifyUpdate(before, installed(profile)), UNKNOWN);
-});
-
-test("ChatGPT 0.3.35 to 0.3.52 waits: messages changed from an append-only list to a mutable one", () => {
-  const before = installed(released("chatgpt-0.3.35"));
-  const after = installed(released("chatgpt-0.3.52"));
-  assert.equal(classifyUpdate(before, after).action, "hold");
-  // Also when only the declaration says it.
-  assert.deepEqual(classifyUpdate(before, { ...before, source_declaration: after.source_declaration }), UNKNOWN);
+  assert.deepEqual(classifyUpdate(before, installed(profile, retyped)), AUTO);
+  assert.equal((classifyUpdate(before, installed(profile)) as { reason: string }).reason, "removed_streams");
 });
 
 test("what only the declaration says is judged by the same rules as the manifest", () => {
@@ -373,15 +373,15 @@ test("what only the declaration says is judged by the same rules as the manifest
   const [first, ...others] = declaration.streams;
   const withDeclaration = (change: Record<string, unknown>) => ({ ...before, source_declaration: { ...declaration, ...change } });
   const withFirst = (change: Record<string, unknown>) => withDeclaration({ streams: [{ ...first, ...change }, ...others] });
+  const reasonOf = (after: unknown) => (classifyUpdate(before, after) as { reason?: string }).reason ?? "auto";
 
-  const worded = [withFirst({ description: "Said another way." }), withDeclaration({ declaration_version: "other" })];
-  for (const after of worded) assert.deepEqual(classifyUpdate(before, after), { action: "auto" });
-  const meant = [
-    withFirst({ relationships: [{ invented: true }] }),
-    withFirst({ selection: { fields: false, resources: false } }),
-    withDeclaration({ streams: others }),
-    withDeclaration({ streams: [...declaration.streams, { ...first, name: "invented_kind" }] }),
-    withDeclaration({ extensions: { "https://example.test/tools": {} } }),
-  ];
-  for (const after of meant) assert.deepEqual(classifyUpdate(before, after), UNKNOWN, JSON.stringify(after).slice(0, 200));
+  assert.equal(reasonOf(withFirst({ description: "Said another way." })), "auto");
+  assert.equal(reasonOf(withFirst({ relationships: [{ invented: true }] })), "auto");
+  assert.equal(reasonOf(withDeclaration({ streams: [...declaration.streams, { ...first, name: "invented_kind" }] })), "auto");
+  assert.equal(reasonOf(withDeclaration({ streams: others })), "removed_streams");
+  assert.equal(reasonOf(withFirst({ schema: { type: "object", properties: {} } })), "removed_streams");
+  const tools = (requirement: unknown) => ({ "https://example.test/tools": { runtime_requirements: requirement } });
+  assert.equal(reasonOf(withDeclaration({ extensions: tools({ bindings: { filesystem: {} } }) })), "permissions");
+  assert.equal(reasonOf(withDeclaration({ extensions: { "https://example.test/tools": { invented: 1 } } })), "unknown");
+  assert.equal(reasonOf(withDeclaration({ invented_key: true })), "unknown");
 });

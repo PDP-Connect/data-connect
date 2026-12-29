@@ -1,0 +1,272 @@
+{
+	"protocol_version": "0.1.0",
+	"connector_id": "https://registry.pdpp.dev/connectors/jellyfin",
+	"source": {
+		"id": "https://registry.pdpp.dev/sources/jellyfin",
+		"display": {
+			"name": "Jellyfin"
+		}
+	},
+	"connector_key": "jellyfin",
+	"manifest_uri": "https://registry.pdpp.dev/connectors/jellyfin",
+	"version": "0.2.42",
+	"display_name": "Jellyfin",
+	"brand": {
+		"icon": "icon.svg",
+		"background_color": "#00A4DC"
+	},
+	"runtime_requirements": {
+		"bindings": {
+			"network": {
+				"required": true
+			}
+		}
+	},
+	"setup": {
+		"modality": "static_secret",
+		"credential_capture": {
+			"kind": "username_password",
+			"label": "Jellyfin sign-in details",
+			"description": "Sign in with the username and password you use for Jellyfin. You do not need to be a server administrator. A server administrator can use an API key instead.",
+			"submit_label": "Create Jellyfin connection and start first sync",
+			"fields": [
+				{
+					"name": "base_url",
+					"label": "Jellyfin server address",
+					"type": "text",
+					"required": true,
+					"autocomplete": "off",
+					"help_text": "Your Jellyfin server's base address, for example https://jellyfin.example.com or http://192.168.1.100:8096. If your server uses a path prefix, include it, but leave off anything after it, such as the sign-in page.",
+					"env": ["JELLYFIN_BASE_URL"]
+				},
+				{
+					"name": "username",
+					"label": "Jellyfin username",
+					"type": "text",
+					"required": false,
+					"secret": true,
+					"autocomplete": "username",
+					"help_text": "The username you sign in to Jellyfin with. Any account that can sign in works, not only an administrator's. Leave this and the password empty only if you use an API key instead.",
+					"env": ["JELLYFIN_USERNAME"]
+				},
+				{
+					"name": "password",
+					"label": "Jellyfin password",
+					"type": "password",
+					"required": false,
+					"secret": true,
+					"autocomplete": "current-password",
+					"help_text": "The password you sign in to Jellyfin with. It is kept as a secret and used only to sign in to your server.",
+					"env": ["JELLYFIN_PASSWORD"]
+				},
+				{
+					"name": "secret",
+					"label": "Jellyfin API key (administrators only)",
+					"type": "password",
+					"required": false,
+					"secret": true,
+					"autocomplete": "off",
+					"help_text": "Only a server administrator can create an API key, in the Jellyfin dashboard under Advanced, then API Keys. Most people should use their username and password instead.",
+					"env": ["JELLYFIN_API_KEY"]
+				},
+				{
+					"name": "jellyfin_user_id",
+					"label": "Jellyfin user to collect (API key only)",
+					"type": "text",
+					"required": false,
+					"autocomplete": "off",
+					"help_text": "Needed only with an API key: a key belongs to the server, not to a person, so on a server with more than one account, enter the username or user ID whose data to collect. An administrator can see both in the Jellyfin dashboard under Users. Not needed when you sign in with a username and password.",
+					"env": ["JELLYFIN_USER_ID"]
+				}
+			]
+		}
+	},
+	"capabilities": {
+		"human_interaction": [],
+		"refresh_policy": {
+			"recommended_mode": "automatic",
+			"recommended_interval_seconds": 3600,
+			"minimum_interval_seconds": 900,
+			"maximum_staleness_seconds": 86400,
+			"interaction_posture": "none",
+			"rate_limit_sensitivity": "low",
+			"bot_detection_sensitivity": "low",
+			"background_safe": true,
+			"rationale": "Jellyfin is a self-hosted API-key connector with no public rate limits and no interactive login, so unattended refresh is mechanically safe. Core API provides LastPlayedDate and PlayCount as aggregate state (not per-session history); items are fetched as a full inventory snapshot each run because the core API exposes no true incremental cursor. Version and credentialed-deployment compatibility remain unproven, which public_listing.tier:preview records — auto-enrollment gates on tier, not on refresh mode. PlaybackReporting plugin is optional and marks v2 scope expansion; core v1 scope is limited to aggregate playback metadata."
+		},
+		"public_listing": {
+			"tier": "preview"
+		}
+	},
+	"streams": [
+		{
+			"name": "libraries",
+			"description": "Jellyfin media libraries (Movies, TV Shows, Music, Collections, etc.). One record per library the user can access.",
+			"display": {
+				"label": "Your Jellyfin libraries",
+				"detail": "Library names, types (Movies, Series, Music, etc.), and collection paths. What is in them comes under Your Jellyfin items."
+			},
+			"semantics": "mutable_state",
+			"schema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string",
+						"x_pdpp_role": "primary-title"
+					},
+					"collection_type": {
+						"type": ["string", "null"]
+					}
+				},
+				"required": ["id", "name"]
+			},
+			"primary_key": ["id"],
+			"required": true,
+			"selection": {
+				"fields": true,
+				"resources": true
+			},
+			"incremental": false,
+			"query": {
+				"search": {
+					"lexical_fields": ["name"]
+				}
+			},
+			"coverage_strategy": "full_inventory",
+			"freshness_strategy": "scheduled_window"
+		},
+		{
+			"name": "items",
+			"description": "Every item in each Jellyfin library, at every level: movies, series, seasons, TV episodes, music folders, albums, tracks, photos, etc. One record per item, copied once even when more than one library or view contains it, with the parent links Jellyfin reports (parent_id, series_id, season_id, album_id) and current playback state (LastPlayedDate, PlayCount, and Played when UserData is available; null means unavailable). Does not include session-level watch history—use PlaybackReporting plugin for that if available on your instance.",
+			"display": {
+				"label": "Your Jellyfin items",
+				"detail": "Everything in your libraries, including films, series, episodes, albums and tracks, with what you have watched or played."
+			},
+			"semantics": "mutable_state",
+			"schema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string",
+						"x_pdpp_role": "primary-title"
+					},
+					"library_id": {
+						"type": "string"
+					},
+					"type": {
+						"type": ["string", "null"]
+					},
+					"played": {
+						"type": ["boolean", "null"]
+					},
+					"play_count": {
+						"type": ["integer", "null"]
+					},
+					"last_played_date": {
+						"type": ["string", "null"],
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
+					},
+					"genres": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"release_date": {
+						"type": ["string", "null"],
+						"format": "date"
+					},
+					"image_url": {
+						"type": ["string", "null"]
+					},
+					"provider_ids": {
+						"type": ["object", "null"]
+					},
+					"production_year": {
+						"type": ["integer", "null"]
+					},
+					"parent_id": {
+						"type": ["string", "null"],
+						"description": "Id of the item's immediate parent in Jellyfin (for example an episode's season, a track's album, or a top-level item's library), or null when Jellyfin does not report one."
+					},
+					"series_id": {
+						"type": ["string", "null"],
+						"description": "Id of the series an episode or season belongs to, or null for items that are not part of a series or when Jellyfin does not report one."
+					},
+					"season_id": {
+						"type": ["string", "null"],
+						"description": "Id of the season an episode belongs to, or null for items that are not episodes or when Jellyfin does not report one."
+					},
+					"album_id": {
+						"type": ["string", "null"],
+						"description": "Id of the album a track belongs to, or null for items that are not tracks or when Jellyfin does not report one."
+					}
+				},
+				"required": ["id", "name", "library_id", "played", "play_count"]
+			},
+			"primary_key": ["id"],
+			"consent_time_field": "last_played_date",
+			"required": true,
+			"selection": {
+				"fields": true,
+				"resources": true
+			},
+			"incremental": false,
+			"relationships": [
+				{
+					"name": "library",
+					"stream": "libraries",
+					"foreign_key": "library_id",
+					"cardinality": "has_one"
+				}
+			],
+			"query": {
+				"search": {
+					"lexical_fields": ["name", "type"]
+				},
+				"range_filters": {
+					"last_played_date": ["gte", "gt", "lte", "lt"],
+					"play_count": ["gte", "gt", "lte", "lt"],
+					"production_year": ["gte", "gt", "lte", "lt"],
+					"release_date": ["gte", "gt", "lte", "lt"]
+				},
+				"aggregations": {
+					"count": true,
+					"sum": ["play_count"],
+					"group_by": ["type", "played"],
+					"group_by_time": ["last_played_date"]
+				}
+			},
+			"coverage_strategy": "full_inventory",
+			"freshness_strategy": "scheduled_window"
+		}
+	],
+	"profiles": [
+		{
+			"id": "basic",
+			"label": "Basic playback tracking",
+			"streams": [
+				{
+					"name": "libraries"
+				},
+				{
+					"name": "items"
+				}
+			]
+		}
+	],
+	"reason_display_messages": {
+		"jellyfin_auth_failed": "Your Jellyfin API key or token was rejected",
+		"jellyfin_error": "We hit a problem talking to your Jellyfin server",
+		"jellyfin_http_error": "We hit a network problem talking to your Jellyfin server",
+		"jellyfin_malformed_response": "Jellyfin returned an unreadable response, so try again",
+		"jellyfin_missing_credentials": "Jellyfin needs a server URL and API key to connect"
+	}
+}

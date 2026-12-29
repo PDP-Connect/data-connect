@@ -46,12 +46,14 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { classifyUpdate, type UpdateHoldReason } from "./update-classifier.ts";
+import { leaveNewStreamsOff } from "./new-streams-off.ts";
+import { classifyUpdate, type UpdateVerdict } from "./update-classifier.ts";
 import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, holdAppliesTo, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import { developmentOffer } from "./development-offer.ts";
 import {
   AutoUpdateStateUnreadableError,
   createAutoUpdateStateStore,
+  heldUpdate,
   isSkippedDigest,
   type AutoUpdateStateStore,
   type ConnectorAutoUpdateState,
@@ -1642,11 +1644,11 @@ export function createConnectorInstallService(options: {
     connectorId: string,
     existing: ConnectorInstallRecord,
     staged: ConnectorInstallRecord,
-    verdict: { readonly kinds: readonly string[]; readonly reason: UpdateHoldReason }
+    verdict: Extract<UpdateVerdict, { action: "hold" }>
   ): Promise<void> => {
     await autoUpdateState.mutate(connectorId, (state) => ({
       ...state,
-      held: { at: new Date().toISOString(), digest: staged.digest, fromDigest: existing.digest, kinds: verdict.kinds, reason: verdict.reason, version: staged.version },
+      held: heldUpdate(new Date().toISOString(), { fromDigest: existing.digest, toDigest: staged.digest }, staged.version, verdict),
     })).catch(() => undefined);
   };
   /**
@@ -1687,6 +1689,8 @@ export function createConnectorInstallService(options: {
         ) {
           throw new ConnectorSyncRunningError();
         }
+        // Written before the swap, under the lock a sync also takes, so no run sees the new stream switched on.
+        if (existing) await leaveNewStreamsOff(connectorId, existing.manifest, staged.manifest);
       },
     };
   };
