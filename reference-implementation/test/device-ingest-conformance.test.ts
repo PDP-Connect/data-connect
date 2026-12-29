@@ -4100,9 +4100,13 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
   const records = Array.from({ length: 60 }, (_, index) => deviceRecord(`key-${index}`, `text ${index}`));
   const request = batch(device, nextId("deadlock"), records, 2);
   const warnings: string[] = [];
-  const { warn } = console;
+  const attemptErrors: string[] = [];
+  const { warn, error } = console;
   console.warn = (...parts: unknown[]) => {
     warnings.push(parts.map(String).join(" "));
+  };
+  console.error = (...parts: unknown[]) => {
+    attemptErrors.push(parts.map(String).join(" "));
   };
   let answer: ReturnType<Driver["ingest"]> | undefined;
   try {
@@ -4123,6 +4127,10 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
       mustExist(answer, "the batch was sent").then((result) => {
         if (result.status !== 503) return result;
         assert.equal(errorCode(result), "device_ingest_retryable");
+        assert.ok(attemptErrors.some((line) =>
+          line.startsWith("[device-ingest] batch attempt failed ") &&
+          line.includes(`batch_id=${request.batch_id} `) && line.includes(" code=40P01:")
+        ), `the single save must also have met the deadlock: ${attemptErrors.join(" | ")}`);
         // The other transaction has finished. Replay the same batch once, as the collector would.
         return driver.ingest(device, request);
       }),
@@ -4132,6 +4140,7 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
     assert.equal(response.status, 201, JSON.stringify(response.body));
   } finally {
     console.warn = warn;
+    console.error = error;
   }
   assert.ok(
     warnings.some((line) => line.includes("not saved together") && line.includes("40P01")),
