@@ -750,8 +750,9 @@ async function publishedUpdate(dataDir: string) {
     const profile = { ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), connector_id: SLUG, connector_key: SLUG };
     const declaration = Buffer.from(serializeSourceDeclaration(buildSourceDeclaration([profile]))).toString("utf8");
     const layout = layoutOf(profile, declaration);
-    const { config_digest: _unknownToTheCatalog, ...entry } = layout.entry;
-    return { ...layout, entry: { ...entry, latest: true, version }, pinnedDeclaration: declaration };
+    const { connector_id, connector_key, digest, tier } = layout.entry;
+    const entry: ConnectorCatalogEntry = { connector_id, connector_key, digest, latest: true, tier: tier ?? null, version };
+    return { ...layout, entry, pinnedDeclaration: declaration };
   };
   const [before, after] = [release("0.2.17"), release("0.2.18")];
   const layouts = [before];
