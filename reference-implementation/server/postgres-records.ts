@@ -717,13 +717,7 @@ function projectFields(data: JsonObject | null, fields: string[] | null): JsonOb
   if (!(fields && data)) {
     return data;
   }
-  const out: JsonObject = {};
-  for (const field of fields) {
-    if (Object.hasOwn(data, field)) {
-      out[field] = data[field];
-    }
-  }
-  return out;
+  return Object.fromEntries(fields.filter((field) => Object.hasOwn(data, field)).map((field) => [field, data[field]]));
 }
 
 function primaryKeyText(data: JsonObject | null, recordKey: string, manifestStream: ManifestStream | null): string {

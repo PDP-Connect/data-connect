@@ -1498,7 +1498,7 @@ function canonicalDeviceValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalDeviceValue);
   }
-  const canonical: Record<string, unknown> = {};
+  const canonical: Record<string, unknown> = Object.create(null);
   for (const key of Object.keys(value).sort()) {
     const child = (value as Record<string, unknown>)[key];
     if (child !== undefined) {
@@ -2528,14 +2528,28 @@ export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefD
         // source-binding authorization check above.
         const connectorId = ctx.canonicalConnectorKey(requestConnectorId) ?? requestConnectorId;
         const canonical = canonicalDeviceRecords(body.records);
-        const collectorEnvelopeHash = canonicalCollectorEnvelopeHash(canonical.records, {
+        const identity = {
           batchId,
           batchSeq: body.batch_seq as number,
           connectorId: requestConnectorId,
           deviceId,
           sourceInstanceId,
-        });
-        if (!SHA256_HEX.test(bodyHash) || (bodyHash !== canonical.hash && bodyHash !== collectorEnvelopeHash)) {
+        };
+        // Older clients omitted literal __proto__ members while sorting the object for either checksum.
+        // Only the comparison uses that projection. Store the complete record as it arrived.
+        const matches = (records: unknown[], hash: string) =>
+          bodyHash === hash || bodyHash === canonicalCollectorEnvelopeHash(records, identity);
+        let verified = SHA256_HEX.test(bodyHash) && matches(canonical.records, canonical.hash);
+        if (!verified && SHA256_HEX.test(bodyHash)) {
+          let omitted = false;
+          const legacy = JSON.stringify(canonical.records, (key, value: unknown) => {
+            if (key !== "__proto__") return value;
+            omitted = true;
+            return undefined;
+          });
+          if (omitted) verified = matches(JSON.parse(legacy) as unknown[], createHash("sha256").update(legacy).digest("hex"));
+        }
+        if (!verified) {
           await observeRefusedBatch(connectorInstance.connectorInstanceId);
           ctx.pdppError(
             res,
@@ -3090,7 +3104,7 @@ export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: 
           device_id: deviceId,
           object: "device_source_instance_state",
           // Read before each scan: a collector sends conditions and state changes only to a server that lists them.
-          protocol_capabilities: [CONDITIONAL_RECORDS_CAPABILITY, STATE_CHANGES_CAPABILITY],
+          protocol_capabilities: [CONDITIONAL_RECORDS_CAPABILITY, STATE_CHANGES_CAPABILITY, "LITERAL_PROTO_FIELD"],
           source_instance_id: sourceInstanceId,
           state: projection.state ?? {},
           state_version: projection.state_version,

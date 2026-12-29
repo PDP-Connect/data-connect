@@ -3603,13 +3603,7 @@ function projectFields(data: RecordData, fields: string[] | undefined): RecordDa
   if (!fields) {
     return data;
   }
-  const result: RecordData = {};
-  for (const f of fields) {
-    if (f in data) {
-      result[f] = data[f];
-    }
-  }
-  return result;
+  return Object.fromEntries(fields.filter((field) => Object.hasOwn(data, field)).map((field) => [field, data[field]]));
 }
 
 // Canonical graded-count vocabulary. Spec:
