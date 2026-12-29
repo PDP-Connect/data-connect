@@ -543,10 +543,16 @@ function placementBound(
 
 const HOUR_MS = 3_600_000;
 
+/** How a database reads the moment of a stored time, and of an edge we give it (always UTC, one placeholder). */
+interface MomentSql {
+  readonly stored: (expression: string) => string;
+  readonly given: (placeholder: string) => string;
+}
+
 /**
  * One edge of a "[start, end)" range over stored times in any spelling. A written day is compared as a day in the
- * viewer's zone, a time with an offset as the moment it names, any other time as UTC text. `moment` answers null for an
- * offset the database cannot read ("-0500" on SQLite); such a time is compared as text too.
+ * viewer's zone, a time with an offset as the moment it names, any other time as UTC text. `moment.stored` answers null for an
+ * offset the database cannot read ("+05" on SQLite); such a time is compared as text too.
  * The first condition is a plain bound for the index: a written clock is at most 12 hours behind UTC and 14 ahead.
  */
 function rangeEdge(
@@ -555,7 +561,7 @@ function rangeEdge(
   instant: string,
   zone: string | undefined,
   bind: (value: string) => string,
-  moment: (value: string) => string
+  moment: MomentSql
 ): string {
   const ms = Date.parse(instant);
   if (!Number.isFinite(ms)) return `${expression} ${op} ${bind(instant)}`;
@@ -568,16 +574,22 @@ function rangeEdge(
   return `${expression} ${op} ${limit} AND CASE
     WHEN length(${expression}) = 10 THEN ${expression} ${op} ${bind(day)}
     WHEN ${clock} LIKE '%+%' OR ${clock} LIKE '%-%'
-      THEN COALESCE(${moment(expression)} ${op} ${moment(bind(new Date(ms).toISOString()))}, ${expression} ${op} ${bind(edge)})
+      THEN COALESCE(${moment.stored(expression)} ${op} ${moment.given(bind(new Date(ms).toISOString()))}, ${expression} ${op} ${bind(edge)})
     ELSE ${expression} ${op} ${bind(edge)} END`;
 }
 
-/** RFC 3339 allows a small "t"; SQLite reads only the capital. */
-const sqliteMoment = (value: string) => `julianday(upper(${value}))`;
-const postgresMoment = (value: string) => `(${value}::text)::timestamptz`;
+/** SQLite reads only a capital "T", and an offset only with its colon: "+0530" becomes "+05:30". */
+const sqliteMoment: MomentSql = {
+  given: (value) => `julianday(${value})`,
+  stored: (value) => `julianday(CASE WHEN substr(${value}, -5, 1) IN ('+', '-') THEN substr(upper(${value}), 1, length(${value}) - 2) || ':' || substr(${value}, -2) ELSE upper(${value}) END)`,
+};
+const postgresGiven = (value: string) => `(${value}::text)::timestamptz`;
+const postgresMoment: MomentSql = { given: postgresGiven, stored: (value) => `(${value})::timestamptz` };
 /** For a scope that holds a time PostgreSQL cannot read. */
-const postgresCheckedMoment = (value: string) =>
-  `CASE WHEN pg_input_is_valid(${value}::text, 'timestamp with time zone') THEN (${value}::text)::timestamptz END`;
+const postgresCheckedMoment: MomentSql = {
+  given: postgresGiven,
+  stored: (value) => `CASE WHEN pg_input_is_valid(${value}, 'timestamp with time zone') THEN (${value})::timestamptz END`,
+};
 
 function appendSqlitePartitionPageLaterThan(
   whereParts: string[],
