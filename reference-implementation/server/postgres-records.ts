@@ -4619,6 +4619,7 @@ async function deletePostgresRecordTailForPair(
   connectorInstanceId: string,
   stream: string
 ): Promise<void> {
+  await forgetAllDeletionsPostgres(scope, client, connectorInstanceId, stream);
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -4627,7 +4628,6 @@ async function deletePostgresRecordTailForPair(
     `DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2 AND NOT ${OWNER_HELD_ROW_SQL}`,
     [connectorInstanceId, stream]
   );
-  await forgetAllDeletionsPostgres(scope, client, connectorInstanceId, stream);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

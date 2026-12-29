@@ -22,6 +22,7 @@ import {
 import {
   deleteAllRecords,
   deleteAllRecordsForConnector,
+  deleteConnectionRecordRowsPostgres,
   deleteRecord,
   ingestRecord,
   ingestRecords,
@@ -642,10 +643,44 @@ for (const [name, run] of Object.entries(CASES)) {
   });
 }
 
+// Observe a real lock wait, or return null if the other transaction already finished.
+async function blockedBy(pid: number, operation: Promise<unknown>): Promise<number | null> {
+  let done = false;
+  void operation.then(() => { done = true; }, () => { done = true; });
+  for (let attempt = 0; attempt < 500 && !done; attempt++) {
+    const { rows } = await postgresQuery<{ pid: number }>(
+      "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+      [pid]
+    );
+    if (rows[0]) return rows[0].pid;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return null;
+}
+
 test("PostgreSQL: the same cases", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async (t) => {
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: POSTGRES_URL ?? "", databaseName: `pdpp_test_requested_deletions_${process.pid}` }, async (databaseUrl) => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     try {
+      await t.test("answer and source purge take requests before their history", async () => {
+        const source = await new Source("postgres").create();
+        await source.save(undefined, keys(1, 10));
+        await source.sync(keys(1, 6));
+        const decisionId = (await source.notice())?.decision_id ?? "";
+        // Pause the real answer after it locks its requests. Release it once the purge queues behind it.
+        const { answering, purging } = await withPostgresTransaction(async (gate) => {
+          const { rows } = await gate.query("SELECT pg_backend_pid() AS pid, pg_advisory_xact_lock(hashtextextended($1, 0))", [`deletion-peaks:${source.id}`]);
+          const answering = answerHeldDeletions(OWNER, { connectorInstanceId: source.id, decisionId, remove: true }, later());
+          const pid = await blockedBy(rows[0].pid, answering);
+          assert.ok(pid);
+          const purging = withPostgresTransaction((client) => deleteConnectionRecordRowsPostgres(client, source.id));
+          assert.ok(await blockedBy(pid, purging));
+          return { answering, purging };
+        });
+        assert.deepEqual(await Promise.all([answering, purging]), [6, 10]);
+        assert.deepEqual(await source.live(), []);
+        assert.deepEqual(await source.states(), {});
+      });
       await t.test("a run that fails after the count waits for the next decision", async () => {
         const source = await new Source("postgres").create();
         await source.save(undefined, keys(1, 10));

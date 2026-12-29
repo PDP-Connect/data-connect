@@ -7850,11 +7850,11 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     [connectorInstanceId]
   );
   const count = Number(countResult.rows[0]?.count || 0);
+  await forgetAllDeletionsPostgres(DERIVED_DELETE_SCOPE, client, connectorInstanceId);
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
-  await forgetAllDeletionsPostgres(DERIVED_DELETE_SCOPE, client, connectorInstanceId);
 
   await lockSharersAndFilesPostgres(client, connectorInstanceId);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed
