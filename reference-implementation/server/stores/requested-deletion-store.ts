@@ -267,15 +267,49 @@ interface StreamCounts {
   readonly stream: string;
 }
 
-// Only a request can lower this kind through a sync. Sample just before that loss, including growth in the
-// same sync. A queued approval is already gone for this comparison, even if its worker has yet to run.
-function populationSql(scope: SystemScope): string {
-  requireSystemScope(scope);
-  return `SELECT COUNT(*) AS live, (SELECT MAX(peak) FROM connector_deletion_peaks
-    WHERE connector_instance_id = ? AND stream = ?) AS peak
-    FROM records WHERE connector_instance_id = ? AND stream = ? AND deleted = FALSE`;
+// Read the seed and its corrections in one snapshot, including on the page and when checking an answer.
+// The exact count runs only until this connection has a trusted seed. Both queries use d for the kind.
+function liveCountSql(postgres: boolean): string {
+  const correction = postgres ? " + COALESCE(o.delta, 0)" : "";
+  const offsets = postgres
+    ? "LEFT JOIN record_live_count_offsets o ON o.connector_instance_id = s.connector_instance_id AND o.stream = d.stream"
+    : "";
+  return `COALESCE(
+    (SELECT COALESCE(c.live_count, 0)${correction} FROM record_live_count_seeds s
+       LEFT JOIN record_live_counts c ON c.connector_instance_id = s.connector_instance_id AND c.stream = d.stream
+       ${offsets}
+      WHERE s.connector_instance_id = d.connector_instance_id AND s.seeded_at IS NOT NULL),
+    (SELECT COUNT(*) FROM records r
+      WHERE r.connector_instance_id = d.connector_instance_id AND r.stream = d.stream AND r.deleted = FALSE))`;
 }
 
+// A missing version counter is recoverable. Without that parent row the high cannot be saved, so hold instead.
+function populationSql(scope: SystemScope, postgres: boolean): string {
+  requireSystemScope(scope);
+  return `SELECT ${liveCountSql(postgres)} AS live, (SELECT MAX(p.peak) FROM connector_deletion_peaks p
+    WHERE p.connector_instance_id = d.connector_instance_id AND p.stream = d.stream) AS peak
+    FROM version_counter d WHERE d.connector_instance_id = ? AND d.stream = ?`;
+}
+
+// The triggers change this row on every live gain or loss. A kind that predates the triggers can have only
+// a seed offset. Create the zero delta in that case, preserving a concurrent writer's delta on conflict.
+// Read the population in a separate statement so its snapshot includes any writer we waited for.
+async function lockLiveCount(client: PostgresClient, id: string, stream: string): Promise<void> {
+  const locked = await client.query(
+    "SELECT 1 FROM record_live_counts WHERE connector_instance_id = $1 AND stream = $2 FOR UPDATE",
+    [id, stream]
+  );
+  if (!locked.rows.length) {
+    await client.query(
+      `INSERT INTO record_live_counts AS c (connector_instance_id, stream, live_count) VALUES ($1, $2, 0)
+       ON CONFLICT (connector_instance_id, stream) DO UPDATE SET live_count = c.live_count`,
+      [id, stream]
+    );
+  }
+}
+
+// Only a request can lower this kind through a sync. Sample just before that loss, including growth in the
+// same sync. A queued approval is already gone for this comparison, even if its worker has yet to run.
 function sample(count: StreamCounts, row: unknown) {
   const { live, peak } = row as { live: number | string; peak: number | string | null };
   const current = Number(live) - Number(count.approved);
@@ -301,8 +335,14 @@ function windowDays(now: Date) {
   return { day: now.toISOString().slice(0, 10), first: first.toISOString().slice(0, 10) };
 }
 
-// Serialize a decision with an independent removal even on the first day, when there is no peak row to lock.
-// Always take this after the request rows. The connection itself can be locked by a save waiting on a run.
+export function compareCountStreams(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// PostgreSQL lock order: request rows by stream and key first, even for purges, before any count change
+// or cascading peak delete. Decisions, answers and independent removals then take the peak advisory lock.
+// Decisions and batch writes take live counts in the same stream order. A decision must never lock the
+// connection itself: a save can hold it while waiting for that run to end.
 async function lockPeaks(client: PostgresClient, id: string): Promise<void> {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`deletion-peaks:${id}`]);
 }
@@ -371,7 +411,11 @@ export function settleDeletionsSqlite(scope: SystemScope, sync: CompletedSync, d
   for (const count of counts) {
     if (Number(count.asked) > Number(count.held)) {
       const { stream } = count;
-      const [row] = db.prepare(populationSql(scope)).all(id, stream, id, stream);
+      const [row] = db.prepare(populationSql(scope, false)).all(id, stream);
+      if (!row) {
+        hold = true;
+        continue;
+      }
       const result = sample(count, row);
       db.prepare(savePeakSql(scope)).run(id, stream, day, result.current);
       hold ||= result.hold;
@@ -413,10 +457,15 @@ export async function settleDeletionsPostgres(
     return;
   }
   let hold = counts.some(({ held }) => Number(held) > 0);
-  for (const count of counts) {
+  for (const count of counts.sort((a, b) => compareCountStreams(a.stream, b.stream))) {
     if (Number(count.asked) > Number(count.held)) {
       const { stream } = count;
-      const { rows } = await client.query(numbered(populationSql(scope)), [id, stream, id, stream]);
+      await lockLiveCount(client, id, stream);
+      const { rows } = await client.query(numbered(populationSql(scope, true)), [id, stream]);
+      if (!rows.length) {
+        hold = true;
+        continue;
+      }
       const result = sample(count, rows[0]);
       await client.query(numbered(savePeakSql(scope)), [id, stream, day, result.current]);
       hold ||= result.hold;
@@ -504,8 +553,7 @@ function noticeQuery(scope: PersonScope, connectorInstanceIds: readonly string[]
       CAST(${members} FILTER (WHERE d.state = 'held') AS TEXT) AS members,
       (SELECT MAX(p.peak) FROM connector_deletion_peaks p
         WHERE p.connector_instance_id = d.connector_instance_id AND p.stream = d.stream) AS peak,
-      CASE WHEN d.state = 'held' THEN (SELECT COUNT(*) FROM records s
-        WHERE s.connector_instance_id = d.connector_instance_id AND s.stream = d.stream AND s.deleted = FALSE)
+      CASE WHEN d.state = 'held' THEN ${liveCountSql(isPostgresStorageBackend())}
         - (SELECT COUNT(*) FROM connector_requested_deletions a JOIN records b
              ON b.connector_instance_id = a.connector_instance_id AND b.stream = a.stream AND b.record_key = a.record_key
            WHERE a.connector_instance_id = d.connector_instance_id AND a.stream = d.stream

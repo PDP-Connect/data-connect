@@ -127,6 +127,7 @@ import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
 import type { SystemScope } from "./person-scope.ts";
 import {
   askDeletionPostgres,
+  compareCountStreams,
   forgetAllDeletionsPostgres,
   forgetDeletionsPostgres,
   isDeletionApprovedPostgres,
@@ -2908,7 +2909,7 @@ async function writePostgresIngestGroup(
       ]
     );
   }
-  for (const [stream, streamWrites] of writes) {
+  for (const [stream, streamWrites] of [...writes].sort(([a], [b]) => compareCountStreams(a, b))) {
     // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
     const written = await writePostgresIngestGroupStream(client, connectorId, connectorInstanceId, stream, streamWrites);
     for (const [index, { current, position }] of streamWrites.entries()) {

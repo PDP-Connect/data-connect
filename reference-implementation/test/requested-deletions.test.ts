@@ -214,6 +214,8 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.save(undefined, ["old"]);
     await source.sync(["old"]);
     await source.save(undefined, keys(1, 100));
+    // This connection was empty when its triggers began, so its maintained totals are exact.
+    await source.sql("INSERT INTO record_live_count_seeds (connector_instance_id, seeded_at) VALUES (?, ?)", [source.id, later()]);
     let first = 1;
     for (const size of [20, 16, 13, 11, 9, 8, 7, 6, 5, 5]) {
       await source.sync(keys(first, first + size - 1));
@@ -328,6 +330,13 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await sibling.save(undefined, keys(1, 6));
     await sibling.sync(keys(1, 5));
     assert.deepEqual(await sibling.live(), ["r006"]);
+  },
+  "a missing version counter holds removals without failing the sync": async (source) => {
+    await source.save(undefined, keys(1, 10));
+    await source.sql("DELETE FROM version_counter WHERE connector_instance_id = ?", [source.id]);
+    await source.sync(["r001"]);
+    assert.deepEqual((await source.notice())?.held, [{ count: 1, peak: null, stored: 10, stream: LIKES }]);
+    assert.deepEqual(await source.live(), keys(1, 10));
   },
   "an expired high does not release a held request or invent a past count": async (source) => {
     await source.save(undefined, keys(1, 10));
@@ -662,6 +671,55 @@ test("PostgreSQL: the same cases", { skip: POSTGRES_URL ? false : "PDPP_TEST_POS
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: POSTGRES_URL ?? "", databaseName: `pdpp_test_requested_deletions_${process.pid}` }, async (databaseUrl) => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     try {
+      for (const seeded of [false, true]) {
+        await t.test(`a batch cannot commit between the count and decision (seeded: ${seeded})`, async () => {
+          const source = await new Source("postgres").create();
+          await source.save(undefined, keys(1, 100));
+          const runId = await source.start();
+          await source.ask(runId, keys(1, 50));
+          // An upgraded database can have no trigger deltas yet, even with a seed.
+          await source.sql("DELETE FROM record_live_counts WHERE connector_instance_id = ?", [source.id]);
+          if (seeded) {
+            await source.sql("INSERT INTO record_live_count_offsets VALUES (?, ?, 100)", [source.id, LIKES]);
+            await source.sql("INSERT INTO record_live_count_seeds (connector_instance_id, seeded_at) VALUES (?, ?)", [source.id, later()]);
+          }
+          const { importing, blocked } = await withPostgresTransaction(async (client) => {
+            const { rows } = await client.query("SELECT pg_backend_pid() AS pid");
+            await settleDeletionsPostgres(SYSTEM, client, { connectorInstanceId: source.id, runId, namedRecordsOnly: false, onDevice: false });
+            const importing = source.save(undefined, keys(101, 200));
+            const blocked = await blockedBy(rows[0].pid, importing);
+            return { importing, blocked };
+          });
+          await importing;
+          assert.equal(await applyApprovedDeletions(TEST_SCOPE), 50);
+          assert.ok(blocked, "the batch committed while the decision was still open");
+          assert.equal((await source.live()).length, 150);
+          await source.sync(keys(51, 126));
+          assert.deepEqual((await source.notice())?.held, [{ count: 76, peak: 150, stored: 150, stream: LIKES }]);
+        });
+      }
+      await t.test("a decision waiting for an import sees the committed total", async () => {
+        const source = await new Source("postgres").create();
+        await source.save(undefined, keys(1, 100));
+        const run = await source.start();
+        await source.ask(run, keys(1, 50));
+        const { deciding, blocked } = await withPostgresTransaction(async (client) => {
+          const { rows } = await client.query("SELECT pg_backend_pid() AS pid");
+          await client.query(
+            `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at)
+             SELECT $1, $2, $3, 'r'||n, 'r'||n, '{}', $4 FROM generate_series(101,200) AS n`,
+            [CONNECTOR, source.id, LIKES, later()]
+          );
+          const deciding = source.end(run);
+          const blocked = await blockedBy(rows[0].pid, deciding);
+          return { deciding, blocked };
+        });
+        await deciding;
+        assert.equal(await applyApprovedDeletions(TEST_SCOPE), 50);
+        await source.sync(keys(51, 125));
+        assert.deepEqual((await source.notice())?.held, [{ count: 75, peak: 200, stored: 150, stream: LIKES }]);
+        assert.ok(blocked);
+      });
       await t.test("answer and source purge take requests before their history", async () => {
         const source = await new Source("postgres").create();
         await source.save(undefined, keys(1, 10));
