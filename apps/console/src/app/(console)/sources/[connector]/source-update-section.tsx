@@ -106,19 +106,19 @@ function SourceUpdateSection({
   // release again, or for one nobody has confirmed: it waits.
   const awaitingCurrentOffer = model !== null && refused !== null && (model === refused.offer || !model.confirmed);
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pdpp-body text-muted-foreground">
-      <div className="min-w-0 flex-auto">
+    <div className="rr-g-buttons pdpp-body text-muted-foreground">
+      <div className="rr-g-stack flex-auto">
         <p>
           {refused ? <span role="status">{RELEASE_CHANGED_NOTICE} </span> : null}
           {model === null ? null : awaitingCurrentOffer ? <>{waitingSentence(model, refused)}{refused?.offer === model ? null : <> <TryAgain /></>}</> : offerSentence(model, displayName, mayFix, refused !== null && refused.digest !== model.targetDigest)}
         </p>
         {model?.accountsIncomplete && !awaitingCurrentOffer ? (
-          <p className="mt-1">This may also update other accounts for {displayName}.</p>
+          <p>This may also update other accounts for {displayName}.</p>
         ) : model && model.otherSources.length > 0 && !awaitingCurrentOffer ? (
-          <p className="mt-1">It also updates {joinList(model.otherSources, language)}.</p>
+          <p>It also updates {joinList(model.otherSources, language)}.</p>
         ) : null}
       </div>
-      {model ? <div className="flex flex-col items-start gap-2">
+      {model ? <div className="rr-g-stack">
         <Button tone="outlined"
           aria-label={`Update ${displayName}`}
           disabled={pending || awaitingCurrentOffer || updated}
@@ -150,9 +150,9 @@ function SourceUpdateSection({
         {error ? (
           <div className="text-sm text-destructive" role="alert">
             <p>{ACTION_ERROR_COPY}</p>
-            <details className="mt-1 text-muted-foreground">
+            <details className="text-muted-foreground">
               <summary className="cursor-pointer">What went wrong</summary>
-              <code className="mt-1 block break-words font-mono text-xs">{error}</code>
+              <code className="block break-words font-mono text-xs">{error}</code>
             </details>
           </div>
         ) : null}
@@ -173,12 +173,12 @@ function waitingSentence(model: SourceUpdateModel, refused: Refused): string {
  * release is told apart by what the person has already seen: after a refusal the offer that follows is "newer".
  */
 function offerSentence(model: SourceUpdateModel, displayName: string, mayFix: boolean, afterRefusal: boolean): string {
+  const review = model.held ? heldUpdateSentence(displayName, model.held) : model.blocked ? UPDATE_NEEDS_REVIEW : null;
   if (!model.confirmed) {
-    const reason = model.held ? `${heldUpdateSentence(displayName, model.held)} ` : "";
+    const reason = review ? `${review} ` : "";
     return `${reason}DataConnect could not confirm the newest update for ${displayName}.${mayFix ? " The last list it saw has one that may fix this." : " The last list it saw has one."} It checks again before updating, and stops if a different one is now current.`;
   }
-  if (model.held) return heldUpdateSentence(displayName, model.held);
-  if (model.blocked) return UPDATE_NEEDS_REVIEW;
+  if (review) return review;
   const noun = afterRefusal ? "A newer update" : "An update";
   const ready = mayFix ? `${noun} for ${displayName} is available and may fix this.` : `${noun} for ${displayName} is ready.`;
   return model.automatic ? `${ready} It installs by itself. You can also update now.` : ready;

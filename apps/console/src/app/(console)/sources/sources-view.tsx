@@ -30,7 +30,7 @@ import { SourceRowStatus } from "./source-row-status.tsx";
 import { ReactivateCeremony } from "./sync-again.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
 import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, sourceRowMenuItems, sourceRowSyncLabel, type SourceListSort } from "./sources-view-model.ts";
-import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
+import { connectorLifecycleLookupKey } from "../lib/connector-install-presentation.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -244,7 +244,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
 /** The catalog is independent of the list. Never delay a source or its controls while it loads. */
 function WaitingUpdate({ connectorId, updates }: { connectorId: string; updates: NonNullable<SourcesViewProps["updatesReady"]> }) {
   const ready = use(updates);
-  return ready && ready !== "unavailable" && ready.waitingFor?.has(connectorLookupKey(connectorId))
+  return ready && ready !== "unavailable" && ready.waitingFor?.has(connectorLifecycleLookupKey(connectorId, ready.exactFamilies))
     ? <span className="rr-s-row__label">An update is waiting.</span> : null;
 }
 

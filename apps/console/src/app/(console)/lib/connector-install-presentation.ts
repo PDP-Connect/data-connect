@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
+import { autoUpdateFor, type ConnectorAutoUpdateView } from "./connector-auto-update-contract.ts";
 import { definitionOriginNote } from "./connector-definition.ts";
 import type { CatalogPublicTier, ConnectorCatalogEntry } from "./connection-catalog.ts";
 import {
@@ -59,16 +60,42 @@ export function connectorLookupKey(value: string): string {
 }
 
 /** All releases known by the source's manifest, package or catalog name. */
-export function catalogForSource(catalog: readonly ConnectorInstallCatalogEntry[], connectorId: string): ConnectorInstallCatalogEntry[] {
-  const identity = connectorLookupKey(connectorId);
+export function catalogForSource(catalog: readonly ConnectorInstallCatalogEntry[], connectorId: string, exactFamilies?: ReadonlySet<string>): ConnectorInstallCatalogEntry[] {
+  const identity = connectorLifecycleLookupKey(connectorId, exactFamilies);
   return catalog.filter((entry) => [entry.connector_id, entry.connector_key, entry.catalog_connector_id]
-    .some((key) => key && connectorLookupKey(key) === identity));
+    .some((key) => key && connectorLifecycleLookupKey(key, exactFamilies) === identity));
+}
+
+/** A hyphen and an underscore can spell one key unless the server registered both. */
+export function exactConnectorFamilies(registeredKeys: Iterable<string>): ReadonlySet<string> {
+  const firstKeys = new Map<string, string>();
+  const split = new Set<string>();
+  for (const key of registeredKeys) {
+    const exact = canonicalConnectorKey(key.trim());
+    const alias = connectorLookupKey(exact);
+    const firstKey = firstKeys.get(alias);
+    if (firstKey !== undefined && firstKey !== exact) split.add(alias);
+    else firstKeys.set(alias, exact);
+  }
+  return split;
 }
 
 /** Separator folding for a package alias is not evidence that two registered definitions are the same. */
 export function connectorLifecycleLookupKey(value: string, exactFamilies?: ReadonlySet<string>): string {
   const family = connectorLookupKey(value);
   return exactFamilies?.has(family) ? canonicalConnectorKey(value.trim()) : family;
+}
+
+/** A sibling's review or skipped release must not override this package's update. */
+export function packageAutoUpdate(
+  view: ConnectorAutoUpdateView | null,
+  exactFamilies: ReadonlySet<string> | undefined,
+  connectorId: string,
+  ...aliases: string[]
+) {
+  if (!exactFamilies?.has(connectorLookupKey(connectorId))) return autoUpdateFor(view, connectorId, ...aliases);
+  const key = connectorLifecycleLookupKey(connectorId, exactFamilies);
+  return (view?.exactConnectors ?? view?.connectors)?.get(key) ?? null;
 }
 
 function displayBindingName(binding: string): string {

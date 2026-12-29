@@ -270,6 +270,7 @@ export interface ConnectorPageModel {
   /** Latest-run structured gap evidence; never derived from rendered copy. */
   latestKnownGaps: readonly unknown[] | null | undefined;
   manifest: ConnectorManifest;
+  registeredKeys?: readonly string[];
   manualUploadHref: string | null;
   /** An optional extra this source can save (never a sign-in), and whether it has. */
   optionalExtra?: { label: string; saved: boolean } | null;
@@ -541,16 +542,16 @@ export default async function ConnectorPage({
   }
   // Updating a data source changes it for everyone on the install, so only a person who may do that sees the control.
   const archived = isArchivedSource(model.source);
-  const [viewerCanUpdateConnectors, definition] = practiceModel ? [true, undefined] : await Promise.all([
+  const [viewerCanUpdateConnectors, registration] = practiceModel ? [true, undefined] : await Promise.all([
     personMayChangeInstall(),
-    archived ? undefined : readSourceDefinition(model.connectorId),
+    archived ? undefined : readSourceDefinition(model.connectorId, model.registeredKeys),
   ]);
   const updates = practiceModel || archived || !viewerCanUpdateConnectors
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
-        () => readConnectorUpdates({ connectorId: model.connectorId })
+        () => readConnectorUpdates({ connectorId: model.connectorId, exactFamilies: registration?.exactFamilies })
       );
   // Read only when the newest stop needs an update, or the last sync left changed records unsaved:
   // the row's words, its one control, and that notice's link depend on whether one is ready.
@@ -560,7 +561,7 @@ export default async function ConnectorPage({
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
     : practiceModel || archived ? undefined : (await readUpdateReadyFor([model.source], () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })))?.(model.connectorId);
   // Said on this page, where the choice to keep the data source is made, and not on every row of a list.
-  const originNote = definitionOriginNote(definition);
+  const originNote = definitionOriginNote(registration?.definition);
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
   const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
   const sourceApps = practiceApps !== null
@@ -761,6 +762,7 @@ export async function loadConnectorPageModel(
     headerCount,
     latestKnownGaps,
     manifest,
+    registeredKeys: manifests.map((entry) => entry.connector_key ?? entry.connector_id),
     manualUploadHref: manualUploadHrefForConnection(connectorId, connectionId, manifest),
     overview,
     providerOrigin,

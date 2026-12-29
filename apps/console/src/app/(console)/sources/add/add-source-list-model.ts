@@ -8,7 +8,7 @@ import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
-import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
+import { connectorInstallHostBlock, connectorLifecycleLookupKey, exactConnectorFamilies, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
 import { browserBoundWithStoredCredentials, sourceSetupCardModel, sourceSetupGuidance, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { DEVELOPMENT_SOURCES_SWITCH } from "../../lib/early-feature-flags.ts";
@@ -291,15 +291,7 @@ export function registeredDefinitionAliases(aliases: readonly ConnectorCatalogEn
 }
 
 export function exactRegisteredConnectorFamilies(catalog: readonly ConnectorCatalogEntry[]): ReadonlySet<string> {
-  const firstKeys = new Map<string, string>();
-  const split = new Set<string>();
-  for (const entry of registeredDefinitionAliases(catalog)) {
-    const alias = connectorLookupKey(entry.connectorKey);
-    const firstKey = firstKeys.get(alias);
-    if (firstKey !== undefined && firstKey !== entry.connectorKey) split.add(alias);
-    else firstKeys.set(alias, entry.connectorKey);
-  }
-  return split;
+  return exactConnectorFamilies(registeredDefinitionAliases(catalog).map((entry) => entry.connectorKey));
 }
 
 export function buildAddSourceList(input: AddSourceListInput): AddSourceListModel {

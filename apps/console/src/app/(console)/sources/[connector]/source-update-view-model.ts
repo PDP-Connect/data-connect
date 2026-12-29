@@ -7,7 +7,7 @@ import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
 import { readServerData } from "../../lib/server-read.ts";
 import { buildOwnerConnectorCatalog } from "../../lib/connection-catalog.ts";
 import { buildPackageRows } from "../../settings/packages/package-rows-model.ts";
-import { buildConnectorInstallLifecycleByConnector, catalogForSource, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
+import { buildConnectorInstallLifecycleByConnector, catalogForSource, connectorLifecycleLookupKey } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
 type UpdateRead = () => Promise<ConnectorUpdatesRead>;
@@ -20,23 +20,26 @@ export async function buildSourceUpdateModel(
 ): Promise<SourceUpdateModel | null | "unavailable"> {
   const result = await readServerData(Promise.resolve().then(read), () => true);
   if (!result.available) return "unavailable";
-  const { autoUpdate = null, existingSources, snapshot } = result.data;
+  const { autoUpdate = null, exactFamilies, existingSources, snapshot } = result.data;
   if (!snapshot) return null;
-  if (snapshot.catalogUnavailableReason || snapshot.catalogLoading || snapshot.statusUnavailable) return "unavailable";
+  if (snapshot.statusUnavailable) return "unavailable";
 
-  const identity = connectorLookupKey(connectorId);
-  const matches = (candidate: string | undefined) => Boolean(candidate && connectorLookupKey(candidate) === identity);
+  const lookup = (key: string) => connectorLifecycleLookupKey(key, exactFamilies);
+  const identity = lookup(connectorId);
+  const matches = (candidate: string | undefined) => Boolean(candidate && lookup(candidate) === identity);
   // Use the same install target, host checks, skipped releases and holds as Settings.
   // Limit the presentation work to this service even when the catalog has thousands of releases.
-  const catalog = catalogForSource(snapshot.catalog, connectorId);
   const installed = snapshot.status.filter((entry) => matches(entry.connector_id));
   if (installed.length !== 1) return null;
-  const lifecycle = buildConnectorInstallLifecycleByConnector(catalog, installed);
+  if (snapshot.catalogUnavailableReason || snapshot.catalogLoading) return "unavailable";
+  const catalog = catalogForSource(snapshot.catalog, connectorId, exactFamilies);
+  const lifecycle = buildConnectorInstallLifecycleByConnector(catalog, installed, exactFamilies);
   const offers = buildPackageRows({
     autoUpdate,
+    exactFamilies,
     catalog: buildOwnerConnectorCatalog([], [], catalog),
     existingConnectionCounts: {},
-    lifecycleFor: (entry) => lifecycle[connectorLookupKey(entry.connectorKey)] ?? null,
+    lifecycleFor: (entry) => lifecycle[lookup(entry.connectorKey)] ?? null,
   }).filter((row) => row.canUpdate);
   const offer = offers[0];
   if (offers.length !== 1 || !offer?.updateDigest || !offer.updateTo) return null;

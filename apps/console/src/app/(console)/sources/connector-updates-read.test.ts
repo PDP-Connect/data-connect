@@ -14,10 +14,11 @@ const neverSettles = new Promise<never>(() => {});
 let keptSnapshot: ConnectorInstallSnapshot | undefined;
 let freshSnapshot: ConnectorInstallSnapshot | undefined;
 let autoUpdate: ReturnType<typeof parseConnectorAutoUpdate> = null;
+let autoPending = false;
 let accounts: "ready" | "failed" | "pending" = "ready";
 const updatesRead = (async () => {
   mock.module("../lib/connector-install-client.ts", {
-    exports: { getConnectorAutoUpdate: async () => autoUpdate, getConnectorInstallSnapshot: ({ preferKept }: { preferKept?: boolean }) =>
+    exports: { getConnectorAutoUpdate: async () => autoPending ? neverSettles : autoUpdate, getConnectorInstallSnapshot: async ({ preferKept }: { preferKept?: boolean }) =>
       (preferKept ? keptSnapshot : freshSnapshot) ?? neverSettles },
   });
   mock.module("../lib/ref-client.ts", {
@@ -109,16 +110,23 @@ test("a matching hold survives a large catalog and a removed account of the same
     autoUpdate = { enabled: true, connectors: new Map() };
     const automatic = await buildSourceUpdateModel("northwind", "Work", () => readConnectorUpdates({ connectorId: "northwind" }));
     assert.deepEqual(automatic, { ...model, held: null, automatic: true });
+    const newest = freshSnapshot;
     freshSnapshot = undefined;
     const overdue = await buildSourceUpdateModel("northwind", "Work", () => readConnectorUpdates({ connectorId: "northwind", deadlineMs: 50 }));
     assert.equal(overdue, "unavailable");
+    keptSnapshot = newest;
     accounts = "pending";
     const slow = await buildSourceUpdateModel("northwind", "Work", () => readConnectorUpdates({ deadlineMs: 50 }));
-    assert.equal(slow, "unavailable");
+    assert.deepEqual(slow, { ...automatic, accountsIncomplete: true });
+    accounts = "ready";
+    autoPending = true;
+    const unknown = await buildSourceUpdateModel("northwind", "Work", () => readConnectorUpdates({ deadlineMs: 50 }));
+    assert.deepEqual(unknown, { ...model, held: null }, "a slow setting still offers Update without promising an automatic install");
   } finally {
     freshSnapshot = undefined;
     accounts = "ready";
     keptSnapshot = undefined;
+    autoPending = false;
     autoUpdate = null;
   }
 });

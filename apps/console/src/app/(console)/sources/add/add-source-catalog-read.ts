@@ -22,6 +22,7 @@ export interface AddSourceCatalogRead {
   /** The automatic-update switch and held, skipped and dated updates; absent when the server could not say. */
   readonly autoUpdate?: ConnectorAutoUpdateView | null;
   readonly catalog: readonly ConnectorCatalogEntry[];
+  readonly exactFamilies?: ReadonlySet<string>;
   readonly manifests?: readonly ConnectorManifest[];
   readonly catalogLoading?: boolean;
   readonly packageInventoryIncomplete?: boolean;
@@ -179,6 +180,7 @@ async function presentAddSourceCatalog(
   return {
     autoUpdate,
     catalog,
+    exactFamilies,
     manifests,
     catalogLoading: installSnapshot?.catalogLoading,
     packageInventoryIncomplete: installSnapshot === null || installSnapshot.statusUnavailable === true || (installSnapshot.skippedEntries ?? 0) > 0,

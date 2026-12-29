@@ -305,3 +305,28 @@ test("a kept offer still explains why that release needs the person", async () =
   assert.doesNotMatch(html, /is ready|installs by itself/);
   assert.match(html, /aria-label="Update Northwind"/);
 });
+
+test("a missing catalog says nothing for a source without an installed package", async () => {
+  const offline = { ...SNAPSHOT, catalog: [], catalogUnavailableReason: "registry_unreachable" as const };
+  assert.equal(await buildSourceUpdateModel("file-source", "Files", async () => updateRead({ snapshot: offline })), null);
+  assert.equal(await buildSourceUpdateModel("local-device", "My device", async () => updateRead({
+    snapshot: { ...offline, status: [] },
+  })), null);
+  assert.equal(await buildSourceUpdateModel("file-source", "Files", async () => updateRead({
+    snapshot: { ...offline, statusUnavailable: true },
+  })), "unavailable", "a missing status cannot prove that no package is installed");
+});
+
+test("a kept release blocked for review gives the Settings reason without promising it is current", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const model = await buildSourceUpdateModel("claude-code", "Northwind", async () => updateRead({
+    snapshot: { ...SNAPSHOT, catalogNotFresh: { fetchedAt: null } },
+    autoUpdate: parseConnectorAutoUpdate({ object: "connector_auto_update", data: { enabled: true, connectors: {
+      "claude-code": { blocked: { at: "2026-12-08T00:00:00Z" } },
+    } } }),
+  }));
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: model, displayName: "Northwind", version: null }));
+  assert.match(html, /This update couldn’t finish automatically. Review it before updating./);
+  assert.match(html, /checks again before updating/);
+  assert.doesNotMatch(html, /is ready|installs by itself/);
+});

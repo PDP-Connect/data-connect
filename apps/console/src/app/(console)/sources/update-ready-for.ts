@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
+import { connectorLifecycleLookupKey } from "../lib/connector-install-presentation.ts";
 import { readServerData } from "../lib/server-read.ts";
 import { stopNeedsUpdate } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
@@ -23,7 +23,7 @@ interface PackageRead extends PackageRowsInput {
 export function updateReadyFromPackages(read: PackageRead): UpdateReadyFor | undefined {
   const updates = buildUpdatesReadyModel(read);
   if (updates === "unavailable") return undefined;
-  return (connectorId) => updates?.waitingFor?.has(connectorLookupKey(connectorId)) ?? false;
+  return (connectorId) => updates?.waitingFor?.has(connectorLifecycleLookupKey(connectorId, updates.exactFamilies)) ?? false;
 }
 
 /** The same bound as the Data sources updates banner (`UPDATES_READ_DEADLINE_MS`); not imported, to keep this module free of the install client. */

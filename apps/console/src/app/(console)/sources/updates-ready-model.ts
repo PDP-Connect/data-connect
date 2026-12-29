@@ -1,11 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { readServerData } from "../lib/server-read.ts";
-import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
+import { connectorLifecycleLookupKey } from "../lib/connector-install-presentation.ts";
 import { buildPackageRows, type PackageRowsInput } from "../settings/packages/package-rows-model.ts";
 
 export interface UpdatesReadyModel {
   serviceCount: number;
+  exactFamilies?: ReadonlySet<string>;
   /** Both catalog and installed spellings. Demo counts have no real sources. */
   waitingFor?: ReadonlySet<string>;
 }
@@ -22,8 +23,9 @@ export function buildUpdatesReadyModel(read: UpdatesPackageRead): UpdatesReadyMo
   if (read.catalogNotFresh || read.catalogTransientlyUnavailable || read.packageInventoryIncomplete) return "unavailable";
   const rows = buildPackageRows(read).filter((row) => row.canUpdate && row.needsYou);
   if (!rows.length) return null;
-  const waitingFor = new Set(rows.flatMap((row) => [connectorLookupKey(row.connectorId), connectorLookupKey(row.connectorKey)]));
-  return { serviceCount: rows.length, waitingFor };
+  const lookup = (key: string) => connectorLifecycleLookupKey(key, read.exactFamilies);
+  const waitingFor = new Set(rows.flatMap((row) => [lookup(row.connectorId), lookup(row.connectorKey)]));
+  return { serviceCount: rows.length, waitingFor, ...(read.exactFamilies?.size ? { exactFamilies: read.exactFamilies } : {}) };
 }
 
 /** The separate update read can fail without replacing the data sources list. */
