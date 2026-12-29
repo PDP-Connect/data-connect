@@ -621,11 +621,12 @@ function rowToProductRunHistoryRecord(row: SchedulerRunHistoryRow): ProductRunHi
 
 // A new credential records the last run already present in the same write.
 // This answers the ordering question even if the clock moved between the two.
-// Older credentials without that evidence cannot dismiss a new question.
-const SAVED_SINCE_RUN = `EXISTS (
-  SELECT 1 FROM connector_instance_credentials AS credential
+// Keep NULL distinct from false. Only older credentials lack an ordering fact.
+const SAVED_SINCE_RUN = `(
+  SELECT credential.saved_after_run >= run_history.id
+  FROM connector_instance_credentials AS credential
   WHERE credential.connector_instance_id = run_history.connector_instance_id
-    AND credential.status = 'active' AND credential.saved_after_run >= run_history.id
+    AND credential.status = 'active'
 ) AS saved_since_run,`;
 
 /**
@@ -700,7 +701,7 @@ function rowToHistoryImportRun(row: HistoryImportRow): HistoryImportRunRecord {
   return {
     askedPerson: yes(row.asked_person),
     askedUnanswered: yes(row.asked_unanswered),
-    ...(row.saved_since_run === undefined ? {} : { savedSinceRun: yes(row.saved_since_run) }),
+    ...(row.saved_since_run === null || row.saved_since_run === undefined ? {} : { savedSinceRun: yes(row.saved_since_run) }),
     completedAt: row.completed_at,
     connectorError: asObjectOrNull(parseJsonValue(row.connector_error_json, null)),
     connectorInstanceId: row.connector_instance_id,

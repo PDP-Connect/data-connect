@@ -63,7 +63,7 @@ export function createSourceHolds(
     async function credentialOf({ connectorId, connectorInstanceId }: HeldSource): Promise<SourceCredential | null> {
       const row = saved.get(connectorInstanceId);
       if (row?.status === "active") {
-        return { kind: row.credentialKind, usable: true };
+        return { kind: row.credentialKind, savedAt: row.rotatedAt ?? row.capturedAt, usable: true };
       }
       return requiresSavedSecret(await getConnectorManifest(connectorId))
         ? { kind: row?.credentialKind ?? null, usable: false }

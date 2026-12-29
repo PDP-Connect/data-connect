@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { getDb } from "../server/db.ts";
+import { postgresQuery } from "../server/postgres-storage.ts";
 import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { recordControllerClosing } from "../lib/controller-boot.ts";
 import { connectionOf, DAY, install, installSources, MIN, PAUSE, until } from "./helpers/installed-sources.ts";
@@ -451,4 +453,28 @@ scheduleCase("save-after-clock-change", async (t, connector, databaseUrl) => {
   await until("second question ends", async () => !(await source.schedule()).active_run_id);
   assert.equal((await source.schedule()).hold?.start, "person", "the earlier save cannot answer a later question");
   await source.quietFor(DAY, DAY);
+});
+
+scheduleCase("legacy-sign-in", async (t, connector, databaseUrl) => {
+  const source = await install(t, connector, { 1: "sign-in-failed" }, undefined, {
+    databaseUrl, savedKey: true, mode: "manual", posture: "otp_likely", itemCount: 0,
+  });
+  await source.saveKey("username_password");
+  t.mock.timers.tick(MIN);
+  await source.resume();
+  await until("failed sign-in", async () => (await source.schedule()).hold?.reason === "sign_in_repair", source.tick);
+  t.mock.timers.tick(MIN);
+  await source.saveKey("username_password", "replacement-secret");
+  // The upgrade adds a nullable column. No run order was saved with the old sign-in.
+  if (databaseUrl) {
+    await postgresQuery("UPDATE connector_instance_credentials SET saved_after_run = NULL WHERE connector_instance_id = $1", [connectionOf(connector)]);
+  } else {
+    getDb().prepare("UPDATE connector_instance_credentials SET saved_after_run = NULL WHERE connector_instance_id = ?").run(connectionOf(connector));
+  }
+  await source.restart({ closing });
+  assert.equal(source.reads().length, 1, "no successful sync since the sign-in");
+  assert.equal((await source.schedule()).hold, null, "the owner already replaced the failed sign-in");
+  t.mock.timers.tick(DAY);
+  await until("next scheduled sync", async () => source.reads().length === 2 && !(await source.schedule()).active_run_id, source.tick);
+  assert.ok((await source.schedule()).last_successful_at);
 });

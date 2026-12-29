@@ -586,13 +586,13 @@ export async function installSources(
 				method: "POST",
 			}),
 			/** Saves a key, also in place of one that is no longer good. */
-			saveKey: () =>
+			saveKey: (kind = "api_key", secret = "synthetic-key") =>
 				(databaseUrl ? createPostgresConnectorInstanceCredentialStore() : createSqliteConnectorInstanceCredentialStore()).capture({
 					connectorInstanceId: connection,
-					credentialKind: "api_key",
+					credentialKind: kind,
 					now: new Date().toISOString(),
 					ownerSubjectId: "owner_local",
-					secret: "synthetic-key",
+					secret,
 				}),
 			/** The saved key stops being good while nothing is syncing. */
 			loseKey: async (how: "refused" | "revoked") => {

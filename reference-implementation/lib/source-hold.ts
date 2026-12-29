@@ -19,7 +19,7 @@ import { isSavedKey, isSignInFailureCode, PRIVATE_DISPLAY_UNAVAILABLE, resolveSy
 export interface SourceRun extends HistoryImportRun {
   /** The run asked a person through structured assistance that ended with no answer. */
   readonly askedUnanswered: boolean;
-  /** The active key or sign-in was saved after this row. Absence proves no repair. */
+  /** The active key or sign-in was saved after this row. Absent for credentials saved before run order was recorded. */
   readonly savedSinceRun?: boolean;
   readonly connectorError: unknown;
   /** How DataConnect's process ended under this run, as the next start judged it; null for every other end. */
@@ -33,6 +33,7 @@ export interface SourceRun extends HistoryImportRun {
 /** What the source has saved to sign in with. */
 export interface SourceCredential {
   readonly kind: string | null;
+  readonly savedAt?: string;
   /** False when the source cannot run without a saved secret and has none that is still good. */
   readonly usable: boolean;
 }
@@ -111,6 +112,11 @@ function askedWithoutAnswer(run: SourceRun): boolean {
   );
 }
 
+/** Keep the original date comparison only for sign-ins saved before the upgrade. */
+function savedSince(run: SourceRun, credential: SourceCredential | null): boolean {
+  return run.savedSinceRun ?? (Date.parse(credential?.savedAt ?? "") > Date.parse(run.startedAt ?? ""));
+}
+
 function signInFailed(run: SourceRun, credential: SourceCredential | null): boolean {
   if (run.status !== "failed" || isSavedKey(credential?.kind ?? null)) return false;
   const code = (run.connectorError as { code?: unknown } | null)?.code;
@@ -135,7 +141,7 @@ function keyRefused(runs: readonly SourceRun[], credential: SourceCredential | n
     .every(
       (run) =>
         run.status !== "succeeded" &&
-        !run.savedSinceRun &&
+        !savedSince(run, credential) &&
         resolveSyncCause({ connector_error: run.connectorError, reason: run.failureReason ?? run.terminalReason }, "", {
           credentialKind: credential.kind,
         }).credentialRejected === true
@@ -178,7 +184,7 @@ function holdOfRuns(
   // A failed attempt to sync by hand does not answer an earlier request.
   const telling = runs.filter(tells);
   for (const run of telling) {
-    if (run.status === "succeeded" || run.savedSinceRun) break;
+    if (run.status === "succeeded" || savedSince(run, credential)) break;
     if (run.terminalReason === CUT_WHILE_ASKING_REASON) return waitForPerson("asked_cut", run.runId);
     if (askedWithoutAnswer(run)) return waitForPerson("asked", run.runId);
     if (signInFailed(run, credential) || needsSignInRepair(run)) {
