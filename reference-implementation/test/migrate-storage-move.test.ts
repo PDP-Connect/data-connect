@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { Client } from "pg";
 import { TABLE_TREATMENTS } from "../scripts/migrate-storage/table-treatment.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -348,5 +349,65 @@ test("a value that differs in the target ends the move with the table's name and
     assert.match(output, /record_rejections: the two databases differ \(200 rows in SQLite, 200 in PostgreSQL, 1 only in SQLite, 1 only in PostgreSQL\)/);
     assert.match(output, /The move was undone/);
     assert.deepEqual((await query(databaseUrl, "SELECT count(*)::int AS n FROM record_rejections")).rows, [{ n: 0 }]);
+  });
+});
+
+test("a refused non-empty target gains no tables", options, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-refused-"));
+  try {
+    const path = join(dir, "source.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec("CREATE TABLE connectors(connector_id TEXT, manifest TEXT)");
+    db.close();
+    await withTemporaryPostgresDatabase(
+      { connectionString: configuredPostgresTestUrl ?? "", databaseName: `pdpp_test_refused_${process.pid}`, templateName: null },
+      async (url) => {
+        await query(url, "CREATE TABLE connectors(connector_id TEXT PRIMARY KEY, manifest JSONB NOT NULL)");
+        await query(url, "INSERT INTO connectors VALUES ('already-here', '{}')");
+        const tables = () => query(url, "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename");
+        const before = (await tables()).rows;
+        const result = await start(path, url).done;
+        assert.equal(result.code, 1);
+        assert.match(result.output, /not empty/);
+        assert.deepEqual((await tables()).rows, before);
+      }
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an existing row is checked alongside a different newly moved row", options, async () => {
+  await withSource("existing", async (path, url) => {
+    await query(url, "INSERT INTO connectors(connector_id, manifest) VALUES ('already-here', '{}')");
+    await query(url, `CREATE FUNCTION change_existing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      UPDATE connectors SET manifest = '{"changed":true}' WHERE connector_id = 'already-here'; RETURN NEW; END $$`);
+    await query(url, "CREATE TRIGGER change_existing AFTER INSERT ON connectors FOR EACH STATEMENT EXECUTE FUNCTION change_existing()");
+    await query(url, "ALTER TABLE connectors ENABLE ALWAYS TRIGGER change_existing");
+    const refused = await start(path, url, "--allow-non-empty").done;
+    assert.equal(refused.code, 1, refused.output.slice(-1200));
+    assert.match(refused.output, /connectors.*existing row/);
+    assert.deepEqual((await query(url, "SELECT manifest FROM connectors")).rows, [{ manifest: {} }]);
+    await query(url, "DROP TRIGGER change_existing ON connectors");
+    const result = await start(path, url, "--allow-non-empty").done;
+    assert.equal(result.code, 0, result.output.slice(-1200));
+    assert.deepEqual((await query(url, "SELECT count(*)::int AS n FROM connectors")).rows, [{ n: ROWS + 1 }]);
+    assert.deepEqual((await query(url, "SELECT manifest FROM connectors WHERE connector_id = 'already-here'")).rows, [{ manifest: {} }]);
+  });
+});
+
+test("extracting binary text binds it to the right connection and preserves large numbers", options, async () => {
+  await withSource("binary", async (path, url) => {
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE records SET record_json = ? WHERE id = 1").run('{"bytes":"a\\u0000","n":9007199254740993}');
+    } finally {
+      db.close();
+    }
+    const result = await start(path, url, "--jsonb-nul-policy", "migrate-to-blobs", "--ledger", `${path}.jsonl`).done;
+    assert.equal(result.code, 0, result.output.slice(-1200));
+    assert.deepEqual((await query(url, "SELECT record_json->>'n' AS n FROM records WHERE id = 1")).rows, [{ n: String(BIG) }]);
+    assert.deepEqual((await query(url, "SELECT connector_instance_id, json_path, record_key FROM blob_bindings")).rows,
+      [{ connector_instance_id: "inst_1", json_path: "/bytes", record_key: "key_1" }]);
   });
 });

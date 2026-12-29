@@ -17,6 +17,8 @@ import type {
 } from "../scripts/migrate-storage/schema.ts";
 import {
 	buildRowTransformer,
+	setJsonbNulPolicy,
+	resetMigrationStats,
 	type RawValue,
 } from "../scripts/migrate-storage/transformers.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -386,4 +388,35 @@ test("real PostgreSQL driver returns comparable typed values from a read-only sy
 	} finally {
 		await client.end();
 	}
+});
+
+const transform = buildRowTransformer({
+	name: "fixture",
+	columns: fixtureColumns,
+	primaryKey: null,
+	skipMigration: false,
+});
+
+test("extracting a binary leaf keeps all the digits of adjacent JSON numbers", () => {
+	const previous = setJsonbNulPolicy("migrate-to-blobs");
+	try {
+		const numbers = "[9007199254740993,0.12345678901234567890,1e400]";
+		const [,,, result] = transform({ j: `{"bytes":"a\\u0000","nested":${numbers}}` });
+		assert.equal(result, `{"bytes":null,"nested":${numbers}}`);
+	} finally {
+		setJsonbNulPolicy(previous);
+		resetMigrationStats();
+	}
+});
+
+test("empty text in a JSON column is refused, distinct from JSON null and SQL NULL", () => {
+	assert.equal(transform({ j: null })[3], null);
+	assert.equal(transform({ j: "null" })[3], "null");
+	assert.equal(transform({ j: '""' })[3], '""');
+	assert.throws(() => transform({ j: "" }), /invalid JSON/);
+});
+
+test("text in a binary column is refused even if it looks like base64", () => {
+	assert.deepEqual(transform({ bytes: Buffer.alloc(0) })[2], Buffer.alloc(0));
+	assert.throws(() => transform({ bytes: "YWJj" }), /bytes.*Buffer/);
 });

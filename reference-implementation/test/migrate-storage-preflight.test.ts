@@ -83,3 +83,29 @@ test("an empty ordinary table and a genuine derived FTS table with rows do not b
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const [sql, reason] of [
+  ["CREATE VIEW records AS SELECT 'example' AS record_key", /records.*view/i],
+  ["CREATE TABLE connectors(connector_id TEXT, manifest TEXT); INSERT INTO connectors VALUES ('example', '')", /invalid JSON/],
+] as const) {
+  test(`execute refuses ${reason} before it creates any target table`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "pdpp-move-refused-"));
+    const path = join(dir, "source.sqlite");
+    try {
+      const db = new DatabaseSync(path);
+      try {
+        db.exec(sql);
+      } finally {
+        db.close();
+      }
+      const result = spawnSync(process.execPath, ["--experimental-test-module-mocks", "--import", "tsx", "--import", guard,
+        CLI, "execute", "--from", path, "--to", "unused", "--quiet"], { encoding: "utf8", timeout: 30_000 });
+      const output = result.stdout + result.stderr;
+      assert.equal(result.status, 1, output);
+      assert.doesNotMatch(output, /TARGET_TOUCHED/);
+      assert.match(output, reason);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
