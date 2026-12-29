@@ -324,18 +324,24 @@ export async function settleDeletionsPostgres(
   sync: CompletedSync
 ): Promise<void> {
   requireSystemScope(scope);
-  // Takes no connection lock: a save holds that lock while it waits for its run's row, which this transaction holds.
-  const locked = await client.query(
-    `SELECT 1 FROM connector_requested_deletions WHERE connector_instance_id = $1 ORDER BY stream, record_key FOR UPDATE`,
-    [sync.connectorInstanceId]
-  );
-  if (locked.rows.length === 0) {
+  // Lock requests in the same order as a resend. A connection lock would deadlock with a save waiting for its run.
+  // Freeze eligibility here. Another run can fail before the UPDATE and make previously excluded keys eligible.
+  const decided = decidedBy(sync);
+  const sql = `WITH locked AS (
+    SELECT d.stream, d.record_key, d.state, (${decided.sql}) AS eligible, ${STORED} AS stored
+      FROM connector_requested_deletions d WHERE d.connector_instance_id = ?
+      ORDER BY d.stream, d.record_key FOR UPDATE OF d
+  )
+  SELECT stream, COUNT(*) FILTER (WHERE stored AND (eligible OR state = 'held')) AS asked,
+         COUNT(*) FILTER (WHERE stored AND state = 'held') AS held,
+         COUNT(*) FILTER (WHERE stored AND state = 'approved') AS approved,
+         ARRAY_AGG(record_key) FILTER (WHERE stored AND eligible) AS keys
+    FROM locked GROUP BY stream`;
+  const counts = (await client.query(numbered(sql), [...decided.params, sync.connectorInstanceId])).rows as
+    (StreamCounts & { keys: string[] | null })[];
+  if (counts.length === 0) {
     return;
   }
-  const decided = decidedBy(sync);
-  const counts = (
-    await client.query(numbered(countsSql(scope, decided.sql)), [...decided.params, sync.connectorInstanceId])
-  ).rows as StreamCounts[];
   let hold = counts.some(({ held }) => Number(held) > 0);
   for (const { approved, asked, stream } of counts) {
     if (!hold && Number(asked) > ALWAYS_ALLOWED) {
@@ -345,11 +351,14 @@ export async function settleDeletionsPostgres(
       hold = Number((rows[0] as { live: unknown }).live) < needed;
     }
   }
-  // The time is taken after the lock, so that rows held now are always later than rows that the owner was already shown.
-  await client.query(numbered(decideSql(scope, decided.sql)), [
+  const selected = `d.connector_instance_id = ? AND (d.stream, d.record_key) IN
+    (SELECT * FROM unnest(?::text[], ?::text[]))`;
+  await client.query(numbered(decideSql(scope, selected)), [
     hold ? "held" : "approved",
     new Date().toISOString(),
-    ...decided.params,
+    sync.connectorInstanceId,
+    counts.flatMap(({ stream, keys }) => keys?.map(() => stream) ?? []),
+    counts.flatMap(({ keys }) => keys ?? []),
   ]);
   await client.query(numbered(forgetGoneSql(scope)), [sync.connectorInstanceId]);
   tellDecided();
