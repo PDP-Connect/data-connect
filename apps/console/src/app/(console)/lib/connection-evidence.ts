@@ -40,6 +40,7 @@ import type {
 } from "./ref-client.ts";
 import type { ConnectorOverview } from "./rs-client.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "./total-records-label.ts";
+import { savedSecretNoun } from "./saved-secret-words.ts";
 
 // The owner-facing axis vocabulary (coverage / freshness / outbox / attention)
 // lives in `packages/display/src/health/axis-vocabulary.ts`, so the console
@@ -1082,9 +1083,25 @@ export function deriveAutoPausedBanner(
  * time it gives, or that the connector must be installed again. Null for an answer that is not a refusal and for a reason
  * these pages have no plain words for. A cooldown with no time promises nothing about a retry.
  */
-export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, person: { language: string; zone: PersonZone }, name?: string | null): string | null {
+/** The server's codes for a saved key a sync cannot use: none saved, refused by the service, or withdrawn. */
+const SAVED_KEY_REFUSALS: ReadonlySet<string> = new Set(["credential_not_found", "credential_rejected", "credential_revoked"]);
+/** What to put in again, named from what the source saved: a key, sign-in details, or a sign-in at the service itself. */
+export function savedKeyRefusalWords(saved: { credential_kind?: string | null; source_binding_kind?: string | null } | null | undefined): string {
+  if (saved?.source_binding_kind === "provider_auth_account") return "DataConnect can’t sync until you sign in again.";
+  return savedSecretNoun(saved?.credential_kind) === "key"
+    ? "DataConnect can’t sync until you enter the key again."
+    : "DataConnect can’t sync until you enter your sign-in details again.";
+}
+
+export function isSavedKeyRefusal(code: string | null | undefined): boolean {
+  return code != null && SAVED_KEY_REFUSALS.has(code);
+}
+
+/** The words for a refused start, on the page, in the list and after a press. */
+export function manualStartRefusalSentence(answer: RefManualStartAdmission | null | undefined, now: Date, person: { language: string; zone: PersonZone }, name?: string | null, saved?: Parameters<typeof savedKeyRefusalWords>[0]): string | null {
   if (answer?.admitted !== false) return null;
   if (answer.reason === "run_already_active") return "A sync is already running.";
+  if (isSavedKeyRefusal(answer.reason)) return savedKeyRefusalWords(saved);
   if (manualStartNeedsInstall(answer)) {
     return connectorReinstallWords(name ?? "This data source");
   }

@@ -23,7 +23,7 @@ test("static-secret setup preserves the fields and uses matching connect and rec
 	]);
 	assert.match(
 		page,
-		/title=\{reconnecting \? `Reconnect \$\{name\}` : connectHeading\(name\)\}/,
+		/title=\{extra \? extra\.label : reconnecting \? `Reconnect \$\{name\}` : connectHeading\(name\)\}/,
 	);
 	assert.match(
 		page,

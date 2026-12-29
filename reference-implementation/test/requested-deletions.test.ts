@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { publishConnectorActivation } from "../server/connector-install/activation-authority.ts";
+import { classifyUpdate } from "../server/connector-install/update-classifier.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import {
@@ -417,6 +419,31 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.sync(keys(1, 15));
     await deleteAllRecordsForConnector(CONNECTOR);
     assert.deepEqual(await source.states(), {});
+  },
+  // Last: it gives the shared connector a manifest.
+  "after an update that installed without the person, more than half is still held": async (source) => {
+    const manifest = (version: string, properties: Row) => ({
+      connector_id: CONNECTOR,
+      connector_key: CONNECTOR,
+      source: { id: "https://registry.pdpp.dev/sources/likes-source" },
+      display_name: "Likes",
+      protocol_version: "0.1.0",
+      streams: [{ name: LIKES, primary_key: ["id"], schema: { properties, required: ["id"], type: "object" }, semantics: "mutable_state" }],
+      version,
+    });
+    const before = manifest("1.0.0", { id: { type: "string" }, text: { type: "string" } });
+    const after = manifest("1.1.0", { id: { type: "string" }, text: { type: "string" }, url: { type: "string" } });
+    await source.save(undefined, keys(1, 20));
+    assert.deepEqual(classifyUpdate(before, after), { action: "auto" });
+    // The publication an unattended update performs.
+    await publishConnectorActivation({ connectorId: CONNECTOR, manifest: after } as unknown as Parameters<typeof publishConnectorActivation>[0]);
+    const runId = await source.start();
+    // A delete of a declared kind carries its key fields, as a connector sends it.
+    for (const id of keys(1, 15)) await source.ask(runId, [id], LIKES, { data: { id } });
+    await source.end(runId);
+    await applyApprovedDeletions(TEST_SCOPE);
+    assert.deepEqual(await source.live(), keys(1, 20));
+    assert.deepEqual((await source.notice())?.held, [{ count: 15, stored: 20, stream: LIKES }]);
   },
 };
 

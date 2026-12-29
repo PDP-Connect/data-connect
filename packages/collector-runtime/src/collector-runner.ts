@@ -53,7 +53,7 @@ import { compareStrings } from "./compare-strings.ts";
 import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
 import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
 import type { LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
-import { LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import { LocalDeviceBlobSpoolMissingError, LocalDeviceBlobSpoolUnreadableError } from "./local-device-blob-spool.ts";
 import type {
   EnrollmentExchangeResponse,
   HeartbeatLastError,
@@ -3983,6 +3983,9 @@ function isPlaceTooLarge(item: LocalDeviceOutboxItem, error: unknown): boolean {
   return item.kind === "checkpoint" && error instanceof LocalDeviceHttpError && error.status === 413;
 }
 
+/** How long an upload whose file cannot be read waits before its next try. */
+const UNREADABLE_UPLOAD_PAUSE_MS = 5 * 60_000;
+
 /** Returns in how many milliseconds the row is tried again after an ordinary failure; otherwise null. */
 function failOutboxItem(
   input: DrainCollectorOutboxInput,
@@ -4023,6 +4026,20 @@ function failOutboxItem(
       );
       result.failed += 1;
       return null;
+    }
+    // The bytes may still be there, so the upload is never given up. These tries are not counted: counted, they would
+    // leave a later, different error no try at all.
+    if (error instanceof LocalDeviceBlobSpoolUnreadableError) {
+      input.outbox.failRetryable({
+        countsAttempt: false,
+        error: message,
+        holder: input.holderId,
+        id: item.id,
+        leaseEpoch: item.lease_epoch,
+        retryBackoffMs: UNREADABLE_UPLOAD_PAUSE_MS,
+      });
+      result.failed += 1;
+      return UNREADABLE_UPLOAD_PAUSE_MS;
     }
     const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
     const isTerminal =
@@ -4228,6 +4245,11 @@ async function sendBlobUploadItem(item: LocalDeviceOutboxItem, deps: SendOutboxI
   // Throws LocalDeviceBlobSpoolMissingError when the body is gone — mapped to
   // a dead-letter by failOutboxItem, since no retry can conjure the bytes.
   const content = deps.spool.openRead(payload.sha256);
+  // The file is opened and read while the upload runs, so a failure of either arrives here.
+  let fileError: unknown;
+  content.once("error", (error) => {
+    fileError = error;
+  });
   // This function opens the stream, so this function closes it. A transport
   // that throws — the common case, since every retry and dead-letter passes
   // through here — may have read none of it, and an unread `createReadStream`
@@ -4248,11 +4270,22 @@ async function sendBlobUploadItem(item: LocalDeviceOutboxItem, deps: SendOutboxI
     if (uploaded.sha256 !== payload.sha256 || uploaded.size_bytes !== payload.sizeBytes) {
       throw new Error(`blob upload integrity mismatch for ${item.id}`);
     }
+  } catch (error) {
+    // The read's own failure says more than what the upload made of it.
+    throw isClosedFileError(fileError)
+      ? new LocalDeviceBlobSpoolUnreadableError(payload.sha256, { cause: fileError })
+      : error;
   } finally {
     // Destroying a fully-consumed stream is a no-op, so this is safe on the
     // success path too. It never touches the spooled body — only this reader.
     destroyReadStream(content);
   }
+}
+
+/** The body is there, but this process may not read it now. */
+function isClosedFileError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM" || code === "EIO";
 }
 
 /**
@@ -4504,6 +4537,8 @@ function hasScanBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: 
       excludeKinds: ["gap", "terminal_run_commit"],
       // The next run makes its state change anew, so one that still waits does not stop the reading.
       excludeStateChanges: true,
+      // It can wait for as long as the file stays closed, and reading new records does not depend on it.
+      excludeUnreadableUploads: true,
       sourceInstanceId,
     }) ||
     outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })

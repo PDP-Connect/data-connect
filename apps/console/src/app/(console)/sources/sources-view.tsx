@@ -4,6 +4,7 @@
 "use client";
 
 import { SourceName } from "../../../components/source-name.tsx";
+import { ACTION_ERROR_COPY } from "./[connector]/source-detail-copy.ts";
 import { sourceLastSyncAge } from "../lib/schedule-words.ts";
 import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
@@ -288,7 +289,7 @@ function SourceRow({
       } else {
         setToast(result.reason === "connector_not_installed" || result.reason === "connector_install_invalid"
           ? { kind: "error", message: connectorReinstallWords(instance.displayName), setupHref: instance.detailHref }
-          : { kind: "error", message: result.message });
+          : { kind: "error", message: result.reason === "error" && result.reached_server ? ACTION_ERROR_COPY : result.message });
       }
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);

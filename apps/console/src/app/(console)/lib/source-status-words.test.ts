@@ -2506,3 +2506,20 @@ test("saved progress refusal says what happens and what helps, even when no reco
   assert.match(answer.sentence.text, /Update DataConnect on Den PC.*50 MB/);
   assert.equal(answer.action?.label, "What to do");
 });
+
+test("the row for stuck uploads carries the step the server names", () => {
+  const step = requiredAction({ audience: "owner", cta: "Upload records stuck on your computer", kind: "add_info", surface: { kind: "local_device" } } as never);
+  const stuck = source({ ...fixture(15), rendered_verdict: verdict("Some records stuck", [step]) });
+  assert.deepEqual(sourceStatusWords(stuck, { now: NOW }).action, { kind: "server_cta", label: "What to do", filled: true });
+});
+
+test("a source that waits for its next try says when", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const waiting = source({ ...fixture(20), connection_health: health({ state: "cooling_off", next_attempt_at: next } as never) });
+  const answer = sourceAnswer(waiting, { now: NOW });
+  assert.match(answer.words, / · tries again in 20 minutes$/);
+  assert.match(answer.sentence.text, / DataConnect will try again on its own in 20 minutes\.$/);
+
+  const failing = source({ ...fixture(12), schedule: Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 2, next_run_at: next, reason_class: "retry", recommended_health_state: "cooling_off" } }) as never });
+  assert.match(sourceStatusWords(failing, { now: NOW }).words, /^Trying again on its own in 20 minutes/);
+});

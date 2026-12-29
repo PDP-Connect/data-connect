@@ -43,6 +43,8 @@ export const CLIENT_LOGO_MAX_BYTES = 256 * 1024;
 export const CLIENT_LOGO_FETCH_TIMEOUT_MS = 5000;
 /** Re-fetched daily, so an operator revoking an approval is not defeated by cache. */
 export const CLIENT_LOGO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+/** After this long the address is asked again, so a changed logo under it shows sooner than the cache expires. */
+export const CLIENT_LOGO_RECHECK_MS = 60 * 60 * 1000;
 
 /**
  * Raster formats only. SVG is deliberately excluded: it is an executable
@@ -62,6 +64,9 @@ export interface CachedClientLogo {
 interface CacheEntry {
   readonly expiresAt: number;
   readonly logo: CachedClientLogo;
+  readonly recheckAt: number;
+  /** What the server sent to ask "has it changed?" with. */
+  readonly validators: Record<string, string>;
 }
 
 const logoCache = new Map<string, CacheEntry>();
@@ -111,10 +116,17 @@ export async function fetchAndCacheClientLogo(
     timeoutMs = CLIENT_LOGO_FETCH_TIMEOUT_MS,
   }: FetchClientLogoOptions = {}
 ): Promise<CachedClientLogo | null> {
-  const cached = readCachedClientLogo(cacheKey, nowMs);
-  if (cached?.sourceUri === logoUri) {
-    return cached;
+  const entry = logoCache.get(cacheKey);
+  const cached = entry && entry.logo.sourceUri === logoUri && entry.expiresAt > nowMs ? entry : null;
+  if (cached && cached.recheckAt > nowMs) {
+    return cached.logo;
   }
+  // A check that fails keeps the logo already held until it expires, and waits its turn before asking again.
+  const keep = (): CachedClientLogo | null => {
+    if (!cached) return null;
+    logoCache.set(cacheKey, { ...cached, recheckAt: nowMs + CLIENT_LOGO_RECHECK_MS });
+    return cached.logo;
+  };
 
   let url: URL;
   try {
@@ -137,7 +149,7 @@ export async function fetchAndCacheClientLogo(
       isGlobalUnicastAddressImpl,
     });
     if (!resolved.ok) {
-      return null;
+      return keep();
     }
     // Pin the connection to the addresses just validated, so the fetch cannot
     // re-resolve the hostname and land somewhere else (DNS rebinding).
@@ -149,20 +161,24 @@ export async function fetchAndCacheClientLogo(
     // proved control of, and that the operator never allow-listed.
     const response = await fetchImpl(logoUri, {
       dispatcher,
-      headers: { accept: [...ALLOWED_MEDIA_TYPES].join(", ") },
+      headers: { accept: [...ALLOWED_MEDIA_TYPES].join(", "), ...cached?.validators },
       method: "GET",
       signal: controller.signal,
     });
 
+    if (cached && response.statusCode === 304) {
+      logoCache.set(cacheKey, { ...cached, expiresAt: nowMs + CLIENT_LOGO_CACHE_TTL_MS, recheckAt: nowMs + CLIENT_LOGO_RECHECK_MS });
+      return cached.logo;
+    }
     if (response.statusCode !== 200) {
-      return null;
+      return keep();
     }
     const mediaType = String(response.headers["content-type"] ?? "")
       .split(";")[0]
       ?.trim()
       .toLowerCase();
     if (!(mediaType && ALLOWED_MEDIA_TYPES.has(mediaType))) {
-      return null;
+      return keep();
     }
 
     // Read with a hard cap, so an oversized or endless body cannot exhaust
@@ -174,12 +190,12 @@ export async function fetchAndCacheClientLogo(
       const bytes = chunk as Uint8Array;
       total += bytes.byteLength;
       if (total > CLIENT_LOGO_MAX_BYTES) {
-        return null;
+        return keep();
       }
       chunks.push(bytes);
     }
     if (total === 0) {
-      return null;
+      return keep();
     }
 
     const merged = new Uint8Array(total);
@@ -193,11 +209,20 @@ export async function fetchAndCacheClientLogo(
       mediaType,
       sourceUri: logoUri,
     });
-    logoCache.set(cacheKey, { expiresAt: nowMs + CLIENT_LOGO_CACHE_TTL_MS, logo });
+    const { etag, "last-modified": modified } = response.headers;
+    logoCache.set(cacheKey, {
+      expiresAt: nowMs + CLIENT_LOGO_CACHE_TTL_MS,
+      logo,
+      recheckAt: nowMs + CLIENT_LOGO_RECHECK_MS,
+      validators: {
+        ...(typeof etag === "string" ? { "if-none-match": etag } : {}),
+        ...(typeof modified === "string" ? { "if-modified-since": modified } : {}),
+      },
+    });
     return logo;
   } catch {
-    // Any failure falls back to the monogram; see the doc comment.
-    return null;
+    // Any failure falls back to the logo already held, else the monogram; see the doc comment.
+    return keep();
   } finally {
     clearTimeout(timeoutId);
     dispatcher?.close().catch(() => {

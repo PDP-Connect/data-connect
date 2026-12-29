@@ -130,6 +130,7 @@ import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import {
   CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
   CONSOLE_OWNER_CLIENT_ID,
+  isBuiltInClientName,
   isReservedClientId,
   RESERVED_CLIENT_IDS,
   REUSED_OWNER_BEARER_CLIENT_IDS,
@@ -1941,13 +1942,14 @@ export function readInlineClientDisplay(value: unknown): ClientDisplay | null {
  * Core "Metadata resolution": the registration first, the app's own request last. A request can be made by anyone who
  * knows a client id, so it adds nothing to an app that registered a name.
  */
-function resolveClientDisplay(registered: ClientDisplay | null, inline: ClientDisplay | null | undefined): ClientDisplay | null {
+export function resolveClientDisplay(registered: ClientDisplay | null, inline: ClientDisplay | null | undefined, clientId: string): ClientDisplay | null {
   if (registered?.name || !inline) {
     return registered;
   }
   return {
     logo_uri: registered?.logo_uri ?? null,
-    name: inline.name,
+    // A built-in name is not the app's to use from its request either.
+    name: isBuiltInClientName(inline.name, clientId) ? null : inline.name,
     policy_uri: registered?.policy_uri ?? inline.policy_uri,
     tos_uri: registered?.tos_uri ?? inline.tos_uri,
     uri: registered?.uri ?? inline.uri,
@@ -1983,7 +1985,8 @@ function applyRegisteredClientToPendingRequestClient(
   Object.assign(request.client, {
     client_display: resolveClientDisplay(
       buildClientDisplayFromRegistration(registeredClient.metadata),
-      request.client.client_display
+      request.client.client_display,
+      registeredClient.client_id
     ),
     client_id: registeredClient.client_id,
     registration_mode: registeredClient.registration_mode || "pre_registered_public",
@@ -7514,6 +7517,10 @@ export async function updateRegisteredClientName(
     throw err;
   }
 
+  if (isBuiltInClientName(trimmedName, clientId)) {
+    throw buildBuiltInClientNameError();
+  }
+
   const client = await requireOwnerClient(clientId, typeof actingSubjectId === "string" ? actingSubjectId : undefined);
 
   // Preserve every other metadata field (including the reference-only
@@ -7714,11 +7721,20 @@ async function disableClientEventSubscriptionsForDeletedClient(
   return affected;
 }
 
+function buildBuiltInClientNameError(): AuthError {
+  const err: AuthError = new Error("client_name is the name of a built-in key; choose another name");
+  err.code = "invalid_client_metadata";
+  return err;
+}
+
 export async function registerDynamicClient(
   input: Record<string, unknown> = {},
   extraMetadata: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> {
   const metadata = normalizeClientRegistrationMetadata(input);
+  if (isBuiltInClientName(metadata.client_name)) {
+    throw buildBuiltInClientNameError();
+  }
 
   // Optional reference-only stamps the route layer can pass through after
   // strict spec-field normalization. Today only `issuer_subject_id` is used

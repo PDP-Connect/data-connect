@@ -9,6 +9,9 @@
  * records from the newest back and checks each one. A request looks at `WALK_RECORDS` records at most and then says how
  * far back it got; the reader asks again from there.
  *
+ * Upcoming records (dated after the boundary) are the same walk, soonest first. Their total is given only when the walk
+ * read all of them.
+ *
  * A "screen" is one page of results, and it can take several requests to fill. The cursor holds where the walk stands
  * and which records the screen shows. Reading a screen again reads exactly those records, so records that arrive later
  * neither move nor hide anything, and no walk is repeated.
@@ -22,13 +25,14 @@
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import {
   buildUpcomingNextCursor,
-  compareRowsDesc,
+  compareRowsForDirection,
   type ExploreTimelineDependencies,
   type ExploreTimelineOutput,
   type ExploreTimelinePartition,
   type ExploreTimelineRecord,
-  executeExploreUpcoming,
+  type executeExploreUpcoming,
   isCursorHandle,
+  loadUpcomingCursor,
   normalizeLimit,
   normalizeScope,
   type PartitionBucket,
@@ -40,6 +44,7 @@ import {
   refillBucket,
   requireCursorPlacement,
   staleExploreCursor,
+  type UpcomingPartitionPosition,
 } from "../rs-explore-timeline/index.ts";
 
 /** Records one request looks at while it walks. A number, not a time, so that the work of a request is known. */
@@ -83,13 +88,15 @@ export interface WordSearchRecord extends ExploreTimelineRecord {
   readonly snippet?: { readonly text: string };
 }
 
-export interface WordSearchOutput extends Omit<ExploreTimelineOutput, "data" | "upcoming"> {
+export interface WordSearchOutput extends Omit<ExploreTimelineOutput, "data" | "upcoming" | "upcoming_total"> {
   readonly data: readonly WordSearchRecord[];
   /** The cursor of this screen, also when nothing follows it. */
   readonly page_cursor: string;
   /** Set when the screen is not full and older records were not looked at yet: the date the walk got to. */
   readonly searched_back_to: string | null;
   readonly upcoming: readonly WordSearchRecord[];
+  /** How many upcoming records match; absent when not all of them were read. */
+  readonly upcoming_total?: number;
   /** Part of the data is missing from the word index, so matches can be missing too. */
   readonly words_incomplete: boolean;
 }
@@ -146,14 +153,33 @@ interface Walk {
   readonly snapshotSeq: number;
 }
 
-/** Takes rows from the newest back until `room` matches are found, `records` were looked at, or nothing is left. */
-async function walkBack(
+type MatchingKeys = Awaited<ReturnType<WordSearchDependencies["matchingKeys"]>>;
+
+/** Reads only the named matches, when the word index could name them. */
+const namedOnly = (deps: ExploreTimelineDependencies, keys: MatchingKeys): ExploreTimelineDependencies =>
+  keys
+    ? { ...deps, fetchPartitionPage: (page) => deps.fetchPartitionPage({ ...page, recordKeys: keys.get(partitionKey(page)) ?? [] }) }
+    : deps;
+
+const hasRest = (bucket: PartitionBucket): boolean => bucket.buffer.length > 0 || !bucket.exhausted;
+
+/**
+ * Takes rows in `direction` (newest or oldest first) until `room` matches are found, `records` were looked at, or
+ * nothing is left.
+ */
+async function walkMatches(
   buckets: readonly PartitionBucket[],
   { deps, nowCeiling, snapshotSeq }: Walk,
-  { excerpt, records, room }: { excerpt: WordSearchDependencies["excerpt"]; records: number; room: number }
+  {
+    direction,
+    excerpt,
+    records,
+    room,
+  }: { direction: "asc" | "desc"; excerpt: WordSearchDependencies["excerpt"]; records: number; room: number }
 ): Promise<{ found: WordSearchRecord[]; stoppedAt: string | null }> {
   const refill = (bucket: PartitionBucket, size: number) =>
-    refillBucket(bucket, snapshotSeq, size, deps, nowCeiling, "desc");
+    refillBucket(bucket, snapshotSeq, size, deps, nowCeiling, direction);
+  const comesFirst = compareRowsForDirection(direction);
   const firstPiece = Math.max(room, 10);
   const pieces = new Map<PartitionBucket, number>();
   await Promise.all(buckets.map((bucket) => refill(bucket, firstPiece)));
@@ -161,7 +187,7 @@ async function walkBack(
   let turnStarted = performance.now();
   let stoppedAt: string | null = null;
   for (let seen = 0; found.length < room; seen += 1) {
-    let newest: PartitionBucket | null = null;
+    let next: PartitionBucket | null = null;
     for (const bucket of buckets) {
       if (bucket.buffer.length === 0 && !bucket.exhausted) {
         const piece = Math.min(2 * (pieces.get(bucket) ?? firstPiece), WALK_PIECE);
@@ -170,18 +196,18 @@ async function walkBack(
         await refill(bucket, piece);
       }
       const [head] = bucket.buffer;
-      if (head && (newest === null || compareRowsDesc(head, newest.buffer[0] as PartitionRow) < 0)) {
-        newest = bucket;
+      if (head && (next === null || comesFirst(head, next.buffer[0] as PartitionRow) < 0)) {
+        next = bucket;
       }
     }
-    if (newest === null) {
+    if (next === null) {
       return { found, stoppedAt: null };
     }
     if (seen === records) {
       return { found, stoppedAt };
     }
-    const row = newest.buffer.shift() as PartitionRow;
-    newest.cursorPosition = {
+    const row = next.buffer.shift() as PartitionRow;
+    next.cursorPosition = {
       connectorId: row.connectorId,
       lastRecordKey: row.recordKey,
       lastSemanticTime: row.semanticTime,
@@ -198,6 +224,41 @@ async function walkBack(
     }
   }
   return { found, stoppedAt: null };
+}
+
+/** The upcoming matches, soonest first, from these positions on; `nextPositions` is empty when all were read. */
+async function walkAhead(
+  partitions: readonly ExploreTimelinePartition[],
+  {
+    keys,
+    positions,
+    room,
+  }: { keys: MatchingKeys; positions: ReadonlyMap<string, PartitionCursorPosition> | null; room: number },
+  walk: Walk,
+  search: WordSearchDependencies
+): Promise<{ found: WordSearchRecord[]; nextPositions: UpcomingPartitionPosition[] }> {
+  const buckets = partitions
+    .filter((partition) => keys === null || keys.has(partitionKey(partition)))
+    .map((partition) => newBucket(partition, positions?.get(partitionKey(partition)) ?? null));
+  const { deps, nowCeiling } = walk;
+  const ahead: ExploreTimelineDependencies = {
+    ...deps,
+    fetchPartitionPage: (page) => deps.fetchPartitionPage({ ...page, laterThan: nowCeiling, nowCeiling: null }),
+  };
+  const { found } = await walkMatches(buckets, { ...walk, deps: namedOnly(ahead, keys) }, {
+    direction: "asc",
+    excerpt: search.excerpt,
+    records: keys ? Number.POSITIVE_INFINITY : (search.walkRecords ?? WALK_RECORDS),
+    room,
+  });
+  const nextPositions = buckets.filter(hasRest).map(({ cursorPosition, partition }) => ({
+    connectorId: partition.connectorId,
+    connectorType: partition.connectorType,
+    lastRecordKey: cursorPosition?.lastRecordKey ?? null,
+    lastSemanticTime: cursorPosition?.lastSemanticTime ?? null,
+    stream: partition.stream,
+  }));
+  return { found, nextPositions };
 }
 
 /** The records of a screen as they are now, in the order they were shown; a deleted one is left out. */
@@ -263,6 +324,8 @@ export async function executeExploreWordSearch(
 
   let data: WordSearchRecord[];
   let screen: WordSearchCursor;
+  // Upcoming matches can be in any partition. A first screen reads the keys of all of them for the past already.
+  let allKeys: MatchingKeys | undefined;
   if (from && read === "again") {
     const visible = new Set(partitions.map(partitionKey));
     data = await readShown(from.shown.filter((record) => visible.has(partitionKey(record))), walk, search.excerpt);
@@ -272,19 +335,18 @@ export async function executeExploreWordSearch(
     const active = positions ? partitions.filter((partition) => positions.has(partitionKey(partition))) : partitions;
     const incomplete = from ? from.incomplete : await search.indexIncomplete(partitions);
     const keys = active.length > 0 && !from?.walks ? await search.matchingKeys(active) : null;
+    if (!from) {
+      allKeys = keys;
+    }
     const buckets = active
       .filter((partition) => keys === null || keys.has(partitionKey(partition)))
       .map((partition) => newBucket(partition, positions?.get(partitionKey(partition)) ?? null));
     const before = from && read === "fill" ? from.shown : [];
-    const { found, stoppedAt } = await walkBack(
+    const { found, stoppedAt } = await walkMatches(
       buckets,
+      { ...walk, deps: namedOnly(deps, keys) },
       {
-        ...walk,
-        deps: keys
-          ? { ...deps, fetchPartitionPage: (page) => deps.fetchPartitionPage({ ...page, recordKeys: keys.get(partitionKey(page)) ?? [] }) }
-          : deps,
-      },
-      {
+        direction: "desc",
         excerpt: search.excerpt,
         // Named matches are few enough to look at all of them.
         records: keys ? Number.POSITIVE_INFINITY : (search.walkRecords ?? WALK_RECORDS),
@@ -297,7 +359,7 @@ export async function executeExploreWordSearch(
       kind: "words",
       nowCeiling,
       partitions: buckets
-        .filter((bucket) => bucket.buffer.length > 0 || !bucket.exhausted)
+        .filter(hasRest)
         .map((bucket) => bucket.cursorPosition ?? {
           connectorId: bucket.partition.connectorId,
           lastRecordKey: null,
@@ -322,21 +384,20 @@ export async function executeExploreWordSearch(
   }
 
   const pageCursor = screen === from ? (input.cursor as string) : await saveCursor(screen, deps);
-  const ahead = input.upcomingLimit && deps.fetchUpcoming
-    ? await deps.fetchUpcoming({
-        afterPositions: null,
-        computeTotal: false,
-        limit: normalizeLimit(input.upcomingLimit),
-        nowCeiling,
-        partitions,
-        snapshotSeq,
-      })
-    : { hasMore: false, nextPositions: [], rows: [], total: 0 };
-  const upcomingCursor = await buildUpcomingNextCursor(ahead, { nowCeiling, placementMode, snapshotAt, snapshotSeq }, deps);
-  const upcoming = ahead.rows.flatMap((row) => {
-    const text = search.excerpt(row);
-    return text === null ? [] : [{ ...partitionRowToRecord(row), snippet: { text } }];
-  });
+  let ahead: Awaited<ReturnType<typeof walkAhead>> = { found: [], nextPositions: [] };
+  if (input.upcomingLimit && partitions.length > 0) {
+    if (allKeys === undefined) {
+      allKeys = from?.walks ? null : await search.matchingKeys(partitions);
+    }
+    const room = normalizeLimit(input.upcomingLimit);
+    ahead = await walkAhead(partitions, { keys: allKeys, positions: null, room }, walk, search);
+  }
+  const upcomingCursor = await buildUpcomingNextCursor(
+    { hasMore: ahead.nextPositions.length > 0, nextPositions: ahead.nextPositions },
+    { nowCeiling, placementMode, snapshotAt, snapshotSeq },
+    deps
+  );
+  const upcoming = ahead.found;
   const hasMore = screen.partitions.length > 0;
   const projected = (await deps.projectParentFacts?.([...data, ...upcoming], snapshotSeq)) ?? [...data, ...upcoming];
   return {
@@ -351,7 +412,7 @@ export async function executeExploreWordSearch(
     upcoming: projected.slice(data.length),
     upcoming_has_more: upcomingCursor !== null,
     upcoming_next_cursor: upcomingCursor,
-    upcoming_total: upcoming.length,
+    ...(input.upcomingLimit && ahead.nextPositions.length === 0 && { upcoming_total: upcoming.length }),
     words_incomplete: screen.incomplete,
   };
 }
@@ -361,22 +422,37 @@ async function saveCursor(cursor: WordSearchCursor, deps: ExploreTimelineDepende
   return deps.saveCursorBlob ? await deps.saveCursorBlob(blob) : blob;
 }
 
-/** A later page of the upcoming records, without those that do not contain the words. */
+/** A later page of the upcoming records that contain the words, from where the cursor stands. */
 export async function executeWordSearchUpcoming(
   input: { readonly limit?: number | null; readonly upcomingCursor: string },
   search: WordSearchDependencies
 ): ReturnType<typeof executeExploreUpcoming> {
-  const page = await executeExploreUpcoming(input, search.timeline);
+  const { deps, placementMode } = await pinPlacementMode(search.timeline);
+  const cursor = await loadUpcomingCursor(input.upcomingCursor, deps);
+  requireCursorPlacement(cursor, placementMode);
+  const { nowCeiling, snapshotAt, snapshotSeq } = cursor;
+  // `isSearchable` also tells the storage side which fields of a partition hold words.
+  const partitions = cursor.partitions.filter(search.isSearchable);
+  const { found, nextPositions } = await walkAhead(
+    partitions,
+    {
+      keys: partitions.length > 0 ? await search.matchingKeys(partitions) : null,
+      positions: new Map(cursor.partitions.map((position) => [partitionKey(position), position])),
+      room: normalizeLimit(input.limit),
+    },
+    { deps, nowCeiling, snapshotSeq },
+    search
+  );
+  const nextCursor = await buildUpcomingNextCursor(
+    { hasMore: nextPositions.length > 0, nextPositions },
+    { nowCeiling, placementMode, snapshotAt, snapshotSeq },
+    deps
+  );
   return {
-    ...page,
-    upcoming: page.upcoming.flatMap((record) => {
-      const text = search.excerpt({
-        connectorId: record.connector_instance_id,
-        connectorType: record.connector_id,
-        data: record.data,
-        stream: record.stream,
-      });
-      return text === null ? [] : [{ ...record, snippet: { text } }];
-    }),
+    object: "list",
+    snapshot_at: snapshotAt,
+    upcoming: (await deps.projectParentFacts?.(found, snapshotSeq)) ?? found,
+    upcoming_has_more: nextCursor !== null,
+    upcoming_next_cursor: nextCursor,
   };
 }

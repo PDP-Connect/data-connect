@@ -427,3 +427,21 @@ test("failures with the same terminal reason back off even when each failure mes
   assert.equal(decision.reasonClass, "terminal:connector_reported_failed");
   assert.equal(decision.effectiveIntervalMs, BASE_INTERVAL_MS * 2);
 });
+
+test("failures from before a success outside the history do not add to the streak after it", () => {
+  const before = failedRun({
+    completedAt: "2026-06-12T20:00:00.000Z",
+    startedAt: "2026-06-12T19:59:00.000Z",
+    terminalReason: "connector_reported_failed",
+  });
+  // A manual sync succeeded between the older failures and the newest one.
+  const decision = computeNextRunWithBackoff(
+    [before, before, before, before, streakFailure()],
+    BASE_INTERVAL_MS,
+    T0,
+    { lastSuccessAtMs: FAIL_AT_MS - 3_600_000 }
+  );
+  assert.equal(decision.consecutiveFailures, 1);
+  assert.equal(decision.backoffApplied, false);
+  assert.equal(decision.effectiveIntervalMs, BASE_INTERVAL_MS);
+});

@@ -815,7 +815,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
             ? await executeWordSearchUpcoming(upcomingInput, wordSearch)
             : await executeExploreUpcoming(upcomingInput, deps);
           // Shape to the same response contract: the feed fields are empty (this is
-          // an upcoming-only page), and the client carries upcoming_total from page 1.
+          // an upcoming-only page), and the client carries upcoming_total from page 1. A search by words gives none here.
           res.json({
             data: [],
             has_more: false,
@@ -826,7 +826,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
             upcoming: upcomingPage.upcoming,
             upcoming_has_more: upcomingPage.upcoming_has_more,
             upcoming_next_cursor: upcomingPage.upcoming_next_cursor,
-            upcoming_total: 0,
+            ...(!wordSearch && { upcoming_total: 0 }),
           });
           return;
         }

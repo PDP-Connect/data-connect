@@ -176,7 +176,7 @@ function browserSurfaceConfigured(): boolean {
  * Core's image excludes the connector package, so the runtime keeps its own
  * container check (the same two signals as the connector runtime).
  */
-function inContainer(): boolean {
+export function inContainer(): boolean {
   return process.env.PDPP_FORCE_CONTAINER === "1" || existsSync("/.dockerenv");
 }
 

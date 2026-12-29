@@ -248,7 +248,7 @@ export function oneSyncSections(m: OneSyncModel) {
   for (const gap of normalizeKnownGaps(m.knownGaps)) {
     const kind = gap.stream ?? null;
     rawStreams.add(kind);
-    const { kind: type, cause } = classifySourceGap({ gap, name: serviceName, viewerIsRunOwner: m.viewerIsRunOwner ?? false, credentialKind: m.currentSource?.credentialKind });
+    const { kind: type, cause } = classifySourceGap({ gap, name: serviceName, viewerIsRunOwner: m.viewerIsRunOwner ?? false, credentialKind: m.currentSource?.credentialKind, runError: m.evidence?.connector_error });
     if (type === "informational") continue;
     const name = kind ? m.kindNames?.[kind] ?? recordKindName(kind) : "records";
     const prior = items.get(kind);

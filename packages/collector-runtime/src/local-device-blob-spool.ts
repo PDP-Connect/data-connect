@@ -18,6 +18,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join, resolve as resolvePath } from "node:path";
 import type { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { UNREADABLE_UPLOAD_MARK } from "./local-device-outbox.ts";
 
 // Multiple spool instances may share a root in this process.
 const activeTempPaths = new Set<string>();
@@ -165,6 +166,16 @@ export class LocalDeviceBlobSpoolMissingError extends Error {
     super(`blob spool entry missing: ${sha256}`);
     this.name = "LocalDeviceBlobSpoolMissingError";
     this.sha256 = sha256;
+  }
+}
+
+/** The spool could not be looked at, so the body may still be there. */
+export class LocalDeviceBlobSpoolUnreadableError extends Error {
+  constructor(sha256: string, options: { cause: unknown }) {
+    const reason = options.cause instanceof Error ? options.cause.message : String(options.cause);
+    // The queue knows a row that waits for this by how its `last_error` starts.
+    super(`${UNREADABLE_UPLOAD_MARK}spooled blob ${sha256}: ${reason}`, options);
+    this.name = "LocalDeviceBlobSpoolUnreadableError";
   }
 }
 
@@ -411,12 +422,20 @@ export class LocalDeviceBlobSpool {
     return join(this.#objectsDir(), sha256.slice(0, 2), sha256.slice(2));
   }
 
-  /** Whether a committed body exists for `sha256`. */
+  /**
+   * Whether a committed body exists for `sha256`. Throws
+   * {@link LocalDeviceBlobSpoolUnreadableError} when that cannot be told.
+   */
   has(sha256: string): boolean {
+    const path = this.pathFor(sha256);
     try {
-      return statSync(this.pathFor(sha256)).isFile();
-    } catch {
-      return false;
+      return statSync(path).isFile();
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return false;
+      }
+      throw new LocalDeviceBlobSpoolUnreadableError(sha256, { cause: error });
     }
   }
 

@@ -26,6 +26,8 @@ export const PROVIDER_PRESSURE_COOLDOWN_REFUSAL = "provider_pressure_cooldown";
 export const RUN_ALREADY_ACTIVE_REFUSAL = "run_already_active";
 export const CONNECTOR_NOT_INSTALLED_REFUSAL = "connector_not_installed";
 export const CONNECTOR_INSTALL_INVALID_REFUSAL = "connector_install_invalid";
+/** The codes the saved-key read refuses a start with: no key is saved, the service refused it, or it was withdrawn. */
+export const SAVED_KEY_REFUSALS: ReadonlySet<string> = new Set(["credential_not_found", "credential_rejected", "credential_revoked"]);
 
 /**
  * The facts `runNow` reads, each present only once it is known. A fact not yet known cannot refuse, which is
@@ -40,9 +42,11 @@ export interface ManualStartFacts {
   readonly activeRun?: boolean;
   /** A runnable implementation resolves for the connector. */
   readonly runnable?: boolean;
+  /** The code the run's saved-key read refuses with (`SAVED_KEY_REFUSALS`). */
+  readonly savedKeyRefusal?: string | null;
 }
 
-/** The first refusal, in the order `runNow` checks: provider-pressure cooldown, an implementation that cannot be used, an active run, no implementation. */
+/** The first refusal, in the order `runNow` checks: provider-pressure cooldown, an implementation that cannot be used, an active run, no implementation, a saved key that cannot be used. */
 export function decideManualStart(facts: ManualStartFacts): ManualStartAdmission {
   if (facts.cooldown) {
     return { admitted: false, reason: PROVIDER_PRESSURE_COOLDOWN_REFUSAL, until: facts.cooldown.until };
@@ -55,6 +59,9 @@ export function decideManualStart(facts: ManualStartFacts): ManualStartAdmission
   }
   if (facts.runnable === false) {
     return { admitted: false, reason: CONNECTOR_NOT_INSTALLED_REFUSAL, until: null };
+  }
+  if (facts.savedKeyRefusal) {
+    return { admitted: false, reason: facts.savedKeyRefusal, until: null };
   }
   return MANUAL_START_ADMITTED;
 }

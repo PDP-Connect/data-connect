@@ -935,7 +935,8 @@ export interface ControllerLike {
   getBrowserSurfaceRuntimeAllocatorScopeId?: () => string | null;
   /** See `Controller.manualStartAdmissions` in runtime/controller.ts. */
   manualStartAdmissions?: (
-    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[]
+    items: readonly { readonly connectorId: string; readonly connectorInstanceId: string; readonly manifest?: ConnectorManifest }[],
+    scope: PersonScope
   ) => Promise<ReadonlyMap<string, ManualStartAdmission | null>>;
   /** See `Controller.inspectConnectorImplementations` in runtime/controller.ts. */
   inspectConnectorImplementations?: (
@@ -8194,6 +8195,7 @@ function connectionIsStaticSecretBound(instance: ConnectorInstanceRow, staticSec
 //     owner "reconnect" prompt; the projection falls back to run-reason evidence.
 //   - Read succeeded, no stored row (`metadata === null`): `present: false` —
 //     genuinely no usable stored credential (never captured, or deleted).
+//   - `optional`: the connector runs without this credential.
 //   - Read succeeded, stored row present: `present` is true only when the
 //     store's own `present` flag says so AND the status is not
 //     `rejected`/`revoked`; `rejected` mirrors the store's `rejected` flag (also
@@ -8201,7 +8203,8 @@ function connectionIsStaticSecretBound(instance: ConnectorInstanceRow, staticSec
 //     credential ever captured").
 function deriveCredentialEvidence(
   staticSecretBound: boolean,
-  read: CredentialMetadataRead
+  read: CredentialMetadataRead,
+  optional: boolean
 ): ConnectionCredentialEvidence | null {
   // Connection-binding-first: only a connection actually bound as static-secret
   // gets credential-presence evidence. A browser-session/browser_collector
@@ -8220,11 +8223,11 @@ function deriveCredentialEvidence(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const metadata = read.metadata;
   if (!metadata) {
-    return { capable: true, present: false };
+    return { capable: true, optional, present: false };
   }
   const rejected = metadata.rejected === true || metadata.status === "revoked";
   const present = metadata.present === true && !rejected;
-  return { capable: true, present, rejected };
+  return { capable: true, optional, present, rejected };
 }
 
 /**
@@ -8275,7 +8278,8 @@ function connectorImplementationForSummary(
 async function readManualStartAdmissions(
   controller: ControllerLike | null | undefined,
   instances: readonly ConnectorInstanceRow[],
-  manifestsByConnectorId: ReadonlyMap<string, ConnectorManifest>
+  manifestsByConnectorId: ReadonlyMap<string, ConnectorManifest>,
+  scope: PersonScope
 ): Promise<ReadonlyMap<string, ManualStartAdmission | null>> {
   if (!controller?.manualStartAdmissions) {
     return new Map();
@@ -8284,12 +8288,11 @@ async function readManualStartAdmissions(
     .filter((instance) => (instance.status === "active" || instance.status === "draft") && !isLocalDeviceConnection(instance))
     .map((instance) => {
       const manifest = manifestsByConnectorId.get(instance.connectorId);
-      return manifest
-        ? { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId, manifest }
-        : { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId };
+      const item = { connectorId: instance.connectorId, connectorInstanceId: instance.connectorInstanceId };
+      return manifest ? { ...item, manifest } : item;
     });
   try {
-    return await controller.manualStartAdmissions(items);
+    return await controller.manualStartAdmissions(items, scope);
   } catch {
     return new Map();
   }
@@ -8375,7 +8378,8 @@ async function projectConnectorSummaryForInstance(
   // the store is not consulted and `credential` stays `null` (no false
   // `credential_required`). Its repair routes to browser/session repair via
   // run/session evidence + binding-first console routing.
-  const staticSecretCapable = staticSecretCredentialCaptureFromManifest(manifest) !== null;
+  const staticSecretCapture = staticSecretCredentialCaptureFromManifest(manifest);
+  const staticSecretCapable = staticSecretCapture !== null;
   const staticSecretBound = connectionIsStaticSecretBound(instance, staticSecretCapable);
   const nowIso = new Date().toISOString();
   let schedulePromise: Promise<unknown>;
@@ -8504,7 +8508,11 @@ async function projectConnectorSummaryForInstance(
   // `{ ok: true, metadata: null }` and `deriveCredentialEvidence` returns `null`
   // because `staticSecretBound` is false — so `credential` stays `null` (evidence
   // omitted), unchanged, and no `credential_required` is fabricated for them.
-  const credential = deriveCredentialEvidence(staticSecretBound, credentialMetadata);
+  const credential = deriveCredentialEvidence(
+    staticSecretBound,
+    credentialMetadata,
+    staticSecretCapture?.required === false
+  );
   const activeRun = localDeviceBacked ? null : (activeRunsByInstanceId.get(connectorInstanceId) ?? null);
   const ephemeralBrowserRuntime = localDeviceBacked
     ? null
@@ -9725,7 +9733,7 @@ async function projectConnectorSummaryIdentityPage(
   // reporting a pre-filter `has_more`. The `.filter` below removes only rows
   // whose manifest is entirely absent — a projection that cannot be built at
   // all, not a visibility policy.
-  const manualStarts = await readManualStartAdmissions(controller, rows, pageDeps.manifestsByConnectorId);
+  const manualStarts = await readManualStartAdmissions(controller, rows, pageDeps.manifestsByConnectorId, scope);
   return (
     await runWithConcurrency(rows, LIST_CONNECTOR_SUMMARIES_CONCURRENCY, async (instance) => {
       let runtime: EphemeralBrowserRuntimeProjection | null = null;
@@ -10102,7 +10110,7 @@ export async function getConnectorSummaryForRoute(
   // already created and this route addressed it directly, so catalog listability
   // is not a factor in either including the row or counting its siblings.
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
-  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId, scope);
   return projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,
@@ -10213,7 +10221,7 @@ export async function getConnectorDetail(
     getConnectorInstanceStore().countActiveByOwnerConnectorIds(scope.personId, [match.connectorId])
   );
   const liveCounts = await readSummaryPageLiveCounts([match.connectorInstanceId]);
-  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId);
+  const manualStarts = await readManualStartAdmissions(controller, [match], deps.manifestsByConnectorId, scope);
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
     liveCounts: liveCounts.get(match.connectorInstanceId) ?? null,

@@ -8339,8 +8339,9 @@ type ConnectorRegistryDependencies = Pick<
 
 /**
  * The install service every production server uses. Its uninstall hooks remove
- * the connector's activation and refuse while a run is active or a source still
- * uses the connector; without them uninstall answers "Connector uninstall is
+ * the connector's activation and refuse while a run is active or a source that
+ * was not removed still uses the connector (a removed source's records are read
+ * from the registration, which stays); without them uninstall answers "Connector uninstall is
  * unavailable.", so every server path builds the service here.
  */
 function createOwnerConnectorInstallService(
@@ -8368,11 +8369,11 @@ function createOwnerConnectorInstallService(
       }
       const source = isPostgresStorageBackend()
         ? (await postgresQuery(
-            "SELECT 1 FROM connector_instances WHERE connector_id=$1 LIMIT 1",
+            "SELECT 1 FROM connector_instances WHERE connector_id=$1 AND status <> 'revoked' LIMIT 1",
             [connectorId]
           )).rows[0]
         : getDb()
-            .prepare("SELECT 1 FROM connector_instances WHERE connector_id=? LIMIT 1")
+            .prepare("SELECT 1 FROM connector_instances WHERE connector_id=? AND status <> 'revoked' LIMIT 1")
             .get(connectorId);
       if (source) {
         throw Object.assign(new Error("Some data sources still use this connector."), {

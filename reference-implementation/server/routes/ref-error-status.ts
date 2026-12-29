@@ -253,6 +253,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   stale_review: 409,
   static_secret_binding_invalid: 409,
   static_secret_draft_required: 409,
+  static_secret_setup_not_saved: 409,
   static_secret_identity_ambiguous: 409,
   static_secret_identity_conflict: 409,
   static_secret_identity_mismatch: 409,

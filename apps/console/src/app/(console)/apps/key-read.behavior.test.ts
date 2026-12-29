@@ -81,7 +81,7 @@ function memberWithApproval() {
   failed = false;
   data = [registration];
   bearers = [{
-    id: "sync-runtime-revoke-handle", clientId: "dataconnect-connector-runtime", label: "DataConnect connector runtime", internal: true,
+    id: "sync-runtime-revoke-handle", clientId: "dataconnect-connector-runtime", label: "DataConnect syncs", internal: true,
     createdAt: registration.created_at, expiresAt: null,
   }];
   apps = [{
@@ -115,14 +115,14 @@ test("DataConnect’s own pages come last, as no app: nothing to open, nothing t
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
   const render = async (query: Record<string, string> = {}) => renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve(query) })));
   memberWithApproval();
-  const own = { id: "own-pages-handle", clientId: "dataconnect-console", label: "DataConnect console", createdAt: "2026-12-01T12:00:00Z", expiresAt: null, ownPages: true as const };
+  const own = { id: "own-pages-handle", clientId: "dataconnect-console", label: "DataConnect web pages", createdAt: "2026-12-01T12:00:00Z", expiresAt: null, ownPages: true as const };
   bearers = [own];
   const html = await render();
   const row = html.slice(html.indexOf("DataConnect’s own pages"), html.indexOf("<footer"));
   assert.ok(html.indexOf("member-grant") < html.indexOf("DataConnect’s own pages"));
   assert.match(row, /Can read everything · Part of DataConnect, so they can’t be removed here/);
   assert.doesNotMatch(row, /href=|<button/);
-  assert.doesNotMatch(html, /full-access-dataconnect-console|DataConnect console|Script or tool/);
+  assert.doesNotMatch(html, /full-access-dataconnect-console|DataConnect web pages|Script or tool/);
   assert.deepEqual((await loadFullAccess()).apps, [], "it is not counted as an app with full access");
   assert.doesNotMatch(await render({ source: "member-archive" }), /own pages/);
   // With no app at all, the page still says so.
@@ -139,7 +139,7 @@ test("a key that the server did not mark is an app that can be removed", async (
   const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
   memberWithApproval();
   bearers.push({
-    id: "console-revoke-handle", clientId: "dataconnect-console", label: "DataConnect console",
+    id: "console-revoke-handle", clientId: "dataconnect-console", label: "DataConnect web pages",
     createdAt: "2026-12-01T12:00:00Z", expiresAt: null,
   });
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));

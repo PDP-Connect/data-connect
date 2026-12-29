@@ -158,6 +158,13 @@ test("a failed sync keeps the records it saved, as its own line beside the cause
   assert.doesNotMatch(none.body, /Nothing to copy|Copied/, "a failed sync that saved none makes no claim about the source");
 });
 
+test("a zero-record failed sync does not imply some records were copied", async () => {
+  const page = await render({ outcome: "failed", trigger: "manual", kinds: null, total: 0,
+    missing: [{ name: "records", canRetry: false, reason: null }], knownGaps: undefined, currentSource: undefined });
+  assert.match(page.body, /Not copied this timeThe records/);
+  assert.doesNotMatch(page.body, /Not copied this timeSome records/);
+});
+
 test("a failed sync that saved records of a kind needing the person still shows every saved count", async () => {
   const page = await render({
     outcome: "failed", trigger: "scheduled", id: "run-9", evidence: { reason: "session_expired", error: null, connector_error: null },

@@ -25,7 +25,7 @@ test("legacy technical token labels become plain script names", () => {
 // Console-internal credentials are not script credentials. Every other stored owner credential remains reachable.
 test("exclude the console credential and retain all 90 legacy script credentials", () => {
   const owners = Array.from({ length: 90 }, (_, i) => ({ id: `legacy-${i}`, label: "Backup tool", createdAt: "2026-11-24", expiresAt: null }));
-  const namedLikeConsole = { id: "external", clientId: "dataconnect-console", label: "DataConnect console", createdAt: "2026-11-24", expiresAt: null };
+  const namedLikeConsole = { id: "external", clientId: "dataconnect-console", label: "DataConnect web pages", createdAt: "2026-11-24", expiresAt: null };
   const consoleToken = { ...namedLikeConsole, id: "current-console", internal: true as const };
   const ownPages = { ...namedLikeConsole, id: "own-pages", ownPages: true as const };
   const visible = [...owners, namedLikeConsole];

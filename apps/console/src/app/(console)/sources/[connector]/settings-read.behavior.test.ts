@@ -22,6 +22,7 @@ const setup = (async () => {
   mock.module(new URL("../../lib/rs-client.ts", import.meta.url).href, { namedExports: { ...rs, listConnectorManifests: async () => [fixture.manifest], getConnectorSchedule: async () => fixture.schedule, listDeviceExporterSourceInstances: async () => ({ data: [] }), listDeviceExporters: async () => ({ data: [] }) } });
   mock.module(new URL("../../lib/connection-config-client.ts", import.meta.url).href, { namedExports: { ...config, getConnectionConfig: async () => { if (unavailable === "config") throw outage(); return null; }, listConnectionConfigRevisions: async () => { if (unavailable === "revisions") throw outage(); return []; } } });
   mock.module(new URL("../connection-route.ts", import.meta.url).href, { namedExports: { ...route, resolveConnectionForRecordsRoute: async () => fixture.source } });
+  mock.module(new URL("../../lib/saved-extra.ts", import.meta.url).href, { namedExports: { loadOptionalExtra: async () => ({ label: "Invented backup", saved: false }) } });
   return import("./source-page.tsx");
 })();
 test("an isolated settings or origin outage keeps source status, records and reset usable", async () => {
@@ -37,4 +38,26 @@ test("an isolated settings or origin outage keeps source status, records and res
     assert.match(html, /Copy everything again/);
     if (failedRead !== "origin") assert.match(html, /Could not load source settings/);
   }
+});
+
+// A source still waiting for its sign-in has no schedule to name the run, so its delete could not stop it.
+test("a running sync of a half set-up source is the one its delete stops", async () => {
+  const { loadConnectorPageModel } = await setup;
+  unavailable = "none";
+  const { last_run, schedule } = fixture.source;
+  fixture.source.schedule = null;
+  fixture.source.last_run = { ...(last_run as NonNullable<typeof last_run>), run_id: "run-waiting", status: "started" };
+  try {
+    assert.equal((await loadConnectorPageModel(fixture.connectionId)).activeRunId, "run-waiting");
+  } finally {
+    Object.assign(fixture.source, { last_run, schedule });
+  }
+});
+
+test("the page's data carries the optional extra it read", async () => {
+  const { loadConnectorPageModel, loadSourcePageModel } = await setup;
+  unavailable = "none";
+  assert.deepEqual((await loadSourcePageModel(fixture.connectionId)).optionalExtra, { label: "Invented backup", saved: false });
+  // The technical page shows no extra, so its data is loaded without asking for one.
+  assert.equal((await loadConnectorPageModel(fixture.connectionId)).optionalExtra, undefined);
 });

@@ -271,6 +271,8 @@ export interface PartitionPageInput {
    */
   readonly snapshotSeq: number;
   readonly stream: string;
+  /** Include only records with a semantic time after this: the Upcoming records, for a search by words. */
+  readonly laterThan?: string | null;
   /** Read only these records of the partition (a search by words that knows its matches). */
   readonly recordKeys?: readonly string[];
   /** Ask the PostgreSQL word index about each row (`inWordIndex`): these fields, this tsquery. */
@@ -280,8 +282,9 @@ export interface PartitionPageInput {
 // What the search by words shares with this walk (operations/rs-explore-word-search).
 export {
   buildUpcomingNextCursor,
-  compareRowsDesc,
+  compareRowsForDirection,
   isCursorHandle,
+  loadUpcomingCursor,
   normalizeLimit,
   normalizeScope,
   partitionRowToRecord,
@@ -1384,7 +1387,7 @@ export async function executeExploreTimeline(
  * (unit tests), the raw base64url blob is returned (and accepted) for compatibility.
  */
 async function buildUpcomingNextCursor(
-  result: UpcomingFetchResult,
+  result: Pick<UpcomingFetchResult, "hasMore" | "nextPositions">,
   anchor: { snapshotSeq: number; snapshotAt: string; nowCeiling: string; placementMode: PlacementMode },
   deps: ExploreTimelineDependencies
 ): Promise<string | null> {

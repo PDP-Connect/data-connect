@@ -51,6 +51,8 @@ export class BindingDeclarationError extends Error {
 /** A required binding this runtime cannot supply. Refused before spawn. */
 export class BindingPlacementError extends Error {
   readonly code = "unsupported_required_binding" as const;
+  /** The stored reason of the run it stops, on the scheduler's path. */
+  readonly failure_reason = "unsupported_required_binding";
   readonly bindingKeys: readonly string[];
 
   constructor(failures: readonly { key: string; reason: string }[]) {

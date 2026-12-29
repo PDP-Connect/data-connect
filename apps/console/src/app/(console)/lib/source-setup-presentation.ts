@@ -87,10 +87,10 @@ export type SourceSetupAvailability =
  * whether the connector can run. Any other verdict says installing cannot help.
  * An entry with a `registrationStatus` but no verdict (a server that predates
  * the readiness endpoint) keeps the disposition's answer. Only an offered tier
- * qualifies: a development or undeclared tier is never an add offer.
+ * qualifies: a development tier only when the server marks it as running here, an undeclared tier never.
  */
-function browserSetupAwaitsPackage(entry: ConnectorCatalogEntry): boolean {
-  if (entry.modality !== "browser_bound" || !isAddInstallTier(entry.publicTier)) {
+function browserSetupAwaitsPackage(entry: ConnectorCatalogEntry, runsHere: boolean): boolean {
+  if (entry.modality !== "browser_bound" || !(isAddInstallTier(entry.publicTier) || runsHere)) {
     return false;
   }
   if (entry.readiness) {
@@ -370,11 +370,11 @@ export function sourceSetupCardModel(
   const declaredKeySetup = entry.disposition === "api_network_unsupported" && target?.setup_modality === "static_secret";
   const tier = target?.tier ?? lifecycle?.installed?.tier ?? entry.publicTier;
   const declaredAction = sourceSetupAction(entry);
-  const browserAwaitsPackage = browserSetupAwaitsPackage(entry);
+  const runsHere = target?.runs_here === true;
+  const browserAwaitsPackage = browserSetupAwaitsPackage(entry, runsHere);
   const setupAwaitsPackage =
     Boolean(target || lifecycle?.installed) &&
-    isAddInstallTier(entry.publicTier) &&
-    isAddInstallTier(tier) &&
+    (runsHere || (isAddInstallTier(entry.publicTier) && isAddInstallTier(tier))) &&
     (browserAwaitsPackage ||
       (entry.registrationStatus !== "registered" &&
         (entry.disposition === "local_collector_unproven" || declaredFileSetup || declaredKeySetup)));

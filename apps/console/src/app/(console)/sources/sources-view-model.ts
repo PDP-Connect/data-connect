@@ -73,7 +73,7 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, FINISH_THE_STEP, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { canOfferSyncNow, ENTER_THE_CODE, FINISH_THE_STEP, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
@@ -169,6 +169,8 @@ export interface SourceInstanceView {
   connectorNotInstalled: boolean;
   /** The server refused a manual start or could not say (`manual_start` refused or `null`); the one fact that hides the menu's "Sync now". */
   manualStartWithheld: boolean;
+  /** The server admits a manual start and the source can act: the same answer the source's page reads. */
+  canStartSync: boolean;
   manualStartNote?: string | null;
   unmeasuredCompleteness?: boolean;
   /** The instance-scoped selector the sync action prefers. */
@@ -397,22 +399,16 @@ export function sourceRowSyncLabel(instance: SourceInstanceView): "Sync now" | t
 /** Only actions and destinations belong in the row menu; status words stay on the row. */
 export function sourceRowMenuItems(instance: SourceInstanceView, interactive = true): SourceRowMenuItem[] {
   const action = instance.statusWords.action;
+  // A step that opens its own page is a link, not a start.
   const rowStartsSync = action?.kind === "sync_now" || action?.kind === "retry_first_sync" ||
-    (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
+    (action?.kind === "server_cta" && !instance.pendingStepHref && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
-  // Disregard the measurement advisory while keeping any step the owner still needs to take.
-  const primaryAction = instance.primaryVerdictAction;
-  const measurementAdvisory = instance.unmeasuredCompleteness && primaryAction?.kind === "code_fix" && primaryAction.audience === "maintainer";
-  const serverActionBelongsElsewhere = instance.nextAction !== null || action?.label === ENTER_THE_CODE ||
-    (primaryAction !== null && !measurementAdvisory);
-  // The server starts only active and draft connections (it never asks the controller about a paused one), so a
-  // paused row offers Resume, not Sync now.
-  const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
-    !instance.connectorNotInstalled && !instance.revoked && !instance.archived && !instance.setupFailed &&
-    instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
+  // The same answer the source's page reads; the server's admission and the source's lifecycle are in it. A paused row
+  // offers Resume, not Sync now.
+  const canSyncFromServer = instance.canStartSync && !instance.archived && instance.sourceScope !== "paused" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
-  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
+  if (canSyncFromServer && !rowStartsSync) {
     items.push({ kind: "sync", label: sourceRowSyncLabel(instance) });
   }
   if (instance.manualUploadHref) {
@@ -856,6 +852,7 @@ export function toSourceInstanceView(
     connectorInstanceId,
     connectorNotInstalled,
     manualStartWithheld: manualStartWithheld(summary),
+    canStartSync: canOfferSyncNow(summary),
     manualStartNote: manualStartWithheldWords(summary, { now: listNow, language, zone: options.zone ?? options.offset }, service),
     unmeasuredCompleteness: onlyUnmeasuredCompleteness(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),
