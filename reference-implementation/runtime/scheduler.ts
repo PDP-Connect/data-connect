@@ -505,6 +505,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   let startedAtMs = 0;
   let startNumber = 0;
   const hydrationWaits = new Set<() => void>();
+  let startTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   // The history writes begun so far. A run's own end must be stored before it is read back.
   let historyWrites: Promise<unknown> = Promise.resolve();
   // `stop()` gives each of this scheduler's schedules a fresh durable
@@ -1093,7 +1094,32 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (runtime.timers.length > 0) {
       return;
     }
-    async function dispatchIfDue(schedule: ConnectorSchedule): Promise<void> {
+    // A wake or restart can make every source due at once. Space starts,
+    // never completions. Queue just the source, so its turn reads eligibility
+    // and admission again, including a manual run or pause during the wait.
+    const waiting = new Map<string, ConnectorSchedule>();
+    const started = startNumber;
+    function takeTurn(schedule: ConnectorSchedule): boolean {
+      if (connectors.length < 2) return true;
+      if (startTimer !== null) {
+        waiting.set(runtimeKey(schedule), schedule);
+        return false;
+      }
+      startTimer = setDispatchInterval(() => {
+        if (!runtime.running || started !== startNumber) return;
+        const next = waiting.values().next().value;
+        if (next) {
+          waiting.delete(runtimeKey(next));
+          tick(next, true);
+        } else if (startTimer !== null) {
+          clearDispatchInterval(startTimer);
+          startTimer = null;
+        }
+      }, 1000);
+      return true;
+    }
+
+    async function dispatchIfDue(schedule: ConnectorSchedule, hasTurn: boolean): Promise<void> {
       // Why: the time since the last run keeps growing while a run is in
       // flight, so an unguarded tick keeps probing the store about the SAME
       // connector instance every tick. A probe that wrote there contended with
@@ -1111,7 +1137,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // A wedged pre-run gate does not leave this key stuck: `executeRun`
       // deadlines it (see `dispatchLivenessCeilingMs`) and always clears
       // the key on timeout, so this guard re-opens on its own.
-      if (runtime.activeRuns.has(runtimeKey(schedule))) {
+      if (runtime.activeRuns.has(runtimeKey(schedule)) || waiting.has(runtimeKey(schedule))) {
         return;
       }
       if (!historyRead && (await isTooSoonWithoutHistory(schedule))) {
@@ -1138,7 +1164,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (await emitGovernorOutputs(ticket, dispatch)) {
         return;
       }
-      if (eligible) {
+      if (eligible && runtime.running && started === startNumber && (hasTurn || takeTurn(schedule))) {
         executeRun(schedule, false, { recoveryOnly, ...(savingResumeTry ? { savingResumeTry } : {}), ...(dailySlot?.reservation ? { dailySlot: dailySlot.reservation } : {}), ticket }).catch(() => {
           // Errors are already surfaced into the run record via onRunComplete;
           // swallow here so the scheduler loop doesn't bubble an unhandled
@@ -1152,8 +1178,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     // `executeRun` rejections, but a throw from the post-await skip emission
     // would otherwise surface as an unhandled rejection out of the interval
     // callback — swallow it here, matching the `executeRun` stance.
-    const tick = (schedule: ConnectorSchedule): void => {
-      const pendingDispatch = dispatchIfDue(schedule)
+    const tick = (schedule: ConnectorSchedule, hasTurn = false): void => {
+      const pendingDispatch = dispatchIfDue(schedule, hasTurn)
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : String(err);
           console.error(`[scheduler] dispatch tick failed for ${schedule.connectorId}: ${message}`);
@@ -1196,6 +1222,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     runtime.running = false;
     cancelHydrationWaits();
+    if (startTimer !== null) {
+      clearDispatchInterval(startTimer);
+      startTimer = null;
+    }
     for (const timer of runtime.timers) {
       clearDispatchInterval(timer);
     }

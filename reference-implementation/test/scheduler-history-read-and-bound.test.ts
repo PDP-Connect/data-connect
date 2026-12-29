@@ -100,6 +100,10 @@ function fakeClock() {
       return timer as unknown as ReturnType<typeof globalThis.setInterval>;
     }) as typeof globalThis.setInterval,
     startMs,
+    sleepUntil(elapsed: number) {
+      nowMs = startMs + elapsed;
+      for (const timer of timers) timer.dueMs = Math.max(timer.dueMs, nowMs);
+    },
     /** Moves to `elapsed` after the start. */
     async to(elapsed: number) {
       await flush();
@@ -192,7 +196,7 @@ test("a history that can never be read does not stop the schedule, and the sourc
 
   await clock.to(40 * MINUTE);
   assert.equal(firstStarts.get("quick"), 10 * MINUTE);
-  assert.equal(firstStarts.get("slow"), 30 * MINUTE);
+  assert.equal(firstStarts.get("slow"), 30 * MINUTE + SECOND, "one turn after the quick source");
 });
 
 test("a history that comes back later is read in the background and used", async (t) => {
@@ -246,7 +250,7 @@ test("a history that comes back later is read in the background and used", async
   );
   assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /has been read/u);
   await clock.to(50 * MINUTE);
-  assert.equal(firstStarts.get("slow"), 49 * MINUTE);
+  assert.equal(firstStarts.get("slow"), 49 * MINUTE + SECOND, "one turn after the quick source");
 });
 
 const unreadable = () => store({ listRunHistory: () => Promise.reject(new Error("invented read failure")) });
@@ -326,4 +330,36 @@ test("the run history in memory keeps only the newest entries for each source", 
   });
 
   assert.deepEqual(subject.getHistory(), recorded.slice(-SOURCE_HISTORY_ROWS));
+});
+
+test("due sources start apart on boot and wake, even while the first one is stuck", async (t) => {
+  const intervals = { a: MINUTE, b: MINUTE, c: MINUTE };
+  const starts: [string, number][] = [];
+  const { clock, subject } = scheduledSources(intervals, () => store({}), (time) => ({
+    readinessChecker: (source: { connectorInstanceId: string }) => {
+      const key = source.connectorInstanceId;
+      starts.push([key, time.elapsedMs()]);
+      return key === "a" ? new Promise(() => {}) : { ready: false, reason: "invented" };
+    },
+    dispatchLivenessCeilingMs: 0,
+  }));
+  t.after(() => subject.stop());
+  subject.start();
+  await clock.to(10 * SECOND);
+  assert.deepEqual(starts.map(([key]) => key), ["a", "b", "c"]);
+  assert.equal(new Set(starts.map(([, at]) => at)).size, 3, "separate the initial starts");
+  starts.length = 0;
+  clock.sleepUntil(60 * MINUTE);
+  await clock.to(60 * MINUTE + 10 * SECOND);
+  assert.deepEqual(starts.map(([key]) => key), ["b", "c"]);
+  assert.ok(starts[1]![1] > starts[0]![1], "overdue timers do not burst on wake");
+});
+
+test("stop cancels staggered starts", async () => {
+  const { clock, firstStarts, subject } = scheduledSources({ a: MINUTE, b: MINUTE }, () => store({}));
+  subject.start();
+  await clock.flush();
+  await subject.stop();
+  await clock.to(2 * MINUTE);
+  assert.deepEqual([...firstStarts.keys()], ["a"]);
 });
