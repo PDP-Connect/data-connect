@@ -1088,7 +1088,8 @@ function appendMergedEntries(
 
 /** Stable identity key for a merged-timeline entry: (connection instance, stream, record). */
 function mergedEntryKey(entry: ExplorerFeedEntry): string {
-  return `${entry.connectionId} | ${entry.stream} | ${entry.recordId}`;
+  // Three values, not one joined text: a stream or key may itself contain any separator.
+  return JSON.stringify([entry.connectionId, entry.stream, entry.recordId]);
 }
 
 /**
