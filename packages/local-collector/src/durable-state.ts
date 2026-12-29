@@ -301,15 +301,23 @@ function moveUnderscoreSpelledQueue(
     return;
   }
   let held = true;
+  // Windows cannot remove a file that is still open here, neither a sidecar nor
+  // a name of the queue. There the sidecars go once the queue is released.
+  const removesOpenFiles = process.platform !== "win32";
   const release = () => {
     if (held) {
       held = false;
       fold.release();
+      if (!removesOpenFiles) {
+        dropRowlessSidecars(legacyPath);
+      }
     }
   };
   try {
-    for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
-      rmSync(`${legacyPath}${suffix}`, { force: true });
+    if (removesOpenFiles) {
+      for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
+        rmSync(`${legacyPath}${suffix}`, { force: true });
+      }
     }
     try {
       linkSync(legacyPath, canonicalPath);
@@ -327,8 +335,7 @@ function moveUnderscoreSpelledQueue(
     }
     hooks.afterLink?.();
     if (isSameFile(canonicalPath, legacyPath)) {
-      // Windows cannot remove a name of a file that is still open here.
-      if (process.platform === "win32") {
+      if (!removesOpenFiles) {
         release();
       }
       try {
@@ -351,6 +358,24 @@ function moveUnderscoreSpelledQueue(
     requireQueueAtCanonicalPath(canonicalPath, legacyPath);
   } finally {
     release();
+  }
+}
+
+/**
+ * Remove the sidecars that a released queue left behind. One that holds rows, or
+ * that another process has opened since the release, stays.
+ */
+function dropRowlessSidecars(path: string): void {
+  for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
+    const sidecar = `${path}${suffix}`;
+    try {
+      // The `-shm` index holds no rows.
+      if (suffix === "-shm" || statSync(sidecar).size === 0) {
+        rmSync(sidecar, { force: true });
+      }
+    } catch {
+      // Gone already, or in use.
+    }
   }
 }
 
