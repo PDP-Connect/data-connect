@@ -7,7 +7,7 @@ import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
 import { readServerData } from "../../lib/server-read.ts";
 import { buildOwnerConnectorCatalog } from "../../lib/connection-catalog.ts";
 import { buildPackageRows } from "../../settings/packages/package-rows-model.ts";
-import { buildConnectorInstallLifecycleByConnector, catalogForSource, connectorLifecycleLookupKey } from "../../lib/connector-install-presentation.ts";
+import { buildConnectorInstallLifecycleByConnector, catalogForSource, connectorLifecycleLookupKey, connectorLookupKey, exactConnectorFamilies } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
 type UpdateRead = () => Promise<ConnectorUpdatesRead>;
@@ -20,9 +20,18 @@ export async function buildSourceUpdateModel(
 ): Promise<SourceUpdateModel | null | "unavailable"> {
   const result = await readServerData(Promise.resolve().then(read), () => true);
   if (!result.available) return "unavailable";
-  const { autoUpdate = null, exactFamilies, existingSources, snapshot } = result.data;
+  const { autoUpdate = null, exactFamilies, existingSources, registrationUnavailable, snapshot } = result.data;
   if (!snapshot) return null;
   if (snapshot.statusUnavailable) return "unavailable";
+  if (registrationUnavailable) {
+    // Each row's connector ID identifies its package; alternate catalog keys
+    // on that same row are aliases, not separate evidence of a second package.
+    const observedFamilies = exactConnectorFamilies([
+      ...snapshot.status.map((entry) => entry.connector_id),
+      ...snapshot.catalog.map((entry) => entry.connector_id),
+    ]);
+    if (observedFamilies.has(connectorLookupKey(connectorId))) return "unavailable";
+  }
 
   const lookup = (key: string) => connectorLifecycleLookupKey(key, exactFamilies);
   const identity = lookup(connectorId);

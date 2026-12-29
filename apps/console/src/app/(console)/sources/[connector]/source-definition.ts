@@ -9,11 +9,12 @@ import { listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
 export async function readSourceDefinition(connectorId: string, manifestKeys: readonly string[] = []) {
   const templates = await listOwnerConnectorTemplates().catch((error: unknown) => {
     unstable_rethrow(error);
-    return [];
+    return null;
   });
-  const definitions = connectorDefinitionsByKey(templates);
+  const definitions = connectorDefinitionsByKey(templates ?? []);
   return {
     definition: definitions.get(connectorDefinitionKey(connectorId)),
     exactFamilies: exactConnectorFamilies([...manifestKeys, ...definitions.keys()]),
+    registrationUnavailable: templates === null,
   };
 }

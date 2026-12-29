@@ -78,6 +78,35 @@ test("the update read uses connector identity and names only other data sources"
   });
 });
 
+test("unavailable registrations keep a single observed package's update", async () => {
+  const [catalog] = SNAPSHOT.catalog;
+  const [status] = SNAPSHOT.status;
+  assert.ok(catalog && status);
+  const snapshot = {
+    ...SNAPSHOT,
+    catalog: [{ ...catalog, connector_id: "sample-tool", connector_key: "sample-tool" }],
+    status: [{ ...status, connector_id: "sample-tool" }],
+  };
+  const model = await buildSourceUpdateModel("sample-tool", "Sample", async () =>
+    updateRead({ snapshot, registrationUnavailable: true }));
+  assert.ok(model && model !== "unavailable");
+  assert.equal(model.targetVersion, catalog.version);
+});
+
+test("unavailable registrations report ambiguous catalog families as unread", async () => {
+  const [catalog] = SNAPSHOT.catalog;
+  const [status] = SNAPSHOT.status;
+  assert.ok(catalog && status);
+  const snapshot = {
+    ...SNAPSHOT,
+    catalog: [{ ...catalog, connector_id: "sample-tool", connector_key: "sample-tool" },
+      { ...catalog, connector_id: "sample_tool", connector_key: "sample_tool" }],
+    status: [{ ...status, connector_id: "sample-tool" }],
+  };
+  assert.equal(await buildSourceUpdateModel("sample-tool", "Sample", async () =>
+    updateRead({ snapshot, registrationUnavailable: true })), "unavailable");
+});
+
 test("with automatic updates on, only a hold on the current target is shown as needing you", async () => {
   const SourceUpdateSlot = await sourceUpdateSection;
   const target = SNAPSHOT.catalog[0];

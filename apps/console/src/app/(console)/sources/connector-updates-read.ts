@@ -12,6 +12,7 @@ export interface ConnectorUpdatesRead {
   /** The automatic-update switch and held updates; null when the server cannot say (updates then wait for the person). */
   autoUpdate?: ConnectorAutoUpdateView | null;
   exactFamilies?: ReadonlySet<string>;
+  registrationUnavailable?: boolean;
   existingSources: {
     byConnector: Readonly<Record<string, readonly { displayName: string }[]>>;
     truncated: boolean;
@@ -43,6 +44,7 @@ export function withinDeadline<T>(read: Promise<T>, deadlineMs: number): Promise
 interface UpdateReadOptions {
   connectorId?: string;
   exactFamilies?: ReadonlySet<string>;
+  registrationUnavailable?: boolean;
   deadlineMs?: number;
 }
 
@@ -54,7 +56,7 @@ export function readConnectorUpdates({ deadlineMs = UPDATES_READ_DEADLINE_MS, ..
   return withinDeadline(readPackagesAndAccounts(options, Math.floor(deadlineMs / 3)), deadlineMs);
 }
 
-async function readPackagesAndAccounts({ connectorId, exactFamilies }: UpdateReadOptions, thirdMs: number) {
+async function readPackagesAndAccounts({ connectorId, exactFamilies, registrationUnavailable }: UpdateReadOptions, thirdMs: number) {
   const packages = getConnectorInstallSnapshot({ preferKept: true });
   const accounts = readServerData(withinDeadline(packages.then(readAccountNames), thirdMs * 2), () => true);
   const [kept, autoUpdate] = await Promise.all([
@@ -76,7 +78,7 @@ async function readPackagesAndAccounts({ connectorId, exactFamilies }: UpdateRea
   }
   const names = await accounts;
   const existingSources = names.available ? names.data : { byConnector: {}, truncated: true };
-  return { autoUpdate, exactFamilies, existingSources, snapshot };
+  return { autoUpdate, exactFamilies, existingSources, registrationUnavailable, snapshot };
 }
 
 async function readAccountNames(snapshot: ConnectorInstallSnapshot | null) {

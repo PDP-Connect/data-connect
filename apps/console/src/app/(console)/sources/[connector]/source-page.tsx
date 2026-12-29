@@ -551,7 +551,11 @@ export default async function ConnectorPage({
     : buildSourceUpdateModel(
         model.connectorId,
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
-        () => readConnectorUpdates({ connectorId: model.connectorId, exactFamilies: registration?.exactFamilies })
+        () => readConnectorUpdates({
+          connectorId: model.connectorId,
+          exactFamilies: registration?.exactFamilies,
+          registrationUnavailable: registration?.registrationUnavailable,
+        })
       );
   // Read only when the newest stop needs an update, or the last sync left changed records unsaved:
   // the row's words, its one control, and that notice's link depend on whether one is ready.
