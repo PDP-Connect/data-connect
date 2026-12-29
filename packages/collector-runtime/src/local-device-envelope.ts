@@ -141,7 +141,9 @@ export type { CanonicalTerminalFactInput } from "./terminal-run-commit.ts";
  * JSON array of its string components, in manifest `primary_key` order.
  */
 export function canonicalRecordKey(key: string | readonly string[]): string {
-  if (typeof key === "string") return key;
+  if (typeof key === "string") {
+    return key;
+  }
   return key.length === 1 && typeof key[0] === "string" ? key[0] : JSON.stringify(key);
 }
 
@@ -274,8 +276,14 @@ function toCanonicalValue(value: unknown): unknown {
   // Canonical JSON hashes depend on this key order; do not use localeCompare.
   for (const key of Object.keys(value).sort(compareCodeUnits)) {
     const item = (value as Record<string, unknown>)[key];
-    if (item !== undefined) {
-      out[key] = toCanonicalValue(item);
+    if (item === undefined) {
+      continue;
+    }
+    const child = toCanonicalValue(item);
+    if (key === "__proto__") {
+      Object.defineProperty(out, key, { configurable: true, enumerable: true, value: child, writable: true });
+    } else {
+      out[key] = child;
     }
   }
   return out;

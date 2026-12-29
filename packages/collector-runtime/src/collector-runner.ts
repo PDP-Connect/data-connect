@@ -1164,6 +1164,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       priorState,
       runId,
       storesConditionalRecords: priorStateProjection.storesConditionalRecords,
+      storesLiteralFields: priorStateProjection.storesLiteralFields,
       trustDeliveredRecords: destination !== "unverified",
     });
     const { done, bufferedState } = streamResult;
@@ -1615,6 +1616,21 @@ function storesConditionalRecords(state: Pick<SourceInstanceStateResponse, "prot
   return Array.isArray(listed) && listed.includes(CONDITIONAL_RECORDS_CAPABILITY);
 }
 
+function storesLiteralFields(state: Pick<SourceInstanceStateResponse, "protocol_capabilities">): boolean {
+  const { protocol_capabilities: listed } = state;
+  return Array.isArray(listed) && listed.includes("LITERAL_PROTO_FIELD");
+}
+
+function hasLiteralField(value: unknown): boolean {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some(hasLiteralField);
+  }
+  return Object.hasOwn(value, "__proto__") || Object.values(value).some(hasLiteralField);
+}
+
 /** The state a run read, when the server takes the run's state as the changes to it. */
 interface StateBase {
   state: Readonly<Record<string, unknown>>;
@@ -1670,6 +1686,7 @@ async function readPriorStateOrBlock(input: {
   state: Readonly<Record<string, unknown>>;
   stateBase: StateBase | null;
   storesConditionalRecords: boolean;
+  storesLiteralFields: boolean;
   leftOutStreams: readonly string[];
   streams: readonly string[];
 }> {
@@ -1689,6 +1706,7 @@ async function readPriorStateOrBlock(input: {
       state,
       stateBase: storesStateChanges(projection) && typeof version === "string" ? { state, version } : null,
       storesConditionalRecords: storesConditionalRecords(projection),
+      storesLiteralFields: storesLiteralFields(projection),
       leftOutStreams: projection.left_out_streams ?? [],
       streams: keptStreams(input.config.connector.streams, projection),
     };
@@ -1730,6 +1748,7 @@ interface StreamConnectorIntoOutboxInput {
   runId: string;
   /** The server lists CONDITIONAL_RECORDS, so the connector is told that it may send conditions. */
   storesConditionalRecords: boolean;
+  storesLiteralFields: boolean;
   /** Whether a record the outbox lists as delivered may be passed by. */
   trustDeliveredRecords: boolean;
 }
@@ -2224,7 +2243,16 @@ async function streamConnectorIntoOutbox(
       recordsObserved += 1;
       input.onRecordObserved?.();
       recordsObservedByStream.set(message.stream, (recordsObservedByStream.get(message.stream) ?? 0) + 1);
-      queueRecord(input.storesConditionalRecords ? message : withoutConditions(message));
+      const record = input.storesConditionalRecords ? message : withoutConditions(message);
+      // Match the old wire format before computing either the delivery digest or the batch ID.
+      if (!input.storesLiteralFields && hasLiteralField(record.data)) {
+        const data = JSON.parse(
+          JSON.stringify(record.data, (key, value: unknown) => (key === "__proto__" ? undefined : value))
+        );
+        queueRecord({ ...record, data });
+      } else {
+        queueRecord(record);
+      }
       return;
     }
     if (message.type === "STATE") {
@@ -3522,6 +3550,7 @@ async function reclaimDrainedBlobSpool(input: DrainCollectorOutboxInput): Promis
 interface DrainRun extends DrainCollectorOutboxInput {
   /** Sources whose server said in this drain that it applies conditions. */
   conditionsStoredFor: Set<string>;
+  literalFieldsStoredFor: Set<string>;
   pacing: DrainPacing;
   /** What each source's server answered in this drain when asked whether it takes state changes. */
   stateChangesStoredFor: Map<string, boolean>;
@@ -3576,24 +3605,36 @@ function dropStateChange(
 /**
  * A queued batch with conditions goes only to a server that applies them. The server can have been taken back to an
  * older version since the scan. That one drops the conditions: it would delete the only copy of a record, or store an
- * incomplete one over the whole one. The batch then waits in the queue.
+ * incomplete one over the whole one. A literal __proto__ field also needs a server that includes it in the checksum.
+ * Either kind of batch waits in the queue after a downgrade.
  */
 async function assertServerStoresConditions(input: DrainRun, item: LocalDeviceOutboxItem): Promise<void> {
   const { records } = isRecord(item.payload) ? item.payload : { records: null };
-  if (item.kind !== "record_batch" || !Array.isArray(records) || !records.some(isConditionalRecord)) {
+  if (item.kind !== "record_batch" || !Array.isArray(records)) {
     return;
   }
   const sourceInstanceId = item.source_instance_id;
-  if (input.conditionsStoredFor.has(sourceInstanceId)) {
+  const needsConditions = !input.conditionsStoredFor.has(sourceInstanceId) && records.some(isConditionalRecord);
+  const needsLiteralFields = !input.literalFieldsStoredFor.has(sourceInstanceId) && records.some(hasLiteralField);
+  if (!(needsConditions || needsLiteralFields)) {
     return;
   }
   const state = await input.client.getSourceInstanceState?.({ sourceInstanceId });
-  if (!(state && storesConditionalRecords(state))) {
+  if (
+    !state ||
+    (needsConditions && !storesConditionalRecords(state)) ||
+    (needsLiteralFields && !storesLiteralFields(state))
+  ) {
     throw new ServerTooOldError(
       "These entries need a newer version of the DataConnect server. They wait until the server is updated."
     );
   }
-  input.conditionsStoredFor.add(sourceInstanceId);
+  if (needsConditions) {
+    input.conditionsStoredFor.add(sourceInstanceId);
+  }
+  if (needsLiteralFields) {
+    input.literalFieldsStoredFor.add(sourceInstanceId);
+  }
 }
 
 /** The server has lost an ability that a queued row needs. The row waits. */
@@ -3608,6 +3649,7 @@ async function runCollectorOutboxDrain(given: DrainCollectorOutboxInput): Promis
   const input: DrainRun = {
     ...given,
     conditionsStoredFor: new Set(),
+    literalFieldsStoredFor: new Set(),
     pacing: given.pacing ?? { resumeAtMs: 0 },
     stateChangesStoredFor: new Map(),
   };
