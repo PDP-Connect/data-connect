@@ -448,7 +448,7 @@ test("Explore reads calendar and instant fields through the records route with e
     // More records of March 8 in Chicago: its first moment in other spellings, and its last second.
     const sameDay = ["2026-03-08T06:00:00+00:00", "2026-03-08T06:00:00.000+00:00", "2026-03-09T04:59:59Z", "2026-03-09T04:59:59.999Z",
       // Written clocks that sort outside the day, but name a moment inside it.
-      "2026-03-07T23:00:00-07:00", "2026-03-09T09:59:59.000+05:00"];
+      "2026-03-07T23:00:00-07:00", "2026-03-09T09:59:59.000+05:00", "2026-03-08t12:00:00+00:00"];
     // The first moment of March 9, in other spellings.
     const nextDay = ["2026-03-09T05:00:00+00:00", "2026-03-09T05:00:00.000+00:00", "2026-03-09T00:00:00-05:00", "2026-03-08T22:00:00.000-07:00"];
     for (const { name } of kinds) {

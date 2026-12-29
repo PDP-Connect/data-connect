@@ -570,7 +570,8 @@ function rangeEdge(
     ELSE ${expression} ${op} ${bind(edge)} END`;
 }
 
-const sqliteMoment = (value: string) => `julianday(${value})`;
+/** RFC 3339 allows a small "t"; SQLite reads only the capital. */
+const sqliteMoment = (value: string) => `julianday(upper(${value}))`;
 const postgresMoment = (value: string) => `(${value}::text)::timestamptz`;
 /** For a scope that holds a damaged time: that record is in no range. */
 const postgresCheckedMoment = (value: string) =>
