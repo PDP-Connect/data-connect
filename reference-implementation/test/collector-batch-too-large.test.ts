@@ -237,7 +237,12 @@ async function startLane(
 				"recover",
 				"--apply",
 				...["--base-url", `http://127.0.0.1:${address.port}`],
-				...["--queue", queuePath, "--source-instance-id", device.sourceInstanceId],
+				...[
+					"--queue",
+					queuePath,
+					"--source-instance-id",
+					device.sourceInstanceId,
+				],
 				...["--device-id", device.deviceId, "--device-token", device.token],
 				...["--connector", "codex", "--streams", "messages"],
 				...["--command", process.execPath],
