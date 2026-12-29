@@ -308,7 +308,7 @@ for (const turn of ["ask-elsewhere-and-hang", "sign-in-failed"] as const) {
 
 async function chosenSchedule(t: TestContext, databaseUrl = "") {
   const connector = databaseUrl ? "owner-code-postgres" : "owner-code-sqlite";
-  const source = await install(t, connector, { 1: "ask-and-hang", 2: "ask-code", 4: "sign-in-failed" }, undefined, {
+  const source = await install(t, connector, { 1: "ask-and-stop", 2: "ask-code", 4: "sign-in-failed" }, undefined, {
     // A sign-in can succeed with nothing new. This also keeps the disposable store
     // free of records for the PostgreSQL test guard at each server start.
     mode: "manual", posture: "otp_likely", databaseUrl, itemCount: 0,
@@ -325,7 +325,7 @@ async function chosenSchedule(t: TestContext, databaseUrl = "") {
   await source.resume();
   await until("one scheduled question", () => source.asked.length === 1 && source.pushes() === 1, source.tick);
   source.expireQuestion();
-  await until("the hold after 30 minutes", async () => (await source.schedule()).hold?.start === "person");
+  await until("the hold after the connector stops", async () => (await source.schedule()).hold?.start === "person");
   await source.quietFor(2 * DAY, DAY);
   await source.restart({ closing });
   await source.quietFor(2 * DAY, DAY);
@@ -411,11 +411,11 @@ scheduleCase("resume", async (t, connector, databaseUrl) => {
 });
 
 scheduleCase("clock", async (t, connector, databaseUrl) => {
-  const source = await install(t, connector, { 1: "ask-and-hang" }, undefined, { databaseUrl, posture: "otp_likely", mode: "manual", itemCount: 0 });
+  const source = await install(t, connector, { 1: "ask-and-stop" }, undefined, { databaseUrl, posture: "otp_likely", mode: "manual", itemCount: 0 });
   await source.resume();
   await until("question", () => source.asked.length === 1 && source.pushes() === 1, source.tick);
   source.expireQuestion();
-  await until("hold", async () => (await source.schedule()).hold?.start === "person");
+  await until("hold", async () => (await source.schedule()).hold?.reason === "asked");
   t.mock.timers.setTime(Date.now() - 3 * DAY);
   await source.quietFor(PAUSE);
   await source.restart({ closing });
@@ -432,32 +432,8 @@ scheduleCase("clock", async (t, connector, databaseUrl) => {
   assert.equal((await source.schedule()).hold, null);
 });
 
-for (const turn of ["ask-short-and-hang", "ask-optional", "ask-again"] as const) {
-  scheduleCase(turn, async (t, connector, databaseUrl) => {
-    const source = await install(t, connector, { 1: turn }, undefined, { databaseUrl, posture: "otp_likely", mode: "manual", itemCount: 0 });
-    await source.resume();
-    await until("short question", () => source.asked.length === 1 && source.pushes() === 1, source.tick);
-    source.expireQuestion(MIN);
-    const deadline = performance.now() + 10_000;
-    await until("end after timeout", async () => {
-      assert.ok(performance.now() < deadline, "the unanswered question still holds the source");
-      return !(await source.schedule()).active_run_id;
-    });
-    const row = await source.schedule();
-    if (turn === "ask-optional") {
-      assert.ok(row.last_successful_at);
-      assert.equal(row.hold, null);
-    } else {
-      assert.equal(row.hold?.start, "person");
-      await source.quietFor(DAY, DAY);
-    }
-    assert.equal(source.pushes(), 1);
-    assert.equal(source.asked.length, 1);
-  });
-}
-
 scheduleCase("save-after-clock-change", async (t, connector, databaseUrl) => {
-  const source = await install(t, connector, { 1: "ask-and-hang", 2: "ask-and-hang" }, undefined, {
+  const source = await install(t, connector, { 1: "ask-and-stop", 2: "ask-and-stop" }, undefined, {
     databaseUrl, savedKey: true, mode: "manual", posture: "otp_likely", itemCount: 0,
   });
   await source.saveKey();

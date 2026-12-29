@@ -2386,14 +2386,6 @@ function validateDetailGapRecoveredMessage(msg: ConnectorMessage, scopeByStream:
   requireOptionalNonEmptyString(msg.lease_id, "DETAIL_GAP_RECOVERED.lease_id");
 }
 
-const OWNER_WAIT_SECONDS = 30 * 60;
-const MAX_INTERACTION_EXIT_GRACE_SECONDS = 45;
-
-/** The connector can ask for a shorter wait. A missing deadline cannot strand a source. */
-function ownerWaitSeconds(seconds: unknown): number {
-  return typeof seconds === "number" ? Math.min(seconds, OWNER_WAIT_SECONDS) : OWNER_WAIT_SECONDS;
-}
-
 function validateInteractionMessage(msg: ConnectorMessage, scopeByStream: ScopeByStream): void {
   if (typeof msg.request_id !== "string" || !msg.request_id.trim()) {
     throw new Error("Connector emitted invalid INTERACTION.request_id: expected non-empty string");
@@ -5660,21 +5652,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       terminateTimer.unref?.();
     }
 
-    let unansweredTimer: NodeJS.Timeout | null = null;
-    function stopAfterUnansweredQuestion() {
-      if (terminalEventRecorded || terminalStopRequested() || proc.exitCode !== null || proc.signalCode !== null) return;
-      runTimedOut = true;
-      runtimeTimeoutReason = "assistance_timed_out";
-      terminateChild();
-    }
-
-    function clearUnansweredTimer() {
-      if (unansweredTimer) clearTimeout(unansweredTimer);
-      unansweredTimer = null;
-    }
-
     function clearAllAssistanceTimeouts() {
-      clearUnansweredTimer();
       for (const assistanceRequestId of [...assistanceTimeoutHandles.keys()]) {
         clearAssistanceTimeout(assistanceRequestId);
       }
@@ -6265,8 +6243,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       await attentionWriter.recordAssistanceRequest(
         assistanceMsg as unknown as Parameters<typeof attentionWriter.recordAssistanceRequest>[0]
       );
-      scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.owner_action === "none"
-        ? assistanceMsg.timeout_seconds as number | null | undefined : ownerWaitSeconds(assistanceMsg.timeout_seconds));
+      scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.timeout_seconds as number | null | undefined);
       onProgress(assistanceMsg);
       try {
         onAssistanceRequestRecordedForTest?.({ assistanceRequestId, runId });
@@ -7207,8 +7184,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
                   }),
                 (timeoutSeconds as number) * 1000
               );
-              // If the connector has gone away, the question alone must not keep the process alive.
-              if (!opts.interactionTimeoutTimers) (timeoutHandle as NodeJS.Timeout).unref();
             })
           );
         }
@@ -7319,16 +7294,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
 
     async function handleInteractionMessage(msg: ConnectorMessage): Promise<void> {
-      if (unansweredTimer) {
-        stopAfterUnansweredQuestion();
-        return;
-      }
       validateInteractionMessage(msg, scopeByStream);
       // Proven by the validator: `request_id` is a non-empty string,
       // `kind` is one of the three known kinds, and `timeout_seconds`
       // (when present) is a positive finite number.
       const interactionRequestId = msg.request_id as string;
-      const interactionTimeoutSeconds = ownerWaitSeconds(msg.timeout_seconds);
+      const interactionTimeoutSeconds = msg.timeout_seconds as number | null | undefined;
       const interactionStream = (msg.stream as string | undefined) || null;
       if (!declaredHumanInteraction.has(msg.kind)) {
         throw new Error(`Connector emitted INTERACTION.kind not declared in capabilities.human_interaction: ${msg.kind}`);
@@ -7428,18 +7399,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
 
       await completeInteractionResponse(msg, response, interactionRequestId, interactionStream);
-      // An optional question may time out just as a sign-in succeeds elsewhere.
-      // Allow a clean exit or resumed collection. Chatter and another question
-      // cannot buy more time for a connector ignoring the timeout response.
-      if (response.status === "timeout" && !cleanedUp) {
-        // A tenth of the requested wait, enough for one session probe on a
-        // long challenge. Never extend the overall owner wait.
-        const grace = Math.min(interactionTimeoutSeconds / 10, MAX_INTERACTION_EXIT_GRACE_SECONDS,
-          OWNER_WAIT_SECONDS - interactionTimeoutSeconds);
-        if (grace === 0) return stopAfterUnansweredQuestion();
-        unansweredTimer = setTimeout(stopAfterUnansweredQuestion, grace * 1000);
-        unansweredTimer.unref();
-      }
     }
 
     async function handleAssistanceStatusMessage(msg: ConnectorMessage): Promise<void> {
@@ -7630,7 +7589,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (handler) {
         await handler(msg);
-        if (msg.type === "RECORD") clearUnansweredTimer();
         return;
       }
       if (msg.type === "__PARSE_ERROR__") {

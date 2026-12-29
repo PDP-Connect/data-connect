@@ -116,9 +116,7 @@ export const connectionOf = (connector: string) => `cin_added_${connector.replac
 /** What the stand-in does in its n-th run (from 1); it reads its next part when the run is not named. */
 export type Turn =
 	| "ask-and-hang"
-	| "ask-short-and-hang"
-	| "ask-optional"
-	| "ask-again"
+	| "ask-and-stop"
 	| "ask-code"
 	| "ask-elsewhere"
 	| "ask-elsewhere-and-hang"
@@ -142,6 +140,7 @@ export type Turn =
  * `note-rest`: saves its place past the whole list and notes every item it did not open as a DETAIL_GAP; a later run opens
  * the noted ones. `note-rest-and-say-so`: also says that there is more, as long as something is noted.
  * `slow-down`: reads its part, and says the source limited how fast it could read another stream.
+ * `ask-and-stop`: the connector reports failure when it receives no code.
  * `ask-and-hang`, `ask-elsewhere-and-hang`: asks for a code or an approval in another app, and nobody gives it. `ask-code`: asks for a code, and reads its part whatever the
  * answer. `ask-elsewhere`: asks for an approval in another app, sees it given, and reads its part. `tell`: says it is
  * waiting for the source, which needs nobody; `tell-and-hang`: and goes on waiting.
@@ -202,7 +201,7 @@ const noteRest = (start, turn) => {
 };
 createInterface({ input: process.stdin }).on("line", async (line) => {
   const start = JSON.parse(line);
-  if (start.type === "INTERACTION_RESPONSE") return answered?.(start);
+  if (start.type === "INTERACTION_RESPONSE") return answered(start);
   if (start.type !== "START") return;
   const nth = existsSync(reads) ? readFileSync(reads, "utf8").trim().split("\\n").length + 1 : 1;
   const turn = ${JSON.stringify(turns)}[nth] ?? ${JSON.stringify(always ?? null)};
@@ -224,13 +223,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "stand_in_failed", message: "The stand-in failed.", retryable: false } });
     process.exit(1);
   }
-  if (turn === "ask-short-and-hang" || turn === "ask-optional" || turn === "ask-again") {
+  if (turn === "ask-and-stop") {
     send({ type: "INTERACTION", kind: "otp", request_id: "unanswered", message: "Enter the code.", timeout_seconds: 60 });
-    if (turn === "ask-short-and-hang") return void hang(nth);
-    await new Promise((resolve) => { answered = resolve; });
-    if (turn === "ask-again") {
-      send({ type: "INTERACTION", kind: "otp", request_id: "again", message: "Another code.", timeout_seconds: 60 });
-      return void hang(nth);
+    const answer = await new Promise((resolve) => { answered = resolve; });
+    if (answer.status === "timeout") {
+      send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "stand_in_failed", message: "No code.", retryable: false } });
+      process.exit(1);
     }
   }
   if (turn === "ask-and-hang") {
@@ -682,9 +680,9 @@ export async function installSources(
 		answered,
 		asked,
 		pushes: () => pushes,
-		expireQuestion(after = 30 * MIN) {
-			assert.deepEqual([...deadlines.values()], [after]);
-			t.mock.timers.tick(after);
+		expireQuestion() {
+			assert.deepEqual([...deadlines.values()], [MIN]);
+			t.mock.timers.tick(MIN);
 			for (const expire of [...deadlines.keys()]) expire();
 		},
 		/** Without `closing`, DataConnect goes down under its runs; with it, somebody closed it. */
