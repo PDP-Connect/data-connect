@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { emitSpineEvent } from "../lib/spine.ts";
+import { emitSpineEvent, listRunSummariesByConnectorIds, listSpineCorrelations } from "../lib/spine.ts";
 import { CLOSED_INTERVAL_MAX_PAGES, getLatestConnectorRunSummaryBefore, runCouldTouch } from "../server/connector-run-evidence.ts";
+import { withDiscoveryReadConcurrency } from "../server/discovery-read-concurrency.ts";
 import {
 	CLIENT_A,
 	CLIENT_B,
@@ -273,6 +274,67 @@ test("an owner list narrowed by a connection selector still lists every instance
 	assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B, OWNER_C]);
 	assert.deepEqual(seen.get(OWNER_B), { instance_id: OWNER_B, last_failure_at: null, last_success_at: null });
 	assert.equal(seen.get(OWNER_A)?.last_success_at, OLD_SUCCESS);
+});
+
+test("discovery ranks recent owned runs alongside visible events with missing connections", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	const otherOwner = "pairwise_detail_other_owner";
+	await createPeopleStore().createPerson({
+		isAdmin: false, name: "Other owner", signInName: "other-owner", subjectId: otherOwner, verifier: null,
+	});
+	const deletedConnection = "fixture-deleted-connection";
+	const tie = "2026-03-12T10:17:00.000Z";
+	const runs: { id: string; at: string; instance?: string; subject?: string }[] = [
+		{ id: "unbound", at: "2026-03-15T10:17:00.000Z", subject: OWNER_SUBJECT },
+		{ id: "deleted", instance: deletedConnection, at: "2026-03-14T10:17:00.000Z", subject: OWNER_SUBJECT },
+		{ id: "deleted-foreign", instance: deletedConnection, at: "2026-03-19T10:17:00.000Z", subject: otherOwner },
+		{ id: "foreign", instance: INTERNAL_FOREIGN, at: "2026-03-18T10:17:00.000Z", subject: OWNER_SUBJECT },
+		{ id: "ownerless", at: "2026-03-17T10:17:00.000Z" },
+		{ id: "shared", instance: INTERNAL_A, at: "2026-03-13T10:17:00.000Z", subject: OWNER_SUBJECT },
+		{ id: "shared", instance: INTERNAL_B, at: "2026-03-11T10:17:00.000Z", subject: OWNER_SUBJECT },
+		{ id: "tie-a", instance: INTERNAL_A, at: tie, subject: OWNER_SUBJECT },
+		{ id: "tie-b", instance: INTERNAL_A, at: tie, subject: OWNER_SUBJECT },
+		{ id: "tie-c", instance: INTERNAL_A, at: tie, subject: OWNER_SUBJECT },
+		{ id: "tie-d", instance: INTERNAL_A, at: tie, subject: OWNER_SUBJECT },
+		{ id: "tie-z", instance: INTERNAL_A, at: tie, subject: OWNER_SUBJECT },
+		{ id: "tie-0-unbound", at: tie, subject: OWNER_SUBJECT },
+	];
+	// The visible event on the deleted connection is behind a full page of denied history.
+	for (let i = 0; i < 130; i += 1) {
+		runs.push({
+			id: `denied-${i}`,
+			instance: deletedConnection,
+			at: new Date(Date.parse("2026-03-19T10:18:00.000Z") + i).toISOString(),
+			subject: otherOwner,
+		});
+	}
+	for (const { id, at, instance, subject } of runs) {
+		// biome-ignore lint/performance/noAwaitInLoops: write the fixture events in a deterministic order.
+		await emitSpineEvent({
+			data: instance ? { connector_instance_id: instance } : {},
+			event_type: "run.completed",
+			object_id: id,
+			object_type: "run",
+			occurred_at: at,
+			run_id: id,
+			source_id: CONNECTOR_ID,
+			source_kind: "connector",
+			status: "succeeded",
+			subject_id: subject ?? null,
+		});
+	}
+
+	const sourceRuns = await listRunSummariesByConnectorIds([CONNECTOR_ID], OWNER_SUBJECT, null, { schemaFreshness: true });
+	assert.deepEqual(sourceRuns.get(CONNECTOR_ID)?.map(({ run_id, event_count }) => [run_id, event_count]), [
+		["unbound", 1], ["deleted", 1], ["shared", 2], [fx.backend === "postgres" ? "tie-0-unbound" : "tie-z", 1],
+	]);
+
+	const page = await withDiscoveryReadConcurrency(() => listSpineCorrelations("run", {
+		connectorInstanceId: deletedConnection, limit: 1, sourceId: CONNECTOR_ID, sourceKind: "connector", subjectId: OWNER_SUBJECT,
+	}));
+	assert.equal(page.hasMore, false);
+	assert.deepEqual(page.summaries.map(({ run_id }) => run_id), ["deleted"]);
 });
 
 test("an owner failure time is the newest run that ended without success: failed, cancelled or abandoned", async (t) => {
