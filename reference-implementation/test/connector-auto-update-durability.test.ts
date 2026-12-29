@@ -17,6 +17,7 @@ import test from "node:test";
 
 import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { createAutoUpdater, type SettledRun } from "../server/connector-install/auto-updater.ts";
+import { UPDATE_RULE } from "../server/connector-install/update-classifier.ts";
 import { AutoUpdateStateUnreadableError, createDbAutoUpdateStateStore } from "../server/connector-install/auto-update-state.ts";
 import {
   type ConnectorCatalogEntry,
@@ -79,7 +80,7 @@ test("SQLite: holds and blocks with unreadable dates stay visible and can be cle
     const store = createDbAutoUpdateStateStore();
     const good = "2026-12-05T09:00:00.000Z";
     const bad = "2026-02-30T09:00:00Z";
-    const held = { at: good, digest: `sha256:${"a".repeat(64)}`, kinds: [], reason: "sign_in" as const, version: "1.3.0" };
+    const held = { at: good, digest: `sha256:${"a".repeat(64)}`, kinds: [], reason: "sign_in" as const, rule: UPDATE_RULE, version: "1.3.0" };
     const blocked = { at: good, reason: "interrupted update" };
     const validId = "strict_times";
     const heldId = `${validId}_held`;
