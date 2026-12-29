@@ -221,10 +221,9 @@ test("CONNECTION-FILTERED feed: the bucketRequest scope NARROWS to the selected 
 });
 
 test("DATE-FILTERED feed: bucketRequest is computed and carries the window (kind stays non-relevance_bounded)", async () => {
-  // A date window (since/until) only picks granularity; it does NOT scope the
-  // aggregate. So the request is the broader structural distribution you brush —
-  // and the descriptor must NOT be relevance_bounded.
-  const result = await assembleExplorerData({ connection: "cin_ynab", since: "2026-06-01", until: "2026-06-10" }, chartDs(), "https://rs.test");
+  const source = chartDs();
+  source.queryRecords = async () => ({ data: [], has_more: false, object: "list" });
+  const result = await assembleExplorerData({ connection: "cin_ynab", since: "2026-06-01", until: "2026-06-10" }, source, "https://rs.test");
   const request = result.bucketRequest;
   assert.ok(request, "request computed on a date-filtered (filtered_exact) feed");
   assert.equal(request.since, "2026-06-01", "the request carries the since window");
@@ -302,7 +301,7 @@ const dateManifest = (connector_id: string, timed: string, untimed?: string, for
 for (const [timeZone, since, until] of [
   ["America/Los_Angeles", "2026-12-04T08:00:00Z", "2026-12-05T08:00:00Z"],
   ["Asia/Tokyo", "2026-12-03T15:00:00Z", "2026-12-04T15:00:00Z"],
-  ["Asia/Tokyo", "2026-12-04", "2026-12-05"],
+  ["Asia/Tokyo", "2026-12-04", "2026-12-04"],
   ["Asia/Kolkata", "2026-12-03T18:30:00Z", "2026-12-04T18:30:00Z"],
 ] as const) test(`DATE-FILTERED calendar date remains written day in ${timeZone} ${since}`, async () => {
   const calls: unknown[] = [];
@@ -349,4 +348,19 @@ test("DATE-FILTERED chart omits an unrepresentable mix of timed and untimed kind
   const result = await assembleExplorerData({ connection: ["cin_ynab", "cin_chase"], since: "2026-12-04", until: "2026-12-05" }, source, "https://rs.test");
   assert.equal(result.bucketRequest, null, "the chart endpoint's connection-by-stream product cannot represent this pair-specific scope");
   assert.equal(result.warnings.filter(w => w.code === "time_range_undated_kinds").length, 1);
+});
+
+test("a refused date read leaves the available rows and never claims an exact result", async () => {
+  for (const allFailed of [false, true]) {
+    const source = chartDs();
+    source.queryRecords = async (id, stream) => {
+      if (allFailed || id === "ynab") throw new Error("read failed (400)");
+      return { data: [{ object: "record", id: "ok", data: { occurred_at: "2026-06-01" }, emitted_at: "2026-06-01T00:00:00Z", stream }], has_more: false, object: "list" };
+    };
+    const result = await assembleExplorerData({ since: "2026-06-01" }, source, "https://rs.test");
+    assert.ok(result.warnings.some(w => w.code === "partial_fan_in_error"));
+    assert.equal(result.bucketRequest, null);
+    assert.equal(result.descriptor.completeness, "bounded_sample");
+    assert.deepEqual(result.feed.map(row => row.recordId), allFailed ? [] : ["ok"]);
+  }
 });

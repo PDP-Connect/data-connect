@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { nullableTimeField } from "@pdpp/display";
 import { randomBytes } from "node:crypto";
 import {
   type ClientFilter,
@@ -515,7 +516,7 @@ export function compileRequestFilters(
     }
 
     if (rawValue && typeof rawValue === "object" && !Array.isArray(rawValue)) {
-      compiled.push(compileRangeFilter(field, rawValue, fieldSchema, manifestStream));
+      compiled.push(compileRangeFilter(field, rawValue, nullableTimeField(fieldSchema) ?? fieldSchema, manifestStream));
       continue;
     }
 

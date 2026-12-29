@@ -24,6 +24,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { bucketRequestUntil } from "../vendor/operator-ui/src/explore/over-time-chart.ts";
+import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
+import { buildExploreRecordBucketsDeps } from "../server/explore-timeline-substrate.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import type { DashboardDataSource } from "../vendor/operator-ui/src/lib/data-source.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { startServer } from "../server/index.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
@@ -112,7 +118,7 @@ async function registerManifest(asUrl: string, manifest: NullableFiltersManifest
     headers: { "Content-Type": "application/json" },
     method: "POST",
   });
-  assert.equal(resp.status, 201, `register ${manifest.connector_id}`);
+  assert.equal(resp.status, 201, `register ${manifest.connector_id}: ${await resp.text()}`);
 }
 
 async function seedStream(
@@ -146,11 +152,12 @@ async function seedStream(
   assert.equal(resp.status, 200, `ingest ${stream}`);
 }
 
-async function withHarness(fn: (harness: Harness) => Promise<void>): Promise<void> {
+async function withHarness(fn: (harness: Harness) => Promise<void>, databaseUrl?: string | null): Promise<void> {
   // opts here never requests TLS, so app.listen() always returns a plain
   // http.Server at runtime; see the StartedServer comment above.
   const server = (await startServer({
     asPort: 0,
+    ...(databaseUrl && { databaseUrl, storageBackend: "postgres" as const }),
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
     quiet: true,
@@ -401,4 +408,90 @@ test("null record values never satisfy range comparisons", async () => {
     // biome-ignore lint/suspicious/useArraySortCompare: the test relies on the platform default lexical sort behavior.
     assert.deepEqual(body.data.map((r) => r.id).sort(), ["i1", "i2"]);
   });
+});
+
+test("Explore reads calendar and instant fields through the records route with either or both bounds", async () => {
+  await withHarness(async ({ asUrl, rsUrl }) => {
+    // Load the actual console modules across the Node / Next TypeScript project boundary.
+    const { recordFilterParams } = await import(new URL("../../apps/console/src/app/(console)/lib/record-filter-params.ts", import.meta.url).href);
+    const { assembleExplorerData } = await import(new URL("../vendor/operator-ui/src/explore/explore-data-assembler.ts", import.meta.url).href) as {
+      assembleExplorerData(params: object, source: DashboardDataSource, url: string, format: undefined, zone: string): Promise<{
+        warnings: unknown[];
+        feed: { stream: string; displayAt: string }[];
+        bucketRequest: { streams: string[]; since: string; until: string; defaultRange: boolean } | null;
+      }>;
+    };
+    const fixture = nullableFiltersManifest();
+    const kinds = [
+      { name: "days", field: { type: "string", format: "date" } },
+      { name: "nullable", field: { type: ["string", "null"], format: "date" } },
+      { name: "union", field: { anyOf: [{ type: "null" }, { type: "string", format: "date" }] } },
+      { name: "times", field: { type: "string", format: "date-time" } },
+    ];
+    const manifest = withFixtureSourceDeclaration({
+      ...fixture,
+      streams: kinds.map(({ name, field }) => ({
+        ...fixture.streams[0],
+        name,
+        consent_time_field: "observed",
+        query: { range_filters: { observed: ["gte", "lt"] } },
+        schema: {
+          type: "object",
+          properties: { created_at: { type: "string", format: "date-time" }, id: { type: "string" }, observed: field },
+          required: ["id", "created_at"],
+        },
+      })),
+    });
+    await registerManifest(asUrl, manifest);
+    const token = await issueOwnerToken(asUrl);
+    const days = ["2026-03-07", "2026-03-08", "2026-03-09"];
+    const instants = ["2026-03-08T05:30:00.000Z", "2026-03-09T04:30:00.000Z", "2026-03-09T05:00:00.000Z"];
+    for (const { name } of kinds) {
+      await seedStream(rsUrl, token, manifest.connector_id, name, days.map((day, i) => ({
+        id: String(i), created_at: instants[i], observed: name === "times" ? instants[i] : day,
+      })), "created_at");
+    }
+    const calls = new Map<string, Record<string, string>>();
+    const source = {
+      listConnectorManifests: async () => [manifest],
+      listConnectorSummaries: async () => ({ object: "list", has_more: false, data: [{
+        connection_id: "local", connector_instance_id: "local", connector_id: manifest.connector_id,
+        connector_display_name: "Calendar", display_name: "Calendar", streams: kinds.map(k => k.name),
+      }] }),
+      getStreamMetadata: async (_: string, name: string) => ({ name, object: "stream_metadata" }),
+      queryRecords: async (connector_id: string, stream: string, opts: Parameters<DashboardDataSource["queryRecords"]>[2]) => {
+        const params = recordFilterParams(opts ?? {});
+        calls.set(stream, params);
+        const url = new URL("/v1/streams/" + stream + "/records", rsUrl);
+        url.search = new URLSearchParams({ connector_id, ...params }).toString();
+        const response = await fetch(url, { headers: { Authorization: "Bearer " + token } });
+        if (!response.ok) throw new Error("read failed (" + response.status + "): " + await response.text());
+        return response.json();
+      },
+    } as unknown as DashboardDataSource;
+    const start = "2026-03-08T06:00:00.000Z";
+    const end = "2026-03-09T05:00:00.000Z";
+    for (const [since, until, expected] of [[start, end, [1]], [start, "", [1, 2]], ["", end, [0, 1]], [days[1]!, days[1]!, [1]]] as const) {
+      calls.clear();
+      const result = await assembleExplorerData({ connection: "local", since, until }, source, rsUrl, undefined, "America/Chicago");
+      assert.deepEqual(result.warnings, []);
+      const req = result.bucketRequest;
+      assert.ok(req);
+      const bars = await executeExploreRecordBuckets({
+        granularity: "day", streams: req.streams, timeZone: "America/Chicago",
+        since: req.since, until: bucketRequestUntil(req.until, req.defaultRange) ?? null,
+      }, buildExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: "owner_local" } })));
+      assert.equal(bars.extent.count, result.feed.length);
+      assert.deepEqual(bars.buckets.map(bar => bar.count), expected.map(() => kinds.length));
+      for (const { name } of kinds) {
+        const timed = name === "times";
+        assert.deepEqual(calls.get(name), {
+          ...(since && { "filter[observed][gte]": timed ? start : days[1] }),
+          ...(until && { "filter[observed][lt]": timed ? end : days[2] }),
+        }, name);
+        assert.deepEqual(result.feed.filter(row => row.stream === name).map(row => row.displayAt).sort(),
+          expected.map(i => (timed ? instants : days)[i]), name);
+      }
+    }
+  }, configuredPostgresTestUrl);
 });

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { executeExploreTimeline, executeExploreUpcoming } from "../operations/rs-explore-timeline/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -8,11 +9,10 @@ import {
   InvalidExploreRecordBucketsRequestError,
 } from "../operations/rs-explore-record-buckets/index.ts";
 import {
-  bucketStartIsoInZone,
   bucketStartMsInZone,
   dayStartMsInZone,
   isValidTimeZone,
-  memoisedBucketStartIsoInZone,
+  orderedBucketStarts,
   nextBucketStartMsInZone,
 } from "../operations/rs-explore-record-buckets/zone.ts";
 import { mapBucketsResponseToSeries } from "../vendor/operator-ui/src/explore/over-time-chart-bucket-mapping.ts";
@@ -20,6 +20,8 @@ import { startOfNextZoneDayMs, startOfZoneDayMs } from "../vendor/operator-ui/sr
 import type { ExploreRecordBucketsResponse } from "../vendor/operator-ui/src/lib/rs-client.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import {
+  buildExploreRecordBucketsDeps,
+  buildExploreTimelineDeps,
   buildPostgresExploreRecordBucketsDeps,
   buildSqliteExploreRecordBucketsDeps,
 } from "../server/explore-timeline-substrate.ts";
@@ -131,44 +133,25 @@ test("records whose time cannot be read are counted as a gap, and the rest of th
   assert.deepEqual(Object.keys(none.extent).sort(), ["count", "end", "start"]);
 });
 
-test("the zone arithmetic runs once per minute and zone, not once per row, and returns what the plain function returns", () => {
+test("ordered quarter hours reuse one zone calculation per calendar day across the clock change", () => {
   let computed = 0;
-  const counting: typeof bucketStartIsoInZone = (value, granularity, timeZone) => {
+  const key = orderedBucketStarts((ms, unit, zone) => {
     computed += 1;
-    return bucketStartIsoInZone(value, granularity, timeZone);
-  };
-  const memoised = memoisedBucketStartIsoInZone(counting);
-  const inMinute = Array.from({ length: 1000 }, (_, index) => `2026-12-05T07:30:${String(index % 60).padStart(2, "0")}.${String(index % 1000).padStart(3, "0")}Z`);
-  for (const value of inMinute) {
-    assert.equal(memoised(value, "day", LOS_ANGELES), bucketStartIsoInZone(value, "day", LOS_ANGELES));
+    return bucketStartMsInZone(ms, unit, zone);
+  });
+  const zone = "America/Chicago";
+  const first = dayStartMsInZone("2026-03-07", zone);
+  const end = dayStartMsInZone("2026-03-10", zone);
+  for (let ms = first; ms < end; ms += 900_000) {
+    for (const instant of [ms, ms + 899_999]) {
+      assert.equal(key(instant, "day", zone), iso(bucketStartMsInZone(instant, "day", zone)));
+    }
   }
-  assert.equal(computed, 1, "one minute, one zone, one granularity: one computation");
-  memoised(inMinute[0] ?? null, "day", "Asia/Kolkata");
-  memoised(inMinute[0] ?? null, "hour", LOS_ANGELES);
-  memoised("2026-12-05T07:31:00.000Z", "day", LOS_ANGELES);
-  assert.equal(computed, 4, "another zone, granularity or minute is a new computation");
-  // An unparseable value is answered null and never kept.
-  assert.equal(memoised("not a time", "day", LOS_ANGELES), null);
-  assert.equal(memoised(null, "day", LOS_ANGELES), null);
-  assert.equal(computed, 4);
-});
-
-test("the memory of answered minutes is bounded", () => {
-  let computed = 0;
-  const memoised = memoisedBucketStartIsoInZone((value, granularity, timeZone) => {
-    computed += 1;
-    return bucketStartIsoInZone(value, granularity, timeZone);
-  }, 3);
-  const at = (minute: number) => new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
-  for (let minute = 0; minute < 10; minute += 1) {
-    memoised(at(minute), "day", "UTC");
+  assert.equal(computed, 3);
+  // A cut quarter, another unit or a new zone can return to earlier instants.
+  for (const [ms, unit, name] of [[first, "day", zone], [first, "hour", zone], [first, "hour", "UTC"]] as const) {
+    assert.equal(key(ms, unit, name), iso(bucketStartMsInZone(ms, unit, name)));
   }
-  assert.equal(computed, 10);
-  // The latest minutes are still remembered; the oldest were let go when the memory filled.
-  memoised(at(9), "day", "UTC");
-  assert.equal(computed, 10);
-  memoised(at(0), "day", "UTC");
-  assert.equal(computed, 11);
 });
 
 test("a bare date that is not on any calendar is refused, never rolled into the next month", async () => {
@@ -640,5 +623,89 @@ if (configuredPostgresTestUrl) {
 } else {
   test("Postgres and SQLite return identical buckets in the person's zone (skipped: PDPP_TEST_POSTGRES_URL unset)", {
     skip: "PDPP_TEST_POSTGRES_URL unset",
+  });
+}
+
+
+for (const backend of ["sqlite", "postgres"] as const) {
+  test(`${backend}: a written day and local 23:30 agree across the chart, ranges and paged past and future`, {
+    skip: backend === "postgres" && !configuredPostgresTestUrl,
+  }, async () => {
+    const partition = { connectorId: "calendar", connectorInstanceId: "calendar-" + backend };
+    initDb(":memory:");
+    if (backend === "postgres") await initPostgresStorage({ backend, databaseUrl: configuredPostgresTestUrl! });
+    try {
+      const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
+      const chart = buildExploreRecordBucketsDeps(person);
+      const timeline = buildExploreTimelineDeps(person);
+      for (const [index, timeZone] of ["UTC", "America/Chicago", "Asia/Tokyo", "+05:30", "Etc/GMT+6"].entries()) {
+        const stream = "zone" + index;
+        const day = "2026-03-08";
+        const start = dayStartMsInZone(day, timeZone);
+        const end = startOfNextZoneDayMs(day, timeZone);
+        const values = ["2026-03-07", iso(start - 1_800_000), day, iso(start), iso(end - 1_800_000), "2026-03-09", iso(end)];
+        for (const [i, emitted_at] of values.entries()) {
+          await ingestRecord(partition, { data: { id: String(i) }, emitted_at, key: String(i), stream });
+        }
+        const scope = { streams: [stream], connectionIds: [partition.connectorInstanceId], timeZone };
+        const run = (since: string, until: string) =>
+          executeExploreRecordBuckets({ ...scope, granularity: "day", since, until }, chart);
+        const full = await run("2026-03-07", "2026-03-09");
+        assert.deepEqual(full.buckets.map(b => b.count), [2, 3, 2], timeZone);
+        assert.equal(full.buckets[1]?.start, iso(start));
+        assert.equal(full.buckets[1]?.end, iso(end));
+        for (const bar of full.buckets) {
+          const selected = await run(bar.start, iso(Date.parse(bar.end) - 1));
+          assert.equal(selected.extent.count, bar.count, timeZone);
+        }
+        assert.equal((await run(day, day)).extent.count, 3);
+        const deps = { ...timeline, now: () => iso(end - 1) };
+        for (const direction of ["asc", "desc"] as const) {
+          const page = await executeExploreTimeline({ ...scope, direction, limit: 1, upcomingLimit: 1 }, deps);
+          assert.ok(page.next_cursor && page.upcoming_next_cursor, timeZone);
+          const past = page.data.map(r => r.record_key);
+          let next: string | null = page.next_cursor;
+          while (next && past.length <= values.length) {
+            const more = await executeExploreTimeline({ ...scope, cursor: next, limit: 1 }, deps);
+            past.push(...more.data.map(r => r.record_key));
+            next = more.next_cursor;
+          }
+          assert.deepEqual(past.sort(), ["0", "1", "2", "3", "4"], timeZone);
+          const more = await executeExploreUpcoming({ timeZone, upcomingCursor: page.upcoming_next_cursor, limit: 1 }, deps);
+          assert.deepEqual([...page.upcoming, ...more.upcoming].map(r => r.record_key).sort(), ["5", "6"]);
+          const changed = timeZone === "UTC" ? "Asia/Tokyo" : "UTC";
+          await assert.rejects(executeExploreTimeline({ ...scope, timeZone: changed, cursor: page.next_cursor }, deps), { code: "invalid_cursor" });
+          await assert.rejects(executeExploreUpcoming({ timeZone: changed, upcomingCursor: page.upcoming_next_cursor }, deps), { code: "invalid_cursor" });
+        }
+      }
+      // In Monrovia and Paris the two instants straddle midnight within one
+      // UTC minute. A whole quarter hour (or minute) cannot be assigned to one bar.
+      for (const [timeZone, boundary] of [
+        ["Africa/Monrovia", "1971-01-01T00:44:30Z"],
+        ["Europe/Paris", "1887-12-31T23:50:39Z"],
+        ["Asia/Kathmandu", "2199-01-01T18:15:00Z"],
+        [LORD_HOWE, "2026-04-04T15:00:00Z"],
+        ["America/Chicago", "2026-03-08T08:00:00Z"],
+      ] as const) {
+        const stream = timeZone.split("/")[1]!;
+        const instants = [-1000, 0, 1000].map(offset => iso(Date.parse(boundary) + offset));
+        for (const [i, instant] of instants.entries()) {
+          const emitted_at = i === 2 ? instant.slice(0, -1) : instant;
+          await ingestRecord(partition, { data: { id: String(i) }, emitted_at, key: String(i), stream });
+        }
+        for (const granularity of ["hour", "day", "week", "month", "quarter", "year"] as const) {
+          const result = await executeExploreRecordBuckets({
+            connectionIds: [partition.connectorInstanceId], streams: [stream], timeZone, granularity, until: "2200-01-01",
+          }, chart);
+          assertExactBuckets(instants, result.buckets, backend + " " + timeZone + " " + granularity);
+        }
+      }
+    } finally {
+      if (backend === "postgres") {
+        await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1", [partition.connectorInstanceId]);
+        await closePostgresStorage();
+      }
+      closeDb();
+    }
   });
 }

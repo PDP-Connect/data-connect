@@ -14,7 +14,7 @@ import { parseAccessTokenLifetimeSeconds, parseOneTimeAccessSeconds } from "./ac
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { displayDefaultLanguage, displayInLanguage, lookupDisplayText, parseUiLocales } from "./language-lookup.ts";
 import { knownRedirectHost } from "../lib/app-access.ts";
-import { approvalTypeLabel } from "@pdpp/display";
+import { approvalTypeLabel, nullableTimeField } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import type { GrantEndedBy, GrantEndedReason } from "./stores/grant-lifecycle-storage.ts";
@@ -8357,7 +8357,8 @@ function requireDatedTimeFields(manifest: Record<string, unknown>): void {
     const field = stream.consent_time_field;
     if (typeof field !== "string") continue;
     const { properties } = stream.schema as { properties?: Record<string, { format?: unknown } | undefined> };
-    const format = properties?.[field]?.format;
+    const schema = properties?.[field];
+    const format = (nullableTimeField(schema) ?? schema)?.format;
     if (format !== "date" && format !== "date-time") {
       throw invalidConnectorManifest(
         `Stream '${String(stream.name)}' consent_time_field '${field}' must have the format "date" or "date-time"`

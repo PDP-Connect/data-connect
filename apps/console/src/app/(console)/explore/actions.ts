@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ExploreBucketRequest } from "@pdpp/operator-ui/components/views/records-explorer-view";
-import { BUCKET_TIME_ZONE, type BucketSeries, chartIsVisible } from "@pdpp/operator-ui/explore/over-time-chart";
+import { BUCKET_TIME_ZONE, bucketRequestUntil, type BucketSeries, chartIsVisible } from "@pdpp/operator-ui/explore/over-time-chart";
 import { mapBucketsResponseToSeries } from "@pdpp/operator-ui/explore/over-time-chart-bucket-mapping";
 import { FEED_TOTAL_CAP as SEARCH_SCREEN } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
@@ -90,7 +90,7 @@ export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<{ o
       since: req.since || undefined,
       streams: req.streams,
       timeZone: req.timeZone || BUCKET_TIME_ZONE,
-      until: req.until || undefined,
+      until: bucketRequestUntil(req.until, req.defaultRange),
     });
     // The single call either counts the requested range exactly or fails
     // (→ failure), so a returned series is never a silent undercount.

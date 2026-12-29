@@ -18,17 +18,9 @@
  *    (server `group_by_time` aggregate), NOT loaded-feed counts. This module
  *    consumes already-fetched aggregate group lists; it never derives counts
  *    from loaded entries.
- *  - Bucketing matches the FEED's day-grouping. The live feed groups by
- *    `displayAt.slice(0, 10)` (the ISO date-prefix, UTC wall-clock); so the
- *    chart buckets in UTC too (design §4.3 resolution B: chart + feed + Date
- *    chip uniformly UTC). The `BUCKET_TIME_ZONE` constant is the single source
- *    of that decision; the aggregate is queried with this zone so the server's
- *    day key equals the feed's.
- *  - Empty buckets are present in the series with count 0 (never omitted).
- *  - `(since, until)` boundaries are inclusive whole-bucket-day local: `since` =
- *    00:00:00.000 of the first selected bucket's day, `until` = 23:59:59.999 of
- *    the last selected bucket's last day (so a brushed bar can never exclude its
- *    own records).
+ *  - The date chip, day headings and bars follow the same viewer zone.
+ *  - A brushed range ends just before the first instant of the next bar.
+ *    An end written as a calendar day includes that entire day.
  *  - The chart is brushable ONLY over time-exhaustive descriptors; a
  *    relevance_bounded set has no honest time-distribution to brush.
  */
@@ -37,20 +29,16 @@ import type { SetDescriptor } from "./set-descriptor.ts";
 import { personDateTime, personDateWithYear, personDayHeading } from "@pdpp/display/date-words";
 import { startOfNextZoneDayMs, startOfZoneDayMs, zoneDayOfMs } from "./zone-day.ts";
 
-/**
- * The timezone the chart buckets in. UTC, to MATCH the live feed's day-grouping
- * (`displayAt.slice(0, 10)`) and the day-header labels (formatted `timeZone:
- * "UTC"` in explore-feed-grouping.ts) and the Date chip boundaries (UTC ISO
- * `since`/`until`). The aggregate request passes this same zone so the server's
- * `date_trunc` day key equals the feed's. Changing the feed's grouping tz
- * REQUIRES changing this constant in lockstep (the design's "they must match"
- * invariant). See design §4.3.
- *
- * It is now only the DEFAULT zone of the pure helpers here: the console passes the
- * viewer's own zone to the bucket query, the labels and the brush, because the feed
- * groups days in the viewer's zone and every day boundary the person sees must agree.
- */
+/** Fallback when the viewer's zone is unknown. */
 export const BUCKET_TIME_ZONE = "UTC";
+
+/** The bucket API includes its upper bound. A brushed end is exclusive,
+ * while the default (now) and a named last day are already inclusive. */
+export function bucketRequestUntil(until: string, defaultRange: boolean): string | undefined {
+  if (!until) return undefined;
+  if (defaultRange || BARE_DAY.test(until)) return until;
+  return new Date(Date.parse(until) - 1).toISOString();
+}
 
 const MS_PER_DAY = 86_400_000;
 
@@ -132,14 +120,11 @@ export function deriveGranularity(spanMs: number): BucketGranularity {
   return "month";
 }
 
-// ── Bucket-key ↔ instant math (UTC, matching the feed) ──────────────────────
+// ── UTC keys for local series without server bucket boundaries ───────────────
 
 /**
- * The bucket KEY a record's display-time falls into, at `granularity`, in
- * `BUCKET_TIME_ZONE` (UTC). For `day` this is `displayAt.slice(0, 10)` — IDENTICAL
- * to the live feed's `dayKey` derivation, so a record can never land in chart bar
- * day X but feed day-header X±1. The same UTC truncation extends to hour/week/
- * month. Returns null for an empty/unparseable timestamp (the null bucket).
+ * A UTC key for series built without the server. Live Explore uses the
+ * viewer-zone boundaries returned by the bucket endpoint.
  */
 export function bucketKeyForDisplayAt(
   displayAt: string | null | undefined,

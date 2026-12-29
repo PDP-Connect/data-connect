@@ -149,7 +149,7 @@ export {
   hasDeclaredRoles,
   parseFieldRole,
 } from "./record/declared-field-roles.ts";
-export type { DeclaredFieldTypes } from "./record/declared-field-types.ts";
+export { type DeclaredFieldTypes, nullableTimeField } from "./record/declared-field-types.ts";
 export { humanizeFieldLabel } from "./record/field-label.ts";
 export type { FormattedAmount, FormattedRecordFieldValue } from "./record/record-format.ts";
 export {

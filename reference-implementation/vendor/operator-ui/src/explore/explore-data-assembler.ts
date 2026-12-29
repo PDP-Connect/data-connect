@@ -19,6 +19,7 @@ import {
   formatConnectionDisplayName,
   humanizeFieldLabel,
   humanRecordTitle,
+  nullableTimeField,
   parseFieldRole,
   parseTimestampValue,
   streamSingularLabel,
@@ -75,7 +76,7 @@ import { chartIsVisible } from "./over-time-chart.ts";
 import { buildPeekReadUrl, RECORD_ADDRESS_UNAVAILABLE } from "./peek-read-url.ts";
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
-import { isRealCalendarDay, startOfZoneDayMs, zoneDayOfMs } from "./zone-day.ts";
+import { firstDayStartingAtOrAfter, isRealCalendarDay, startOfNextZoneDayMs, startOfZoneDayMs } from "./zone-day.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
 // Recent-lens bound. The empty-query feed is a single merged-timeline endpoint
@@ -483,21 +484,7 @@ export function summarizeFanInFailures(failures: readonly FanInFailure[]): Explo
   return warnings;
 }
 
-/**
- * Date fields compare civil days, not instants. A midnight boundary includes that
- * written day; a later boundary rounds up to the next day in the same half-open
- * range. A bare date already names its day, irrespective of the viewer's zone.
- */
-function dateBoundary(value: string, timeZone: string): string | undefined {
-  if (!value) return undefined;
-  if (isRealCalendarDay(value)) return value;
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return undefined;
-  const day = zoneDayOfMs(ms, timeZone);
-  return ms === startOfZoneDayMs(day, timeZone) ? day : new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
-}
-
-function parseRecordTimestamp(raw: unknown): number | null {
+function parseRecordTimestamp(raw: unknown, timeZone: string): number | null {
   if (raw === null || raw === undefined) {
     return null;
   }
@@ -508,7 +495,7 @@ function parseRecordTimestamp(raw: unknown): number | null {
   if (typeof raw !== "string") {
     return null;
   }
-  const ms = Date.parse(raw);
+  const ms = isRealCalendarDay(raw) ? startOfZoneDayMs(raw, timeZone) : Date.parse(raw);
   return Number.isNaN(ms) ? null : ms;
 }
 
@@ -1207,11 +1194,11 @@ function atLeastLoaded(total: number | null, loaded: number): number | null {
 async function loadUpcomingTrailPages(
   upcomingTrail: readonly string[],
   upcomingEntries: ExplorerFeedEntry[],
-  ctx: UpcomingPresentationCtx & { dataSource: DashboardDataSource; words?: string | undefined }
+  ctx: UpcomingPresentationCtx & { dataSource: DashboardDataSource; timeZone: string; words?: string | undefined }
 ): Promise<{ nextCursor: string | null; hasMore: boolean }> {
   const pages = await Promise.all(
     upcomingTrail.map((upcomingCursor) =>
-      ctx.dataSource.listExploreTimeline({ limit: UPCOMING_PAGE_LIMIT, upcomingCursor, ...(ctx.words ? { words: ctx.words } : {}) })
+      ctx.dataSource.listExploreTimeline({ limit: UPCOMING_PAGE_LIMIT, upcomingCursor, ...(ctx.words ? { words: ctx.words } : { timeZone: ctx.timeZone }) })
     )
   );
   // record_key is unique only WITHIN a connection+stream partition, never globally.
@@ -1283,6 +1270,7 @@ async function loadMergedTimelineFeed(
   // ascending; the server also pins it inside the cursor for defence-in-depth.
   direction: "asc" | "desc",
   dataSource: DashboardDataSource,
+  timeZone: string,
   // A search by words: the same feed with only the matches. Each cursor of the trail is a screen of results, and holds
   // which records it shows, so every screen is read again as it was and only a view without a trail searches.
   words?: string
@@ -1338,7 +1326,7 @@ async function loadMergedTimelineFeed(
   const pages: ExploreTimelinePage[] = await Promise.all(
     fetchPlan.map((step, stepIndex) =>
       dataSource.listExploreTimeline({
-        ...(words ? { words } : {}),
+        ...(words ? { words } : { timeZone }),
         connectionIds: [...filterConnections],
         cursor: step.cursor,
         limit: FEED_TOTAL_CAP,
@@ -1427,6 +1415,7 @@ async function loadMergedTimelineFeed(
   // (count==reachability). Updates the reachability handle to the LAST page fetched.
   if (upcomingTrail.length > 0) {
     const walked = await loadUpcomingTrailPages(upcomingTrail, upcomingEntries, {
+      timeZone,
       words,
       allowedInstanceIds,
       dataSource,
@@ -1515,6 +1504,7 @@ function toTimeRangeEntry({
   sinceMs,
   streamName,
   summary,
+  timeZone,
   untilMs,
 }: {
   consentTimeField: string;
@@ -1527,10 +1517,11 @@ function toTimeRangeEntry({
   sinceMs: number | null;
   streamName: string;
   summary: RefConnectorIdentitySummary;
+  timeZone: string;
   untilMs: number | null;
 }): ExplorerFeedEntry | null {
   const sourceTime = data[consentTimeField];
-  const ms = parseRecordTimestamp(sourceTime);
+  const ms = parseRecordTimestamp(sourceTime, timeZone);
   if (ms === null || !isWithinWindow(ms, sinceMs, untilMs)) {
     return null;
   }
@@ -1664,6 +1655,7 @@ async function readTimeRangePages(
     range: { field: string; gte?: string; lt?: string } | undefined;
     signal: AbortSignal;
     sinceMs: number | null;
+    timeZone: string;
     untilMs: number | null;
   }
 ): Promise<{ cut: boolean }> {
@@ -1695,7 +1687,7 @@ async function readTimeRangePages(
       window: index === 0 ? "exact" : "none",
     });
     pages.push(page);
-    if (range && page.data.some((record) => timeIsOutsideWindow(record.data, consentTimeField, sinceMs, untilMs))) {
+    if (range && page.data.some((record) => timeIsOutsideWindow(record.data, consentTimeField, sinceMs, untilMs, read.timeZone))) {
       // A source that was sent a range and returned records outside it did not filter by date.
       return { cut: true };
     }
@@ -1716,9 +1708,10 @@ function timeIsOutsideWindow(
   data: unknown,
   consentTimeField: string,
   sinceMs: number | null,
-  untilMs: number | null
+  untilMs: number | null,
+  timeZone: string
 ): boolean {
-  const ms = parseRecordTimestamp(recordData(data)[consentTimeField]);
+  const ms = parseRecordTimestamp(recordData(data)[consentTimeField], timeZone);
   return ms !== null && !isWithinWindow(ms, sinceMs, untilMs);
 }
 
@@ -1735,7 +1728,7 @@ interface TimeRangeTask {
 function timeRangeTask(
   target: { consentTimeField: string; rangeFilterable: boolean; streamName: string },
   summary: RefConnectorIdentitySummary,
-  window: { sinceMs: number | null; untilMs: number | null; since: string; until: string; timeZone: string },
+  window: { sinceMs: number | null; untilMs: number | null; timeZone: string },
   context: {
     dataSource: DashboardDataSource;
     declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -1744,17 +1737,13 @@ function timeRangeTask(
   }
 ): TimeRangeTask {
   const { consentTimeField, rangeFilterable, streamName } = target;
-  const { sinceMs: instantSince, untilMs: instantUntil, since, until, timeZone } = window;
+  const { sinceMs, untilMs, timeZone } = window;
   const { dataSource, declaredFieldTypes, manifestFieldNames } = context;
   const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
-  const fieldSchema = context.fieldSchemas.get(metaKey)?.[consentTimeField];
+  const declared = context.fieldSchemas.get(metaKey)?.[consentTimeField];
+  const fieldSchema = nullableTimeField(declared) ?? declared;
   const dateOnly = Boolean(fieldSchema && typeof fieldSchema === "object" && "format" in fieldSchema && fieldSchema.format === "date");
-  const dateSince = dateOnly ? dateBoundary(since, timeZone) : undefined;
-  const dateUntil = dateOnly ? dateBoundary(until, timeZone) : undefined;
-  // UTC milliseconds are a comparison frame for the written day, not the
-  // record's instant. The sent range and the local window check use this one frame.
-  const sinceMs = dateOnly ? (dateSince ? Date.parse(dateSince) : null) : instantSince;
-  const untilMs = dateOnly ? (dateUntil ? Date.parse(dateUntil) : null) : instantUntil;
+  const bound = (ms: number) => dateOnly ? firstDayStartingAtOrAfter(ms, timeZone) : new Date(ms).toISOString();
   // The window goes to the source as a range on the stream's time field, so the records read are the window's own.
   // A source that does not declare a range on that field can only hand back its newest records: the window is
   // then read from those, and the result says so whenever the source holds more than was read.
@@ -1762,8 +1751,8 @@ function timeRangeTask(
     rangeFilterable && (sinceMs !== null || untilMs !== null)
       ? {
           field: consentTimeField,
-          ...(sinceMs === null ? {} : { gte: dateSince ?? new Date(sinceMs).toISOString() }),
-          ...(untilMs === null ? {} : { lt: dateUntil ?? new Date(untilMs).toISOString() }),
+          ...(sinceMs === null ? {} : { gte: bound(sinceMs) }),
+          ...(untilMs === null ? {} : { lt: bound(untilMs) }),
         }
       : undefined;
   // What the read has so far; a stopped read is answered from this.
@@ -1791,6 +1780,7 @@ function timeRangeTask(
             sinceMs,
             streamName,
             summary,
+            timeZone,
             untilMs,
           })
         )
@@ -1825,6 +1815,7 @@ function timeRangeTask(
             range,
             signal,
             sinceMs,
+            timeZone,
             untilMs,
           }),
         ]);
@@ -1906,8 +1897,9 @@ async function loadTimeRangeFeed(
   timeZone: string,
 ): Promise<FeedLoadResult> {
   // Time-anchored cross-stream feed. Connection-first so row attribution stays exact.
-  const sinceMs = since ? Date.parse(since) : null;
-  const untilMs = until ? Date.parse(until) : null;
+  // The date chip includes the named last day. An instant already denotes the exclusive end.
+  const sinceMs = !since ? null : isRealCalendarDay(since) ? startOfZoneDayMs(since, timeZone) : Date.parse(since);
+  const untilMs = !until ? null : isRealCalendarDay(until) ? startOfNextZoneDayMs(until, timeZone) : Date.parse(until);
   const tasks: TimeRangeTask[] = [];
   let leftOutKinds = false;
 
@@ -1929,7 +1921,7 @@ async function loadTimeRangeFeed(
         continue;
       }
       tasks.push(
-        timeRangeTask({ consentTimeField, rangeFilterable, streamName }, summary, { sinceMs, untilMs, since, until, timeZone }, {
+        timeRangeTask({ consentTimeField, rangeFilterable, streamName }, summary, { sinceMs, untilMs, timeZone }, {
           dataSource,
           declaredFieldTypes,
           manifestFieldNames,
@@ -1987,7 +1979,7 @@ async function loadTimeRangeFeed(
   // descriptor reflects that: the per-source escape doors point to complete
   // chronological pages for each stream individually.
   const timeRangeTotal = exactWindows.reduce((sum, w) => sum + w.total, 0);
-  const timeRangeTruncated = truncated || streamInfos.some((si) => si.hasMore);
+  const timeRangeTruncated = truncated || failures.length > 0 || streamInfos.some((si) => si.hasMore);
   return {
     // Time-range: relevance_bounded when truncated (bounded sample with escape ramps);
     // filtered_exact when all streams are within cap and we have exact totals.
@@ -2009,7 +2001,7 @@ async function loadTimeRangeFeed(
           total: timeRangeTotal,
         },
     entries: entries.slice(0, TIME_RANGE_TOTAL_CAP),
-    exactWindowComplete: okCount > 0 && exactWindows.length === okCount,
+    exactWindowComplete: failures.length === 0 && okCount > 0 && exactWindows.length === okCount,
     exactWindows,
     fromSearch: false,
     hybridUsed: false,
@@ -2498,6 +2490,7 @@ async function dispatchFeed(args: {
     exclude,
     query ? "desc" : feedDirection,
     dataSource,
+    timeZone,
     query || undefined
   );
   if (query) {

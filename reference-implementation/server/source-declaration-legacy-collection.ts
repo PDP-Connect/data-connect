@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { nullableTimeField } from "@pdpp/display";
 import { createHash } from "node:crypto";
 import { COLLECTION_PROFILE_VERSIONS } from "@pdpp/connector-protocol";
 import type { SourceDeclaration, SourceDeclarationStream } from "@pdpp/reference-contract/public/source";
@@ -90,6 +91,16 @@ function sourceStreamFromLegacy(stream: JsonObject): SourceDeclarationStream {
   for (const key of commonKeys) {
     if (stream[key] !== undefined) {
       commonStream[key] = cloneJson(stream[key]);
+    }
+  }
+  // Core checks the top-level type of a range field. Keep the full union on
+  // the cloned schema and spell out the type it already guarantees.
+  const properties = isObject(commonStream.schema) ? commonStream.schema.properties : undefined;
+  const ranges = isObject(commonStream.query) ? commonStream.query.range_filters : undefined;
+  if (isObject(properties) && isObject(ranges)) {
+    for (const name of Object.keys(ranges)) {
+      const field = nullableTimeField(properties[name]);
+      if (field) properties[name] = field;
     }
   }
   if (commonStream.semantics === "append") {

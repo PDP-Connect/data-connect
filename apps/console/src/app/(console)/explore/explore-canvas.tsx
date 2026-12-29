@@ -2612,6 +2612,7 @@ function FeedBody({
   // groups are already forward-chronological (soonest first) from the server.
   // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
   const kindChosen = data.selectedStreams.length > 0;
+  const readFailed = data.warnings.some(warning => warning.code === "partial_fan_in" || warning.code === "partial_fan_in_error");
   const windowCutMessage = data.warnings.find((warning) => warning.code === "time_range_cut")?.message ?? null;
   const now = useExploreNow();
   const zone = useViewerTimeZone(dayZone);
@@ -2709,7 +2710,7 @@ function FeedBody({
             until: data.until,
           },
           loadedCount: data.feed.length,
-          emptyMessage: windowCutMessage ?? (data.wordSearch?.searchedBackTo ? "Nothing found yet." : null) ?? data.warnings.find((warning) => warning.code === "search_empty_unproven")?.message ?? null,
+          emptyMessage: readFailed ? EXPLORE_FAILED_MESSAGE : windowCutMessage ?? (data.wordSearch?.searchedBackTo ? "Nothing found yet." : null) ?? data.warnings.find((warning) => warning.code === "search_empty_unproven")?.message ?? null,
         }}
       />
 

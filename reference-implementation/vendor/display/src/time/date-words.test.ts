@@ -224,6 +224,7 @@ test("the browser's zone, offset and language are read as reported, and nothing 
   // A named zone: only one the runtime knows, written the runtime's way.
   assert.equal(personTimeZone("America/Chicago"), "America/Chicago");
   assert.equal(personTimeZone("america/chicago"), "America/Chicago");
+  assert.equal(personTimeZone("+05:30"), "+05:30");
   assert.equal(personTimeZone("Etc/GMT+5"), "Etc/GMT+5");
   for (const zone of [undefined, "", "Not/AZone", "bad zone!", "A".repeat(129)]) assert.equal(personTimeZone(zone), undefined, String(zone));
   // Only the shape of a saved name is checked by isTimeZoneName: a name this runtime lacks still counts as written.
