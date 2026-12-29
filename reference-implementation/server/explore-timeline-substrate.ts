@@ -1903,17 +1903,18 @@ async function postgresFetchExploreBucketRows(
   const granularityExpr = postgresGranularityExpression(input, params);
   // PostgreSQL reads numeric text zones with the POSIX sign. An interval is east-positive, like Intl.
   const zone = /^[+-]/.test(input.timeZone) ? `${bind(input.timeZone)}::interval` : `${bind(input.timeZone)}::text`;
-  // The stored clock without an offset uses UTC, regardless of the database session's time zone.
-  const semTs = `CASE WHEN length(${semText}) = 10 AND pg_input_is_valid(${semText}, 'date')
-      THEN (${semText})::date::timestamp AT TIME ZONE ${zone}
-      WHEN pg_input_is_valid(${semText}, 'timestamp with time zone') THEN
-        CASE WHEN ${semText} ~ '[T ][0-9:]+([.][0-9]+)?$'
-          THEN (${semText})::timestamp AT TIME ZONE 'UTC'
-          ELSE (${semText})::timestamptz END END`;
+  // A normal UTC instant needs just the original cast. A bare clock uses
+  // UTC even if the database session has a different time zone.
+  const semTs = `CASE
+      WHEN right(${semText}, 1) IN ('Z', 'z') THEN (${semText})::timestamptz
+      WHEN length(${semText}) = 10 THEN (${semText})::date::timestamp AT TIME ZONE ${zone}
+      WHEN strpos(substring(${semText} from 11), '+') > 0 OR strpos(substring(${semText} from 11), '-') > 0
+        THEN (${semText})::timestamptz
+      ELSE (${semText})::timestamp AT TIME ZONE 'UTC' END`;
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", zone);
-  const sql = `
+  const query = (placement: string) => `
     WITH ${hiddenPairs} scoped AS (
-      SELECT ${semText} AS semantic_time, ${semTs} AS semantic_ts
+      SELECT ${semText} AS semantic_time, ${placement} AS semantic_ts
       FROM records
       WHERE ${whereParts.join(" AND ")}
     ),
@@ -1950,7 +1951,13 @@ async function postgresFetchExploreBucketRows(
     LEFT JOIN bucketed ON TRUE
     ORDER BY bucketed.bucket_start ASC
   `;
-  const result = await postgresQuery(sql, params);
+  const result = await postgresQuery(query(semTs), params).catch((error: unknown) => {
+    // Only a malformed stored timestamp warrants a second read. Preserve
+    // its place in the extent without validating every ordinary row twice.
+    if (!(error instanceof Error && "code" in error && ["22007", "22008", "22009"].includes(String(error.code)))) throw error;
+    const checked = `CASE WHEN pg_input_is_valid(${semText}, 'timestamp with time zone') THEN ${semTs} END`;
+    return postgresQuery(query(checked), params);
+  });
   // The count is cheap only through its partial index. That index is built after the service starts listening, and
   // the statement stops after cap + 1 matches, not after cap + 1 rows examined. Until the index is valid the buckets
   // are returned without the count (null: not known yet) instead of making the interactive read wait on a table scan.

@@ -7,7 +7,7 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
 import { bucketStartMsInZone, orderedBucketStarts } from "../operations/rs-explore-record-buckets/zone.ts";
-import { buildPostgresExploreTimelineDeps, buildSqliteExploreRecordBucketsDeps, buildSqliteExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
+import { buildPostgresExploreRecordBucketsDeps, buildPostgresExploreTimelineDeps, buildSqliteExploreRecordBucketsDeps, buildSqliteExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -121,6 +121,18 @@ test("Postgres: listing partitions returns the declarations in one statement and
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 2, "the zero amount and the undeclared record; the blank one is hidden");
     assert.equal(sent.length, 2, "listing plus one count");
     assert.ok(!sent.some((query) => /WITH recent AS/.test(query)));
+    const chart = buildPostgresExploreRecordBucketsDeps(person);
+    const request = { streams: ["bucket"], timeZone: "America/Chicago", granularity: "day", until: "2026-12-08" };
+    const bars = await executeExploreRecordBuckets(request, chart);
+    assert.equal(bars.extent.count, 2);
+    const sql = sent.find(text => text.includes("AS semantic_ts"));
+    assert.ok(sql);
+    assert.doesNotMatch(sql, /pg_input_is_valid| ~ /, "ordinary instants need only one timestamp cast");
+    // A damaged time in the same scope must not hide the other bars.
+    await postgresQuery("UPDATE records SET first_copied_at = '2026-badZ', emitted_at = '2026-badZ' WHERE connector_instance_id = 'owner-connection' AND record_key = 'blank'");
+    const damaged = await executeExploreRecordBuckets({ ...request, until: "2027-01-01" }, chart);
+    assert.equal(damaged.extent.count, 2);
+    assert.deepEqual(damaged.buckets.map(bar => bar.count), [1]);
     await instance("late-connection", "late");
     await record("late-connection", "bucket", "first", '{"total":null}');
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 2, "a connection first seen after the listing is not counted");
