@@ -11,7 +11,7 @@ import { FilePicker } from "../../../components/file-picker.tsx";
 import { accountCopy, acceptedFilesLine, fileCopy, fileRejectionCopy, formatBytes, isWrongFileKind, notThisKindOfFile, youChoseFile } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
 import { Button, buttonClass } from "../../../components/button.tsx";
-import { Field } from "../../../components/field.tsx";
+import { Field, fieldHelpId } from "../../../components/field.tsx";
 import { recordCountLabel } from "../../../lib/record-count-label.ts";
 import { beginUpload } from "../../../lib/uploads-in-progress.ts";
 import { firstSyncWords } from "../../../lib/source-status-words.ts";
@@ -697,6 +697,7 @@ export function ManualUploadForm({
       >
         <FilePicker
           accept={acceptAttribute || undefined}
+          describedBy={fieldHelpId("manual-upload-file")}
           disabled={pending}
           id="manual-upload-file"
           name="import_file"

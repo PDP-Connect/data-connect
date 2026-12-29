@@ -429,3 +429,43 @@ test("a service that is down for now is a check that could not finish; a definit
     await form.done();
   }
 });
+
+test("the file input is described by the accepted files and size shown beside it", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ManualUploadForm } = await import("./manual-upload-form.tsx");
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(ManualUploadForm, {
+          name: "Strava",
+          existingSources: [],
+          setup: {
+            connector_id: "strava",
+            display_name: "Strava",
+            accepted_file_extensions: [".csv"],
+            accepted_file_names: [],
+            max_file_bytes: 5 * 1024 * 1024,
+            validation_expectations: ["Activity export"],
+          },
+        }),
+      ),
+    );
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const describedBy = input.getAttribute("aria-describedby");
+    assert.ok(describedBy, "the real input names its guidance");
+    const help = dom.window.document.getElementById(describedBy);
+    const accepted = container.querySelector('[data-testid="accepted-files"]');
+    assert.ok(help && accepted && help.contains(accepted), "the description is the visible help under the picker");
+    assert.match(help.textContent ?? "", /\.csv/);
+    assert.match(help.textContent ?? "", /5 MB/);
+    assert.ok(container.querySelector('label[for="manual-upload-file"][data-tone="outlined"]'), "the button is still the input's label");
+    input.focus();
+    assert.equal(dom.window.document.activeElement, input, "the keyboard still reaches the real input");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
