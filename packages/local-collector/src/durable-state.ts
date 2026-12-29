@@ -175,9 +175,8 @@ function queueNameConflict(
   );
 }
 
-/** The journal and WAL can contain data. The shared-memory index cannot. */
-function hasQueueJournal(path: string): boolean {
-  return ["-wal", "-journal"].some((suffix) => (statSync(`${path}${suffix}`, { throwIfNoEntry: false })?.size ?? 0) > 0);
+function hasQueueLog(path: string, suffix: "-wal" | "-journal"): boolean {
+  return (statSync(`${path}${suffix}`, { throwIfNoEntry: false })?.size ?? 0) > 0;
 }
 
 /** Choose a queue without moving either name or separating it from its SQLite journal. */
@@ -188,29 +187,31 @@ function selectExistingQueueName(
   sourceInstanceId: string
 ): string | undefined {
   const useOld = `Run with --queue ${shellQuote(oldPath)} to open the older queue.`;
-  const restore = "Restore the matching older queue file and its journal together.";
+  const useNew = `Stop all collectors and keep a copy of ${oldPath}-wal. Then run with --queue ${shellQuote(canonicalPath)} or move the log aside. Moving the log aside can leave uploads behind.`;
   let old: BigIntStats | undefined;
-  let oldJournal: boolean;
+  let oldWal: boolean;
   try {
     old = statSync(oldPath, { bigint: true, throwIfNoEntry: false });
-    oldJournal = hasQueueJournal(oldPath);
+    oldWal = hasQueueLog(oldPath, "-wal");
   } catch (cause) {
     throw queueNameConflict(canonicalPath, oldPath, "The older queue could not be checked.", useOld, cause);
   }
   if (!old?.isFile()) {
-    if (oldJournal) {
-      throw queueNameConflict(canonicalPath, oldPath, "The older queue’s journal may hold uploads.", restore);
+    // Only a write-ahead log can hold committed changes absent from its database.
+    if (oldWal) {
+      throw queueNameConflict(canonicalPath, oldPath, "The older queue’s write-ahead log may hold uploads.", useNew);
     }
     return undefined;
   }
   if (canonical && old.dev === canonical.dev && old.ino === canonical.ino) {
-    const canonicalJournal = hasQueueJournal(canonicalPath);
+    const oldJournal = oldWal || hasQueueLog(oldPath, "-journal");
+    const canonicalJournal = hasQueueLog(canonicalPath, "-wal") || hasQueueLog(canonicalPath, "-journal");
     if (oldJournal && canonicalJournal) {
       throw queueNameConflict(
         canonicalPath,
         oldPath,
         "Both names for the same queue have journals that may hold uploads.",
-        "Recover the uploads from both journals before starting."
+        "Stop all collectors. Copy each queue name and its log to a separate folder, then use --queue to recover uploads from each copy."
       );
     }
     // Use the only name with a journal, or the older name if neither has a journal.
@@ -227,19 +228,19 @@ function selectExistingQueueName(
     return canonicalPath;
   }
 
-  let unfinished: number;
+  let sqlite: boolean;
+  let unfinished = 0;
   try {
-    // A collector may have created the older file but not initialized it yet.
-    if (!canonical && old.size === 0n && !oldJournal) return oldPath;
-    const sqlite = isSqliteDatabase(oldPath);
-    if (!sqlite) {
-      if (!oldJournal) return undefined;
-      throw new Error("the journal has no readable database");
+    sqlite = isSqliteDatabase(oldPath);
+    if (sqlite) {
+      if (!canonical) return oldPath;
+      unfinished = countPendingSourceRows(oldPath, sourceInstanceId, true);
     }
-    if (!canonical) return oldPath;
-    unfinished = countPendingSourceRows(oldPath, sourceInstanceId, true);
   } catch (cause) {
     throw queueNameConflict(canonicalPath, oldPath, "The older queue may hold unread uploads.", useOld, cause);
+  }
+  if (!sqlite && oldWal) {
+    throw queueNameConflict(canonicalPath, oldPath, "The older queue’s write-ahead log may hold uploads.", useNew);
   }
   if (unfinished > 0) {
     throw queueNameConflict(canonicalPath, oldPath, "The older queue still holds uploads for this source.", useOld);
@@ -281,34 +282,10 @@ export function resolveCollectorQueue(input: CollectorStatePathInput = {}): Coll
     ? canonicalCollectorQueuePath({ connectorId: connectorId.replaceAll("-", "_"), sourceInstanceId, stateRoot })
     : undefined;
   const canonical = statSync(canonicalPath, { bigint: true, throwIfNoEntry: false });
-  if (oldPath) {
-    const existingPath = selectExistingQueueName(canonicalPath, canonical, oldPath, sourceInstanceId);
-    if (existingPath) return { path: existingPath, mustExist: true };
-  }
-
-  if (canonical) {
-    // A fully installed canonical copy is authoritative. If it is an empty
-    // database while another legacy store has rows, fail closed rather than
-    // turning an interrupted/manual initialization into silent data loss.
-    if (containsSourceRows(canonicalPath, sourceInstanceId)) {
-      return { path: canonicalPath, mustExist: true };
-    }
-    const legacyMatches = findMatchingLegacyStores({
-      excludePath: oldPath,
-      canonicalPath,
-      roots: legacyRoots({
-        extraRoots: input.legacyRoots,
-        historicalStableDirectory,
-        packageDataRoot: packageDataRoot(input.moduleUrl),
-        stateDirectory,
-        stateRoot,
-      }),
-      sourceInstanceId,
-    });
-    if (legacyMatches.length > 0) {
-      throw ambiguousLegacyState(canonicalPath, legacyMatches, sourceInstanceId);
-    }
-    return { path: canonicalPath, mustExist: true };
+  const selected = oldPath ? selectExistingQueueName(canonicalPath, canonical, oldPath, sourceInstanceId) : undefined;
+  const existingPath = selected ?? (canonical ? canonicalPath : undefined);
+  if (existingPath && containsSourceRows(existingPath, sourceInstanceId)) {
+    return { path: existingPath, mustExist: true };
   }
 
   const matches = findMatchingLegacyStores({
@@ -323,12 +300,11 @@ export function resolveCollectorQueue(input: CollectorStatePathInput = {}): Coll
     }),
     sourceInstanceId,
   });
-  if (matches.length === 0) {
-    return { path: canonicalPath, mustExist: false };
+  // An already installed queue with no rows for this source must not hide work in another store.
+  if ((existingPath && matches.length > 0) || matches.length > 1) {
+    throw ambiguousLegacyState(existingPath ?? canonicalPath, matches, sourceInstanceId);
   }
-  if (matches.length > 1) {
-    throw ambiguousLegacyState(canonicalPath, matches, sourceInstanceId);
-  }
+  if (existingPath) return { path: existingPath, mustExist: true };
 
   const [legacyPath] = matches;
   if (!legacyPath) {
@@ -1425,13 +1401,14 @@ function sqlStringLiteral(value: string): string {
 }
 
 function ambiguousLegacyState(
-  canonicalPath: string,
+  queuePath: string,
   matches: readonly string[],
   sourceInstanceId: string
 ): CollectorStateResolutionError {
+  const options = matches.map((path) => `--queue ${shellQuote(path)}`).join(" or ");
   return new CollectorStateResolutionError(
     "legacy_state_ambiguous",
-    `ambiguous local collector state for source '${sourceInstanceId}': ${matches.length} nonempty legacy stores match; pass --queue explicitly. Canonical path is ${canonicalPath}`
+    `More than one queue could be used for source '${sourceInstanceId}'. The default path is ${queuePath}. Run with ${options} to open a queue with uploads.`
   );
 }
 

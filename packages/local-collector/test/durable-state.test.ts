@@ -403,7 +403,57 @@ test("an empty older queue or one whose uploads completed does not block the new
   });
 });
 
-test("an orphaned journal that may contain queued uploads names the two queues and asks for a restore", () => {
+for (const shared of [false, true]) {
+  test(shared ? "one empty file under both names does not hide another store" : "an empty old queue does not hide another store", () => {
+    withTempRoot("pdpp-durable-state-underscore-other-store-", (root) => {
+      const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+      const otherPath = join(dirname(underscorePath), "earlier.sqlite");
+      seedOutbox(underscorePath, SOURCE_B);
+      if (shared) linkSync(underscorePath, hyphenPath);
+      seedOutbox(otherPath, SOURCE_A, "waiting-upload");
+
+      assert.throws(
+        () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+        (error: unknown) => error instanceof CollectorStateResolutionError &&
+          error.code === "legacy_state_ambiguous" &&
+          error.message.includes("--queue") && error.message.includes(otherPath)
+      );
+      assert.equal(sourceSummary(otherPath, SOURCE_A), 1);
+    });
+  });
+}
+
+test("a zero-byte old file leaves normal queue discovery in place", () => {
+  withTempRoot("pdpp-durable-state-underscore-zero-", (root) => {
+    const { stateRoot, underscorePath } = underscoreQueueFixture(root);
+    const otherPath = join(dirname(underscorePath), "earlier.sqlite");
+    seedOutbox(otherPath, SOURCE_A, "waiting-upload");
+    writeFileSync(underscorePath, "");
+
+    assert.deepEqual(
+      resolveCollectorQueue({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      { path: otherPath, mustExist: true }
+    );
+    assert.equal(statSync(underscorePath).size, 0);
+  });
+});
+
+test("an orphaned rollback journal does not stop the collector", () => {
+  withTempRoot("pdpp-durable-state-underscore-orphan-rollback-", (root) => {
+    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(hyphenPath, SOURCE_A);
+    const journal = `${underscorePath}-journal`;
+    writeFileSync(journal, "leftover rollback journal");
+
+    assert.equal(
+      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      hyphenPath
+    );
+    assert.equal(readFileSync(journal, "utf8"), "leftover rollback journal");
+  });
+});
+
+test("an orphaned write-ahead log names the two queues and gives a way to start", () => {
   withTempRoot("pdpp-durable-state-underscore-orphan-", (root) => {
     const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
     seedOutbox(hyphenPath, SOURCE_A);
@@ -412,7 +462,10 @@ test("an orphaned journal that may contain queued uploads names the two queues a
       () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
       (error: unknown) => error instanceof CollectorStateResolutionError &&
         error.message.includes(hyphenPath) && error.message.includes(underscorePath) &&
-        error.message.includes("Restore the matching older queue file and its journal together.")
+        error.message.includes("Stop all collectors") &&
+        error.message.includes(`copy of ${underscorePath}-wal`) &&
+        error.message.includes(`--queue '${hyphenPath}'`) &&
+        error.message.includes("Moving the log aside can leave uploads behind.")
     );
     assert.equal(readFileSync(`${underscorePath}-wal`, "utf8"), "saved WAL");
   });
@@ -712,7 +765,8 @@ test("two journals for the same queue are preserved and require recovery", () =>
       () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
       (error: unknown) => error instanceof CollectorStateResolutionError &&
         error.message.includes(hyphenPath) && error.message.includes(underscorePath) &&
-        error.message.includes("Recover the uploads from both journals before starting.")
+        error.message.includes("Stop all collectors") &&
+        error.message.includes("Copy each queue name and its log to a separate folder")
     );
     assert.equal(readFileSync(oldJournal, "utf8"), "older log");
     assert.equal(readFileSync(newJournal, "utf8"), "newer log");
