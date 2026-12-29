@@ -1064,6 +1064,7 @@ async function installStagedEntry(options: {
   const staged = join(transaction, "next");
   const orphan = join(transaction, "orphan");
   let published = false;
+  let keepTransaction = false;
   try {
     const installed = installResultOf(await options.installArtifact(staged, options.entry, options.signal));
     options.signal.throwIfAborted();
@@ -1103,11 +1104,18 @@ async function installStagedEntry(options: {
       removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
     }
     if (existsSync(orphan) && !existsSync(options.root)) {
-      renameSync(orphan, options.root);
+      try {
+        renameSync(orphan, options.root);
+      } catch {
+        // The only copy left: a person can still put it back by hand.
+        keepTransaction = true;
+      }
     }
     throw error;
   } finally {
-    rmSync(transaction, { force: true, recursive: true });
+    if (!keepTransaction) {
+      rmSync(transaction, { force: true, recursive: true });
+    }
   }
 }
 

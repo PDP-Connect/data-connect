@@ -46,7 +46,7 @@ export function startConnectorAutoUpdates(
   options: {
     readonly onChanged?: () => void;
     readonly onError?: (error: unknown) => void;
-    readonly onInstallFailed?: (reason: string) => void;
+    readonly onInstallFailed?: (update: string, error: unknown) => void;
   } = {}
 ): () => void {
   const state = service.autoUpdateState;

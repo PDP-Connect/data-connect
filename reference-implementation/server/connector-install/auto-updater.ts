@@ -62,8 +62,8 @@ export interface AutoUpdaterDeps {
   readonly installed: () => Promise<readonly ConnectorInstallRecord[]>;
   readonly now?: () => Date;
   readonly onChanged?: (connectorId: string) => void;
-  /** Told why an update was not installed, once for each release that is not tried again. */
-  readonly onInstallFailed?: (reason: string) => void;
+  /** Told which update was not installed, once for each release that is not tried again. The error's text can name files. */
+  readonly onInstallFailed?: (update: string, error: unknown) => void;
   /** Settles interrupted work. Returned connector failures are isolated from other installed sources. */
   readonly reconcile: () => Promise<void | ReadonlySet<string>>;
   readonly rollback: (connectorId: string, fromDigest: string) => Promise<ConnectorInstallRecord>;
@@ -94,13 +94,6 @@ function isPassingCondition(error: unknown): boolean {
     error instanceof ConnectorInstallTimeoutError ||
     error instanceof ConnectorInstanceAdmissionError || error instanceof ConfigStaleWriteError ||
     (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
-}
-
-const LOCAL_PATH = /(?:[A-Za-z]:\\|\/)[^\s'"]+/g;
-
-/** One short line for the server log, without the places of files on this computer. */
-function failureReason(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(LOCAL_PATH, "<path>").slice(0, 300);
 }
 
 function latestOf(entries: readonly ConnectorCatalogEntry[], connectorId: string): ConnectorCatalogEntry | undefined {
@@ -359,7 +352,8 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     } catch (error) {
       const report = () => {
         try {
-          deps.onInstallFailed?.(`${connectorId} ${record.version ?? record.digest} to ${candidate.version ?? candidate.digest}: ${failureReason(error)}`);
+          const update = `${connectorId} ${record.version ?? record.digest} to ${candidate.version ?? candidate.digest}`;
+          deps.onInstallFailed?.(error instanceof UnattendedSwapRefusedError ? `${update}: ${error.why}` : update, error);
         } catch {
           // The record below must be written even when nobody can be told.
         }

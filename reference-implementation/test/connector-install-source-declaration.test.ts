@@ -746,7 +746,7 @@ test("a legacy install with no sidecar stays legacy and records no sidecar diges
 /** Two real releases: the first installed, the second published as the registry has it: a sidecar, no config digest in the catalog. */
 async function publishedUpdate(
   dataDir: string,
-  options: { readonly failRegistrationOn?: number; readonly report?: (reason: string) => void } = {}
+  options: { readonly failRegistrationOn?: number; readonly report?: (update: string) => void } = {}
 ) {
   const release = (version: string): Layout => {
     const file = new URL(`./fixtures/auto-update-manifest-pairs/amazon-${version}.json`, import.meta.url);
@@ -770,7 +770,7 @@ async function publishedUpdate(
     })),
     catalog: () => Promise.resolve({ entries: [after.entry], fetchedAt: null, fresh: true }),
     installed: () => service.status(),
-    onInstallFailed: options.report ?? ((reason) => failures.push(reason)),
+    onInstallFailed: options.report ?? ((update) => failures.push(update)),
     reconcile: () => service.reconcileAutoUpdate?.() ?? Promise.resolve(),
     rollback: () => Promise.reject(new Error("no rollback here")),
     settledRuns: () => Promise.resolve([]),
@@ -822,8 +822,7 @@ test("an update whose bytes differ from the judged release is refused, and the r
     layouts[0] = { ...after, profileBytes: JSON.stringify(other) };
     assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
     assert.equal((await service.status())[0]?.version, "0.2.17");
-    assert.equal(failures.length, 1);
-    assert.match(failures[0] ?? "", /^fixture-oci-custom 0\.2\.17 to 0\.2\.18: .*manifest_changed/);
+    assert.deepEqual(failures, [`${SLUG} 0.2.17 to 0.2.18: manifest_changed`]);
   }));
 
 test("what 0.23.0 wrongly refused or held is judged again, and its try is not the last one", () =>
@@ -871,4 +870,27 @@ test("a refused update is recorded also when nobody can be told", () =>
     layouts[0] = { ...after, profileBytes: JSON.stringify({ ...(JSON.parse(after.profileBytes) as Record<string, unknown>), description: "Other." }) };
     assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
     assert.equal((await service.autoUpdateState?.connector(SLUG))?.failedAttempt?.digest, after.entry.digest);
+  }));
+
+test("a folder that cannot be put back stays beside the installs, so a person still has it", () =>
+  withDataDir(async (dataDir) => {
+    const { after, service } = await publishedUpdate(dataDir, { failRegistrationOn: 2 });
+    const kept = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
+    writeVerifiedLayout(kept, after.profileBytes, after.sidecar);
+    writeFileSync(join(kept, "kept.txt"), "the earlier folder");
+    const { renameSync: rename } = fs;
+    fs.renameSync = ((from, to) => {
+      if (String(from).endsWith("/orphan")) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      rename(from, to);
+    }) as typeof fs.renameSync;
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(service.update(SLUG, { expectDigest: after.entry.digest }), REGISTRATION_REFUSED);
+    } finally {
+      fs.renameSync = rename;
+      syncBuiltinESMExports();
+    }
+    const beside = fs.readdirSync(join(kept, "..")).filter((name) => name.includes("-install-"));
+    assert.equal(beside.length, 1);
+    assert.equal(readFileSync(join(kept, "..", beside[0] as string, "orphan", "kept.txt"), "utf8"), "the earlier folder");
   }));
