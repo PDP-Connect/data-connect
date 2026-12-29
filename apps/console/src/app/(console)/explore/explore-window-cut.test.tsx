@@ -60,3 +60,13 @@ test("upcoming records that were not all read are never shown as a number, or as
   assert.match(html, /aria-label="Upcoming records"/);
   assert.doesNotMatch(html, /\d upcoming/);
 });
+
+test("a list of search matches still says when part of the data could not be searched", async () => {
+  const base = (await import("./explore-demo-data.ts")).buildExploreDemoData("results");
+  const message = "Part of your data could not be searched. Try again later.";
+  const html = await render(base.feed.slice(0, 2), {
+    fromSearch: true,
+    warnings: [{ code: "search_coverage_reduced", message }],
+  });
+  assert.match(html, /Part of your data could not be searched/);
+});

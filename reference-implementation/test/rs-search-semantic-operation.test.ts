@@ -480,6 +480,24 @@ test("cursor round-trip slices the snapshot and produces sem1.-prefixed cursors"
   assert.notEqual(item2.record_key, item1.record_key);
 });
 
+test("a partial snapshot warns on its first page and when the cursor is followed", async () => {
+  const buildCompleteSnapshot = makeDeps().buildSnapshot;
+  const deps = makeDeps({
+    buildSnapshot: async (args) => ({
+      ...(await buildCompleteSnapshot(args)),
+      warnings: [{ code: "partial_results", message: "Part of your data could not be searched." }],
+    }),
+  });
+  const query = { limit: "1", q: "foo" };
+  const first = await executeSearchSemantic({ actor: ownerActor, query }, deps);
+  const cursor = first.envelope.next_cursor;
+  assert.ok(cursor);
+  const next = await executeSearchSemantic({ actor: ownerActor, query: { ...query, cursor } }, deps);
+  for (const page of [first, next]) {
+    assert.deepEqual(page.envelope.meta?.warnings?.map(({ code }) => code), ["partial_results"]);
+  }
+});
+
 test("semantic cursor replay rejects a changed query or narrowed grant authority", async () => {
   const deps = makeDeps();
   const page1 = await executeSearchSemantic({ actor: clientActor, query: { limit: "1", q: "foo" } }, deps);

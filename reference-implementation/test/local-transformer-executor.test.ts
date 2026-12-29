@@ -20,9 +20,18 @@ import {
   configureSemanticBackend,
   makeLocalTransformerBackend,
   makeStubBackend,
+  observeSemanticModelReadiness,
   resolveSemanticBackendFromEnv,
   scheduleSemanticEmbeddingWarmup,
 } from "../server/search-semantic.ts";
+import { systemScope } from "../server/person-scope.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import {
+  listDirtySearchIndexScopes,
+  markSearchIndexDirtySqlite,
+  recordSearchIndexDirtyFailure,
+  SEMANTIC_MODEL_UNAVAILABLE_ERROR,
+} from "../server/stores/search-index-dirty-store.ts";
 
 let nextPid = 40_000;
 const SPAWN_PRIVACY_PATTERN = /secret input|do not expose this/;
@@ -1013,4 +1022,267 @@ test("long queue wait can follow healthy job turnover before a child stops start
   assert.equal(detail.child_state.active, 1, "last reply is a snapshot before the child's finally releases its slot");
   assert.equal(detail.child_state.queue_depth, 1);
   await executor.close();
+});
+
+function retryFixture() {
+  const children: FakeChild[] = [];
+  const backend = makeLocalTransformerBackend(
+    {
+      cacheDir: "/nonexistent-retry-fixture-cache",
+      dimensions: 3,
+      distanceMetric: "cosine",
+      downloadAllowed: true,
+      dtype: "q4",
+      languageBias: { note: "test", primary: "en" },
+      modelId: "synthetic-retry-model",
+      profileId: "test",
+    },
+    {
+      executorOptions: {
+        readChildRssBytes: () => null,
+        spawnChild: () => {
+          const child = new FakeChild();
+          children.push(child);
+          child.onEnd = () => child.exit();
+          child.onKill = (signal) => child.exit(0, signal);
+          return child as unknown as TransformerChild;
+        },
+      },
+    }
+  );
+  function childAt(index: number): FakeChild {
+    const child = children[index];
+    assert.ok(child, `Expected model process ${index + 1}`);
+    return child;
+  }
+  return { backend, children, childAt };
+}
+
+test("local retry after lazy-load failure pauses, shares one fresh worker, and recovers", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { backend, children, childAt } = retryFixture();
+  try {
+    const first = backend.embedDocument("synthetic");
+    childAt(0).reply({ ...childAt(0).job(), error: "fixture load failed" });
+    await assert.rejects(first, assertCode("transformer_compute_failed"));
+    assert.equal(backend.available(), false);
+    assert.equal(backend.warmStatus?.()?.status, "failed");
+    assert.equal(backend.deviceIngestMayDeferSemantic?.(), true);
+    await assert.rejects(backend.prepare?.() ?? Promise.resolve());
+    t.mock.timers.tick(59_999);
+    await assert.rejects(backend.prepare?.() ?? Promise.resolve());
+    assert.equal(children.length, 1);
+    t.mock.timers.tick(1);
+    const one = backend.prepare?.();
+    const two = backend.prepare?.();
+    // Attach handlers before assertions even when the unfixed code rejects.
+    void one?.catch(() => undefined);
+    void two?.catch(() => undefined);
+    assert.equal(one, two, "only one preparation is allowed after cooldown");
+    await afterIo();
+    assert.equal(children.length, 2, "the rejected load promise must not be reused");
+    assert.equal(childAt(0).exitCode, 0, "a replacement only follows confirmed exit");
+    assert.equal(backend.available(), false, "not ready while probing");
+    assert.equal(backend.warmStatus?.()?.status, "failed");
+    childAt(1).reply({ ...childAt(1).job(), vector: [0.1, 0.2, 0.3] });
+    await Promise.all([one, two]);
+    assert.equal(backend.available(), true);
+    assert.equal(backend.deviceIngestMayDeferSemantic?.(), false);
+    assert.equal(backend.warmStatus?.()?.status, "ready");
+  } finally {
+    await backend.close?.();
+  }
+});
+
+test("local retry doubles failed preparation pauses up to an hour and resets on success", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { backend, children, childAt } = retryFixture();
+  try {
+    let attempt = backend.prepare?.();
+    for (let count = 1; count <= 10; count++) {
+      void attempt?.catch(() => undefined);
+      await afterIo();
+      assert.equal(children.length, count);
+      const child = childAt(count - 1);
+      child.reply({ ...child.job(), error: "fixture load failed" });
+      await assert.rejects(attempt ?? Promise.resolve());
+      const delay = Math.min(3_600_000, 60_000 * 2 ** (count - 1));
+      t.mock.timers.tick(delay - 1);
+      await assert.rejects(backend.prepare?.() ?? Promise.resolve());
+      assert.equal(children.length, count);
+      t.mock.timers.tick(1);
+      attempt = backend.prepare?.();
+    }
+    void attempt?.catch(() => undefined);
+    await afterIo();
+    assert.equal(children.length, 11);
+    childAt(10).reply({ ...childAt(10).job(), vector: [0.1, 0.2, 0.3] });
+    await attempt;
+    assert.equal(backend.available(), true);
+    const later = backend.embedDocument("later synthetic");
+    const current = childAt(10);
+    current.reply({ ...JSON.parse(current.writes.at(-1) ?? "{}"), error: "later fixture load failed" });
+    await assert.rejects(later);
+    t.mock.timers.tick(59_999);
+    await assert.rejects(backend.prepare?.() ?? Promise.resolve());
+    t.mock.timers.tick(1);
+    const final = backend.prepare?.();
+    void final?.catch(() => undefined);
+    await afterIo();
+    assert.equal(children.length, 12, "successful recovery resets the delay");
+    childAt(11).reply({ ...childAt(11).job(), vector: [0.1, 0.2, 0.3] });
+    await final;
+  } finally {
+    await backend.close?.();
+  }
+});
+
+test("local retry does not retry an embedding with permanent wrong dimensions", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { backend, children, childAt } = retryFixture();
+  try {
+    const first = backend.embedDocument("synthetic");
+    childAt(0).reply({ ...childAt(0).job(), vector: [0.1] });
+    await assert.rejects(first, /dimensions/);
+    assert.equal(backend.available(), false);
+    assert.equal(backend.warmStatus?.()?.status, "failed");
+    t.mock.timers.tick(10 * 3_600_000);
+    await assert.rejects(backend.prepare?.() ?? Promise.resolve());
+    assert.equal(children.length, 1);
+  } finally {
+    await backend.close?.();
+  }
+});
+
+test("local retry is nudged by reconcile without waiting for the model", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { backend, children, childAt } = retryFixture();
+  configureSemanticBackend(backend);
+  try {
+    const first = backend.prepare?.();
+    childAt(0).reply({ ...childAt(0).job(), error: "fixture load failed" });
+    await assert.rejects(first ?? Promise.resolve());
+    t.mock.timers.tick(60_000);
+    const scope = systemScope("synthetic semantic retry observation");
+    // No storage read/write is reached during the failure or in-flight retry.
+    await Promise.all([observeSemanticModelReadiness(scope), observeSemanticModelReadiness(scope)]);
+    await afterIo();
+    assert.equal(children.length, 2);
+    assert.equal(backend.available(), false);
+    const warming = backend.prepare?.();
+    childAt(1).reply({ ...childAt(1).job(), vector: [0.1, 0.2, 0.3] });
+    await warming;
+    assert.equal(backend.available(), true);
+  } finally {
+    configureSemanticBackend(null);
+    await backend.close?.();
+  }
+});
+
+test("local retry refuses a malformed vector reply rather than retrying the model", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { backend, children, childAt } = retryFixture();
+  try {
+    const first = backend.embedDocument("synthetic");
+    childAt(0).reply({ ...childAt(0).job(), vector: null });
+    await assert.rejects(first, assertCode("transformer_output_shape"));
+    assert.equal(backend.warmStatus?.()?.status, "failed");
+    t.mock.timers.tick(3_600_000);
+    await assert.rejects(backend.prepare?.() ?? Promise.resolve());
+    assert.equal(children.length, 1);
+  } finally {
+    await backend.close?.();
+  }
+});
+
+test("local retry keeps transient preparation admission open and a normal success restores status", async () => {
+  const { backend, childAt } = retryFixture();
+  try {
+    const first = backend.prepare?.();
+    // A confirmed child exit is a transient lifecycle fault, not a model
+    // failure. Device ingestion must not defer solely because of that.
+    childAt(0).exit();
+    await assert.rejects(first ?? Promise.resolve(), assertCode("transformer_child_exited"));
+    assert.equal(backend.available(), true);
+    assert.equal(backend.deviceIngestMayDeferSemantic?.(), false);
+    const ordinary = backend.embedDocument("synthetic after confirmed exit");
+    childAt(1).reply({ ...childAt(1).job(), vector: [0.1, 0.2, 0.3] });
+    await ordinary;
+    assert.equal(backend.warmStatus?.()?.status, "ready");
+    assert.equal(backend.warmStatus?.()?.error, null);
+  } finally {
+    await backend.close?.();
+  }
+});
+
+test("local retry rearms a deferred index even if the model recovered between observations", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
+  const { backend, children, childAt } = retryFixture();
+  const scope = systemScope("observe a synthetic model recovery");
+  const key = { connectorInstanceId: "fixture-paused", stream: "notes" };
+  initDb(":memory:");
+  configureSemanticBackend(backend);
+  try {
+    await observeSemanticModelReadiness(scope);
+    const first = backend.embedDocument("synthetic");
+    childAt(0).reply({ ...childAt(0).job(), error: "fixture load failed" });
+    await assert.rejects(first);
+
+    markSearchIndexDirtySqlite({ ...key, connectorId: "fixture" }, new Date().toISOString());
+    // Drive the persisted backoff beyond the model's first one-minute cooldown.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      assert.equal(await recordSearchIndexDirtyFailure(key, 1, SEMANTIC_MODEL_UNAVAILABLE_ERROR), true);
+    }
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(await listDirtySearchIndexScopes(10), []);
+
+    const recovery = backend.prepare?.();
+    void recovery?.catch(() => undefined);
+    await afterIo();
+    assert.equal(children.length, 2);
+    childAt(1).reply({ ...childAt(1).job(), vector: [0.1, 0.2, 0.3] });
+    await recovery;
+    await observeSemanticModelReadiness(scope);
+    assert.deepEqual((await listDirtySearchIndexScopes(10)).map((entry) => entry.connectorInstanceId), [
+      key.connectorInstanceId,
+    ]);
+  } finally {
+    configureSemanticBackend(null);
+    await backend.close?.();
+    closeDb();
+  }
+});
+
+test("local retry treats a non-numeric vector component as a permanent output fault", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
+  const { backend, children, childAt } = retryFixture();
+  try {
+    const first = backend.embedDocument("synthetic");
+    childAt(0).reply({ ...childAt(0).job(), vector: [0.1, null, 0.3] });
+    await assert.rejects(first, assertCode("transformer_output_shape"));
+    t.mock.timers.tick(3_600_000);
+    await assert.rejects(backend.prepare?.() ?? Promise.resolve());
+    assert.equal(backend.warmStatus?.()?.status, "failed");
+    assert.equal(children.length, 1);
+  } finally {
+    await backend.close?.();
+  }
+});
+
+test("local retry rejects preparation after a concurrent job proves the model is broken", async () => {
+  const { backend, childAt } = retryFixture();
+  try {
+    const preparing = backend.prepare?.() ?? Promise.resolve();
+    void preparing.catch(() => undefined);
+    const job = backend.embedDocument("synthetic");
+    const [preparationRequest, concurrentRequest] = childAt(0).writes.map((line) => JSON.parse(line));
+    childAt(0).reply({ ...concurrentRequest, vector: [0.1] });
+    await assert.rejects(job, /dimensions/);
+    childAt(0).reply({ ...preparationRequest, vector: [0.1, 0.2, 0.3] });
+    await assert.rejects(preparing, /dimensions/);
+    assert.equal(backend.warmStatus?.()?.status, "failed");
+    assert.equal(backend.available(), false);
+  } finally {
+    await backend.close?.();
+  }
 });

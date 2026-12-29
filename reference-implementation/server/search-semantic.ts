@@ -79,10 +79,11 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
+import { CANONICAL_WARNING_CODES } from "./connection-id-request.ts";
 import { listSearchIndexBacklog, rearmUnavailableSemanticModelScopes, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { createLastKnownList } from "./last-known-list.ts";
-import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
+import { LocalTransformerExecutor, LocalTransformerExecutorError } from "./local-transformer-executor.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import type { SystemScope } from "./person-scope.ts";
@@ -111,6 +112,7 @@ import {
   postgresSemanticIndexPublishWithClient,
   postgresSemanticRecordsPage,
   postgresSemanticSearch,
+  POSTGRES_SEMANTIC_JSONB_SCAN_MS,
   postgresUpsertSemanticMetaWithClient,
   postgresUpsertSemanticProgress,
   type SemanticIndexCandidate,
@@ -226,6 +228,7 @@ interface SemanticRunArgs {
   resolveOwnerManifestFromScope: (scope: Record<string, unknown>) => Promise<SemanticResolvedGrant>;
   resolveOwnerScopeForConnector: (connectorId: string) => Record<string, unknown>;
   resolveOwnerVisibleConnectorIds: () => Promise<string[]>;
+  signal?: AbortSignal | undefined;
   tokenInfo: SemanticRequestTokenInfo;
 }
 
@@ -252,6 +255,7 @@ type SemanticRecordData = Record<string, unknown>;
 
 interface SemanticEmbeddingBackend {
   available: () => boolean;
+  canRetryLoad?: () => boolean;
   close?: () => void;
   dimensions: () => number;
   distanceMetric: () => SemanticDistanceMetric;
@@ -261,6 +265,8 @@ interface SemanticEmbeddingBackend {
   languageBias: () => unknown;
   model: () => string;
   prepare?: () => Promise<void>;
+  recoveryCount?: () => number;
+  retryPreparation?: () => void;
   profileId: () => string;
   supportsDeviceAttemptDeadline?: () => boolean;
   /** True when the model is not there or failed to load; false while it only is busy or still being fetched. */
@@ -636,6 +642,8 @@ export const DEFAULT_SEMANTIC_EMBEDDING_INPUT_MAX_CHARS = 2048;
 const SEMANTIC_WORK_LIMIT_STEPS = [1, 2, 4, 8] as const;
 const DEFAULT_SEMANTIC_WORK_QUEUE_LIMIT = 16;
 const DEFAULT_SEMANTIC_WORK_ACQUIRE_DEADLINE_MS = 30_000;
+const LOCAL_MODEL_RETRY_INITIAL_MS = 60_000;
+const LOCAL_MODEL_RETRY_MAX_MS = 3_600_000;
 const TRANSIENT_LOCAL_EXECUTOR_CODES = new Set([
   "transformer_deadline",
   "transformer_session_restarted",
@@ -990,6 +998,8 @@ function modelCacheStats({ cacheDir, modelId }: Pick<SemanticEmbeddingConfig, "c
   return { bytes, files };
 }
 
+class SemanticEmbeddingShapeError extends Error {}
+
 function normalizeEmbeddingVector(
   output: { data?: ArrayLike<number> } | ArrayLike<number>,
   expectedDimensions: number
@@ -1000,11 +1010,11 @@ function normalizeEmbeddingVector(
     arr = raw as ArrayLike<number>;
   }
   if (!arr) {
-    throw new Error("embedding backend returned an unsupported output shape");
+    throw new SemanticEmbeddingShapeError("embedding backend returned an unsupported output shape");
   }
   const vec = Float32Array.from(Array.from(arr as ArrayLike<number>));
   if (vec.length !== expectedDimensions) {
-    throw new Error(`embedding backend returned ${vec.length} dimensions; expected ${expectedDimensions}`);
+    throw new SemanticEmbeddingShapeError(`embedding backend returned ${vec.length} dimensions; expected ${expectedDimensions}`);
   }
   return vec;
 }
@@ -1054,7 +1064,15 @@ export function makeLocalTransformerBackend(
 ): SemanticEmbeddingBackend {
   // ONNX Runtime has no native binary for Intel Macs; a cached model cannot make it run.
   const intelMacUnsupported = platform === "darwin" && arch === "x64";
-  let lastLoadError: unknown = null;
+  let failure: {
+    error: unknown;
+    blocked: boolean;
+    permanent: boolean;
+    attempts: number;
+    retryAt: number;
+  } | null = null;
+  let closed = false;
+  let recoveryCount = 0;
   const executor = new LocalTransformerExecutor(executorOptions);
   // Threads are sized to the ACTUAL effective semantic-work admission
   // limit (configuredSemanticWorkLimit(), which honors an explicit
@@ -1102,88 +1120,138 @@ export function makeLocalTransformerBackend(
     return error instanceof Error && error.message ? error.message : "embedding preparation failed";
   }
 
+  function recordFailure(error: unknown, preparationAttempt: boolean, retryAttempt: boolean) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : null;
+    const transient = typeof code === "string" && TRANSIENT_LOCAL_EXECUTOR_CODES.has(code);
+    // Ordinary lifecycle/admission failures belong to the executor's current
+    // generation, not a permanent model fault. A failed startup preparation
+    // still needs a later nudge, but it must not defer device ingestion merely
+    // because the worker is busy or restarting.
+    if (transient && !preparationAttempt) return;
+    const permanent =
+      error instanceof SemanticEmbeddingShapeError ||
+      code === "transformer_output_shape" ||
+      code === "transformer_closed" ||
+      code === "transformer_fail_stop";
+    // In-flight ordinary jobs may fail after the first error; don't count them
+    // as new recovery attempts. A proven bad model shape does override the gate.
+    if (failure?.permanent || (failure && !retryAttempt && !permanent && (failure.blocked || transient))) return;
+    const attempts = Math.min(7, (failure?.attempts ?? 0) + 1);
+    failure = {
+      error,
+      blocked: Boolean(failure?.blocked) || !transient,
+      permanent,
+      attempts,
+      retryAt: Date.now() + Math.min(LOCAL_MODEL_RETRY_MAX_MS, LOCAL_MODEL_RETRY_INITIAL_MS * 2 ** (attempts - 1)),
+    };
+    const failedAt = new Date().toISOString();
+    preparation = {
+      ...observePreparation(),
+      error: preparationError(error),
+      failed_at: failedAt,
+      last_observed_at: failedAt,
+      mode: failure.blocked ? "lexical_only" : "semantic",
+      ready_at: null,
+      status: "failed",
+    };
+  }
+
+  async function embedRaw(text: string): Promise<SemanticVector> {
+    return normalizeEmbeddingVector(
+      await executor.embed(
+        String(text || ""),
+        `${config.profileId}:${config.modelId}:${config.dtype}:${config.dimensions}:${config.distanceMetric}`,
+        { ...config, intraOpNumThreads }
+      ),
+      config.dimensions
+    );
+  }
+
   async function embed(text: string): Promise<SemanticVector> {
-    if (intelMacUnsupported) {
-      throw new Error("intel_mac_unsupported");
+    if (intelMacUnsupported) throw new Error("intel_mac_unsupported");
+    if (closed) throw new Error("transformer_closed");
+    if (failure?.blocked) {
+      retryPreparation();
+      throw failure.error;
     }
     try {
-      return normalizeEmbeddingVector(
-        await executor.embed(
-          String(text || ""),
-          `${config.profileId}:${config.modelId}:${config.dtype}:${config.dimensions}:${config.distanceMetric}`,
-          { ...config, intraOpNumThreads }
-        ),
-        config.dimensions
-      );
-    } catch (err) {
-      // A confirmed child deadline/exit or bounded admission rejection fences
-      // only the current generation. The executor can start a replacement
-      // generation after its exit is confirmed, so these transient lifecycle
-      // outcomes must not deadlock semantic preflight on `available() ===
-      // false`. Model-load/shape failures remain sticky and fail safely until
-      // the backend is reconfigured; missing cache is independently rejected
-      // by the normal availability check below.
-      const code = err && typeof err === "object" && "code" in err ? err.code : null;
-      if (typeof code !== "string" || !TRANSIENT_LOCAL_EXECUTOR_CODES.has(code)) {
-        lastLoadError = err;
-      }
-      throw err;
+      const vector = await embedRaw(text);
+      // A transient failed warmup never disabled semantic admission. An
+      // ordinary successful embedding is now evidence that it is ready.
+      if (failure && !failure.blocked && !preparationPromise) markReady();
+      return vector;
+    } catch (error) {
+      recordFailure(error, false, false);
+      throw error;
     }
   }
 
+  const modelAllowed = () => config.downloadAllowed || modelCachePresent(config);
+
+  function markReady() {
+    if (failure?.blocked) recoveryCount += 1;
+    failure = null;
+    const stats = modelCacheStats(config);
+    const readyAt = new Date().toISOString();
+    preparation = {
+      ...preparation,
+      cache_bytes: stats.bytes,
+      cache_files: stats.files,
+      error: null,
+      failed_at: null,
+      last_observed_at: readyAt,
+      last_progress_at:
+        stats.bytes !== preparation.cache_bytes || stats.files !== preparation.cache_files
+          ? readyAt
+          : preparation.last_progress_at,
+      mode: "semantic",
+      ready_at: readyAt,
+      status: "ready",
+    };
+  }
+
   function prepare(): Promise<void> {
+    if (preparationPromise) return preparationPromise;
+    if (closed) return Promise.reject(new Error("transformer_closed"));
     const current = observePreparation();
-    if (current.status === "ready") {
+    const retry = failure;
+    if (retry) {
+      if (retry.permanent || Date.now() < retry.retryAt || !modelAllowed()) {
+        return Promise.reject(retry.error);
+      }
+    } else if (current.status === "ready") {
       return Promise.resolve();
-    }
-    if (current.status === "failed") {
-      return Promise.reject(new Error(current.error || "embedding preparation failed"));
-    }
-    if (preparationPromise) {
-      return preparationPromise;
     }
 
     const startedAt = new Date().toISOString();
-    preparation = {
-      ...current,
-      error: null,
-      failed_at: null,
-      last_observed_at: startedAt,
-      last_progress_at: null,
-      mode: "semantic",
-      ready_at: null,
-      started_at: startedAt,
-      status: "downloading",
-    };
-    preparationPromise = embed("")
+    if (retry) {
+      // Keep the failure visible and admission closed throughout the probe.
+      preparation = { ...current, last_observed_at: startedAt, started_at: startedAt };
+    } else {
+      preparation = {
+        ...current,
+        error: null,
+        failed_at: null,
+        last_observed_at: startedAt,
+        last_progress_at: null,
+        mode: "semantic",
+        ready_at: null,
+        started_at: startedAt,
+        status: "downloading",
+      };
+    }
+    // A failed load's child caches its pipeline promise, even a rejection.
+    // Reuse the same executor and its exit fence; never spawn another worker
+    // without a confirmed end to the old one.
+    const work = retry?.blocked ? executor.restart().then(() => embedRaw("")) : embedRaw("");
+    preparationPromise = work
       .then(() => {
-        const stats = modelCacheStats(config);
-        const readyAt = new Date().toISOString();
-        preparation = {
-          ...preparation,
-          cache_bytes: stats.bytes,
-          cache_files: stats.files,
-          error: null,
-          failed_at: null,
-          last_observed_at: readyAt,
-          last_progress_at:
-            stats.bytes !== preparation.cache_bytes || stats.files !== preparation.cache_files
-              ? readyAt
-              : preparation.last_progress_at,
-          mode: "semantic",
-          ready_at: readyAt,
-          status: "ready",
-        };
+        if (closed) throw new LocalTransformerExecutorError("transformer_closed");
+        if (failure?.permanent || (!retry && failure?.blocked)) throw failure.error;
+        markReady();
       })
       .catch((error: unknown) => {
-        const failedAt = new Date().toISOString();
-        preparation = {
-          ...observePreparation(),
-          error: preparationError(error),
-          failed_at: failedAt,
-          last_observed_at: failedAt,
-          status: "failed",
-        };
+        recordFailure(error, true, Boolean(retry));
         throw error;
       })
       .finally(() => {
@@ -1192,12 +1260,24 @@ export function makeLocalTransformerBackend(
     return preparationPromise;
   }
 
-  const canLoad = () =>
-    !intelMacUnsupported && !lastLoadError && (config.downloadAllowed || modelCachePresent(config));
+  /** Pure availability/status observations don't start work. The ordinary
+   * bounded index-reconcile round nudges a due retry without awaiting a load. */
+  function retryPreparation(): void {
+    if (!closed && failure && !failure.permanent && !preparationPromise &&
+        Date.now() >= failure.retryAt && modelAllowed()) {
+      void prepare().catch(() => undefined);
+    }
+  }
+
+  const canLoad = () => !closed && !intelMacUnsupported && !failure?.blocked && modelAllowed();
 
   return {
     available: canLoad,
-    close: () => executor.close(),
+    canRetryLoad: () => !closed && Boolean(failure?.blocked && !failure.permanent),
+    close: () => {
+      closed = true;
+      return executor.close();
+    },
     dimensions: () => config.dimensions,
     distanceMetric: () => config.distanceMetric,
     deviceIngestMayDeferSemantic: () => !canLoad(),
@@ -1213,6 +1293,8 @@ export function makeLocalTransformerBackend(
     modelCachePath: () => config.cacheDir,
     modelCachePresent: () => modelCachePresent(config),
     prepare,
+    recoveryCount: () => recoveryCount,
+    retryPreparation,
     profileId: () => config.profileId,
     resetExecutionTelemetry: () => executor.resetTelemetry(),
     supportsDeviceAttemptDeadline: () => true,
@@ -1248,6 +1330,7 @@ let unsupportedBackend: SemanticEmbeddingBackend | null = null;
 let readinessObservation: {
   backend: SemanticEmbeddingBackend;
   generation: number;
+  recoveryCount: number;
   ready: boolean;
   pending?: Promise<void>;
 } | null = null;
@@ -1355,13 +1438,17 @@ export async function observeSemanticModelReadiness(scope: SystemScope): Promise
     readinessObservation = null;
     return;
   }
+  activeBackend.retryPreparation?.();
   const generation = currentStorageGeneration();
-  const observation = readinessObservation?.backend === activeBackend && readinessObservation.generation === generation
+  // A cooldown and a successful probe can both pass between reconcile rounds.
+  const recoveryCount = activeBackend.recoveryCount?.() ?? 0;
+  const observation = readinessObservation?.backend === activeBackend &&
+    readinessObservation.generation === generation && readinessObservation.recoveryCount === recoveryCount
     ? readinessObservation
-    : (readinessObservation = { backend: activeBackend, generation, ready: false });
+    : (readinessObservation = { backend: activeBackend, generation, recoveryCount, ready: false });
   if (!isSemanticCapabilityAvailable() || canDeferUnavailableDeviceSemanticWork()) {
     if (observation.ready || observation.pending) {
-      readinessObservation = { backend: activeBackend, generation, ready: false };
+      readinessObservation = { backend: activeBackend, generation, recoveryCount, ready: false };
     }
     return;
   }
@@ -5306,7 +5393,9 @@ export async function runSemanticSearch({
   searchScope,
   resolveGrantManifest,
   getOwnerSubjectId,
+  signal,
 }: SemanticRunArgs): Promise<{ disclosureData: unknown; envelope: Record<string, unknown> }> {
+  signal?.throwIfAborted();
   if (!backend?.available()) {
     // Route registration should prevent reaching this helper when no backend
     // is configured, but defend in depth.
@@ -5382,6 +5471,7 @@ export async function runSemanticSearch({
       buildSemanticSnapshot({
         ...args,
         perConnectorPlans: args.perConnectorPlans as SemanticConnectorPlan[],
+        signal,
         subjectId: actor.subject_id,
       }),
     formatRecordUrl: searchRecordUrl,
@@ -5549,15 +5639,22 @@ async function queryPostgresSemanticPlanEntries({
   planEntries,
   perConnectorLimit,
   queryVector,
+  deadline,
+  onIncomplete,
+  signal,
 }: {
   connectorId: string;
   planEntries: SemanticPlanEntry[];
   perConnectorLimit: number;
   queryVector: SemanticVector;
+  deadline: number;
+  onIncomplete: () => void;
+  signal: AbortSignal | undefined;
 }): Promise<SemanticIndexHit[]> {
   const requests = buildPostgresSemanticPlanRequests(planEntries);
   const hits = await Promise.all(
     requests.map(async (request) => {
+      signal?.throwIfAborted();
       const recordKeys =
         request.candidateRecordKeys ??
         (request.postgresCandidateFilter
@@ -5571,10 +5668,13 @@ async function queryPostgresSemanticPlanEntries({
       return postgresSemanticSearch({
         connectorId,
         connectorInstanceId: request.connectorInstanceId as string,
+        deadline,
         limit: perConnectorLimit,
+        onIncomplete,
         queryVector: Array.from(queryVector),
         recordKeys,
         scopeKeys: request.scopeKeys,
+        signal,
         stream: request.streamName ?? "",
       });
     })
@@ -5649,15 +5749,21 @@ async function buildSemanticSnapshot({
   perConnectorPlans,
   isOwner,
   pageLimit = 25,
+  signal,
   subjectId,
 }: {
   q: string;
   perConnectorPlans: SemanticConnectorPlan[];
   isOwner: boolean;
   pageLimit?: number;
+  signal?: AbortSignal | undefined;
   subjectId: string | null;
 }): Promise<SearchSemanticSnapshot> {
+  signal?.throwIfAborted();
   const queryVector = await embedSemanticQueryWithCache(q, subjectId);
+  signal?.throwIfAborted();
+  const deadline = Date.now() + POSTGRES_SEMANTIC_JSONB_SCAN_MS;
+  let incomplete = false;
   const index = isPostgresStorageBackend() ? null : ensureVectorIndex();
 
   // Fetch enough per connector to survive field-level duplicate collapse
@@ -5670,9 +5776,12 @@ async function buildSemanticSnapshot({
       const entryHits = isPostgresStorageBackend()
         ? await queryPostgresSemanticPlanEntries({
             connectorId: connectorId as string,
+            deadline,
+            onIncomplete: () => { incomplete = true; },
             perConnectorLimit,
             planEntries,
             queryVector,
+            signal,
           })
         : await queryVectorSemanticPlanEntries({
             connectorId: connectorId as string,
@@ -5686,6 +5795,7 @@ async function buildSemanticSnapshot({
     { isPostgres: isPostgresStorageBackend() }
   );
 
+  signal?.throwIfAborted();
   // Merge under total order.
   const merged = perConnectorHits.flat().sort(compareHits);
 
@@ -5757,6 +5867,12 @@ async function buildSemanticSnapshot({
     query: q,
     results: collapsedArr as unknown as SearchSemanticSnapshotResult[],
     snapshot_id: generateSnapshotId(),
+    ...(incomplete ? {
+      warnings: [{
+        code: CANONICAL_WARNING_CODES.PARTIAL_RESULTS,
+        message: "Search ran out of time. Part of your data could not be searched.",
+      }],
+    } : {}),
   };
 }
 
@@ -6041,6 +6157,7 @@ async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot): Promis
     authority: snapshot.authority_key,
     backend: snapshot.backend_hash,
     plan: snapshot.plan_hash,
+    warnings: snapshot.warnings,
   });
   const resultsJson = JSON.stringify(snapshot.results);
 
@@ -6069,7 +6186,12 @@ function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticS
   if (Number.isFinite(createdAt) && Date.now() - createdAt > SNAPSHOT_TTL_MS) {
     return null;
   }
-  let planEnvelope: { authority?: string; backend?: string; plan?: string };
+  let planEnvelope: {
+    authority?: string;
+    backend?: string;
+    plan?: string;
+    warnings?: SearchSemanticSnapshot["warnings"];
+  };
   try {
     planEnvelope = JSON.parse(String(row.plan_hash));
   } catch {
@@ -6082,5 +6204,6 @@ function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticS
     query: String(row.query),
     results: JSON.parse(String(row.results_json)) as SearchSemanticSnapshotResult[],
     snapshot_id: String(row.snapshot_id),
+    ...(Array.isArray(planEnvelope.warnings) ? { warnings: planEnvelope.warnings } : {}),
   };
 }
