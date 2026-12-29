@@ -2113,17 +2113,35 @@ export async function postgresListSpineCorrelations(
 export async function postgresListRunSummariesByConnectorIds(
   connectorIds: readonly string[],
   subjectId: string,
-  status: string | null
+  status: string | null,
+  options: { schemaFreshness?: boolean } = {}
 ): Promise<Map<string, Summary[]>> {
   const ids = [...new Set(connectorIds.filter((id) => typeof id === "string" && id.length > 0))];
   const byConnector = new Map<string, Summary[]>(ids.map((id) => [id, []]));
   if (ids.length === 0) {
     return byConnector;
   }
-  // Mirrors postgresListSpineCorrelations: fetch its 64-row page plus one
-  // lookahead candidate for EACH requested status before projecting it.
-  const limit = 65;
-  const aggregates = await postgresQuery<CorrelationAggregateRow & { readonly source_id: string }>(
+  // Schema inspects the four candidates of its former limit-one status
+  // read. Unlike the longer list, it filters status after ranking.
+  const schemaCandidates = options.schemaFreshness
+    ? await postgresQuery<CorrelationAggregateRow & { readonly source_id: string }>(
+        `WITH grouped AS (
+           SELECT event.source_id, event.run_id AS id, MIN(event.occurred_at) AS first_at, MAX(event.occurred_at) AS last_at, COUNT(*)::int AS event_count
+           FROM spine_events event
+           WHERE event.run_id IS NOT NULL AND event.source_kind = 'connector' AND event.source_id = ANY($1)
+             AND ${spineOwnerPredicate("$2", "event")}
+           GROUP BY event.source_id, event.run_id
+         ), ranked AS (
+           SELECT *, ROW_NUMBER() OVER (PARTITION BY source_id ORDER BY last_at DESC, id ASC) AS rn
+           FROM grouped
+         )
+         SELECT source_id, id, first_at, last_at, event_count FROM ranked WHERE rn <= 4
+         ORDER BY source_id ASC, last_at DESC, id ASC`,
+        [ids, subjectId]
+      )
+    : null;
+  // The longer list gets its 64-row page plus one lookahead candidate.
+  const aggregates = schemaCandidates ?? await postgresQuery<CorrelationAggregateRow & { readonly source_id: string }>(
     `WITH candidate_runs AS (
        SELECT DISTINCT run_id
        FROM spine_events
@@ -2153,7 +2171,7 @@ export async function postgresListRunSummariesByConnectorIds(
      FROM ranked
      WHERE rn <= $4
      ORDER BY source_id ASC, last_at DESC, id ASC`,
-    [ids, RUN_TERMINAL_EVENT_TYPE_LIST, status, limit, subjectId]
+    [ids, RUN_TERMINAL_EVENT_TYPE_LIST, status, 65, subjectId]
   );
   const eventsById = await fetchRowsForSummaries(
     "run",

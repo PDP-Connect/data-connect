@@ -1771,17 +1771,22 @@ export async function listEndedRuns(scope: PersonScope, filters: Omit<SpineCorre
 export function listRunSummariesByConnectorIds(
   connectorIds: readonly string[],
   subjectId: string,
-  status: string | null = null
+  status: string | null = null,
+  options: { schemaFreshness?: boolean } = {}
 ): Promise<ReadonlyMap<string, readonly SpineSummary[]>> {
   const ids = [...new Set(connectorIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (isPostgresStorageBackend()) {
-    return postgresListRunSummariesByConnectorIds(ids, subjectId, status) as Promise<ReadonlyMap<string, readonly SpineSummary[]>>;
+    return postgresListRunSummariesByConnectorIds(ids, subjectId, status, options) as Promise<ReadonlyMap<string, readonly SpineSummary[]>>;
   }
   const byConnector = new Map<string, SpineSummary[]>(ids.map((id) => [id, []]));
   if (ids.length === 0 || !(getDb() as SpineDatabase | undefined)) {
     return Promise.resolve(byConnector);
   }
   const placeholders = ids.map(() => "?").join(", ");
+  // Schema's two former limit-one reads both hydrated the four newest
+  // candidates. Use their tie order and inspect those candidates once.
+  const idOrder = options.schemaFreshness ? "DESC" : "ASC";
+  const scanLimit = options.schemaFreshness ? 4 : 256;
   const rows = [
     ...iterateDynamicSqlAcknowledged<CorrelationAggregateRow & { readonly source_id: string }>(
       `WITH grouped AS (
@@ -1791,17 +1796,15 @@ export function listRunSummariesByConnectorIds(
            AND ${spineOwnerPredicate("?")}
          GROUP BY source_id, run_id
        ), ranked AS (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY source_id ORDER BY last_at DESC, id ASC) AS rn
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY source_id ORDER BY last_at DESC, id ${idOrder}) AS rn
          FROM grouped
        )
        SELECT source_id, id, first_at, last_at, event_count
        FROM ranked
        WHERE rn <= ?
-       ORDER BY source_id ASC, last_at DESC, id ASC`,
-      // Mirrors listSpineCorrelationsSqlite's `limit * 4` candidate window
-      // for a 64-row reader. Status is projected from hydrated events, so it
-      // must filter this full bounded window before the 64-item page cap.
-      [...ids, subjectId, 256]
+       ORDER BY source_id ASC, last_at DESC, id ${idOrder}`,
+      // Status is projected from hydrated events inside the candidate window.
+      [...ids, subjectId, scanLimit]
     ),
   ];
   const eventsById = loadEventsForSummaries(

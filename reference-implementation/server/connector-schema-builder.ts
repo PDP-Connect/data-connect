@@ -13,7 +13,15 @@
  * connector-run-evidence.js, yielding an acyclic B -> A edge.
  */
 
-import { listGrantedConnectionsForStream } from "./connection-identity.ts";
+import { createHash } from "node:crypto";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
+import { allowUnboundedReadAcknowledged, referenceQueries } from "../lib/db.ts";
+import { listRunSummariesByConnectorIds } from "../lib/spine.ts";
+import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
+import { listGrantedConnectionsForStream, projectBindingForWire } from "./connection-identity.ts";
+import { canonicalConnectorKey } from "./connector-key.ts";
+import { invalidConnectorManifest, validateConnectorManifest } from "./connector-manifest-validation.ts";
+import { mapWithConcurrency } from "./concurrency.ts";
 import { grantFieldNames } from "./readable-fields.ts";
 import {
   getLatestConnectorRunSummary,
@@ -24,10 +32,14 @@ import {
 } from "./connector-run-evidence.ts";
 import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
-import type { PersonScope } from "./person-scope.ts";
-import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
+import { isPostgresStorageBackend, postgresQuery, PostgresStatementTimeoutError } from "./postgres-storage.ts";
+import { createRequestConnectorInstanceStore } from "./request-store-factories.ts";
+import { readSchemaRecordTimes } from "./schema-record-times.ts";
+import { deepFreezeJson } from "./source-declaration.ts";
+import { isReadableConnection } from "./stores/connector-instance-store.ts";
 import { declaredGrantedStreams } from "./manifest-read-authority.ts";
-import { declaresSemanticFields, listSearchableScopeKeys, withSearchableSemanticFields } from "./search-semantic.ts";
+import { declaresSemanticFields, listSearchableScopeKeys, type SemanticScopeKeyRow, withSearchableSemanticFields } from "./search-semantic.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
 import {
   buildExpandCapabilities,
@@ -270,6 +282,12 @@ export function buildConnectorAwareFreshness(
   });
 }
 
+interface OwnerStreamCapabilities {
+  readonly display: ReturnType<typeof buildStreamDisplay>;
+  readonly expand: ReturnType<typeof buildExpandCapabilities>;
+  readonly fields: ReturnType<typeof buildFieldCapabilities>;
+}
+
 export function buildStreamMetadataEntry({
   manifestStream,
   streamGrant = null,
@@ -278,6 +296,7 @@ export function buildStreamMetadataEntry({
   grantedConnections = null as unknown[] | null,
   manifestStreamNames = null as Set<string> | null,
   moneyFields,
+  ownerCapabilities,
 }: {
   manifestStream: Record<string, unknown>;
   streamGrant?: Record<string, unknown> | null;
@@ -287,6 +306,7 @@ export function buildStreamMetadataEntry({
   grantedConnections?: unknown[] | null;
   manifestStreamNames?: Set<string> | null;
   moneyFields?: MoneyFields | undefined;
+  ownerCapabilities?: OwnerStreamCapabilities;
 }) {
   const projectedManifestStream = streamGrant ? projectManifestStreamForGrant(streamGrant, moneyFields) : manifestStream;
   // A grant freezes no search fields: a search by meaning runs over the stream's present list, within the grant.
@@ -294,16 +314,17 @@ export function buildStreamMetadataEntry({
     ? { ...projectedManifestStream, query: { search: { semantic_fields: declaredSemanticFields(manifestStream) } } }
     : manifestStream;
   const expandStreamGrant = streamGrant ? { ...streamGrant, grantStreams } : null;
+  const staticCapabilities = streamGrant ? undefined : ownerCapabilities;
   const entry: Record<string, unknown> = {
     consent_time_field: projectedManifestStream.consent_time_field,
     cursor_field: projectedManifestStream.cursor_field,
-    expand_capabilities: buildExpandCapabilities(
+    expand_capabilities: staticCapabilities?.expand ?? buildExpandCapabilities(
       asCapabilityStream(projectedManifestStream),
       expandStreamGrant as CapabilityStreamGrant,
       manifestStreamNames
     ),
-    display: buildStreamDisplay(manifestStream),
-    field_capabilities: buildFieldCapabilities(
+    display: staticCapabilities ? staticCapabilities.display : buildStreamDisplay(manifestStream),
+    field_capabilities: staticCapabilities?.fields ?? buildFieldCapabilities(
       asCapabilityStream(capabilityStream),
       streamGrant as CapabilityStreamGrant
     ),
@@ -656,4 +677,211 @@ export async function buildConnectorDiscoveryItem({
   }
 
   return item;
+}
+
+interface SchemaManifestRow {
+  readonly connector_id: string;
+  readonly manifest: string;
+}
+
+interface OwnerSchemaManifest {
+  readonly manifest: Record<string, unknown>;
+  readonly maximumStalenessSeconds: number | null;
+  readonly streamNames: Set<string>;
+  readonly streams: readonly {
+    readonly declaration: Record<string, unknown>;
+    readonly capabilities: OwnerStreamCapabilities;
+    readonly name: string;
+    readonly semanticSearch: boolean;
+  }[];
+}
+
+// The catalog still supplies the current row on each request. Keep only the
+// current digest's declaration and static projection for each connector.
+const ownerSchemaManifestCache = new Map<string, { digest: string; value: OwnerSchemaManifest }>();
+
+function ownerSchemaManifest(row: SchemaManifestRow): OwnerSchemaManifest {
+  const connectorId = row.connector_id;
+  let digest: string;
+  let manifest: Record<string, unknown>;
+  try {
+    if (typeof row.manifest !== "string" || !row.manifest.trim()) {
+      throw invalidConnectorManifest("Stored connector manifest is missing");
+    }
+    digest = createHash("sha256").update(row.manifest).digest("hex");
+    const cached = ownerSchemaManifestCache.get(connectorId);
+    if (cached?.digest === digest) return cached.value;
+    const parsed = parseManifestJsonText(row.manifest);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw invalidConnectorManifest("Stored connector manifest must be an object");
+    }
+    manifest = parsed as Record<string, unknown>;
+    // Same read-time checks as the single-connector manifest lookup. Packages
+    // installed under earlier collection profiles remain readable.
+    validateConnectorManifest(manifest, "connector_invalid", {
+      skipCollectionProfileCheck: true,
+      skipCursorFieldSortCheck: true,
+    });
+  } catch (cause) {
+    ownerSchemaManifestCache.delete(connectorId);
+    const error = invalidConnectorManifest(
+      `Connector manifest for ${connectorId} is malformed or no longer valid`,
+      "connector_invalid"
+    );
+    error.cause = cause;
+    throw error;
+  }
+
+  const declarations = manifest.streams as Record<string, unknown>[];
+  const streamNames = new Set(declarations.map((stream) => stream.name as string));
+  const value = deepFreezeJson({
+    manifest,
+    maximumStalenessSeconds: getMaximumStalenessSeconds(getManifestRefreshPolicy(manifest)),
+    streamNames,
+    streams: declarations.map((declaration) => ({
+      capabilities: {
+        display: buildStreamDisplay(declaration),
+        expand: buildExpandCapabilities(asCapabilityStream(declaration), null, streamNames),
+        fields: buildFieldCapabilities(asCapabilityStream(declaration)),
+      },
+      declaration,
+      name: declaration.name as string,
+      semanticSearch: declaresSemanticFields(declaration),
+    })),
+  });
+  ownerSchemaManifestCache.set(connectorId, { digest, value });
+  return value;
+}
+
+async function readOwnerSchemaCatalog() {
+  const rows = isPostgresStorageBackend()
+    ? (await postgresQuery<SchemaManifestRow>(
+        "SELECT connector_id, manifest::text AS manifest FROM connectors ORDER BY connector_id ASC"
+      )).rows
+    // REVIEWED-BOUNDED: one row per registered connector.
+    : allowUnboundedReadAcknowledged<SchemaManifestRow>(referenceQueries.listRegisteredConnectors);
+  const catalog = rows.filter((row) => typeof row.connector_id === "string" && row.connector_id.trim());
+  const connectorIds = new Set(catalog.map((row) => row.connector_id));
+  for (const key of ownerSchemaManifestCache.keys()) {
+    if (!connectorIds.has(key)) ownerSchemaManifestCache.delete(key);
+  }
+  const entries: { connectorId: string; schema: OwnerSchemaManifest }[] = [];
+  for (const row of catalog) {
+    // biome-ignore lint/performance/noAwaitInLoops: Validation of a newly read declaration is synchronous.
+    await yieldToEventLoop();
+    entries.push({ connectorId: row.connector_id, schema: ownerSchemaManifest(row) });
+  }
+  return entries;
+}
+
+async function readOwnerSchemaConnections(person: PersonScope) {
+  const { personId } = requirePersonScope(person);
+  const store = createRequestConnectorInstanceStore();
+  const connections = new Map<string, NonNullable<ReturnType<typeof projectBindingForWire>>[]>();
+  for (const row of await store.listByOwner(personId)) {
+    if (!isReadableConnection(row)) continue;
+    const wire = projectBindingForWire(row);
+    if (!wire) continue;
+    const group = connections.get(row.connectorId);
+    if (group) group.push(wire);
+    else connections.set(row.connectorId, [wire]);
+  }
+  return connections;
+}
+
+function latestSchemaRecordTime(
+  recordTimes: Awaited<ReturnType<typeof readSchemaRecordTimes>>,
+  connectionIds: readonly string[],
+  stream: string
+): string | null {
+  let lastUpdated: string | null = null;
+  for (const id of connectionIds) {
+    const time = recordTimes.get(id)?.get(stream);
+    if (time && (!lastUpdated || time > lastUpdated)) lastUpdated = time;
+  }
+  return lastUpdated;
+}
+
+/** The owner schema's registered connectors, with all owner-specific inputs read for this response. */
+export async function buildRegisteredOwnerSchemaItems({
+  person,
+  connectionId,
+  describeSource,
+}: {
+  person: PersonScope;
+  connectionId: string | null;
+  describeSource: (source: { id: string; kind: "connector" }) => unknown;
+}): Promise<Record<string, unknown>[]> {
+  const [catalog, connections] = await Promise.all([readOwnerSchemaCatalog(), readOwnerSchemaConnections(person)]);
+  const inputs = catalog.map(({ connectorId, schema }) => {
+    const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
+    const selected = (id: string) => !connectionId || id === connectionId;
+    const grantedConnections = connections.get(connectorId) ?? [];
+    return {
+      connectorId,
+      grantedConnections,
+      recordConnectionIds: (connections.get(canonicalId) ?? []).map((row) => row.connection_id).filter(selected),
+      schema,
+      semanticConnectionIds: grantedConnections.map((row) => row.connection_id).filter(selected),
+    };
+  });
+  const [recordTimes, scopeKeys, runCandidates] = await Promise.all([
+    readSchemaRecordTimes(inputs.flatMap(({ recordConnectionIds, schema }) =>
+      recordConnectionIds.flatMap((id) => schema.streams.map(({ name }) => ({ connector_instance_id: id, stream: name })))
+    )),
+    listSearchableScopeKeys(inputs.flatMap(({ semanticConnectionIds, schema }) =>
+      schema.streams.some(({ semanticSearch }) => semanticSearch) ? semanticConnectionIds : []
+    )),
+    connectionId ? null : listRunSummariesByConnectorIds(
+      inputs.map(({ connectorId }) => connectorId),
+      person.personId,
+      null,
+      { schemaFreshness: true }
+    ),
+  ]);
+  const scopeKeysByInstance = new Map<string, SemanticScopeKeyRow[]>();
+  for (const row of scopeKeys) {
+    const keys = scopeKeysByInstance.get(row.connector_instance_id);
+    if (keys) keys.push(row);
+    else scopeKeysByInstance.set(row.connector_instance_id, [row]);
+  }
+  return mapWithConcurrency(inputs, 4, async ({
+    connectorId, grantedConnections, recordConnectionIds, schema, semanticConnectionIds,
+  }) => {
+    await yieldToEventLoop();
+    const candidates = runCandidates?.get(connectorId) ?? [];
+    const evidence = connectionId
+      ? await getConnectorFreshnessEvidence({
+          connectionIds: [connectionId],
+          manifest: schema.manifest,
+          ownerSubjectId: person.personId,
+          storageBinding: { connector_id: connectorId },
+        })
+      : {
+          lastRun: candidates[0] ?? null,
+          lastSuccessfulRun: candidates.find(({ status }) => status === "succeeded") ?? null,
+          maximumStalenessSeconds: schema.maximumStalenessSeconds,
+        };
+    const keys = semanticConnectionIds.flatMap((id) => scopeKeysByInstance.get(id) ?? []);
+    const streams = schema.streams.map(({ capabilities, declaration, name }) => {
+      const stream = withSearchableSemanticFields(declaration, keys, semanticConnectionIds);
+      return buildStreamMetadataEntry({
+        freshness: buildConnectorAwareFreshness(evidence, latestSchemaRecordTime(recordTimes, recordConnectionIds, name)),
+        grantedConnections,
+        manifestStream: stream,
+        manifestStreamNames: schema.streamNames,
+        // A retained semantic field is live evidence and may change the field
+        // capabilities. Reuse the declaration-only projection otherwise.
+        ...(stream === declaration ? { ownerCapabilities: capabilities } : {}),
+      });
+    });
+    return {
+      object: "connector",
+      source: describeSource({ id: connectorId, kind: "connector" }),
+      stream_count: streams.length,
+      streams,
+      connector_key: connectorId,
+      connector_id: connectorId,
+    };
+  });
 }

@@ -31,6 +31,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConnectorSchemaItem } from "../operations/rs-schema-get/index.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { ingestRecord } from "../server/records.ts";
@@ -537,6 +538,78 @@ async function seedConnection(instanceId: string, displayName: string, account: 
     }
   );
 }
+
+test("owner schema batches the record update times as connections are added", async (t) => {
+  await withHttpHarness(async ({ rsUrl, ownerToken }) => {
+    const request = () => fetchJson(schemaUrl(rsUrl), {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    await seedConnection("cin_bulk_first", "First", "first");
+    assert.equal((await request()).status, 200);
+
+    const statement = getDb().prepare("SELECT 1");
+    type ReadStatement = typeof statement & { source: string; iterate: (...params: unknown[]) => unknown };
+    const prototype = Object.getPrototypeOf(statement) as ReadStatement;
+    let reads: number | null = null;
+    // Count record-time reads, excluding unrelated startup and maintenance queries.
+    const recordTimeSql = /\bMAX\(r\.emitted_at\)/i;
+    for (const method of ["all", "get", "iterate"] as const) {
+      const execute = prototype[method];
+      t.mock.method(prototype, method, function (this: ReadStatement, ...params: unknown[]) {
+        if (reads !== null && recordTimeSql.test(this.source)) reads += 1;
+        return Reflect.apply(execute, this, params);
+      });
+    }
+
+    const readSchema = async () => {
+      reads = 0;
+      try {
+        const { body, status } = await request();
+        assert.equal(status, 200);
+        return { connections: effectiveGrantedConnections(body, "stream_0"), reads };
+      } finally {
+        reads = null;
+      }
+    };
+    const one = await readSchema();
+    assert.equal(one.connections.length, 1);
+    await seedConnection("cin_bulk_second", "Second", "second");
+    await seedConnection("cin_bulk_third", "Third", "third");
+    const three = await readSchema();
+    assert.deepEqual(three.connections.map(({ connection_id }) => connection_id), [
+      "cin_bulk_first", "cin_bulk_second", "cin_bulk_third",
+    ]);
+    assert.ok(one.reads > 0);
+    assert.equal(three.reads, one.reads, "adding connections does not add record-time reads");
+  }, { manifest: makeLargeManifest({ fieldsPerStream: 3 }) });
+});
+
+test("owner schema shows a connector's new field after its manifest is updated", async () => {
+  const original = makeLargeManifest({ fieldsPerStream: 1 });
+  await withHttpHarness(async ({ asUrl, rsUrl, ownerToken }) => {
+    const fields = async () => {
+      const { body, status } = await fetchJson(schemaUrl(rsUrl), {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      assert.equal(status, 200);
+      const stream = body.connectors?.find(({ connector_id }) => connector_id === CONNECTOR_ID)?.streams[0];
+      assert.ok(stream?.field_capabilities);
+      return Object.keys(stream.field_capabilities);
+    };
+    assert.deepEqual(await fields(), ["id", "received_at", "field_0"]);
+    const update = withFixtureSourceDeclaration(
+      { ...makeLargeManifest({ fieldsPerStream: 2 }), version: "1.0.1" },
+      { sourceId: `https://sources.example/${CONNECTOR_ID}` }
+    );
+    const registration = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(update),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registration.status, 201, await registration.text());
+    assert.deepEqual(await fields(), ["id", "received_at", "field_0", "field_1"]);
+  }, { manifest: original });
+});
 
 test("view=compact preserves multi-connection identity on granted_connections", async () => {
   await withHttpHarness(
