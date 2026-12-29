@@ -773,6 +773,21 @@ test("two journals for the same queue are preserved and require recovery", () =>
   });
 });
 
+test("a legacy queue candidate that cannot be inspected gives its explicit queue command", () => {
+  withTempRoot("pdpp-durable-state-candidate-unreadable-", (root) => {
+    const { hyphenPath, stateRoot } = underscoreQueueFixture(root);
+    seedOutbox(hyphenPath, SOURCE_B);
+    const candidate = join(dirname(hyphenPath), "unreadable queue.sqlite");
+    writeFileSync(candidate, "SQLite format 3\0");
+
+    assert.throws(
+      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      (error: unknown) => error instanceof CollectorStateResolutionError &&
+        error.code === "legacy_state_unreadable" && error.message.includes(`--queue '${candidate}'`)
+    );
+  });
+});
+
 test("an empty hyphen-named queue beside an underscore-named queue that cannot be opened fails closed", {
   skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX permissions and a non-root user" : false,
 }, () => {

@@ -453,7 +453,7 @@ function containsSourceRows(path: string, sourceInstanceId: string): boolean {
     // biome-ignore lint/style/useErrorCause: CollectorStateResolutionError forwards the cause through its custom constructor.
     throw new CollectorStateResolutionError(
       "legacy_state_unreadable",
-      `could not inspect legacy local collector state candidate ${path}`,
+      `could not inspect legacy local collector state candidate ${path}. To select it explicitly, run with --queue ${shellQuote(path)}.`,
       { cause: error }
     );
   } finally {
@@ -1408,7 +1408,7 @@ function ambiguousLegacyState(
   const options = matches.map((path) => `--queue ${shellQuote(path)}`).join(" or ");
   return new CollectorStateResolutionError(
     "legacy_state_ambiguous",
-    `More than one queue could be used for source '${sourceInstanceId}'. The default path is ${queuePath}. Run with ${options} to open a queue with uploads.`
+    `More than one queue could be used for source '${sourceInstanceId}'. The default path is ${queuePath}. Run with ${options} to open a queue with saved rows.`
   );
 }
 
