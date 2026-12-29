@@ -149,6 +149,13 @@ export function startOfZoneDayMs(day: string, timeZone: string): number {
   return instantOfWall(year, month, date, 0, timeZone);
 }
 
+/** The first written day whose start is on or after a half-open window boundary. */
+export function firstDayStartingAtOrAfter(ms: number, timeZone: string): string {
+  const day = zoneDayOfMs(ms, timeZone);
+  if (ms === startOfZoneDayMs(day, timeZone)) return day;
+  return zoneDayOfMs(startOfNextZoneDayMs(day, timeZone), timeZone);
+}
+
 /** The first instant of the day after `day` in `timeZone`: an exclusive end for the whole day. */
 export function startOfNextZoneDayMs(day: string, timeZone: string): number {
   const [year, month, date] = calendarDayParts(day);

@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from "react";
 import {
   CopyMono,
   RecordBody,
@@ -34,6 +35,7 @@ export interface RecordInspectorRelationships {
 }
 
 export interface RecordInspectorProps {
+  language?: string;
   /** Labels the source's manifest declares, by field name. */
   fieldLabels?: Readonly<Record<string, string>>;
   /** What the stream is called ("Your owned games"); names the kind the link opens. */
@@ -165,6 +167,15 @@ function declaredBlobMime(body: Record<string, unknown>, fieldName: string): str
   return typeof mime === "string" && mime.length > 0 ? mime : undefined;
 }
 
+function BlobImagePreview({ href, label }: { href: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <span className="rr-x-blob--off" role="status">Image preview unavailable.</span>;
+  }
+  // biome-ignore lint/correctness/useImageSize: a remote record blob has no known intrinsic dimensions; the CSS box constrains it.
+  return <img alt={label} className="rr-x-blob__img" onError={() => setFailed(true)} src={href} />;
+}
+
 function BlobAffordanceView({
   affordance,
   mimeType,
@@ -185,8 +196,7 @@ function BlobAffordanceView({
   return (
     <div className="rr-x-blob">
       {isImage ? (
-        // biome-ignore lint/correctness/useImageSize: a remote record blob has no known intrinsic dimensions; the CSS box constrains it.
-        <img alt={humanizeFieldLabel(affordance.fieldName)} className="rr-x-blob__img" src={affordance.href} />
+        <BlobImagePreview href={affordance.href} key={affordance.href} label={humanizeFieldLabel(affordance.fieldName)} />
       ) : null}
       <a className="rr-x-blob__open" href={affordance.href}>
         Open file →{sizeLabel ? ` (${sizeLabel})` : ""}
@@ -195,7 +205,7 @@ function BlobAffordanceView({
   );
 }
 
-export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSchemaTypes = {}, hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
+export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSchemaTypes = {}, language = "en-US", hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
   if (!record) {
     return null;
   }
@@ -222,7 +232,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   );
   const readableBody = Object.fromEntries(
     Object.entries(visibleBody).map(([name, value]) => {
-      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], shownBody);
+      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], shownBody, language);
       return [name, formatted?.kind === "plain" ? formatted.text : value];
     })
   );
@@ -248,7 +258,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
         {record.error ? (
           <p className="rr-x-warn__msg">{COULD_NOT_BE_LOADED} <TryAgain /></p>
         ) : (
-          <RecordBody blobAffordance={blob ?? undefined} context={shownBody} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
+          <RecordBody blobAffordance={blob ?? undefined} context={shownBody} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} language={language} stream={record.stream} />
         )}
         {withheld.length > 0 ? <p>Some fields are hidden because this view does not allow access to them.</p> : null}
         {blob ? <BlobAffordanceView affordance={blob} mimeType={blobMime} /> : null}

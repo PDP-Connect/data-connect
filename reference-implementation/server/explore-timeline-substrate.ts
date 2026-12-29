@@ -24,6 +24,7 @@
  *     Column/table names come from the fixed schema.
  */
 
+import { firstDayStartingAtOrAfter, zoneDayOfMs } from "@pdpp/display/zone";
 import { streamFeedRole } from "@pdpp/connector-protocol";
 import {
   appendPostgresBrowsePredicate, appendSqliteBrowsePredicate, declaredRecordContentFields,
@@ -51,7 +52,7 @@ import type {
   UpcomingFetchResult,
   UpcomingPartitionPosition,
 } from "../operations/rs-explore-timeline/index.ts";
-import { memoisedBucketStartIsoInZone } from "../operations/rs-explore-record-buckets/zone.ts";
+import { orderedBucketStarts, parseStoredPlacementMs } from "../operations/rs-explore-record-buckets/zone.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 import { projectTimelineChildLines } from "./explore-child-lines.ts";
 import type { RelationKeyIndexSession } from "./postgres-relation-key-indexes.ts";
@@ -523,19 +524,21 @@ function partitionPageCursorValues(
   return [afterPosition.lastSemanticTime, afterPosition.lastSemanticTime, afterPosition.lastRecordKey];
 }
 
-function appendSqlitePartitionPageNowCeiling(
-  whereParts: string[],
-  binds: (string | number)[],
-  semanticExpression: string,
-  nowCeiling: PartitionPageInput["nowCeiling"],
-  entersIndex: boolean
-): void {
-  if (typeof nowCeiling !== "string" || nowCeiling.length === 0) {
-    return;
-  }
-  // SQLite enters an index by one upper bound only. The `+` leaves that to the cursor, which is further back.
-  whereParts.push(`${entersIndex ? "" : "+"}${semanticExpression} <= ?`);
-  binds.push(nowCeiling);
+// The stored key and the seek cursor keep their original spelling. Only membership
+// changes. Retain a plain index bound and refine it at the viewer's day boundary.
+function placementBound(
+  expression: string,
+  op: "<=" | ">" | ">=",
+  instant: string,
+  zone: string | undefined,
+  bind: (value: string) => string
+): string {
+  const ms = Date.parse(instant);
+  if (!Number.isFinite(ms)) return `${expression} ${op} ${bind(instant)}`;
+  const day = op === ">=" ? firstDayStartingAtOrAfter(ms, zone ?? "UTC") : zoneDayOfMs(ms, zone ?? "UTC");
+  const broad = (op === "<=" ? day > instant : day < instant) ? day : instant;
+  const limit = bind(broad);
+  return `${expression} ${op} ${limit} AND ${expression} ${op} CASE WHEN length(${expression}) = 10 THEN ${bind(day)} ELSE ${bind(instant)} END`;
 }
 
 function appendSqlitePartitionPageLaterThan(
@@ -599,7 +602,11 @@ function sqlitePartitionPageQuery(
   const binds: (string | number)[] = [connectorId, stream, snapshotSeq];
   appendSqlitePerson(whereParts, binds, person);
   const cursorEntersIndex = direction === "desc" && partitionPageCursorValues(input.afterPosition) !== null;
-  appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling, !cursorEntersIndex);
+  if (input.nowCeiling) {
+    // SQLite enters an index by one upper bound. Leave that to the cursor when it is further back.
+    const expr = cursorEntersIndex ? `+${semanticExpression}` : semanticExpression;
+    whereParts.push(placementBound(expr, "<=", input.nowCeiling, input.timeZone, value => { binds.push(value); return "?"; }));
+  }
   appendSqlitePartitionPageLaterThan(whereParts, binds, semanticExpression, input.laterThan, partitionPageCursorValues(input.afterPosition) === null);
   appendSqlitePartitionPageCursor(whereParts, binds, semanticExpression, direction, input.afterPosition);
   appendSqliteBrowsePredicate(whereParts, binds, browseStream?.stream, browseStream?.streams ?? []);
@@ -807,8 +814,9 @@ function sqliteUpcomingQuery(
   after: UpcomingPartitionPosition | null,
   browseStream: BrowseDeclaration | undefined
 ): SqliteUpcomingQuery {
-  const binds: (string | number)[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
-  let where = `connector_instance_id = ? AND stream = ? AND deleted = 0 AND id <= ? AND ${semanticExpression} > ? AND ${SQLITE_OWNER_TIMELINE_KIND}`;
+  const binds: (string | number)[] = [partition.connectorId, partition.stream, input.snapshotSeq];
+  const future = placementBound(semanticExpression, ">", input.nowCeiling, input.timeZone, value => { binds.push(value); return "?"; });
+  let where = `connector_instance_id = ? AND stream = ? AND deleted = 0 AND id <= ? AND ${future} AND ${SQLITE_OWNER_TIMELINE_KIND}`;
   if (after && after.lastSemanticTime !== null && after.lastRecordKey !== null) {
     where += ` AND (${semanticExpression} > ? OR (${semanticExpression} = ? AND record_key > ?))`;
     binds.push(after.lastSemanticTime, after.lastSemanticTime, after.lastRecordKey);
@@ -1230,18 +1238,6 @@ async function postgresFetchSnapshotAnchor(person: PersonScope): Promise<{ snaps
   return { snapshotSeq: Number(row.maxSeq) };
 }
 
-function postgresPartitionPageNowCeilingClause(
-  params: (string | number | readonly string[])[],
-  semanticExpression: string,
-  nowCeiling: PartitionPageInput["nowCeiling"]
-): string {
-  if (typeof nowCeiling !== "string" || nowCeiling.length === 0) {
-    return "";
-  }
-  params.push(nowCeiling);
-  return `AND ${semanticExpression} <= $${params.length}`;
-}
-
 function postgresPartitionPageCursorClause(
   params: (string | number | readonly string[])[],
   semanticExpression: string,
@@ -1280,7 +1276,9 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 
   // Clamp the MAIN feed to <= now: future-dated records are surfaced separately
   // (fetchUpcoming) so they never dominate the newest-first feed above today.
-  const nowClause = postgresPartitionPageNowCeilingClause(params, semExpr, nowCeiling);
+  const nowClause = nowCeiling
+    ? "AND " + placementBound(semExpr, "<=", nowCeiling, input.timeZone, value => `$${params.push(value)}`)
+    : "";
   const cursorClause = postgresPartitionPageCursorClause(params, semExpr, direction, afterPosition);
 
   const browseClauses: string[] = [];
@@ -1466,11 +1464,12 @@ function postgresUpcomingQuery(
   after: UpcomingPartitionPosition | null,
   browseStream: BrowseDeclaration | undefined
 ): PostgresUpcomingQuery {
-  let where = `connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND id <= $3 AND ${semanticExpression} > $4 AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
-  const params: (string | number | readonly string[])[] = [partition.connectorId, partition.stream, input.snapshotSeq, input.nowCeiling];
+  const params: (string | number | readonly string[])[] = [partition.connectorId, partition.stream, input.snapshotSeq];
+  const future = placementBound(semanticExpression, ">", input.nowCeiling, input.timeZone, value => `$${params.push(value)}`);
+  let where = `connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND id <= $3 AND ${future} AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
   if (after && after.lastSemanticTime !== null && after.lastRecordKey !== null) {
-    where += ` AND (${semanticExpression} > $5 OR (${semanticExpression} = $5 AND record_key > $6))`;
     params.push(after.lastSemanticTime, after.lastRecordKey);
+    where += ` AND (${semanticExpression}, record_key) > ($${params.length - 1}, $${params.length})`;
   }
   const clauses = [where];
   appendPostgresBrowsePredicate(clauses, params, browseStream?.stream, browseStream?.streams ?? []);
@@ -1595,6 +1594,8 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
 // ---------------------------------------------------------------------------
 
 function parseBucketRow(row: {
+  firstMs?: string | number | null;
+  lastMs?: string | number | null;
   bucketStart: string | null;
   count: number | string | null;
   extentStart: string | null;
@@ -1603,6 +1604,8 @@ function parseBucketRow(row: {
   granularity: string;
 }): ExploreRecordBucketSparseRow {
   return {
+    ...(row.firstMs != null && { firstMs: Number(row.firstMs) }),
+    ...(row.lastMs != null && { lastMs: Number(row.lastMs) }),
     bucketStart: row.bucketStart,
     count: Number(row.count ?? 0),
     extentCount: Number(row.extentCount ?? 0),
@@ -1612,44 +1615,41 @@ function parseBucketRow(row: {
   };
 }
 
-/**
- * SQLite has no time-zone database, so the calendar boundary of a bucket comes from
- * `bucketStartIsoInZone` (the function the operation's dense fill also uses, remembered per minute) through a
- * function registered on the connection. The zone is bound as `?`.
- */
-const ZONE_BUCKET_FUNCTION = "pdpp_zone_bucket";
 const connectionsWithZoneBucket = new WeakSet<object>();
 
 function ensureZoneBucketFunction(): void {
   const db = getDb();
-  if (connectionsWithZoneBucket.has(db)) {
-    return;
-  }
-  const bucketStartIso = memoisedBucketStartIsoInZone();
-  db.function(ZONE_BUCKET_FUNCTION, { deterministic: true }, (value: unknown, granularity: unknown, timeZone: unknown) =>
-    bucketStartIso(
-      typeof value === "string" ? value : null,
-      granularity as ExploreRecordBucketGranularity,
-      String(timeZone)
-    )
+  if (connectionsWithZoneBucket.has(db)) return;
+  const bucketStart = orderedBucketStarts();
+  const days = new Map<string, number>();
+  db.function("pdpp_placement_ms", { deterministic: true }, (value: unknown, zone: unknown) => {
+    if (typeof value !== "string") return null;
+    const key = value.length === 10 ? `${zone}|${value}` : null;
+    if (key && days.has(key)) return days.get(key)!;
+    const ms = parseStoredPlacementMs(value, String(zone));
+    if (!Number.isFinite(ms)) return null;
+    if (key) {
+      if (days.size >= 4096) days.clear();
+      days.set(key, ms);
+    }
+    return ms;
+  });
+  db.function("pdpp_zone_bucket", { deterministic: true }, (ms: unknown, unit: unknown, zone: unknown) =>
+    typeof ms === "number" ? bucketStart(ms, unit as ExploreRecordBucketGranularity, String(zone)) : null
   );
   connectionsWithZoneBucket.add(db);
-}
-
-function sqliteBucketStartExpression(granularityExpr: string, semanticExpr: string): string {
-  return `${ZONE_BUCKET_FUNCTION}(${semanticExpr}, ${granularityExpr}, ?)`;
 }
 
 function sqliteGranularityExpression(input: ExploreRecordBucketQueryInput): string {
   if (input.granularity !== "auto") {
     return `'${input.granularity}'`;
   }
-  const monthSpan = `((CAST(strftime('%Y', extent_end) AS INTEGER) - CAST(strftime('%Y', extent_start) AS INTEGER)) * 12 + (CAST(strftime('%m', extent_end) AS INTEGER) - CAST(strftime('%m', extent_start) AS INTEGER)) + 1)`;
+  const monthSpan = `((CAST(strftime('%Y', last_ms / 1000.0, 'unixepoch') AS INTEGER) - CAST(strftime('%Y', first_ms / 1000.0, 'unixepoch') AS INTEGER)) * 12 + (CAST(strftime('%m', last_ms / 1000.0, 'unixepoch') AS INTEGER) - CAST(strftime('%m', first_ms / 1000.0, 'unixepoch') AS INTEGER)) + 1)`;
   return `CASE
     WHEN total = 0 THEN 'day'
-    WHEN ((julianday(extent_end) - julianday(extent_start)) * 24) + 1 <= 60 THEN 'hour'
-    WHEN (julianday(extent_end) - julianday(extent_start)) + 1 <= 60 THEN 'day'
-    WHEN ((julianday(extent_end) - julianday(extent_start)) / 7) + 1 <= 60 THEN 'week'
+    WHEN (((last_ms - first_ms) / 86400000.0) * 24) + 1 <= 60 THEN 'hour'
+    WHEN ((last_ms - first_ms) / 86400000.0) + 1 <= 60 THEN 'day'
+    WHEN (((last_ms - first_ms) / 86400000.0) / 7) + 1 <= 60 THEN 'week'
     WHEN ${monthSpan} <= 60 THEN 'month'
     WHEN (${monthSpan} / 3) + 1 <= 60 THEN 'quarter'
     ELSE 'year'
@@ -1726,47 +1726,55 @@ function sqliteFetchExploreBucketRows(
   const scope = sqliteBucketScope(input, person);
   const hiddenPairs = scope.hiddenPairs ? `${scope.hiddenPairs},` : "";
   // A record with no placement is in no bucket; it is counted apart, and bounded, by `sqliteCountUndated`.
-  const whereParts = [...scope.whereParts, `${semExpr} IS NOT NULL`, `${semExpr} <= ?`];
-  const binds: (string | number)[] = [...scope.hiddenBinds, ...scope.scopeBinds, input.until];
-  if (input.since) {
-    whereParts.push(`${semExpr} >= ?`);
-    binds.push(input.since);
-  }
+  const whereParts = [...scope.whereParts, `${semExpr} IS NOT NULL`];
+  const binds: (string | number)[] = [...scope.hiddenBinds, input.timeZone, ...scope.scopeBinds];
+  const bind = (value: string) => { binds.push(value); return "?"; };
+  whereParts.push(placementBound(semExpr, "<=", input.until, input.timeZone, bind));
+  if (input.since) whereParts.push(placementBound(semExpr, ">=", input.since, input.timeZone, bind));
 
   ensureZoneBucketFunction();
-  const bucketExpr = sqliteBucketStartExpression("resolved.granularity", "scoped.semantic_time");
-  // The zone's `?` sits in the `bucketed` CTE, after every bind above it.
+  // Group first. A quarter whose extremes have different keys (e.g. Monrovia
+  // before 1972) is counted from its own rows in the same snapshot. Offset
+  // from year 0001 so integer division floors pre-1970 instants too.
+  const quarter = "CAST((ms + 62135596800000) / 900000 AS INTEGER)";
   binds.push(input.timeZone);
   const sql = `
-    WITH ${hiddenPairs} scoped AS (
-      SELECT ${semExpr} AS semantic_time
+    WITH ${hiddenPairs} scoped AS MATERIALIZED (
+      SELECT ${semExpr} AS semantic_time, pdpp_placement_ms(${semExpr}, ?) AS ms
       FROM records
       WHERE ${whereParts.join(" AND ")}
     ),
     extent AS (
-      SELECT MIN(semantic_time) AS extent_start, MAX(semantic_time) AS extent_end, COUNT(semantic_time) AS total
-      FROM scoped
+      SELECT MIN(semantic_time) AS extent_start, MAX(semantic_time) AS extent_end, COUNT(*) AS total,
+             MIN(ms) AS first_ms, MAX(ms) AS last_ms FROM scoped
     ),
     resolved AS (
-      SELECT extent_start, extent_end, total, ${sqliteGranularityExpression(input)} AS granularity
-      FROM extent
+      SELECT *, ${sqliteGranularityExpression(input)} AS granularity, ? AS zone FROM extent
+    ),
+    quarters AS (
+      SELECT ${quarter} AS slot, MIN(ms) AS lo, MAX(ms) AS hi, COUNT(*) AS n
+      FROM scoped GROUP BY slot ORDER BY slot
+    ),
+    classified AS MATERIALIZED (
+      SELECT slot, n, pdpp_zone_bucket(lo, granularity, zone) AS first_key,
+                      pdpp_zone_bucket(hi, granularity, zone) AS last_key
+      FROM quarters CROSS JOIN resolved
+    ),
+    parts AS (
+      SELECT first_key AS bucket_start, n FROM classified WHERE first_key IS last_key
+      UNION ALL
+      SELECT pdpp_zone_bucket(ms, granularity, zone), 1 FROM scoped CROSS JOIN resolved
+      WHERE EXISTS (SELECT 1 FROM classified WHERE first_key IS NOT last_key)
+        AND ${quarter} IN (SELECT slot FROM classified WHERE first_key IS NOT last_key)
     ),
     bucketed AS (
-      SELECT ${bucketExpr} AS bucket_start, COUNT(*) AS count
-      FROM scoped CROSS JOIN resolved
-      WHERE scoped.semantic_time IS NOT NULL
-      GROUP BY bucket_start
+      SELECT bucket_start, SUM(n) AS count FROM parts GROUP BY bucket_start
     )
-    SELECT
-      bucketed.bucket_start AS bucketStart,
-      COALESCE(bucketed.count, 0) AS count,
-      resolved.extent_start AS extentStart,
-      resolved.extent_end AS extentEnd,
-      resolved.total AS extentCount,
-      resolved.granularity AS granularity
-    FROM resolved
-    LEFT JOIN bucketed ON 1=1
-    ORDER BY bucketed.bucket_start ASC
+    SELECT bucketed.bucket_start AS bucketStart, COALESCE(bucketed.count, 0) AS count,
+      resolved.first_ms AS firstMs, resolved.last_ms AS lastMs,
+      resolved.extent_start AS extentStart, resolved.extent_end AS extentEnd,
+      resolved.total AS extentCount, resolved.granularity AS granularity
+    FROM resolved LEFT JOIN bucketed ON 1=1 ORDER BY bucketed.bucket_start ASC
   `;
 
   // REVIEWED-DYNAMIC: fixed SQL fragments only; caller values are bound above.
@@ -1883,21 +1891,25 @@ async function postgresFetchExploreBucketRows(
   person: PersonScope
 ): Promise<readonly ExploreRecordBucketSparseRow[]> {
   const semText = await postgresPlacementSql();
-  const semTs = `(${semText})::timestamptz`;
   const scope = postgresBucketScope(input, person);
   const hiddenPairs = scope.hiddenPairs ? `${scope.hiddenPairs},` : "";
   const { params } = scope;
   // A record with no placement is in no bucket; it is counted apart, and bounded, by `postgresCountUndated`.
   const whereParts = [...scope.whereParts, `${semText} IS NOT NULL`];
-  params.push(input.until);
-  whereParts.push(`${semText} <= $${params.length}`);
-  if (input.since) {
-    params.push(input.since);
-    whereParts.push(`${semText} >= $${params.length}`);
-  }
+  const bind = (value: string) => `$${params.push(value)}`;
+  whereParts.push(placementBound(semText, "<=", input.until, input.timeZone, bind));
+  if (input.since) whereParts.push(placementBound(semText, ">=", input.since, input.timeZone, bind));
   const granularityExpr = postgresGranularityExpression(input, params);
-  params.push(input.timeZone);
-  const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", `$${params.length}::text`);
+  // PostgreSQL reads numeric text zones with the POSIX sign. An interval is east-positive, like Intl.
+  const zone = /^[+-]/.test(input.timeZone) ? `${bind(input.timeZone)}::interval` : `${bind(input.timeZone)}::text`;
+  // The stored clock without an offset uses UTC, regardless of the database session's time zone.
+  const semTs = `CASE WHEN length(${semText}) = 10 AND pg_input_is_valid(${semText}, 'date')
+      THEN (${semText})::date::timestamp AT TIME ZONE ${zone}
+      WHEN pg_input_is_valid(${semText}, 'timestamp with time zone') THEN
+        CASE WHEN ${semText} ~ '[T ][0-9:]+([.][0-9]+)?$'
+          THEN (${semText})::timestamp AT TIME ZONE 'UTC'
+          ELSE (${semText})::timestamptz END END`;
+  const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", zone);
   const sql = `
     WITH ${hiddenPairs} scoped AS (
       SELECT ${semText} AS semantic_time, ${semTs} AS semantic_ts
@@ -1914,7 +1926,7 @@ async function postgresFetchExploreBucketRows(
       FROM scoped
     ),
     resolved AS (
-      SELECT extent_start, extent_end, total, ${granularityExpr} AS granularity
+      SELECT extent_start, extent_end, extent_start_ts, extent_end_ts, total, ${granularityExpr} AS granularity
       FROM extent
     ),
     bucketed AS (
@@ -1926,6 +1938,8 @@ async function postgresFetchExploreBucketRows(
     SELECT
       to_char(bucketed.bucket_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "bucketStart",
       COALESCE(bucketed.count, 0)::bigint AS "count",
+      extract(epoch FROM resolved.extent_start_ts) * 1000 AS "firstMs",
+      extract(epoch FROM resolved.extent_end_ts) * 1000 AS "lastMs",
       resolved.extent_start AS "extentStart",
       resolved.extent_end AS "extentEnd",
       resolved.total AS "extentCount",

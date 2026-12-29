@@ -56,16 +56,13 @@ export function personDay(at: string | number, zone: PersonZone): string {
   return dayOfReadTime(readStoredTime(at), zone) ?? "";
 }
 
-/**
- * The zone as the name the server's bucket query takes: an IANA name as it is, a fixed offset as the
- * `Etc/GMT` zone of the same whole hours. An offset that is not whole hours has no such zone and
- * falls back to UTC (the declared zone name is sent whenever the browser reports one).
- */
+/** Keep whole-hour IANA names and carry fractional offsets without rounding. */
 export function zoneName(zone: PersonZone): string {
-  if (typeof zone === "string") { return zone; }
-  if (zone === 0 || zone % 60 !== 0 || !isValidPersonZone(zone)) { return "UTC"; }
-  const hoursEast = zone / 60;
-  return `Etc/GMT${hoursEast > 0 ? "-" : "+"}${Math.abs(hoursEast)}`;
+  if (typeof zone === "string") return zone;
+  if (!zone || !isValidPersonZone(zone)) return "UTC";
+  if (zone % 60 === 0) return `Etc/GMT${zone > 0 ? "-" : "+"}${Math.abs(zone / 60)}`;
+  const minutes = Math.abs(zone);
+  return `${zone > 0 ? "+" : "-"}${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 export function dayLabel(day: string, offset: PersonZone, language: string, now = Date.now()): string {
   const read = readStoredTime(day);

@@ -440,25 +440,54 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
     if (way === needle) return 2;
     return way?.includes(needle) ? 1 : 0;
   };
+  // Each row is ranked at most once for this query: the match test, the ordering and the
+  // hidden-match check all read the same score.
+  const scores = new Map<AddSourceRow, number>();
+  const scoreOf = (row: AddSourceRow) => {
+    let score = scores.get(row);
+    if (score === undefined) {
+      score = rank(row);
+      scores.set(row, score);
+    }
+    return score;
+  };
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
   const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode);
   const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
-  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
-    .sort((a, b) => rank(b) - rank(a))
-    // Keep access to existing accounts, but don't offer a new connection while its switch is off.
-    .map((row) => offer(row) ? row : {
-      ...row, action: row.accountHref ? { href: row.accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null,
-    });
+  // Keep access to existing accounts, but don't offer a new connection while its switch is off.
+  const project = (row: AddSourceRow): AddSourceRow => offer(row) ? row : {
+    ...row, action: row.accountHref ? { href: row.accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null,
+  };
+  const matchingRows = (candidates: readonly AddSourceRow[]) => {
+    if (!needle) {
+      // With no query every shown row matches: each has a display name, and every name contains
+      // "". Only a row with an empty name ranks above the rest, so keep input order and move
+      // those rows first, as the stable sort by rank did, without ranking or sorting.
+      const emptyNamed: AddSourceRow[] = [];
+      const named: AddSourceRow[] = [];
+      for (const row of candidates) {
+        if (shown(row)) (hasEmptyName(row) ? emptyNamed : named).push(project(row));
+      }
+      return emptyNamed.length ? [...emptyNamed, ...named] : named;
+    }
+    return candidates.filter((row) => shown(row) && (scoreOf(row) > 0 || methodMatches(row)))
+      .sort((a, b) => scoreOf(b) - scoreOf(a))
+      .map(project);
+  };
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) {
     // Left out: blocked rows and unknown tiers, because the switch lets nobody add them.
-    const hidden = model.rows.some((row) => rank(row) > 0 && isConnectorTierShownInAdd(row.publicTier, true));
+    const hidden = model.rows.some((row) => scoreOf(row) > 0 && isConnectorTierShownInAdd(row.publicTier, true));
     return { kind: hidden ? "hidden" : "no-match", query: query.trim() };
   }
   return { blocked, kind: "rows", rows };
+}
+
+function hasEmptyName(row: AddSourceRow): boolean {
+  return row.displayName === "" || row.serviceName === "";
 }
 
 /** The data sources Add offers to everyone, with no Early features switch on. */

@@ -19,6 +19,9 @@ const components = {
   // Markdown converts fence info into a class. Record text neither labels
   // code nor highlights it based on arbitrary connector-supplied info.
   code: ({ children }: { children?: ReactNode }) => <code>{children}</code>,
+  // A long line scrolls inside its block (grammar.css), so the block takes focus: arrow keys reach the
+  // rest of the line, as a swipe does.
+  pre: ({ children }: { children?: ReactNode }) => <pre tabIndex={0}>{children}</pre>,
 };
 
 export function RecordBodyText({ text, markdown }: { text: string; markdown?: boolean | undefined }) {
@@ -28,10 +31,10 @@ export function RecordBodyText({ text, markdown }: { text: string; markdown?: bo
   }
   // Plain imported text keeps its original line breaks and punctuation.
   if (!markdown) {
-    return <p className="rr-g-record-text">{text}</p>;
+    return <p dir="auto" className="rr-g-record-text">{text}</p>;
   }
   return (
-    <div className="rr-g-record-text">
+    <div dir="auto" className="rr-g-record-text">
       <Markdown allowedElements={displayed} components={components} unwrapDisallowed>
         {text}
       </Markdown>

@@ -18,12 +18,17 @@
 
 import type { ReactNode } from "react";
 
+/** The id of a field's help line, so its control can name it in `aria-describedby`. */
+export function fieldHelpId(id: string): string {
+  return `${id}-help`;
+}
+
 export function Field({ id, label, help, children }: { id?: string | undefined; label: ReactNode; help?: ReactNode; children: ReactNode }) {
   return (
     <div className="pdpp-field rr-g-field">
       {id ? <label className="pdpp-field__label" htmlFor={id}>{label}</label> : <span className="pdpp-field__label">{label}</span>}
       {children}
-      {help ? <span className="pdpp-field__hint">{help}</span> : null}
+      {help ? <span className="pdpp-field__hint" id={id ? fieldHelpId(id) : undefined}>{help}</span> : null}
     </div>
   );
 }

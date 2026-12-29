@@ -7,7 +7,7 @@ import { connectedAccountCountWords } from "../../lib/source-status-words.ts";
 import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
-import { type MouseEvent, useEffect, useRef } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef } from "react";
 import type { CatalogNotFresh } from "../../lib/connector-install-contract.ts";
 import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
@@ -182,10 +182,20 @@ export function AddSourceList({
   useConsumeCatalogRetry(retryToken);
   const [searchText, update] = useAddSourceSearch(query);
   const input = useRef<HTMLInputElement>(null);
+  const view = useRef<HTMLDivElement>(null);
+  // Set by Clear search: after the cleared list renders, focus goes back to the search field, or
+  // to this view when the field is no longer shown, instead of being lost with the button.
+  const refocusAfterClear = useRef(false);
   useEffect(() => input.current?.focus(), []);
   useEffect(() => chooseToAdd(null), []);
+  useEffect(() => {
+    if (!refocusAfterClear.current) return;
+    refocusAfterClear.current = false;
+    (input.current ?? view.current)?.focus();
+  });
   const developerMode = useDeveloperMode();
-  const result = searchAddSourceList(model, searchText, developerMode);
+  // A new catalog model, query or switch gives a fresh result; other renders reuse it.
+  const result = useMemo(() => searchAddSourceList(model, searchText, developerMode), [model, searchText, developerMode]);
   const searchNeedle = searchText.trim().toLowerCase();
   const shownRows = result.kind === "rows" ? result.rows : [];
   const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
@@ -203,7 +213,7 @@ export function AddSourceList({
   const renderGroup = (group: (typeof groups)[number]) =>
     <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} extraLabels={extraLabels} />;
   return (
-    <div className={`grid gap-4 ${LIST_WIDTH}`}>
+    <div className={`grid gap-4 ${LIST_WIDTH}`} ref={view} tabIndex={-1}>
       {model.catalogLoading ? (
         <BoundedLoading>
           <div className="rr-g-stack">
@@ -291,7 +301,7 @@ export function AddSourceList({
         </>
       )}
       {searchText.trim() ? <div>
-        <Button tone="outlined" onClick={() => update("")} type="button">{ADD_SOURCE_COPY.clearSearch}</Button>
+        <Button tone="outlined" onClick={() => { refocusAfterClear.current = true; update(""); }} type="button">{ADD_SOURCE_COPY.clearSearch}</Button>
       </div> : null}
     </div>
   );

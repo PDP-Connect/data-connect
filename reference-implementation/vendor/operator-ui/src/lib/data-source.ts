@@ -138,6 +138,7 @@ export interface DashboardDataSource {
   }) => Promise<ExploreRecordBucketsResponse>;
   // ── Explore merged timeline (Phase 3) ─────────────────────────────────
   listExploreTimeline: (opts?: {
+    timeZone?: string;
     /** Only records that contain these words, newest first. */
     words?: string;
     /** With `words` and `cursor`: go on searching for the rest of that screen. */

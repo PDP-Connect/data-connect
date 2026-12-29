@@ -2058,6 +2058,7 @@ export interface ExploreTimelineRecord {
  */
 export async function listExploreTimeline(
   opts: {
+    timeZone?: string;
     /** Only records that contain these words. With `cursor`: the next screen, or `rewindToFirstPage`: that screen again. */
     words?: string;
     /** With `words` and `cursor`: go on searching for the rest of that screen. */
@@ -2102,6 +2103,7 @@ export async function listExploreTimeline(
     return (await refFetch("/_ref/explore/records", {
       limit: opts.limit,
       q: opts.words || undefined,
+      time_zone: opts.timeZone,
       upcoming_cursor: opts.upcomingCursor,
       upcoming_limit: opts.upcomingLimit,
     }, { headers: { "x-dc-browse-text": "1" } })) as ExploreTimelinePage;
@@ -2118,6 +2120,7 @@ export async function listExploreTimeline(
     fill: opts.fillScreen ? 1 : undefined,
     limit: opts.limit,
     q: opts.words || undefined,
+    time_zone: opts.timeZone,
     rewind: opts.rewindToFirstPage ? 1 : undefined,
     stream: stream || undefined,
     upcoming_limit: opts.upcomingLimit,

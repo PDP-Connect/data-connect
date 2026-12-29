@@ -1463,6 +1463,7 @@ function FeedControls({
   warnings: readonly ExplorerWarning[];
 }) {
   const restartedMessage = warnings.find((warning) => warning.code === "explore_restarted")?.message ?? null;
+  const undatedMessage = warnings.find((warning) => warning.code === "time_range_undated_kinds")?.message ?? null;
   return (
     <div className="rr-x-controls">
       <div className="rr-x-searchrow">
@@ -1507,6 +1508,7 @@ function FeedControls({
       </div>
 
       {warnings.some(warning => ["partial_fan_in", "partial_fan_in_error", "peek_unreachable"].includes(warning.code)) ? <StateMark tone="attention">Some records could not be loaded.</StateMark> : null}
+      {undatedMessage ? <StateMark>{undatedMessage}</StateMark> : null}
       {/* The page restarted Explore from the top because its old position no longer applied (page.tsx); say so once. */}
       {restartedMessage ? <StateMark>{restartedMessage}</StateMark> : null}
 
@@ -1787,14 +1789,24 @@ export function ConnectionFacets({
 }) {
   const [filter, setFilter] = useState("");
   const [openConnectionId, setOpenConnectionId] = useState<string | null>(null);
+  // Opening or closing a group while searching belongs to that search alone: clearing it brings back the browsing choice.
+  const [searchOpen, setSearchOpen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const query = filter.trim().toLowerCase();
   const rows = exploreDataSourceRows(connections, groups);
-  const visibleRows = rows.filter(({ connection, kinds }) => {
+  const visibleRows = rows.flatMap((row) => {
     if (!query) {
-      return true;
+      return [{ ...row, shown: row.kinds, revealed: false }];
     }
-    return connection.displayName.toLowerCase().includes(query) || kinds.some((kind) => kind.label.toLowerCase().includes(query));
+    const nameMatches = row.connection.displayName.toLowerCase().includes(query);
+    const matching = row.kinds.filter((kind) => kind.label.toLowerCase().includes(query));
+    if (!nameMatches && matching.length === 0) {
+      return [];
+    }
+    // A source found by its name opens to all its types. One found only by a type shows the types that match, already open.
+    return [{ ...row, shown: nameMatches ? row.kinds : matching, revealed: !nameMatches }];
   });
+  const chooseWhileSearching = (connectionId: string, open: boolean) =>
+    setSearchOpen((previous) => new Map(previous).set(connectionId, open));
   const kindCount = rows.reduce((count, row) => count + row.kinds.length, 0);
 
   return (
@@ -1804,15 +1816,20 @@ export function ConnectionFacets({
         <IcInput
           aria-label="Filter data sources and types of data"
           className="rr-x-facets__search"
-          onChange={(event) => setFilter(event.target.value)}
+          onChange={(event) => {
+            setFilter(event.target.value);
+            setSearchOpen(new Map());
+          }}
           placeholder="Find a data source or type of data…"
           type="search"
           value={filter}
         />
       ) : null}
       <div className="rr-x-facets__scroll">
-        {visibleRows.map(({ connection, kinds }) => {
-          const expanded = openConnectionId === connection.connectionId;
+        {visibleRows.map(({ connection, kinds, shown, revealed }) => {
+          const expanded = query
+            ? (searchOpen.get(connection.connectionId) ?? revealed)
+            : openConnectionId === connection.connectionId;
           return (
             <div className="rr-x-source-entry" key={connection.connectionId}>
               <FacetRow
@@ -1825,7 +1842,13 @@ export function ConnectionFacets({
                     aria-expanded={expanded}
                     aria-label={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
                     className="rr-x-source-disclosure"
-                    onClick={() => setOpenConnectionId(expanded ? null : connection.connectionId)}
+                    onClick={() => {
+                      if (query) {
+                        chooseWhileSearching(connection.connectionId, !expanded);
+                      } else {
+                        setOpenConnectionId(expanded ? null : connection.connectionId);
+                      }
+                    }}
                     title={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
                     type="button"
                   >
@@ -1837,17 +1860,24 @@ export function ConnectionFacets({
                 leading={<ConnectorMark connectorId={connection.connectorId} icon={connectorIcons[connection.connectorId]} name={connection.displayName} />}
                 on={selected.includes(connection.connectionId)}
                 onToggle={() => {
+                  if (query && kinds.length > 0) {
+                    chooseWhileSearching(connection.connectionId, true);
+                  }
                   setOpenConnectionId(kinds.length > 0 ? connection.connectionId : null);
                   onToggle(connection.connectionId);
                 }}
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
                 sourceAccount={connection.sourceAccount ?? exploreSourceAccount(connection.displayName)}
               />
-              {expanded && kinds.length > 0 ? (
+              {expanded && shown.length > 0 ? (
                 <div className="rr-x-source-group">
-                  <span className="rr-g-second">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</span>
+                  <span className="rr-g-second">
+                    {shown.length < kinds.length
+                      ? `${shown.length} of ${kinds.length} types of data`
+                      : kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}
+                  </span>
                   <div className="rr-x-source-group__body">
-                    {kinds.map((kind) => (
+                    {shown.map((kind) => (
                       <FacetRow
                         count={kind.count}
                         countNode={
@@ -1871,7 +1901,12 @@ export function ConnectionFacets({
             </div>
           );
         })}
-        {connections.length > 0 && visibleRows.length === 0 ? <span className="rr-x-facets__note">No matching data sources or types of data. Try a different search.</span> : null}
+        {connections.length > 0 ? (
+          // Always on the page while there are sources, so the line is announced when a search empties the list.
+          <span className={visibleRows.length === 0 ? "rr-x-facets__note" : "sr-only"} role="status">
+            {visibleRows.length === 0 ? "No matching data sources or types of data. Try a different search." : null}
+          </span>
+        ) : null}
         {connections.length === 0 ? <span className="rr-x-facets__note">{NO_DATA_SOURCES_YET}</span> : null}
       </div>
     </div>
@@ -2577,6 +2612,7 @@ function FeedBody({
   // groups are already forward-chronological (soonest first) from the server.
   // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
   const kindChosen = data.selectedStreams.length > 0;
+  const readFailed = data.warnings.some(warning => warning.code === "partial_fan_in" || warning.code === "partial_fan_in_error");
   const windowCutMessage = data.warnings.find((warning) => warning.code === "time_range_cut")?.message ?? null;
   const now = useExploreNow();
   const zone = useViewerTimeZone(dayZone);
@@ -2674,7 +2710,7 @@ function FeedBody({
             until: data.until,
           },
           loadedCount: data.feed.length,
-          emptyMessage: windowCutMessage ?? (data.wordSearch?.searchedBackTo ? "Nothing found yet." : null) ?? data.warnings.find((warning) => warning.code === "search_empty_unproven")?.message ?? null,
+          emptyMessage: readFailed ? EXPLORE_FAILED_MESSAGE : windowCutMessage ?? (data.wordSearch?.searchedBackTo ? "Nothing found yet." : null) ?? data.warnings.find((warning) => warning.code === "search_empty_unproven")?.message ?? null,
         }}
       />
 
@@ -3720,8 +3756,8 @@ export function ExploreCanvas({
           showTimeSort={showTimeSort}
           streamCounts={streamCountsMap}
           streamSuggestions={streamSuggestions}
-          // A view with nothing to show still says it restarted from the top; other warnings belong to a feed.
-          warnings={feedStateOnly ? data.warnings.filter((warning) => warning.code === "explore_restarted") : data.warnings}
+          // An empty view still explains a restart or kinds omitted by a date range.
+          warnings={feedStateOnly ? data.warnings.filter((warning) => ["explore_restarted", "time_range_undated_kinds"].includes(warning.code)) : data.warnings}
         />
 
         {/* ── Descriptor-driven search header ── */}
@@ -3833,6 +3869,7 @@ export function ExploreCanvas({
 
       {/* ── Record inspector (shared) ── */}
       <RecordInspector
+        language={language}
         record={feedStateOnly ? null : data.peek}
         recordHref={!feedStateOnly && data.peek?.readUrl ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
         relationships={peekRelationships}

@@ -17,7 +17,7 @@ import {
   isRealCalendarDay,
   isValidTimeZone,
   nextBucketStartMsInZone,
-  parseStoredInstantMs,
+  parseStoredPlacementMs,
 } from "./zone.ts";
 
 export const EXPLORE_RECORD_BUCKET_GRANULARITIES = ["hour", "day", "week", "month", "quarter", "year"] as const;
@@ -49,6 +49,9 @@ export interface ExploreRecordBucketQueryInput {
 }
 
 export interface ExploreRecordBucketSparseRow {
+  /** Placed extrema can differ from raw text order when days and instants mix. */
+  readonly firstMs?: number;
+  readonly lastMs?: number;
   readonly bucketStart: string | null;
   readonly count: number;
   readonly extentCount: number;
@@ -207,8 +210,8 @@ function denseBuckets(
   // The extent's earliest and latest are stored text, and either can be one of the unreadable values: then the walk
   // runs from the first bucket that exists to the last.
   const keys = [...counts.keys()].map((key) => Date.parse(key)).sort((a, b) => a - b);
-  const parsedStartMs = parseStoredInstantMs(first.extentStart);
-  const parsedEndMs = parseStoredInstantMs(first.extentEnd);
+  const parsedStartMs = first.firstMs ?? parseStoredPlacementMs(first.extentStart, timeZone);
+  const parsedEndMs = first.lastMs ?? parseStoredPlacementMs(first.extentEnd, timeZone);
   const extentStartMs = Number.isNaN(parsedStartMs) ? (keys[0] as number) : parsedStartMs;
   const extentEndMs = Number.isNaN(parsedEndMs) ? (keys.at(-1) as number) : parsedEndMs;
   const buckets: ExploreRecordBucket[] = [];
@@ -279,7 +282,7 @@ export async function executeExploreRecordBuckets(
       ? "UTC"
       : String(input.timeZone).trim();
   if (!isValidTimeZone(timeZone)) {
-    throw new InvalidExploreRecordBucketsRequestError("time_zone must be an IANA time zone name such as UTC or America/Chicago");
+    throw new InvalidExploreRecordBucketsRequestError("time_zone must be a time zone name or a fixed offset");
   }
 
   const since = normalizeInstant(input.since, "start", timeZone);

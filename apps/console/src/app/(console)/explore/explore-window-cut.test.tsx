@@ -60,3 +60,14 @@ test("upcoming records that were not all read are never shown as a number, or as
   assert.match(html, /aria-label="Upcoming records"/);
   assert.doesNotMatch(html, /\d upcoming/);
 });
+
+test("failed reads keep available records and never claim that an empty view had no matches", async () => {
+  const base = (await import("./explore-demo-data.ts")).buildExploreDemoData("results");
+  for (const code of ["partial_fan_in", "partial_fan_in_error"]) {
+    for (const feed of [[], base.feed.slice(0, 1)]) {
+      const html = await render(feed, { warnings: [{ code, message: "Read failed" }] });
+      assert.match(html, /[Rr]ecords could not be (loaded|read)/);
+      assert.doesNotMatch(html, /No records match this view\./);
+    }
+  }
+});

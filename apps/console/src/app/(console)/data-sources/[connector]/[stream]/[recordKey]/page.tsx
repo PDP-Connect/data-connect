@@ -422,7 +422,7 @@ export default async function RecordDetailPage({
     const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? fieldProperties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, zone, language);
     return (
       <Field key={name} label={fieldLabels[name] ?? humanizeFieldLabel(name)}>
-        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate language={language} zone={zone} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
+        <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate language={language} zone={zone} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data, language)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
       </Field>
     );
   };
@@ -480,6 +480,7 @@ export default async function RecordDetailPage({
       {technical ? <TechnicalPage intro="Ids and raw values for whoever is helping you with a problem." title="Technical details for this record" trail={navTrail("/data-sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
 
       <RecordInspector
+        language={language}
         fieldLabels={keepVisibleFields(fieldLabels)}
         streamLabel={sourceRecordLabel(streamName, connectorStreams as never)}
         fieldSchemaTypes={keepVisibleFields(deriveFieldSchemaTypes(recordMetadata))}

@@ -356,3 +356,45 @@ test("a record whose read address is unavailable shows no read request under Det
   assert.doesNotMatch(markup, /Read request/);
   assert.doesNotMatch(markup, /GET /);
 });
+
+test("a failed image preview leaves the file link usable and a new file gets a fresh preview", async () => {
+  const { JSDOM } = await import("jsdom");
+  const React = await import("react");
+  const dom = new JSDOM("<main></main>");
+  const globals = { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis, globals);
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.querySelector("main")!;
+  const root = createRoot(container);
+  const show = (href: string) => React.act(async () => {
+    const record: ExplorerPeekData = {
+      ...RECORD,
+      bodyJson: JSON.stringify({ photo: { mime_type: "image/png" } }),
+      fields: [{
+        blobAffordance: { fieldName: "photo", href, state: "available" },
+        name: "photo", state: "visible", type: "blob", valueJson: null,
+      }],
+    };
+    root.render(createElement(RecordInspector, { record }));
+  });
+  try {
+    await show("/blob/first");
+    const image = container.querySelector(".rr-x-blob img");
+    assert.ok(image);
+    await React.act(async () => { image.dispatchEvent(new dom.window.Event("error")); });
+    assert.equal(container.querySelector(".rr-x-blob img"), null);
+    assert.equal(container.querySelector('.rr-x-blob [role="status"]')?.textContent, "Image preview unavailable.");
+    assert.equal(container.querySelector(".rr-x-blob a")?.getAttribute("href"), "/blob/first");
+    await show("/blob/second");
+    assert.equal(container.querySelector(".rr-x-blob img")?.getAttribute("src"), "/blob/second");
+  } finally {
+    await React.act(async () => root.unmount());
+    dom.window.close();
+    for (const name of Object.keys(globals)) {
+      const descriptor = previous[name];
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

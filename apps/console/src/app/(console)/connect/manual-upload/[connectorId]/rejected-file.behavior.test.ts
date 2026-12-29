@@ -275,3 +275,197 @@ test("Import and Check the file are greyed until a file is chosen, with the reas
     container.remove();
   }
 });
+
+/** A fake XMLHttpRequest that answers from a queue: "drop" loses the connection, "hold" waits until released, anything
+ *  else is a status and a body. Every request is recorded with its address and the File it carried. */
+function scriptedRequests() {
+  const sent: { url: string; file: File }[] = [];
+  const replies: ("drop" | "hold" | { status: number; body: unknown })[] = [];
+  let release: (() => void) | null = null;
+  class FakeRequest {
+    upload = {};
+    onload?: () => void;
+    onerror?: () => void;
+    onloadend?: () => void;
+    status = 0;
+    responseText = "";
+    url = "";
+    withCredentials = false;
+    open(_method: string, url: string) { this.url = url; }
+    setRequestHeader() { return undefined; }
+    send(file: File) {
+      sent.push({ file, url: this.url });
+      const reply = replies.shift() ?? { body: {}, status: 500 };
+      const answer = (status: number, body: unknown) => {
+        this.status = status;
+        this.responseText = JSON.stringify(body);
+        this.onload?.();
+        this.onloadend?.();
+      };
+      if (reply === "drop") { this.onerror?.(); this.onloadend?.(); return; }
+      if (reply === "hold") {
+        release = () => answer(200, { next_step: { kind: "confirm_import" }, uploaded_file_name: file.name, validation: { estimated_records: 2 } });
+        return;
+      }
+      answer(reply.status, reply.body);
+    }
+  }
+  return { FakeRequest, release: () => release?.(), replies, sent };
+}
+
+async function renderCheckForm() {
+  const { createRoot } = await import("react-dom/client");
+  const { ManualUploadForm } = await import("./manual-upload-form.tsx");
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      React.createElement(ManualUploadForm, {
+        fileLabel: "Strava account export",
+        name: "Strava",
+        existingSources: [{ connection_id: "fixture-connection-1", detail: "", display_name: "My runs" }],
+        setup: {
+          connector_id: "strava",
+          display_name: "Strava",
+          accepted_file_extensions: [".csv"],
+          accepted_file_names: [],
+          validation_expectations: ["Activity export"],
+        },
+        targetConnectionId: "fixture-connection-1",
+      }),
+    ),
+  );
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const choose = async (name: string) => {
+    Object.defineProperty(input, "files", { configurable: true, value: [new dom.window.File(["sample"], name)] });
+    await act(async () => { input.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+    return input.files![0]!;
+  };
+  const check = () => {
+    const button = container.querySelector<HTMLButtonElement>('button[value="preview"]')!;
+    button.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: button }));
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const alertText = () => container.querySelector('[role="alert"]')?.textContent ?? "";
+  const done = async () => { await act(async () => root.unmount()); container.remove(); };
+  return { alertText, check, choose, container, done, settle };
+}
+
+test("a lost check keeps the chosen file and checks the same file again only when asked", async () => {
+  const original = globalThis.XMLHttpRequest;
+  const fake = scriptedRequests();
+  Object.assign(globalThis, { XMLHttpRequest: fake.FakeRequest });
+  const form = await renderCheckForm();
+  try {
+    const file = await form.choose("activities.csv");
+    fake.replies.push("drop");
+    await act(async () => { form.check(); await form.settle(); });
+    assert.match(form.alertText(), /The file check could not finish\./);
+    assert.doesNotMatch(form.alertText(), /could not be imported|Choose a different file/);
+    assert.equal(form.container.querySelector('[data-testid="file-picker-names"]')?.textContent, "activities.csv");
+    assert.equal(form.container.querySelector('button[value="preview"]')?.textContent, "Check the file again");
+    assert.ok(form.container.querySelector('button[value="import"]'), "Import is still offered");
+    assert.equal(fake.sent.length, 1, "nothing was sent again by itself");
+
+    // Two presses in the same moment while the second check is open send one request.
+    fake.replies.push("hold");
+    await act(async () => { form.check(); form.check(); await form.settle(); });
+    await act(async () => { form.check(); await form.settle(); });
+    assert.equal(fake.sent.length, 2);
+    await act(async () => { fake.release(); await form.settle(); });
+
+    assert.equal(form.alertText(), "");
+    const result = form.container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
+    assert.match(result, /activities\.csv/);
+    assert.match(result, /Ready to import/);
+    assert.match(result, /2 records/);
+    assert.equal(fake.sent[0]!.file, file);
+    assert.equal(fake.sent[1]!.file, file);
+    for (const { url } of fake.sent) {
+      assert.match(url, /\/manual-upload-validation-preview\?/);
+      assert.equal(new URL(url).searchParams.get("connection_id"), "fixture-connection-1");
+    }
+    assert.ok(fake.sent.every(({ url }) => !url.includes("manual-upload-staged-artifact")), "no import was sent");
+  } finally {
+    Object.assign(globalThis, { XMLHttpRequest: original });
+    await form.done();
+  }
+});
+
+test("a service that is down for now is a check that could not finish; a definite refusal still names the file", async () => {
+  const original = globalThis.XMLHttpRequest;
+  const fake = scriptedRequests();
+  Object.assign(globalThis, { XMLHttpRequest: fake.FakeRequest });
+  const form = await renderCheckForm();
+  try {
+    await form.choose("activities.csv");
+    fake.replies.push({ body: { error: { code: "service_unavailable", message: "private service message" } }, status: 503 });
+    await act(async () => { form.check(); await form.settle(); });
+    assert.match(form.alertText(), /The file check could not finish\./);
+    assert.doesNotMatch(form.alertText(), /private|service_unavailable/);
+
+    // Another file clears the old error.
+    await form.choose("other.csv");
+    assert.equal(form.alertText(), "");
+
+    // A refusal of the file itself keeps its own words and asks for a different file.
+    fake.replies.push({ body: { error: { code: "import_file_unsupported" } }, status: 400 });
+    await act(async () => { form.check(); await form.settle(); });
+    assert.match(form.alertText(), /This isn’t a Strava account export\./);
+    assert.doesNotMatch(form.alertText(), /could not finish/);
+    assert.equal(form.container.querySelector('button[value="preview"]'), null);
+    assert.equal(form.container.querySelector('label[for="manual-upload-file"][data-tone="filled"]')?.textContent, "Choose a different file");
+
+    // A failure that is not temporary keeps the existing words, not the interrupted ones.
+    await form.choose("third.csv");
+    fake.replies.push({ body: { error: { code: "internal" } }, status: 500 });
+    await act(async () => { form.check(); await form.settle(); });
+    assert.match(form.alertText(), /The file could not be imported\./);
+    assert.doesNotMatch(form.alertText(), /could not finish/);
+    assert.equal(fake.sent.length, 3);
+  } finally {
+    Object.assign(globalThis, { XMLHttpRequest: original });
+    await form.done();
+  }
+});
+
+test("the file input is described by the accepted files and size shown beside it", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ManualUploadForm } = await import("./manual-upload-form.tsx");
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(ManualUploadForm, {
+          name: "Strava",
+          existingSources: [],
+          setup: {
+            connector_id: "strava",
+            display_name: "Strava",
+            accepted_file_extensions: [".csv"],
+            accepted_file_names: [],
+            max_file_bytes: 5 * 1024 * 1024,
+            validation_expectations: ["Activity export"],
+          },
+        }),
+      ),
+    );
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const describedBy = input.getAttribute("aria-describedby");
+    assert.ok(describedBy, "the real input names its guidance");
+    const help = dom.window.document.getElementById(describedBy);
+    const accepted = container.querySelector('[data-testid="accepted-files"]');
+    assert.ok(help && accepted && help.contains(accepted), "the description is the visible help under the picker");
+    assert.match(help.textContent ?? "", /\.csv/);
+    assert.match(help.textContent ?? "", /5 MB/);
+    assert.ok(container.querySelector('label[for="manual-upload-file"][data-tone="outlined"]'), "the button is still the input's label");
+    input.focus();
+    assert.equal(dom.window.document.activeElement, input, "the keyboard still reaches the real input");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

@@ -4,8 +4,8 @@
 /**
  * Record-list value-formatting pin — proves the stream LIST page renders a declared
  * currency field with minor-unit formatting (chase `amount` 3000 -> `30.00`) on
- * BOTH list surfaces: the desktop `<table>` cell (`cellText`) and the mobile
- * `RecordCard`.
+ * BOTH list surfaces: the desktop `<table>` cell and the mobile `RecordCard`,
+ * which read one prepared value per cell from `prepareTableCells`.
  *
  * Why this exists on top of `record-format.test.ts`: formatter tests prove
  * `formatRecordFieldValue` in isolation. They do NOT prove the list `page.tsx`
@@ -20,9 +20,10 @@
  *   1. Wiring: the RSC `page.tsx` cannot be imported in a plain node test (it
  *      pulls in `next/navigation`), and `stringifyCell` lives in `rs-client.ts`
  *      which transitively imports `next/headers`. So the call sites are guarded by
- *      source-pin: both `cellText` (desktop) and the `RecordCard` map (mobile)
- *      must call `formatRecordFieldValue(value, column, declaredFieldTypes[column])` and
- *      fall back to `stringifyCell` for the non-monetary case.
+ *      source-pin: the shared `prepareTableCells` (read by the desktop table and
+ *      the mobile `RecordCard`) must call `formatRecordFieldValue(raw, column,
+ *      declaredFieldTypes[column], ...)` and fall back to `stringifyCell` for the
+ *      non-monetary case.
  *   2. Behavior: replicate each surface's exact one-line cell expression —
  *      `const formatted = formatRecordFieldValue(value, column, declaredType); return formatted ?
  *      formatted.text : stringifyCell(value)` — against the REAL
@@ -52,22 +53,25 @@ import {
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const LIST_PAGE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
+const TABLE_CELLS = `${HERE}../../../data-sources/[connector]/[stream]/table-cells.ts`;
 
 // Source-pin regexes for the wiring tests, hoisted to module scope per the
 // project's `useTopLevelRegex` lint rule and the sibling
 // `relationship-navigation-smoke.test.ts` convention.
 const LIST_IMPORTS_FORMAT = /formatRecordFieldValue[\s\S]*from "@pdpp\/display"/;
+const LIST_IMPORTS_CELLS = /prepareTableCells[\s\S]*from "\.\/table-cells\.ts"/;
+const LIST_PREPARES_CELLS = /const cells = tableView \? prepareTableCells\(r, columns, cellContext\) : \[\]/;
+const LIST_CARD_READS_CELLS = /<RecordCard cells=\{cells\} \/>/;
+const LIST_TABLE_READS_CELLS = /\{cells\.map\(\(\{ column: c, dateValue, text: display \}\)/;
 // Both cell surfaces must derive the amount from the value + the declared type
 // for that column, then fall back to plain stringification (via the readable
 // structured-value tier for arrays/objects, `formatStructuredCell` from
 // `@pdpp/display`).
 const LIST_FORMATS_CELL_AMOUNT =
-  /formatRecordFieldValue\(value, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\], record\.data, language\)/;
-const LIST_CELL_FALLS_BACK = /structured\.text : stringifyCell\(value\)/;
-const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldTypes\[c\], fieldSchemaTypes\[c\], record\.data, language\)/;
+  /formatRecordFieldValue\(raw, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\], record\.data, language\)/;
+const LIST_CELL_FALLS_BACK = /structured \? structured\.text : stringifyCell\(raw\)/;
 // Grouping reads the JSON-Schema type; the declared presentation type never carries `integer`.
 const LIST_DERIVES_SCHEMA_TYPES = /fieldSchemaTypes = deriveFieldSchemaTypes\(streamMetadata\)/;
-const LIST_CARD_FALLS_BACK = /v = stringifyCell\(raw\)/;
 const JSON_SYNTAX_RE = /[{}[\]"]/;
 
 // Local mirror of `rs-client.ts`'s `stringifyCell` empty/plain contract. The real
@@ -89,7 +93,7 @@ function stringifyCellReplica(v: unknown): string {
   return JSON.stringify(v);
 }
 
-// The exact composition both `cellText` and the `RecordCard` map perform:
+// The exact composition `prepareTableCells` performs for both layouts:
 // shared declared-field formatting, then readable structured values, then
 // plain stringification.
 function displayCell(
@@ -149,22 +153,25 @@ test("BEHAVIOR field cells share list and large-number formatting", () => {
   assert.equal(displayCell(98_000_000, "id", undefined, "integer"), "98000000");
 });
 
-test("WIRING list page imports the shared field formatter", async () => {
+test("WIRING list page reads field types and imports the shared cell preparation", async () => {
   const src = await readFile(LIST_PAGE, "utf8");
   assert.match(src, LIST_DERIVES_SCHEMA_TYPES, "list page must read each field's JSON-Schema type");
-  assert.match(src, LIST_IMPORTS_FORMAT, "list page must import formatRecordFieldValue from @pdpp/display");
+  assert.match(src, LIST_IMPORTS_CELLS, "list page must prepare table cells with the shared helper");
+  const cells = await readFile(TABLE_CELLS, "utf8");
+  assert.match(cells, LIST_IMPORTS_FORMAT, "the cell helper must import formatRecordFieldValue from @pdpp/display");
 });
 
-test("WIRING desktop cell (cellText) applies declared-currency formatting with a stringify fallback", async () => {
-  const src = await readFile(LIST_PAGE, "utf8");
-  assert.match(src, LIST_FORMATS_CELL_AMOUNT, "cellText must format the cell value against the column's declared type");
-  assert.match(src, LIST_CELL_FALLS_BACK, "cellText must use the formatted amount, falling back to stringifyCell");
+test("WIRING the shared cell preparation applies declared-currency formatting with a stringify fallback", async () => {
+  const cells = await readFile(TABLE_CELLS, "utf8");
+  assert.match(cells, LIST_FORMATS_CELL_AMOUNT, "each cell value must be formatted against the column's declared type");
+  assert.match(cells, LIST_CELL_FALLS_BACK, "a cell must use the formatted amount, falling back to stringifyCell");
 });
 
-test("WIRING mobile RecordCard applies declared-currency formatting with a stringify fallback", async () => {
+test("WIRING desktop cell and mobile RecordCard both read the prepared cells", async () => {
   const src = await readFile(LIST_PAGE, "utf8");
-  assert.match(src, LIST_CARD_FORMATS_AMOUNT, "RecordCard must format each column value against its declared type");
-  assert.match(src, LIST_CARD_FALLS_BACK, "RecordCard must use the formatted amount, falling back to stringifyCell");
+  assert.match(src, LIST_PREPARES_CELLS, "cells are prepared once per record, in table view only");
+  assert.match(src, LIST_CARD_READS_CELLS, "the mobile card must read the prepared cells");
+  assert.match(src, LIST_TABLE_READS_CELLS, "the desktop table must read the prepared cells");
 });
 
 test("BEHAVIOR a money record shows its declared amount at the end of the visible row", async () => {

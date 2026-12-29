@@ -1211,14 +1211,20 @@ button.rr-g-chip:focus-visible {
 .rr-g-state--sentence[data-tone="attention"] { font-weight: var(--weight-plain); }
 
 /* Record fields read as text, including multi-paragraph source content. */
-.rr-g-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.rr-g-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; min-width: 0; max-width: 100%; }
+/* A fenced block keeps its spaces and line breaks. A line longer than the column scrolls inside the block, never the page. */
+.rr-g-record-text pre { max-width: 100%; overflow-x: auto; white-space: pre; overflow-wrap: normal; }
+.rr-g-record-text pre > code { white-space: inherit; overflow-wrap: inherit; }
 
 /* A record's children read in order: who wrote each, then the text. */
 .rr-g-reading__list { list-style: none; margin: 0; padding: 0; }
 .rr-g-reading__item { padding-block: var(--pad-block); border-bottom: var(--hairline) solid var(--border); scroll-margin-block: var(--anchor-offset); }
+.rr-g-reading__list, .rr-g-reading__item { min-width: 0; }
 .rr-g-reading__item:last-child { border-bottom: 0; }
 .rr-g-reading__item[data-focus] { padding-inline: var(--gap-stack); margin-inline: calc(var(--gap-stack) * -1); background: var(--accent); border-radius: var(--gap-inline); }
 .rr-g-reading__who, .rr-g-record-author { margin: 0 0 var(--gap-tight); font-size: var(--text-second); font-weight: var(--weight-label); line-height: var(--leading-second); color: var(--muted-foreground); }
+/* A long sender name wraps whole onto more lines, with its time after it, and never widens the page. */
+.rr-g-reading__who, .rr-g-record-author { overflow-wrap: anywhere; }
 .rr-g-reading__notice { margin: 0; padding-block: var(--pad-block); font-size: var(--text-second); line-height: var(--leading-second); color: var(--muted-foreground); }
 .rr-g-reading__steps { padding-block: var(--gap-tight); }
 .rr-g-reading__step { margin-block: var(--gap-tight); padding-inline-start: var(--gap-stack); border-inline-start: var(--hairline) solid var(--border); color: var(--muted-foreground); }

@@ -18,11 +18,8 @@ import {
   type DeclaredFieldTypes,
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
-  formatRecordFieldValue,
-  formatStructuredCell,
   hasOwnRecordContent,
   humanizeFieldLabel,
-  parseTimestampValue,
 } from "@pdpp/display";
 import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/stream-page-count.ts";
 import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
@@ -54,7 +51,6 @@ import {
   type StreamManifest,
   type StreamMetadata,
   type StreamRecord,
-  stringifyCell,
   truncate,
 } from "../../../lib/rs-client.ts";
 import { connectorInstanceIdForConnection } from "../../../sources/connection-id.ts";
@@ -65,6 +61,7 @@ import { emptyListNote, partialReadSentence, sourceDisplayName } from "../../../
 import { isStaleExploreCursorError } from "../../../explore/explore-cursor-restart.ts";
 import { recordLead } from "../../../explore/explore-presentation.ts";
 import { StreamRecordRow } from "./record-row.tsx";
+import { type PreparedTableCell, prepareTableCells } from "./table-cells.ts";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
@@ -78,9 +75,6 @@ const TH = "pdpp-eyebrow border-border/70 border-b px-3 py-2 text-left text-mute
 const TD = "pdpp-caption border-border/70 border-b px-3 py-2";
 
 const FILTER_PARAM_RE = /^filter\[(.+)\]$/;
-function isDateValue(value: unknown): value is string {
-  return typeof value === "string" && parseTimestampValue(value) !== null;
-}
 
 function exactCountFromPage(page: RecordsPage): number | null {
   const count = page.meta?.count;
@@ -285,9 +279,16 @@ export default async function StreamPage({
     ? !todayChoices.hidden.some(choice => choice.connectionId === connectionId && choice.stream === streamName)
     : null;
 
-  const allColumns = deriveAllColumns(page.data);
-  const defaultColumns = computeDefaultColumns(page.data, streamManifest).filter((column) => column !== "id");
-  const { columns, mode } = resolveSelectedColumns(columnsParam, allColumns, defaultColumns);
+  // Column discovery is table work: the reading list never shows columns, so
+  // it skips it. Table view enumerates the page's field names once and hands
+  // that list to the default-column heuristic instead of enumerating again.
+  const allColumns = tableView ? deriveAllColumns(page.data) : [];
+  const defaultColumns = tableView
+    ? computeDefaultColumns(page.data, streamManifest, undefined, allColumns).filter((column) => column !== "id")
+    : [];
+  const { columns, mode } = tableView
+    ? resolveSelectedColumns(columnsParam, allColumns, defaultColumns)
+    : { columns: [] as string[], mode: "default" as const };
   const streamPath = `/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
   const hrefState = { columnsParam, exactFilters, order, view: tableView ? "table" as const : undefined };
   const prevHref = trail.length ? hrefFor(streamPath, trail.slice(0, -1), hrefState) : null;
@@ -306,21 +307,6 @@ export default async function StreamPage({
     shown: page.data.length,
     totalHeld: streamRecordTotal,
   });
-
-  // Format a non-linked cell: declared-currency formatting (chase `amount` ->
-  // `$30.00`) first, then a readable array/object rendering (a `cc` array of
-  // `{name,email}` reads as names, not raw JSON) before falling back to plain
-  // stringification. Returns "" for absent values, matching `stringifyCell` so
-  // the existing empty-cell handling holds.
-  const cellText = (record: StreamRecord, column: string): string => {
-    const value = record.data?.[column];
-    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data, language);
-    if (formatted) {
-      return formatted.text;
-    }
-    const structured = formatStructuredCell(value);
-    return structured ? structured.text : stringifyCell(value);
-  };
 
   // Declared roles keep title and amount previews tied to the stream's metadata.
   const declaredRoles = declaredRolesFromCapabilities(fieldCapabilities);
@@ -428,7 +414,11 @@ export default async function StreamPage({
           });
           // This page already chooses one source and kind. Keep every record
           // directly visible in both views, even when their titles repeat.
+          const cellContext = { declaredFieldTypes, fieldSchemaTypes, language };
           const renderRecord = ({ displayAt, lead, record: r, preview }: (typeof listed)[number]) => {
+            // Both responsive layouts read the same prepared cells: one
+            // formatting pass per record and selected column.
+            const cells = tableView ? prepareTableCells(r, columns, cellContext) : [];
             return (
               <li className="py-2" key={r.id}>
                 <StreamRecordRow
@@ -447,13 +437,7 @@ export default async function StreamPage({
                 {tableView ? (
                   <div className="px-3 pb-2 pt-3">
                     <div className="sm:hidden">
-                      <RecordCard
-                        columns={columns}
-                        declaredFieldTypes={declaredFieldTypes}
-                        fieldSchemaTypes={fieldSchemaTypes}
-                        language={language}
-                        record={r}
-                      />
+                      <RecordCard cells={cells} />
                     </div>
 
                     <div className="hidden overflow-x-auto sm:block">
@@ -469,10 +453,7 @@ export default async function StreamPage({
                         </thead>
                         <tbody>
                           <tr className="hover:bg-muted/30">
-                            {columns.map((c) => {
-                              const display = cellText(r, c);
-                              const rawValue = r.data?.[c];
-                              const dateValue = isDateValue(rawValue) ? rawValue : null;
+                            {cells.map(({ column: c, dateValue, text: display }) => {
                               return (
                                 <td className={`${TD} align-top`} key={c}>
                                   <Link
@@ -669,42 +650,18 @@ function listStreamMetadataFrom(metadata: StreamMetadata | null | undefined): Li
   };
 }
 
-function RecordCard({
-  record,
-  columns,
-  declaredFieldTypes,
-  fieldSchemaTypes,
-  language,
-}: {
-  record: StreamRecord;
-  columns: string[];
-  declaredFieldTypes: DeclaredFieldTypes;
-  fieldSchemaTypes: Readonly<Record<string, string>>;
-  language: string;
-}) {
+function RecordCard({ cells }: { cells: readonly PreparedTableCell[] }) {
   return (
     <div>
       <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
-        {columns.map((c) => {
-          const raw = record.data?.[c];
-          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data, language);
-          const structured = formatted ? null : formatStructuredCell(raw);
-          const dateValue = isDateValue(raw) ? raw : null;
-          let v: string;
-          if (formatted) {
-            v = formatted.text;
-          } else if (structured) {
-            v = structured.text;
-          } else {
-            v = stringifyCell(raw);
-          }
+        {cells.map(({ column: c, dateValue, detail, text: v }) => {
           if (!v) {
             return null;
           }
           return (
             <Fragment key={c}>
               <dt className="truncate text-muted-foreground">{c === "id" ? "Record id" : humanizeFieldLabel(c)}</dt>
-              <dd className="break-words" title={structured?.detail}>
+              <dd className="break-words" title={detail}>
                 {dateValue ? <IcTimestamp value={dateValue} /> : truncate(v, 120)}
               </dd>
             </Fragment>
