@@ -241,3 +241,44 @@ test("a stale cache entry is refetched rather than served", async () => {
 
   assert.equal(fetches, 2, "the cache must expire so an operator's withdrawal is not defeated by it");
 });
+
+test("a changed logo under the same address shows after an hour, asked for with the ETag it came with", async () => {
+  const key = freshKey();
+  const changed = new Uint8Array([...PNG_BYTES, 9]);
+  const asked: (string | undefined)[] = [];
+  const answers = [
+    () => ({ ...imageResponse(), headers: { "content-type": "image/png", etag: '"one"' } }),
+    () => imageResponse(PNG_BYTES, { statusCode: 304 }),
+    () => imageResponse(changed),
+  ];
+  const fetchImpl = (async (_uri: string, init: { headers: Record<string, string> }) => {
+    asked.push(init.headers["if-none-match"]);
+    return answers[asked.length - 1]!();
+  }) as never;
+  const at = (minutes: number) =>
+    fetchAndCacheClientLogo(key, LOGO_URI, { dnsLookupImpl: publicDns, fetchImpl, nowMs: 1000 + minutes * 60_000 });
+
+  const first = await at(0);
+  assert.equal(await at(59), first);
+  assert.equal(await at(61), first, "not changed");
+  assert.deepEqual((await at(122))?.bytes, changed);
+  assert.deepEqual(asked, [undefined, '"one"', '"one"']);
+});
+
+test("a check that fails keeps the logo it has until the day is over", async () => {
+  const key = freshKey();
+  let fetches = 0;
+  const fetchImpl = (async () => {
+    fetches += 1;
+    if (fetches === 1) return imageResponse();
+    throw new Error("the address did not answer");
+  }) as never;
+  const at = (hours: number) =>
+    fetchAndCacheClientLogo(key, LOGO_URI, { dnsLookupImpl: publicDns, fetchImpl, nowMs: 1000 + hours * 3_600_000 });
+
+  const first = await at(0);
+  assert.equal(await at(2), first);
+  assert.equal(await at(2.5), first);
+  assert.equal(fetches, 2, "a failed check waits an hour before the next");
+  assert.equal(await at(25), null);
+});

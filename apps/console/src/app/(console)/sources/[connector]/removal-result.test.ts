@@ -8,6 +8,7 @@ let status = "active";
 let revokeResult: { status: string } = { status: "revoked" };
 let deleteResult: { deletedRecordCount?: number; status: string } = { status: "deleted" };
 let deletes: unknown[] = [];
+let deleteResults: { activeRunId?: string; status: string }[] = [];
 class Redirected extends Error {
   readonly href: string;
   constructor(href: string) { super(href); this.href = href; }
@@ -22,8 +23,9 @@ mock.module("../../lib/ref-client.ts", { namedExports: { listConnectorSummaries:
 const names = ["cancelRun", "deleteConnection", "deleteConnectionSchedule", "deleteConnectorSchedule", "pauseConnection", "pauseConnectionSchedule", "pauseConnectorSchedule", "purgeConnectionBrowserProfile", "reactivateConnection", "resetConnectionState", "resumeConnection", "resumeConnectionSchedule", "resumeConnectorSchedule", "runConnectionNow", "runConnectorNow", "saveConnectionSchedule", "saveConnectorSchedule", "setConnectionDisplayName"];
 mock.module("../../lib/operator-runs.ts", { namedExports: {
   ...Object.fromEntries(names.map(name => [name, async () => { throw new Error(`unexpected ${name}`); }])),
+  cancelRun: async () => ({}),
   revokeConnection: async () => revokeResult,
-  deleteConnection: async (id: string, options: unknown) => { deletes.push([id, options]); return deleteResult; },
+  deleteConnection: async (id: string, options: unknown) => { deletes.push([id, options]); return deleteResults.shift() ?? deleteResult; },
 } });
 
 const keepRecords = () => remove({ confirm_revoke: "yes", remove_choice: "keep" });
@@ -100,9 +102,33 @@ test("a source shown as empty is deleted only if the server still finds it empty
 test("a source with records is erased only with its name typed", async () => {
   status = "draft";
   deleteResult = { deletedRecordCount: 3, status: "deleted" };
-  const refused = await erase({ typed_name: "North" });
+  deletes = [];
+  // An unfinished setup has no page to redirect to, so the refusal comes back in place.
+  assert.match(String(await answer({ confirm_delete: "cin_test", remove_choice: "erase", typed_name: "North" })), /Nothing was erased/);
   assert.deepEqual(deletes, []);
-  assert.match(refused.searchParams.get("error") ?? "", /Nothing was erased/);
   await erase({ typed_name: "Northwind" });
   assert.deepEqual(deletes, [["cin_test", { onlyIfEmpty: false }]]);
+});
+
+test("a refused delete of an unfinished setup says why where it was asked", async () => {
+  status = "draft";
+  deleteResult = { status: "default_account" };
+  assert.equal(
+    await answer({ confirm_delete: "cin_test", nothing_to_erase: "yes", remove_choice: "erase" }),
+    "This data source can’t be erased from here. Remove it and keep its records to stop syncing."
+  );
+});
+
+test("a delete refused after its sync was stopped says the sync was stopped", async (t) => {
+  // The retry pauses between tries; run them at once.
+  t.mock.method(globalThis, "setTimeout", ((run: () => void) => { queueMicrotask(run); return 0; }) as never);
+  status = "active";
+  deleteResults = [{ activeRunId: "run_1", status: "run_active" }, { status: "has_records" }];
+  assert.match(
+    String(await answer({ cancel_run_id: "run_1", confirm_delete: "cin_test", nothing_to_erase: "yes", remove_choice: "erase" })),
+    /^The sync was stopped\. Northwind has saved records/
+  );
+  deleteResults = [{ activeRunId: "run_1", status: "run_active" }, { status: "default_account" }];
+  const refused = await erase({ cancel_run_id: "run_1", nothing_to_erase: "yes" });
+  assert.match(refused.searchParams.get("error") ?? "", /^The sync was stopped\. This data source/);
 });

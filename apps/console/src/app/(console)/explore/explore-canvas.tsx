@@ -2395,7 +2395,8 @@ function UpcomingSection({
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   upcoming: readonly DayGroupWithBursts[];
-  upcomingCount: number;
+  /** Null when the total is not known: no number is shown then. */
+  upcomingCount: number | null;
   /** How many of the N upcoming records are loaded into `upcoming` so far. */
   loadedCount: number;
   /** True when more future records are reachable via load-more. */
@@ -2424,7 +2425,7 @@ function UpcomingSection({
   // never a wall. count==reachability holds: every loaded record is reachable via
   // this client toggle, and every remaining record via the server load-more.
   const [showAllDays, setShowAllDays] = useState(false);
-  const label = `${upcomingCount.toLocaleString()} upcoming`;
+  const label = upcomingCount === null ? "Upcoming" : `${upcomingCount.toLocaleString()} upcoming`;
   // count==reachability: the pill shows the TRUE total N. When more than the loaded
   // window remains, the expanded body offers a load-more that walks to exhaustion —
   // so every one of the N records is reachable, never a capped head.
@@ -2445,23 +2446,26 @@ function UpcomingSection({
       </button>
       {expanded ? (
         <div className="rr-x-upcoming__body">
-          <FeedDays
-            chips={[]}
-            chipsPresent={false}
-            connectorIcons={connectorIcons}
-            dayGroups={visibleDays}
-            expandedBursts={expandedBursts}
-            onClearAll={() => {
-              // no-op: the Upcoming section never owns the empty/clear-filters state
-            }}
-            onClearSelection={onClearSelection}
-            onMoveSelection={onMoveSelection}
-            onOpenRecord={onOpenRecord}
-            onSelectRecord={onSelectRecord}
-            onToggleBurst={onToggleBurst}
-            recordsBasePath={recordsBasePath}
-            selectedPeekParam={selectedPeekParam}
-          />
+          {/* A search can have read part of the upcoming records without a match: then only the pager shows. */}
+          {visibleDays.length > 0 ? (
+            <FeedDays
+              chips={[]}
+              chipsPresent={false}
+              connectorIcons={connectorIcons}
+              dayGroups={visibleDays}
+              expandedBursts={expandedBursts}
+              onClearAll={() => {
+                // no-op: the Upcoming section never owns the empty/clear-filters state
+              }}
+              onClearSelection={onClearSelection}
+              onMoveSelection={onMoveSelection}
+              onOpenRecord={onOpenRecord}
+              onSelectRecord={onSelectRecord}
+              onToggleBurst={onToggleBurst}
+              recordsBasePath={recordsBasePath}
+              selectedPeekParam={selectedPeekParam}
+            />
+          ) : null}
           {/* F5: reveal the rest of the ALREADY-LOADED upcoming day-groups in place
               (mirrors the burst "Show all" toggle). Distinct from the server
               load-more below, which fetches MORE future records. */}
@@ -2476,9 +2480,11 @@ function UpcomingSection({
           ) : null}
           {hasMore ? (
             <div className="rr-x-upcoming__more">
-              <p className="rr-x-upcoming__more-note">
-                Showing {loadedCount.toLocaleString()} of {upcomingCount.toLocaleString()} upcoming records
-              </p>
+              {upcomingCount === null ? null : (
+                <p className="rr-x-upcoming__more-note">
+                  Showing {loadedCount.toLocaleString()} of {upcomingCount.toLocaleString()} upcoming records
+                </p>
+              )}
               {/* W3 insertion-point skeleton for the Upcoming projection: same
                   non-destructive, reduced-motion-gated placeholder block, at the
                   button under the thumb on mobile (RL4). */}
@@ -2619,7 +2625,7 @@ function FeedBody({
   return (
     <ExploreRowContext.Provider value={rowContext}>
     <div className="rr-x-days">
-      {upcomingCount > 0 ? (
+      {upcomingCount !== 0 ? (
         <UpcomingSection
           connectorIcons={connectorIcons}
           expandedBursts={expandedBursts}

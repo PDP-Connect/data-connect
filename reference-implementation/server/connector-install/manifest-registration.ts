@@ -10,6 +10,7 @@ import { markRenamedRecords } from "../records-renamed-notice.ts";
 import { runRecordDerivedRepairRound, whenRecordDerivedRepairsSettled } from "../record-derived-repair.ts";
 import { reconcileConnectorSearchIndexScopes } from "../search-index-reconcile.ts";
 import type { InstalledManifestProvenance } from "./index.ts";
+import { leaveNewStreamsOff } from "./new-streams-off.ts";
 
 /**
  * Manifest registration for the OCI installer, split at the lock boundary.
@@ -51,8 +52,12 @@ export async function deviceProfileToStore<T extends Record<string, unknown>>(pi
   }
 }
 
-// A manifest publication queues repair rows for every connection of the connector, whoever owns it.
+// A manifest publication queues repair rows for every connection of the connector, whoever owns it, and leaves the
+// streams it adds off for every one of them.
 const RECORD_DERIVED_REPAIR_SCOPE = systemScope("repair record columns after a connector manifest publication");
+
+export const leaveAddedStreamsOff = (connectorId: string, installed: unknown, update: unknown): Promise<void> =>
+  leaveNewStreamsOff(RECORD_DERIVED_REPAIR_SCOPE, connectorId, installed, update);
 
 export const installedConnectorManifestRegistration = {
   async registerManifest(

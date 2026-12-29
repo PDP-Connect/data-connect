@@ -9,13 +9,30 @@
 	},
 	"connector_key": "apple-photos",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/apple-photos",
-	"version": "0.1.45",
+	"version": "0.1.46",
 	"display_name": "Apple Photos",
 	"runtime_requirements": {
 		"bindings": {
 			"filesystem": {
 				"required": true
 			}
+		},
+		"environment_variables": ["APPLE_PHOTOS_EXPORT_DIR"]
+	},
+	"setup": {
+		"manual_or_upload": {
+			"label": "Photos library export",
+			"description": "Export your photos and videos from the Photos app on a Mac, then put the exported files in the import folder.",
+			"acquisition_methods": [
+				{
+					"label": "Export from the Photos app on a Mac",
+					"platform": "device",
+					"posture": "primary",
+					"detail": "In Photos on your Mac, select the photos and videos you want, then choose File > Export > Export Unmodified Originals. Pick a new folder, click Export, and put the exported files in the import folder."
+				}
+			],
+			"import_dir_env_var": "APPLE_PHOTOS_EXPORT_DIR",
+			"help_text": "Apple Photos has no account sign-in this source can use. It reads the photo and video files you exported yourself into the import folder."
 		}
 	},
 	"capabilities": {

@@ -113,6 +113,12 @@ test("the switch reads 'Install updates on their own', shows on, and turning it 
   const { AutoUpdateSwitch } = await components;
   switchCalls.length = 0;
   switchResult = { enabled: false, ok: true };
+  const { AutoUpdateSwitch: Shown } = await import("./auto-update-switch.tsx");
+  assert.ok(
+    renderToStaticMarkup(createElement(Shown, { enabled: true })).includes(
+      "Updates that need you to sign in, ask for new access, stop copying something, or are a new major version wait for you."
+    )
+  );
   await mounted(createElement(AutoUpdateSwitch, { enabled: true }), async (container) => {
     const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]');
     assert.ok(toggle);
@@ -376,15 +382,22 @@ test("Settings: a rolled-back release reads 'Skipped an update from <date>: it s
   assert.doesNotMatch(html, />Update</);
 });
 
-test("held sentence for different access and for a change DataConnect cannot place", () => {
+test("held sentence for different access, a new major version, and the rarer reasons", () => {
   assert.equal(
     heldUpdateSentence("Amazon", { kinds: [], reason: "permissions" }),
     "An update for Amazon needs you: it asks for different access to your Amazon account."
   );
   assert.equal(
     heldUpdateSentence("Amazon", { kinds: [], reason: "unknown" }),
-    "An update for Amazon needs you: it changes how it copies your data, so DataConnect is asking first."
+    "An update for Amazon needs you: it has a change DataConnect can’t check on its own."
   );
+  for (const [reason, ending] of [
+    ["new_major_version", "is a new major version"],
+    ["different_publisher", "comes from a different publisher or names a different source"],
+    ["renames_records", "would store records you already have a second time"],
+  ] as const) {
+    assert.equal(heldUpdateSentence("Amazon", { kinds: [], reason }), `An update for Amazon needs you: it ${ending}.`);
+  }
 });
 
 test("Settings: a failed automatic install says so beside Update, and the line is gone once the server clears it", async () => {

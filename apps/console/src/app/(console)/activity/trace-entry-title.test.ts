@@ -20,7 +20,7 @@ test("an app's read titles the entry as an app read, also when the server record
 });
 
 for (const [name, displayedName] of [
-  ["DataConnect console", "DataConnect console"],
+  ["DataConnect web pages", "DataConnect web pages"],
   ["W".repeat(500), `${"W".repeat(59)}…`],
   [null, "An app"],
 ] as const) {

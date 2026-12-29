@@ -104,7 +104,12 @@ export default async function BrowserSessionConnectPage({
         blockedReason={browserConnect.blockedReason}
         canConnect={browserConnect.canAddAccount}
         captureUnavailable={captureUnavailable}
-        capture={capture ? { checkboxName: capture.checkboxName, fields, required: capture.required } : null}
+        capture={capture ? {
+          checkboxName: capture.checkboxName,
+          extra: storedCredentialSetup?.credential_capture?.sign_in === false ? { description: storedCredentialSetup.credential_capture.description, label: storedCredentialSetup.credential_capture.label } : undefined,
+          fields,
+          required: capture.required,
+        } : null}
         error={pageParams.error}
         repairConnectionId={pageParams.connectionId}
         service={{ accounts: context.accounts, connectorKey: connectorId, definition: context.definition, icon: context.icon, offAtFirst: context.offAtFirst, name: context.displayName, tier: context.tier }}

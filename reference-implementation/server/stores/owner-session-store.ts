@@ -10,7 +10,7 @@ import {
 } from "./owner-password-verifier-store.ts";
 import { activePersonWhere, forPostgres } from "./people-store.ts";
 import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
-import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
+import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_DEFAULT_NAME, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
 import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 interface SessionRow {
@@ -79,7 +79,7 @@ function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
     ...(row.client_id ? { clientId: row.client_id } : {}),
     // The mark that the server set decides, not the client id.
     ...(!row.internal_owner_bearer ? {} : row.client_id === CONSOLE_OWNER_CLIENT_ID ? { ownPages: true } : { internal: true }),
-    label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
+    label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID && (!row.client_name || row.client_name === LEGACY_POLYFILL_OWNER_DEFAULT_NAME)
       ? LEGACY_POLYFILL_OWNER_KEY_LABEL
       : row.client_name || row.client_id || "Command line app",
     createdAt: zoneStoredUtcTimestamp(row.created_at),

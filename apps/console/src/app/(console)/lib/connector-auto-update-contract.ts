@@ -5,7 +5,15 @@ import { readStoredTime } from "../../../../../../reference-implementation/vendo
 import { holdAppliesTo } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 
 /** Why an update waits for the person. Mirrors the reference server's classifier. */
-export type HeldUpdateReason = "sign_in" | "permissions" | "new_streams" | "removed_streams" | "unknown";
+export type HeldUpdateReason =
+  | "sign_in"
+  | "permissions"
+  | "new_streams"
+  | "removed_streams"
+  | "different_publisher"
+  | "new_major_version"
+  | "renames_records"
+  | "unknown";
 
 export interface HeldUpdateView {
   readonly at: string | null;
@@ -45,7 +53,16 @@ export function autoUpdateKey(key: string): string {
   return key.trim().replaceAll("_", "-");
 }
 
-const REASONS: readonly HeldUpdateReason[] = ["sign_in", "permissions", "new_streams", "removed_streams", "unknown"];
+const REASONS: readonly HeldUpdateReason[] = [
+  "sign_in",
+  "permissions",
+  "new_streams",
+  "removed_streams",
+  "different_publisher",
+  "new_major_version",
+  "renames_records",
+  "unknown",
+];
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { extraCopy } from "../../../../sources/add/connect-copy.ts";
 import { CREDENTIAL_STORAGE_NOT_READY } from "../../../../lib/connect-error-words.ts";
 import { NextResponse } from "next/server";
 import { loadBrowserConnectSupport } from "../../../../lib/load-browser-connect-support.ts";
@@ -90,6 +91,8 @@ class BrowserCredentialFormError extends Error {
 
 interface CredentialSubmission {
   readonly credentialKind: string;
+  /** False for an optional extra, which no message calls a sign-in. */
+  readonly signIn: boolean;
   readonly setupFields: Record<string, string>;
   readonly submission: BrowserCredentialSubmission;
 }
@@ -115,6 +118,7 @@ async function readCredentialSubmission(connectorId: string, formData: FormData)
   }
   return {
     credentialKind: setup.credential_kind,
+    signIn: setup.credential_capture.sign_in !== false,
     setupFields: result.submission.setupFields,
     submission: result.submission,
   };
@@ -162,7 +166,7 @@ async function captureCredentialOrRedirect(
     // than flattening every failure into one generic line the owner cannot act
     // on. The fallback stays for transport-level failures with no envelope.
     const message =
-      err instanceof StaticSecretValidationError ? err.message : "Could not save the sign-in details.";
+      err instanceof StaticSecretValidationError ? err.message : credential.signIn ? "Could not save the sign-in details." : extraCopy.notSaved;
     return redirectToPublicPath(
       request,
       errorPath(connectorId, message, {

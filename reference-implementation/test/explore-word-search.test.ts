@@ -7,18 +7,21 @@
  * Risks: a match is missing, shown twice or out of order when the search needs several requests; records that arrive
  * later move a page that is read again; records with the same date are lost or repeated where the database sorts their
  * keys in another order than JavaScript; one person finds another person's record; the walk and the word index disagree
- * about what matches. The expected lists are written down from the fixture, never read back from the code under test.
+ * about what matches. Upcoming records have the same risks, soonest first, with and without words. The expected lists are written down from the fixture, never read back from the code under test.
  */
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { executeExploreTimeline, executeExploreUpcoming } from "../operations/rs-explore-timeline/index.ts";
 import {
   executeExploreWordSearch,
+  executeWordSearchUpcoming,
   type WordSearchInput,
   type WordSearchOutput,
 } from "../operations/rs-explore-word-search/index.ts";
 import { registerConnector } from "../server/auth.ts";
 import { __setSqlitePrepareObserverForTest, closeDb, getDb, initDb } from "../server/db.ts";
+import { buildExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
 import { buildWordSearchDeps } from "../server/explore-word-search.ts";
 import { type PersonScope, personScopeFromOwnerToken } from "../server/person-scope.ts";
 import {
@@ -75,6 +78,8 @@ const personOf = (id: string): PersonScope => personScopeFromOwnerToken({ tokenI
 const ANNA = personOf("owner_local");
 const BEN = personOf("person_ben");
 const CLEO = personOf("person_cleo");
+const DORA = personOf("person_dora");
+const ERIN = personOf("person_erin");
 
 async function connect(id: string, ownerSubjectId: string): Promise<void> {
   await createRequestConnectorInstanceStore().upsert({
@@ -165,6 +170,105 @@ const SAME_DATE_KEYS = Array.from({ length: 60 }, (_, n) => {
   const letter = String.fromCharCode((n % 2 ? 65 : 97) + ((n * 7) % 26));
   return `${start}${letter}${n % 3 ? "-" : "_"}${n}`;
 });
+
+/** A date in the future: these records are upcoming. */
+const ahead = (n: number): string => new Date(Date.UTC(2999, 0, n)).toISOString();
+const idOf = (record: { connector_instance_id: string; record_key: string }): string =>
+  `${record.connector_instance_id} ${record.record_key}`;
+
+type UpcomingPage = Pick<WordSearchOutput, "upcoming_next_cursor"> & {
+  readonly upcoming: readonly { connector_instance_id: string; record_key: string }[];
+};
+
+/** Upcoming from the first page to the end: every record shown, in the order shown. */
+async function allUpcoming(first: UpcomingPage, more: (cursor: string) => Promise<UpcomingPage>): Promise<string[]> {
+  const found = first.upcoming.map(idOf);
+  let cursor = first.upcoming_next_cursor;
+  for (let requests = 1; cursor !== null; requests += 1) {
+    assert.ok(requests < 100, "the upcoming records end");
+    const page = await more(cursor);
+    found.push(...page.upcoming.map(idOf));
+    cursor = page.upcoming_next_cursor;
+  }
+  return found;
+}
+
+const searchUpcoming = async (person: PersonScope, q: string, limits: Limits, limit: number) =>
+  allUpcoming(await search(person, q, limits, { upcomingLimit: limit }), async (upcomingCursor) =>
+    executeWordSearchUpcoming({ limit, upcomingCursor }, await buildWordSearchDeps(person, q, limits))
+  );
+
+/** Upcoming records, with and without words, for people of their own. `ben_mail` is connected already. */
+async function testUpcoming(t: TestContext): Promise<void> {
+  await connect("erin_mail", "person_erin");
+  // Thirty upcoming records; only the last ones, on days 25, 28 and 30, have the word.
+  for (let n = 1; n <= 30; n += 1) {
+    const title = [25, 28, 30].includes(n) ? "A lantern walk" : "Nothing here";
+    await save("erin_mail", n === 28 ? "posts" : "letters", `plan_${n}`, { created_at: ahead(n), title });
+  }
+  await save("ben_mail", "letters", "ben_26", { created_at: ahead(26), title: "Ben's lantern" });
+  for (const connection of ["dora_mail", "dora_blog"]) {
+    await connect(connection, "person_dora");
+    for (const key of SAME_DATE_KEYS) {
+      await save(connection, "letters", key, { created_at: ahead(3), title: "harbour" });
+    }
+  }
+  await drainConnectorInstanceIndexWork();
+  const sameDate = ["dora_mail", "dora_blog"].flatMap((id) => SAME_DATE_KEYS.map((key) => `${id} ${key}`)).sort();
+
+  await t.test("records with the same date, more than a page holds, in two sources", async () => {
+    const read = async (limit: number): Promise<string[]> => {
+      const deps = buildExploreTimelineDeps(DORA);
+      return allUpcoming(await executeExploreTimeline({ limit }, deps), (upcomingCursor) =>
+        executeExploreUpcoming({ limit, upcomingCursor }, deps)
+      );
+    };
+    const small = await read(7);
+    assert.deepEqual([...small].sort(), sameDate);
+    assert.deepEqual(small, await read(200), "the size of a page does not change the order");
+  });
+
+  for (const [method, limits] of Object.entries({
+    named: { namedPiece: 7 },
+    walk: { namedMatches: 0, walkRecords: 50 },
+  } satisfies Record<string, Limits>)) {
+    await t.test(`${method}: the same with words`, async () => {
+      const small = await searchUpcoming(DORA, "harbour", limits, 7);
+      assert.deepEqual([...small].sort(), sameDate);
+      assert.deepEqual(small, await searchUpcoming(DORA, "harbour", limits, 100));
+    });
+  }
+
+  for (const [method, limits] of Object.entries(METHODS)) {
+    await t.test(`${method}: matches behind many other upcoming records are found, for this person only`, async () => {
+      const expected = ["erin_mail plan_25", "erin_mail plan_28", "erin_mail plan_30"];
+      // The first page shows them: the other 27 records do not take their places.
+      const first = await search(ERIN, "lantern", { ...limits, walkRecords: 100 }, { upcomingLimit: 10 });
+      assert.deepEqual(first.upcoming.map(idOf), expected);
+      assert.deepEqual(await searchUpcoming(ERIN, "lantern", limits, 2), expected);
+      assert.deepEqual(await searchUpcoming(ERIN, "lantern", limits, 10), expected);
+      assert.deepEqual(await searchUpcoming(BEN, "lantern", limits, 10), ["ben_mail ben_26"]);
+      const { upcoming_next_cursor: erins } = await search(ERIN, "lantern", limits, { upcomingLimit: 1 });
+      assert.ok(erins);
+      const stolen = await executeWordSearchUpcoming({ upcomingCursor: erins }, await buildWordSearchDeps(BEN, "lantern", limits));
+      assert.deepEqual(stolen.upcoming, []);
+    });
+  }
+
+  await t.test("the total is the real one, or it is left out", async () => {
+    const first = async (limits: Limits, upcomingLimit: number) => {
+      const page = await search(ERIN, "lantern", limits, { upcomingLimit });
+      return [page.upcoming.length, page.upcoming_total, page.upcoming_has_more];
+    };
+    assert.deepEqual(await first({}, 2), [2, undefined, true]);
+    assert.deepEqual(await first({}, 10), [3, 3, false]);
+    assert.deepEqual(await first({ namedMatches: 0 }, 2), [2, undefined, true]);
+    assert.deepEqual(await first({ namedMatches: 0 }, 10), [3, 3, false]);
+    // Three records looked at: no match yet, and there can be more.
+    assert.deepEqual(await first(METHODS.walk, 10), [0, undefined, true]);
+    assert.equal((await search(ERIN, "lantern", {})).upcoming_total, undefined, "upcoming was not read");
+  });
+}
 
 function defineTests(name: string, isPostgres: boolean, withDatabase: (run: () => Promise<void>) => Promise<void>): void {
   test(`${name}: a search by date finds everything, once, in order, for one person`, { timeout: 180_000 }, async (t) => {
@@ -314,6 +418,8 @@ function defineTests(name: string, isPostgres: boolean, withDatabase: (run: () =
           assert.deepEqual(small, await read(100), `${method}: the size of a screen does not change the order`);
         }
       });
+
+      await testUpcoming(t);
 
       // Last: these change the data.
       for (const [method, limits] of Object.entries(METHODS)) {

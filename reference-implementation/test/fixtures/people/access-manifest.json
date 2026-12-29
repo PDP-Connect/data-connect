@@ -4548,6 +4548,13 @@
 		},
 		"job interval runtime/scheduler.ts#timer": {
 			"class": "person",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Waits, then reads the stored sync history again after a read failed. The history is of the sources of everyone whose schedule this server runs; it stays in the scheduler's memory, filed by source, to time each source's next sync, and is sent to nobody. The only output is a log line about the server with the storage error.",
+			"kind": "schedule"
+		},
+		"job interval runtime/scheduler.ts#timer-2": {
+			"class": "person",
 			"evidence": "test",
 			"result": "not_applicable",
 			"reason": "Each schedule starts as the person who holds its connection and alerts only that person's subscriptions. scheduler-escalation-production-wiring.test.ts runs the production manager with two people and checks the run token and the subscriptions read are the holder's alone.",

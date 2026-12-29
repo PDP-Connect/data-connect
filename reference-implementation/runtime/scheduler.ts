@@ -21,6 +21,7 @@
  * new wire-level contract, or is it purely a runtime concern?
  */
 
+import { newestRun } from "../lib/history-import.ts";
 import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
 import {
   type AutomationRefreshPolicy,
@@ -124,11 +125,18 @@ export * from "./scheduler-retry-classifier.ts";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-export function schedulerHydrationFailureMessage(message: string, running: boolean): string {
-  const next = running
-    ? "starting scheduled loops with current in-memory state"
-    : "scheduler is stopped; scheduled loops will not start";
-  return `[scheduler] failed to hydrate persisted scheduler state: ${message}; ${next}. Persisted run history and last-run times were not fully restored.`;
+// The pauses between tries to read the stored history, about five minutes together, and the pause from then on.
+const HYDRATION_RETRY_PAUSES_MS = [10_000, 20_000, 40_000, 80_000, 150_000];
+const HYDRATION_BACKGROUND_RETRY_MS = 5 * 60_000;
+// From this long after the start, the schedule runs although the history is still unread.
+const HYDRATION_GIVE_UP_MS = 5 * 60_000;
+
+export function schedulerHydrationFailureMessage(
+  message: string,
+  { retryMs, scheduling }: { readonly retryMs: number; readonly scheduling: boolean }
+): string {
+  const now = scheduling ? "Scheduled syncs go on without it" : "Nothing is scheduled yet";
+  return `[scheduler] could not read the stored sync history: ${message}. ${now}; reading it again in ${retryMs / 1000} seconds.`;
 }
 
 function buildScheduledRunSource(connectorId: string): RunSource {
@@ -490,7 +498,13 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   );
 
   const runtime = buildRuntime();
-  let hydrationStarted = false;
+  // The read of the stored history, shared by every start. A failed one is dropped, so that it is read again.
+  let hydration: Promise<void> | null = null;
+  let historyRead = !schedulerStore;
+  // When this start was asked for, and which start it is: what an earlier one left waiting does nothing.
+  let startedAtMs = 0;
+  let startNumber = 0;
+  const hydrationWaits = new Set<() => void>();
   // The history writes begun so far. A run's own end must be stored before it is read back.
   let historyWrites: Promise<unknown> = Promise.resolve();
   // `stop()` gives each of this scheduler's schedules a fresh durable
@@ -530,8 +544,18 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     notifyRunComplete(record);
   }
 
-  function recordAndNotify(record: RunRecord): RunRecord {
+  // Memory holds as much of each source's history as a restart would load.
+  function remember(record: RunRecord): void {
+    const key = record.connectorInstanceId || record.connectorId;
     runtime.history.push(record);
+    const ofSource = runtime.history.filter((r) => (r.connectorInstanceId || r.connectorId) === key);
+    if (ofSource.length > SOURCE_HISTORY_ROWS) {
+      runtime.history.splice(runtime.history.indexOf(ofSource[0]!), 1);
+    }
+  }
+
+  function recordAndNotify(record: RunRecord): RunRecord {
+    remember(record);
     if (schedulerStore) {
       const write = Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -545,7 +569,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   async function recordAndNotifyAwaited(record: RunRecord): Promise<RunRecord> {
-    runtime.history.push(record);
+    remember(record);
     if (schedulerStore) {
       await Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -557,21 +581,38 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     return record;
   }
 
-  async function hydratePersistence(): Promise<void> {
-    if (!schedulerStore || hydrationStarted) {
+  function hydratePersistence(): Promise<void> {
+    hydration ??= readPersistedState().catch((err: unknown) => {
+      hydration = null;
+      throw err;
+    });
+    return hydration;
+  }
+
+  // Runs may have been recorded before this read worked. What they left in memory is newer than what is stored.
+  async function readPersistedState(): Promise<void> {
+    if (!schedulerStore) {
       return;
     }
-    hydrationStarted = true;
     const [history, lastRunTimes] = await Promise.all([
       Promise.resolve(schedulerStore.listRunHistory(SOURCE_HISTORY_ROWS, connectors.map(runtimeKey))),
       Promise.resolve(schedulerStore.listLastRunTimes()),
     ]);
-    if (runtime.history.length === 0) {
-      runtime.history.push(...history.map(fromStoredRunRecord));
+    const identity = (r: RunRecord) =>
+      JSON.stringify([r.connectorInstanceId || r.connectorId, r.runId, Date.parse(r.startedAt), r.attempt]);
+    const recent = runtime.history.splice(0);
+    const recorded = new Set(recent.map(identity));
+    runtime.history.push(...history.map(fromStoredRunRecord).filter((record) => !recorded.has(identity(record))));
+    for (const record of recent) {
+      remember(record);
     }
     for (const row of lastRunTimes) {
-      runtime.lastRunTime.set(row.connector_instance_id || row.connector_id, row.last_run_time_ms);
+      const key = row.connector_instance_id || row.connector_id;
+      if (!runtime.lastRunTime.has(key)) {
+        runtime.lastRunTime.set(key, row.last_run_time_ms);
+      }
     }
+    historyRead = true;
   }
 
   // A run that read the source is the anchor of its next slot. A run for left-over details comes between two slots and
@@ -900,23 +941,78 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       return;
     }
     runtime.running = true;
-    armAfterStop()
-      .then(async (armed) => {
-        if (!armed) {
-          runtime.running = false;
+    startedAtMs = schedulerNow();
+    startNumber += 1;
+    const started = startNumber;
+    armAfterStop().then((armed) => {
+      if (!armed) {
+        runtime.running = false;
+        return;
+      }
+      // Stopped, or started again, while the start waited: a wait set now would outlive the stop.
+      if (!runtime.running || started !== startNumber) {
+        return;
+      }
+      if (!historyRead) {
+        // A read that keeps failing, or never ends, must not stop every sync for good.
+        waitFor(HYDRATION_GIVE_UP_MS, () => {
+          console.error(
+            "[scheduler] the stored sync history is still not read. Scheduled syncs start without it: each source no sooner than its own interval after its newest run, or after this schedule started when that run is unknown. The longer pauses that past failures give may be missing, and a source whose own records cannot be read either may still wait. Reading it goes on in the background."
+          );
+          startScheduledLoops();
+        });
+      }
+      return startOnceHydrated(started, 0);
+    });
+  }
+
+  // Runs `act` once, unless the scheduler is stopped first.
+  function waitFor(ms: number, act: () => void): void {
+    const cancel = () => {
+      clearDispatchInterval(timer);
+      hydrationWaits.delete(cancel);
+    };
+    const timer = setDispatchInterval(() => {
+      cancel();
+      act();
+    }, ms);
+    hydrationWaits.add(cancel);
+  }
+
+  function cancelHydrationWaits(): void {
+    for (const cancel of [...hydrationWaits]) {
+      cancel();
+    }
+  }
+
+  // Without the stored history every source is due at once and no back-off holds, so the schedule waits for it, for a
+  // while. See `HYDRATION_GIVE_UP_MS` for after that.
+  function startOnceHydrated(started: number, failures: number): Promise<void> {
+    const current = () => runtime.running && started === startNumber;
+    return hydratePersistence()
+      .then(() => {
+        if (!current()) {
           return;
         }
-        await hydratePersistence();
-        if (runtime.running) {
-          startScheduledLoops();
+        cancelHydrationWaits();
+        if (failures > 0) {
+          console.error("[scheduler] the stored sync history has been read; schedules use it now.");
         }
+        startScheduledLoops();
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(schedulerHydrationFailureMessage(message, runtime.running));
-        if (runtime.running) {
-          startScheduledLoops();
+        if (!current()) {
+          console.error(`[scheduler] could not read the stored sync history: ${message}`);
+          return;
         }
+        const retryMs = HYDRATION_RETRY_PAUSES_MS[failures] ?? HYDRATION_BACKGROUND_RETRY_MS;
+        console.error(
+          schedulerHydrationFailureMessage(message, { retryMs, scheduling: runtime.timers.length > 0 })
+        );
+        waitFor(retryMs, () => {
+          startOnceHydrated(started, failures + 1);
+        });
       });
   }
 
@@ -977,6 +1073,22 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runtime,
   });
 
+  // With the stored history unread, the source's newest runs, looked up on their own, say when it was last tried. A
+  // schedule change builds a new scheduler, so a wait counted only from the start could begin again for good. Without
+  // that answer too, the source waits one interval from the start.
+  async function isTooSoonWithoutHistory(schedule: ConnectorSchedule): Promise<boolean> {
+    let triedAt: number | undefined;
+    try {
+      triedAt = newestRun(await getHistoryImport(runtimeKey(schedule), schedule.ownerSubjectId))?.endedAt;
+    } catch {
+      // Unknown, as with no rows.
+    }
+    const now = schedulerNow();
+    // A time in the future means the clock was set back since, and says nothing.
+    const since = triedAt !== undefined && triedAt <= now ? triedAt : startedAtMs;
+    return now - since < normalizeScheduleIntervalMs(schedule.intervalMs);
+  }
+
   function startScheduledLoops(): void {
     if (runtime.timers.length > 0) {
       return;
@@ -1000,6 +1112,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // deadlines it (see `dispatchLivenessCeilingMs`) and always clears
       // the key on timeout, so this guard re-opens on its own.
       if (runtime.activeRuns.has(runtimeKey(schedule))) {
+        return;
+      }
+      if (!historyRead && (await isTooSoonWithoutHistory(schedule))) {
         return;
       }
       const ticket = await admitDispatch(schedule);
@@ -1080,6 +1195,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       return false;
     }
     runtime.running = false;
+    cancelHydrationWaits();
     for (const timer of runtime.timers) {
       clearDispatchInterval(timer);
     }

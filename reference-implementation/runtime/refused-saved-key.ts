@@ -8,6 +8,7 @@
  * Every path that launches a connector uses this one rule: the controller, and the scheduler's direct launch.
  */
 
+import { type ConnectorManifestLike, isSignInCapture } from "../server/connection-setup-plan.ts";
 import type { ConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 
 /** The part of the credential store this rule needs. */
@@ -23,7 +24,7 @@ interface EndedRun {
 export type MarkKeyIfRefused = (run: EndedRun) => Promise<void>;
 
 /**
- * Notes which key is saved. Call it before the run reads the key: a key saved later, while the run is going, is
+ * Notes which key is saved. An optional extra is never marked: a refusal speaks of the source's sign-in. Call it before the run reads the key: a key saved later, while the run is going, is
  * then a different one and is never marked.
  *
  * The run itself never depends on this. A store that cannot be read or written is reported to `warn`, and the key
@@ -32,12 +33,16 @@ export type MarkKeyIfRefused = (run: EndedRun) => Promise<void>;
 export async function noteSavedKey(
   store: SavedKeyStore | null | undefined,
   connectorInstanceId: string,
+  manifest: ConnectorManifestLike | null | undefined,
   warn: (message: string) => void
 ): Promise<MarkKeyIfRefused> {
   const report = (err: unknown) => warn(err instanceof Error ? err.message : String(err));
   let saved: Awaited<ReturnType<SavedKeyStore["getMetadata"]>> = null;
   try {
-    saved = (await store?.getMetadata(connectorInstanceId)) ?? null;
+    // Only the two facts the rule needs are read, so a manifest that lacks a label still answers.
+    const capture = manifest?.setup?.credential_capture;
+    const extra = capture && !isSignInCapture({ kind: capture.kind ?? "", required: capture.required !== false });
+    saved = extra ? null : ((await store?.getMetadata(connectorInstanceId)) ?? null);
   } catch (err) {
     report(err);
   }

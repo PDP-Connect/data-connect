@@ -6,7 +6,7 @@
 import { fieldLabelWords, helpAddressLabel, splitHelpText } from "./credential-help.ts";
 import { IcInput } from "@pdpp/brand-react";
 import { type ReactNode, useState } from "react";
-import { signInCopy } from "./connect-copy.ts";
+import { extraCopy, signInCopy } from "./connect-copy.ts";
 import type { DataHome } from "./data-home.ts";
 import { Field } from "../../components/field.tsx";
 import { OpenExternalLink } from "../../components/open-external-link.tsx";
@@ -102,6 +102,7 @@ export function CredentialFields({
 export function OptionalSignIn({
   checkboxName,
   errorId,
+  extra,
   fields,
   home,
   initiallySaving = false,
@@ -110,6 +111,8 @@ export function OptionalSignIn({
   checkboxName: string;
   /** Set when the form was rejected: the id of the alert that says why. */
   errorId?: string | undefined;
+  /** Set when these values are an extra, not a sign-in: the connector's own words for them. */
+  extra?: { readonly label: string; readonly description: string | null } | undefined;
   fields: readonly CredentialFieldSpec[];
   /** Where the saved sign-in lives, in the same words as the top of the page. */
   home: DataHome;
@@ -128,12 +131,13 @@ export function OptionalSignIn({
           type="checkbox"
           value="1"
         />
-        <span>{signInCopy.saveSignIn}</span>
+        <span>{extra ? extra.label : signInCopy.saveSignIn}</span>
       </label>
       {saving ? (
         <>
+          {extra?.description ? <p className="rr-g-second">{extra.description}</p> : null}
           <CredentialFields errorId={errorId} fields={fields} idPrefix="sign-in" required={false} />
-          <p className="rr-g-second">{signInCopy.storage(name, home)}</p>
+          <p className="rr-g-second">{extra ? extraCopy.storage : signInCopy.storage(name, home)}</p>
         </>
       ) : null}
     </div>

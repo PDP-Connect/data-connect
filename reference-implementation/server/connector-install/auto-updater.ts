@@ -31,8 +31,11 @@
 import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
 import { ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
 import { DirectoryLockBusyError } from "./directory-lock.ts";
+import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
+import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
 import { ConnectorDownloadRefused } from "./registry-fetch.ts";
 import {
+  heldUpdate,
   AutoUpdateStateUnreadableError,
   isSkippedDigest,
   readAutoUpdateInstantMs,
@@ -41,7 +44,7 @@ import {
   type FirstRunEvidence,
 } from "./auto-update-state.ts";
 import { isDeepStrictEqual } from "node:util";
-import { classifyUpdate } from "./update-classifier.ts";
+import { classifyUpdate, UPDATE_RULE } from "./update-classifier.ts";
 
 /** A settled run that says something about the version it ran on. */
 export interface SettledRun {
@@ -86,6 +89,7 @@ const INSTALL_BUSY = /installation is in progress/i;
  */
 function isPassingCondition(error: unknown): boolean {
   return error instanceof DirectoryLockBusyError || error instanceof ConnectorDownloadRefused ||
+    error instanceof ConnectorInstanceAdmissionError || error instanceof ConfigStaleWriteError ||
     (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
 }
 
@@ -304,8 +308,11 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     }
     if (state.blocked) return { connectorId, outcome: "skipped", why: "blocked" };
     if (isSkippedDigest(state, candidate.digest)) return { connectorId, outcome: "skipped", why: "skipped version" };
-    if (state.held?.digest === candidate.digest && state.held.fromDigest === record.digest) return { connectorId, outcome: "held" };
-    if (state.failedAttempt?.digest === candidate.digest && state.failedAttempt.fromDigest === record.digest) {
+    // Only an answer of the rule in use now stands. A record of another rule is judged again, once.
+    const judged = (noted: { readonly digest: string; readonly fromDigest?: string; readonly rule?: number } | undefined) =>
+      noted?.digest === candidate.digest && noted.fromDigest === record.digest && noted.rule === UPDATE_RULE;
+    if (judged(state.held)) return { connectorId, outcome: "held" };
+    if (judged(state.failedAttempt)) {
       return { connectorId, outcome: "skipped", why: "failed before" };
     }
     const attempt = state.attempts?.[candidate.digest];
@@ -323,10 +330,16 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     if (verdict.action === "hold") {
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,
-        held: { at: now(), digest: candidate.digest, fromDigest: record.digest, kinds: verdict.kinds, reason: verdict.reason, version: candidate.version ?? null },
+        failedAttempt: undefined,
+        held: heldUpdate(now(), { fromDigest: record.digest, toDigest: candidate.digest }, candidate.version ?? null, verdict),
       }));
       changed(connectorId);
       return { connectorId, outcome: "held" };
+    }
+    // A hold that the rule no longer asks for is not shown while the install waits.
+    if (state.held) {
+      await deps.state.mutate(connectorId, (fresh) => ({ ...fresh, held: undefined }));
+      changed(connectorId);
     }
     const previousSucceeded = previousSucceededPerSource(await deps.settledRuns(connectorId, null, { before: now() }));
     try {
@@ -339,7 +352,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
         // What the registry served is not what was classified. Nothing was activated; the release is not tried again.
         await deps.state.mutate(connectorId, (fresh) => ({
           ...fresh,
-          failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
+          failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, rule: UPDATE_RULE, version: candidate.version ?? null },
         }));
         changed(connectorId);
         return { connectorId, outcome: "skipped", why: "installed bytes differ from the classified manifest" };
@@ -353,7 +366,7 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       }
       await deps.state.mutate(connectorId, (fresh) => ({
         ...fresh,
-        failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, version: candidate.version ?? null },
+        failedAttempt: { at: now(), digest: candidate.digest, fromDigest: record.digest, rule: UPDATE_RULE, version: candidate.version ?? null },
       }));
       changed(connectorId);
       return { connectorId, outcome: "skipped", why: "install did not run" };

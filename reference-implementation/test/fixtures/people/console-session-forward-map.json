@@ -460,7 +460,10 @@
 		"console action (console)/sources/[connector]/requested-deletions-action.ts#answerRequestedDeletionsAction": [
 			"AS GET /owner/session"
 		],
-		"console action (console)/sources/actions.ts#runConnectorNowAction": [],
+		"console action (console)/sources/actions.ts#runConnectorNowAction": [
+			"AS GET /_ref/connectors",
+			"AS GET /owner/session"
+		],
 		"console action (console)/sources/add/connector-definition-actions.ts#removeConnectorDefinitionAction": [
 			"AS GET /owner/login",
 			"AS GET /owner/session",
@@ -1918,12 +1921,16 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/connect/status/[connectionId]/page.tsx#retryAction": [
+			"/reset-state",
 			"/resume",
 			"/run",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnection)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resetConnectionState)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
@@ -2140,7 +2147,8 @@
 		],
 		"console action (console)/sources/actions.ts#runConnectorNowAction": [
 			"/run",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console action (console)/sources/add/connector-definition-actions.ts#removeConnectorDefinitionAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
@@ -2355,12 +2363,16 @@
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /connect/status/:connectionId": [
+			"/reset-state",
 			"/resume",
 			"/run",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnection)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resetConnectionState)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)",
 			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
@@ -2735,7 +2747,8 @@
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -3031,7 +3044,9 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/sources/actions.ts#runConnectorNowAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs@1"
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/sources/add/connector-definition-actions.ts#removeConnectorDefinitionAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
@@ -3324,7 +3339,8 @@
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /consent": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",

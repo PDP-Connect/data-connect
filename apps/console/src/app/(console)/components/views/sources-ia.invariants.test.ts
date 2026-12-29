@@ -116,8 +116,8 @@ test("status actions use their existing handlers and the remaining actions use a
   // DIRECTION.md, status row 3: “Set up again” keeps the detail page's existing Add address.
   assert.match(view, /action\.kind === "set_up_again"[\s\S]*source_q=\$\{encodeURIComponent\(instance\.connectorId\)\}/);
   assert.match(view, /Menu\.Trigger[\s\S]*Menu\.Popup/);
-  // DIRECTION.md, “Data sources /sources”: Sync now is omitted for server actions owned by another surface.
-  assert.match(model, /if \(canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance\.manualStartWithheld\) \{\s*items\.push\(\{ kind: "sync"/);
+  // DIRECTION.md, “Data sources /sources”: the menu adds Sync now unless the row's own step already starts one.
+  assert.match(model, /if \(canSyncFromServer && !rowStartsSync\) \{\s*items\.push\(\{ kind: "sync"/);
   assert.match(model, /kind: "add_export"[\s\S]*Add another export/);
   assert.match(model, /kind: "reprocess"[\s\S]*Read the files again/);
   assert.match(model, /kind: "remove", href: `\$\{instance\.detailHref\}#danger-zone`/);
@@ -206,7 +206,7 @@ test("manual upload rows keep their import actions and existing-source route", a
   assert.match(model, /connection_id/);
   // DIRECTION.md, “Data sources /sources”: the menu renders the model's remaining controls.
   assert.match(view, /sourceRowMenuItems\(instance, interactive\)/);
-  assert.match(model, /instance\.sourceKind !== "manual"/);
+  assert.match(model, /instance\.canStartSync/);
 });
 
 test("Sources keeps the summary projection separate from the Add catalog", async () => {

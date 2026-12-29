@@ -3,10 +3,11 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { after, describe, it } from "node:test";
 import type { CollectorOutboxPolicy, DrainBlobUploadFn } from "./collector-runner.ts";
 import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox } from "./collector-runner.ts";
@@ -254,6 +255,109 @@ describe("blob_upload drain", () => {
     assert.equal(result.deadLettered, 1);
     assert.equal(h.outbox.get(captured.outboxId)?.status, "dead_letter");
     h.outbox.close();
+  });
+
+  it("keeps an upload for later when the spooled bytes cannot be looked up", {
+    // Neither Windows nor root refuses the lookup below.
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  }, async (t) => {
+    const h = makeHarness();
+    t.after(() => h.outbox.close());
+    const captured = await capture(h, Buffer.from("artifact behind a closed directory"));
+    const shardDir = dirname(h.spool.pathFor(captured.sha256));
+    chmodSync(shardDir, 0o000);
+    t.after(() => chmodSync(shardDir, 0o700));
+
+    const result = await drain(h, () => Promise.reject(new Error("unexpected upload")));
+
+    assert.equal(result.deadLettered, 0);
+    const row = h.outbox.get(captured.outboxId);
+    assert.equal(row?.status, "ready");
+    assert.match(row?.last_error ?? "", /EACCES/u);
+  });
+
+  it("sends what waits behind an unreadable upload, and tries that one again after the same pause", {
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  }, async (t) => {
+    let nowMs = Date.now();
+    const root = makeRoot();
+    const outbox = new LocalDeviceOutbox({ clock: () => new Date(nowMs), path: join(root, "outbox.sqlite") });
+    const h: Harness = { outbox, root, spool: new LocalDeviceBlobSpool({ root }) };
+    t.after(() => outbox.close());
+    const unreadable = await capture(h, Buffer.from("behind a closed directory"), "tool_result_file:first");
+    const behind = await capture(h, Buffer.from("queued after it"), "tool_result_file:second");
+    const shardDir = dirname(h.spool.pathFor(unreadable.sha256));
+    assert.notEqual(shardDir, dirname(h.spool.pathFor(behind.sha256)), "precondition: only the first is closed off");
+    chmodSync(shardDir, 0o000);
+    t.after(() => chmodSync(shardDir, 0o700));
+    const upload: DrainBlobUploadFn = async (args) => {
+      await readAll(args.content);
+      return { sha256: args.sha256, size_bytes: args.sizeBytes };
+    };
+
+    // More tries than the attempts that give up any other item.
+    for (let tries = 0; tries <= policy.maxAttempts; tries += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: one drain after another
+      const result = await drain(h, upload);
+      assert.equal(result.durationBudgetExceeded, false, "the drain does not wait for the unreadable upload");
+      const row = outbox.get(unreadable.outboxId);
+      assert.equal(row?.status, "ready");
+      assert.equal(row?.attempt_count, 0, "these tries are not counted");
+      const dueMs = Date.parse(row?.next_attempt_at ?? "");
+      assert.equal(dueMs - nowMs, 5 * 60_000);
+      assert.equal(outbox.get(behind.outboxId)?.status, "succeeded");
+      nowMs = dueMs;
+    }
+
+    // A later, different error still has all its tries.
+    chmodSync(shardDir, 0o700);
+    await drain(h, () => Promise.reject(new Error("invented upload failure")));
+    assert.equal(outbox.get(unreadable.outboxId)?.status, "ready");
+  });
+
+  for (const code of ["EACCES", "EPERM", "EIO"]) {
+    it(`keeps an upload whose file fails with ${code} while it is opened or read`, async (t) => {
+      const h = makeHarness();
+      t.after(() => h.outbox.close());
+      const captured = await capture(h, Buffer.from(`artifact that fails with ${code}`));
+      h.spool.openRead = () =>
+        new Readable({
+          read() {
+            this.destroy(Object.assign(new Error(`invented ${code}`), { code }));
+          },
+        });
+
+      await drain(h, async (args) => {
+        await readAll(args.content);
+        return { sha256: args.sha256, size_bytes: args.sizeBytes };
+      });
+
+      const row = h.outbox.get(captured.outboxId);
+      assert.equal(row?.status, "ready");
+      assert.equal(row?.attempt_count, 0);
+      assert.match(row?.last_error ?? "", /^the file to upload cannot be read: /u);
+    });
+  }
+
+  it("keeps an upload whose file is itself closed", {
+    // Neither Windows nor root refuses the open below.
+    skip: process.platform === "win32" || process.getuid?.() === 0,
+  }, async (t) => {
+    const h = makeHarness();
+    t.after(() => h.outbox.close());
+    const captured = await capture(h, Buffer.from("artifact in a closed file"));
+    const path = h.spool.pathFor(captured.sha256);
+    chmodSync(path, 0o000);
+    t.after(() => chmodSync(path, 0o600));
+
+    await drain(h, async (args) => {
+      await readAll(args.content);
+      return { sha256: args.sha256, size_bytes: args.sizeBytes };
+    });
+
+    const row = h.outbox.get(captured.outboxId);
+    assert.equal(row?.status, "ready");
+    assert.equal(row?.attempt_count, 0);
   });
 
   it("retries an integrity mismatch instead of releasing bytes against a bad commit", async () => {

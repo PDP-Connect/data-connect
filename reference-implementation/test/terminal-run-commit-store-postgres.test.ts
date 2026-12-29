@@ -5,7 +5,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { handleLocalDeviceTerminalRunCommit } from "../operations/local-device-terminal-collection.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { withConnectorInstanceWrite } from "../server/connector-instance-write-coordinator.ts";
+import {
+  closePostgresStorage,
+  initPostgresStorage,
+  postgresQuery,
+  withPostgresTransaction,
+} from "../server/postgres-storage.ts";
 import {
   __setTerminalRunCommitFaultHookForTest,
   commitTerminalRun,
@@ -13,6 +19,7 @@ import {
   TerminalRunCommitConflictError,
 } from "../server/stores/terminal-run-commit-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { duringLongIndexStep } from "./helpers/during-long-index-step.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
@@ -145,6 +152,32 @@ async function invokeRoute(body: Record<string, unknown>, authenticatedDeviceId 
   });
   return { body: responseBody, resolved, status };
 }
+
+test("real PostgreSQL commits a finished run while an index step holds its source", {
+  skip: POSTGRES_SKIP,
+}, async () => {
+  await initPostgresStorage(storageConfig());
+  try {
+    await cleanup();
+    await seedConnection();
+    // As the meaning index publishes a batch: an upkeep write, in a transaction that takes the source's lock.
+    const result = await duringLongIndexStep(
+      (held) =>
+        withConnectorInstanceWrite(
+          CONNECTOR_INSTANCE_ID,
+          () => withPostgresTransaction(held, { lockConnectorInstanceId: CONNECTOR_INSTANCE_ID }),
+          undefined,
+          { background: true }
+        ),
+      () => commitTerminalRun(terminalInput())
+    );
+    assert.equal(result.replayed, false);
+    assert.equal(await rowCount("spine_events"), 1);
+  } finally {
+    await cleanup();
+    await closePostgresStorage();
+  }
+});
 
 test("real PostgreSQL route operation authorizes before 201, exact replay, and non-disclosing conflict", {
   skip: POSTGRES_SKIP,

@@ -13,6 +13,11 @@ import test from "node:test";
 
 import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, previousSucceededPerSource, type SettledRun } from "../server/connector-install/auto-updater.ts";
 import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
+import { ConnectorInstanceAdmissionError } from "../server/connector-instance-write-coordinator.ts";
+import { ConfigStaleWriteError } from "../server/stores/connector-instance-config-store.ts";
+import { UPDATE_RULE } from "../server/connector-install/update-classifier.ts";
+import { resolveRunSettings } from "../server/connector-run-config.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { ownersOfSources, settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
 import { DirectoryLockBusyError } from "../server/connector-install/directory-lock.ts";
 import { ConnectorDownloadRefused } from "../server/connector-install/registry-fetch.ts";
@@ -202,12 +207,12 @@ function build(w: World, failRollback = false, allowUninstall = false) {
 /** v1 installed (manually), a succeeded sync before it, and v2 published with `v2Edit` relative to v1. */
 async function installedV1ThenPublish(w: World, v2Edit: (m: Manifest) => void = () => undefined, failRollback = false) {
   w.manifests.set(digestOf(1), manifestV("1.0.0"));
-  w.manifests.set(digestOf(2), manifestV("2.0.0", v2Edit));
+  w.manifests.set(digestOf(2), manifestV("1.1.0", v2Edit));
   w.catalog = [entryFor(1, "1.0.0")];
   const parts = build(w, failRollback);
   await parts.service.install(ID, digestOf(1));
   w.syncs.push(run(w, w.clock - 3_600_000, "succeeded"));
-  w.catalog = [entryFor(2, "2.0.0")];
+  w.catalog = [entryFor(2, "1.1.0")];
   return parts;
 }
 
@@ -242,10 +247,10 @@ test("an update that changes no sign-in, permission or stream installs on its ow
     const { service, state, updater } = await installedV1ThenPublish(w);
     const rounds = await updater.runOnce();
     assert.deepEqual(rounds.map((r) => r.outcome), ["installed"]);
-    assert.equal((await service.status())[0]?.version, "2.0.0");
+    assert.equal((await service.status())[0]?.version, "1.1.0");
     assert.equal((await state.connector(ID)).held, undefined);
     assert.equal((await state.connector(ID)).phase?.name, "verifying-first-sync");
-    assert.equal((await state.connector(ID)).updatedVersion, "2.0.0");
+    assert.equal((await state.connector(ID)).updatedVersion, "1.1.0");
     assert.equal((await state.connector(ID)).previous?.digest, digestOf(1), "the replaced install is kept as the history row");
   }));
 
@@ -270,7 +275,7 @@ test("an update that removes a stream is held with its kind and is not installed
     assert.equal((await service.status())[0]?.version, "1.0.0");
     assert.deepEqual(
       { kinds: (await state.connector(ID)).held?.kinds, reason: (await state.connector(ID)).held?.reason, version: (await state.connector(ID)).held?.version },
-      { kinds: ["Your repositories"], reason: "removed_streams", version: "2.0.0" }
+      { kinds: ["Your repositories"], reason: "removed_streams", version: "1.1.0" }
     );
     await updater.runOnce();
     assert.equal(w.calls.manifestFetches, 1, "a held release is not fetched again every round");
@@ -328,7 +333,7 @@ test("a release that fails to install is not tried again by a later round", () =
   withWorld(async (w) => {
     const { updater, state } = await installedV1ThenPublish(w);
     // The catalog entry carries a config digest the installer refuses: the install throws after classification.
-    w.catalog = [{ ...entryFor(2, "2.0.0"), config_digest: "sha256:not-a-digest" }];
+    w.catalog = [{ ...entryFor(2, "1.1.0"), config_digest: "sha256:not-a-digest" }];
     const first = await updater.runOnce();
     assert.equal(first[0]?.outcome, "skipped");
     assert.equal((await state.connector(ID)).failedAttempt?.digest, digestOf(2));
@@ -405,7 +410,7 @@ test("rollback: the first sync after an update fails where the one before worked
     const active = (await service.status())[0];
     assert.equal(active?.version, "1.0.0");
     assert.equal(active?.digest, digestOf(1));
-    assert.deepEqual(w.repaired, ["1.0.0", "2.0.0", "1.0.0"], "the derived repair runs again for the restored manifest");
+    assert.deepEqual(w.repaired, ["1.0.0", "1.1.0", "1.0.0"], "the derived repair runs again for the restored manifest");
     assert.equal((await state.connector(ID)).phase?.name, "verifying-rollback-sync");
     // Another failed sync does not roll back a second time, and the update is not installed again meanwhile.
     sync(w, "failed");
@@ -521,7 +526,7 @@ test("rollback, then the older version's sync works: the digest is skipped for g
     sync(w, "succeeded");
     await updater.runOnce();
     assert.equal((await state.connector(ID)).phase, undefined);
-    assert.deepEqual((await state.connector(ID)).skipped, [{ at: updatedAt, cause: "stopped_sync", digest: digestOf(2), version: "2.0.0" }], "the older version synced fine: it stopped the sync");
+    assert.deepEqual((await state.connector(ID)).skipped, [{ at: updatedAt, cause: "stopped_sync", digest: digestOf(2), version: "1.1.0" }], "the older version synced fine: it stopped the sync");
     assert.equal((await projectionOf(service)).skipped?.cause, "stopped_sync");
     for (let i = 0; i < 3; i += 1) await updater.runOnce();
     assert.equal(w.calls.update, 1, "the skipped release is not installed again");
@@ -529,23 +534,23 @@ test("rollback, then the older version's sync works: the digest is skipped for g
     await assert.rejects(service.update(ID), /not installed again/, "not by a manual update either");
     await assert.rejects(service.install(ID, digestOf(2)), /not installed again/, "not by a pinned install");
     // The next newer release is tried as usual, and the skipped digest stays skipped.
-    w.manifests.set(digestOf(3), manifestV("3.0.0"));
-    w.catalog = [entryFor(3, "3.0.0")];
+    w.manifests.set(digestOf(3), manifestV("1.2.0"));
+    w.catalog = [entryFor(3, "1.2.0")];
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
-    assert.equal((await service.status())[0]?.version, "3.0.0");
+    assert.equal((await service.status())[0]?.version, "1.2.0");
     assert.deepEqual((await state.connector(ID)).skipped?.map((entry) => entry.digest), [digestOf(2)]);
   }));
 
 test("a set of skipped digests: every one is refused by the updater, a manual update, and a pinned install", () =>
   withWorld(async (w) => {
     const { service, state, updater } = await installedV1ThenPublish(w);
-    w.manifests.set(digestOf(3), manifestV("3.0.0"));
+    w.manifests.set(digestOf(3), manifestV("1.2.0"));
     const at = new Date(w.clock).toISOString();
     await state.mutate(ID, (s) => ({
       ...s,
       skipped: [
-        { at, digest: digestOf(2), version: "2.0.0" },
-        { at, digest: digestOf(3), version: "3.0.0" },
+        { at, digest: digestOf(2), version: "1.1.0" },
+        { at, digest: digestOf(3), version: "1.2.0" },
       ],
     }));
     const projected = await projectionOf(service);
@@ -627,7 +632,7 @@ test("rollback that itself fails: the update may be the cause; nothing is retrie
     assert.equal((await state.connector(ID)).skipped, undefined);
     await updater.runOnce();
     assert.equal(w.calls.rollback, 1);
-    assert.equal((await service.status())[0]?.version, "2.0.0");
+    assert.equal((await service.status())[0]?.version, "1.1.0");
   }));
 
 test("no rollback when the sync before the update had failed too, or when the first sync works", () =>
@@ -667,7 +672,7 @@ test("a rollback that finds the install lock busy waits for the next round, and 
     const waiting = await state.connector(ID);
     assert.equal(waiting.maybeCause, undefined, "a busy lock is not a failed rollback");
     assert.ok(waiting.phase, "the evidence is kept for the next round");
-    assert.equal((await service.status())[0]?.version, "2.0.0");
+    assert.equal((await service.status())[0]?.version, "1.1.0");
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
     assert.equal((await service.status())[0]?.version, "1.0.0");
   }));
@@ -721,7 +726,7 @@ test("rollbackToPrevious reuses the kept install root: no download, same digest 
   withWorld(async (w) => {
     const { service, state } = await installedV1ThenPublish(w);
     const v1 = (await service.status())[0];
-    await service.update(ID, { unattended: { approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(1), previousSucceeded: { main: true } } });
+    await service.update(ID, { unattended: { approvedManifest: manifestV("1.1.0"), fromDigest: digestOf(1), previousSucceeded: { main: true } } });
     const before = w.manifests.get(digestOf(1));
     w.manifests.delete(digestOf(1));
     try {
@@ -739,10 +744,10 @@ test("a changed offer is refused before a swap and does not poison its digest", 
   withWorld(async (w) => {
     const { service, state, updater } = await installedV1ThenPublish(w);
     const original = service.update;
-    w.manifests.set(digestOf(3), manifestV("3.0.0"));
+    w.manifests.set(digestOf(3), manifestV("1.2.0"));
     service.update = async (connectorId, options) => {
       // The registry published another release between classification and the actual swap.
-      w.catalog = [entryFor(3, "3.0.0")];
+      w.catalog = [entryFor(3, "1.2.0")];
       return original(connectorId, options);
     };
     assert.deepEqual(whys(await updater.runOnce()), ["release changed"]);
@@ -799,7 +804,7 @@ test("owner routes: the switch is read and set, and the history row never leaves
     assert.equal(sent.object, "connector_auto_update");
     assert.equal(sent.data.enabled, true);
     assert.deepEqual(sent.data.connectors[ID]?.held, {
-      at: (await state.connector(ID)).held?.at, digest: digestOf(2), kinds: ["Your repositories"], reason: "removed_streams", version: "2.0.0",
+      at: (await state.connector(ID)).held?.at, digest: digestOf(2), kinds: ["Your repositories"], reason: "removed_streams", version: "1.1.0",
     });
     assert.equal(JSON.stringify(sent).includes(w.dataDir), false, "no install path leaves the server");
     await routes.get("POST /v1/owner/connector-install/auto-update/settings")!({ body: { enabled: false } }, res);
@@ -844,16 +849,16 @@ async function projectionOf(service: ReturnType<typeof createConnectorInstallSer
 test("a failed automatic install is reported with its date and release, and cleared when that version or a newer one installs", () =>
   withWorld(async (w) => {
     const { service, state, updater } = await installedV1ThenPublish(w);
-    w.catalog = [{ ...entryFor(2, "2.0.0"), config_digest: "sha256:not-a-digest" }];
+    w.catalog = [{ ...entryFor(2, "1.1.0"), config_digest: "sha256:not-a-digest" }];
     await updater.runOnce();
     const failed = await projectionOf(service);
-    assert.deepEqual(failed.install_failed, { at: new Date(w.clock).toISOString(), digest: digestOf(2), version: "2.0.0" });
+    assert.deepEqual(failed.install_failed, { at: new Date(w.clock).toISOString(), digest: digestOf(2), version: "1.1.0" });
     // The same release is not tried again, so the line stays.
     await updater.runOnce();
     assert.equal((await projectionOf(service)).install_failed?.digest, digestOf(2));
     // A newer release installs: the line is gone.
-    w.manifests.set(digestOf(3), manifestV("3.0.0"));
-    w.catalog = [entryFor(3, "3.0.0")];
+    w.manifests.set(digestOf(3), manifestV("1.2.0"));
+    w.catalog = [entryFor(3, "1.2.0")];
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["installed"]);
     assert.equal((await projectionOf(service)).install_failed, null);
     assert.equal((await state.connector(ID)).failedAttempt, undefined);
@@ -862,17 +867,17 @@ test("a failed automatic install is reported with its date and release, and clea
 test("a failed automatic install is also cleared when the owner installs that version by hand", () =>
   withWorld(async (w) => {
     const { service, state, updater } = await installedV1ThenPublish(w);
-    w.catalog = [{ ...entryFor(2, "2.0.0"), config_digest: "sha256:not-a-digest" }];
+    w.catalog = [{ ...entryFor(2, "1.1.0"), config_digest: "sha256:not-a-digest" }];
     await updater.runOnce();
     assert.ok((await state.connector(ID)).failedAttempt);
-    w.catalog = [entryFor(2, "2.0.0")];
+    w.catalog = [entryFor(2, "1.1.0")];
     await service.update(ID);
     assert.equal((await state.connector(ID)).failedAttempt, undefined);
   }));
 
 // ---- Properties of the formal model (see the PR): fence, compare-and-swap, crash points, evidence, exact bytes ----
 
-const PLAN_V1 = { approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(1), previousSucceeded: { main: true } };
+const PLAN_V1 = { approvedManifest: manifestV("1.1.0"), fromDigest: digestOf(1), previousSucceeded: { main: true } };
 
 test("fence: a swap re-checks under the lifecycle lock; a stale plan, a running sync, a switch turned off or a pending swap refuse it and leave no intent", () =>
   withWorld(async (w) => {
@@ -885,7 +890,7 @@ test("fence: a swap re-checks under the lifecycle lock; a stale plan, a running 
       assert.equal((await state.connector(ID)).intent, undefined);
       assert.equal((await service.status())[0]?.digest, digestOf(1));
     };
-    await refused("stale", { approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(9), previousSucceeded: { main: true } });
+    await refused("stale", { approvedManifest: manifestV("1.1.0"), fromDigest: digestOf(9), previousSucceeded: { main: true } });
     w.running = true;
     await refused("sync_running");
     w.running = false;
@@ -901,10 +906,10 @@ test("fence: a swap re-checks under the lifecycle lock; a stale plan, a running 
 test("compare-and-swap: an owner install between planning and the swap makes the unattended swap stale; rollback refuses a digest that is not the verified one", () =>
   withWorld(async (w) => {
     const { service } = await installedV1ThenPublish(w);
-    w.manifests.set(digestOf(3), manifestV("3.0.0"));
-    w.catalog = [entryFor(3, "3.0.0")];
+    w.manifests.set(digestOf(3), manifestV("1.2.0"));
+    w.catalog = [entryFor(3, "1.2.0")];
     await service.update(ID); // the owner installs v3 by hand after the plan was made on v1
-    w.catalog = [entryFor(2, "2.0.0")];
+    w.catalog = [entryFor(2, "1.1.0")];
     await assert.rejects(service.update(ID, { unattended: PLAN_V1 }), /Unattended update not started: stale/);
     assert.equal((await service.status())[0]?.digest, digestOf(3));
     await assert.rejects(service.rollbackToPrevious!(ID, digestOf(2)), /Unattended update not started: stale|no earlier version/);
@@ -916,7 +921,7 @@ test("crash point: the intent is written before activation; a stop before activa
     const { service, state, updater } = await installedV1ThenPublish(w);
     const intent: SwapIntent = {
       fromDigest: digestOf(1), kind: "auto", previousSucceeded: { main: true }, startedAt: new Date(w.clock).toISOString(),
-      toDigest: digestOf(2), toVersion: "2.0.0",
+      toDigest: digestOf(2), toVersion: "1.1.0",
     };
     await state.mutate(ID, (s) => ({ ...s, attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: 1 } }, intent }));
     // The old install is still active: reconciliation drops the intent and keeps the attempt counted.
@@ -938,7 +943,7 @@ test("crash point: a stop after activation, before the phase was written: reconc
     const startedAt = new Date(w.clock).toISOString();
     const intent: SwapIntent = {
       fromDigest: digestOf(1), kind: "auto", previousSucceeded: { main: true }, replaced, startedAt,
-      toDigest: digestOf(2), toVersion: "2.0.0",
+      toDigest: digestOf(2), toVersion: "1.1.0",
     };
     await state.mutate(ID, (s) => ({ ...s, attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: 1 } }, intent, phase: undefined, previous: undefined }));
     await service.reconcileAutoUpdate!();
@@ -1025,7 +1030,7 @@ test("exact bytes: the manifest classified is the one of the digest installed, f
   withWorld(async (w) => {
     const { service, state, updater } = await installedV1ThenPublish(w);
     // The registry would hand over a different manifest than the one classified (a removed stream).
-    w.installBytes.set(digestOf(2), manifestV("2.0.0", (m) => { m.streams = []; }));
+    w.installBytes.set(digestOf(2), manifestV("1.1.0", (m) => { m.streams = []; }));
     const rounds = await updater.runOnce();
     assert.deepEqual(w.fetchedDigests, [digestOf(2)], "the classified manifest is the candidate digest's");
     assert.deepEqual(whys(rounds), ["installed bytes differ from the classified manifest"]);
@@ -1095,9 +1100,9 @@ test("Update all installs only what the classifier would install: a release that
 test("a hold on one release does not stop a newer release: Update all and the console rows read it the same way", () =>
   withWorld(async (w) => {
     const { service, state } = await installedV1ThenPublish(w);
-    await state.mutate(ID, (s) => ({ ...s, held: { at: new Date(w.clock).toISOString(), digest: digestOf(2), fromDigest: digestOf(1), kinds: [], reason: "unknown" as const, version: "2.0.0" } }));
-    w.manifests.set(digestOf(3), manifestV("3.0.0"));
-    w.catalog = [entryFor(3, "3.0.0")];
+    await state.mutate(ID, (s) => ({ ...s, held: { at: new Date(w.clock).toISOString(), digest: digestOf(2), fromDigest: digestOf(1), kinds: [], reason: "unknown" as const, version: "1.1.0" } }));
+    w.manifests.set(digestOf(3), manifestV("1.2.0"));
+    w.catalog = [entryFor(3, "1.2.0")];
     // The console's rule, applied to the very same recorded hold.
     const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
     const contract: {
@@ -1168,11 +1173,11 @@ test("a download that fails before activation still counts as a try", () =>
 test("Update all does not reinstall a data source that was removed after the batch was queued", () =>
   withWorld(async (w) => {
     w.manifests.set(digestOf(1), manifestV("1.0.0"));
-    w.manifests.set(digestOf(2), manifestV("2.0.0"));
+    w.manifests.set(digestOf(2), manifestV("1.1.0"));
     w.catalog = [entryFor(1, "1.0.0")];
     const { service } = build(w, false, true);
     await service.install(ID, digestOf(1));
-    w.catalog = [entryFor(2, "2.0.0")];
+    w.catalog = [entryFor(2, "1.1.0")];
     await service.uninstall(ID); // the owner removes it after the batch row was queued
     const activations = w.activations.length;
     await assert.rejects(service.update(ID, { bulk: true, expectDigest: digestOf(2) }), ConnectorNotInstalledError);
@@ -1222,8 +1227,8 @@ test("a retry that waits for the restored version is released only by a sync on 
     assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.awaitingOldSuccess, true);
     assert.equal((await state.connector(ID)).attempts?.[digestOf(2)]?.restoredDigest, digestOf(1));
     // The owner installs another version by hand; it syncs fine. That says nothing about the restored one.
-    w.manifests.set(digestOf(3), manifestV("3.0.0"));
-    w.catalog = [entryFor(3, "3.0.0")];
+    w.manifests.set(digestOf(3), manifestV("1.2.0"));
+    w.catalog = [entryFor(3, "1.2.0")];
     await service.update(ID);
     assert.equal((await service.status())[0]?.digest, digestOf(3));
     sync(w, "succeeded");
@@ -1268,7 +1273,7 @@ test("an interrupted swap whose manifest could not be registered is finished by 
     await service.update(ID); // activates v2; the process then stops before the phase is written
     const intent: SwapIntent = {
       fromDigest: digestOf(1), kind: "auto", previousSucceeded: { main: true }, replaced, startedAt: new Date(w.clock).toISOString(),
-      toDigest: digestOf(2), toVersion: "2.0.0",
+      toDigest: digestOf(2), toVersion: "1.1.0",
     };
     await state.mutate(ID, (s) => ({ ...s, attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: 1 } }, intent, phase: undefined, previous: undefined }));
     w.failRegister = true;
@@ -1293,7 +1298,7 @@ test("an interrupted swap whose active install cannot be verified is not turned 
     assert.equal(activated.digest, digestOf(2));
     const intent: SwapIntent = {
       fromDigest: digestOf(1), kind: "auto", previousSucceeded: { main: true }, replaced, startedAt: new Date(w.clock).toISOString(),
-      toDigest: digestOf(2), toVersion: "2.0.0",
+      toDigest: digestOf(2), toVersion: "1.1.0",
     };
     await state.mutate(ID, (s) => ({ ...s, attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: 1 } }, intent, phase: undefined, previous: undefined }));
     // After the restart, before any settlement: the queued sync asks whether it may start.
@@ -1367,7 +1372,7 @@ test("well-formed JSON with malformed nested update state refuses an unattended 
     }));
     await assert.rejects(state.connector(ID), AutoUpdateStateUnreadableError);
     await assert.rejects(service.update(ID, { expectDigest: digestOf(2), unattended: {
-      approvedManifest: manifestV("2.0.0"), fromDigest: digestOf(1), previousSucceeded: { main: true },
+      approvedManifest: manifestV("1.1.0"), fromDigest: digestOf(1), previousSucceeded: { main: true },
     } }), AutoUpdateStateUnreadableError);
     assert.equal((await service.status())[0]?.digest, digestOf(1));
   }));
@@ -1378,7 +1383,7 @@ test("a held or failed candidate is reclassified when the installed digest is di
     await withWorld(async (w) => {
       const { state, updater } = await installedV1ThenPublish(w);
       const at = new Date(w.clock).toISOString();
-      const entry = { at, digest: digestOf(2), fromDigest: digestOf(9), version: "2.0.0" };
+      const entry = { at, digest: digestOf(2), fromDigest: digestOf(9), version: "1.1.0" };
       await state.mutate(ID, (before) => ({
         ...before,
         ...(memo === "held" ? { held: { ...entry, kinds: [], reason: "unknown" as const } } : { failedAttempt: entry }),
@@ -1412,4 +1417,76 @@ test("an automatic update never installs one that renames records; the person in
     const { service, updater } = await installedV1ThenPublish(w, renames);
     assert.deepEqual(whys(await updater.runOnce()), ["held"]);
     assert.equal((await service.status())[0]?.digest, digestOf(1));
+  }));
+
+test("what the previous release held or failed to install is judged again once by the new rule; skips stay", () =>
+  withWorld(async (w) => {
+    const { updater, state } = await installedV1ThenPublish(w);
+    const left = { at: null, digest: digestOf(2), fromDigest: digestOf(1), version: "1.1.0" };
+    // As the previous release wrote them: no rule number.
+    await state.mutate(ID, (fresh) => ({
+      ...fresh,
+      failedAttempt: left,
+      held: { ...left, kinds: [], reason: "unknown" },
+      skipped: [{ at: null, digest: digestOf(3), version: "1.2.0" }],
+    }));
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["installed"]);
+    const after = await state.connector(ID);
+    assert.equal(after.held, undefined);
+    assert.equal(after.failedAttempt, undefined);
+    assert.equal(after.skipped?.length, 1);
+  }));
+
+test("a hold records its rule and stands until the rule changes; a new major version is readable by an older server", () =>
+  withWorld(async (w) => {
+    const { updater, state } = await installedV1ThenPublish(w, (m) => {
+      m.version = "2.0.0";
+    });
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["held"]);
+    const held = (await state.connector(ID)).held;
+    // An older server knows `unknown` and ignores the two new keys.
+    assert.equal(held?.reason, "unknown");
+    assert.equal(held?.why, "new_major_version");
+    assert.equal(held?.rule, UPDATE_RULE);
+    await updater.runOnce();
+    assert.equal(w.calls.manifestFetches, 1, "a hold of this rule is not judged again");
+  }));
+
+test("a stream that an update adds and marks off at first stays off for a source that exists", () =>
+  withWorld(async (w) => {
+    initDb(":memory:");
+    try {
+      const { updater } = await installedV1ThenPublish(w, (m) => {
+        m.streams.push({ ...m.streams[0]!, name: "raw_output", selected_by_default: false } as Manifest["streams"][number]);
+      });
+      getDb().prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?)").run(ID, "2026-12-28T00:00:00.000Z");
+      await createSqliteConnectorInstanceStore().upsert({
+        connectorId: ID,
+        connectorInstanceId: "cin_existing",
+        createdAt: "2026-12-28T00:00:00.000Z",
+        displayName: "GitHub",
+        ownerSubjectId: "owner",
+        sourceBinding: { kind: "account" },
+        sourceBindingKey: "one",
+        sourceKind: "account",
+        status: "active",
+        updatedAt: "2026-12-28T00:00:00.000Z",
+      });
+      assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["installed"]);
+      assert.deepEqual([...(await resolveRunSettings({ connectorInstanceId: "cin_existing" })).leftOut], ["raw_output"]);
+    } finally {
+      closeDb();
+    }
+  }));
+
+test("a source whose writer is busy, or a settings write that lost a race, is tried again and spends no try", () =>
+  withWorld(async (w) => {
+    const { updater, state } = await installedV1ThenPublish(w);
+    for (const busy of [new ConnectorInstanceAdmissionError(), new ConfigStaleWriteError(2, 1), new ConnectorInstanceAdmissionError()]) {
+      w.duringInstall = () => Promise.reject(busy);
+      assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
+      assert.equal((await state.connector(ID)).failedAttempt, undefined, busy.name);
+    }
+    w.duringInstall = undefined;
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["installed"]);
   }));

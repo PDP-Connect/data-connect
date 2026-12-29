@@ -10,10 +10,11 @@ export function isAddInstallTier(tier: string | null | undefined): boolean {
   return tier === "supported" || tier === "preview";
 }
 
+/** `runs_here` is the server's mark on a release in development that the switch and this installation allow. */
 export function isAddInstallTarget(
-  release: { readonly latest?: boolean; readonly tier?: string } | null | undefined
+  release: { readonly latest?: boolean; readonly runs_here?: boolean; readonly tier?: string } | null | undefined
 ): boolean {
-  return release?.latest === true && isAddInstallTier(release.tier);
+  return release?.latest === true && (isAddInstallTier(release.tier) || (release.tier === "development" && release.runs_here === true));
 }
 
 /**

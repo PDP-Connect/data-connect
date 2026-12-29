@@ -62,6 +62,7 @@ export function FirstSyncBody({
   resumeAction,
   retryAction,
   retryFailed = false,
+  below,
   preview = false,
 }: {
   preview?: boolean;
@@ -73,6 +74,8 @@ export function FirstSyncBody({
   resumeAction: FormAction;
   retryAction?: FormAction;
   retryFailed?: boolean;
+  /** What the person can do with the source itself, under everything about its sync. */
+  below?: React.ReactNode;
 }) {
   const { askNow, collected, missing, notCopied, progress } = outcome;
   // The page re-renders on its own refresh, so this stays current without a timer.
@@ -136,6 +139,7 @@ export function FirstSyncBody({
             {progress?.runId ? <StopCopying intent="copy" name={name} preview={preview} runId={progress.runId} /> : null}
           </div>
           {outcome.technical ? <TechnicalDetailsLink href={outcome.technical.href} /> : null}
+          {below}
         </div>
       </ConnectTask>
     </div>

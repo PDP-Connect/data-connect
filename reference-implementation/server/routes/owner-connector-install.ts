@@ -12,6 +12,7 @@ import { newestSkipped } from "../connector-install/auto-update-state.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
 import type { DefinitionRemovalPage, DefinitionRemovalRange, RemoveConnectorDefinitionResult } from "../connector-definition-store.ts";
 import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
+import { developmentOffer } from "../connector-install/development-offer.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface Request {
@@ -32,7 +33,7 @@ interface App {
   post: (path: string, ...args: RouteArg<Handler>[]) => App;
 }
 
-function projectCatalogEntry(entry: ConnectorCatalogEntry): Record<string, unknown> {
+function projectCatalogEntry(entry: ConnectorCatalogEntry, runsHere: boolean): Record<string, unknown> {
   // The declared credential kind, when the catalog entry carries one: a package
   // that is not installed yet is named by the same declaration as a registered one.
   const credentialKind = (entry as { credential_kind?: unknown }).credential_kind;
@@ -43,6 +44,7 @@ function projectCatalogEntry(entry: ConnectorCatalogEntry): Record<string, unkno
     ...(entry.published_at ? { published_at: entry.published_at } : {}),
     ...(entry.setup_modality === undefined ? {} : { setup_modality: entry.setup_modality }),
     ...(entry.tier ? { tier: entry.tier } : {}),
+    ...(runsHere ? { runs_here: true } : {}),
     bindings: entry.bindings ?? {},
     connector_id: entry.connector_id,
     connector_key: entry.connector_key,
@@ -86,7 +88,7 @@ async function projectAutoUpdate(service: ConnectorInstallService, caller: strin
         ? { at: state.failedAttempt.at, digest: state.failedAttempt.digest, version: state.failedAttempt.version }
         : null,
       held: state.held
-        ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.reason, version: state.held.version }
+        ? { at: state.held.at, digest: state.held.digest, kinds: state.held.kinds, reason: state.held.why ?? state.held.reason, version: state.held.version }
         : null,
       may_be_cause: state.maybeCause ? { affects_you: ownedBy(state.maybeCause.ownerSubjectIds), at: state.maybeCause.at } : null,
       // `skipped` is the newest skipped release (the one the sentences date); `skipped_digests` is the whole set.
@@ -251,8 +253,9 @@ export function mountOwnerConnectorInstall(
         return;
       }
       if (bounded) { options.service.releaseCatalogView?.(read); }
+      const offered = await developmentOffer();
       res.json({
-        data: view.entries.map(projectCatalogEntry),
+        data: view.entries.map((entry) => projectCatalogEntry(entry, offered(entry))),
         ...(view.fetchedAt ? { fetched_at: view.fetchedAt } : {}),
         fresh: view.fresh,
         ...(view.refused ? { refused: view.refused } : {}),

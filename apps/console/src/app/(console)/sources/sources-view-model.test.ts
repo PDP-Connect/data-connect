@@ -1889,7 +1889,7 @@ test("list schedule words use the schedule mode and interval as plain language",
 });
 
 // DIRECTION.md, “Data sources /sources”: Sync now is absent when the server action belongs elsewhere or is not owner-runnable.
-test("row menu sync follows server action ownership and page routing", () => {
+test("row menu keeps its sync whatever other action the server names, while a start is admitted", () => {
   const base = toSourceInstanceView(summary());
   const menu = (instance: typeof base) => sourceRowMenuItems(instance, false).map((item) => item.label);
   assert.ok(menu(base).includes("Sync now"));
@@ -1906,7 +1906,7 @@ test("row menu sync follows server action ownership and page routing", () => {
       terminal: false,
     },
   };
-  assert.ok(!menu(maintainerAction).includes("Sync now"));
+  assert.ok(menu(maintainerAction).includes("Sync now"));
 
   const signInAction = {
     ...base,
@@ -1920,9 +1920,10 @@ test("row menu sync follows server action ownership and page routing", () => {
       terminal: false,
     },
   };
-  assert.ok(!menu(signInAction).includes("Sync now"));
+  assert.ok(menu(signInAction).includes("Sync now"));
 
-  assert.ok(!menu({ ...base, nextAction: { label: "Wait", actionTarget: null, variant: "fallback" } as never }).includes("Sync now"));
+  assert.ok(menu({ ...base, nextAction: { label: "Wait", actionTarget: null, variant: "fallback" } as never }).includes("Sync now"));
+  assert.ok(!menu({ ...maintainerAction, canStartSync: false }).includes("Sync now"), "no start on offer, no sync");
 });
 
 // DIRECTION.md, “Data sources /sources”: the menu has no system facts or raw server action wording.
@@ -2153,7 +2154,7 @@ test("failed setup guidance stays bound to its own connection", () => {
   assert.equal(failed?.setupFailedForwardStatement, "Finish the work account setup.");
   assert.equal(sibling?.setupFailedForwardStatement, null);
 });
-test("non-owner states get no generic sync action in either the row or menu", () => {
+test("non-owner states keep their own words, and the menu still syncs", () => {
   for (const resolver of ["system_degraded", "blocked_maintainer"] as const) {
     const row = toSourceInstanceView(
       summary({
@@ -2180,7 +2181,7 @@ test("non-owner states get no generic sync action in either the row or menu", ()
       }),
     );
     assert.notEqual(row.statusWords.action?.kind, "sync_now");
-    assert.ok(!sourceRowMenuItems(row).some((item) => item.kind === "sync"));
+    assert.equal(sourceRowMenuItems(row).filter((item) => item.kind === "sync").length, 1);
   }
 });
 

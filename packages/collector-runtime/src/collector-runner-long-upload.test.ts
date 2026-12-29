@@ -6,17 +6,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { acquireCollectorRunLock, collectorRunLockPath } from "./collector-run-lock.ts";
 import type { CollectorOutboxPolicy, CollectorRunConfig } from "./collector-runner.ts";
-import { DEFAULT_COLLECTOR_OUTBOX_POLICY, runCollectorConnector } from "./collector-runner.ts";
+import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox, runCollectorConnector } from "./collector-runner.ts";
+import { captureBlobArtifact } from "./local-device-blob-capture.ts";
+import { LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
 import { LocalDeviceOutbox } from "./local-device-outbox.ts";
 
 const SOURCE_ID = "src-long-upload";
@@ -176,6 +178,58 @@ test("one start goes on sending past the usual time and iterations of one drain 
   assert.equal(taken().length, 40, "nothing was sent twice");
   assert.equal(result.outboxSummary.ready, 0);
   assert.ok(result.flushedState, "the run also commits its position");
+});
+
+test("an upload whose file cannot be looked up does not stop a run from reading and sending", {
+  // Neither Windows nor root refuses the lookup below.
+  skip: process.platform === "win32" || process.getuid?.() === 0,
+}, async (t) => {
+  const { config, queuePath, taken } = await startFixture(t, 3, {});
+  // Its own folder: it must be open again before it can be removed.
+  const spoolRoot = await mkdtemp(join(tmpdir(), "collector-unreadable-upload-"));
+  const spool = new LocalDeviceBlobSpool({ root: spoolRoot });
+  const outbox = new LocalDeviceOutbox({ path: queuePath });
+  t.after(() => outbox.close());
+  const upload = await captureBlobArtifact({
+    connectorId: "fixture-long-upload",
+    content: [Buffer.from("behind a closed directory")],
+    mimeType: "text/plain",
+    outbox,
+    recordKey: "file:1",
+    sourceInstanceId: SOURCE_ID,
+    spool,
+    stream: "attachments",
+  });
+  const shardDir = dirname(spool.pathFor(upload.sha256));
+  await chmod(shardDir, 0o000);
+  t.after(async () => {
+    await chmod(shardDir, 0o700);
+    await rm(spoolRoot, { force: true, recursive: true });
+  });
+  await drainCollectorOutbox({
+    blobUpload: () => Promise.reject(new Error("unexpected upload")),
+    client: {} as Parameters<typeof drainCollectorOutbox>[0]["client"],
+    connectorId: "fixture-long-upload",
+    holderId: "holder-1",
+    outbox,
+    policy: DEFAULT_COLLECTOR_OUTBOX_POLICY,
+    sourceInstanceId: SOURCE_ID,
+    spool,
+  });
+
+  // The run must find the upload still waiting, however long this test takes to reach it.
+  const db = new DatabaseSync(queuePath);
+  db.prepare("UPDATE local_device_outbox SET next_attempt_at = ? WHERE id = ?").run(
+    "9999-01-01T00:00:00.000Z",
+    upload.outboxId
+  );
+  db.close();
+
+  const result = await runCollectorConnector(config);
+
+  assert.equal(taken().length, 3, "the run read its source and sent what it read");
+  assert.ok(result.flushedState, "and committed its position");
+  assert.equal(outbox.get(upload.outboxId)?.status, "ready", "the upload still waits");
 });
 
 test("a start that finds a backlog goes on sending it before it scans", async (t) => {

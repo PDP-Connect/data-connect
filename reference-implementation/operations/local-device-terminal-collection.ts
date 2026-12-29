@@ -18,7 +18,7 @@ import type {
   TerminalRunReceiptLookup,
 } from "../server/stores/terminal-run-commit-store.ts";
 import {
-  commitLegacyTerminalCollection,
+  commitQueuedLegacyTerminalCollection,
   TerminalRunCommitConflictError,
 } from "../server/stores/terminal-run-commit-store.ts";
 
@@ -425,7 +425,7 @@ export async function handleLocalDeviceTerminalCollection(input: {
       status: "succeeded",
     };
     // An identical retry of a stored report is acknowledged without a new revision.
-    const { replayed } = await commitLegacyTerminalCollection({ connectorInstanceId, event, runId });
+    const { replayed } = await commitQueuedLegacyTerminalCollection({ connectorInstanceId, event, runId });
     res.status(replayed ? 200 : 201).json({ ok: true });
   } catch (error) {
     if (error instanceof TerminalRunCommitConflictError) {
