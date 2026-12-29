@@ -120,7 +120,7 @@ import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
 import { clampRecordsPageLimit } from "../connection-id-request.ts";
-import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
+import { type buildRegisteredOwnerSchemaItems, listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
 import { sharedRunPages } from "../connector-run-evidence.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
@@ -641,6 +641,7 @@ export interface MountRsReadContext {
   }) => Promise<unknown>;
   buildOwnerQuerySourceDescriptor: (req: unknown, opts: unknown) => SourceDescriptorLike | null;
   buildOwnerReadGrant: (streamName: string) => GrantLike;
+  buildRegisteredOwnerSchemaItems: typeof buildRegisteredOwnerSchemaItems;
   buildQueryActorContext: (tokenInfo: TokenInfo) => QueryActorContext;
   buildSourceDescriptor: (sourceBinding: unknown) => SourceDescriptorLike;
   buildStreamMetadataEntry: (args: {
@@ -1979,18 +1980,24 @@ function buildOwnerSchemaGetPlan(
       getSourceDescriptor: () => null,
       listConnectorItems: async () => {
         const connectorIds = await ctx.listRegisteredConnectorIds();
-        return Promise.all(
-          connectorIds.map(async (connectorId) => {
-            const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
-            return ctx.buildConnectorSchemaItem({
+        if (!connectionId) {
+          return ctx.buildRegisteredOwnerSchemaItems({
+            connectorIds,
+            describeSource: ctx.buildSourceDescriptor,
+            person,
+            resolveManifest: ctx.resolveRegisteredConnectorManifest,
+          });
+        }
+        return Promise.all(connectorIds.map(async (connectorId) => {
+          const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
+          return ctx.buildConnectorSchemaItem({
             connectionId,
-              manifest,
-              person,
-              source: ctx.buildSourceDescriptor({ id: connectorId, kind: "connector" }),
-              storageBinding: { connector_id: connectorId },
-            });
-          })
-        );
+            manifest,
+            person,
+            source: ctx.buildSourceDescriptor({ id: connectorId, kind: "connector" }),
+            storageBinding: { connector_id: connectorId },
+          });
+        }));
       },
     },
     operationInput,

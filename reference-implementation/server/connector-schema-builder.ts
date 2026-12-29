@@ -13,7 +13,9 @@
  * connector-run-evidence.js, yielding an acyclic B -> A edge.
  */
 
-import { listGrantedConnectionsForStream } from "./connection-identity.ts";
+import { listRunSummariesByConnectorIds } from "../lib/spine.ts";
+import { listGrantedConnectionsForStream, projectBindingForWire } from "./connection-identity.ts";
+import { canonicalConnectorKey } from "./connector-key.ts";
 import { grantFieldNames } from "./readable-fields.ts";
 import {
   getLatestConnectorRunSummary,
@@ -24,8 +26,11 @@ import {
 } from "./connector-run-evidence.ts";
 import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
-import type { PersonScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope } from "./person-scope.ts";
 import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
+import { createRequestConnectorInstanceStore } from "./request-store-factories.ts";
+import { isReadableConnection } from "./stores/connector-instance-store.ts";
+import { readSchemaRecordTimes } from "./stores/schema-record-times.ts";
 import { declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { declaresSemanticFields, listSearchableScopeKeys, withSearchableSemanticFields } from "./search-semantic.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
@@ -656,4 +661,86 @@ export async function buildConnectorDiscoveryItem({
   }
 
   return item;
+}
+
+/** Owner schema across registered connectors. Each manifest read can fail the request independently. */
+export async function buildRegisteredOwnerSchemaItems({
+  person,
+  connectorIds,
+  describeSource,
+  resolveManifest,
+}: {
+  person: PersonScope;
+  connectorIds: readonly string[];
+  describeSource: (source: { id: string; kind: "connector" }) => unknown;
+  resolveManifest: (connectorId: string) => Promise<Record<string, unknown>>;
+}): Promise<Record<string, unknown>[]> {
+  const catalog = await Promise.all(connectorIds.map(async (connectorId) => {
+    const manifest = await resolveManifest(connectorId);
+    const streams = Array.isArray(manifest.streams) ? (manifest.streams as Record<string, unknown>[]) : [];
+    const streamNames = new Set(streams.map((stream) => stream.name as string));
+    return { connectorId, manifest, streams, streamNames };
+  }));
+  if (catalog.length === 0) return [];
+
+  const { personId } = requirePersonScope(person);
+  const store = createRequestConnectorInstanceStore();
+  const connections = new Map<string, NonNullable<ReturnType<typeof projectBindingForWire>>[]>();
+  for (const row of await store.listByOwner(personId)) {
+    if (!isReadableConnection(row)) continue;
+    const wire = projectBindingForWire(row);
+    if (!wire) continue;
+    const group = connections.get(row.connectorId);
+    if (group) group.push(wire);
+    else connections.set(row.connectorId, [wire]);
+  }
+  const inputs = catalog.map(({ connectorId, ...item }) => ({
+    ...item,
+    connectorId,
+    grantedConnections: connections.get(connectorId) ?? [],
+    recordConnectionIds: (connections.get(canonicalConnectorKey(connectorId) ?? connectorId) ?? [])
+      .map((row) => row.connection_id),
+  }));
+
+  // Read the batches in sequence. Read semantic keys last because their
+  // cached fallback can return while a database read is still in progress.
+  const recordTimes = await readSchemaRecordTimes(person, inputs.flatMap(({ recordConnectionIds, streamNames }) =>
+    recordConnectionIds.flatMap((id) => [...streamNames].map((stream) => ({ connector_instance_id: id, stream })))
+  ));
+  const runCandidates = await listRunSummariesByConnectorIds(connectorIds, person, null, { schemaFreshness: true });
+  const scopeKeys = await listSearchableScopeKeys(inputs.flatMap(({ grantedConnections, streams }) =>
+    streams.some(declaresSemanticFields) ? grantedConnections.map((row) => row.connection_id) : []
+  ));
+
+  return inputs.map(({ connectorId, grantedConnections, manifest, recordConnectionIds, streams, streamNames }) => {
+    const candidates = runCandidates.get(connectorId) ?? [];
+    const evidence = {
+      lastRun: candidates[0] ?? null,
+      lastSuccessfulRun: candidates.find(({ status }) => status === "succeeded") ?? null,
+      maximumStalenessSeconds: getMaximumStalenessSeconds(getManifestRefreshPolicy(manifest)),
+    };
+    const instanceIds = grantedConnections.map((row) => row.connection_id);
+    const keys = scopeKeys.filter((row) => instanceIds.includes(row.connector_instance_id));
+    return {
+      object: "connector",
+      source: describeSource({ id: connectorId, kind: "connector" }),
+      stream_count: streams.length,
+      streams: streams.map((declaration) => {
+        const streamName = declaration.name as string;
+        let lastUpdated: string | null = null;
+        for (const id of recordConnectionIds) {
+          const time = recordTimes.get(id)?.get(streamName);
+          if (time && (!lastUpdated || time > lastUpdated)) lastUpdated = time;
+        }
+        return buildStreamMetadataEntry({
+          freshness: buildConnectorAwareFreshness(evidence, lastUpdated),
+          grantedConnections,
+          manifestStream: withSearchableSemanticFields(declaration, keys, instanceIds),
+          manifestStreamNames: streamNames,
+        });
+      }),
+      connector_key: connectorId,
+      connector_id: connectorId,
+    };
+  });
 }

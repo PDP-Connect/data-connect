@@ -30,7 +30,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { buildRegisteredOwnerSchemaItems } from "../server/connector-schema-builder.ts";
+import { mountRsSchema, type MountRsReadContext } from "../server/routes/rs-read.ts";
 import type { ConnectorSchemaItem } from "../operations/rs-schema-get/index.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { ingestRecord } from "../server/records.ts";
@@ -537,6 +541,105 @@ async function seedConnection(instanceId: string, displayName: string, account: 
     }
   );
 }
+
+test("owner schema reports an invalid manifest while another connector read is still blocked", async () => {
+  await withHttpHarness(async () => {
+    let releaseBlocked!: (value: Record<string, unknown>) => void;
+    let signalStarted!: () => void;
+    const blocked = new Promise<Record<string, unknown>>((resolve) => { releaseBlocked = resolve; });
+    const started = new Promise<void>((resolve) => { signalStarted = resolve; });
+    const invalid = new Error("invalid connector manifest");
+    type MountedHandler = (req: unknown, res: unknown) => Promise<unknown>;
+    let handler: MountedHandler | undefined;
+    const context = {
+      buildOwnerQuerySourceDescriptor: () => null,
+      buildQueryActorContext: () => ({}),
+      buildRegisteredOwnerSchemaItems,
+      emitQueryReceived: async () => undefined,
+      ensureRequestId: () => "schema-test",
+      handleError: (_res: unknown, err: unknown) => err,
+      listRegisteredConnectorIds: async () => ["blocked", "invalid"],
+      rejectQuery: (_res: unknown, _req: unknown, _query: unknown, err: unknown) => err,
+      resolveNativeManifest: () => null,
+      resolveNativeStorageBinding: () => null,
+      resolveRegisteredConnectorManifest: async (id: string) => {
+        if (id === "blocked") {
+          signalStarted();
+          return blocked;
+        }
+        await started;
+        throw invalid;
+      },
+      setReferenceTraceId: () => undefined,
+    } as unknown as MountRsReadContext;
+    mountRsSchema({
+      get(path: string, ...handlers: unknown[]) {
+        assert.equal(path, "/v1/schema");
+        handler = handlers.at(-1) as MountedHandler;
+      },
+    } as Parameters<typeof mountRsSchema>[0], context);
+    assert.ok(handler);
+
+    const response = handler({
+      query: {},
+      tokenInfo: { pdpp_token_kind: "owner", subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID },
+    }, {});
+    const timer = new AbortController();
+    try {
+      const result = await Promise.race([response, delay(1500, "blocked", { signal: timer.signal })]);
+      assert.equal(result, invalid, "the blocked manifest must not delay the error");
+    } finally {
+      timer.abort();
+      releaseBlocked({ streams: [] });
+      await response;
+    }
+  }, { manifest: makeLargeManifest({ fieldsPerStream: 1 }) });
+});
+
+test("owner schema batches the record update times as connections are added", async (t) => {
+  await withHttpHarness(async ({ rsUrl, ownerToken }) => {
+    const request = () => fetchJson(schemaUrl(rsUrl), {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    await seedConnection("cin_bulk_first", "First", "first");
+    assert.equal((await request()).status, 200);
+
+    const statement = getDb().prepare("SELECT 1");
+    type ReadStatement = typeof statement & { source: string; iterate: (...params: unknown[]) => unknown };
+    const prototype = Object.getPrototypeOf(statement) as ReadStatement;
+    let reads: number | null = null;
+    // Count record-time reads, excluding unrelated startup and maintenance queries.
+    const recordTimeSql = /\bMAX\(r\.emitted_at\)/i;
+    for (const method of ["all", "get", "iterate"] as const) {
+      const execute = prototype[method];
+      t.mock.method(prototype, method, function (this: ReadStatement, ...params: unknown[]) {
+        if (reads !== null && recordTimeSql.test(this.source)) reads += 1;
+        return Reflect.apply(execute, this, params);
+      });
+    }
+
+    const readSchema = async () => {
+      reads = 0;
+      try {
+        const { body, status } = await request();
+        assert.equal(status, 200);
+        return { connections: effectiveGrantedConnections(body, "stream_0"), reads };
+      } finally {
+        reads = null;
+      }
+    };
+    const one = await readSchema();
+    assert.equal(one.connections.length, 1);
+    await seedConnection("cin_bulk_second", "Second", "second");
+    await seedConnection("cin_bulk_third", "Third", "third");
+    const three = await readSchema();
+    assert.deepEqual(three.connections.map(({ connection_id }) => connection_id), [
+      "cin_bulk_first", "cin_bulk_second", "cin_bulk_third",
+    ]);
+    assert.ok(one.reads > 0);
+    assert.equal(three.reads, one.reads, "adding connections does not add record-time reads");
+  }, { manifest: makeLargeManifest({ fieldsPerStream: 3 }) });
+});
 
 test("view=compact preserves multi-connection identity on granted_connections", async () => {
   await withHttpHarness(

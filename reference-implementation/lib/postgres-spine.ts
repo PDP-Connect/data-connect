@@ -1215,7 +1215,8 @@ async function fetchRowsForSummaries(
   kind: CorrelationKind,
   column: CorrelationColumn,
   ids: string[],
-  subjectId: string | typeof INSTANCE_MAINTENANCE
+  subjectId: string | typeof INSTANCE_MAINTENANCE,
+  schemaFreshness = false
 ): Promise<Map<string, SpineEventRow[]>> {
   if (ids.length === 0) {
     return new Map();
@@ -1227,12 +1228,21 @@ async function fetchRowsForSummaries(
   // scans for status/browser-surface state), so the outer SELECT needs its
   // own explicit ORDER BY the same way the old per-row `ORDER BY event_seq
   // ASC` query did.
-  const ownerFilter = subjectId === INSTANCE_MAINTENANCE ? "" : `AND ${spineOwnerPredicate("$3")}`;
+  const joinOwner = subjectId !== INSTANCE_MAINTENANCE && schemaFreshness;
+  // A selected run can contain many events from one connection. Join its
+  // owner once via the query plan instead of probing the owner per event.
+  const ownerJoin = joinOwner
+    ? "LEFT JOIN connector_instances run_connection ON run_connection.connector_instance_id = spine_events.connector_instance_id"
+    : "";
+  const ownerFilter = subjectId === INSTANCE_MAINTENANCE
+    ? ""
+    : `AND ${spineOwnerPredicate("$3", "spine_events", joinOwner ? "run_connection.owner_subject_id" : undefined)}`;
   const ownerBind = subjectId === INSTANCE_MAINTENANCE ? [] : [subjectId];
-  const head = await postgresQuery<SpineEventRow>(
+  const read = joinOwner ? postgresQueryWithoutJit : postgresQuery;
+  const head = await read<SpineEventRow>(
     `SELECT * FROM (
-       SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_ASC}) AS rn
-       FROM spine_events
+       SELECT spine_events.*, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_ASC}) AS rn
+       FROM spine_events ${ownerJoin}
        WHERE ${column} = ANY($1) ${ownerFilter}
      ) ranked
      WHERE rn <= $2
@@ -1251,28 +1261,25 @@ async function fetchRowsForSummaries(
   // correctness — it's added anyway so every batched query in this function
   // carries the same explicit-ordering discipline, rather than some of them
   // relying on a downstream sort to paper over their own unordered output.
-  const [tail, terminal] = await Promise.all([
-    postgresQuery<SpineEventRow>(
-      `SELECT * FROM (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
-         FROM spine_events
-         WHERE ${column} = ANY($1) ${ownerFilter}
-       ) ranked
-       WHERE rn <= $2
-       ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, SUMMARY_EVENT_TAIL_LIMIT, ...ownerBind]
-    ),
-    postgresQuery<SpineEventRow>(
-      `SELECT * FROM (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
-         FROM spine_events
-         WHERE ${column} = ANY($1) ${ownerFilter} AND event_type = ANY($2::text[])
-       ) ranked
-       WHERE rn <= 10
-       ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, RUN_TERMINAL_EVENT_TYPE_LIST, ...ownerBind]
-    ),
-  ]);
+  const tailSql = `SELECT * FROM (
+     SELECT spine_events.*, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
+     FROM spine_events ${ownerJoin}
+     WHERE ${column} = ANY($1) ${ownerFilter}
+   ) ranked
+   WHERE rn <= $2
+   ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`;
+  const terminalSql = `SELECT * FROM (
+     SELECT spine_events.*, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
+     FROM spine_events ${ownerJoin}
+     WHERE ${column} = ANY($1) ${ownerFilter} AND event_type = ANY($2::text[])
+   ) ranked
+   WHERE rn <= 10
+   ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`;
+  const readTail = () => read<SpineEventRow>(tailSql, [ids, SUMMARY_EVENT_TAIL_LIMIT, ...ownerBind]);
+  const readTerminal = () => read<SpineEventRow>(terminalSql, [ids, RUN_TERMINAL_EVENT_TYPE_LIST, ...ownerBind]);
+  const [tail, terminal] = schemaFreshness
+    ? [await readTail(), await readTerminal()]
+    : await Promise.all([readTail(), readTerminal()]);
 
   return mergeRunEventWindows(ids, [head.rows, tail.rows, terminal.rows], column);
 }
@@ -1997,6 +2004,148 @@ function buildCorrelationAggregateQuery(
   };
 }
 
+async function postgresNewestSourceRuns(
+  ids: readonly string[],
+  person: PersonScope,
+  limit: number
+) {
+  // A recorded connection owner takes precedence over every field on its
+  // events. Seek each owned connection's time index before merging by run ID.
+  // A run outside its connection's window already has enough distinct runs
+  // ahead of it to stay outside the source's window, even after deduplication.
+  // Older unbound events can only change the answer down to the last candidate
+  // of a full owned window. Read time-ordered pages up to that cutoff before
+  // testing ownership, so the planner cannot trade the time index for a sort.
+  // Both scans keep timestamp ties before using the database's run ID order.
+  return postgresQueryWithoutJit<CorrelationAggregateRow & { readonly source_id: string }>(
+    `WITH RECURSIVE sources AS MATERIALIZED (
+       SELECT source.id AS source_id
+       FROM unnest($1::text[]) source(id)
+       WHERE EXISTS (SELECT 1 FROM people WHERE subject_id = $2)
+         AND EXISTS (
+           SELECT 1 FROM spine_events event
+           WHERE event.source_kind = 'connector' AND event.source_id = source.id
+             AND event.run_id IS NOT NULL
+         )
+     ), owned_runs(source_id, connection_id, visited, id, last_at) AS (
+       SELECT source.source_id, connection.connector_instance_id, ARRAY[]::text[], NULL::text, newest.occurred_at
+       FROM sources source
+       JOIN connector_instances connection ON connection.connector_id = source.source_id
+         AND connection.owner_subject_id = $2
+       CROSS JOIN LATERAL (
+         SELECT event.occurred_at FROM spine_events event
+         WHERE event.connector_instance_id = connection.connector_instance_id AND event.run_id IS NOT NULL
+         ORDER BY event.occurred_at DESC, event.event_seq DESC LIMIT 1
+       ) newest
+       UNION ALL
+       SELECT owned.source_id, owned.connection_id, owned.visited || candidate.run_id,
+              candidate.run_id, candidate.occurred_at
+       FROM owned_runs owned
+       CROSS JOIN LATERAL (
+         SELECT tied.run_id, tied.occurred_at
+         FROM (
+           SELECT event.run_id, event.occurred_at FROM spine_events event
+           WHERE event.connector_instance_id = owned.connection_id AND event.run_id IS NOT NULL
+             -- Check source attribution inside the instance index; independent source
+             -- conditions let the planner choose a full source scan and sort again.
+             AND (CASE WHEN event.source_kind = 'connector' THEN event.source_id END) = owned.source_id
+             AND event.run_id <> ALL(owned.visited) AND event.occurred_at <= owned.last_at
+           ORDER BY event.occurred_at DESC FETCH FIRST 1 ROW WITH TIES
+         ) tied
+         ORDER BY tied.run_id ASC LIMIT 1
+       ) candidate
+       WHERE cardinality(owned.visited) < $3
+     ), owned_window AS MATERIALIZED (
+       SELECT source_id, id, last_at
+       FROM (
+         SELECT source_id, id, MAX(last_at) AS last_at,
+                ROW_NUMBER() OVER (PARTITION BY source_id ORDER BY MAX(last_at) DESC, id ASC) AS rank
+         FROM owned_runs WHERE id IS NOT NULL
+         GROUP BY source_id, id
+       ) ranked
+       WHERE rank <= $3
+     ), owned_floor AS (
+       SELECT source_id, MIN(last_at) AS last_at FROM owned_window
+       GROUP BY source_id HAVING COUNT(*) = $3
+     ), legacy_pages(source_id, floor_at, edge_at, first_page, visited, ids, times) AS (
+       SELECT source.source_id, COALESCE(owned_floor.last_at, oldest.occurred_at), newest.occurred_at,
+              true, ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[]
+       FROM sources source
+       LEFT JOIN owned_floor USING (source_id)
+       CROSS JOIN LATERAL (
+         SELECT event.occurred_at FROM spine_events event
+         WHERE event.source_kind = 'connector' AND event.source_id = source.source_id
+         ORDER BY event.occurred_at DESC LIMIT 1
+       ) newest
+       LEFT JOIN LATERAL (
+         SELECT event.occurred_at FROM spine_events event
+         WHERE event.source_kind = 'connector' AND event.source_id = source.source_id
+         ORDER BY event.occurred_at ASC LIMIT 1
+       ) oldest ON owned_floor.last_at IS NULL
+       UNION ALL
+       SELECT source.source_id, source.floor_at, page.edge_at, false, source.visited || page.ids, page.ids, page.times
+       FROM legacy_pages source
+       CROSS JOIN LATERAL (
+         WITH page AS MATERIALIZED (
+           SELECT event.run_id, event.occurred_at, event.source_kind, event.source_id, event.connector_instance_id,
+                  event.subject_id, event.grant_id, event.actor_type, event.actor_id
+           FROM spine_events event
+           WHERE event.source_kind = 'connector' AND event.source_id = source.source_id
+             AND event.occurred_at >= source.floor_at AND event.occurred_at <= source.edge_at
+             AND (source.first_page OR event.occurred_at < source.edge_at)
+           ORDER BY event.occurred_at DESC FETCH FIRST 128 ROWS WITH TIES
+         ), visible AS (
+           SELECT event.run_id, MAX(event.occurred_at) AS last_at
+           FROM page event
+           LEFT JOIN connector_instances connection ON connection.connector_instance_id = event.connector_instance_id
+           WHERE event.source_kind = 'connector' AND event.source_id = source.source_id
+             AND event.run_id IS NOT NULL AND event.run_id <> ALL(source.visited)
+             -- An event may predate its connection row or carry a mismatched source ID.
+             AND (connection.owner_subject_id IS NULL OR connection.connector_id <> source.source_id)
+             AND ${spineOwnerPredicate("$2", "event", "connection.owner_subject_id")}
+           GROUP BY event.run_id
+           ORDER BY last_at DESC, event.run_id ASC LIMIT $3
+         )
+         SELECT (SELECT MIN(occurred_at) FROM page) AS edge_at,
+                COALESCE(ARRAY_AGG(run_id ORDER BY last_at DESC, run_id ASC), ARRAY[]::text[]) AS ids,
+                COALESCE(ARRAY_AGG(last_at ORDER BY last_at DESC, run_id ASC), ARRAY[]::text[]) AS times
+         FROM visible
+       ) page
+       WHERE cardinality(source.visited) < $3 AND page.edge_at IS NOT NULL
+         AND (source.first_page OR source.edge_at > source.floor_at)
+     ), candidates AS (
+       SELECT source_id, id, last_at FROM owned_window
+       UNION ALL
+       SELECT source_id, run.id, run.last_at
+       FROM legacy_pages CROSS JOIN LATERAL unnest(ids, times) run(id, last_at)
+     ), newest AS (
+       SELECT source_id, id, last_at
+       FROM (
+         SELECT source_id, id, MAX(last_at) AS last_at,
+                ROW_NUMBER() OVER (PARTITION BY source_id ORDER BY MAX(last_at) DESC, id ASC) AS rank
+         FROM candidates GROUP BY source_id, id
+       ) ranked
+       WHERE rank <= $3
+     )
+     SELECT newest.source_id, newest.id, totals.first_at, newest.last_at, totals.event_count
+     FROM newest
+     CROSS JOIN LATERAL (
+       WITH ownership AS MATERIALIZED (
+         SELECT event.connector_instance_id, event.subject_id, event.grant_id, event.actor_type, event.actor_id,
+                MIN(event.occurred_at) AS first_at, COUNT(*) AS n
+         FROM spine_events event
+         WHERE event.source_kind = 'connector' AND event.source_id = newest.source_id
+           AND event.run_id = newest.id
+         GROUP BY event.connector_instance_id, event.subject_id, event.grant_id, event.actor_type, event.actor_id
+       )
+       SELECT MIN(event.first_at) AS first_at, SUM(event.n)::int AS event_count
+       FROM ownership event WHERE ${spineOwnerPredicate("$2", "event")}
+     ) totals
+     ORDER BY newest.source_id ASC, newest.last_at DESC, newest.id ASC`,
+    [[...ids], requirePersonScope(person).personId, limit]
+  );
+}
+
 async function loadCorrelationAggregates(
   column: CorrelationColumn,
   filters: SpineCorrelationFilters,
@@ -2112,18 +2261,23 @@ export async function postgresListSpineCorrelations(
  */
 export async function postgresListRunSummariesByConnectorIds(
   connectorIds: readonly string[],
-  subjectId: string,
-  status: string | null
+  person: PersonScope,
+  status: string | null,
+  options: { schemaFreshness?: boolean } = {}
 ): Promise<Map<string, Summary[]>> {
+  const { personId: subjectId } = requirePersonScope(person);
   const ids = [...new Set(connectorIds.filter((id) => typeof id === "string" && id.length > 0))];
   const byConnector = new Map<string, Summary[]>(ids.map((id) => [id, []]));
   if (ids.length === 0) {
     return byConnector;
   }
-  // Mirrors postgresListSpineCorrelations: fetch its 64-row page plus one
-  // lookahead candidate for EACH requested status before projecting it.
-  const limit = 65;
-  const aggregates = await postgresQuery<CorrelationAggregateRow & { readonly source_id: string }>(
+  // Schema inspects the four candidates of its former limit-one status
+  // read. Unlike the longer list, it filters status after ranking.
+  const schemaCandidates = options.schemaFreshness
+    ? await postgresNewestSourceRuns(ids, person, 4)
+    : null;
+  // The longer list gets its 64-row page plus one lookahead candidate.
+  const aggregates = schemaCandidates ?? await postgresQuery<CorrelationAggregateRow & { readonly source_id: string }>(
     `WITH candidate_runs AS (
        SELECT DISTINCT run_id
        FROM spine_events
@@ -2153,13 +2307,14 @@ export async function postgresListRunSummariesByConnectorIds(
      FROM ranked
      WHERE rn <= $4
      ORDER BY source_id ASC, last_at DESC, id ASC`,
-    [ids, RUN_TERMINAL_EVENT_TYPE_LIST, status, limit, subjectId]
+    [ids, RUN_TERMINAL_EVENT_TYPE_LIST, status, 65, subjectId]
   );
   const eventsById = await fetchRowsForSummaries(
     "run",
     "run_id",
     aggregates.rows.map((row) => row.id),
-    subjectId
+    subjectId,
+    options.schemaFreshness
   );
   const summaries = await summarizeCorrelations(
     aggregates.rows.map((row) => ({ aggregate: row, id: row.id, rows: eventsById.get(row.id) || [] })),

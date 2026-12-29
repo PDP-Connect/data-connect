@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { personScopeFromBearer } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import test from "node:test";
 import {
@@ -133,10 +134,19 @@ test("Postgres page-batched succeeded runs retain an older success behind 70 new
       source_kind: "connector",
       status: "succeeded",
     });
-    const succeeded = await listRunSummariesByConnectorIds([connectorId], "owner_local", "succeeded");
+    const person = personScopeFromBearer({ subject_id: "owner_local" });
+    const succeeded = await listRunSummariesByConnectorIds([connectorId], person, "succeeded");
     assert.deepEqual(
       (succeeded.get(connectorId) ?? []).map((summary) => [summary.run_id, summary.status]),
       [["run_old_success", "succeeded"]]
+    );
+    const schemaRuns = await listRunSummariesByConnectorIds([connectorId], person, null, {
+      schemaFreshness: true,
+    });
+    assert.deepEqual(
+      schemaRuns.get(connectorId)?.map(({ run_id, status }) => [run_id, status]),
+      [69, 68, 67, 66].map((index) => [`run_new_failed_${index}`, "failed"]),
+      "schema applies its original four-run window before looking for a success"
     );
   } finally {
     await postgresQuery("DELETE FROM spine_events WHERE source_id = $1", [connectorId]).catch(() => undefined);

@@ -4,9 +4,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { createConnectorInstallStore, readActiveConnectorManifest } from "../server/connector-install/index.ts";
+
 import {
 	CLIENT_A,
 	CLIENT_B,
+	CONNECTOR_ID,
 	INTERNAL_A,
 	OWNER_A,
 	INTERNAL_B,
@@ -143,6 +146,25 @@ test("the stream list has one row per stream, takes the handle as a selector, an
 });
 
 // Every app-facing read of the list family, scanned whole: body and headers, raw, percent-decoded and base64-decoded.
+test("owner schema preserves the installed manifest's field order", async (t) => {
+	const fx = await makeFixture(t, { installedDeclaration: "active" });
+	const installed = await readActiveConnectorManifest(createConnectorInstallStore(), CONNECTOR_ID);
+	const installedStreams = installed?.streams as { name: string; schema: { properties: Record<string, unknown> } }[] | undefined;
+	const declared = installedStreams?.find(({name}) => name === "top_artists");
+	assert.ok(declared);
+	const fields = Object.keys(declared.schema.properties);
+	const jsonbOrder = [...fields].sort((a, b) => a.length - b.length || a.localeCompare(b));
+	assert.notDeepEqual(fields, jsonbOrder, "the installed declaration must distinguish authored order from table order");
+
+	const reply = await fx.owner("/v1/schema?stream=top_artists");
+	assert.equal(reply.status, 200, reply.text);
+	const connectors = reply.body.connectors as { streams: { schema: { properties: Record<string, unknown> }; field_capabilities: object }[] }[];
+	const stream = connectors[0]?.streams[0];
+	assert.ok(stream);
+	assert.equal(JSON.stringify(stream.schema), JSON.stringify(declared.schema));
+	assert.deepEqual(Object.keys(stream.field_capabilities), fields);
+});
+
 test("no app-facing read of the list family shows a stored id", async (t) => {
 	const fx = await makeFixture(t);
 	const failures: string[] = [];
