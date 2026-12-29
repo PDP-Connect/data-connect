@@ -130,11 +130,19 @@ function str(v: unknown, max: number): string | undefined {
   if (!s) {
     return;
   }
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  if (s.length <= max) return s;
+  // Keep the existing length bound without cutting one displayed character
+  // (including a surrogate pair, combining mark or joined emoji) in half.
+  let end = 0;
+  for (const { index, segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)) {
+    if (index + segment.length > max - 1) break;
+    end = index + segment.length;
+  }
+  return `${s.slice(0, end)}…`;
 }
 
 // Neutral number formatting for an amount-ROLE field that declares no currency TYPE.
-// Locale-pinned (en-US grouping) so SSR and client agree and tests can pin it.
+// Use the caller’s language, keeping en-US as the default.
 const NUMBER_FMT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 
 /**
@@ -164,12 +172,12 @@ function extractAmountForField(
   // No declared currency type → neutral number, NOT dollars and NOT magnitude-scaled.
   // The old `Math.abs(v) > 10_000 ? v / 1000 : v` heuristic mis-rendered a real
   // $12,001 as "$12.00"; it is deleted. `positive` still tints the slot by sign.
-  return { positive: v >= 0, text: formatNeutralNumber(v) };
+  return { positive: v >= 0, text: formatNeutralNumber(v, language) };
 }
 
 /** Render a number as a neutral, locale-grouped string (e.g. `12001` → "12,001"). */
-function formatNeutralNumber(n: number): string {
-  return NUMBER_FMT.format(n);
+function formatNeutralNumber(n: number, language: string): string {
+  return (language === "en-US" ? NUMBER_FMT : new Intl.NumberFormat(language, { maximumFractionDigits: 4 })).format(n);
 }
 
 // NOTE: the field-name role heuristic lists (TITLE_FIELDS / BODY_FIELDS / etc.) were
@@ -235,18 +243,17 @@ function genericValue(v: unknown): string | undefined {
   return str(v, GENERIC_VALUE_MAX);
 }
 
-// 24h or 12h clock fragment, optionally a range. Locale-pinned UTC formatting
-// so SSR and client agree and tests can pin it.
+// 24h or 12h clock fragment in the supplied language; keep the UTC frame.
 /**
  * Format the time value of the DECLARED `event-time` field. Never guesses the time
  * from `start`/`end`/`when` field names (end-review P0: event time is the
  * declared event-time role, not a name guess). Returns undefined when the field is
  * not a readable date-time.
  */
-function extractEventTimeFromField(data: RecordData, field: string): string | undefined {
+function extractEventTimeFromField(data: RecordData, field: string, language: string): string | undefined {
   const v = data[field];
   const time = readStoredTime(typeof v === "string" || typeof v === "number" ? v : null);
-  if (time.kind === "instant" || time.kind === "wall-time") return formatReadTime(time, "UTC", "en-US");
+  if (time.kind === "instant" || time.kind === "wall-time") return formatReadTime(time, "UTC", language);
   return undefined;
 }
 
@@ -299,13 +306,13 @@ function buildMessagePreview(data: RecordData, roles?: DeclaredFieldRoles): Reco
   return { author, body, kind: "message", title };
 }
 
-function buildEventPreview(data: RecordData, roles?: DeclaredFieldRoles): RecordPreview | null {
+function buildEventPreview(data: RecordData, roles: DeclaredFieldRoles | undefined, language: string): RecordPreview | null {
   const titleField = roles ? fieldForRole(roles, "primary-title") : undefined;
   const title = roleValue(data, roles, "primary-title", 80);
   // Event time only from the declared `event-time` field — never guessed from
   // `start`/`end`/etc.
   const eventTimeField = roles ? fieldForRole(roles, "event-time") : undefined;
-  const eventTime = eventTimeField ? extractEventTimeFromField(data, eventTimeField) : undefined;
+  const eventTime = eventTimeField ? extractEventTimeFromField(data, eventTimeField, language) : undefined;
   const body = roleValue(data, roles, "secondary", 80);
   const author = roleValue(data, roles, "actor", 32);
   if (!(title || eventTime)) {
@@ -638,7 +645,7 @@ function buildRoleBackedPreview(
     case "message":
       return buildMessagePreview(data, roles);
     case "event":
-      return buildEventPreview(data, roles);
+      return buildEventPreview(data, roles, language);
     case "titled":
       return buildTitledPreview(data, roles);
     default:

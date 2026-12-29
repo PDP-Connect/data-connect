@@ -3868,6 +3868,7 @@ export function ExploreCanvas({
 
       {/* ── Record inspector (shared) ── */}
       <RecordInspector
+        language={language}
         record={feedStateOnly ? null : data.peek}
         recordHref={!feedStateOnly && data.peek?.readUrl ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
         relationships={peekRelationships}

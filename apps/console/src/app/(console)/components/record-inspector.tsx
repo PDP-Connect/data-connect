@@ -35,6 +35,7 @@ export interface RecordInspectorRelationships {
 }
 
 export interface RecordInspectorProps {
+  language?: string;
   /** Labels the source's manifest declares, by field name. */
   fieldLabels?: Readonly<Record<string, string>>;
   /** What the stream is called ("Your owned games"); names the kind the link opens. */
@@ -204,7 +205,7 @@ function BlobAffordanceView({
   );
 }
 
-export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSchemaTypes = {}, hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
+export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSchemaTypes = {}, language = "en-US", hiddenBodyFields = [], record, relationships, streamRecordsHref, recordHref }: RecordInspectorProps) {
   if (!record) {
     return null;
   }
@@ -231,7 +232,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   );
   const readableBody = Object.fromEntries(
     Object.entries(visibleBody).map(([name, value]) => {
-      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], shownBody);
+      const formatted = formatRecordFieldValue(value, name, declaredTypes[name], fieldSchemaTypes[name], shownBody, language);
       return [name, formatted?.kind === "plain" ? formatted.text : value];
     })
   );
@@ -257,7 +258,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
         {record.error ? (
           <p className="rr-x-warn__msg">{COULD_NOT_BE_LOADED} <TryAgain /></p>
         ) : (
-          <RecordBody blobAffordance={blob ?? undefined} context={shownBody} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
+          <RecordBody blobAffordance={blob ?? undefined} context={shownBody} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} language={language} stream={record.stream} />
         )}
         {withheld.length > 0 ? <p>Some fields are hidden because this view does not allow access to them.</p> : null}
         {blob ? <BlobAffordanceView affordance={blob} mimeType={blobMime} /> : null}
