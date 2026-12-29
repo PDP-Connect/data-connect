@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -3789,6 +3789,123 @@ test("a pass that fails after its pre-scan drain delivered an earlier gap leaves
     await server.close();
   }
   assert.equal(statusFor(path).terminal_coverage.verdict, "unadmitted");
+});
+
+/** A server that takes a run's first request and never answers, so the run stays at work until it is killed. */
+async function startSilentServer(): Promise<{ close: () => Promise<void>; requested: () => Promise<void>; url: string }> {
+  let asked: () => void = () => undefined;
+  const server = createServer(() => asked());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  return {
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+    requested: () =>
+      new Promise((resolve) => {
+        asked = resolve;
+      }),
+    url: `http://127.0.0.1:${address.port}`,
+  };
+}
+
+/** A run of `src-1` in a process of its own, at work when this returns. */
+async function startRunProcess(
+  server: Awaited<ReturnType<typeof startSilentServer>>,
+  queuePath: string
+): Promise<{ kill: () => Promise<void> }> {
+  const runner = new URL("../../collector-runtime/src/collector-runner.ts", import.meta.url).href;
+  const config = refusedStatePassConfig(server.url, queuePath, "run-killed");
+  const requested = server.requested();
+  const child = spawn(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "--eval",
+      `const { runCollectorConnector } = await import(${JSON.stringify(runner)});
+       await runCollectorConnector(${JSON.stringify(config)});`,
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] }
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  await Promise.race([
+    requested,
+    exited.then(() => Promise.reject(new Error(`the run ended before it called the server: ${stderr}`))),
+  ]);
+  return {
+    kill: async () => {
+      child.kill("SIGKILL");
+      await exited;
+    },
+  };
+}
+
+test("a source whose later runs were all killed is not reported as collected, and a run at work is not a failure", async () => {
+  const path = await tempOutboxPath();
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    acknowledgeTerminalCoverage(outbox, {
+      id: "terminal-run-a",
+      stores: [{ store: "local_files", status: "collected" }],
+    });
+    outbox.noteReading("src-1", "complete", true);
+  } finally {
+    outbox.close();
+  }
+
+  const server = await startSilentServer();
+  try {
+    const first = await startRunProcess(server, path);
+    try {
+      assert.equal(statusFor(path).lifecycle_state, "reported_collected", "an ordinary run is at work");
+    } finally {
+      await first.kill();
+    }
+    const status = statusFor(path);
+    assert.equal(status.terminal_coverage.verdict, "unadmitted", "the run that was killed did not read the source");
+    assert.equal(status.lifecycle_state, "coverage_incomplete");
+    const doctor = buildLocalOutboxDoctor(status);
+    assert.equal(doctor.checks.terminal_coverage, "warn");
+    const text = (doctor.remediation ?? []).join("\n");
+    assert.match(text, /has not been read to its end since/);
+    assert.match(text, /run --connection-id <id>/);
+    assert.doesNotMatch(text, /failed uploads|local-collector recover/);
+
+    const second = await startRunProcess(server, path);
+    try {
+      assert.equal(statusFor(path).terminal_coverage.verdict, "unadmitted", "not until a run has read the source");
+    } finally {
+      await second.kill();
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("a run that was skipped or stopped at its limit leaves the earlier report unadmitted", async () => {
+  for (const state of ["limited", "skipped", "incomplete"] as const) {
+    const path = await tempOutboxPath();
+    const outbox = new LocalDeviceOutbox({ path });
+    try {
+      acknowledgeTerminalCoverage(outbox, {
+        id: "terminal-run-a",
+        stores: [{ store: "local_files", status: "collected" }],
+      });
+      outbox.noteReading("src-1", state, false);
+    } finally {
+      outbox.close();
+    }
+    assert.equal(statusFor(path).terminal_coverage.verdict, "unadmitted", state);
+  }
 });
 
 /**

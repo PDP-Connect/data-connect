@@ -330,6 +330,32 @@ test("a killed run leaves no lock behind, and another source of the same queue i
   lock.release();
 });
 
+test("a look at the run lock, as status takes it, does not make a starting run give up", async (t) => {
+  const { queuePath } = await startFixture(t, 1, {});
+  acquireCollectorRunLock(queuePath, SOURCE_ID)?.release();
+  const reader = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import { DatabaseSync } from "node:sqlite";
+       const lock = new DatabaseSync(${JSON.stringify(collectorRunLockPath(queuePath, SOURCE_ID))}, { readOnly: true });
+       lock.exec("BEGIN");
+       lock.prepare("SELECT count(*) FROM sqlite_schema").get();
+       process.stdout.write("reading");
+       setTimeout(() => lock.close(), 50);`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] }
+  );
+  t.after(() => reader.kill("SIGKILL"));
+  await once(reader.stdout, "data");
+
+  const lock = acquireCollectorRunLock(queuePath, SOURCE_ID);
+
+  assert.ok(lock, "the look ends, and the run takes the lock");
+  lock.release();
+});
+
 test("a long wait the server names also holds for the next start, and for rows it never saw", async (t) => {
   const { batches, config, server } = await startFixture(t, 12, {
     drainBatchSize: 2,

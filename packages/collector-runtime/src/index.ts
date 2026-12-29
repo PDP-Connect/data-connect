@@ -49,6 +49,7 @@ export {
   COLLECTOR_PROTOCOL_HEADER,
   COLLECTOR_PROTOCOL_VERSION,
 } from "./collector-protocol.ts";
+export { isCollectorRunActive } from "./collector-run-lock.ts";
 export {
   buildCollectorStartMessage,
   COLLECTION_SCOPE_STATE_KEY,

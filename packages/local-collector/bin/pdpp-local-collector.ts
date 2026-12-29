@@ -91,6 +91,7 @@ import {
   enrollCollector,
   getBundledConnectorFrom,
   hashCanonicalJson,
+  isCollectorRunActive,
   isMainModule,
   type LocalCollectorLifecycleState,
   LocalDeviceClient,
@@ -1720,8 +1721,9 @@ export interface LocalOutboxStatusOutput {
    *   the runtime accounting shows outstanding debt.
    * - `unadmitted`: the lane holds open outbox work (queued, leased or
    *   dead-lettered), or a failure gap no complete run has recovered, so the
-   *   latest run has not reached a durable terminal commit. The acknowledged
-   *   verdict above does not stand for that run.
+   *   latest run has not reached a durable terminal commit; or a run started
+   *   and the source has not been read to its end since (`unfinished_read`).
+   *   The acknowledged verdict above does not stand for that run.
    * - `not_current`: acknowledged for another release, or with no release
    *   binding, or this device selects no release. Says nothing about
    *   completeness, so it is never read as `incomplete`.
@@ -1744,6 +1746,11 @@ export interface LocalOutboxStatusOutput {
     collection_boundary: string | null;
     verdict: "reported_collected" | "incomplete" | "unadmitted" | "not_current" | "no_evidence";
   };
+  /**
+   * Present when the source has not been read to its end since `since`: a run was stopped or killed, failed, was
+   * skipped or reached its limit. Absent while the only unfinished read is the one a run is at work on.
+   */
+  unfinished_read?: { since: string; state: "limited" | "skipped" | "incomplete" };
   db: {
     configured: boolean;
     exists: boolean;
@@ -1917,7 +1924,7 @@ export function inspectLocalOutboxStatus(
   const exists = existsSync(dbPath);
   const inspection = exists
     ? readOutboxInspection(dbPath, options.sourceInstanceId)
-    : { failedRun: null, openGaps: 0, summary: emptyOutboxSummary(), terminalCoverage: null };
+    : { failedRun: null, openGaps: 0, summary: emptyOutboxSummary(), terminalCoverage: null, unfinishedRead: null };
   const { summary } = inspection;
   const outboxLifecycleState = deriveLocalCollectorLifecycleState({ summary });
   const selectedRelease =
@@ -1926,13 +1933,17 @@ export function inspectLocalOutboxStatus(
       : deps.selectedRelease !== undefined
         ? deps.selectedRelease
         : selectedCollectionRelease(options.connector);
-  // Open work for the lane (queued, leased or dead-lettered), and any gap still
-  // open for it, is work the acknowledged receipt does not account for: the
+  // Open work for the lane (queued, leased or dead-lettered), any gap still
+  // open for it, and a read that did not reach its end are work the acknowledged
+  // receipt does not account for: the
   // latest run has not reached a durable terminal commit that recovered its
   // failures. A delivered gap counts, because only a complete run's recovery
   // closes it. Open work keeps the outbox lifecycle non-idle; on a drained lane,
   // an unrecovered gap maps to `coverage_incomplete` below.
-  const latestRunOpen = summary.ready + summary.leased + summary.deadLetter > 0 || inspection.openGaps > 0;
+  const latestRunOpen =
+    summary.ready + summary.leased + summary.deadLetter > 0 ||
+    inspection.openGaps > 0 ||
+    inspection.unfinishedRead !== null;
   const terminalVerdict = terminalCoverageVerdict(inspection.terminalCoverage, selectedRelease, latestRunOpen);
   const lifecycleState =
     options.sourceInstanceId && outboxLifecycleState === "healthy_idle"
@@ -1962,6 +1973,7 @@ export function inspectLocalOutboxStatus(
       path: dbPath,
     },
     ...(inspection.failedRun ? { failed_run: inspection.failedRun } : {}),
+    ...(inspection.unfinishedRead ? { unfinished_read: inspection.unfinishedRead } : {}),
     deployment_posture: deploymentPosture,
     lifecycle_state: lifecycleState,
     outbox: {
@@ -2167,9 +2179,16 @@ export function buildLocalOutboxDoctor(
   }
   // A failed run explains an unadmitted verdict on its own; the general text would name uploads that do not exist.
   if (checks.terminal_coverage === "warn" && !(failedRun && status.terminal_coverage.verdict === "unadmitted" && !staleScope)) {
+    // With nothing waiting to be sent, the unfinished read is what stands in the way.
+    const unfinishedRead =
+      status.outbox.counts.pending + status.outbox.counts.leased + status.outbox.counts.dead_letter === 0
+        ? status.unfinished_read
+        : undefined;
     remediation.push(
       staleScope
         ? "The latest acknowledged terminal verdict belongs to an older collection boundary. Re-run against the active scope before treating this lane's collection report as current."
+        : status.terminal_coverage.verdict === "unadmitted" && unfinishedRead
+          ? `The source has not been read to its end since ${unfinishedRead.since}: a later run was stopped, failed or reached its limit first, so the last acknowledged verdict does not stand for it. It will once a run finishes reading the source: \`${collectorCommand("run --connection-id <id>")}\`.`
         : status.terminal_coverage.verdict === "unadmitted"
           ? `The latest run has not reached the server: its waiting, trying-again or failed uploads are still open, or a failure gap is not yet recovered, so the last acknowledged verdict does not stand for it. Let the next complete run drain the queue and recover the gap, or resolve failed uploads with \`${collectorCommand("recover")}\`.`
           : status.terminal_coverage.verdict === "not_current"
@@ -4300,6 +4319,7 @@ interface LocalOutboxInspection {
    */
   openGaps: number;
   summary: LocalDeviceOutboxSummary;
+  unfinishedRead: LocalOutboxStatusOutput["unfinished_read"] | null;
   terminalCoverage: {
     asOf: NonNullable<ReturnType<LocalDeviceOutbox["latestTerminalCoverageReceipt"]>>["asOf"];
     collectionBoundary: string;
@@ -4361,17 +4381,37 @@ function readOutboxInspection(path: string, sourceInstanceId: string | undefined
   try {
     const summary = outbox.summary(sourceInstanceId ? { sourceInstanceId } : {});
     if (!sourceInstanceId) {
-      return { failedRun: null, openGaps: 0, summary, terminalCoverage: null };
+      return { failedRun: null, openGaps: 0, summary, terminalCoverage: null, unfinishedRead: null };
     }
     return {
       failedRun: readFailedRun(outbox, sourceInstanceId),
       openGaps: outbox.countOpenGaps({ sourceInstanceId }),
       summary,
       terminalCoverage: outbox.latestTerminalCoverageReceipt({ sourceInstanceId }),
+      unfinishedRead: readUnfinishedRead(outbox, path, sourceInstanceId),
     };
   } finally {
     outbox.close();
   }
+}
+
+function readUnfinishedRead(
+  outbox: LocalDeviceOutbox,
+  path: string,
+  sourceInstanceId: string
+): LocalOutboxInspection["unfinishedRead"] {
+  const reading = outbox.readingDiagnostics(sourceInstanceId);
+  if (!reading || reading.state === "complete") {
+    return null;
+  }
+  // A run notes its read as unfinished until it ends. While it is at work, and no run before it left the source
+  // unfinished, that is no failure.
+  if (!outbox.runFoundReadUnfinished(sourceInstanceId) && isCollectorRunActive(path, sourceInstanceId)) {
+    return null;
+  }
+  // The run may have ended since the first look.
+  const latest = outbox.readingDiagnostics(sourceInstanceId);
+  return latest && latest.state !== "complete" ? { since: latest.state_since, state: latest.state } : null;
 }
 
 function readFailedRun(outbox: LocalDeviceOutbox, sourceInstanceId: string): LocalOutboxInspection["failedRun"] {

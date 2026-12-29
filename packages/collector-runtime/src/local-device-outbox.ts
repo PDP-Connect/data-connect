@@ -863,6 +863,33 @@ export class LocalDeviceOutbox {
     };
   }
 
+  /**
+   * A run starts, holding the source's lock. Until it reads to the end, the last complete read must not speak for the
+   * source, also when the process is killed. A read that was already unfinished keeps its state: only a new read
+   * changes it, and that it was unfinished is kept beside it (see {@link runFoundReadUnfinished}).
+   */
+  noteRunStart(sourceInstanceId: string): void {
+    this.#db
+      .prepare(`INSERT INTO local_device_reading_state
+      (source_instance_id, state, state_since, unfinished_before_run) VALUES (?, 'incomplete', ?, 0)
+      ON CONFLICT(source_instance_id) DO UPDATE SET
+      unfinished_before_run = local_device_reading_state.state != 'complete',
+      state_since = CASE WHEN local_device_reading_state.state = 'complete'
+        THEN excluded.state_since ELSE local_device_reading_state.state_since END,
+      state = CASE WHEN local_device_reading_state.state = 'complete'
+        THEN excluded.state ELSE local_device_reading_state.state END
+      `)
+      .run(sourceInstanceId, this.#now());
+  }
+
+  /** Whether the latest run to start found the source's read already unfinished. */
+  runFoundReadUnfinished(sourceInstanceId: string): boolean {
+    const row = this.#db
+      .prepare("SELECT unfinished_before_run FROM local_device_reading_state WHERE source_instance_id = ?")
+      .get(sourceInstanceId);
+    return isRecord(row) && row.unfinished_before_run === 1;
+  }
+
   noteReading(
     sourceInstanceId: string,
     state: HeartbeatReadingDiagnostics["state"],
@@ -1990,6 +2017,7 @@ export class LocalDeviceOutbox {
       source_instance_id TEXT PRIMARY KEY, refused INTEGER NOT NULL
     )`);
     // Not a version of its own: a v7 collector that does not know these columns leaves them as they are.
+    this.#addMissingColumns("local_device_reading_state", [["unfinished_before_run", "INTEGER"]]);
     this.#addMissingColumns("local_device_delivery_destination", [
       ["run_id", "TEXT"],
       ["run_sequence", "INTEGER"],

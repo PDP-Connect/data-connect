@@ -75,6 +75,7 @@ export {
   enrollCollector,
   evaluatePlacement,
   hashCanonicalJson,
+  isCollectorRunActive,
   LOCAL_COLLECTOR_LIFECYCLE_STATES,
   type LocalCollectorLifecycleInput,
   type LocalCollectorLifecycleState,
