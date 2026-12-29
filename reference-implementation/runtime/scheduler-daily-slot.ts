@@ -35,9 +35,17 @@ export interface DailySlotStart {
   readonly failureClass: string;
 }
 
+// 0.22.0 rejects counts over seven and stops at seven. Leave one try
+// available on rollback while keeping the true count for this scheduler.
+export function storedDailySlotStart(marker: DailySlotStart) {
+  return marker.count < DAILY_SLOT_LIMIT ? marker :
+    { ...marker, count: DAILY_SLOT_LIMIT - 1, retryCount: marker.count };
+}
+
 export function readDailySlotStart(value: unknown): DailySlotStart | null {
   if (!value || typeof value !== "object") return null;
-  const { count, at, failureClass } = value as Partial<DailySlotStart>;
+  const { count: legacyCount, at, failureClass, retryCount } = value as Partial<DailySlotStart> & { retryCount?: unknown };
+  const count = retryCount ?? legacyCount;
   return typeof count === "number" && Number.isSafeInteger(count) && count >= 1 &&
     typeof at === "string" && Number.isFinite(Date.parse(at)) && typeof failureClass === "string" && failureClass.length > 0
     ? { count, at, failureClass } : null;

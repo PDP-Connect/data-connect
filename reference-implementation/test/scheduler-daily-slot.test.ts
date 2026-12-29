@@ -106,6 +106,9 @@ async function futureReservation(store: SchedulerStore, base: SchedulerRunHistor
   await store.appendRunHistory({ ...base, connectorInstanceId: instance, runId, completedAt: iso(ahead) });
   const future = { count: 9, at: iso(ahead + DAY), failureClass: cause };
   assert.ok(await store.reserveDailySlot!(SCOPE, instance, runId, future));
+  const persisted = await store.getProductRunHistoryForConnectionRunId!(instance, runId);
+  const legacy = persisted?.factsJson?.daily_slot_started as { count: number };
+  assert.equal(legacy.count, 6, "0.22.0 must see one daily try left after a failed weekly attempt");
   const read = async (now: number) => plan(await store.listDailySlotHistory!(SCOPE, instance), now, DAY, false);
   const first = await read(START);
   assert.equal(first?.nextAt, iso(START + 7 * DAY), "bound the wait to a week after the clock correction");

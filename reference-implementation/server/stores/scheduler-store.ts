@@ -40,7 +40,7 @@ import {
 } from "../../lib/db.ts";
 import { CUT_WHILE_ASKING_REASON, RESTART_TERMINAL_REASONS } from "../../lib/restart-reasons.ts";
 import { HISTORY_IMPORT_ROWS, readHistoryContinuation } from "../../lib/history-import.ts";
-import { readDailySlotStart, type DailySlotHistoryRow, type DailySlotStart } from "../../runtime/scheduler-daily-slot.ts";
+import { readDailySlotStart, storedDailySlotStart, type DailySlotHistoryRow, type DailySlotStart } from "../../runtime/scheduler-daily-slot.ts";
 import type { SourceRun } from "../../lib/source-hold.ts";
 import {
   assertConnectorLifecycleAvailable,
@@ -715,7 +715,7 @@ function appendedFacts(record: SchedulerRunHistoryRecord): Record<string, unknow
   const facts = {
     ...(record.recoveryOnly ? { recovery_only: true } : {}),
     ...(typeof ordinary === "boolean" ? { ordinary_schedule_read: ordinary } : {}),
-    ...(marker ? { daily_slot_started: marker } : {}),
+    ...(marker ? { daily_slot_started: storedDailySlotStart(marker) } : {}),
   };
   return Object.keys(facts).length > 0 ? facts : null;
 }
@@ -917,7 +917,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
            AND NOT EXISTS (SELECT 1 FROM run_history AS newer WHERE newer.connector_instance_id = target.connector_instance_id
              AND newer.id > target.id AND newer.status <> 'skipped' AND json_extract(newer.facts_json, '$.recovery_only') IS NOT 1
              AND (newer.status NOT IN ('failed','abandoned') OR COALESCE(newer.terminal_reason, '') NOT IN (SELECT value FROM json_each(?))))`,
-        [JSON.stringify(marker), connectorInstanceId, runId, previousAt ?? null, previousAt ?? null, JSON.stringify(interruptedReads)],
+        [JSON.stringify(storedDailySlotStart(marker)), connectorInstanceId, runId, previousAt ?? null, previousAt ?? null, JSON.stringify(interruptedReads)],
       );
       return Number(result.changes) === 1;
     },
@@ -1449,7 +1449,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            AND NOT EXISTS (SELECT 1 FROM run_history AS newer WHERE newer.connector_instance_id = target.connector_instance_id
              AND newer.id > target.id AND newer.status <> 'skipped' AND (newer.facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
              AND (newer.status NOT IN ('failed','abandoned') OR COALESCE(newer.terminal_reason, '') <> ALL($5::text[])))`,
-        [JSON.stringify(marker), connectorInstanceId, runId, previousAt ?? null, interruptedReads],
+        [JSON.stringify(storedDailySlotStart(marker)), connectorInstanceId, runId, previousAt ?? null, interruptedReads],
       );
       return (result.rowCount ?? 0) === 1;
     },
