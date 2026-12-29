@@ -5,7 +5,7 @@
 
 import { IcInput } from "@pdpp/brand-react";
 import { Select } from "@/components/ui/select.tsx";
-import { type ReactNode, type SyntheticEvent, useId, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useId, useRef, useState } from "react";
 import { manualUploadSingleFileMessage } from "../../../../../../../../reference-implementation/server/manual-upload-limits.ts";
 import { FilePicker } from "../../../components/file-picker.tsx";
 import { accountCopy, acceptedFilesLine, fileCopy, fileRejectionCopy, formatBytes, isWrongFileKind, notThisKindOfFile, youChoseFile } from "../../../sources/add/connect-copy.ts";
@@ -46,6 +46,9 @@ interface ManualUploadPreview {
 
 interface UploadState {
   importedConnectionId?: string;
+  /** The optional check could not finish (the connection dropped, or the service was down for now): nothing judged the
+   *  file, so the same file can be checked again. */
+  checkInterrupted?: boolean;
   message?: string;
   ok: boolean | null;
   preview?: ManualUploadPreview;
@@ -256,6 +259,22 @@ function rejectionFromResponse(text: string, fallback?: string): ManualUploadRej
   }
 }
 
+/** The service answered that it is down for now (502, 503, 504), so it did not judge the file. Still a rejection with
+ *  the same code, so an import reads it exactly as before. */
+class ManualUploadServiceUnavailable extends ManualUploadRejected {}
+
+/** The connection dropped before the reference server answered. */
+class ManualUploadTransportError extends Error {}
+
+const TEMPORARY_STATUSES = new Set([502, 503, 504]);
+
+/** Whether a failed file check never judged the file: the same file can then be checked again. A refusal that names a
+ *  file of the wrong kind stays a refusal, whatever the status. */
+function checkInterrupted(err: unknown): boolean {
+  return err instanceof ManualUploadTransportError ||
+    (err instanceof ManualUploadServiceUnavailable && !err.code?.startsWith("import_file_"));
+}
+
 export function sendRawFile<T>(
   path: string,
   file: File,
@@ -302,7 +321,8 @@ export function sendRawFile<T>(
         return;
       }
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(rejectionFromResponse(xhr.responseText));
+        const rejection = rejectionFromResponse(xhr.responseText);
+        reject(TEMPORARY_STATUSES.has(xhr.status) ? new ManualUploadServiceUnavailable(rejection.code) : rejection);
         return;
       }
       try {
@@ -311,7 +331,7 @@ export function sendRawFile<T>(
         reject(err);
       }
     };
-    xhr.onerror = () => reject(new Error("Manual upload failed before the reference server responded."));
+    xhr.onerror = () => reject(new ManualUploadTransportError("Manual upload failed before the reference server responded."));
     xhr.onloadend = endUpload;
     xhr.send(file);
   }
@@ -539,6 +559,8 @@ export function ManualUploadForm({
 }) {
   const [state, setState] = useState<UploadState>({ ok: null });
   const [pending, setPending] = useState(false);
+  // One request at a time: two presses in the same moment both see pending as false.
+  const inFlight = useRef(false);
   const [fileChosen, setFileChosen] = useState(false);
   const chooseFirstId = useId();
   const [addToExisting, setAddToExisting] = useState(false);
@@ -559,7 +581,7 @@ export function ManualUploadForm({
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || rejected) {
+    if (pending || rejected || inFlight.current) {
       return;
     }
     const submission = prepareSubmission(event, setup);
@@ -569,6 +591,7 @@ export function ManualUploadForm({
     }
 
     setPending(true);
+    inFlight.current = true;
     try {
       if (submission.intent === "preview") {
         await previewManualUpload(setup, submission.file, submission.target, setState);
@@ -577,9 +600,14 @@ export function ManualUploadForm({
       const href = await importManualUpload(setup, submission.file, submission.target, setState);
       if (href) window.location.href = href;
     } catch (err) {
+      if (submission.intent === "preview" && checkInterrupted(err)) {
+        setState({ checkInterrupted: true, ok: null });
+        return;
+      }
       const rejection = err instanceof ManualUploadRejected ? err : undefined;
       setState(refusedFile(fileRejectionCopy(rejection?.code, name, rejection?.message || undefined), rejection?.code, submission.file.name));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
@@ -654,6 +682,9 @@ export function ManualUploadForm({
       {rejected && rejectionDetail ? (
         <StartFailed detail={rejectionDetail} sentence={state.sentence ?? fileCopy.failed} />
       ) : null}
+      {state.checkInterrupted ? (
+        <StartFailed detail={fileCopy.checkInterruptedNext} sentence={fileCopy.checkInterrupted} />
+      ) : null}
       <Field
         help={
           <>
@@ -685,7 +716,7 @@ export function ManualUploadForm({
           </Button>
           {canCheck ? (
             <Button aria-describedby={fileChosen ? undefined : chooseFirstId} tone="outlined" disabled={pending || !fileChosen} name="intent" type="submit" value="preview">
-              {pending ? "Checking…" : fileCopy.checkFirst}
+              {pending ? "Checking…" : state.checkInterrupted ? fileCopy.checkAgain : fileCopy.checkFirst}
             </Button>
           ) : null}
         </div>
