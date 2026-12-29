@@ -194,3 +194,27 @@ The service is down for scheduled maintenance.`;
   assert.equal(cause.action, "Try again");
   assert.equal(isSignInPageUnexpected("usaa_session_failed", message), false);
 });
+
+test("a gap that needs a new sign-in wins over another stream's outage", () => {
+  const cause = resolveSyncCause({ connector_error: [
+    { stream: "photos", reason: "upstream_unavailable" },
+    { stream: "messages", reason: "auth_failed", recovery_hint: { action: "refresh_credentials" } },
+  ] }, "The service");
+  assert.equal(cause.needsPerson, true);
+  assert.equal(cause.action, "Sign in again");
+});
+
+test("an explicit sign-in refusal wins over incidental maintenance text", () => {
+  for (const error of [
+    {
+      code: "auth_failed",
+      message: "Sign-in rejected after the maintenance page cleared.",
+      recovery_hint: { action: "refresh_credentials" },
+    },
+    { message: "example_auth_failed: Sign-in rejected after the maintenance page cleared." },
+  ]) {
+    const cause = resolveSyncCause({ connector_error: error }, "The service");
+    assert.equal(cause.credentialRejected, true);
+    assert.equal(cause.action, "Sign in again");
+  }
+});

@@ -5,6 +5,28 @@ import { isSlowedDownReason, isSourceUnavailableReason } from "../runtime/recove
 /** The one label for running a sync again after a failure, on every page that offers it. */
 export const RETRY_AFTER_FAILURE_LABEL = "Try again";
 
+export interface ArmableSchedule {
+  readonly effective_mode?: string | null;
+  readonly enabled?: boolean;
+  readonly human_attention_needed?: boolean;
+  readonly ineligibility_reason?: string | null;
+  readonly next_due_at?: string | null;
+  readonly scheduler_backoff?: {
+    readonly next_run_at?: string | null;
+    readonly recommended_health_state?: string | null;
+  } | null;
+}
+
+/** When the schedule will next try on its own, if it can. */
+export function automaticRetryAt(schedule: ArmableSchedule | null | undefined, now: Date): string | null {
+  if (schedule?.enabled !== true || schedule.effective_mode !== "automatic" || schedule.human_attention_needed ||
+      schedule.ineligibility_reason || schedule.scheduler_backoff?.recommended_health_state === "blocked") {
+    return null;
+  }
+  const next = schedule.scheduler_backoff?.next_run_at ?? schedule.next_due_at;
+  return next && Date.parse(next) > now.getTime() ? next : null;
+}
+
 const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected)\b/;
 
 /**
@@ -515,13 +537,26 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
+  // An outage on one stream must not hide a step the owner can take on another.
+  if (Array.isArray(evidence.connector_error) && evidence.connector_error.length > 1) {
+    for (const gap of evidence.connector_error) {
+      const entry = recordOf(gap);
+      if (!entry) continue;
+      const cause = causeOf({ connector_error: { ...entry, code: entry.code ?? entry.reason } }, name, { viewerIsRunOwner });
+      if (cause.needsPerson) return cause;
+    }
+  }
   // Connector hints are display claims; an explicit rejection code retains its existing result.
   const hints = recoveryActionsOf(evidence.connector_error).filter((hint) => !reasonGiven ||
     !((hint === "refresh_credentials" && REJECTED_SIGN_IN_CODE.test(reasonGiven)) || (hint === "manual_action_required" && SESSION_ENDED_CODE.test(reasonGiven))));
   // When the source already gave a retry policy, preserve it. Evidence of a
   // maintenance page can instead correct a guessed step at sign-in.
   const hasRetryPolicy = hints.includes("not_retriable") || hints.includes("retry_by_runtime");
-  if (!hasRetryPolicy && (values.some(isSourceUnavailableReason) || MAINTENANCE_PAGE.test(text))) {
+  const signInCode = [typedReason, reportedId].find((code) =>
+    code && (REJECTED_SIGN_IN_CODE.test(code) || SIGN_IN_OR_CHALLENGE_CODE.test(code) ||
+      /(?:^|_)session_(?:expired|inactive|required)$/.test(code))
+  );
+  if (!hasRetryPolicy && !signInCode && (values.some(isSourceUnavailableReason) || MAINTENANCE_PAGE.test(text))) {
     return ordinaryCause({ fact: `${name} was not available.` }, { action: "Try again", known: true, needsPerson: false, unavailable: true });
   }
   // A connector's own ask can come from any refusal, a block or a rate limit included, so the words promise no more than a
@@ -549,7 +584,7 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
     // Typed recovery is the only authority when present: a declared hint, or the connector's own retryable flag. Text that
     // names a sign-in or a step for the person is a fallback for an error with neither, never a contradiction of them.
     const typedRecovery = hints.length > 0 || reportsRetryable(evidence.connector_error);
-    const fallbackCode = typedRecovery ? null : reportedId;
+    const fallbackCode = typedRecovery ? null : signInCode ?? reportedId;
     if (fallbackCode && SIGN_IN_OR_CHALLENGE_CODE.test(fallbackCode)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };
     if (!typedRecovery && /(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };
     if ((!typedRecovery && REJECTED_SIGN_IN.test(text)) || (fallbackCode && REJECTED_SIGN_IN_CODE.test(fallbackCode))) {

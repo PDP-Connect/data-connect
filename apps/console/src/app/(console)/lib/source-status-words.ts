@@ -11,13 +11,13 @@ import { classifyKnownGaps, normalizeKnownGaps, SET_ASIDE_GAP_REASON, type Known
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, STOPPED_REASONS, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { type ArmableSchedule, automaticRetryAt, EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, PRIVATE_DISPLAY_UNAVAILABLE, PRIVATE_DISPLAY_UNAVAILABLE_NO_START_SENTENCE, PRIVATE_DISPLAY_UNAVAILABLE_SENTENCE, PRIVATE_DISPLAY_WAS_UNAVAILABLE_SENTENCE, RETRY_AFTER_FAILURE_LABEL, refusedDetails, repairsSignIn, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, STOPPED_REASONS, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatRelative } from "@pdpp/display";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
-import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction, RefSchedule } from "./ref-client.ts";
+import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
@@ -682,17 +682,11 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
   return cause ? { ...row } : saysSyncStopped({ ...row });
 }
 
-/** The schedule facts that say whether a schedule will run again by itself: the source page's own read, or the first-sync page's. */
-export type ArmableSchedule = Partial<Pick<RefSchedule, "effective_mode" | "enabled" | "human_attention_needed" | "ineligibility_reason" | "next_due_at">> & {
-  readonly scheduler_backoff?: Pick<NonNullable<RefSchedule["scheduler_backoff"]>, "next_run_at" | "recommended_health_state"> | null;
-};
+export type { ArmableSchedule } from "./sync-cause.ts";
 
-/** A schedule that will run the source again by itself: on, automatic, and not waiting on the person. The one rule every page reads. */
+/** A schedule that will try the source again by itself. */
 export function scheduleIsArmed(schedule: ArmableSchedule | null | undefined, now: Date): boolean {
-  // A schedule the back-off has blocked no longer dispatches automatic runs, so nothing will try again on its own.
-  // Nor does one with no next run ahead of it: the promise needs a time that has not passed.
-  const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
-  return schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && schedule.scheduler_backoff?.recommended_health_state !== "blocked" && Date.parse(next ?? "") > now.getTime();
+  return automaticRetryAt(schedule, now) !== null;
 }
 
 export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {

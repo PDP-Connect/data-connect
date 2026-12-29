@@ -49,6 +49,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { automaticRetryAt } from "../lib/sync-cause.ts";
 import {
   type ComputeConnectionHealthInput,
   type ConnectionHealthSnapshot,
@@ -66,6 +67,46 @@ const ALL_CLEAR_STATEMENT = "Current and collecting normally.";
 const ACKNOWLEDGES_STALENESS_RE = /not current|refresh|catch it up/i;
 /** The trouble labels that must never sit above the all-clear sentence. */
 const TROUBLE_LABELS = ["Missing data", "Missing optional data", "Some records stuck", "Can’t collect"];
+
+test("an unavailable service asks for a manual retry only when the scheduler has stopped", () => {
+  for (const { failures, enabled, automatic } of [
+    { failures: 3, enabled: true, automatic: true },
+    { failures: 7, enabled: true, automatic: false },
+    { failures: 3, enabled: false, automatic: false },
+  ]) {
+    const snap = computeConnectionHealth({
+      ...baseInput(),
+      run: { ...baseInput().run!, latestStatus: "failed", reasonCode: "upstream_unavailable" },
+      schedule: { enabled },
+      backoff: {
+        backoffApplied: true,
+        consecutiveFailures: failures,
+        nextRunAt: "2026-08-26T12:00:00.000Z",
+        reasonClass: "connector:upstream_unavailable",
+      },
+    });
+    const verdict = synthesizeRenderedVerdict(snap, [completeStream()], SCHEDULABLE_REFRESH, true);
+    assert.match(verdict.forward_statement, automatic ? /next try is planned/u : /Try again when it’s back/u);
+  }
+});
+
+test("an outage retry follows the schedule’s effective mode even when a time is stored", () => {
+  const nextRunAt = "2026-08-26T12:00:00.000Z";
+  const snapshot = computeConnectionHealth({
+    ...baseInput(),
+    run: { ...baseInput().run!, latestStatus: "failed", reasonCode: "upstream_unavailable" },
+    backoff: { backoffApplied: true, consecutiveFailures: 3, nextRunAt, reasonClass: "connector:upstream_unavailable" },
+  });
+  for (const mode of ["automatic", "paused"]) {
+    const schedule = { enabled: true, effective_mode: mode, scheduler_backoff: { next_run_at: nextRunAt } };
+    const verdict = synthesizeRenderedVerdict(snapshot, [completeStream()], SCHEDULABLE_REFRESH, true, null, {
+      automaticRetryAt: automaticRetryAt(schedule, new Date(OBSERVED_AT)),
+      hasPriorSuccess: true,
+      mode: "scheduled-active",
+    });
+    assert.match(verdict.forward_statement, mode === "automatic" ? /next try is planned/u : /Try again when it’s back/u);
+  }
+});
 
 test("a source blocked by repeated failures can still have complete data from earlier runs", () => {
   const snap = computeConnectionHealth({

@@ -1024,6 +1024,22 @@ test("credential: incidental parts of failure codes do not ask for a new sign-in
   }
 });
 
+test("a sign-in failure from DataConnect ingest does not reject the source credential", () => {
+  const snap = computeConnectionHealth(input({
+    credential: { capable: true, present: true, rejected: false },
+    run: run({ latestStatus: "failed", reasonCode: "authentication_error" }),
+  }));
+  assert.notEqual(findCondition(snap, "CredentialsValid")?.status, "false");
+});
+
+test("older source sign-in codes still get credential repair", () => {
+  for (const reasonCode of ["invalid_auth", "token_revoked", "auth_rejected", "login_required", "credentials_required",
+    "needs_human_auth", "auth_insufficient", "credential_revoked"]) {
+    const snap = computeConnectionHealth(input({ run: run({ latestStatus: "failed", reasonCode }) }));
+    assert.equal(findCondition(snap, "CredentialsValid")?.remediation?.action, "refresh_credentials", reasonCode);
+  }
+});
+
 test("a prolonged service outage keeps its service remedy when the retry time passes", () => {
   for (const nextRunAt of ["2026-05-19T13:00:00.000Z", OLD]) {
     const snap = computeConnectionHealth(input({

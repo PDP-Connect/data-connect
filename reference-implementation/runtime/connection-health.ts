@@ -3864,7 +3864,7 @@ function firstReasonCode(input: ComputeConnectionHealthInput): string | null {
 
 function isCredentialReason(reason: string): boolean {
   return isBrowserSessionRepairReason(reason) || isDefinitiveStoredCredentialRejectionReason(reason) ||
-    /(?:^|_)(?:auth_expired|credential_expired|credentials_expired|token_expired|reauth_required|source_auth_or_challenge)$/u.test(failureCode(reason));
+    /(?:^|_)(?:auth_expired|credential_expired|credentials_expired|token_expired|reauth_required|source_auth_or_challenge|login_required|credentials_required|needs_human_auth|auth_insufficient)$/u.test(failureCode(reason));
 }
 
 function isBrowserSessionRepairReason(reason: string): boolean {
@@ -3873,7 +3873,7 @@ function isBrowserSessionRepairReason(reason: string): boolean {
 
 function isDefinitiveStoredCredentialRejectionReason(reason: string): boolean {
   return /^(?:http[ _-]+|status[ _-]+)?(?:401|403)\b/iu.test(reason.trim()) ||
-    /(?:^|_)(?:http_40[13]|auth_fail(?:ed|ure)|authentication_(?:failed|error)|login_failed|bad_credentials|invalid_credentials|credential_rejected|credential_invalid|credentials_invalid|invalid_password|wrong_password|invalid_grant|invalid_client|invalid_token)$/u.test(failureCode(reason));
+    /(?:^|_)(?:http_40[13]|auth_fail(?:ed|ure)|authentication_failed|login_failed|bad_credentials|invalid_credentials|credential_rejected|credential_invalid|credentials_invalid|invalid_password|wrong_password|invalid_grant|invalid_client|invalid_token|invalid_auth|token_revoked|auth_rejected|credential_revoked)$/u.test(failureCode(reason));
 }
 
 /** Diagnostics after the leading code must not be mistaken for the code itself. */
