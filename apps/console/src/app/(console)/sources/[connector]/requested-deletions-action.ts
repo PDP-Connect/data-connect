@@ -17,7 +17,10 @@ export async function answerRequestedDeletionsAction(_previous: string | null, f
     return "Choose “Remove them” or “Keep them”.";
   }
   try {
-    await answerRequestedDeletions(connectionId, answer, String(formData.get("shown_until") ?? ""));
+    const decisionId = String(formData.get("decision_id") ?? "");
+    if (!decisionId || !(await answerRequestedDeletions(connectionId, answer, decisionId))) {
+      return "The records changed. Reload this page before answering.";
+    }
   } catch {
     return "We could not confirm your answer. Reload this page: if the question is still there, answer it again.";
   }

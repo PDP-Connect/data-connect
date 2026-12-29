@@ -600,17 +600,21 @@ export async function confirmCoverageHorizon(
 export async function answerRequestedDeletions(
   connectionId: string,
   answer: "remove" | "keep",
-  shownUntil: string
-): Promise<void> {
+  decisionId: string
+): Promise<boolean> {
   const response = await fetchAs(connectionControlPath(connectionId, "/requested-deletions"), {
-    body: asJson({ answer, shown_until: shownUntil }),
+    body: asJson({ answer, decision_id: decisionId }),
     headers: { "content-type": "application/json" },
     method: "POST",
   });
+  if (response.status === 409) {
+    return false;
+  }
   const body = await readBody(response);
   if (response.status !== 200) {
     throw new Error(describeError(body, `the answer was not saved (${response.status})`));
   }
+  return true;
 }
 
 export interface AcknowledgeConnectionLossInput {

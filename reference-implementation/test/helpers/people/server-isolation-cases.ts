@@ -18,7 +18,8 @@ import {
   createRequestManualUploadArtifactStore,
   createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
-import { createPeopleStore } from "../../../server/stores/people-store.ts";
+import { readRequestedDeletionNotices } from "../../../server/stores/requested-deletion-store.ts";
+import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { createOwnerShowOnTodayStore } from "../../../server/stores/owner-show-on-today-store.ts";
@@ -181,6 +182,19 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
     stream: "messages",
     subscription_id: p.webhook.subscriptionId,
   };
+  if (template.endsWith("/requested-deletions")) {
+    const at = SEED_SHAPE[personId].at;
+    await sqlAll(
+      `INSERT INTO connector_requested_deletions
+        (connector_instance_id, stream, record_key, state, emitted_at, asked_at, decided_at)
+       VALUES (?, 'messages', ?, 'held', ?, ?, ?) RETURNING record_key`,
+      [p.connectionId, p.recordKey, at, at, at]
+    );
+    const questions = await readRequestedDeletionNotices(scopeFor(p.subject), [p.connectionId]);
+    const decisionId = questions.get(p.connectionId)?.decision_id;
+    assert.ok(decisionId);
+    ids.decisionId = decisionId;
+  }
   const needles = [
     p.subject,
     p.connectionId,
@@ -565,7 +579,7 @@ function request(
     body = { acknowledged_by: "isolation fixture", cause: "provider_deleted_upstream", scope: "total" };
   }
   if (template.endsWith("/requested-deletions")) {
-    body = { answer: "remove", shown_until: "2100-01-01T00:00:00.000Z" };
+    body = { answer: "remove", decision_id: ids.decisionId };
   }
   if (template.endsWith("/coverage-horizon")) {
     body = { basis: "provider_confirmed", reason: "provider_retention_policy" };

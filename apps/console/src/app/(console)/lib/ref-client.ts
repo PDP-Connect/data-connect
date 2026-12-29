@@ -839,6 +839,7 @@ export interface RefConnectorSummary {
   left_out_streams?: readonly string[];
   requested_deletions?: {
     readonly decided_at: string | null;
+    readonly decision_id?: string | null;
     readonly held: readonly { readonly count: number; readonly stored: number; readonly stream: string }[];
     readonly waiting: number;
   };
