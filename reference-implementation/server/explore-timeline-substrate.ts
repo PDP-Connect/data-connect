@@ -1889,7 +1889,8 @@ async function postgresCountUndated(input: ExploreRecordBucketQueryInput, person
 
 async function postgresFetchExploreBucketRows(
   input: ExploreRecordBucketQueryInput,
-  person: PersonScope
+  person: PersonScope,
+  validateDates = false
 ): Promise<readonly ExploreRecordBucketSparseRow[]> {
   const semText = await postgresPlacementSql();
   const scope = postgresBucketScope(input, person);
@@ -1912,7 +1913,10 @@ async function postgresFetchExploreBucketRows(
         THEN (${semText})::timestamptz
       ELSE (${semText})::timestamp AT TIME ZONE 'UTC' END`;
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", zone);
-  const query = (placement: string) => `
+  const placement = validateDates
+    ? `CASE WHEN pg_input_is_valid(${semText}, 'timestamp with time zone') THEN ${semTs} END`
+    : semTs;
+  const sql = `
     WITH ${hiddenPairs} scoped AS (
       SELECT ${semText} AS semantic_time, ${placement} AS semantic_ts
       FROM records
@@ -1951,13 +1955,16 @@ async function postgresFetchExploreBucketRows(
     LEFT JOIN bucketed ON TRUE
     ORDER BY bucketed.bucket_start ASC
   `;
-  const result = await postgresQuery(query(semTs), params).catch((error: unknown) => {
-    // Only a malformed stored timestamp warrants a second read. Preserve
-    // its place in the extent without validating every ordinary row twice.
-    if (!(error instanceof Error && "code" in error && ["22007", "22008", "22009"].includes(String(error.code)))) throw error;
-    const checked = `CASE WHEN pg_input_is_valid(${semText}, 'timestamp with time zone') THEN ${semTs} END`;
-    return postgresQuery(query(checked), params);
-  });
+  let result;
+  try {
+    result = await postgresQuery(sql, params);
+  } catch (error) {
+    // Retry the same person's scope once if a damaged time needs validation.
+    if (validateDates || !(error instanceof Error && "code" in error && ["22007", "22008", "22009"].includes(String(error.code)))) {
+      throw error;
+    }
+    return postgresFetchExploreBucketRows(input, person, true);
+  }
   // The count is cheap only through its partial index. That index is built after the service starts listening, and
   // the statement stops after cap + 1 matches, not after cap + 1 rows examined. Until the index is valid the buckets
   // are returned without the count (null: not known yet) instead of making the interactive read wait on a table scan.
