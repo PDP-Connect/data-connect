@@ -1769,17 +1769,21 @@ test("the source’s page asks before many records are removed, and only mention
   model.source.requested_deletions = {
     decided_at: "2026-07-16T12:00:00.000Z",
     decision_id: "question-1",
-    held: [{ count: 212, stored: 230, stream: "messages" }, { count: 9, stored: 9, stream: "unknown_stream" }],
+    held: [{ count: 1, peak: 100, stored: 50, stream: "messages" }, { count: 9, peak: 9, stored: 9, stream: "unknown_stream" }],
     waiting: 0,
   };
   const { held } = await shown();
   const lines = [...held?.querySelectorAll("p") ?? []].map((line) => line.textContent ?? "");
-  assert.match(lines[0] ?? "", /no longer lists 212 of your 230 /u);
-  assert.match(lines[1] ?? "", /no longer lists any of your 9 /u);
-  assert.match(lines[2] ?? "", /^We kept them here\. If you deleted them at .+ yourself, you can remove them here too\.$/u);
+  assert.match(lines[0] ?? "", /totals.*today.*29.*UTC.*more than five.*fewer than half.*temporary increase/iu);
+  assert.match(lines[1] ?? "", /100 .*Removing 1 now would leave 49\./u);
+  assert.match(lines[2] ?? "", /9 records.*Removing 9 now would leave 0\./u);
+  assert.match(lines[3] ?? "", /Keep them.*copies here/u);
+  assert.match(lines[4] ?? "", /Remove them.*starts a new count/u);
   assert.deepEqual([...held?.querySelectorAll("button") ?? []].map((button) => [button.textContent, button.value]), [["Keep them", "keep"], ["Remove them", "remove"]]);
   assert.equal(held?.querySelector<HTMLInputElement>('input[name="decision_id"]')?.value, "question-1");
   assert.equal(held?.querySelector('input[name="shown_until"]'), null);
+  model.source.requested_deletions = { ...model.source.requested_deletions, held: [{ count: 1, peak: null, stored: 5, stream: "messages" }] };
+  assert.match((await shown()).held?.textContent ?? "", /earlier total is unavailable.*You have 5 records.*Removing 1 now would leave 4/u);
   model.source.requested_deletions = { ...model.source.requested_deletions, decision_id: null };
   const older = await shown();
   assert.equal(older.held?.querySelector("form"), null);

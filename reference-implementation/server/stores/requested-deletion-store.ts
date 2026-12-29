@@ -6,7 +6,7 @@
  * its key stands here. One row per connection, stream and key:
  *
  *   waiting   asked for; the next sync that ends completely decides
- *   held      too many at once; the owner is asked on the source's page
+ *   held      too many in 30 days; the owner is asked on the source's page
  *   approved  will be deleted (server/requested-deletions.ts carries it out)
  *   kept      the owner keeps the record; the same request does not ask again
  *
@@ -267,18 +267,117 @@ interface StreamCounts {
   readonly stream: string;
 }
 
-function liveSql(scope: SystemScope): string {
-  requireSystemScope(scope);
-  return `SELECT COUNT(*) AS live FROM (
-    SELECT 1 FROM records WHERE connector_instance_id = ? AND stream = ? AND deleted = FALSE LIMIT ?) AS counted`;
+// Read the seed and its corrections in one snapshot, including on the page and when checking an answer.
+// The exact count runs only until this connection has a trusted seed. Both queries use d for the kind.
+function liveCountSql(postgres: boolean): string {
+  const correction = postgres ? " + COALESCE(o.delta, 0)" : "";
+  const offsets = postgres
+    ? "LEFT JOIN record_live_count_offsets o ON o.connector_instance_id = s.connector_instance_id AND o.stream = d.stream"
+    : "";
+  return `COALESCE(
+    (SELECT COALESCE(c.live_count, 0)${correction} FROM record_live_count_seeds s
+       LEFT JOIN record_live_counts c ON c.connector_instance_id = s.connector_instance_id AND c.stream = d.stream
+       ${offsets}
+      WHERE s.connector_instance_id = d.connector_instance_id AND s.seeded_at IS NOT NULL),
+    (SELECT COUNT(*) FROM records r
+      WHERE r.connector_instance_id = d.connector_instance_id AND r.stream = d.stream AND r.deleted = FALSE))`;
 }
 
-/**
- * More than half of what is stored. The entries that are already approved are as good as gone, so they are not counted
- * as stored. Counting stops at the number that answers the question: only a kind of data that is about to lose half of
- * its entries is counted at all.
- */
-const countNeeded = (asked: number, approved: number): number => 2 * asked + approved;
+// A missing version counter is recoverable. Without that parent row the high cannot be saved, so hold instead.
+function populationSql(scope: SystemScope, postgres: boolean): string {
+  requireSystemScope(scope);
+  return `SELECT ${liveCountSql(postgres)} AS live, (SELECT MAX(p.peak) FROM connector_deletion_peaks p
+    WHERE p.connector_instance_id = d.connector_instance_id AND p.stream = d.stream) AS peak
+    FROM version_counter d WHERE d.connector_instance_id = ? AND d.stream = ?`;
+}
+
+// The triggers change this row on every live gain or loss. A kind that predates the triggers can have only
+// a seed offset. Create the zero delta in that case, preserving a concurrent writer's delta on conflict.
+// Read the population in a separate statement so its snapshot includes any writer we waited for.
+async function lockLiveCount(scope: SystemScope, client: PostgresClient, id: string, stream: string): Promise<void> {
+  requireSystemScope(scope);
+  const locked = await client.query(
+    "SELECT 1 FROM record_live_counts WHERE connector_instance_id = $1 AND stream = $2 FOR UPDATE",
+    [id, stream]
+  );
+  if (!locked.rows.length) {
+    await client.query(
+      `INSERT INTO record_live_counts AS c (connector_instance_id, stream, live_count) VALUES ($1, $2, 0)
+       ON CONFLICT (connector_instance_id, stream) DO UPDATE SET live_count = c.live_count`,
+      [id, stream]
+    );
+  }
+}
+
+// Only a request can lower this kind through a sync. Sample just before that loss, including growth in the
+// same sync. A queued approval is already gone for this comparison, even if its worker has yet to run.
+function sample(count: StreamCounts, row: unknown) {
+  const { live, peak } = row as { live: number | string; peak: number | string | null };
+  const current = Number(live) - Number(count.approved);
+  const high = Math.max(current, Number(peak));
+  const remaining = current - Number(count.asked);
+  return { current, hold: high - remaining > ALWAYS_ALLOWED && 2 * remaining < high };
+}
+
+function savePeakSql(scope: SystemScope): string {
+  requireSystemScope(scope);
+  return `INSERT INTO connector_deletion_peaks (connector_instance_id, stream, day, peak) VALUES (?, ?, ?, ?)
+    ON CONFLICT (connector_instance_id, stream, day) DO UPDATE SET peak = excluded.peak
+    WHERE excluded.peak > connector_deletion_peaks.peak`;
+}
+
+function expireSql(scope: SystemScope): string {
+  requireSystemScope(scope);
+  return "DELETE FROM connector_deletion_peaks WHERE connector_instance_id = ? AND day < ?";
+}
+
+function windowDays(now: Date) {
+  const first = new Date(now.getTime() - 29 * 86_400_000);
+  return { day: now.toISOString().slice(0, 10), first: first.toISOString().slice(0, 10) };
+}
+
+export function compareCountStreams(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// PostgreSQL lock order: request rows by stream and key first, even for purges, before any count change
+// or cascading peak delete. Decisions, answers and independent removals then take the peak advisory lock.
+// Decisions and batch writes take live counts in the same stream order. A decision must never lock the
+// connection itself: a save can hold it while waiting for that run to end.
+async function lockPeaks(client: PostgresClient, id: string): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`deletion-peaks:${id}`]);
+}
+
+function lowerPeakSql(scope: SystemScope): string {
+  requireSystemScope(scope);
+  return `UPDATE connector_deletion_peaks SET peak = peak - 1
+    WHERE connector_instance_id = ? AND stream = ? AND peak > 0`;
+}
+
+/** A live key removed outside the decision. An approval already subtracted it. Erasing an absent key costs zero. */
+export function removeOutsideSyncSqlite(scope: SystemScope, key: RequestedDeletionKey): void {
+  requireSystemScope(scope);
+  if (!isDeletionApprovedSqlite(scope, key)) {
+    getDb().prepare(lowerPeakSql(scope)).run(key.connectorInstanceId, key.stream);
+  }
+  forgetDeletionSqlite(scope, key);
+}
+
+export async function removeOutsideSyncPostgres(
+  scope: SystemScope,
+  client: PostgresClient,
+  key: RequestedDeletionKey
+): Promise<void> {
+  requireSystemScope(scope);
+  const deleted = await client.query(
+    numbered(`DELETE FROM connector_requested_deletions WHERE ${ROW} RETURNING state`),
+    rowParams(key)
+  );
+  if ((deleted.rows[0] as { state: string } | undefined)?.state !== "approved") {
+    await lockPeaks(client, key.connectorInstanceId);
+    await client.query(numbered(lowerPeakSql(scope)), [key.connectorInstanceId, key.stream]);
+  }
+}
 
 function decideSql(scope: SystemScope, where: string): string {
   requireSystemScope(scope);
@@ -303,18 +402,26 @@ export function settleDeletionsSqlite(scope: SystemScope, sync: CompletedSync, d
   const counts = db
     .prepare(countsSql(scope, decided.sql))
     .all(...decided.params, sync.connectorInstanceId) as StreamCounts[];
+  const id = sync.connectorInstanceId;
+  const { day, first } = windowDays(new Date());
+  db.prepare(expireSql(scope)).run(id, first);
   if (counts.length === 0) {
     return;
   }
-  const isLarge = ({ approved, asked, stream }: StreamCounts): boolean => {
-    if (Number(asked) <= ALWAYS_ALLOWED) {
-      return false;
+  let hold = counts.some(({ held }) => Number(held) > 0);
+  for (const count of counts) {
+    if (Number(count.asked) > Number(count.held)) {
+      const { stream } = count;
+      const [row] = db.prepare(populationSql(scope, false)).all(id, stream);
+      if (!row) {
+        hold = true;
+        continue;
+      }
+      const result = sample(count, row);
+      db.prepare(savePeakSql(scope)).run(id, stream, day, result.current);
+      hold ||= result.hold;
     }
-    const needed = countNeeded(Number(asked), Number(approved));
-    const [row] = db.prepare(liveSql(scope)).all(sync.connectorInstanceId, stream, needed) as { live: number }[];
-    return Number(row?.live) < needed;
-  };
-  const hold = counts.some(({ held }) => Number(held) > 0) || counts.some(isLarge);
+  }
   db.prepare(decideSql(scope, decided.sql)).run(hold ? "held" : "approved", new Date().toISOString(), ...decided.params);
   db.prepare(forgetGoneSql(scope)).run(sync.connectorInstanceId);
   tellDecided();
@@ -341,16 +448,28 @@ export async function settleDeletionsPostgres(
     FROM locked GROUP BY stream`;
   const counts = (await client.query(numbered(sql), [...decided.params, sync.connectorInstanceId])).rows as
     (StreamCounts & { keys: string[] | null })[];
+  const id = sync.connectorInstanceId;
+  if (counts.length > 0) {
+    await lockPeaks(client, id);
+  }
+  const { day, first } = windowDays(new Date());
+  await client.query(numbered(expireSql(scope)), [id, first]);
   if (counts.length === 0) {
     return;
   }
   let hold = counts.some(({ held }) => Number(held) > 0);
-  for (const { approved, asked, stream } of counts) {
-    if (!hold && Number(asked) > ALWAYS_ALLOWED) {
-      const needed = countNeeded(Number(asked), Number(approved));
-      // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
-      const { rows } = await client.query(numbered(liveSql(scope)), [sync.connectorInstanceId, stream, needed]);
-      hold = Number((rows[0] as { live: unknown }).live) < needed;
+  for (const count of counts.sort((a, b) => compareCountStreams(a.stream, b.stream))) {
+    if (Number(count.asked) > Number(count.held)) {
+      const { stream } = count;
+      await lockLiveCount(scope, client, id, stream);
+      const { rows } = await client.query(numbered(populationSql(scope, true)), [id, stream]);
+      if (!rows.length) {
+        hold = true;
+        continue;
+      }
+      const result = sample(count, rows[0]);
+      await client.query(numbered(savePeakSql(scope)), [id, stream, day, result.current]);
+      hold ||= result.hold;
     }
   }
   const selected = `d.connector_instance_id = ? AND ${SELECTED_KEYS}`;
@@ -403,7 +522,7 @@ export interface RequestedDeletionNotice {
   readonly decided_at: string | null;
   /** Identifies the complete question, including the held keys. */
   readonly decision_id: string | null;
-  readonly held: readonly { readonly count: number; readonly stored: number; readonly stream: string }[];
+  readonly held: readonly { readonly count: number; readonly peak: number | null; readonly stored: number; readonly stream: string }[];
   readonly waiting: number;
 }
 
@@ -433,8 +552,13 @@ function noticeQuery(scope: PersonScope, connectorInstanceIds: readonly string[]
     : `json_group_array(json_array(${identity}) ORDER BY d.record_key)`;
   const sql = `SELECT d.connector_instance_id, d.stream, d.state, COUNT(*) AS count, MAX(d.decided_at) AS decided_at,
       CAST(${members} FILTER (WHERE d.state = 'held') AS TEXT) AS members,
-      CASE WHEN d.state = 'held' THEN (SELECT COUNT(*) FROM records s
-        WHERE s.connector_instance_id = d.connector_instance_id AND s.stream = d.stream AND s.deleted = FALSE) ELSE 0 END AS stored
+      (SELECT MAX(p.peak) FROM connector_deletion_peaks p
+        WHERE p.connector_instance_id = d.connector_instance_id AND p.stream = d.stream AND p.day >= ?) AS peak,
+      CASE WHEN d.state = 'held' THEN ${liveCountSql(isPostgresStorageBackend())}
+        - (SELECT COUNT(*) FROM connector_requested_deletions a JOIN records b
+             ON b.connector_instance_id = a.connector_instance_id AND b.stream = a.stream AND b.record_key = a.record_key
+           WHERE a.connector_instance_id = d.connector_instance_id AND a.stream = d.stream
+             AND a.state = 'approved' AND b.deleted = FALSE) ELSE 0 END AS stored
     FROM connector_requested_deletions d
     JOIN connector_instances ci ON ci.connector_instance_id = d.connector_instance_id
     JOIN records r ON r.connector_instance_id = d.connector_instance_id AND r.stream = d.stream
@@ -444,13 +568,14 @@ function noticeQuery(scope: PersonScope, connectorInstanceIds: readonly string[]
      AND d.state IN ('held', 'waiting')
    GROUP BY d.connector_instance_id, d.stream, d.state
    ORDER BY d.connector_instance_id, d.stream`;
-  return { sql, params: [...connectorInstanceIds, personId] };
+  return { sql, params: [windowDays(new Date()).first, ...connectorInstanceIds, personId] };
 }
 
 function noticesFromRows(rows: unknown[]): Map<string, RequestedDeletionNotice> {
   const notices = new Map<string, RequestedDeletionNotice>();
   for (const row of rows as {
     members: string;
+    peak: number | string | null;
     connector_instance_id: string;
     count: number | string;
     decided_at: string | null;
@@ -468,10 +593,13 @@ function noticesFromRows(rows: unknown[]): Map<string, RequestedDeletionNotice> 
             ...known,
             decided_at: [known.decided_at, row.decided_at].reduce((a, b) => ((a ?? "") > (b ?? "") ? a : b)),
             decision_id: createHash("sha256")
-              .update(JSON.stringify([known.decision_id, row.connector_instance_id, row.stream, row.stored]))
+              .update(JSON.stringify([known.decision_id, row.connector_instance_id, row.stream, row.stored, row.peak]))
               .update(row.members)
               .digest("hex"),
-            held: [...known.held, { count, stored: Number(row.stored), stream: row.stream }],
+            held: [
+              ...known.held,
+              { count, peak: row.peak == null ? null : Number(row.peak), stored: Number(row.stored), stream: row.stream },
+            ],
           }
     );
   }
@@ -488,7 +616,6 @@ export async function answerHeldDeletions(
   now: string
 ): Promise<number> {
   const { personId } = requirePersonScope(scope);
-  const question = noticeQuery(scope, [answer.connectorInstanceId]);
   const matchingQuestion = (rows: unknown[]) => {
     const current = noticesFromRows(rows).get(answer.connectorInstanceId);
     return current?.decision_id && current.decision_id === answer.decisionId ? current : null;
@@ -497,12 +624,22 @@ export async function answerHeldDeletions(
      WHERE d.connector_instance_id = ? AND d.state = 'held' AND ${STORED}
        AND EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = d.connector_instance_id
          AND (ci.owner_subject_id = ? OR ci.owner_subject_id IS NULL))`;
+  const reset = `DELETE FROM connector_deletion_peaks WHERE connector_instance_id = ?
+    AND stream IN (SELECT d.stream FROM connector_requested_deletions d JOIN connector_instances ci
+      ON ci.connector_instance_id = d.connector_instance_id WHERE d.connector_instance_id = ? AND d.state = 'held'
+      AND (ci.owner_subject_id = ? OR ci.owner_subject_id IS NULL) AND ${STORED})`;
+  const resetParams = [answer.connectorInstanceId, answer.connectorInstanceId, personId];
   const params = [answer.remove ? "approved" : "kept", now, answer.connectorInstanceId, personId];
   if (!isPostgresStorageBackend()) {
     const covered = getDb().transaction(() => {
+      const question = noticeQuery(scope, [answer.connectorInstanceId]);
       // REVIEWED-DYNAMIC: one connection, checked under the same write lock as the answer.
       if (!matchingQuestion([...iterateDynamicSqlAcknowledged(question.sql, question.params)])) {
         return 0;
+      }
+      if (answer.remove) {
+        // REVIEWED-DYNAMIC: constant statement.
+        execDynamicSqlAcknowledged(reset, resetParams);
       }
       // REVIEWED-DYNAMIC: constant statement.
       return execDynamicSqlAcknowledged(sql, params).changes;
@@ -522,10 +659,15 @@ export async function answerHeldDeletions(
         ORDER BY d.stream, d.record_key FOR UPDATE OF d`,
       [answer.connectorInstanceId, personId]
     );
+    await lockPeaks(client, answer.connectorInstanceId);
+    const question = noticeQuery(scope, [answer.connectorInstanceId]);
     const rows = (await client.query(numbered(question.sql), question.params)).rows;
     const current = matchingQuestion(rows);
     if (!current || current.held.reduce((sum, group) => sum + group.count, 0) !== locked.rows.length) {
       return 0;
+    }
+    if (answer.remove) {
+      await client.query(numbered(reset), resetParams);
     }
     const updated = await client.query(numbered(`${sql} AND ${SELECTED_KEYS}`), [
       ...params,

@@ -293,6 +293,7 @@ test("SQLite transaction-aware spine seam uses only the supplied handle", () => 
       CREATE TABLE records (
         connector_instance_id TEXT NOT NULL, stream TEXT NOT NULL, record_key TEXT NOT NULL, deleted INTEGER NOT NULL
       );
+      CREATE TABLE connector_deletion_peaks (connector_instance_id TEXT NOT NULL, day TEXT NOT NULL);
       CREATE TABLE connector_requested_deletions (
         connector_instance_id TEXT NOT NULL, stream TEXT NOT NULL, record_key TEXT NOT NULL, state TEXT NOT NULL,
         asked_run_id TEXT, asked_run_sequence INTEGER, asked_at TEXT NOT NULL

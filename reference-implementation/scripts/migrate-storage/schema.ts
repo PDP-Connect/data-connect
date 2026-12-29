@@ -112,6 +112,7 @@ const TABLE_ORDER = [
   "run_history",
   "scheduler_last_run_times",
   "version_counter",
+  "connector_deletion_peaks",
   "blobs",
   "blob_bindings",
   "records",
