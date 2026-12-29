@@ -498,8 +498,12 @@ export async function startSettingsPostgres(
   );
 }
 
-/** Stored settings with the streams switched off that they do not name yet; null when they cannot be read. */
-function withStreamsOff(configJson: string, streams: readonly string[]): { added: boolean; config: string } | null {
+/** Fill in missing stream choices from active settings, defaulting to off. */
+function withStreamsOff(
+  configJson: string,
+  streams: readonly string[],
+  activeChoices: Readonly<Record<string, unknown>> = {}
+): { added: boolean; config: string; choices: Readonly<Record<string, unknown>> } | null {
   let config: unknown;
   try {
     config = JSON.parse(configJson);
@@ -509,9 +513,10 @@ function withStreamsOff(configJson: string, streams: readonly string[]): { added
   if (typeof config !== "object" || config === null || Array.isArray(config)) return null;
   const chosen = (config as Record<string, unknown>)[STREAM_CHOICE_KEY] ?? {};
   if (typeof chosen !== "object" || chosen === null || Array.isArray(chosen)) return null;
-  const off = streams.filter((name) => !Object.hasOwn(chosen, name));
-  const next = { ...chosen, ...Object.fromEntries(off.map((name) => [name, false])) };
-  return { added: off.length > 0, config: JSON.stringify({ ...config, [STREAM_CHOICE_KEY]: next }) };
+  const missing = streams.filter((name) => !Object.hasOwn(chosen, name));
+  const inherited = missing.map((name) => [name, Object.hasOwn(activeChoices, name) ? activeChoices[name] : false]);
+  const choices = { ...chosen, ...Object.fromEntries(inherited) };
+  return { added: missing.length > 0, config: JSON.stringify({ ...config, [STREAM_CHOICE_KEY]: choices }), choices };
 }
 
 /** The reads and writes that switch streams off. They reach a source by its id alone, whoever owns it. */
@@ -558,8 +563,8 @@ function planStreamsOff(
   const proposals = stored.flatMap((row) => {
     const revision = Number(row.revision);
     if (row.status !== "proposed" || revision <= activeRevision) return [];
-    const merged = withStreamsOff(String(row.config_json), streams);
-    return merged ? [{ revision, merged }] : [];
+    const proposal = withStreamsOff(String(row.config_json), streams, merged.choices);
+    return proposal ? [{ revision, merged: proposal }] : [];
   });
   if (!merged.added && !proposals.some((proposal) => proposal.merged.added)) return [];
 
