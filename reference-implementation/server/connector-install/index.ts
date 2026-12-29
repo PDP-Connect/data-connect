@@ -46,7 +46,7 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { leaveNewStreamsOff } from "./new-streams-off.ts";
+import { leaveAddedStreamsOff } from "./manifest-registration.ts";
 import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
 import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
 import { classifyUpdate, type UpdateVerdict } from "./update-classifier.ts";
@@ -1692,7 +1692,7 @@ export function createConnectorInstallService(options: {
           throw new ConnectorSyncRunningError();
         }
         // Written before the swap, under the lock a sync also takes, so no run sees the new stream switched on.
-        if (existing) await leaveNewStreamsOff(connectorId, existing.manifest, staged.manifest);
+        if (existing) await leaveAddedStreamsOff(connectorId, existing.manifest, staged.manifest);
       },
     };
   };

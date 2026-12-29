@@ -47,7 +47,7 @@ async function approvedList(): Promise<void> {
       manifest
     );
     assert.deepEqual(
-      listed.map(({ last_updated, ...row }) => row),
+      listed.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "last_updated"))),
       [{ name: "notes", object: "stream", record_count: 1 }]
     );
   }
