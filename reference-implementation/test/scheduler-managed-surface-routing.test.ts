@@ -1884,3 +1884,26 @@ test("browser waits keep trying without burying failures and a new wait is visib
   assert.deepEqual(recorded.map(row => row.status), ["skipped", "failed", "skipped", "failed", "skipped"]);
   assert.equal(scheduler.getHistory()[1]?.runId, "2");
 });
+
+test("the controller adapter returns a browser wait without awaiting a run or claiming a start", async () => {
+  let started = false;
+  let passedGate = false;
+  const runner = createRunManagedConnectorViaController({
+    awaitRun: async () => { throw new Error("no run to await"); },
+    browserSurfaceLeaseManager: { isManagedConnector: () => true },
+    getActiveRun: () => null,
+    issueRuntimeOwnerToken: async () => "token",
+    runNow: async (_, options) => {
+      passedGate = Boolean(options.beforeScheduledStart);
+      return { run_id: "wait", status: "waiting_for_browser_surface", trace_id: "trace" };
+    },
+  });
+  assert.ok(runner);
+  const result = await runner("invented", {
+    connectorInstanceId: "one", ownerSubjectId: "owner", ownerToken: "token", priorityClass: "background",
+    triggerKind: "scheduled", beforeScheduledStart: async () => true, onStarted: () => { started = true; },
+  });
+  assert.equal(started, false);
+  assert.equal(passedGate, true);
+  assert.equal(result?.status, "waiting_for_browser_surface");
+});

@@ -61,7 +61,7 @@ export const SOURCE_HISTORY_ROWS = 60;
 
 export const BROWSER_WAIT_PREFIX = "browser_surface_unavailable: ";
 
-export function isBrowserWait(record: RunRecord): boolean {
+export function isBrowserWait(record: { status: string; error?: string | null }): boolean {
   return record.status === "skipped" && record.error?.startsWith(BROWSER_WAIT_PREFIX) === true;
 }
 

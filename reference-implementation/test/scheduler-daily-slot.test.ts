@@ -10,6 +10,7 @@ import {
   readDailySlotStart,
   type DailySlotHistoryRow,
 } from "../runtime/scheduler-daily-slot.ts";
+import { createScheduler } from "../runtime/scheduler.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createPostgresSchedulerStore, createSqliteSchedulerStore, type SchedulerRunHistoryRecord, type SchedulerStore } from "../server/stores/scheduler-store.ts";
 
@@ -99,6 +100,59 @@ test("every retry boundary respects the last observation, the clock and the slow
     }
   }
 });
+
+async function browserRetry(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
+  const row = { ...base, connectorInstanceId: instance, runId: instance + "-first" };
+  await store.appendRunHistory(row);
+  await store.reserveDailySlot!(SCOPE, instance, row.runId, { count: 8, at: iso(START + DAY), failureClass: cause });
+  await store.appendRunHistory({ ...row, runId: instance + "-next", completedAt: iso(START + DAY + 1) });
+  const records: string[] = [];
+  let launches = 0;
+  async function boot(route: "busy" | "missing" | "ready") {
+    let finish!: () => void;
+    const settled = new Promise<void>(resolve => { finish = resolve; });
+    const scheduler = createScheduler({
+      connectors: [{
+        connectorId: row.connectorId, connectorInstanceId: instance, connectorPath: "/unused", intervalMs: DAY,
+        manifest: { capabilities: { refresh_policy: { background_safe: true, recommended_mode: "automatic" } } },
+        ownerSubjectId: "owner", ownerToken: "token",
+      }],
+      dailySlotScope: SCOPE,
+      isManagedConnector: () => true,
+      now: () => START + 10 * DAY,
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      onRunComplete: record => records.push(record.status),
+      onRunSettledForTest: () => finish(),
+      rsUrl: "http://localhost.invalid",
+      runManagedConnectorViaController: route === "missing" ? null : async (_, options) => {
+        if (route === "busy") return { run_id: "wait", status: "waiting_for_browser_surface", trace_id: "trace" };
+        if (!await options.beforeScheduledStart?.()) return { run_id: "no", status: "not_started", trace_id: "trace" };
+        launches++;
+        return { run_id: instance + "-real", status: "succeeded", trace_id: "trace" };
+      },
+      schedulerStore: { ...store, getSchedule: async () => ({
+        connector_id: row.connectorId, connector_instance_id: instance, generation: "one", enabled: true,
+        interval_seconds: 86400, jitter_seconds: 0, created_at: iso(START), updated_at: iso(START),
+      }) },
+    });
+    try {
+      scheduler.start();
+      await settled;
+    } finally {
+      scheduler.retire();
+    }
+  }
+  await boot("busy");
+  const latest = async () => (await store.listDailySlotHistory!(SCOPE, instance))[0];
+  assert.equal((await latest())?.marker, null, "a browser wait cannot spend the week");
+  await boot("missing");
+  await boot("busy");
+  assert.deepEqual(records, ["skipped"], "one wait across restarts, even with no routing");
+  await boot("ready");
+  assert.equal(launches, 1);
+  const claimed = await store.getProductRunHistoryForConnectionRunId!(instance, instance + "-next");
+  assert.equal(readDailySlotStart(claimed?.factsJson?.daily_slot_started)?.count, 9);
+}
 
 async function futureReservation(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
   const ahead = START + 400 * DAY;
@@ -198,6 +252,7 @@ test("SQLite atomically consumes only an ordinary runtime failure's slot and pre
     db.prepare("UPDATE run_history SET actor_type = 'local_device' WHERE run_id = ?").run("second");
     assert.equal((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.ordinaryRead,null);
     assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","second",{...marker,count:2}),false,"only runtime facts count");
+    await browserRetry(store, base, "fictional-browser");
     await futureReservation(store, base, "fictional-future");
     await interruptedRetry(store, base, "fictional-cut");
     await correctedClock(store, base, "fictional-clock");
@@ -254,11 +309,12 @@ test("PostgreSQL atomically consumes one of eight simultaneous daily reservation
       await postgresQuery("UPDATE run_history SET actor_type = 'local_device' WHERE connector_instance_id = $1 AND run_id = $2",[instance,second]);
       assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.ordinaryRead,null);
       assert.equal(await store.reserveDailySlot!(SCOPE,instance,second,{...marker,count:2}),false);
+      await browserRetry(store, base, instance+"-browser");
       await futureReservation(store, base, instance+"-future");
       await interruptedRetry(store, base, instance+"-cut");
       await correctedClock(store, base, instance+"-clock");
     } finally {
-      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock",instance+"-cut",instance+"-future"]]);
+      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock",instance+"-cut",instance+"-future",instance+"-browser"]]);
     }
   });
 });

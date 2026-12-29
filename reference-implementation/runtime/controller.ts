@@ -372,6 +372,8 @@ export interface RunNowOptions {
    * checked the same way, also after a restart. Manual runs never set it.
    */
   scheduleGeneration?: string;
+  /** Final scheduler admission once a browser is ready, including queue promotion. */
+  beforeScheduledStart?: () => Promise<boolean>;
   scenarioId?: string;
   sourceWebhookEvent?: SourceWebhookRunEvent;
   traceContext?: SpineTraceContext;
@@ -5075,6 +5077,20 @@ export function createController(opts: ControllerOptions = {}): Controller {
     } catch (err) {
       log.error?.(`could not verify the sync owner's access: ${String(err)}`);
       cancellation.abort();
+    }
+
+    // Queueing a lease is not a sync. Claim a retry only after the
+    // browser, credentials and owner are ready. A lost claim starts nothing.
+    if (options.beforeScheduledStart) {
+      let allowed = false;
+      try {
+        allowed = !cancellation.signal.aborted && await options.beforeScheduledStart();
+      } finally {
+        if (!allowed) {
+          await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, traceContext });
+        }
+      }
+      if (!allowed) return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
     }
 
     const connectorDisplayName = readManifestDisplayName(manifest) ?? connectorId;

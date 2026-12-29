@@ -310,7 +310,9 @@ export interface SchedulerStore {
   getLatestSettledRunHistoryForProductByConnectionId?: (
     connectorInstanceId: string,
     /** Leaves out rows that ended after this instant: the clock was set back since they were written. */
-    endedBy?: string
+    endedBy?: string,
+    /** If supplied, include only skips with this prefix alongside actual attempts. */
+    skipPrefix?: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   /** Exact product run-history lookup fenced by the addressed connection. */
   getProductRunHistoryForConnectionRunId?: (
@@ -1022,7 +1024,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return row ? rowToProductRunHistoryRecord(row) : null;
     },
 
-    getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy) {
+    getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy, skipPrefix) {
       // REVIEWED-DYNAMIC: single-connection settled/terminal read for the
       // product reader — no scheduler_managed scope, `status <> 'running'`
       // excludes only the live in-progress placeholder.
@@ -1033,9 +1035,10 @@ export function createSqliteSchedulerStore(): SchedulerStore {
            WHERE connector_instance_id = ?
              AND status <> 'running'
              AND (? IS NULL OR COALESCE(completed_at, started_at) <= ?)
+             AND (? IS NULL OR status <> 'skipped' OR substr(error, 1, length(?)) = ?)
            ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
            LIMIT 1`,
-          [connectorInstanceId, endedBy ?? null, endedBy ?? null]
+          [connectorInstanceId, endedBy ?? null, endedBy ?? null, skipPrefix ?? null, skipPrefix ?? null, skipPrefix ?? null]
         ),
       ].at(0);
       return row ? rowToProductRunHistoryRecord(row) : null;
@@ -1643,16 +1646,17 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
 
-    async getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy) {
+    async getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy, skipPrefix) {
       const result = await postgresQuery(
         `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
          FROM run_history
          WHERE connector_instance_id = $1
            AND status <> 'running'
            AND ($2::text IS NULL OR COALESCE(completed_at, started_at) <= $2::text)
+           AND ($3::text IS NULL OR status <> 'skipped' OR LEFT(error, LENGTH($3)) = $3)
          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
          LIMIT 1`,
-        [connectorInstanceId, endedBy ?? null]
+        [connectorInstanceId, endedBy ?? null, skipPrefix ?? null]
       );
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },

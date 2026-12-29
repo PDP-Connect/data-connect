@@ -157,7 +157,7 @@ export interface RunExecutorDeps {
   runManagedConnectorViaController: RunManagedConnectorViaController | null;
   runtime: RunExecutorRuntimeState;
   schedulerStore:
-    | Pick<NonNullable<SchedulerOptions["schedulerStore"]>, "appendRunHistory" | "deleteActiveRun" | "upsertActiveRun">
+    | Pick<NonNullable<SchedulerOptions["schedulerStore"]>, "appendRunHistory" | "deleteActiveRun" | "upsertActiveRun" | "getLatestSettledRunHistoryForProductByConnectionId">
     | null
     | undefined;
   setState: SetStateHandler;
@@ -172,6 +172,13 @@ export interface RunExecutorDeps {
 
 // ─── Public interface ─────────────────────────────────────────────────────────
 
+interface LaunchOptions {
+  recoveryOnly?: boolean;
+  savingResumeTry?: number;
+  ticket?: DispatchTicket;
+  beforeScheduledStart?: () => Promise<boolean>;
+}
+
 export interface RunExecutor {
   /**
    * Resolves `null` when nothing started and nothing is recorded: another run of
@@ -182,7 +189,7 @@ export interface RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options?: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket }
+    options?: LaunchOptions
   ) => Promise<RunRecord | null>;
 }
 
@@ -356,6 +363,7 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
 
 /** What stays the same over every attempt of one launch. */
 interface RunAdmission {
+  readonly beforeScheduledStart: LaunchOptions["beforeScheduledStart"];
   readonly markKeyIfRefused: MarkKeyIfRefused;
   readonly stillAdmitted: () => Promise<boolean>;
   readonly ticket: DispatchTicket | undefined;
@@ -854,6 +862,7 @@ function messageIndicatesBrowserSurfaceLeaseActive(normalizedMessage: string): b
 function controllerRunNowDeferReason(err: unknown): string | null {
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   const code = typeof (err as { code?: unknown })?.code === "string" ? (err as { code: string }).code : "";
+  if (code === "run_browser_surface_queued") return "waiting_for_browser_surface";
   if (code === "run_already_active") {
     return "run_already_active";
   }
@@ -1382,7 +1391,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     call: LaunchCall,
     attempt: number,
-    { markKeyIfRefused, stillAdmitted }: Pick<RunAdmission, "markKeyIfRefused" | "stillAdmitted">
+    { markKeyIfRefused, stillAdmitted, beforeScheduledStart }: RunAdmission
   ): Promise<AttemptOutcome> {
     const { maxRetries = 2 } = schedule;
     const startedAt = nowIso();
@@ -1424,6 +1433,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         lease.call.manifest = admission.manifest;
         lease.call.withLaunchAuthority = admission.withLaunchAuthority(lease.call.cancelSignal ?? undefined);
       }
+      if (beforeScheduledStart && !(await beforeScheduledStart())) return { kind: "dropped" };
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);
       const result = await runConnectorImpl({
         ...lease.call,
@@ -1637,12 +1647,16 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
   // Lease states can change on every look while the source is still
   // waiting. Keep one entry until an attempt ends for this same source.
-  function noteBrowserWait(connectorId: string, key: string, reason: string) {
+  async function noteBrowserWait(connectorId: string, key: string, reason: string, stillAdmitted: () => Promise<boolean>): Promise<RunRecord | typeof MANAGED_DISPATCH_DROPPED> {
     const latest = runtime.history.findLast(record =>
       (record.connectorInstanceId || record.connectorId) === key && (record.status !== "skipped" || isBrowserWait(record))
     );
-    if (latest && isBrowserWait(latest)) return MANAGED_DISPATCH_DROPPED;
-    return recordAndNotify(buildBrowserSurfaceUnavailableSkip(connectorId, reason, key));
+    // Hydration deliberately leaves out skips. Look up the last wait
+    // or attempt separately so it never takes a failure's history slot.
+    const stored = await schedulerStore?.getLatestSettledRunHistoryForProductByConnectionId?.(key, nowIso(), BROWSER_WAIT_PREFIX);
+    if (stored ? isBrowserWait(stored) : latest && isBrowserWait(latest)) return MANAGED_DISPATCH_DROPPED;
+    if (!(await stillAdmitted())) return MANAGED_DISPATCH_DROPPED;
+    return recordAndNotifyDurably(buildBrowserSurfaceUnavailableSkip(connectorId, reason, key));
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
@@ -1652,12 +1666,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorInstanceId: string,
     ownerToken: string,
     ownerSubjectId: string,
-    options: {
+    options: LaunchOptions & {
       maxRetries?: number;
-      recoveryOnly?: boolean;
-      savingResumeTry?: number;
       stillAdmitted: () => Promise<boolean>;
-      ticket?: DispatchTicket;
     }
   ): Promise<RunRecord | typeof MANAGED_DISPATCH_DROPPED | null> {
     const maxRetries =
@@ -1688,6 +1699,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl,
           rsUrl,
+          ...(options.beforeScheduledStart ? { beforeScheduledStart: options.beforeScheduledStart } : {}),
           ...(options.ticket ? { scheduleGeneration: options.ticket.generation } : {}),
           triggerKind: "scheduled",
         });
@@ -1705,7 +1717,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           return MANAGED_DISPATCH_DROPPED;
         }
         if (deferReason) {
-          return noteBrowserWait(connectorId, connectorInstanceId, deferReason);
+          return noteBrowserWait(connectorId, connectorInstanceId, deferReason, options.stillAdmitted);
         }
         const message = err instanceof Error ? err.message : String(err);
         persistLastRunTime(connectorId, connectorInstanceId, Date.now(), recoveryOnly);
@@ -1746,7 +1758,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       }
 
       if (BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) {
-        return noteBrowserWait(connectorId, connectorInstanceId, runNowResult.status);
+        return noteBrowserWait(connectorId, connectorInstanceId, runNowResult.status, options.stillAdmitted);
       }
 
       if (
@@ -1908,7 +1920,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
+    options: LaunchOptions = {}
   ): Promise<RunRecord | null> {
     const { connectorId, connectorInstanceId = connectorId, ownerSubjectId } = schedule;
     if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
@@ -1942,7 +1954,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket } = {}
+    options: LaunchOptions = {}
   ): Promise<RunRecord | null> {
     const recoveryOnly = options.recoveryOnly === true;
     const { savingResumeTry, ticket } = options;
@@ -2005,9 +2017,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     // unaffected: the owner explicitly asked to retry now and bypasses this
     // gate entirely (and the manual path has its own surface acquisition).
     if (scheduledManagedConnectorLacksRoutingSeam(isManual, runManagedConnectorViaController, connectorId)) {
-      return recordAndNotify(
-        buildBrowserSurfaceUnavailableSkip(connectorId, "surface_routing_unavailable", connectorInstanceId)
-      );
+      const wait = await noteBrowserWait(connectorId, connectorInstanceId, "surface_routing_unavailable", stillAdmitted);
+      return wait === MANAGED_DISPATCH_DROPPED ? null : wait;
     }
 
     // The schedule's own token was minted when the schedule was built and may have expired or been
@@ -2047,13 +2058,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     // from within the scheduler. Both guards stay intact.
     if (runManagedConnectorViaController && !isManual) {
       // Null return means connector is not managed — fall through to runWithRetries.
-      const managedRunOptions: Parameters<typeof routeScheduledManagedRun>[5] = { recoveryOnly, stillAdmitted };
-      if (savingResumeTry) {
-        managedRunOptions.savingResumeTry = savingResumeTry;
-      }
-      if (ticket) {
-        managedRunOptions.ticket = ticket;
-      }
+      const managedRunOptions: Parameters<typeof routeScheduledManagedRun>[5] = { ...options, recoveryOnly, stillAdmitted };
       if (schedule.maxRetries !== undefined) {
         managedRunOptions.maxRetries = schedule.maxRetries;
       }
@@ -2108,7 +2113,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       ...(savingResumeTry ? { savingResumeTry } : {}),
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,
-    }, { markKeyIfRefused: credentials.markKeyIfRefused, stillAdmitted, ticket });
+    }, { markKeyIfRefused: credentials.markKeyIfRefused, stillAdmitted, ticket, beforeScheduledStart: options.beforeScheduledStart });
   }
 
   return { launchRun: launchRun as RunExecutor["launchRun"] };

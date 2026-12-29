@@ -892,14 +892,15 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
           runtime.markedRun = key;
         }
       }
-      if (options.dailySlot) {
-        if (!options.ticket || !(await dispatchStillValid(options.ticket)) ||
-            !(await storeRetry(key, options.dailySlot))) return null;
-      }
+      const { ticket, dailySlot } = options;
+      const beforeScheduledStart = dailySlot && ticket ? async () =>
+        await dispatchStillValid(ticket) &&
+        await storeRetry(key, { ...dailySlot, at: new Date(schedulerNow()).toISOString() }) : undefined;
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
       const record = await runExecutor.launchRun(options.dailySlot ? { ...schedule, maxRetries: 0 } : schedule, isManual, automationPolicy, {
         recoveryOnly,
+        ...(beforeScheduledStart ? { beforeScheduledStart } : {}),
         ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
         ...(options.ticket ? { ticket: options.ticket } : {}),
       });
