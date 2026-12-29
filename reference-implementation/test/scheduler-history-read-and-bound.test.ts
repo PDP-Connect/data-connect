@@ -100,10 +100,6 @@ function fakeClock() {
       return timer as unknown as ReturnType<typeof globalThis.setInterval>;
     }) as typeof globalThis.setInterval,
     startMs,
-    sleepUntil(elapsed: number) {
-      nowMs = startMs + elapsed;
-      for (const timer of timers) timer.dueMs = Math.max(timer.dueMs, nowMs);
-    },
     /** Moves to `elapsed` after the start. */
     async to(elapsed: number) {
       await flush();
@@ -124,7 +120,7 @@ function fakeClock() {
 }
 
 /**
- * By default the sources are never ready, so a sync that would start only records a skip. `firstStarts` holds when,
+ * A scheduler whose sources are never ready, so a sync that would start only records a skip. `firstStarts` holds when,
  * after the server started, each source first came that far.
  */
 function scheduledSources(
@@ -178,7 +174,7 @@ test("a history read that fails twice and then works is used before anything is 
   assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /has been read/u);
 });
 
-test("a history that can never be read still lets each source check readiness at its own interval", async (t) => {
+test("a history that can never be read does not stop the schedule, and the sources do not start together", async (t) => {
   const logged = t.mock.method(console, "error", () => undefined);
   const { clock, firstStarts, subject } = scheduledSources({ quick: 10 * MINUTE, slow: 30 * MINUTE }, () =>
     store({ listRunHistory: () => Promise.reject(new Error("invented read failure")) })
@@ -330,77 +326,4 @@ test("the run history in memory keeps only the newest entries for each source", 
   });
 
   assert.deepEqual(subject.getHistory(), recorded.slice(-SOURCE_HISTORY_ROWS));
-});
-
-test("a stuck start cannot prevent other launches on boot or bunch them on wake", async (t) => {
-  const starts: [string, number][] = [];
-  const { clock, subject } = scheduledSources({ a: MINUTE, b: MINUTE, c: MINUTE }, () => store({}), time => ({
-    readinessChecker: (source: { connectorInstanceId: string }) =>
-      source.connectorInstanceId === "a" ? new Promise(() => {}) : { ready: true },
-    runManagedConnectorViaController: async (_: string, options: {
-      connectorInstanceId: string; beforeScheduledStart: () => Promise<boolean>;
-    }) => {
-      assert.ok(await options.beforeScheduledStart());
-      starts.push([options.connectorInstanceId, time.elapsedMs()]);
-      return { status: "succeeded", run_id: "done", trace_id: "trace" };
-    },
-    dispatchLivenessCeilingMs: 0,
-  }));
-  t.after(() => subject.stop());
-  subject.start();
-  await clock.to(10 * SECOND);
-  assert.deepEqual(starts, [["b", 0], ["c", SECOND]]);
-  starts.length = 0;
-  clock.sleepUntil(60 * MINUTE);
-  await clock.to(60 * MINUTE + 10 * SECOND);
-  assert.deepEqual(starts, [["b", 60 * MINUTE], ["c", 60 * MINUTE + SECOND]]);
-});
-
-test("automatic launches stay a second apart when slow preparation ends together", async (t) => {
-  const launches: number[] = [];
-  let ready!: () => void;
-  const barrier = new Promise<void>(resolve => { ready = resolve; });
-  const { clock, subject } = scheduledSources({ a: MINUTE, b: MINUTE, c: MINUTE }, () => store({}), time => ({
-    readinessChecker: () => ({ ready: true }),
-    runManagedConnectorViaController: async (_: string, options: { beforeScheduledStart?: () => Promise<boolean> }) => {
-      await barrier;
-      if (options.beforeScheduledStart && !(await options.beforeScheduledStart())) {
-        return { run_id: "dropped", status: "not_started", trace_id: "trace" };
-      }
-      launches.push(time.elapsedMs());
-      return new Promise(() => {});
-    },
-  }));
-  t.after(() => subject.stop());
-  subject.start();
-  await clock.to(5 * SECOND);
-  ready();
-  await clock.to(5 * SECOND + 999);
-  assert.deepEqual(launches, [5 * SECOND]);
-  await clock.to(6 * SECOND);
-  assert.deepEqual(launches, [5 * SECOND, 6 * SECOND]);
-  await subject.stop();
-  await clock.to(8 * SECOND);
-  assert.equal(launches.length, 2, "stop cancels the final waiting launch");
-});
-
-test("a browser already queued under an unchanged schedule can launch after a refresh", async () => {
-  let promoted: (() => Promise<boolean>) | undefined;
-  const { clock, subject } = scheduledSources({ a: MINUTE, b: MINUTE }, () => store({
-    getSchedule: key => ({
-      connector_id: "invented", connector_instance_id: key, generation: "same", enabled: true,
-      created_at: "2026-01-01", updated_at: "2026-01-01", interval_seconds: 60, jitter_seconds: 0,
-    }),
-  }), () => ({
-    readinessChecker: () => ({ ready: true }),
-    runManagedConnectorViaController: async (_: string, options: { beforeScheduledStart?: () => Promise<boolean> }) => {
-      promoted = options.beforeScheduledStart;
-      return { run_id: "waiting", status: "waiting_for_browser_surface", trace_id: "trace" };
-    },
-  }));
-  subject.start();
-  await clock.flush();
-  subject.retire();
-  assert.ok(promoted);
-  assert.equal(await promoted(), true);
 });

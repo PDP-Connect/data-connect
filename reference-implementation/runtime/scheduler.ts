@@ -298,7 +298,7 @@ interface SchedulerRuntime {
   readonly notifiedNeedsHumanSkips: Set<string>;
   readonly notifiedNotReadySkips: Map<string, string>;
   running: boolean;
-  readonly timers: Set<() => void>;
+  readonly timers: ReturnType<typeof globalThis.setInterval>[];
 }
 
 function buildRuntime(): SchedulerRuntime {
@@ -315,7 +315,7 @@ function buildRuntime(): SchedulerRuntime {
     notifiedNeedsHumanSkips: new Set(),
     notifiedNotReadySkips: new Map(),
     running: false,
-    timers: new Set(),
+    timers: [],
   };
 }
 
@@ -852,64 +852,24 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
-  async function storeRetry(key: string, claim: DailySlotReservation): Promise<boolean> {
-    const { runId, previousAt, ...marker } = claim;
-    return Boolean(dailySlotScope &&
-      await schedulerStore?.reserveDailySlot?.(dailySlotScope, key, runId, marker, previousAt));
-  }
-
-  // Only a ready launch takes a turn. Never await another source's
-  // validation, browser or run. A fresh timer starts at each actual grant,
-  // even if the preceding wake or schedule read was late.
-  const launches = new Set<(go: boolean) => void>();
-  let cancelTurn: (() => void) | undefined;
-  let cooling = false;
-
-  function armNextTurn(): void {
-    cancelTurn?.();
-    cancelTurn = repeat(1000, () => {
-      cancelTurn?.();
-      cancelTurn = undefined;
-      cooling = false;
-      const first = launches.values().next().value;
-      if (first) {
-        launches.delete(first);
-        first(true);
-        // A stalled or invalidated admission must not strand the next one.
-        if (launches.size) armNextTurn();
-      }
-    });
-  }
-
-  async function admitReadyLaunch(ticket: DispatchTicket, started: number, retry?: DailySlotReservation): Promise<boolean> {
-    const claim = () => retry
-      ? storeRetry(ticket.connectorInstanceId, { ...retry, at: new Date(schedulerNow()).toISOString() })
-      : true;
-    // A refresh leaves browser work queued under the durable generation.
-    // Stop invalidates that generation and never takes this path.
-    if (retired && started === startNumber && readSchedule) {
-      return await admitAutomaticStart(readSchedule, ticket) && await claim();
+  // The executor holds the active-run row and any browser it needs.
+  // A refresh preserves queued work, but a stop fences the old ticket.
+  async function claimRetry(ticket: DispatchTicket, retry: DailySlotReservation, started: number): Promise<boolean> {
+    const current = () => started === startNumber && (runtime.running || (retired && !!readSchedule));
+    const valid = async () => current() && (!readSchedule || await admitAutomaticStart(readSchedule, ticket)) && current();
+    if (!dailySlotScope || !schedulerStore?.reserveDailySlot || !(await valid())) return false;
+    const { runId, previousAt, count, failureClass } = retry;
+    try {
+      const won = await schedulerStore.reserveDailySlot(dailySlotScope, ticket.connectorInstanceId, runId,
+        { at: new Date(schedulerNow()).toISOString(), count, failureClass }, previousAt);
+      // The owner can pause or edit the schedule during the write.
+      return won && await valid();
+    } catch (err) {
+      // A failed write says nothing about the source. Returning false
+      // releases the active run without recording an attempt.
+      console.error("[scheduler] could not claim scheduled retry", err);
+      return false;
     }
-    let reserved = false;
-    while (runtime.running && started === startNumber) {
-      if (cooling || launches.size) {
-        const go = await new Promise<boolean>(resolve => launches.add(resolve));
-        if (!go) return false;
-      }
-      if (!(await dispatchStillValid(ticket)) || started !== startNumber) return false;
-      if (cooling) continue;
-      if (retry && !reserved) {
-        reserved = await claim();
-        if (!reserved || !runtime.running || started !== startNumber) return false;
-        if (cooling) continue;
-      }
-      if (connectors.length > 1) {
-        cooling = true;
-        armNextTurn();
-      }
-      return true;
-    }
-    return false;
   }
 
   async function executeRun(
@@ -949,13 +909,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         }
       }
       const { ticket, dailySlot } = options;
-      const beforeScheduledStart = !isManual && ticket && (dailySlot || connectors.length > 1)
-        ? () => admitReadyLaunch(ticket, started, dailySlot) : undefined;
+      if (dailySlot && !ticket) return null;
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
       const record = await runExecutor.launchRun(options.dailySlot ? { ...schedule, maxRetries: 0 } : schedule, isManual, automationPolicy, {
         recoveryOnly,
-        ...(beforeScheduledStart ? { beforeScheduledStart } : {}),
+        ...(dailySlot && ticket ? { beforeScheduledStart: () => claimRetry(ticket, dailySlot, started) } : {}),
         ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
         ...(options.ticket ? { ticket: options.ticket } : {}),
       });
@@ -1028,25 +987,17 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     });
   }
 
-  // All scheduler timers belong to one start. A late callback from a
-  // cancelled timer must not start work after a stop and restart.
-  function repeat(ms: number, act: () => void, timers = runtime.timers): () => void {
+  // Runs `act` once, unless the scheduler is stopped first.
+  function waitFor(ms: number, act: () => void): void {
     const cancel = () => {
-      timers.delete(cancel);
       clearDispatchInterval(timer);
+      hydrationWaits.delete(cancel);
     };
     const timer = setDispatchInterval(() => {
-      if (runtime.running && timers.has(cancel)) act();
-    }, ms);
-    timers.add(cancel);
-    return cancel;
-  }
-
-  function waitFor(ms: number, act: () => void): void {
-    const cancel = repeat(ms, () => {
       cancel();
       act();
-    }, hydrationWaits);
+    }, ms);
+    hydrationWaits.add(cancel);
   }
 
   function cancelHydrationWaits(): void {
@@ -1078,7 +1029,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         }
         const retryMs = HYDRATION_RETRY_PAUSES_MS[failures] ?? HYDRATION_BACKGROUND_RETRY_MS;
         console.error(
-          schedulerHydrationFailureMessage(message, { retryMs, scheduling: runtime.timers.size > 0 })
+          schedulerHydrationFailureMessage(message, { retryMs, scheduling: runtime.timers.length > 0 })
         );
         waitFor(retryMs, () => {
           startOnceHydrated(started, failures + 1);
@@ -1160,10 +1111,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   function startScheduledLoops(): void {
-    if (runtime.timers.size > 0) {
+    if (runtime.timers.length > 0) {
       return;
     }
-    const started = startNumber;
     async function dispatchIfDue(schedule: ConnectorSchedule): Promise<void> {
       // Why: the time since the last run keeps growing while a run is in
       // flight, so an unguarded tick keeps probing the store about the SAME
@@ -1209,11 +1159,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (await emitGovernorOutputs(ticket, dispatch)) {
         return;
       }
-      if (dailySlot?.clockCorrection) {
-        await storeRetry(runtimeKey(schedule), dailySlot.clockCorrection);
-        return;
-      }
-      if (eligible && runtime.running && started === startNumber) {
+      if (eligible) {
         executeRun(schedule, false, { recoveryOnly, ...(savingResumeTry ? { savingResumeTry } : {}), ...(dailySlot?.reservation ? { dailySlot: dailySlot.reservation } : {}), ticket }).catch(() => {
           // Errors are already surfaced into the run record via onRunComplete;
           // swallow here so the scheduler loop doesn't bubble an unhandled
@@ -1250,7 +1196,17 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // not bypass a connector's configured interval.
       tick(schedule);
 
-      repeat(Math.min(normalizeScheduleIntervalMs(schedule.intervalMs), 60_000), () => tick(schedule));
+      const timer = setDispatchInterval(
+        () => {
+          if (!runtime.running) {
+            return;
+          }
+          tick(schedule);
+        },
+        Math.min(normalizeScheduleIntervalMs(schedule.intervalMs), 60_000)
+      );
+
+      runtime.timers.push(timer);
     }
   }
 
@@ -1261,11 +1217,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     runtime.running = false;
     cancelHydrationWaits();
-    for (const wake of launches) wake(false);
-    launches.clear();
-    cooling = false;
-    cancelTurn = undefined;
-    for (const cancel of runtime.timers) cancel();
+    for (const timer of runtime.timers) {
+      clearDispatchInterval(timer);
+    }
+    runtime.timers.length = 0;
     return true;
   }
 

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 import {
   DAILY_SLOT_INTERVAL_MS as DAY,
   observationVetoesDailyRead,
@@ -10,7 +11,7 @@ import {
   readDailySlotStart,
   type DailySlotHistoryRow,
 } from "../runtime/scheduler-daily-slot.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createScheduler, type Scheduler } from "../runtime/scheduler.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createPostgresSchedulerStore, createSqliteSchedulerStore, type SchedulerRunHistoryRecord, type SchedulerStore } from "../server/stores/scheduler-store.ts";
 
@@ -101,80 +102,148 @@ test("every retry boundary respects the last observation, the clock and the slow
   }
 });
 
-async function browserRetry(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
-  const row = { ...base, connectorInstanceId: instance, runId: instance + "-first" };
-  await store.appendRunHistory(row);
-  await store.reserveDailySlot!(SCOPE, instance, row.runId, { count: 8, at: iso(START + DAY), failureClass: cause });
-  await store.appendRunHistory({ ...row, runId: instance + "-next", completedAt: iso(START + DAY + 1) });
-  const records: string[] = [];
-  let launches = 0;
-  async function boot(route: "busy" | "missing" | "ready") {
+async function retryCases(t: TestContext, store: SchedulerStore, base: SchedulerRunHistoryRecord, prefix: string) {
+  await t.test("ordinary starts need no retry claim or spacing timer", { timeout: 10_000 }, async () => {
+    const instances = [prefix + "-ordinary-a", prefix + "-ordinary-b"];
+    for (const key of instances) await seedEnabledSchedule(store, base.connectorId, key);
+    const gates: boolean[] = [];
     let finish!: () => void;
     const settled = new Promise<void>(resolve => { finish = resolve; });
     const scheduler = createScheduler({
-      connectors: [{
-        connectorId: row.connectorId, connectorInstanceId: instance, connectorPath: "/unused", intervalMs: DAY,
+      connectors: instances.map(key => ({
+        connectorId: base.connectorId, connectorInstanceId: key, connectorPath: "/unused", intervalMs: DAY,
         manifest: { capabilities: { refresh_policy: { background_safe: true, recommended_mode: "automatic" } } },
         ownerSubjectId: "owner", ownerToken: "token",
-      }],
-      dailySlotScope: SCOPE,
-      isManagedConnector: () => true,
-      now: () => START + 10 * DAY,
+      })),
+      dailySlotScope: SCOPE, schedulerStore: store,
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
-      onRunComplete: record => records.push(record.status),
-      onRunSettledForTest: () => finish(),
       rsUrl: "http://localhost.invalid",
-      runManagedConnectorViaController: route === "missing" ? null : async (_, options) => {
-        if (route === "busy") return { run_id: "wait", status: "waiting_for_browser_surface", trace_id: "trace" };
-        if (!await options.beforeScheduledStart?.()) return { run_id: "no", status: "not_started", trace_id: "trace" };
-        launches++;
-        return { run_id: instance + "-real", status: "succeeded", trace_id: "trace" };
+      runManagedConnectorViaController: (_, options) => {
+        gates.push(Boolean(options.beforeScheduledStart));
+        return { run_id: "unused", status: "not_started", trace_id: "trace" };
       },
-      schedulerStore: { ...store, getSchedule: async () => ({
-        connector_id: row.connectorId, connector_instance_id: instance, generation: "one", enabled: true,
-        interval_seconds: 86400, jitter_seconds: 0, created_at: iso(START), updated_at: iso(START),
-      }) },
+      onRunSettledForTest: () => { if (gates.length === 2) finish(); },
     });
     try {
       scheduler.start();
       await settled;
+      assert.deepEqual(gates, [false, false]);
     } finally {
       scheduler.retire();
     }
+  });
+  for (const fault of ["browser wait", "write error", "pause", "edit", "stop", "two writers", "future", "rollback"] as const) {
+    await t.test(fault, { timeout: 10_000 }, async () => {
+      const instance = prefix + "-" + fault;
+      const row = { ...base, connectorInstanceId: instance, runId: instance + "-first" };
+      const now = START + 10 * DAY;
+      const at = fault === "future" || fault === "rollback" ? now + 400 * DAY : START + DAY;
+      await seedEnabledSchedule(store, row.connectorId, instance);
+      await store.appendRunHistory(row);
+      await store.reserveDailySlot!(SCOPE, instance, row.runId, { count: 8, at: iso(at), failureClass: cause });
+      const latest = async () => (await store.listDailySlotHistory!(SCOPE, instance))[0];
+      const persisted = await store.getProductRunHistoryForConnectionRunId!(instance, row.runId);
+      const legacy = persisted?.factsJson?.daily_slot_started as { count: number };
+      assert.equal(legacy.count, 6);
+      assert.equal((await latest())?.marker?.count, 8);
+      if (fault === "future") {
+        const read = plan(await store.listDailySlotHistory!(SCOPE, instance), now, DAY, false);
+        assert.equal(read?.nextAt, iso(now + 7 * DAY));
+        assert.equal(read?.reservation, null);
+        assert.equal(await store.reserveDailySlot!(SCOPE, instance, row.runId,
+          { count: 8, at: iso(now), failureClass: cause }, iso(at)), false, "never move a claim back to a reused timestamp");
+        assert.equal((await latest())?.marker?.at, iso(at));
+        return;
+      }
+      await store.appendRunHistory({ ...row, runId: instance + "-next", completedAt: iso(at + 1) });
+      const records: string[] = [];
+      let launches = 0;
+      let writes = 0;
+      let arrivals = 0;
+      let release!: () => void;
+      const bothReady = new Promise<void>(resolve => { release = resolve; });
+      async function boot(route: "busy" | "missing" | "ready") {
+        let finish!: () => void;
+        const settled = new Promise<void>(resolve => { finish = resolve; });
+        const scheduler: Scheduler = createScheduler({
+          connectors: [{
+            connectorId: row.connectorId, connectorInstanceId: instance, connectorPath: "/unused", intervalMs: DAY,
+            manifest: { capabilities: { refresh_policy: { background_safe: true, recommended_mode: "automatic" } } },
+            ownerSubjectId: "owner", ownerToken: "token",
+          }],
+          dailySlotScope: SCOPE,
+          isManagedConnector: () => true,
+          now: () => now,
+          onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+          onRunComplete: record => records.push(record.status),
+          onRunSettledForTest: () => finish(),
+          rsUrl: "http://localhost.invalid",
+          runManagedConnectorViaController: route === "missing" ? null : async (_, options) => {
+            if (route === "busy") return { run_id: "wait", status: "waiting_for_browser_surface", trace_id: "trace" };
+            if (fault === "two writers") {
+              arrivals++;
+              if (arrivals === 2) release();
+              await bothReady;
+            }
+            if (!await options.beforeScheduledStart?.()) return { run_id: "no", status: "not_started", trace_id: "trace" };
+            launches++;
+            return { run_id: instance + "-real", status: "succeeded", trace_id: "trace" };
+          },
+          schedulerStore: {
+            ...store,
+            reserveDailySlot: async (...args) => {
+              writes++;
+              if (fault === "write error" && writes === 1) throw new Error("temporary write failure");
+              const won = await store.reserveDailySlot!(...args);
+              if (fault === "pause") await store.setScheduleEnabled(instance, false, iso(now));
+              if (fault === "edit") await store.updateSchedule(instance, {
+                interval_seconds: 7200, enabled: true, jitter_seconds: 0, updated_at: iso(now),
+              });
+              if (fault === "stop") await scheduler.stop();
+              return won;
+            },
+          },
+          ...(fault === "rollback" ? { onDispatchSettled: finish } : {}),
+        });
+        try {
+          scheduler.start();
+          await settled;
+        } finally {
+          scheduler.retire();
+        }
+      }
+      if (fault === "browser wait") {
+        await boot("busy");
+        await boot("missing");
+        await boot("busy");
+        assert.equal(writes, 0);
+        assert.deepEqual(records, ["skipped"], "one wait across restarts");
+      }
+      if (fault === "write error") {
+        await boot("ready");
+        assert.equal(launches, 0);
+        assert.deepEqual(records, [], "a failed claim must not create a failed attempt");
+        assert.equal((await latest())?.marker, null);
+      }
+      if (fault === "two writers") await Promise.all([boot("ready"), boot("ready")]);
+      else await boot("ready");
+      if (fault === "rollback") {
+        assert.equal(writes, 0, "reading a future clock cannot mark a completed failure");
+        assert.equal((await latest())?.marker, null, "0.22.0 still sees an unclaimed failure");
+        return;
+      }
+      if (fault === "pause" || fault === "edit" || fault === "stop") {
+        assert.equal(writes, 1);
+        assert.equal(launches, 0, "never launch from an obsolete ticket");
+        assert.deepEqual(records, []);
+        return;
+      }
+      if (fault === "two writers") assert.equal(writes, 2);
+      assert.equal(launches, 1);
+      const claimed = await store.getProductRunHistoryForConnectionRunId!(instance, instance + "-next");
+      assert.equal(readDailySlotStart(claimed?.factsJson?.daily_slot_started)?.count, 9);
+    });
   }
-  await boot("busy");
-  const latest = async () => (await store.listDailySlotHistory!(SCOPE, instance))[0];
-  assert.equal((await latest())?.marker, null, "a browser wait cannot spend the week");
-  await boot("missing");
-  await boot("busy");
-  assert.deepEqual(records, ["skipped"], "one wait across restarts, even with no routing");
-  await boot("ready");
-  assert.equal(launches, 1);
-  const claimed = await store.getProductRunHistoryForConnectionRunId!(instance, instance + "-next");
-  assert.equal(readDailySlotStart(claimed?.factsJson?.daily_slot_started)?.count, 9);
-}
-
-async function futureReservation(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
-  const ahead = START + 400 * DAY;
-  const runId = instance + "-future";
-  await store.appendRunHistory({ ...base, connectorInstanceId: instance, runId, completedAt: iso(ahead) });
-  const future = { count: 9, at: iso(ahead + DAY), failureClass: cause };
-  assert.ok(await store.reserveDailySlot!(SCOPE, instance, runId, future));
-  const persisted = await store.getProductRunHistoryForConnectionRunId!(instance, runId);
-  const legacy = persisted?.factsJson?.daily_slot_started as { count: number };
-  assert.equal(legacy.count, 6, "0.22.0 must see one daily try left after a failed weekly attempt");
-  const read = async (now: number) => plan(await store.listDailySlotHistory!(SCOPE, instance), now, DAY, false);
-  const first = await read(START);
-  assert.equal(first?.nextAt, iso(START + 7 * DAY), "bound the wait to a week after the clock correction");
-  assert.equal(first?.reservation, null);
-  assert.ok(first?.clockCorrection);
-  const { previousAt, runId: target, ...marker } = first.clockCorrection;
-  assert.equal(target, runId);
-  assert.equal(marker.count, future.count);
-  assert.equal(await store.reserveDailySlot!(SCOPE, instance, runId, marker, previousAt), true);
-  assert.equal(await store.reserveDailySlot!(SCOPE, instance, runId, marker, previousAt), false);
-  assert.equal((await read(START + 6 * DAY))?.nextAt, first.nextAt, "a restart cannot move the deadline");
-  assert.equal((await read(START + 7 * DAY))?.reservation?.count, 9);
 }
 
 async function interruptedRetry(store: SchedulerStore, base: SchedulerRunHistoryRecord, instance: string) {
@@ -222,7 +291,7 @@ async function correctedClock(store: SchedulerStore, base: SchedulerRunHistoryRe
   assert.equal(plan(rows,START+DAY,DAY,false),null,"the working sync ends the stopped stint");
 }
 
-test("SQLite atomically consumes only an ordinary runtime failure's slot and preserves other facts", async () => {
+test("SQLite atomically consumes only an ordinary runtime failure's slot and preserves other facts", async (t) => {
   const db = initDb(":memory:");
   try {
     const store = createSqliteSchedulerStore();
@@ -252,8 +321,7 @@ test("SQLite atomically consumes only an ordinary runtime failure's slot and pre
     db.prepare("UPDATE run_history SET actor_type = 'local_device' WHERE run_id = ?").run("second");
     assert.equal((await store.listDailySlotHistory!(SCOPE, "fictional-a"))[0]?.ordinaryRead,null);
     assert.equal(await store.reserveDailySlot!(SCOPE, "fictional-a","second",{...marker,count:2}),false,"only runtime facts count");
-    await browserRetry(store, base, "fictional-browser");
-    await futureReservation(store, base, "fictional-future");
+    await retryCases(t, store, base, "fictional");
     await interruptedRetry(store, base, "fictional-cut");
     await correctedClock(store, base, "fictional-clock");
   } finally { closeDb(); }
@@ -274,7 +342,7 @@ test("both daily slot stores reject a missing or fabricated system scope before 
 
 test("PostgreSQL atomically consumes one of eight simultaneous daily reservations and preserves ordinary facts", {
   skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is unset",
-}, async () => {
+}, async (t) => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({
     connectionString: configuredPostgresTestUrl, databaseName:"daily_slot_reservation",
@@ -309,12 +377,11 @@ test("PostgreSQL atomically consumes one of eight simultaneous daily reservation
       await postgresQuery("UPDATE run_history SET actor_type = 'local_device' WHERE connector_instance_id = $1 AND run_id = $2",[instance,second]);
       assert.equal((await store.listDailySlotHistory!(SCOPE,instance))[0]?.ordinaryRead,null);
       assert.equal(await store.reserveDailySlot!(SCOPE,instance,second,{...marker,count:2}),false);
-      await browserRetry(store, base, instance+"-browser");
-      await futureReservation(store, base, instance+"-future");
+      await retryCases(t, store, base, instance);
       await interruptedRetry(store, base, instance+"-cut");
       await correctedClock(store, base, instance+"-clock");
     } finally {
-      await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])",[[instance,instance+"-clock",instance+"-cut",instance+"-future",instance+"-browser"]]);
+      await postgresQuery("DELETE FROM run_history WHERE starts_with(connector_instance_id, $1)", [instance]);
     }
   });
 });

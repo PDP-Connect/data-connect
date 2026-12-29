@@ -909,6 +909,8 @@ export function createSqliteSchedulerStore(): SchedulerStore {
 
     reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previousAt) {
       requireSystemScope(scope);
+      // A replacement must move forward. Never reuse an older writer's comparison value.
+      if (previousAt !== undefined && !(Date.parse(marker.at) > Date.parse(previousAt))) return false;
       // REVIEWED-DYNAMIC: a conditional update of exactly the admitted connection's newest reading; no history row is created.
       const result = execDynamicSqlAcknowledged(
         `UPDATE run_history AS target SET facts_json = json_set(facts_json, '$.daily_slot_started', json(?))
@@ -1443,6 +1445,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
 
     async reserveDailySlot(scope: SystemScope, connectorInstanceId, runId, marker, previousAt) {
       requireSystemScope(scope);
+      // A replacement must move forward. Never reuse an older writer's comparison value.
+      if (previousAt !== undefined && !(Date.parse(marker.at) > Date.parse(previousAt))) return false;
       const result = await postgresQuery(
         `UPDATE run_history AS target SET facts_json = jsonb_set(facts_json, '{daily_slot_started}', $1::jsonb)
          WHERE connector_instance_id = $2 AND run_id = $3 AND status = 'failed' AND actor_type = 'runtime'

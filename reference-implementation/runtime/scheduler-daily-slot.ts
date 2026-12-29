@@ -74,8 +74,6 @@ export interface DailySlotPlan {
   readonly count: number;
   readonly nextAt: string | null;
   readonly failureClass: string;
-  /** Re-anchor a future timestamp once, without launching or advancing the retry. */
-  readonly clockCorrection?: DailySlotReservation;
   readonly reservation: DailySlotReservation | null;
 }
 
@@ -120,12 +118,12 @@ export function planDailySlot(input: {
   // A marker on the latest failure was written after that failure, even
   // if the clock at completion was ahead. It replaces that timestamp.
   const anchor = lastRun.marker ? markerAt : Math.max(ended, markerAt);
-  const nextAt = new Date(Math.min(now, anchor) + intervalMs).toISOString();
-  const claim = {
-    count: nextCount, at: new Date(now).toISOString(), failureClass, runId: lastRun.runId,
-    ...(lastRun.marker ? { previousAt: lastRun.marker.at } : {}),
-  };
-  return { mode: "waiting", intervalMs, count, nextAt, failureClass,
-    ...(anchor > now ? { clockCorrection: claim } : {}),
-    reservation: now >= anchor + intervalMs ? claim : null };
+  // Reading a clock that moved back must not consume a retry or
+  // rewrite a completed failure. A future anchor counts as now.
+  const next = Math.min(now, anchor) + intervalMs;
+  return { mode: "waiting", intervalMs, count, nextAt: new Date(next).toISOString(), failureClass,
+    reservation: now >= next ? {
+      count: nextCount, at: new Date(now).toISOString(), failureClass, runId: lastRun.runId,
+      ...(lastRun.marker ? { previousAt: lastRun.marker.at } : {}),
+    } : null };
 }
