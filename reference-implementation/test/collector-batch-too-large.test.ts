@@ -24,6 +24,8 @@ import {
 import { DEFAULT_INGEST_REQUEST_LIMITS } from "../../packages/collector-runtime/src/record-batch-send.ts";
 import { getDb } from "../server/db.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
+import { systemScope } from "../server/person-scope.ts";
+import { applyApprovedDeletions } from "../server/requested-deletions.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
 import {
 	type Device,
@@ -31,6 +33,7 @@ import {
 	withStateServer,
 } from "./helpers/state-changes-server.ts";
 
+const TEST_SCOPE = systemScope("test");
 const MiB = 1024 * 1024;
 /** Made-up limits, so that a few thousand bytes stand for a batch or a record that is too large. */
 const SMALL_LIMITS = { maxBatchBytes: 4000, serverMaxBytes: 8000 };
@@ -343,6 +346,23 @@ const queued = (lane: Lane) =>
 		return { deadLetter, leased, ready };
 	});
 const EMPTY = { deadLetter: 0, leased: 0, ready: 0 };
+
+/** Waits until the time is over for which a dead collector still holds its rows. */
+async function leasesEnded(lane: Lane): Promise<void> {
+	const ends = inQueue(lane, (outbox) =>
+		outbox
+			.listByKind({
+				kind: "record_batch",
+				sourceInstanceId: lane.device.sourceInstanceId,
+				statuses: ["leased"],
+			})
+			.map((item) => Date.parse(item.lease_until ?? "")),
+	);
+	assert.ok(ends.length > 0 && ends.every(Number.isFinite), "a row is held");
+	while (Date.now() <= Math.max(...ends)) {
+		await delay(20);
+	}
+}
 
 /** Puts one batch in the queue as a collector that closed batches by count only did. */
 function queueOneBatch(lane: Lane, records: readonly Spec[]): void {
@@ -780,6 +800,8 @@ test("a batch too large for the server", async (t) => {
 					await lane.run(records, { batchSize: 2 });
 					await lane.run([], { batchSize: 2 });
 					assert.deepEqual(queued(lane), EMPTY);
+					// A sync only asks for a deletion. The end of a complete one approves it; the server then carries it out.
+					await applyApprovedDeletions(TEST_SCOPE);
 					assert.equal(
 						held(lane).contents.k,
 						later === "a delete" ? undefined : "newer",
@@ -883,7 +905,7 @@ test("a batch too large for the server", async (t) => {
 					);
 
 					lane.fault = () => undefined;
-					await delay(1600);
+					await leasesEnded(lane);
 					await lane.run(SPLIT, options);
 					assert.deepEqual(queued(lane), EMPTY, `part ${part}`);
 					assert.deepEqual(held(lane).versions, ONCE(SPLIT), `part ${part}`);

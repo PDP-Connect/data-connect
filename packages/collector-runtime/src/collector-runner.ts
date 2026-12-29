@@ -91,9 +91,9 @@ import type {
 } from "./local-device-outbox.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox, SERVER_PAUSE_MARK } from "./local-device-outbox.ts";
 import { LocalObservationStoreError } from "./observation-store.ts";
+import type { IngestRequestLimits } from "./record-batch-send.ts";
 import {
   DEFAULT_INGEST_REQUEST_LIMITS,
-  type IngestRequestLimits,
   RecordsHeldBackError,
   requestBytes,
   sendRecordBatch,
@@ -791,8 +791,6 @@ export interface CollectorRunConfig {
    */
   collectorHolderId?: string;
   connector: CollectorConnectorSpec;
-  /** Other request limits than {@link DEFAULT_INGEST_REQUEST_LIMITS}, for tests. No command sets them. */
-  ingestLimits?: IngestRequestLimits;
   /**
    * Ids of queued rows of which the caller holds a copy, as `recover --apply` does. Only in these rows may a record
    * over the server's own limit be given up. Without it such a record stays in the queue.
@@ -817,6 +815,8 @@ export interface CollectorRunConfig {
    * order used to silently become part of the runtime's behavior.
    */
   executionRoot: string;
+  /** Other request limits than {@link DEFAULT_INGEST_REQUEST_LIMITS}, for tests. No command sets them. */
+  ingestLimits?: IngestRequestLimits;
   /**
    * Optional observer invoked for every protocol message the connector
    * child emits (RECORD, STATE, PROGRESS, DONE, etc.), in emission order,
@@ -1073,8 +1073,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
         client,
         connectorId: config.connector.connector_id,
-        ...(config.copiedRowIds ? { copiedRowIds: config.copiedRowIds } : {}),
-        ...(config.ingestLimits ? { ingestLimits: config.ingestLimits } : {}),
+        ...sendingOptions(config),
         holderId,
         outbox,
         pacing,
@@ -2832,6 +2831,14 @@ function queueRunPosition(
   return { aheadIds, last: needsLast ? enqueuePlainCheckpoint(input, inLast) : null };
 }
 
+/** What a run passes on to each sending of the queue, when it was given. */
+function sendingOptions(config: CollectorRunConfig): Pick<DrainCollectorOutboxInput, "copiedRowIds" | "ingestLimits"> {
+  return {
+    ...(config.copiedRowIds ? { copiedRowIds: config.copiedRowIds } : {}),
+    ...(config.ingestLimits ? { ingestLimits: config.ingestLimits } : {}),
+  };
+}
+
 async function maybeCommitCheckpoint(input: {
   afterRecordsSummary: LocalDeviceOutboxSummary;
   bufferedState: Readonly<Record<string, unknown>>;
@@ -2877,9 +2884,8 @@ async function maybeCommitCheckpoint(input: {
     ...(input.config.abortSignal ? { abortSignal: input.config.abortSignal } : {}),
     client: input.client,
     connectorId: input.config.connector.connector_id,
-    ...(input.config.copiedRowIds ? { copiedRowIds: input.config.copiedRowIds } : {}),
+    ...sendingOptions(input.config),
     holderId: input.holderId,
-    ...(input.config.ingestLimits ? { ingestLimits: input.config.ingestLimits } : {}),
     outbox: input.outbox,
     pacing: input.pacing,
     policy: input.policy,
@@ -3424,9 +3430,9 @@ export interface DrainCollectorOutboxInput {
   connectorId: string;
   /** See {@link CollectorRunConfig.copiedRowIds}. */
   copiedRowIds?: ReadonlySet<string>;
+  holderId: string;
   /** See {@link CollectorRunConfig.ingestLimits}. */
   ingestLimits?: IngestRequestLimits;
-  holderId: string;
   outbox: LocalDeviceOutbox;
   /** Pass the same object to several drains to keep a pause across them. */
   pacing?: DrainPacing;
@@ -3871,7 +3877,6 @@ async function sendClaimedUntilRefused(
     if (!refusal && index > 0 && Date.now() >= endsAtMs) {
       putBackUnsent(input, item, "not sent yet: the time for sending was over");
     } else if (!refusal) {
-      // biome-ignore lint/performance/noAwaitInLoops: rows go out one after the other, in queue order.
       refusal = await drainClaimedOutboxItem(input, item, result, sentByKind);
     } else if (isInactiveSourceRefusal(refusal)) {
       failOutboxItem(input, item, refusal, result);
