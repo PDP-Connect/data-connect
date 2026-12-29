@@ -841,7 +841,9 @@ test("a legacy name that is a link to the canonical queue is dropped only under 
   });
 });
 
-test("a legacy name that disappears right after the canonical name was linked finishes the move once the canonical queue checks out", () => {
+test("a legacy name that disappears right after the canonical name was linked finishes the move once the canonical queue checks out", {
+  skip: process.platform === "win32" ? "Windows lets nobody remove the name of a queue that is held open for the move" : false,
+}, () => {
   withTempRoot("pdpp-durable-state-underscore-link-gone-", (root) => {
     const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");

@@ -24,6 +24,7 @@ import { writePostgresRunHistoryForSpineEvent } from "../server/stores/run-histo
 import { assertStoredAutoUpdateTimes, assertUnreadableDecisionKeepsSkip, readAutoUpdateRoute } from "./helpers/auto-update-route.ts";
 import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { UPDATE_RULE } from "../server/connector-install/update-classifier.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -126,7 +127,7 @@ test("real PostgreSQL: the owner switch, the gate that keeps a swap inside it, a
     // A bad decision time makes only the date unknown, never the decision.
     const good = "2026-12-05T09:00:00.000Z";
     const bad = "2026-02-30T09:00:00Z";
-    const held = { at: good, digest: `sha256:${"a".repeat(64)}`, kinds: [], reason: "sign_in" as const, version: "1.3.0" };
+    const held = { at: good, digest: `sha256:${"a".repeat(64)}`, kinds: [], reason: "sign_in" as const, rule: UPDATE_RULE, version: "1.3.0" };
     const blocked = { at: good, reason: "interrupted update" };
     const validId = `${CONNECTOR}_strict`;
     const heldId = `${validId}_held`;

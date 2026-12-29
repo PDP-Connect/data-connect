@@ -19,12 +19,17 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+// @ts-expect-error The pinned installer ships no types for this module.
+import { buildSourceDeclaration, serializeSourceDeclaration } from "../node_modules/@opendatalabs/data-connectors-tools/packages/connector-installer-core/source-declaration.mjs";
+import { createAutoUpdater } from "../server/connector-install/auto-updater.ts";
 import {
+  catalogManifest,
   type ConnectorCatalogEntry,
   type ConnectorInstallStore,
   createConnectorInstallService,
   createFileConnectorInstallStore,
   inspectActiveConnector,
+  installedReleaseRoot,
 } from "../server/connector-install/index.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
@@ -737,3 +742,174 @@ test("a legacy install with no sidecar stays legacy and records no sidecar diges
     rmSync(dataDir, { force: true, recursive: true });
   }
 });
+
+/** Two real releases: the first installed, the second published as the registry has it: a sidecar, no config digest in the catalog. */
+async function publishedUpdate(
+  dataDir: string,
+  options: { readonly failRegistrationOn?: number; readonly report?: (update: string) => void } = {}
+) {
+  const release = (version: string): Layout => {
+    const file = new URL(`./fixtures/auto-update-manifest-pairs/amazon-${version}.json`, import.meta.url);
+    const profile = { ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), connector_id: SLUG, connector_key: SLUG };
+    const declaration = Buffer.from(serializeSourceDeclaration(buildSourceDeclaration([profile]))).toString("utf8");
+    const layout = layoutOf(profile, declaration);
+    const { connector_id, connector_key, digest } = layout.entry;
+    const entry: ConnectorCatalogEntry = { connector_id, connector_key, digest, latest: true, tier: "supported", version };
+    return { ...layout, entry, pinnedDeclaration: declaration };
+  };
+  const [before, after] = [release("0.2.17"), release("0.2.18")];
+  const layouts = [before];
+  const { service } = serviceOver(dataDir, createFileConnectorInstallStore(dataDir), layouts, options);
+  await service.install(SLUG, before.entry.digest);
+  layouts[0] = after;
+  const failures: string[] = [];
+  const updater = createAutoUpdater({
+    candidateManifest: () => Promise.resolve(catalogManifest({
+      manifest: JSON.parse(after.profileBytes) as Record<string, unknown>,
+      sourceDeclarationBuffer: Buffer.from(after.pinnedDeclaration as string),
+    })),
+    catalog: () => Promise.resolve({ entries: [after.entry], fetchedAt: null, fresh: true }),
+    installed: () => service.status(),
+    onInstallFailed: options.report ?? ((update) => failures.push(update)),
+    reconcile: () => service.reconcileAutoUpdate?.() ?? Promise.resolve(),
+    rollback: () => Promise.reject(new Error("no rollback here")),
+    settledRuns: () => Promise.resolve([]),
+    state: service.autoUpdateState as NonNullable<typeof service.autoUpdateState>,
+    update: (connectorId, expectDigest, unattended) => service.update(connectorId, { expectDigest, unattended }),
+  });
+  return { after, before, failures, layouts, service, updater };
+}
+
+async function withDataDir(body: (dataDir: string) => Promise<void>): Promise<void> {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-declared-update-"));
+  try {
+    await body(dataDir);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+}
+
+test("a release that carries a source declaration installs on its own", () =>
+  withDataDir(async (dataDir) => {
+    const { failures, service, updater } = await publishedUpdate(dataDir);
+    assert.deepEqual(await updater.runOnce(), [{ connectorId: SLUG, outcome: "installed" }]);
+    assert.deepEqual(failures, []);
+    assert.equal((await service.status())[0]?.version, "0.2.18");
+  }));
+
+test("\"Update all\" installs a release that carries a source declaration", () =>
+  withDataDir(async (dataDir) => {
+    const { after, service } = await publishedUpdate(dataDir);
+    await service.update(SLUG, { bulk: true, expectDigest: after.entry.digest });
+    assert.equal((await service.status())[0]?.version, "0.2.18");
+  }));
+
+test("an update replaces the folder that a stopped install of the same release left behind", () =>
+  withDataDir(async (dataDir) => {
+    const { after, service, updater } = await publishedUpdate(dataDir);
+    const leftover = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
+    writeVerifiedLayout(leftover, after.profileBytes, null);
+    assert.deepEqual(await updater.runOnce(), [{ connectorId: SLUG, outcome: "installed" }]);
+    const active = (await service.status())[0];
+    assert.equal(active?.version, "0.2.18");
+    assert.equal(existsSync(join(leftover, "source-declaration.json")), true, "the folder is the freshly verified one");
+  }));
+
+test("an update whose bytes differ from the judged release is refused, and the reason is reported", () =>
+  withDataDir(async (dataDir) => {
+    const { after, failures, layouts, service, updater } = await publishedUpdate(dataDir);
+    const other = { ...(JSON.parse(after.profileBytes) as Record<string, unknown>), description: "Not what was judged." };
+    layouts[0] = { ...after, profileBytes: JSON.stringify(other) };
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
+    assert.equal((await service.status())[0]?.version, "0.2.17");
+    assert.deepEqual(failures, [`${SLUG} 0.2.17 to 0.2.18: manifest_changed`]);
+  }));
+
+test("what 0.23.0 wrongly refused or held is judged again, and its try is not the last one", () =>
+  withDataDir(async (dataDir) => {
+    const { after, before, service, updater } = await publishedUpdate(dataDir);
+    const refused = { at: null, digest: after.entry.digest, fromDigest: before.entry.digest, rule: 2, version: "0.2.18" };
+    await service.autoUpdateState?.mutate(SLUG, (fresh) => ({
+      ...fresh,
+      attempts: { [after.entry.digest]: { awaitingOldSuccess: false, count: 1 } },
+      failedAttempt: refused,
+      held: { ...refused, kinds: [], reason: "unknown" },
+    }));
+    assert.deepEqual(await updater.runOnce(), [{ connectorId: SLUG, outcome: "installed" }]);
+  }));
+
+test("\"Update all\" installs a release that 0.23.0 wrongly held", () =>
+  withDataDir(async (dataDir) => {
+    const { after, before, service } = await publishedUpdate(dataDir);
+    await service.autoUpdateState?.mutate(SLUG, (fresh) => ({
+      ...fresh,
+      held: { at: null, digest: after.entry.digest, fromDigest: before.entry.digest, kinds: [], reason: "unknown", rule: 2, version: "0.2.18" },
+    }));
+    await service.update(SLUG, { bulk: true, expectDigest: after.entry.digest });
+    assert.equal((await service.status())[0]?.version, "0.2.18");
+  }));
+
+test("an install that fails puts back the folder that a rollback may need", () =>
+  withDataDir(async (dataDir) => {
+    const { after, service } = await publishedUpdate(dataDir, { failRegistrationOn: 2 });
+    const kept = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
+    writeVerifiedLayout(kept, after.profileBytes, after.sidecar);
+    writeFileSync(join(kept, "kept.txt"), "the earlier folder");
+    await assert.rejects(service.update(SLUG, { expectDigest: after.entry.digest }), REGISTRATION_REFUSED);
+    assert.equal((await service.status())[0]?.version, "0.2.17");
+    assert.equal(readFileSync(join(kept, "kept.txt"), "utf8"), "the earlier folder");
+  }));
+
+test("a refused update is recorded also when nobody can be told", () =>
+  withDataDir(async (dataDir) => {
+    const { after, layouts, service, updater } = await publishedUpdate(dataDir, {
+      report: () => {
+        throw new Error("the log is closed");
+      },
+    });
+    layouts[0] = { ...after, profileBytes: JSON.stringify({ ...(JSON.parse(after.profileBytes) as Record<string, unknown>), description: "Other." }) };
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
+    assert.equal((await service.autoUpdateState?.connector(SLUG))?.failedAttempt?.digest, after.entry.digest);
+  }));
+
+for (const [name, breakIt] of [
+  ["cannot be put back", () => {
+    const { renameSync: rename } = fs;
+    fs.renameSync = ((from, to) => {
+      if (String(from).endsWith("/orphan")) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      rename(from, to);
+    }) as typeof fs.renameSync;
+    return () => {
+      fs.renameSync = rename;
+    };
+  }],
+  ["finds the failed install still in its place", () => {
+    const { rmSync: remove } = fs;
+    fs.rmSync = ((path, options) => {
+      if (/sha256:[0-9a-f]{64}$/.test(String(path))) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      remove(path, options);
+    }) as typeof fs.rmSync;
+    return () => {
+      fs.rmSync = remove;
+    };
+  }],
+] as const) {
+  test(`an earlier folder that ${name} stays beside the installs, so a person still has it`, () =>
+    withDataDir(async (dataDir) => {
+      const { after, service } = await publishedUpdate(dataDir, { failRegistrationOn: 2 });
+      const kept = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
+      writeVerifiedLayout(kept, after.profileBytes, after.sidecar);
+      writeFileSync(join(kept, "kept.txt"), "the earlier folder");
+      const mend = breakIt();
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(service.update(SLUG, { expectDigest: after.entry.digest }));
+      } finally {
+        mend();
+        syncBuiltinESMExports();
+      }
+      const beside = fs.readdirSync(join(kept, "..")).filter((entry) => entry.includes("-install-"));
+      assert.equal(beside.length, 1);
+      assert.equal(readFileSync(join(kept, "..", beside[0] as string, "orphan", "kept.txt"), "utf8"), "the earlier folder");
+    }));
+}

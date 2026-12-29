@@ -279,8 +279,13 @@ function parseState(key: string, json: string): ConnectorAutoUpdateState {
   }
   const state = value as ConnectorAutoUpdateState;
   if (state.blocked) state.blocked = { ...state.blocked, at: displayTime(state.blocked.at) };
-  if (state.held) state.held = { ...state.held, at: displayTime(state.held.at) };
-  if (state.failedAttempt) state.failedAttempt = { ...state.failedAttempt, at: displayTime(state.failedAttempt.at) };
+  // Only an answer of the rule in use now stands. What another rule held or refused is judged again, once.
+  if (state.held) state.held = state.held.rule === UPDATE_RULE ? { ...state.held, at: displayTime(state.held.at) } : undefined;
+  if (state.failedAttempt) {
+    state.failedAttempt = state.failedAttempt.rule === UPDATE_RULE
+      ? { ...state.failedAttempt, at: displayTime(state.failedAttempt.at) }
+      : undefined;
+  }
   if (state.maybeCause) state.maybeCause = { ...state.maybeCause, at: displayTime(state.maybeCause.at) };
   if (state.skipped) state.skipped = normalizeSkippedDates(state.skipped);
   if (Object.hasOwn(value, "updatedAt")) state.updatedAt = displayTime(value.updatedAt);
