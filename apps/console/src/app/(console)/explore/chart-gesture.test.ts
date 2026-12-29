@@ -62,6 +62,7 @@ test("captured chart brushes ignore other pointers, cancel without committing an
   band.setPointerCapture=id=>{captured=id};band.hasPointerCapture=id=>captured===id;band.releasePointerCapture=()=>{captured=null};
   band.getBoundingClientRect=()=>({left:100,width:300}) as DOMRect;
   const bars=band.querySelectorAll('button');
+  assert.equal(bars[0]!.getAttribute('aria-pressed'), 'false');
   const pointer=async(target:Element,type:string,x:number,id=1)=>act(async()=>{
    const event=new dom.window.Event(type,{bubbles:true,cancelable:true});
    Object.defineProperties(event,{pointerId:{value:id},isPrimary:{value:id===1},clientX:{value:x}});target.dispatchEvent(event);
@@ -78,6 +79,8 @@ test("captured chart brushes ignore other pointers, cancel without committing an
   await act(async()=>bars[0]!.dispatchEvent(new dom.window.MouseEvent("click",{bubbles:true,detail:1})));
   assert.equal(ranges.length,1,"release click must not replace the brushed range");
   await act(async()=>root.render(React.createElement(OverTimeChart,{descriptorKind:"complete_chronological",series:{buckets,granularity:"day",total:70,partial:false},since:new Date(start).toISOString(),until:new Date(start+day-1).toISOString(),onSelectRange:r=>ranges.push(r)})));
+  assert.equal(bars[0]!.getAttribute("aria-pressed"), "true");
+  assert.equal(bars[1]!.getAttribute("aria-pressed"), "false");
   await pointer(bars[0]!,"pointerdown",150);await pointer(band,"pointerup",150);
   assert.deepEqual(ranges.at(-1),{since:"",until:""});
  }finally{await act(async()=>root.unmount());dom.window.close()}

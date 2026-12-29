@@ -338,6 +338,7 @@ function ChartBar({
   return (
     <Button tone="link"
       aria-label={ariaLabel}
+      aria-pressed={selected}
       className={className}
       onClick={onClick}
       onPointerDown={onPointerDown}

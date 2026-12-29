@@ -31,10 +31,10 @@ export function RecordBodyText({ text, markdown }: { text: string; markdown?: bo
   }
   // Plain imported text keeps its original line breaks and punctuation.
   if (!markdown) {
-    return <p className="rr-g-record-text">{text}</p>;
+    return <p dir="auto" className="rr-g-record-text">{text}</p>;
   }
   return (
-    <div className="rr-g-record-text">
+    <div dir="auto" className="rr-g-record-text">
       <Markdown allowedElements={displayed} components={components} unwrapDisallowed>
         {text}
       </Markdown>

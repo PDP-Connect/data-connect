@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from "react";
 import {
   CopyMono,
   RecordBody,
@@ -165,6 +166,15 @@ function declaredBlobMime(body: Record<string, unknown>, fieldName: string): str
   return typeof mime === "string" && mime.length > 0 ? mime : undefined;
 }
 
+function BlobImagePreview({ href, label }: { href: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <span className="rr-x-blob--off" role="status">Image preview unavailable.</span>;
+  }
+  // biome-ignore lint/correctness/useImageSize: a remote record blob has no known intrinsic dimensions; the CSS box constrains it.
+  return <img alt={label} className="rr-x-blob__img" onError={() => setFailed(true)} src={href} />;
+}
+
 function BlobAffordanceView({
   affordance,
   mimeType,
@@ -185,8 +195,7 @@ function BlobAffordanceView({
   return (
     <div className="rr-x-blob">
       {isImage ? (
-        // biome-ignore lint/correctness/useImageSize: a remote record blob has no known intrinsic dimensions; the CSS box constrains it.
-        <img alt={humanizeFieldLabel(affordance.fieldName)} className="rr-x-blob__img" src={affordance.href} />
+        <BlobImagePreview href={affordance.href} key={affordance.href} label={humanizeFieldLabel(affordance.fieldName)} />
       ) : null}
       <a className="rr-x-blob__open" href={affordance.href}>
         Open file →{sizeLabel ? ` (${sizeLabel})` : ""}
