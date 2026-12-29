@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import * as React from "react";
 import {act} from "react";
 import {createRoot} from "react-dom/client";
 import {JSDOM} from "jsdom";
 import {AppendHistory,historyStartLabel} from "./append-history.tsx";
 import {PersonDateProvider} from "./person-date-context.tsx";
+import {dayLabel} from "./day-cut.ts";
 import {HistoryFilters,filterHref} from "./history-filters.tsx";
 (globalThis as typeof globalThis & {React:typeof React;IS_REACT_ACT_ENVIRONMENT:boolean}).React=React;
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
@@ -235,4 +236,53 @@ test("one day's read rows bridge and refresh cursor before any append",async()=>
    assert.equal(seenCursor,"new-cursor");
    assert.equal(readCount(),4);
  });
+});
+
+// "History starts" and the day headings above it decide whether to write the year from the
+// same thing: the reader's current year in the reader's zone. These clocks sit at the UTC/local
+// year boundary on either side of UTC, where the old UTC year disagreed with the headings.
+const WEST_NEW_YEAR_EVE = Date.UTC(2027, 0, 1, 3); // 31 Dec 2026, 21:00 in Chicago; already 2027 in UTC
+const EAST_NEW_YEAR = Date.UTC(2026, 11, 31, 20); // 1 Jan 2027, 05:00 in Tokyo; still 2026 in UTC
+const ORDINARY_DAY = Date.UTC(2026, 9, 1, 15); // 1 Oct 2026 everywhere listed here
+// Intl joins date parts with no-break spaces; compare the words.
+const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
+test("History starts writes the year only when the day is outside the reader's own current year",()=>{
+  // Changed expression: personDay(now, zone) in historyStartLabel.
+  assert.equal(plain(historyStartLabel("2026-08-13","en-GB",WEST_NEW_YEAR_EVE,"America/Chicago")),"History starts Thursday 13 August.");
+  assert.equal(plain(historyStartLabel("2026-08-13","en-GB",EAST_NEW_YEAR,"Asia/Tokyo")),"History starts Thursday, 13 August 2026.");
+  assert.equal(plain(historyStartLabel("2026-08-13","en-GB",ORDINARY_DAY,"America/Chicago")),"History starts Thursday 13 August.");
+  assert.equal(plain(historyStartLabel("2026-08-13","en-GB",ORDINARY_DAY,"Asia/Tokyo")),"History starts Thursday 13 August.");
+  // The existing call shape, with a clock and no zone, still reads the year in UTC.
+  assert.equal(plain(historyStartLabel("2026-08-13","en-GB",WEST_NEW_YEAR_EVE)),"History starts Thursday, 13 August 2026.");
+  assert.equal(plain(historyStartLabel("2026-08-13","en-GB",EAST_NEW_YEAR)),"History starts Thursday 13 August.");
+});
+test("the footer and the day headings agree on the year at the year boundary",()=>{
+  for (const [now, zone] of [[WEST_NEW_YEAR_EVE,"America/Chicago"],[EAST_NEW_YEAR,"Asia/Tokyo"],[ORDINARY_DAY,"America/Chicago"]] as const) {
+    const heading = dayLabel("2026-08-13", zone, "en-GB", now);
+    assert.equal(historyStartLabel("2026-08-13","en-GB",now,zone),`History starts ${heading}.`,`${zone} at ${new Date(now).toISOString()}`);
+  }
+});
+test("the footer stays a specific date even when that date is today or yesterday",()=>{
+  // 1 Oct 2026 in Chicago; the headings would say Today and Yesterday.
+  assert.equal(plain(historyStartLabel("2026-10-01","en-GB",ORDINARY_DAY,"America/Chicago")),"History starts Thursday 1 October.");
+  assert.equal(plain(historyStartLabel("2026-09-30","en-GB",ORDINARY_DAY,"America/Chicago")),"History starts Wednesday 30 September.");
+  // On New Year's Eve in Chicago, the last day of the year is still the current year's day.
+  assert.equal(plain(historyStartLabel("2026-12-31","en-GB",WEST_NEW_YEAR_EVE,"America/Chicago")),"History starts Thursday 31 December.");
+});
+test("the rendered footer takes the reader's zone from PersonDateProvider",async()=>{
+  for (const [now, zone, expected] of [
+    [WEST_NEW_YEAR_EVE,"America/Chicago",/History starts Thursday 13 August\.$/],
+    [EAST_NEW_YEAR,"Asia/Tokyo",/History starts Thursday, 13 August 2026\.$/],
+  ] as const) {
+    const dom=new JSDOM('<div id="root"></div>',{url:"https://console.example/sync-history"});
+    const previous={document:globalThis.document,window:globalThis.window};
+    Object.assign(globalThis,{document:dom.window.document,window:dom.window});
+    mock.timers.enable({apis:["Date"],now});
+    const root=createRoot(document.getElementById("root")!);
+    try{
+      // Changed expression: historyStartLabel(last.firstDay, language, Date.now(), zone) in AppendHistory.
+      await act(async()=>root.render(<PersonDateProvider settings={{language:"en-GB",zone}}><AppendHistory initial={{items:[{key:"head",order:"2",content:<p>Rows</p>}],next:null,firstDay:"2026-08-13"}} label="Earlier" /></PersonDateProvider>));
+      assert.match(plain(document.querySelector("p.rr-g-second")?.textContent ?? ""),expected,zone);
+    }finally{mock.timers.reset();await act(async()=>root.unmount());Object.assign(globalThis,previous);dom.window.close()}
+  }
 });

@@ -5,7 +5,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Button } from "../components/button.tsx";
 import { RowGroups, type ListGroupData } from "../components/row.tsx";
 import { mergeHistory, type HistoryItem } from "./merge-history.ts";
-import { personDay, personDayHeading } from "./day-cut.ts";
+import { personDay, personDayHeading, type PersonZone } from "./day-cut.ts";
 import { usePersonDate } from "./person-date-context.tsx";
 type HistoryGroup = { group: ListGroupData; orders: Record<string, string> };
 type HistoryContent = ReactNode | HistoryGroup;
@@ -20,9 +20,10 @@ function joinGroups(older: HistoryContent, newer: HistoryContent): HistoryConten
   return { group: { ...newer.group, rows }, orders };
 }
 const draw = (value: HistoryContent) => isGroup(value) ? <RowGroups groups={[value.group]} /> : value;
-export function historyStartLabel(day: string, language: string, now = Date.now()): string {
-  // The day headings above this line write days one way; so does this sentence.
-  return `History starts ${personDayHeading(day,language,personDay(now,0).slice(0,4))}.`;
+export function historyStartLabel(day: string, language: string, now = Date.now(), zone: PersonZone = 0): string {
+  // The day headings above this line write days one way; so does this sentence. Like them, it
+  // leaves out the year when the day falls in the reader's current year, taken in the reader's zone.
+  return `History starts ${personDayHeading(day,language,personDay(now,zone).slice(0,4))}.`;
 }
 export function AppendHistory({ initial, load, label }: { initial: HistoryPageChunk; load?: (cursor: string)=>Promise<HistoryPageChunk>; label: "Earlier" | "Show more" }) {
   const [pages,setPages]=useState<(HistoryPageChunk & {key:string})[]>([]);
@@ -43,8 +44,8 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
   }
   // "Earlier" alone reads as a heading with nothing under it, so the control that opens earlier days says what it does.
   const actionLabel = error ? "Try again" : label === "Earlier" ? "Show earlier days" : label;
-  const { language } = usePersonDate();
-  const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language) : null;
+  const { language, zone } = usePersonDate();
+  const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay, language, Date.now(), zone) : null;
   return (
     <>
       {initial.notice ?? pages.find(page => page.notice)?.notice}
