@@ -23,7 +23,7 @@ page shows how often DataConnect will try again and offers Sync now.
   claim writes the current time. A smaller skew keeps the original deadline.
 - **Finished.** Success restores normal scheduling. Failure starts the next
   wait from completion. A refusal or unknown result cannot authorize a retry.
-  Only after rollback to 0.22.0, a completed weekly failure has one try
+  Only after rollback to 0.22.0 or 0.23.1, a completed weekly failure has one try
   left and an interrupted claim stops retries.
 
 [Fluentd](https://github.com/fluent/fluentd/blob/46372ddd521870f6a203baefb5a598209486d0bc/lib/fluent/plugin/output.rb#L1186-L1281)
