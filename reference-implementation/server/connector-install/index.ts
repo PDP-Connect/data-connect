@@ -1064,7 +1064,7 @@ async function installStagedEntry(options: {
   const staged = join(transaction, "next");
   const orphan = join(transaction, "orphan");
   let published = false;
-  let keepTransaction = false;
+  let succeeded = false;
   try {
     const installed = installResultOf(await options.installArtifact(staged, options.entry, options.signal));
     options.signal.throwIfAborted();
@@ -1093,6 +1093,7 @@ async function installStagedEntry(options: {
     options.signal.throwIfAborted();
     await options.registerManifest(verifiedActive.manifest, installedManifestProvenance(verifiedActive));
     crashPoint("connector-install:after-register");
+    succeeded = true;
     return verifiedActive;
   } catch (error) {
     if (published) {
@@ -1107,13 +1108,13 @@ async function installStagedEntry(options: {
       try {
         renameSync(orphan, options.root);
       } catch {
-        // The only copy left: a person can still put it back by hand.
-        keepTransaction = true;
+        // It stays in the transaction folder.
       }
     }
     throw error;
   } finally {
-    if (!keepTransaction) {
+    // After a failure, an earlier folder that is not back in its place may be the only good copy: a person can still move it.
+    if (succeeded || !existsSync(orphan)) {
       rmSync(transaction, { force: true, recursive: true });
     }
   }

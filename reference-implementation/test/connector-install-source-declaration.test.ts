@@ -872,25 +872,44 @@ test("a refused update is recorded also when nobody can be told", () =>
     assert.equal((await service.autoUpdateState?.connector(SLUG))?.failedAttempt?.digest, after.entry.digest);
   }));
 
-test("a folder that cannot be put back stays beside the installs, so a person still has it", () =>
-  withDataDir(async (dataDir) => {
-    const { after, service } = await publishedUpdate(dataDir, { failRegistrationOn: 2 });
-    const kept = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
-    writeVerifiedLayout(kept, after.profileBytes, after.sidecar);
-    writeFileSync(join(kept, "kept.txt"), "the earlier folder");
+for (const [name, breakIt] of [
+  ["cannot be put back", () => {
     const { renameSync: rename } = fs;
     fs.renameSync = ((from, to) => {
       if (String(from).endsWith("/orphan")) throw Object.assign(new Error("EIO"), { code: "EIO" });
       rename(from, to);
     }) as typeof fs.renameSync;
-    syncBuiltinESMExports();
-    try {
-      await assert.rejects(service.update(SLUG, { expectDigest: after.entry.digest }), REGISTRATION_REFUSED);
-    } finally {
+    return () => {
       fs.renameSync = rename;
+    };
+  }],
+  ["finds the failed install still in its place", () => {
+    const { rmSync: remove } = fs;
+    fs.rmSync = ((path, options) => {
+      if (/sha256:[0-9a-f]{64}$/.test(String(path))) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      remove(path, options);
+    }) as typeof fs.rmSync;
+    return () => {
+      fs.rmSync = remove;
+    };
+  }],
+] as const) {
+  test(`an earlier folder that ${name} stays beside the installs, so a person still has it`, () =>
+    withDataDir(async (dataDir) => {
+      const { after, service } = await publishedUpdate(dataDir, { failRegistrationOn: 2 });
+      const kept = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
+      writeVerifiedLayout(kept, after.profileBytes, after.sidecar);
+      writeFileSync(join(kept, "kept.txt"), "the earlier folder");
+      const mend = breakIt();
       syncBuiltinESMExports();
-    }
-    const beside = fs.readdirSync(join(kept, "..")).filter((name) => name.includes("-install-"));
-    assert.equal(beside.length, 1);
-    assert.equal(readFileSync(join(kept, "..", beside[0] as string, "orphan", "kept.txt"), "utf8"), "the earlier folder");
-  }));
+      try {
+        await assert.rejects(service.update(SLUG, { expectDigest: after.entry.digest }));
+      } finally {
+        mend();
+        syncBuiltinESMExports();
+      }
+      const beside = fs.readdirSync(join(kept, "..")).filter((entry) => entry.includes("-install-"));
+      assert.equal(beside.length, 1);
+      assert.equal(readFileSync(join(kept, "..", beside[0] as string, "orphan", "kept.txt"), "utf8"), "the earlier folder");
+    }));
+}
