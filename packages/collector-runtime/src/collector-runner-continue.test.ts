@@ -1079,3 +1079,21 @@ test("a delete that the server did not apply yet is asked again by the next scan
   assert.equal(server.records.has("old"), false);
   assert.ok(server.records.has("new"));
 });
+
+test("a rescan sends literal __proto__ fields only after the server advertises support", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  const item = (value: number) => ({
+    data: { text: "same", ["__proto__"]: value, nested: [{ ["__proto__"]: null }] },
+    key: "literal",
+  });
+  await setSource([item(1)]);
+  await run();
+  assert.deepEqual(server.records.get("literal"), { text: "same", nested: [{}] });
+
+  server.capabilities = ["LITERAL_PROTO_FIELD"];
+  await run();
+  assert.deepEqual(server.records.get("literal"), item(1).data);
+  await setSource([item(2)]);
+  await run();
+  assert.deepEqual(server.records.get("literal"), item(2).data);
+});
