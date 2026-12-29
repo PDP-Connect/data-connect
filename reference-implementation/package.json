@@ -145,7 +145,7 @@
     "jsdom": "^31.3.0",
     "pino-pretty": "^13.2.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "ultracite": "^8.4.1"
+    "ultracite": "^8.4.2"
   },
   "optionalDependencies": {
     "@opendatalabs/remote-surface": "^1.7.0"
