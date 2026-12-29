@@ -5,10 +5,10 @@
 // page: a sync wanted to delete most of what is stored, and DataConnect kept it.
 //
 //   POST /_ref/connections/:connectorInstanceId/requested-deletions
-//   { "answer": "remove" | "keep", "shown_until": "<decided_at of the question>" }
+//   { "answer": "remove" | "keep", "decision_id": "<decision_id of the question>" }
 //
-// `shown_until` limits the answer to the entries that were shown: what a later
-// sync asked for in the meantime is a new question.
+// A time from an older page cannot distinguish simultaneous decisions.
+// A changed question or a time alone needs a fresh read (409).
 //
 // Error taxonomy:
 //   - foreign/unknown id -> connector_instance_not_found (404)
@@ -37,7 +37,7 @@ interface AppLike {
 export interface MountRefConnectionRequestedDeletionsContext {
   answerHeldDeletions: (
     req: RouteRequest,
-    answer: { connectorInstanceId: string; remove: boolean; shownUntil: string }
+    answer: { connectorInstanceId: string; remove: boolean; decisionId: string }
   ) => Promise<number>;
   createTraceContext: () => { readonly request_id: string; readonly scenario_id: string; readonly trace_id: string };
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
@@ -76,16 +76,32 @@ export function mountRefConnectionRequestedDeletions(
           connectorInstanceId: decodeURIComponent(req.params.connectorInstanceId as string),
           ownerSubjectId,
         });
-        const { answer, shown_until: shownUntil } = (req.body ?? {}) as { answer?: unknown; shown_until?: unknown };
-        if (!((answer === "remove" || answer === "keep") && typeof shownUntil === "string" && shownUntil)) {
-          ctx.pdppError(res, 400, "invalid_request", "answer must be remove or keep, and shown_until the time of the question");
+        const { answer, decision_id: decisionId, shown_until: legacyTime } = (req.body ?? {}) as {
+          answer?: unknown;
+          decision_id?: unknown;
+          shown_until?: unknown;
+        };
+        if (answer !== "remove" && answer !== "keep") {
+          ctx.pdppError(res, 400, "invalid_request", "Choose “Remove them” or “Keep them”.");
+          return;
+        }
+        if (!decisionId && legacyTime) {
+          ctx.pdppError(res, 409, "invalid_request", "Reload the source page and check the records before answering.");
+          return;
+        }
+        if (typeof decisionId !== "string" || !decisionId) {
+          ctx.pdppError(res, 400, "invalid_request", "The answer needs the decision_id from the source page.");
           return;
         }
         const covered = await ctx.answerHeldDeletions(req, {
           connectorInstanceId,
+          decisionId,
           remove: answer === "remove",
-          shownUntil,
         });
+        if (!covered) {
+          ctx.pdppError(res, 409, "invalid_request", "The records changed. Reload the source page before answering.");
+          return;
+        }
         const trace = ctx.createTraceContext();
         const requestId = ctx.ensureRequestId(res);
         ctx.setReferenceTraceId(res, trace.trace_id);

@@ -164,10 +164,10 @@ class Source {
   }
 
   async answer(remove: boolean, scope = OWNER): Promise<number> {
-    const shownUntil = (await this.notice())?.decided_at ?? "";
+    const decisionId = (await this.notice())?.decision_id ?? "";
     const covered = await answerHeldDeletions(
       scope,
-      { connectorInstanceId: this.id, remove, shownUntil },
+      { connectorInstanceId: this.id, remove, decisionId },
       new Date().toISOString()
     );
     await applyApprovedDeletions(TEST_SCOPE);
@@ -231,17 +231,35 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.end(runId);
     assert.deepEqual(await source.states(), { kept: 14 }, "the source has it again, so a later request is new");
   },
-  "an answer covers only what was shown": async (source) => {
-    await source.save(undefined, keys(1, 40));
-    await source.sync(keys(1, 25));
-    const shownUntil = (await source.notice())?.decided_at ?? "";
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    await source.sync(keys(26, 28));
-    const answer = { connectorInstanceId: source.id, remove: true, shownUntil };
-    assert.equal(await answerHeldDeletions(OWNER, answer, new Date().toISOString()), 25);
-    await applyApprovedDeletions(TEST_SCOPE);
-    assert.deepEqual(await source.live(), keys(26, 40));
-    assert.equal((await source.notice())?.held[0]?.count, 3);
+  "two decisions in the same millisecond cannot share an answer": async (source) => {
+    await source.save(undefined, keys(1, 10));
+    await source.sync(keys(1, 6));
+    const shown = await source.notice();
+    assert.ok(shown?.decided_at);
+    await source.sync(["r007"]);
+    await source.sql("UPDATE connector_requested_deletions SET decided_at = ? WHERE connector_instance_id = ?", [
+      shown.decided_at, source.id,
+    ]);
+    const answer = { connectorInstanceId: source.id, remove: true, decisionId: shown.decision_id ?? "" };
+    assert.equal(await answerHeldDeletions(OWNER, answer, later()), 0);
+    assert.deepEqual(await source.states(), { held: 7 });
+    assert.equal(await applyApprovedDeletions(TEST_SCOPE), 0);
+    assert.equal(await source.answer(true), 7);
+    assert.deepEqual(await source.live(), keys(8, 10));
+  },
+  "the same count and time with a different key is a different question": async (source) => {
+    await source.save(undefined, keys(1, 10));
+    await source.sync(keys(1, 6));
+    const shown = await source.notice();
+    assert.ok(shown?.decided_at);
+    await source.save(undefined, ["r001"]);
+    await source.sync(["r007"]);
+    await source.sql("UPDATE connector_requested_deletions SET decided_at = ? WHERE connector_instance_id = ?", [
+      shown.decided_at, source.id,
+    ]);
+    const answer = { connectorInstanceId: source.id, remove: false, decisionId: shown.decision_id ?? "" };
+    assert.equal(await answerHeldDeletions(OWNER, answer, later()), 0);
+    assert.equal(await source.answer(false), 6);
   },
   "another person can neither read nor answer the question": async (source) => {
     await source.save(undefined, keys(1, 20));
@@ -302,7 +320,7 @@ const CASES: Record<string, (source: Source) => Promise<void>> = {
     await source.end(runId);
     await answerHeldDeletions(
       OWNER,
-      { connectorInstanceId: source.id, remove: true, shownUntil: (await source.notice())?.decided_at ?? "" },
+      { connectorInstanceId: source.id, remove: true, decisionId: (await source.notice())?.decision_id ?? "" },
       new Date().toISOString()
     );
     await source.save(undefined, keys(2, 2));

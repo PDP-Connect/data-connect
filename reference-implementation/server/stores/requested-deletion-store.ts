@@ -17,6 +17,7 @@
  * A source that answers wrongly one day (an empty list, another account) would otherwise delete most of what is stored.
  */
 
+import { createHash } from "node:crypto";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
 import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "../person-scope.ts";
@@ -82,6 +83,7 @@ const numbered = (sql: string): string => {
   return sql.replace(/\?/gu, () => `$${++index}`);
 };
 
+const SELECTED_KEYS = "(d.stream, d.record_key) IN (SELECT * FROM unnest(?::text[], ?::text[]))";
 const ROW = "connector_instance_id = ? AND stream = ? AND record_key = ?";
 const STORED = `EXISTS (SELECT 1 FROM records r
   WHERE r.connector_instance_id = d.connector_instance_id AND r.stream = d.stream AND r.record_key = d.record_key
@@ -351,8 +353,7 @@ export async function settleDeletionsPostgres(
       hold = Number((rows[0] as { live: unknown }).live) < needed;
     }
   }
-  const selected = `d.connector_instance_id = ? AND (d.stream, d.record_key) IN
-    (SELECT * FROM unnest(?::text[], ?::text[]))`;
+  const selected = `d.connector_instance_id = ? AND ${SELECTED_KEYS}`;
   await client.query(numbered(decideSql(scope, selected)), [
     hold ? "held" : "approved",
     new Date().toISOString(),
@@ -398,8 +399,10 @@ export async function listApprovedDeletions(
 
 /** What the source's page says about deletions that are not carried out. */
 export interface RequestedDeletionNotice {
-  /** The newest decision among the held rows; the owner's answer covers rows up to it, so only what was shown. */
+  /** A timestamp is for display only. Multiple decisions can share it. */
   readonly decided_at: string | null;
+  /** Identifies the complete question, including the held keys. */
+  readonly decision_id: string | null;
   readonly held: readonly { readonly count: number; readonly stored: number; readonly stream: string }[];
   readonly waiting: number;
 }
@@ -409,37 +412,53 @@ export async function readRequestedDeletionNotices(
   scope: PersonScope,
   connectorInstanceIds: readonly string[]
 ): Promise<ReadonlyMap<string, RequestedDeletionNotice>> {
-  const { personId } = requirePersonScope(scope);
-  const notices = new Map<string, RequestedDeletionNotice>();
   if (connectorInstanceIds.length === 0) {
-    return notices;
+    return new Map();
   }
+  const { sql, params } = noticeQuery(scope, connectorInstanceIds);
+  if (isPostgresStorageBackend()) {
+    return noticesFromRows((await postgresQuery(numbered(sql), params)).rows);
+  }
+  // REVIEWED-DYNAMIC: only the number of placeholders varies.
+  return noticesFromRows([...iterateDynamicSqlAcknowledged(sql, params)]);
+}
+
+// Use the same ordered snapshot for display and for the check inside the answer transaction. A resend can
+// change the keys without changing the count or the time. Only the digest leaves the store.
+function noticeQuery(scope: PersonScope, connectorInstanceIds: readonly string[]) {
+  const { personId } = requirePersonScope(scope);
+  const identity = "d.record_key, r.version, d.asked_run_id, d.asked_run_sequence, d.asked_at, d.decided_at";
+  const members = isPostgresStorageBackend()
+    ? `json_agg(json_build_array(${identity}) ORDER BY d.record_key)`
+    : `json_group_array(json_array(${identity}) ORDER BY d.record_key)`;
   const sql = `SELECT d.connector_instance_id, d.stream, d.state, COUNT(*) AS count, MAX(d.decided_at) AS decided_at,
+      CAST(${members} FILTER (WHERE d.state = 'held') AS TEXT) AS members,
       CASE WHEN d.state = 'held' THEN (SELECT COUNT(*) FROM records s
         WHERE s.connector_instance_id = d.connector_instance_id AND s.stream = d.stream AND s.deleted = FALSE) ELSE 0 END AS stored
     FROM connector_requested_deletions d
     JOIN connector_instances ci ON ci.connector_instance_id = d.connector_instance_id
+    JOIN records r ON r.connector_instance_id = d.connector_instance_id AND r.stream = d.stream
+      AND r.record_key = d.record_key AND r.deleted = FALSE
    WHERE d.connector_instance_id IN (${connectorInstanceIds.map(() => "?").join(", ")})
      AND (ci.owner_subject_id = ? OR ci.owner_subject_id IS NULL)
-     AND d.state IN ('held', 'waiting') AND ${STORED}
+     AND d.state IN ('held', 'waiting')
    GROUP BY d.connector_instance_id, d.stream, d.state
    ORDER BY d.connector_instance_id, d.stream`;
-  const params = [...connectorInstanceIds, personId];
-  // REVIEWED-DYNAMIC: only the number of placeholders varies.
-  const rows = (
-    isPostgresStorageBackend()
-      ? (await postgresQuery(numbered(sql), params)).rows
-      : [...iterateDynamicSqlAcknowledged(sql, params)]
-  ) as {
+  return { sql, params: [...connectorInstanceIds, personId] };
+}
+
+function noticesFromRows(rows: unknown[]): Map<string, RequestedDeletionNotice> {
+  const notices = new Map<string, RequestedDeletionNotice>();
+  for (const row of rows as {
+    members: string;
     connector_instance_id: string;
     count: number | string;
     decided_at: string | null;
     state: string;
     stored: number | string;
     stream: string;
-  }[];
-  for (const row of rows) {
-    const known = notices.get(row.connector_instance_id) ?? { decided_at: null, held: [], waiting: 0 };
+  }[]) {
+    const known = notices.get(row.connector_instance_id) ?? { decided_at: null, decision_id: null, held: [], waiting: 0 };
     const count = Number(row.count);
     notices.set(
       row.connector_instance_id,
@@ -448,6 +467,10 @@ export async function readRequestedDeletionNotices(
         : {
             ...known,
             decided_at: [known.decided_at, row.decided_at].reduce((a, b) => ((a ?? "") > (b ?? "") ? a : b)),
+            decision_id: createHash("sha256")
+              .update(JSON.stringify([known.decision_id, row.connector_instance_id, row.stream, row.stored]))
+              .update(row.members)
+              .digest("hex"),
             held: [...known.held, { count, stored: Number(row.stored), stream: row.stream }],
           }
     );
@@ -461,32 +484,58 @@ export async function readRequestedDeletionNotices(
  */
 export async function answerHeldDeletions(
   scope: PersonScope,
-  answer: { readonly connectorInstanceId: string; readonly remove: boolean; readonly shownUntil: string },
+  answer: { readonly connectorInstanceId: string; readonly remove: boolean; readonly decisionId: string },
   now: string
 ): Promise<number> {
   const { personId } = requirePersonScope(scope);
+  const question = noticeQuery(scope, [answer.connectorInstanceId]);
+  const matchingQuestion = (rows: unknown[]) => {
+    const current = noticesFromRows(rows).get(answer.connectorInstanceId);
+    return current?.decision_id && current.decision_id === answer.decisionId ? current : null;
+  };
   const sql = `UPDATE connector_requested_deletions AS d SET state = ?, decided_at = ?
-     WHERE d.connector_instance_id = ? AND d.state = 'held' AND d.decided_at <= ?
+     WHERE d.connector_instance_id = ? AND d.state = 'held' AND ${STORED}
        AND EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = d.connector_instance_id
          AND (ci.owner_subject_id = ? OR ci.owner_subject_id IS NULL))`;
-  const params = [answer.remove ? "approved" : "kept", now, answer.connectorInstanceId, answer.shownUntil, personId];
+  const params = [answer.remove ? "approved" : "kept", now, answer.connectorInstanceId, personId];
   if (!isPostgresStorageBackend()) {
-    // REVIEWED-DYNAMIC: constant statement.
-    const { changes } = execDynamicSqlAcknowledged(sql, params);
-    tellDecided();
-    return changes;
+    const covered = getDb().transaction(() => {
+      // REVIEWED-DYNAMIC: one connection, checked under the same write lock as the answer.
+      if (!matchingQuestion([...iterateDynamicSqlAcknowledged(question.sql, question.params)])) {
+        return 0;
+      }
+      // REVIEWED-DYNAMIC: constant statement.
+      return execDynamicSqlAcknowledged(sql, params).changes;
+    }).immediate();
+    if (covered) {
+      tellDecided();
+    }
+    return covered;
   }
   const covered = await withPostgresTransaction(async (client) => {
-    await client.query(
-      `SELECT 1 FROM connector_requested_deletions d
-        WHERE d.connector_instance_id = $1
+    // Use the same lock order as settlement and never extend an answer to rows outside these locks.
+    const locked = await client.query<{ stream: string; record_key: string }>(
+      `SELECT d.stream, d.record_key FROM connector_requested_deletions d
+        WHERE d.connector_instance_id = $1 AND d.state = 'held' AND ${STORED}
           AND EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = d.connector_instance_id
             AND (ci.owner_subject_id = $2 OR ci.owner_subject_id IS NULL))
         ORDER BY d.stream, d.record_key FOR UPDATE OF d`,
       [answer.connectorInstanceId, personId]
     );
-    return (await client.query(numbered(sql), params)).rowCount ?? 0;
+    const rows = (await client.query(numbered(question.sql), question.params)).rows;
+    const current = matchingQuestion(rows);
+    if (!current || current.held.reduce((sum, group) => sum + group.count, 0) !== locked.rows.length) {
+      return 0;
+    }
+    const updated = await client.query(numbered(`${sql} AND ${SELECTED_KEYS}`), [
+      ...params,
+      locked.rows.map((row) => row.stream),
+      locked.rows.map((row) => row.record_key),
+    ]);
+    return updated.rowCount ?? 0;
   });
-  tellDecided();
+  if (covered) {
+    tellDecided();
+  }
   return covered;
 }

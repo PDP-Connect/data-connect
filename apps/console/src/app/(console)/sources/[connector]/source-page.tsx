@@ -1398,7 +1398,9 @@ function RequestedDeletionsNotice({ connectionId, language, manifest, requested,
           {serviceName} no longer lists {count >= stored ? "any" : formatCount(count, language)} of your {formatCount(stored, language)} {kind(stream)}.
         </p>)}
         <p>We kept them here. If you deleted them at {serviceName} yourself, you can remove them here too.</p>
-        {requested?.decided_at ? <RequestedDeletionsAnswer connectionId={connectionId} shownUntil={requested.decided_at} /> : null}
+        {requested?.decision_id
+          ? <RequestedDeletionsAnswer connectionId={connectionId} decisionId={requested.decision_id} />
+          : <p>Update the server before answering this question.</p>}
       </div>
     </RowGroup>
   );
