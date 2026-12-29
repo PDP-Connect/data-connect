@@ -190,6 +190,7 @@ test("when the per-stream metadata read fails, Explore still never titles a reco
     supportsExploreTimelineDirection: async () => false,
     listConnectorManifests: async () => [gmail],
     listConnectorSummaries: async () => ({ object: "list", data: [{ connection_id: "mail", connector_id: "gmail", connector_instance_id: "mail", streams: ["threads"], membership_state: "complete" }], has_more: false }),
+    readConnectorManifests: async () => ({ manifests: [gmail], unreadableConnectorIds: [] }),
     // The read that carries the declared roles fails: this is the role-less fallback.
     getStreamMetadata: async () => { throw new Error("metadata unavailable"); },
     queryRecords: async () => ({ object: "list", data: records.map(item => ({ id: item.record_key, data: item.data, emitted_at: item.emitted_at })), has_more: false }),

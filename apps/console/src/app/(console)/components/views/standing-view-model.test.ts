@@ -1224,16 +1224,20 @@ test("an owner-paused schedule is not in Needs you", () => {
 });
 
 test("a failed source in Needs you says what happens next, with the same cause sentence and button as the list", () => {
-  const unavailable = { code: "upstream_unavailable", message: "Steam answered 503", origin: null, retryable: true };
-  const failed = statusSource(20, "Steam", {
-    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: unavailable } as never,
+  const failedWith = (error: unknown, terminalReason = "connector_reported_failed") => statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: terminalReason, connector_error: error } as never,
+    ...(error === null ? { source_work: "needs_owner" } : {}),
     owner_state: { ...HEALTHY_STATE, owner_of_state: "maintainer", resolver: "blocked_maintainer" },
     rendered_verdict: verdict("Can’t collect", [requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" } })]),
   });
-  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [failed] } })), language: "en-US" });
+  const stopped = failedWith(null, "unclassified_failure");
+  const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), language: "en-US" });
+  // When the service itself was not available, a retry is optional: only the service can end the outage.
+  const outage = failedWith({ code: "upstream_unavailable", message: "Steam answered 503", origin: null, retryable: true });
+  assert.deepEqual(buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [outage] } })), language: "en-US" }).needs, []);
   const need = data.needs[0];
   assert.ok(need && need.kind !== "group");
-  assert.equal(need.status?.words, "Steam was not available.");
+  assert.equal(need.status?.words, sourceStatusWords(stopped, { now: NOW }).words);
   assert.equal(need.actionLabel, "Try again");
   assert.equal(data.needs.length, 1);
   const noop = () => undefined;

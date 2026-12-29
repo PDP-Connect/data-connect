@@ -629,7 +629,7 @@ if (configuredPostgresTestUrl) {
 
 for (const backend of ["sqlite", "postgres"] as const) {
   test(`${backend}: a written day and local 23:30 agree across the chart, ranges and paged past and future`, {
-    skip: backend === "postgres" && !configuredPostgresTestUrl,
+    skip: backend === "postgres" && !configuredPostgresTestUrl ? "PDPP_TEST_POSTGRES_URL unset" : false,
   }, async () => {
     const partition = { connectorId: "calendar", connectorInstanceId: "calendar-" + backend };
     initDb(":memory:");
