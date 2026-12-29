@@ -515,12 +515,15 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
-  if (values.some(isSourceUnavailableReason) || MAINTENANCE_PAGE.test(text)) {
-    return ordinaryCause({ fact: `${name} was not available.` }, { action: "Try again", known: true, needsPerson: false, unavailable: true });
-  }
   // Connector hints are display claims; an explicit rejection code retains its existing result.
   const hints = recoveryActionsOf(evidence.connector_error).filter((hint) => !reasonGiven ||
     !((hint === "refresh_credentials" && REJECTED_SIGN_IN_CODE.test(reasonGiven)) || (hint === "manual_action_required" && SESSION_ENDED_CODE.test(reasonGiven))));
+  // When the source already gave a retry policy, preserve it. Evidence of a
+  // maintenance page can instead correct a guessed step at sign-in.
+  const hasRetryPolicy = hints.includes("not_retriable") || hints.includes("retry_by_runtime");
+  if (!hasRetryPolicy && (values.some(isSourceUnavailableReason) || MAINTENANCE_PAGE.test(text))) {
+    return ordinaryCause({ fact: `${name} was not available.` }, { action: "Try again", known: true, needsPerson: false, unavailable: true });
+  }
   // A connector's own ask can come from any refusal, a block or a rate limit included, so the words promise no more than a
   // try. In a gap list the runtime has checked the hint.
   if (hints.includes("refresh_credentials")) return { sentence: Array.isArray(evidence.connector_error) ? `${name} asked for a new sign-in.` : `${name} didn’t let DataConnect in. Signing in again may help.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };

@@ -880,16 +880,18 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const neverCompleted = neverSynced && source.source_binding_kind === "static_secret" && (cause.credentialRejected === true || cause.newSignInAsked === true);
   const wrongDetails = neverCompleted ? rejectedCredentialWords(name, source.credential_kind, cause.credentialRejected === true) : null;
   const sentence = wrongDetails ? wrongDetails.sentence : cause.sentence;
-  // A slow-down has no authored action; its retry is offered but optional and never needs the person.
+  // When the service is unavailable or has asked us to slow down, a retry is optional.
+  const retryOptional = cause.slowDown || cause.unavailable;
+  // A slow-down has no authored action of its own.
   const label = wrongDetails ? wrongDetails.action : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
   // A stop that is fixed by a sync and has none to offer, because the server refused one, says what the server said.
   const shown = cause.needsPerson ? sentence : `${sentence}${refusalTail(source, options)}`;
-  const offered = label && (repairsSignIn(cause) ? canActOnSource(source) : canStartSync(source)) ? action(repairsSignIn(cause) ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null;
+  const offered = label && (repairsSignIn(cause) ? canActOnSource(source) : canStartSync(source)) ? action(repairsSignIn(cause) ? "repair_sign_in" : "sync_now", label, !retryOptional) : null;
   const answered = atTheServiceAnswer(source, options, cause, shown, offered);
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: answered.text, tone: repairsSignIn(cause) ? "attention" : "plain", action: answered.action, sentence: { text: answered.text, slot: null }, problem: true };
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !retryOptional) ? true : undefined, row: 16, words: answered.text, tone: repairsSignIn(cause) ? "attention" : "plain", action: answered.action, sentence: { text: answered.text, slot: null }, problem: true };
 }
 
 export type SourceGapClass = "needs_person" | "automatic_retry" | "not_retried" | "informational";
