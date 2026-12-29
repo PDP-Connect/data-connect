@@ -423,15 +423,46 @@ function pickQuery(flags: ParsedFlags, names: string[]): QueryRecord {
 
 function csvQuery(flags: ParsedFlags, name: string): QueryRecord {
   const raw = flags[name];
-  if (typeof raw !== "string" || raw.trim() === "") {
+  if (typeof raw !== "string") {
     return {};
   }
-  return {
-    [name]: raw
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean),
-  };
+  const entries = raw.split(",").map((entry) => entry.trim());
+  const emptyIndex = entries.findIndex((entry) => entry === "");
+  if (emptyIndex !== -1) {
+    // An empty entry (`,`, `id,,text`, `id, `) is a selector the caller
+    // asked for that would otherwise be dropped, widening the read to the
+    // server default. Refuse it like an empty top-level flag value.
+    throw new PdppUsageError(
+      `Empty entry in --${name} at position ${emptyIndex + 1}: every comma-separated entry must name a ${name === "fields" ? "field" : "stream"}`,
+      { param: name }
+    );
+  }
+  return { [name]: entries };
+}
+
+function assertFilterLeaf(value: unknown, field: string, operator?: string): void {
+  const where = operator === undefined ? `field "${field}"` : `field "${field}" operator "${operator}"`;
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      throw new PdppUsageError(`Empty value in --filter-json for ${where}: the list names no value`, {
+        param: "filter-json",
+      });
+    }
+    value.forEach((entry, index) => {
+      if (entry === null || (typeof entry === "string" && entry.trim() === "") || typeof entry === "object") {
+        throw new PdppUsageError(
+          `Empty value in --filter-json for ${where} at position ${index + 1}: every listed value must be a non-empty scalar`,
+          { param: "filter-json" }
+        );
+      }
+    });
+    return;
+  }
+  if (value === null || (typeof value === "string" && value.trim() === "") || typeof value === "object") {
+    throw new PdppUsageError(`Empty value in --filter-json for ${where}: the selector would be dropped`, {
+      param: "filter-json",
+    });
+  }
 }
 
 function jsonFilterQuery(flags: ParsedFlags): QueryRecord {
@@ -457,13 +488,39 @@ function jsonFilterQuery(flags: ParsedFlags): QueryRecord {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new PdppUsageError("--filter-json must be a JSON object.");
   }
+  const fields = Object.entries(parsed as Record<string, unknown>);
+  if (fields.length === 0) {
+    throw new PdppUsageError("--filter-json must name at least one field: an empty object would read unfiltered.", {
+      param: "filter-json",
+    });
+  }
   const query: QueryRecord = {};
-  for (const [field, value] of Object.entries(parsed as Record<string, unknown>)) {
+  for (const [field, value] of fields) {
+    if (field.trim() === "") {
+      throw new PdppUsageError('Empty field name in --filter-json: every selector must name a field', {
+        param: "filter-json",
+      });
+    }
     if (value && typeof value === "object" && !Array.isArray(value)) {
-      for (const [op, opValue] of Object.entries(value as Record<string, unknown>)) {
+      const operators = Object.entries(value as Record<string, unknown>);
+      if (operators.length === 0) {
+        throw new PdppUsageError(
+          `Empty value in --filter-json for field "${field}": the selector names no operator`,
+          { param: "filter-json" }
+        );
+      }
+      for (const [op, opValue] of operators) {
+        if (op.trim() === "") {
+          throw new PdppUsageError(
+            `Empty operator in --filter-json for field "${field}": every selector must name an operator`,
+            { param: "filter-json" }
+          );
+        }
+        assertFilterLeaf(opValue, field, op);
         query[`filter[${field}][${op}]`] = opValue as QueryValue;
       }
     } else {
+      assertFilterLeaf(value, field);
       query[`filter[${field}]`] = value as QueryValue;
     }
   }
