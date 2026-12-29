@@ -17,6 +17,9 @@ import { promisify } from "node:util";
 // itself. Only the CLI command under test executes from the installed
 // tarball via npx.
 import { startServer } from "../../../server/index.ts";
+import { buildLogger } from "../../../server/transport.ts";
+import { awaitStartCleanup, PAIRWISE_START_FAILED_MESSAGE } from "../../../server/start-cancellation.ts";
+import { startPortPair } from "../../../../scripts/retry-port-startup.mjs";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../../../server/stores/credential-encryption.ts";
 import { loopbackPort } from "../../../test/helpers/loopback-port.ts";
 import {
@@ -328,42 +331,59 @@ try {
   // source-level unit test. This is the release-blocker gate finding 4 fix —
   // pack-install-run.ts previously only ran --help and the offline collector
   // failure, never a command that touches the generated validator.
-  const asPort = await loopbackPort();
-  const rsPort = await loopbackPort();
-  const asUrl = `http://127.0.0.1:${asPort}`;
-  const rsUrl = `http://127.0.0.1:${rsPort}`;
   const previousCredentialKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
   process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = FIXTURE_CREDENTIAL_ENCRYPTION_KEY;
   // The server makes its identity key file in its data directory on first start. Keep that in the
   // temporary folder, not in the package, so the package's content (the receipt binds it) stays as built.
   const previousDataDir = process.env.PDPP_DATA_DIR;
   process.env.PDPP_DATA_DIR = join(tempRoot, "fixture-server-data");
-  const fixtureServer = (await startServer({
-    asPort,
-    asPublicUrl: asUrl,
-    bindHost: "127.0.0.1",
-    dbPath: ":memory:",
-    ignoreAmbientPublicUrls: true,
-    ownerAuthPassword: FIXTURE_OWNER_PASSWORD,
-    quiet: true,
-    referenceMode: "composed",
-    referenceOrigin: rsUrl,
-    rsPort,
-    rsPublicUrl: rsUrl,
-    // A permissive deterministic prober so capturing this static-secret
-    // connector never triggers a real network probe — draft creation itself
-    // does not call the prober, but startServer requires the option to be
-    // wired for the connector's credential-capture route family to boot.
-    // Signature/shape mirrors static-secret-draft-connection-route.test.ts's
-    // permissiveProber().
-    staticSecretCredentialProber: ({ context }: { context?: { setupFields?: Record<string, unknown> } }) =>
-      Promise.resolve({
-        detail: null,
-        identity: context?.setupFields?.account_email ?? "owner@example.com",
-        ok: true,
-      }),
-    trustedMetadataHosts: "127.0.0.1",
-  })) as unknown as FixtureServer;
+  let cleanFailure = false;
+  const { fixtureServer, asUrl, rsUrl } = await startPortPair({
+    allocate: loopbackPort,
+    cleanupConfirmed: async (error: unknown) => cleanFailure && await awaitStartCleanup(error, 30_000),
+    start: async ({ asPort, rsPort }: { asPort: number; rsPort: number }) => {
+      cleanFailure = false;
+      const asUrl = `http://127.0.0.1:${asPort}`;
+      const rsUrl = `http://127.0.0.1:${rsPort}`;
+      const logger = buildLogger({ quiet: true });
+      const warn = logger.warn.bind(logger);
+      logger.warn = ((record: unknown, message?: string, ...args: unknown[]) => {
+        if (message === PAIRWISE_START_FAILED_MESSAGE && record && typeof record === "object") {
+          const failed = (record as { failed?: unknown }).failed;
+          cleanFailure = Array.isArray(failed) && failed.length === 0;
+        }
+        Reflect.apply(warn, logger, [record, message, ...args]);
+      }) as typeof logger.warn;
+      const fixtureServer = (await startServer({
+        logger,
+        asPort,
+        asPublicUrl: asUrl,
+        bindHost: "127.0.0.1",
+        dbPath: ":memory:",
+        ignoreAmbientPublicUrls: true,
+        ownerAuthPassword: FIXTURE_OWNER_PASSWORD,
+        quiet: true,
+        referenceMode: "composed",
+        referenceOrigin: rsUrl,
+        rsPort,
+        rsPublicUrl: rsUrl,
+        // A permissive deterministic prober so capturing this static-secret
+        // connector never triggers a real network probe — draft creation itself
+        // does not call the prober, but startServer requires the option to be
+        // wired for the connector's credential-capture route family to boot.
+        // Signature/shape mirrors static-secret-draft-connection-route.test.ts's
+        // permissiveProber().
+        staticSecretCredentialProber: ({ context }: { context?: { setupFields?: Record<string, unknown> } }) =>
+          Promise.resolve({
+            detail: null,
+            identity: context?.setupFields?.account_email ?? "owner@example.com",
+            ok: true,
+          }),
+        trustedMetadataHosts: "127.0.0.1",
+      })) as unknown as FixtureServer;
+      return { fixtureServer, asUrl, rsUrl };
+    },
+  });
   try {
     const sessionCookie = await loginAsFixtureOwner(asUrl);
     const connectionId = await seedFixtureConnection(asUrl, sessionCookie);

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Writes scripts/merge-gate-triggers.json: for each workflow other than the
-// merge gate, its name and the pull_request and merge_group filters GitHub
+// merge gate, its file, name and the pull_request and merge_group filters GitHub
 // applies. The merge gate reads it to know which workflows start for an event
 // without parsing YAML. scripts/merge-gate.test.mjs fails when it is stale.
 // Usage: node scripts/write-merge-gate-triggers.mjs
@@ -31,6 +31,7 @@ export function buildMergeGateTriggers(root) {
       const workflow = load(readFileSync(join(dir, file), "utf8"))
       const on = typeof workflow.on === "string" ? { [workflow.on]: null } : Array.isArray(workflow.on) ? Object.fromEntries(workflow.on.map((event) => [event, null])) : workflow.on
       return {
+        path: `.github/workflows/${file}`,
         name: workflow.name ?? `.github/workflows/${file}`,
         pullRequest: "pull_request" in on ? filter(on.pull_request ?? {}) : null,
         mergeGroup: "merge_group" in on ? filter(on.merge_group ?? {}) : null,

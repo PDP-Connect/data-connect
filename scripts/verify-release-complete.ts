@@ -127,21 +127,27 @@ export async function main(wait: PropagationWait = {}): Promise<void> {
   const packages = lockstepPackageNames()
   log(`asserting all ${packages.length} lockstep packages are live at ${version}`)
 
-  const missing: string[] = []
-  for (const name of packages) {
-    try {
-      await awaitPublished(name, version, wait)
-      log(`  ok  ${name}@${version}`)
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      // An unanswerable registry is not the same failure as a missing
-      // package, and must not be reported as one.
-      if (error instanceof RegistryUnknownError) {
-        fail(`could not determine whether ${name}@${version} is live: ${detail}`)
+  // All packages are observed against one propagation window. Previously six
+  // missing packages spent six sequential 210s wait budgets (over the whole
+  // CI deadline), hiding the last failures. Still fail immediately on UNKNOWN;
+  // no lookup or publish-ordering barrier classification changes.
+  let missing: string[]
+  try {
+    const outcomes = await Promise.all(packages.map(async name => {
+      try {
+        await awaitPublished(name, version, wait)
+        log(`  ok  ${name}@${version}`)
+        return null
+      } catch (error) {
+        if (error instanceof RegistryUnknownError) throw error
+        log(`  MISSING  ${name}@${version}`)
+        return name
       }
-      missing.push(name)
-      log(`  MISSING  ${name}@${version}`)
-    }
+    }))
+    missing = outcomes.filter((name): name is string => name !== null)
+  } catch (error) {
+    // UNKNOWN is not MISSING; the original exception names the exact package.
+    fail(`could not determine whether the release is live: ${error instanceof Error ? error.message : String(error)}`)
   }
 
   if (missing.length > 0) {

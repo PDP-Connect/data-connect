@@ -57,3 +57,23 @@ export function observeStartupOutput(child) {
     return closed ? startupBindError(error, diagnostic) : error
   }
 }
+
+// A fixture whose public origins must be known before its two listeners start.
+// Its caller must prove the previous owned start was cleaned up before an
+// EADDRINUSE can qualify. Never retry the assertions or the rest of a test.
+export async function startPortPair({ allocate, start, cleanupConfirmed }) {
+  return retryPortStartup(async () => {
+    const asPort = await allocate()
+    const rsPort = await allocate()
+    try {
+      return await start({ asPort, rsPort })
+    } catch (error) {
+      if (error?.code === "EADDRINUSE") {
+        let confirmed = false
+        try { confirmed = await cleanupConfirmed(error) === true } catch { /* preserve original start error */ }
+        if (confirmed) throw startupBindError(error)
+      }
+      throw error
+    }
+  })
+}

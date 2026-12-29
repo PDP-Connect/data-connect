@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { runWaitDiagnostics } from "./helpers/run-wait-diagnostics.ts";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -274,17 +275,20 @@ async function withPostgresHarness(
 
 async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000): Promise<JsonObject> {
   const deadline = Date.now() + timeoutMs;
+  const diagnostic = runWaitDiagnostics();
   const poll = async (): Promise<JsonObject> => {
     if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for webhook run ${runId}`);
+      throw diagnostic.error(`Timed out waiting for webhook run ${runId}`);
     }
     const resp = await fetch(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
+    diagnostic.observe(resp.status, undefined);
     if (resp.status === 200) {
       const raw: unknown = await resp.json();
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         throw new Error("expected timeline object");
       }
       const body = raw as JsonObject;
+      diagnostic.observe(resp.status, body);
       if (
         Array.isArray(body.data) &&
         body.data.some(

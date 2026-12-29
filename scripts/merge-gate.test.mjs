@@ -202,3 +202,32 @@ describe("sameEventRuns", () => {
     expect(sameEventRuns([self, sibling], self)).toEqual([self, sibling])
   })
 })
+
+describe("advisory workflow paths", () => {
+  it("does not wait for advice, but still requires the exact required workflow", () => {
+    const advice = new Set([".github/workflows/advice.yml"])
+    const workflows = [
+      { name: "shared display name", path: ".github/workflows/required.yml", pullRequest: {}, mergeGroup: {} },
+      { name: "shared display name", path: ".github/workflows/advice.yml", pullRequest: {}, mergeGroup: {} },
+    ]
+    expect(expectedWorkflows(workflows, {event:"merge_group",baseRef:"main"}, advice)).toEqual(["shared display name"])
+    const expected = [workflows[0]]
+    const redAdvice = { ...run(2, "shared display name", "completed", "failure"), path: workflows[1].path }
+    const queuedAdvice = { ...run(2, "shared display name", "queued", null), path: workflows[1].path }
+    const green = { ...run(3, "shared display name", "completed", "success"), path: workflows[0].path }
+    const red = { ...green, conclusion: "failure" }
+    expect(mergeGateVerdict([green, redAdvice], SELF, expected, advice).state).toBe("pass")
+    expect(mergeGateVerdict([green, queuedAdvice], SELF, expected, advice).state).toBe("pass")
+    expect(mergeGateVerdict([red, redAdvice], SELF, expected, advice).state).toBe("fail")
+    expect(mergeGateVerdict([redAdvice], SELF, expected, advice).state).toBe("pending")
+    expect(mergeGateVerdict([green,{...redAdvice,path:undefined}],SELF,expected,advice).state).toBe("fail")
+  })
+
+  it("requires a readable well-formed advisory list", async () => {
+    const { readAdvisoryPaths } = await import("./merge-gate.mjs")
+    const paths = readAdvisoryPaths(join(process.cwd(),".github","required-checks.json"))
+    expect(paths.has(".github/workflows/browser-tests.yml")).toBe(true)
+    expect(paths.has(".github/workflows/client-tests.yml")).toBe(false)
+    expect(()=>readAdvisoryPaths(join(process.cwd(),".github","does-not-exist.json"))).toThrow()
+  })
+})
