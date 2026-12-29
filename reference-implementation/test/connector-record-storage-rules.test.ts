@@ -145,3 +145,15 @@ test("a run's time range is exact below a millisecond", () => {
     ]);
   });
 });
+
+test("a NUL in a key cannot overwrite a real replacement character", () =>
+  withSource([stream("items")], async ({ sync, served }) => {
+    const run = await sync([
+      record("items", "r\uFFFD"),
+      record("items", "r\u0000"),
+      record("items", "a\u0000", { key: ["a\u0000"] }),
+      done(3),
+    ]);
+    assert.equal(run.records_permanently_rejected, 2);
+    assert.deepEqual((await served("items")).map((r) => r.id), ["r\uFFFD"]);
+  }));
