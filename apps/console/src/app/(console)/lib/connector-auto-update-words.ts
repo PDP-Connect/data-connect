@@ -59,9 +59,9 @@ export function heldUpdateSentence(source: string, held: Pick<HeldUpdateView, "k
     permissions: `asks for different access to your ${source} account`,
     removed_streams: kinds ? `stops copying ${kinds}` : "stops copying some of your data",
     sign_in: "asks you to sign in again",
-    different_publisher: "comes from a different publisher",
+    different_publisher: "comes from a different publisher or names a different source",
     new_major_version: "is a new major version",
-    renames_records: "gives the records it copies new names",
+    renames_records: "would store records you already have a second time",
     unknown: "has a change DataConnect can’t check on its own",
   }[held.reason];
   return `${needsYouOf(`An update for ${source}`)}: it ${ending}.`;

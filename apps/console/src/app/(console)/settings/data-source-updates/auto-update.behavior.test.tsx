@@ -393,8 +393,8 @@ test("held sentence for different access, a new major version, and the rarer rea
   );
   for (const [reason, ending] of [
     ["new_major_version", "is a new major version"],
-    ["different_publisher", "comes from a different publisher"],
-    ["renames_records", "gives the records it copies new names"],
+    ["different_publisher", "comes from a different publisher or names a different source"],
+    ["renames_records", "would store records you already have a second time"],
   ] as const) {
     assert.equal(heldUpdateSentence("Amazon", { kinds: [], reason }), `An update for Amazon needs you: it ${ending}.`);
   }

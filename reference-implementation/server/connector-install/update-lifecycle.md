@@ -16,7 +16,7 @@ It is not a lock held for the length of every sync: the run's own lock ends afte
 **What installs without review.** `update-classifier.ts` is the one judge, for automatic updates and for bulk or
 unnamed manual ones. An update within the same major version installs, unless it needs the person (another kind of
 sign-in, or a new required sign-in value), asks for different access, stops copying a stream or field, names its
-records differently, comes from another publisher or source, or has a top-level or stream key the classifier does not
+records differently, comes from another publisher or source, or has a top-level, stream or capability key the classifier does not
 know. A new major version waits.
 A new stream installs; one marked off at first is also left off for sources that already exist
 (`new-streams-off.ts`). A hold or a failed install records the rule's number (`UPDATE_RULE`). A record with another

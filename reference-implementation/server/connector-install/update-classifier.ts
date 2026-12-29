@@ -4,13 +4,13 @@
 /**
  * Decides whether a connector update may install without the owner. It compares the installed manifest with the
  * manifest of the update. An update within the same major version installs on its own unless it does one of these:
- *   - needs the person: another kind of sign-in (`capabilities.auth`, the setup modality), or a required sign-in
- *     value the installed setup does not have;
+ *   - needs the person: another kind of sign-in (`capabilities.auth`, the setup modality, the kind of credential or
+ *     which of its values is secret), or a required sign-in value the installed setup does not have;
  *   - asks for different access: `runtime_requirements`, wherever it stands, or a sign-in scope or address;
  *   - stops copying something: a stream removed or renamed, or a field gone;
  *   - names its records differently (`capabilities.record_identity`, or a stream's `primary_key`);
  *   - comes from another publisher or names another source;
- *   - says something in a top-level or stream key this list does not know, or cannot be read.
+ *   - says something in a top-level, stream or capability key this list does not know, or cannot be read.
  *
  * What an app already may read does not grow with any other change. An approval names its streams and fields one by
  * one (`*` is written out when it is given) and keeps its own time field, so a new stream or field and another
@@ -129,6 +129,18 @@ const KNOWN_DECLARATION_KEYS = new Set([
   "streams",
   "extensions",
 ]);
+const KNOWN_CAPABILITY_KEYS = new Set([
+  "auth",
+  "browser_surface_kind",
+  "declared_reason_tokens",
+  "handles_moved_start_date",
+  "host_blob_write",
+  "human_interaction",
+  "proven",
+  "public_listing",
+  "record_identity",
+  "refresh_policy",
+]);
 const KNOWN_SETUP_KEYS = new Set(["modality", "credential_capture", "deployment_config", "manual_or_upload"]);
 
 type Json = Record<string, unknown>;
@@ -151,9 +163,15 @@ function without(value: unknown, ...keys: string[]): unknown {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 }
 
+/** What an entry is called; the rest of an entry is words and how it is shown. */
+function nameOf(entry: unknown): unknown {
+  return isRecord(entry) ? (entry.logical_key ?? entry.key ?? entry) : entry;
+}
+
 /** Whether `after` names something that `before` does not. */
 function gains(before: unknown[], after: unknown[]): boolean {
-  return after.some((value) => !before.includes(value));
+  const had = before.map(nameOf);
+  return after.map(nameOf).some((name) => !had.some((old) => isDeepStrictEqual(old, name)));
 }
 
 function streamsOf(manifest: Json): Json[] | null {
@@ -194,10 +212,19 @@ function judgeStreams(before: Json[], after: Json[], found: Findings): void {
   }
 }
 
+/** A field gone anywhere in a schema: among its own fields, or inside an object or the entries of a list. */
 function fieldIsGone(before: unknown, after: unknown): boolean {
   if (isDeepStrictEqual(before, after)) return false;
-  const now = record(record(after).properties);
-  return Object.keys(record(record(before).properties)).some((field) => !Object.hasOwn(now, field));
+  if (Array.isArray(before)) return before.some((entry, index) => fieldIsGone(entry, list(after)[index]));
+  const was = record(before);
+  const now = record(after);
+  const fields = record(now.properties);
+  return (
+    Object.entries(record(was.properties)).some(
+      ([name, field]) => !Object.hasOwn(fields, name) || fieldIsGone(field, fields[name])
+    ) ||
+    (was.items !== undefined && fieldIsGone(was.items, now.items))
+  );
 }
 
 /** Every `runtime_requirements` inside a value, by where it stands. */
@@ -275,6 +302,24 @@ function requiredSetupValues(setup: Json): unknown[] {
     .map((field) => record(field).name);
 }
 
+/**
+ * Whether the saved credential no longer answers the form: it is of another kind, one of its values changes between
+ * secret and not, or a capture that could be left out as a whole may not be any more.
+ */
+function credentialChanged(before: unknown, after: unknown): boolean {
+  if (!(isRecord(before) && isRecord(after))) return false;
+  const kindOf = (capture: Json) => capture.kind ?? capture.credential_kind;
+  const secrets = new Map(list(before.fields).map((field) => [record(field).name, record(field).secret === true]));
+  return (
+    kindOf(before) !== kindOf(after) ||
+    (before.required === false && after.required !== false) ||
+    list(after.fields).some((field) => {
+      const was = secrets.get(record(field).name);
+      return was !== undefined && was !== (record(field).secret === true);
+    })
+  );
+}
+
 function judgeSetup(before: unknown, after: unknown, found: Findings): void {
   if (isDeepStrictEqual(before, after)) return;
   const was = record(before);
@@ -282,6 +327,7 @@ function judgeSetup(before: unknown, after: unknown, found: Findings): void {
   const addsOptionalExtra = signInModality(was) === undefined && record(now.credential_capture).required === false;
   if (
     (signInModality(was) !== signInModality(now) && !addsOptionalExtra) ||
+    credentialChanged(was.credential_capture, now.credential_capture) ||
     gains(requiredSetupValues(was), requiredSetupValues(now)) ||
     gains(list(was.deployment_config), list(now.deployment_config))
   ) {
@@ -341,7 +387,12 @@ function judgeManifest(before: Json, after: Json, found: Findings): void {
   if (before.connector_id !== after.connector_id || before.connector_key !== after.connector_key) {
     found.reasons.add("different_publisher");
   }
-  judgeAuth(record(before.capabilities).auth, record(after.capabilities).auth, found);
+  const was = record(before.capabilities);
+  const now = record(after.capabilities);
+  if ([...keysOfBoth(was, now)].some((key) => !(KNOWN_CAPABILITY_KEYS.has(key) || isDeepStrictEqual(was[key], now[key])))) {
+    found.reasons.add("unknown");
+  }
+  judgeAuth(was.auth, now.auth, found);
   if (!isDeepStrictEqual(record(before.capabilities).record_identity, record(after.capabilities).record_identity)) {
     found.reasons.add("renames_records");
   }

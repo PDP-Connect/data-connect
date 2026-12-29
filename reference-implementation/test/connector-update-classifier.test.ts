@@ -266,6 +266,61 @@ test("a changed primary key waits as renamed records, also when only the declara
   assert.deepEqual(classifyUpdate(before, after), heldFor("renames_records"));
 });
 
+test("another kind of credential, a value turned secret and a capture that may no longer be left out wait for sign-in", () => {
+  const signIn = { action: "hold", kinds: [], reason: "sign_in" };
+  const steam = released("steam-0.1.44");
+  const capture = (change: (capture: Record<string, unknown> & { fields: Record<string, unknown>[] }) => void) =>
+    edited("steam-0.1.44", (m) => change(m.setup.credential_capture as never));
+  assert.deepEqual(classifyUpdate(steam, capture((c) => { c.kind = "access_token"; })), signIn);
+  assert.deepEqual(classifyUpdate(steam, capture((c) => { c.fields[0]!.secret = c.fields[0]!.secret !== true; })), signIn);
+  const extra = capture((c) => {
+    c.required = false;
+    for (const field of c.fields) field.required = false;
+  });
+  const insisted = capture((c) => { for (const field of c.fields) field.required = false; });
+  assert.deepEqual(classifyUpdate(extra, insisted), signIn);
+  assert.deepEqual(classifyUpdate(insisted, extra), AUTO);
+});
+
+test("a field gone inside an object or a list is a removal; a field added there installs", () => {
+  const before = released("chatgpt-0.3.52");
+  const nested = (change: (properties: Record<string, unknown>) => void) => edited("chatgpt-0.3.52", (m) => {
+    const properties = streamAt(m, 0).schema.properties;
+    change(properties);
+  });
+  const object = { type: "object", properties: { a: { type: "string" }, b: { type: "string" } } };
+  for (const shape of [object, { type: "array", items: object }]) {
+    const withShape = nested((p) => { p.invented = shape; });
+    const fewer = { type: "object", properties: { a: { type: "string" } } };
+    const gone = nested((p) => { p.invented = shape === object ? fewer : { type: "array", items: fewer }; });
+    assert.equal((classifyUpdate(withShape, gone) as { reason: string }).reason, "removed_streams");
+    assert.deepEqual(classifyUpdate(gone, withShape), AUTO);
+  }
+  assert.deepEqual(classifyUpdate(before, structuredClone(before)), AUTO);
+});
+
+test("a capability the classifier does not know holds", () => {
+  for (const value of [true, { anything: 1 }]) {
+    const after = edited("amazon-0.2.18", (m) => {
+      m.capabilities = { ...m.capabilities, some_new_capability: value };
+    });
+    assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), UNKNOWN);
+  }
+});
+
+test("new words for a deployment setting are not a new sign-in; a new setting is", () => {
+  const setting = (...entries: Record<string, unknown>[]) => edited("amazon-0.2.18", (m) => {
+    (m.setup as unknown as Record<string, unknown>).deployment_config = entries;
+    m.capabilities = { ...m.capabilities, auth: { kind: "oauth", deployment_config: entries } };
+  });
+  const before = setting({ logical_key: "client_id", label: "Client ID" });
+  assert.deepEqual(classifyUpdate(before, setting({ logical_key: "client_id", label: "The client ID" })), AUTO);
+  assert.equal(
+    (classifyUpdate(before, setting({ logical_key: "client_id" }, { logical_key: "client_secret" })) as { reason: string }).reason,
+    "sign_in"
+  );
+});
+
 test("a new scope or address of a sign-in waits for access, a new kind or required value of it for sign-in", () => {
   const auth = (value: Record<string, unknown>) => edited("amazon-0.2.18", (m) => {
     m.capabilities = { ...m.capabilities, auth: value };
