@@ -54,11 +54,10 @@ export async function deviceProfileToStore<T extends Record<string, unknown>>(pi
 
 // A manifest publication queues repair rows for every connection of the connector, whoever owns it, and leaves the
 // streams it adds off for every one of them.
-const RECORD_DERIVED_REPAIR_SCOPE = systemScope("repair record columns after a connector manifest publication");
-const ADDED_STREAMS_SCOPE = systemScope("leave newly added streams off in source settings");
+const MANIFEST_PUBLICATION_SCOPE = systemScope("leave newly added streams off and repair record columns after manifest publication");
 
 export const leaveAddedStreamsOff = (connectorId: string, installed: unknown, update: unknown): Promise<void> =>
-  leaveNewStreamsOff(ADDED_STREAMS_SCOPE, connectorId, installed, update);
+  leaveNewStreamsOff(MANIFEST_PUBLICATION_SCOPE, connectorId, installed, update);
 
 export const installedConnectorManifestRegistration = {
   async registerManifest(
@@ -88,7 +87,7 @@ export const installedConnectorManifestRegistration = {
     const connectorId = canonicalConnectorKeyFromManifest(effective) ?? effective.connector_id;
     if (typeof connectorId !== "string") throw new Error("Connector manifest has no key for derived repair");
     try {
-      const columns = await runRecordDerivedRepairRound(RECORD_DERIVED_REPAIR_SCOPE, {
+      const columns = await runRecordDerivedRepairRound(MANIFEST_PUBLICATION_SCOPE, {
         connectorId,
         ...(signal ? { signal } : {}),
         ...(repairOptions?.stopGraceMs === undefined ? {} : { stopGraceMs: repairOptions.stopGraceMs }),
