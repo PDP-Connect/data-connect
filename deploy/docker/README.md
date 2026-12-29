@@ -194,12 +194,14 @@ mkdir -p pdpp && cd pdpp &&
   docker compose up -d
 ```
 
-If the block stops halfway, return to the parent folder and run it again. Never
-copy `.env.example` over an existing `.env`.
+If the block stops halfway, return to the parent folder and run it again. It keeps
+your `.env` and downloads `docker-compose.yml` again. If you have already changed
+`docker-compose.yml`, run only the last three commands, inside the `pdpp` folder.
+Never copy `.env.example` over an existing `.env`.
 
 The helper fills the credential encryption key and Postgres password without
 printing their values. It keeps values you have already set. For the Postgres
-password, leave it empty for the helper, or use letters and digits only.
+password, leave it empty for the helper, or use only letters, digits and `. _ ~ -`.
 Compose uses both values, and Core needs the credential encryption key to boot.
 Run the helper before starting a production node, where an empty Postgres
 password would otherwise default to `pdpp`. Keep `.env` with your backups and

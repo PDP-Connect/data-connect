@@ -120,7 +120,7 @@ test("the Compose secret helper refuses and never prints an unsafe kept Postgres
     const run = spawnSync("bash", [helper, "--write", envPath], { encoding: "utf8" });
     assert.ifError(run.error);
     assert.equal(run.status, 1);
-    assert.match(run.stderr, /leave it empty for the helper, or use letters and digits only/);
+    assert.match(run.stderr, /leave it empty for the helper, or use only letters, digits and \. _ ~ -/);
     assert.ok(!`${run.stdout}${run.stderr}`.includes(rejected));
     assert.equal(readFileSync(envPath, "utf8"), contents);
 
@@ -130,5 +130,23 @@ test("the Compose secret helper refuses and never prints an unsafe kept Postgres
     assert.equal(allowed.status, 0, allowed.stderr);
     assert.match(readFileSync(envPath, "utf8"), /^PDPP_POSTGRES_PASSWORD=SafeExample123$/m);
     assert.ok(!`${allowed.stdout}${allowed.stderr}`.includes("SafeExample123"));
+
+    // Spellings that Compose reads as the same safe value stay as they are.
+    for (const line of [
+      'PDPP_POSTGRES_PASSWORD="Safe-Example_1"',
+      "PDPP_POSTGRES_PASSWORD='Safe.Example~1' # mine",
+      "PDPP_POSTGRES_PASSWORD=Safe-Example_1 # mine",
+      "export PDPP_POSTGRES_PASSWORD=SafeExample123",
+    ]) {
+      writeFileSync(envPath, `PDPP_CREDENTIAL_ENCRYPTION_KEY=\n${line}\n`);
+      const kept = spawnSync("bash", [helper, "--write", envPath], { encoding: "utf8" });
+      assert.equal(kept.status, 0, kept.stderr);
+      const lines = readFileSync(envPath, "utf8").split("\n").filter((one) => one.includes("PDPP_POSTGRES_PASSWORD"));
+      assert.deepEqual(lines, [line]);
+    }
+    for (const line of ['PDPP_POSTGRES_PASSWORD="fake@42"', "PDPP_POSTGRES_PASSWORD=fake#42", "PDPP_POSTGRES_PASSWORD=fake$42"]) {
+      writeFileSync(envPath, `${line}\n`);
+      assert.equal(spawnSync("bash", [helper, "--write", envPath]).status, 1, line);
+    }
   });
 });

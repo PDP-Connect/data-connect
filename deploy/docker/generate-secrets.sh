@@ -19,10 +19,16 @@ if ! LC_ALL=C awk '
   /^[[:blank:]]*(export[[:blank:]]+)?PDPP_POSTGRES_PASSWORD[[:blank:]]*=/ {
     sub(/^[^=]*=/, "")
     sub(/\r$/, "")
-    if ($0 !~ /^[A-Za-z0-9]*$/) exit 1
+    sub(/^[[:blank:]]+/, "")
+    # Compose drops a comment after a blank and one pair of quotes.
+    if ($0 ~ /^"[^"]*"[[:blank:]]*(#.*)?$/) { sub(/^"/, ""); sub(/".*$/, "") }
+    else if ($0 ~ /^\047[^\047]*\047[[:blank:]]*(#.*)?$/) { sub(/^\047/, ""); sub(/\047.*$/, "") }
+    else { sub(/(^|[[:blank:]]+)#.*$/, ""); sub(/[[:blank:]]+$/, "") }
+    # These characters need no escaping in the database address.
+    if ($0 !~ /^[A-Za-z0-9._~-]*$/) exit 1
   }
 ' "$target"; then
-  echo "For PDPP_POSTGRES_PASSWORD, leave it empty for the helper, or use letters and digits only." >&2
+  echo "For PDPP_POSTGRES_PASSWORD, leave it empty for the helper, or use only letters, digits and . _ ~ -" >&2
   exit 1
 fi
 if ! command -v openssl >/dev/null 2>&1; then
@@ -34,7 +40,7 @@ fi
 # escaping for the Postgres password embedded in PDPP_DATABASE_URL.
 fill_empty() {
   local key="$1" bytes="$2" value temp
-  if grep -qE "^${key}=[^[:space:]]" "$target"; then
+  if grep -qE "^[[:blank:]]*(export[[:blank:]]+)?${key}[[:blank:]]*=[[:blank:]]*[^[:space:]#]" "$target"; then
     printf 'preserved %s\n' "$key"
     return
   fi
