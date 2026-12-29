@@ -33,6 +33,8 @@ const manifest = (mark: Record<string, unknown>) =>
 interface Backend {
   readonly addSource: (id: string, changes?: { displayName?: string; status?: string }) => Promise<unknown>;
   readonly register: (declared: string) => Promise<unknown>;
+  /** Spoils the stored settings of a source, so that they are no settings any more. */
+  readonly unreadable: (id: string) => Promise<unknown>;
 }
 
 const sourceRecord = (id: string, changes: { displayName?: string; status?: string } = {}) => ({
@@ -51,7 +53,7 @@ const sourceRecord = (id: string, changes: { displayName?: string; status?: stri
 
 const leftOut = async (id: string) => [...(await resolveRunSettings({ connectorInstanceId: id })).leftOut];
 
-async function scenario({ addSource, register }: Backend): Promise<void> {
+async function scenario({ addSource, register, unreadable }: Backend): Promise<void> {
   const settings = getDefaultConnectorInstanceConfigStore();
 
   await register(manifest({}));
@@ -97,6 +99,33 @@ async function scenario({ addSource, register }: Backend): Promise<void> {
   assert.deepEqual(await leftOut("before"), ["raw_output"]);
   assert.deepEqual(await leftOut("new"), ["raw_output"], "the owner's earlier choice stays");
   assert.deepEqual((await leftOut("second")).sort(), ["raw_output", "tool_calls"]);
+  const written = await settings.getActiveRevision("before");
+  assert.deepEqual([written?.origin, written?.isExplicit, written?.confirmedBy], ["default", false, null]);
+
+  // A proposal that waits for the owner still waits after the write, and confirming it keeps the new stream off.
+  const base = await settings.getCurrentPointer("before");
+  await settings.propose({
+    baseEpoch: base?.storageEpoch ?? 0,
+    baseRevision: base?.activeRevision ?? 0,
+    config: { $streams: { sessions: false } },
+    connectorInstanceId: "before",
+    provenance: { isExplicit: true, origin: "agent", setAt: NOW, setBy: "agent", sourceOfChange: "test" },
+  });
+  const further = structuredClone(withAdded);
+  further.streams.push({ name: "debug_output", selected_by_default: false });
+  await leaveNewStreamsOff(CONNECTOR, withAdded, further);
+  const waiting = (await settings.listRevisions("before")).filter((revision) => revision.status === "proposed");
+  assert.equal(waiting.length, 1);
+  await settings.confirm({ authenticatedOwnerSubjectId: OWNER, confirmedAt: NOW, connectorInstanceId: "before", revision: waiting[0]?.revision ?? 0 });
+  assert.deepEqual((await leftOut("before")).sort(), ["debug_output", "sessions"]);
+
+  // Settings of one source that cannot be read are left alone; the other sources are still written.
+  await unreadable("new");
+  const another = structuredClone(further);
+  another.streams.push({ name: "trace_output", selected_by_default: false });
+  await leaveNewStreamsOff(CONNECTOR, further, another);
+  assert.ok((await leftOut("before")).includes("trace_output"));
+  assert.ok((await leftOut("second")).includes("trace_output"));
 }
 
 test("SQLite: a new source starts without the streams marked as off at first", async () => {
@@ -105,6 +134,8 @@ test("SQLite: a new source starts without the streams marked as off at first", a
     const store = createSqliteConnectorInstanceStore();
     await scenario({
       addSource: async (id, changes) => store.upsert(sourceRecord(id, changes)),
+      unreadable: async (id) =>
+        getDb().prepare("UPDATE connector_instance_config_revisions SET config_json = '[]' WHERE connector_instance_id = ?").run(id),
       register: async (declared) =>
         getDb()
           .prepare(
@@ -132,6 +163,8 @@ test("PostgreSQL: a new source starts without the streams marked as off at first
       const store = createPostgresConnectorInstanceStore();
       await scenario({
         addSource: (id, changes) => store.upsert(sourceRecord(id, changes)),
+        unreadable: (id) =>
+          postgresQuery("UPDATE connector_instance_config_revisions SET config_json = '[]'::jsonb WHERE connector_instance_id = $1", [id]),
         register: (declared) =>
           postgresQuery(
             "INSERT INTO connectors(connector_id, manifest, created_at) VALUES($1, $2::jsonb, $3) ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest",

@@ -47,6 +47,8 @@ import {
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
 import { leaveNewStreamsOff } from "./new-streams-off.ts";
+import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
+import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
 import { classifyUpdate, type UpdateVerdict } from "./update-classifier.ts";
 import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, holdAppliesTo, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import { developmentOffer } from "./development-offer.ts";
@@ -2193,8 +2195,11 @@ export function createConnectorInstallService(options: {
               record = await installEntryCore(connectorId, entry, existing, signal, existing === null, admission);
               clearConnectorLifecycleUninstalled(dataDir, connectorId);
             } catch (error) {
-              // A switch turned off before the activation proves nothing was installed: the try is not spent.
-              if (intent) await abandonSwapIntent(connectorId, intent, error instanceof UnattendedSwapRefusedError && error.why === "switch_off");
+              // A switch turned off before the activation proves nothing was installed, and a source whose writer was
+              // busy is tried again: neither spends the try.
+              const spentNothing = (error instanceof UnattendedSwapRefusedError && error.why === "switch_off") ||
+                error instanceof ConnectorInstanceAdmissionError || error instanceof ConfigStaleWriteError;
+              if (intent) await abandonSwapIntent(connectorId, intent, spentNothing);
               throw error;
             }
             if (intent) {

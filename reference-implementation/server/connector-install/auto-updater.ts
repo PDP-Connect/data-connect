@@ -31,6 +31,8 @@
 import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
 import { ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
 import { DirectoryLockBusyError } from "./directory-lock.ts";
+import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
+import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
 import { ConnectorDownloadRefused } from "./registry-fetch.ts";
 import {
   heldUpdate,
@@ -87,6 +89,7 @@ const INSTALL_BUSY = /installation is in progress/i;
  */
 function isPassingCondition(error: unknown): boolean {
   return error instanceof DirectoryLockBusyError || error instanceof ConnectorDownloadRefused ||
+    error instanceof ConnectorInstanceAdmissionError || error instanceof ConfigStaleWriteError ||
     (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
 }
 

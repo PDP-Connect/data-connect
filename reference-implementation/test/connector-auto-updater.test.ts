@@ -13,6 +13,8 @@ import test from "node:test";
 
 import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SYNC_WINDOW_MS, previousSucceededPerSource, type SettledRun } from "../server/connector-install/auto-updater.ts";
 import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
+import { ConnectorInstanceAdmissionError } from "../server/connector-instance-write-coordinator.ts";
+import { ConfigStaleWriteError } from "../server/stores/connector-instance-config-store.ts";
 import { UPDATE_RULE } from "../server/connector-install/update-classifier.ts";
 import { resolveRunSettings } from "../server/connector-run-config.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -1475,4 +1477,16 @@ test("a stream that an update adds and marks off at first stays off for a source
     } finally {
       closeDb();
     }
+  }));
+
+test("a source whose writer is busy, or a settings write that lost a race, is tried again and spends no try", () =>
+  withWorld(async (w) => {
+    const { updater, state } = await installedV1ThenPublish(w);
+    for (const busy of [new ConnectorInstanceAdmissionError(), new ConfigStaleWriteError(2, 1), new ConnectorInstanceAdmissionError()]) {
+      w.duringInstall = () => Promise.reject(busy);
+      assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
+      assert.equal((await state.connector(ID)).failedAttempt, undefined, busy.name);
+    }
+    w.duringInstall = undefined;
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["installed"]);
   }));

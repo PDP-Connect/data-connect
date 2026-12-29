@@ -492,6 +492,107 @@ export async function startSettingsPostgres(
   );
 }
 
+/** Stored settings with the streams switched off that they do not name yet; null when they cannot be read. */
+function withStreamsOff(configJson: string, streams: readonly string[]): { added: boolean; config: string } | null {
+  let config: unknown;
+  try {
+    config = JSON.parse(configJson);
+  } catch {
+    return null;
+  }
+  if (typeof config !== "object" || config === null || Array.isArray(config)) return null;
+  const chosen = (config as Record<string, unknown>)[STREAM_CHOICE_KEY] ?? {};
+  if (typeof chosen !== "object" || chosen === null || Array.isArray(chosen)) return null;
+  const off = streams.filter((name) => !Object.hasOwn(chosen, name));
+  const next = { ...chosen, ...Object.fromEntries(off.map((name) => [name, false])) };
+  return { added: off.length > 0, config: JSON.stringify({ ...config, [STREAM_CHOICE_KEY]: next }) };
+}
+
+const POINTER = "SELECT active_revision, storage_epoch FROM connector_instance_config_current WHERE connector_instance_id = ?";
+const STORED = `SELECT revision, status, CAST(config_json AS TEXT) AS config_json
+  FROM connector_instance_config_revisions WHERE connector_instance_id = ? ORDER BY revision`;
+const COPY_PROPOSAL = `INSERT INTO connector_instance_config_revisions(
+   connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
+   option_kind, origin, is_explicit, status, collection_boundary_fingerprint, source_of_change, set_by, set_at
+ ) SELECT connector_instance_id, ?, ?, config_contract_id, config_contract_version,
+   option_kind, origin, is_explicit, status, collection_boundary_fingerprint, source_of_change, set_by, set_at
+   FROM connector_instance_config_revisions WHERE connector_instance_id = ? AND revision = ?`;
+const SUPERSEDE = `UPDATE connector_instance_config_revisions SET status = 'superseded'
+  WHERE connector_instance_id = ? AND revision = ?`;
+const INSERT_DEFAULT = `INSERT INTO connector_instance_config_revisions(
+   connector_instance_id, revision, config_json, config_contract_id, config_contract_version,
+   option_kind, origin, is_explicit, status, source_of_change, set_by, set_at
+ ) VALUES (?, ?, ?, ?, ?, 'collection_scope', ?, FALSE, 'active', 'source_updated', ?, ?)`;
+const SET_CURRENT = `INSERT INTO connector_instance_config_current(connector_instance_id, active_revision, storage_epoch, updated_at)
+  VALUES (?, ?, ?, ?)
+  ON CONFLICT (connector_instance_id) DO UPDATE SET active_revision = excluded.active_revision, updated_at = excluded.updated_at`;
+
+type ConfigRow = Record<string, unknown>;
+
+/** The writes that switch `streams` off, from the pointer and revisions read in the same transaction. */
+function planStreamsOff(
+  connectorInstanceId: string,
+  streams: readonly string[],
+  setAt: string,
+  pointer: ConfigRow | undefined,
+  stored: readonly ConfigRow[]
+): [string, unknown[]][] {
+  const activeRevision = Number(pointer?.active_revision ?? 0);
+  const active = stored.find((row) => Number(row.revision) === activeRevision);
+  const merged = withStreamsOff(active ? String(active.config_json) : "{}", streams);
+  if (!merged?.added) return [];
+  let revision = Number(stored.at(-1)?.revision ?? 0) + 1;
+  const writes: [string, unknown[]][] = [
+    [INSERT_DEFAULT, [connectorInstanceId, revision, merged.config, CONNECTOR_CONFIG_CONTRACT_ID,
+      CONNECTOR_CONFIG_CONTRACT_VERSION, START_ORIGIN, START_SET_BY, setAt]],
+    [SUPERSEDE, [connectorInstanceId, activeRevision]],
+    [SET_CURRENT, [connectorInstanceId, revision, Number(pointer?.storage_epoch ?? 1), setAt]],
+  ];
+  // A proposal older than the settings in force cannot be confirmed, so each waiting one is written again after them.
+  for (const proposal of stored) {
+    if (proposal.status !== "proposed" || Number(proposal.revision) <= activeRevision) continue;
+    const carried = withStreamsOff(String(proposal.config_json), streams);
+    if (!carried) continue;
+    revision += 1;
+    writes.push(
+      [COPY_PROPOSAL, [revision, carried.config, connectorInstanceId, Number(proposal.revision)]],
+      [SUPERSEDE, [connectorInstanceId, Number(proposal.revision)]]
+    );
+  }
+  return writes;
+}
+
+/**
+ * Leaves streams an update added out of one existing source, written as the first settings of a source are: nobody is
+ * said to have confirmed them, and a proposal that waits for the owner still waits. Settings that cannot be read are
+ * left as they are; a run of that source is refused and says so.
+ */
+export async function leaveStreamsOff(connectorInstanceId: string, streams: readonly string[]): Promise<void> {
+  const setAt = new Date().toISOString();
+  if (isPostgresStorageBackend()) {
+    await withConfigWriteTransaction(connectorInstanceId, async (client) => {
+      const run = async (sql: string, params: unknown[]) => {
+        let index = 0;
+        return (await client.query(sql.replace(/\?/gu, () => `$${++index}`), params)).rows as ConfigRow[];
+      };
+      const [pointer] = await run(POINTER, [connectorInstanceId]);
+      const stored = await run(STORED, [connectorInstanceId]);
+      for (const [sql, params] of planStreamsOff(connectorInstanceId, streams, setAt, pointer, stored)) {
+        await run(sql, params);
+      }
+    });
+    return;
+  }
+  writeTransaction(() => {
+    const db = getDb();
+    const [pointer] = db.prepare(POINTER).all(connectorInstanceId) as ConfigRow[];
+    const stored = db.prepare(STORED).all(connectorInstanceId) as ConfigRow[];
+    for (const [sql, params] of planStreamsOff(connectorInstanceId, streams, setAt, pointer, stored)) {
+      db.prepare(sql).run(...params);
+    }
+  });
+}
+
 export function createSqliteConnectorInstanceConfigStore(): ConnectorInstanceConfigStore {
   return {
     async confirm({ connectorInstanceId, revision, authenticatedOwnerSubjectId, confirmedAt }) {
