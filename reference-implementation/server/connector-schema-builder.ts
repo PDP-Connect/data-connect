@@ -15,12 +15,9 @@
 
 import { createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import { allowUnboundedReadAcknowledged, referenceQueries } from "../lib/db.ts";
 import { listRunSummariesByConnectorIds } from "../lib/spine.ts";
-import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listGrantedConnectionsForStream, projectBindingForWire } from "./connection-identity.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
-import { invalidConnectorManifest, validateConnectorManifest } from "./connector-manifest-validation.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 import { grantFieldNames } from "./readable-fields.ts";
 import {
@@ -33,7 +30,7 @@ import {
 import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
 import { type PersonScope, requirePersonScope } from "./person-scope.ts";
-import { isPostgresStorageBackend, postgresQuery, PostgresStatementTimeoutError } from "./postgres-storage.ts";
+import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "./request-store-factories.ts";
 import { readSchemaRecordTimes } from "./schema-record-times.ts";
 import { deepFreezeJson } from "./source-declaration.ts";
@@ -679,11 +676,6 @@ export async function buildConnectorDiscoveryItem({
   return item;
 }
 
-interface SchemaManifestRow {
-  readonly connector_id: string;
-  readonly manifest: string;
-}
-
 interface OwnerSchemaManifest {
   readonly manifest: Record<string, unknown>;
   readonly maximumStalenessSeconds: number | null;
@@ -696,43 +688,18 @@ interface OwnerSchemaManifest {
   }[];
 }
 
-// The catalog still supplies the current row on each request. Keep only the
-// current digest's declaration and static projection for each connector.
+// Resolve the current manifest on every request. Keep only its static
+// projection for each connector.
 const ownerSchemaManifestCache = new Map<string, { digest: string; value: OwnerSchemaManifest }>();
 
-function ownerSchemaManifest(row: SchemaManifestRow): OwnerSchemaManifest {
-  const connectorId = row.connector_id;
-  let digest: string;
-  let manifest: Record<string, unknown>;
-  try {
-    if (typeof row.manifest !== "string" || !row.manifest.trim()) {
-      throw invalidConnectorManifest("Stored connector manifest is missing");
-    }
-    digest = createHash("sha256").update(row.manifest).digest("hex");
-    const cached = ownerSchemaManifestCache.get(connectorId);
-    if (cached?.digest === digest) return cached.value;
-    const parsed = parseManifestJsonText(row.manifest);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw invalidConnectorManifest("Stored connector manifest must be an object");
-    }
-    manifest = parsed as Record<string, unknown>;
-    // Same read-time checks as the single-connector manifest lookup. Packages
-    // installed under earlier collection profiles remain readable.
-    validateConnectorManifest(manifest, "connector_invalid", {
-      skipCollectionProfileCheck: true,
-      skipCursorFieldSortCheck: true,
-    });
-  } catch (cause) {
-    ownerSchemaManifestCache.delete(connectorId);
-    const error = invalidConnectorManifest(
-      `Connector manifest for ${connectorId} is malformed or no longer valid`,
-      "connector_invalid"
-    );
-    error.cause = cause;
-    throw error;
-  }
+function ownerSchemaManifest(connectorId: string, manifest: Record<string, unknown>): OwnerSchemaManifest {
+  // Key order is part of the full schema response. Use the active artifact
+  // exactly as the registered manifest resolver returned it.
+  const digest = createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
+  const cached = ownerSchemaManifestCache.get(connectorId);
+  if (cached?.digest === digest) return cached.value;
 
-  const declarations = manifest.streams as Record<string, unknown>[];
+  const declarations = Array.isArray(manifest.streams) ? (manifest.streams as Record<string, unknown>[]) : [];
   const streamNames = new Set(declarations.map((stream) => stream.name as string));
   const value = deepFreezeJson({
     manifest,
@@ -753,25 +720,20 @@ function ownerSchemaManifest(row: SchemaManifestRow): OwnerSchemaManifest {
   return value;
 }
 
-async function readOwnerSchemaCatalog() {
-  const rows = isPostgresStorageBackend()
-    ? (await postgresQuery<SchemaManifestRow>(
-        "SELECT connector_id, manifest::text AS manifest FROM connectors ORDER BY connector_id ASC"
-      )).rows
-    // REVIEWED-BOUNDED: one row per registered connector.
-    : allowUnboundedReadAcknowledged<SchemaManifestRow>(referenceQueries.listRegisteredConnectors);
-  const catalog = rows.filter((row) => typeof row.connector_id === "string" && row.connector_id.trim());
-  const connectorIds = new Set(catalog.map((row) => row.connector_id));
+async function readOwnerSchemaCatalog(
+  listConnectorIds: () => Promise<string[]>,
+  resolveManifest: (connectorId: string) => Promise<Record<string, unknown>>
+) {
+  const ids = await listConnectorIds();
+  const connectorIds = new Set(ids);
   for (const key of ownerSchemaManifestCache.keys()) {
     if (!connectorIds.has(key)) ownerSchemaManifestCache.delete(key);
   }
-  const entries: { connectorId: string; schema: OwnerSchemaManifest }[] = [];
-  for (const row of catalog) {
-    // biome-ignore lint/performance/noAwaitInLoops: Validation of a newly read declaration is synchronous.
+  return mapWithConcurrency(ids, 2, async (connectorId) => {
     await yieldToEventLoop();
-    entries.push({ connectorId: row.connector_id, schema: ownerSchemaManifest(row) });
-  }
-  return entries;
+    const manifest = await resolveManifest(connectorId);
+    return { connectorId, schema: ownerSchemaManifest(connectorId, manifest) };
+  });
 }
 
 async function readOwnerSchemaConnections(person: PersonScope) {
@@ -807,12 +769,19 @@ export async function buildRegisteredOwnerSchemaItems({
   person,
   connectionId,
   describeSource,
+  listConnectorIds,
+  resolveManifest,
 }: {
   person: PersonScope;
   connectionId: string | null;
   describeSource: (source: { id: string; kind: "connector" }) => unknown;
+  listConnectorIds: () => Promise<string[]>;
+  resolveManifest: (connectorId: string) => Promise<Record<string, unknown>>;
 }): Promise<Record<string, unknown>[]> {
-  const [catalog, connections] = await Promise.all([readOwnerSchemaCatalog(), readOwnerSchemaConnections(person)]);
+  const [catalog, connections] = await Promise.all([
+    readOwnerSchemaCatalog(listConnectorIds, resolveManifest),
+    readOwnerSchemaConnections(person),
+  ]);
   const inputs = catalog.map(({ connectorId, schema }) => {
     const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
     const selected = (id: string) => !connectionId || id === connectionId;

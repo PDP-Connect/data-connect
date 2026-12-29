@@ -118,6 +118,14 @@ test("page-batched succeeded runs retain an older success behind 70 newer failur
       (succeeded.get(connectorId) ?? []).map((summary) => [summary.run_id, summary.status]),
       [["run_old_success", "succeeded"]]
     );
+    const schemaRuns = await listRunSummariesByConnectorIds([connectorId], "owner_local", null, {
+      schemaFreshness: true,
+    });
+    assert.deepEqual(
+      schemaRuns.get(connectorId)?.map(({ run_id, status }) => [run_id, status]),
+      [69, 68, 67, 66].map((index) => [`run_new_failed_${index}`, "failed"]),
+      "schema applies its original four-run window before looking for a success"
+    );
   });
 });
 

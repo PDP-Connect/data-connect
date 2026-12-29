@@ -12,6 +12,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import { admitDiscoveryRead } from "./discovery-read-concurrency.ts";
 import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -2353,7 +2354,7 @@ export async function migratePostgresRetainedSizeRejectionColumns(
 }
 
 export function postgresQuery<Row extends QueryResultRow = QueryResultRow>(sql: string, params: unknown[] = []) {
-  return getPostgresPool().query<Row>(sql, params);
+  return admitDiscoveryRead(() => getPostgresPool().query<Row>(sql, params));
 }
 
 /**
@@ -2373,23 +2374,25 @@ export async function postgresQueryWithoutJit<Row extends QueryResultRow = Query
   params: unknown[] = [],
   timeoutMs?: number
 ): Promise<{ rowCount: number | null; rows: Row[] }> {
-  const client = await getPostgresPool().connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(`SET LOCAL jit = off${timeoutMs ? `; SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}` : ""}`);
-    const result = await client.query<Row>(sql, params);
-    await client.query("COMMIT");
-    return { rowCount: result.rowCount, rows: result.rows };
-  } catch (err) {
+  return admitDiscoveryRead(async () => {
+    const client = await getPostgresPool().connect();
     try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Rollback failure must not hide the original statement error.
+      await client.query("BEGIN");
+      await client.query(`SET LOCAL jit = off${timeoutMs ? `; SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}` : ""}`);
+      const result = await client.query<Row>(sql, params);
+      await client.query("COMMIT");
+      return { rowCount: result.rowCount, rows: result.rows };
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // Rollback failure must not hide the original statement error.
+      }
+      throw asPostgresStatementTimeoutError(err) ?? err;
+    } finally {
+      client.release();
     }
-    throw asPostgresStatementTimeoutError(err) ?? err;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 export async function migratePostgresRecordRejectionBytePayload(
@@ -2559,27 +2562,29 @@ export async function postgresQueryBounded<Row extends QueryResultRow = QueryRes
   params: unknown[],
   timeoutMs: number
 ): Promise<{ rowCount: number | null; rows: Row[] }> {
-  const client = await getPostgresPool().connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}`);
-    const result = await client.query<Row>(sql, params);
-    await client.query("COMMIT");
-    return { rowCount: result.rowCount, rows: result.rows };
-  } catch (err) {
+  return admitDiscoveryRead(async () => {
+    const client = await getPostgresPool().connect();
     try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Rollback failure must not hide the original statement/timeout error.
+      await client.query("BEGIN");
+      await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}`);
+      const result = await client.query<Row>(sql, params);
+      await client.query("COMMIT");
+      return { rowCount: result.rowCount, rows: result.rows };
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // Rollback failure must not hide the original statement/timeout error.
+      }
+      const statementTimeout = asPostgresStatementTimeoutError(err);
+      if (statementTimeout) {
+        throw statementTimeout;
+      }
+      throw err;
+    } finally {
+      client.release();
     }
-    const statementTimeout = asPostgresStatementTimeoutError(err);
-    if (statementTimeout) {
-      throw statementTimeout;
-    }
-    throw err;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 /**
