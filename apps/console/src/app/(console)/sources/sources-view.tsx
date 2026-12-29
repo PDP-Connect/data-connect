@@ -19,7 +19,7 @@ import { Menu } from "@base-ui/react/menu";
 import { IcSelect, Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useCallback, useState, useSyncExternalStore, useTransition } from "react";
+import { Suspense, use, useCallback, useState, useSyncExternalStore, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { NOT_FULLY_UP_TO_DATE, sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
@@ -30,6 +30,7 @@ import { SourceRowStatus } from "./source-row-status.tsx";
 import { ReactivateCeremony } from "./sync-again.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
 import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, sourceRowMenuItems, sourceRowSyncLabel, type SourceListSort } from "./sources-view-model.ts";
+import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -110,7 +111,7 @@ export function SourcesView({
     );
   }
 
-  const rowProps: RowProps = { interactive, reactivateAction, resumeAction, runNowAction };
+  const rowProps: RowProps = { interactive, reactivateAction, resumeAction, runNowAction, updatesReady };
   const groups = groupSourcesForList(filteredRows, sort);
   // Everything that needs the person is in Needs you, however long it has
   // waited; an old row is marked by its age in its group, not a box of its own.
@@ -194,6 +195,7 @@ export function SourcesView({
 }
 
 type RowProps = {
+  updatesReady?: SourcesViewProps["updatesReady"];
   interactive: boolean;
   reactivateAction: FormAction;
   resumeAction: FormAction;
@@ -239,8 +241,16 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
   });
 }
 
+/** The catalog is independent of the list. Never delay a source or its controls while it loads. */
+function WaitingUpdate({ connectorId, updates }: { connectorId: string; updates: NonNullable<SourcesViewProps["updatesReady"]> }) {
+  const ready = use(updates);
+  return ready && ready !== "unavailable" && ready.waitingFor?.has(connectorLookupKey(connectorId))
+    ? <span className="rr-s-row__label">An update is waiting.</span> : null;
+}
+
 function SourceRow({
   instance,
+  updatesReady,
   interactive,
   reactivateAction,
   resumeAction,
@@ -250,7 +260,7 @@ function SourceRow({
   manual = false,
   inSyncingGroup = false,
   inPausedGroup = false,
-}: {
+}: RowProps & {
   continueSetup?: boolean;
   manual?: boolean;
   inSyncingGroup?: boolean;
@@ -258,10 +268,6 @@ function SourceRow({
   /** False where the group's own label already says the state (the Removed group). */
   statusShown?: boolean;
   instance: SourceInstanceView;
-  interactive: boolean;
-  reactivateAction: FormAction;
-  resumeAction: FormAction;
-  runNowAction: RunNowAction;
 }) {
   const router = useRouter();
   const dates = usePersonDate();
@@ -318,7 +324,14 @@ function SourceRow({
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inPausedGroup={inPausedGroup} inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}</>}
+          : <>
+              {instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}
+              {statusShown ? <SourceRowStatus inPausedGroup={inPausedGroup} inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}
+              {manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}
+              {updatesReady && !instance.revoked && !instance.archived && !continueSetup && statusAction?.kind !== "update_connector" ? (
+                <Suspense fallback={null}><WaitingUpdate connectorId={instance.connectorId} updates={updatesReady} /></Suspense>
+              ) : null}
+            </>}
         time={syncAge} />
       {manualStartShown ?
         <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : syncLabel}</Button> : null}

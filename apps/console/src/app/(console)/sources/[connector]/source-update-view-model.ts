@@ -1,12 +1,13 @@
-import { readServerData } from "../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { compareNames } from "@pdpp/display/plain-words";
 
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
-import { autoUpdateFor, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
-import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
+import { readServerData } from "../../lib/server-read.ts";
+import { buildOwnerConnectorCatalog } from "../../lib/connection-catalog.ts";
+import { buildPackageRows } from "../../settings/packages/package-rows-model.ts";
+import { buildConnectorInstallLifecycleByConnector, catalogForSource, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
 type UpdateRead = () => Promise<ConnectorUpdatesRead>;
@@ -17,27 +18,28 @@ export async function buildSourceUpdateModel(
   sourceName: string,
   read: UpdateRead
 ): Promise<SourceUpdateModel | null | "unavailable"> {
-  const result = await readServerData(Promise.resolve().then(read));
+  const result = await readServerData(Promise.resolve().then(read), () => true);
   if (!result.available) return "unavailable";
   const { autoUpdate = null, existingSources, snapshot } = result.data;
-  if (!snapshot || existingSources.truncated) return null;
+  if (!snapshot) return null;
+  if (snapshot.catalogUnavailableReason || snapshot.catalogLoading || snapshot.statusUnavailable) return "unavailable";
 
   const identity = connectorLookupKey(connectorId);
   const matches = (candidate: string | undefined) => Boolean(candidate && connectorLookupKey(candidate) === identity);
-  const targets = snapshot.catalog.filter((entry) =>
-    entry.latest && [entry.connector_id, entry.connector_key, entry.catalog_connector_id].some(matches)
-  );
+  // Use the same install target, host checks, skipped releases and holds as Settings.
+  // Limit the presentation work to this service even when the catalog has thousands of releases.
+  const catalog = catalogForSource(snapshot.catalog, connectorId);
   const installed = snapshot.status.filter((entry) => matches(entry.connector_id));
-  const target = targets[0];
-  const current = installed.length === 1 ? installed[0] : undefined;
-  const auto = autoUpdateFor(autoUpdate, connectorId, target?.connector_key, current?.connector_id);
-  // A blocked source with no newer release has nothing to review and nothing to press, so the page says nothing.
-  if (!target || !current || target.digest === current.digest ||
-      new Set(targets.map((entry) => entry.digest)).size !== 1 || isSkippedRelease(auto, target.digest)) return null;
-
-  // The same rule as the Settings row: an update that installs on its own shows nothing here.
-  const { held, waits } = updateWaitsForPerson(autoUpdate, auto, target.digest);
-  if (!waits) return null;
+  if (installed.length !== 1) return null;
+  const lifecycle = buildConnectorInstallLifecycleByConnector(catalog, installed);
+  const offers = buildPackageRows({
+    autoUpdate,
+    catalog: buildOwnerConnectorCatalog([], [], catalog),
+    existingConnectionCounts: {},
+    lifecycleFor: (entry) => lifecycle[connectorLookupKey(entry.connectorKey)] ?? null,
+  }).filter((row) => row.canUpdate);
+  const offer = offers[0];
+  if (offers.length !== 1 || !offer?.updateDigest || !offer.updateTo) return null;
 
   const otherSources = Object.entries(existingSources.byConnector)
     .filter(([key]) => matches(key))
@@ -47,12 +49,14 @@ export async function buildSourceUpdateModel(
   return {
     // A kept list may name a release that has since been withdrawn or replaced.
     confirmed: !snapshot.catalogNotFresh,
-    connectorKey: target.connector_key,
-    currentVersion: current.version,
-    held,
-    ...(auto?.blocked ? { blocked: true } : {}),
+    connectorKey: offer.connectorKey,
+    currentVersion: offer.version,
+    held: offer.held,
+    ...(!offer.needsYou ? { automatic: true } : {}),
+    ...(existingSources.truncated ? { accountsIncomplete: true } : {}),
+    ...(offer.blocked ? { blocked: true } : {}),
     otherSources: [...new Set(otherSources)].sort(compareNames),
-    targetDigest: target.digest,
-    targetVersion: target.version,
+    targetDigest: offer.updateDigest,
+    targetVersion: offer.updateTo,
   };
 }

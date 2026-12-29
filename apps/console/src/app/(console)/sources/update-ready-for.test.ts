@@ -28,8 +28,8 @@ test("a package list that is stale or incomplete answers unknown, not none", asy
   assert.equal(await readUpdateReadyFor([needsUpdate], async () => { throw new Error("catalog down"); }), undefined);
 });
 
-// Risk: Home and the list called a release ready that the source page hides: one that stopped a sync (skipped) or one that
-// installs on its own. All three now read one fact (Dot, #1479, P2). Chase has 1.3.0 ready over its installed version.
+// Home and the list call out only updates that need the person. The source page also lets them start
+// an automatic update early. Chase has 1.3.0 ready over its installed version.
 const chase = { ...installed("chase"), catalog: { bindings: {}, connector_id: "chase", connector_key: "chase", digest: "sha256:bbbb", latest: true, version: "1.3.0" } as never };
 const packages = (autoUpdate: ConnectorAutoUpdateView | null) => ({
   autoUpdate,

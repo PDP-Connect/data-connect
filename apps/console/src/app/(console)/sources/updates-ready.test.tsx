@@ -10,6 +10,7 @@ import { prerender } from "react-dom/static";
 import { buildSourcesDemoSummaries } from "./sources-demo-data.ts";
 import { SourcesView } from "./sources-view.tsx";
 import { toSourcesView } from "./sources-view-model.ts";
+import { connectorLookupKey } from "../lib/connector-install-presentation.ts";
 import { buildUpdatesReadyDemo, readUpdatesReadySafely, type UpdatesReadyModel } from "./updates-ready-model.ts";
 
 Object.assign(globalThis, { React });
@@ -109,4 +110,18 @@ test("the update notice has one action and no disclosure", async () => {
   const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-four")));
   assert.match(markup, /Updates are ready for 4 services\./);
   assert.doesNotMatch(markup, /Show them|See what changes|Update all/);
+});
+
+test("the healthy list marks just the service whose update waits for the person", async () => {
+  const [first] = toSourcesView(buildSourcesDemoSummaries("healthy"));
+  assert.ok(first);
+  const waitingFor = new Set([connectorLookupKey(first.connectorId)]);
+  const html = await prerenderList(Promise.resolve({ serviceCount: 1, waitingFor }), false);
+  assert.equal(html.match(/An update is waiting\./g)?.length, 1);
+  assert.doesNotMatch(await prerenderList(Promise.resolve(null), false), /An update is waiting/);
+  const failed = readUpdatesReadySafely(async () => { throw new Error("invalid catalog"); });
+  assert.equal(await failed, "unavailable");
+  const list = await prerenderList(failed, false);
+  assert.match(list, /data-testid="sources-list"/);
+  assert.doesNotMatch(list, /An update is waiting/);
 });

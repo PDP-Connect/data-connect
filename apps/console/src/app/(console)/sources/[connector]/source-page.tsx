@@ -550,7 +550,7 @@ export default async function ConnectorPage({
     : buildSourceUpdateModel(
         model.connectorId,
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
-        readConnectorUpdates
+        () => readConnectorUpdates({ connectorId: model.connectorId })
       );
   // Read only when the newest stop needs an update, or the last sync left changed records unsaved:
   // the row's words, its one control, and that notice's link depend on whether one is ready.
@@ -1081,6 +1081,9 @@ export function ConnectorPageView({
             ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
             {problemSyncedAt && problemSyncedAt !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {problemSyncedAt}.</p> : null}
             {headerAction || lastSyncHref || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{lastSyncHref ? <Link className={buttonClass({ tone: "outlined" })} href={lastSyncHref}>See the last sync</Link> : null}{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {!archived ? <div className="empty:hidden" id="source-update"><Suspense fallback={null}>
+              <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
+            </Suspense></div> : null}
             {/* What is early about a source comes after what it says and what the person can do. */}
             {earlyNotice ? <p className="rr-g-page__intro">{earlyNotice}</p> : null}
           </>
@@ -1095,9 +1098,6 @@ export function ConnectorPageView({
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {!archived ? <div id="source-update"><Suspense fallback={null}>
-        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
-      </Suspense></div> : null}
       {!archived ? <RecordsNotUpdatedNotice count={lastRun?.records_not_updated} language={language} updateAvailable={updateReady === true && viewerCanUpdateConnectors} /> : null}
       {!archived && lastRun?.records_before_start_date ? <RowGroup label="Older records left out"><p>
         {countWords(lastRun.records_before_start_date, {

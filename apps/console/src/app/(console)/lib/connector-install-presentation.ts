@@ -58,6 +58,13 @@ export function connectorLookupKey(value: string): string {
   return canonicalConnectorKey(value.trim()).replaceAll("_", "-");
 }
 
+/** All releases known by the source's manifest, package or catalog name. */
+export function catalogForSource(catalog: readonly ConnectorInstallCatalogEntry[], connectorId: string): ConnectorInstallCatalogEntry[] {
+  const identity = connectorLookupKey(connectorId);
+  return catalog.filter((entry) => [entry.connector_id, entry.connector_key, entry.catalog_connector_id]
+    .some((key) => key && connectorLookupKey(key) === identity));
+}
+
 /** Separator folding for a package alias is not evidence that two registered definitions are the same. */
 export function connectorLifecycleLookupKey(value: string, exactFamilies?: ReadonlySet<string>): string {
   const family = connectorLookupKey(value);
