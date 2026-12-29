@@ -2386,6 +2386,13 @@ function validateDetailGapRecoveredMessage(msg: ConnectorMessage, scopeByStream:
   requireOptionalNonEmptyString(msg.lease_id, "DETAIL_GAP_RECOVERED.lease_id");
 }
 
+const OWNER_WAIT_SECONDS = 30 * 60;
+
+/** The connector can ask for a shorter wait. A missing deadline cannot strand a source. */
+function ownerWaitSeconds(seconds: unknown): number {
+  return typeof seconds === "number" ? Math.min(seconds, OWNER_WAIT_SECONDS) : OWNER_WAIT_SECONDS;
+}
+
 function validateInteractionMessage(msg: ConnectorMessage, scopeByStream: ScopeByStream): void {
   if (typeof msg.request_id !== "string" || !msg.request_id.trim()) {
     throw new Error("Connector emitted invalid INTERACTION.request_id: expected non-empty string");
@@ -6243,7 +6250,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       await attentionWriter.recordAssistanceRequest(
         assistanceMsg as unknown as Parameters<typeof attentionWriter.recordAssistanceRequest>[0]
       );
-      scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.timeout_seconds as number | null | undefined);
+      scheduleAssistanceTimeout(assistanceRequestId, assistanceMsg.owner_action === "none"
+        ? assistanceMsg.timeout_seconds as number | null | undefined : ownerWaitSeconds(assistanceMsg.timeout_seconds));
       onProgress(assistanceMsg);
       try {
         onAssistanceRequestRecordedForTest?.({ assistanceRequestId, runId });
@@ -7184,6 +7192,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
                   }),
                 (timeoutSeconds as number) * 1000
               );
+              // If the connector has gone away, the question alone must not keep the process alive.
+              if (!opts.interactionTimeoutTimers) (timeoutHandle as NodeJS.Timeout).unref();
             })
           );
         }
@@ -7299,7 +7309,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // `kind` is one of the three known kinds, and `timeout_seconds`
       // (when present) is a positive finite number.
       const interactionRequestId = msg.request_id as string;
-      const interactionTimeoutSeconds = msg.timeout_seconds as number | null | undefined;
+      const interactionTimeoutSeconds = ownerWaitSeconds(msg.timeout_seconds);
       const interactionStream = (msg.stream as string | undefined) || null;
       if (!declaredHumanInteraction.has(msg.kind)) {
         throw new Error(`Connector emitted INTERACTION.kind not declared in capabilities.human_interaction: ${msg.kind}`);
@@ -7399,6 +7409,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
 
       await completeInteractionResponse(msg, response, interactionRequestId, interactionStream);
+      // The connector may ignore a timeout response. An unattended question
+      // must still release its source and browser at the owner deadline.
+      if (response.status === "timeout" && interactionTimeoutSeconds === OWNER_WAIT_SECONDS) {
+        runTimedOut = true;
+        runtimeTimeoutReason = "assistance_timed_out";
+        terminateChild();
+      }
     }
 
     async function handleAssistanceStatusMessage(msg: ConnectorMessage): Promise<void> {

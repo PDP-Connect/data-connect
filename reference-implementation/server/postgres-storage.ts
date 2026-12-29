@@ -4969,10 +4969,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         enabled BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        generation TEXT NOT NULL DEFAULT ''
+        generation TEXT NOT NULL DEFAULT '',
+        owner_assisted BOOLEAN NOT NULL DEFAULT FALSE
       );
     `);
     await ensurePostgresColumns(client, "connector_schedules", [
+      { definition: "BOOLEAN NOT NULL DEFAULT FALSE", name: "owner_assisted" },
       { definition: "TEXT NOT NULL DEFAULT ''", name: "generation" },
     ]);
     await client.query(`

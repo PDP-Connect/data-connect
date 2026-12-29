@@ -663,6 +663,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     try {
       const row = await readSchedule(connectorInstanceId);
+      if (schedule.ownerAssisted && !row?.owner_assisted) return null;
       return row?.enabled === true && runtime.running ? { connectorInstanceId, generation: row.generation } : null;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -831,11 +832,11 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   // pushed when it asked is not told again; a browser-surface run pushes its own requests in the controller.
   async function tellPersonIfHeld(schedule: ConnectorSchedule, key: string): Promise<void> {
     const { connectorId } = schedule;
-    const requestPushed = pushedRequests.delete(key) || isManagedConnector(connectorId);
+    const requestPushed = pushedRequests.delete(key) || schedule.ownerAssisted || isManagedConnector(connectorId);
     try {
       await historyWrites;
       const hold = await getSourceHold(connectorId, key);
-      if (hold.start !== "person" || (hold.reason === "asked" && requestPushed)) {
+      if (hold.start !== "person" || (requestPushed && hold.reason === "asked")) {
         return;
       }
       if (hold.reason === "key_missing") {
@@ -886,6 +887,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     const recoveryOnly = options.recoveryOnly === true;
     const triggerKind: RunTriggerKind = isManual ? "manual" : "scheduled";
     const automationPolicy = projectRunAutomationPolicy({
+      ownerAssisted: schedule.ownerAssisted === true,
       refreshPolicy: getManifestRefreshPolicy(manifest),
       triggerKind,
     });

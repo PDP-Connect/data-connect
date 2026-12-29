@@ -6,8 +6,11 @@
 
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { recordControllerClosing } from "../lib/controller-boot.ts";
-import { DAY, install, installSources, MIN, PAUSE, until } from "./helpers/installed-sources.ts";
+import { connectionOf, DAY, install, installSources, MIN, PAUSE, until } from "./helpers/installed-sources.ts";
 
 type Installed = Awaited<ReturnType<typeof installSources>>;
 type Source = ReturnType<Installed["source"]>;
@@ -96,18 +99,16 @@ test("closing DataConnect during a sync five times is no crash: the sync starts 
   assert.equal(source.pushes(), 0);
 });
 
-// The run controller sends the notice of a source in a managed browser, and not through the store that counts here.
-for (const [what, turn, managedBrowser, notices] of [
-  ["a code", "ask-and-hang", true, 0],
-  ["an approval in another app", "ask-elsewhere-and-hang", false, 1],
+for (const [what, turn, managedBrowser] of [
+  ["a code", "ask-and-hang", true],
+  ["an approval in another app", "ask-elsewhere-and-hang", false],
 ] as const) {
   test(`a source that asked for ${what} when DataConnect restarted asks once and waits for the person`, async (t) => {
     const source = await install(t, `asks-${turn}`, { 1: turn }, undefined, { managedBrowser, posture: "otp_likely" });
     await source.resume();
     await runs(source, source, 1);
     await until("the open request", () => (managedBrowser ? source.asked.length === 1 : source.assistance() === 1));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(source.pushes(), notices, "the notice comes while the source is asking");
+    await until("the notice while the source is asking", () => source.pushes() === 1);
     for (let restarts = 0; restarts < 2; restarts += 1) {
       await source.restart({ closing });
       await source.quietFor(2 * DAY, DAY);
@@ -115,7 +116,7 @@ for (const [what, turn, managedBrowser, notices] of [
       assert.deepEqual(hold, { crashes: 0, reason: "asked_cut", start: "person" });
       assert.equal(human_attention_needed, true);
     }
-    assert.equal(source.pushes(), notices, "no second notice");
+    assert.equal(source.pushes(), 1, "no second notice");
 
     await source.sync();
     await until("the person's sync", () => source.runs().at(-1) === "succeeded");
@@ -274,4 +275,102 @@ test("a scheduled check that comes due during a sync a person started leaves no 
   await runs(source, source, 2);
   await source.quietFor(2 * DAY, DAY);
   assert.deepEqual(source.runs(), ["succeeded", "running"]);
+});
+
+for (const turn of ["ask-elsewhere-and-hang", "sign-in-failed"] as const) {
+  test(`an owner schedules a manual source daily and it waits through restart after ${turn}`, async (t) => {
+    const source = await install(t, `owner-${turn}`, { 1: turn, 2: "fail" }, undefined, { mode: "manual", posture: "otp_likely" });
+    await source.resume();
+    if (turn === "ask-elsewhere-and-hang") {
+      await until("the question", () => source.assistance() === 1 && source.pushes() === 1, source.tick);
+      source.endHung();
+    }
+    await until("the end of the first run", () => source.settledRuns() === 1, source.tick);
+    for (const restart of [false, true]) {
+      if (restart) await source.restart({ closing });
+      await source.quietFor(2 * DAY, DAY);
+      const schedule = await source.schedule();
+      assert.equal(schedule.interval_seconds, DAY / 1000);
+      assert.equal(schedule.ineligibility_reason, null);
+      assert.equal(schedule.hold?.start, "person");
+      assert.equal(schedule.next_due_at, null);
+      assert.equal(source.pushes(), 1);
+    }
+    await source.sync();
+    await until("the unsuccessful attempt", () => source.settledRuns() === 2);
+    await source.quietFor(DAY, DAY);
+    await source.sync();
+    await until("the owner signed in", () => source.runs().at(-1) === "succeeded");
+    await source.runsAfter(DAY);
+    assert.equal(source.pushes(), 1);
+  });
+}
+
+async function chosenSchedule(t: TestContext, databaseUrl = "") {
+  const connector = databaseUrl ? "owner-code-postgres" : "owner-code-sqlite";
+  const source = await install(t, connector, { 1: "ask-and-hang", 2: "ask-code", 4: "sign-in-failed" }, undefined, {
+    // A sign-in can succeed with nothing new. This also keeps the disposable store
+    // free of records for the PostgreSQL test guard at each server start.
+    mode: "manual", posture: "otp_likely", databaseUrl, itemCount: 0,
+  });
+  const now = new Date().toISOString();
+  await createSchedulerStore().createSchedule({
+    connector_id: connector, connector_instance_id: connectionOf(connector), enabled: true,
+    interval_seconds: DAY / 1000, jitter_seconds: 0, created_at: now, updated_at: now,
+  });
+  await source.restart({ closing });
+  await source.quietFor(2 * DAY, DAY);
+  assert.equal(source.reads().length, 0, "an old enabled row is not consent");
+  assert.ok((await source.schedule()).ineligibility_reason);
+  await source.resume();
+  await until("one scheduled question", () => source.asked.length === 1 && source.pushes() === 1, source.tick);
+  source.expireQuestion();
+  await until("the hold after 30 minutes", async () => (await source.schedule()).hold?.start === "person");
+  await source.quietFor(2 * DAY, DAY);
+  await source.restart({ closing });
+  await source.quietFor(2 * DAY, DAY);
+  assert.equal(source.pushes(), 1);
+  assert.equal(source.reads().length, 1);
+  assert.equal((await source.schedule()).next_due_at, null);
+  await source.sync();
+  await until("a new question answered by hand", () => source.answered.length === 1 && source.pushes() === 2);
+  await until("the hold is gone", async () => {
+    const row = await source.schedule();
+    return !row.active_run_id && !row.hold;
+  });
+  t.mock.timers.tick(DAY);
+  await until("the next daily sync", () => source.reads().length === 3, source.tick);
+  await until("the next sync finishes", async () => !(await source.schedule()).active_run_id);
+  assert.equal(source.pushes(), 2);
+
+  t.mock.timers.tick(DAY);
+  await until("a failed sign-in", async () => (await source.schedule()).hold?.reason === "sign_in_repair", source.tick);
+  await until("the sign-in notice", () => source.pushes() === 3);
+  await source.restart({ closing });
+  await source.quietFor(2 * DAY, DAY);
+  assert.equal(source.pushes(), 3);
+  assert.equal(source.reads().length, 4);
+  await source.sync();
+  await until("sign-in repaired", async () => {
+    const row = await source.schedule();
+    return source.reads().length === 5 && !row.active_run_id && !row.hold;
+  });
+  await source.pauseByPolicy();
+  await source.restart({ closing });
+  await assert.rejects(source.resume(), /schedule: 400/);
+  await source.quietFor(2 * DAY, DAY);
+  assert.ok((await source.schedule()).ineligibility_reason, "a policy pause wins over a saved choice");
+}
+
+test("an owner schedules a source that asks for a code on SQLite", (t) => chosenSchedule(t));
+test("an owner schedules a source that asks for a code on PostgreSQL", { skip: !configuredPostgresTestUrl }, async (t) => {
+  await withTemporaryPostgresDatabase(
+    { connectionString: configuredPostgresTestUrl!, databaseName: "pdpp_owner_schedule" },
+    async (url) => { await t.test("an owner schedules a daily sync", (child) => chosenSchedule(child, url)); }
+  );
+});
+test("an owner schedules no paused source", async (t) => {
+  const source = await install(t, "owner-paused", {}, undefined, { mode: "paused" });
+  await assert.rejects(source.resume(), /schedule: 400/);
+  assert.equal(source.reads().length, 0);
 });

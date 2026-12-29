@@ -21,7 +21,7 @@ test("an archived entry has no schedule: Schedules neither lists nor counts it",
 test("paused prints one sentence; local devices have no schedule choice", () => {
   const rows = buildSchedulePractice("mixed")!;
   assert.equal(scheduleSentence(rows[4]!), "Paused");
-  assert.equal(scheduleSentence(rows[3]!), "Only when you choose Sync now");
+  assert.equal(scheduleSentence(rows[3]!), "Only when I start a sync");
   assert.match(scheduleSentence(rows[5]!), /^Syncs when /);
   assert.equal(scheduleChoices(rows[5]!).length, 0);
 });
@@ -63,7 +63,11 @@ test("a refused schedule change names what to do first, and only when that is th
   assert.match(scheduleRefusalReason({ ...source, status: "paused" as const }, "Example source", true)!, /is paused\. It won’t sync until you resume it\./);
   // Only turning automatic syncs on is refused for a source that needs the person there; a failed Pause has another cause.
   const attended = { ...source, refresh_policy: { background_safe: false, recommended_mode: "manual" as const } };
-  assert.match(scheduleRefusalReason(attended, "Example source", true)!, /can’t sync on its own/);
+  assert.equal(scheduleRefusalReason(attended, "Example source", true), null);
+  assert.ok(scheduleChoices(attended).some(choice => choice.seconds === 86400));
+  const paused = { ...source, refresh_policy: { recommended_mode: "paused" as const } };
+  assert.deepEqual(scheduleChoices(paused), []);
+  assert.match(scheduleRefusalReason(paused, "Example source", true)!, /paused/);
   assert.equal(scheduleRefusalReason(attended, "Example source", false), null);
   assert.equal(scheduleRefusalReason({ ...source, refresh_policy: { background_safe: true, recommended_mode: "manual" as const } }, "Example source", true), null);
 });
@@ -111,7 +115,7 @@ test("an overdue source waiting for browser sign-in does not promise a sync", ()
 test("a schedule that is off reads as the person’s own choice", () => {
   const source = buildSchedulePractice("mixed")![0]!;
   const off = { ...source, owner_state: { resolver: "owner_paused" } as typeof source.owner_state, schedule: { ...source.schedule!, enabled: false } };
-  assert.equal(scheduleSentence(off), "Only when you choose Sync now");
+  assert.equal(scheduleSentence(off), "Only when I start a sync");
 });
 
 test("a removed source is not counted as syncing on a schedule", () => {

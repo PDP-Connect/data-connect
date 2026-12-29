@@ -60,6 +60,7 @@ import {
 // ─── Domain records (public, semantic) ──────────────────────────────────────
 
 export interface ScheduleRecord {
+  readonly owner_assisted?: boolean;
   readonly connector_id: string;
   readonly connector_instance_id: string;
   readonly created_at: string;
@@ -84,6 +85,7 @@ export interface ScheduleRecord {
 }
 
 export interface ScheduleCreate {
+  readonly owner_assisted?: boolean;
   readonly connector_id: string;
   readonly connector_instance_id?: string;
   readonly created_at: string;
@@ -94,6 +96,7 @@ export interface ScheduleCreate {
 }
 
 export interface ScheduleUpdate {
+  readonly owner_assisted?: boolean;
   readonly enabled: boolean;
   readonly interval_seconds: number;
   readonly jitter_seconds: number;
@@ -387,7 +390,7 @@ export interface SchedulerStore {
   bumpScheduleGenerations?: (connectorInstanceIds: readonly string[]) => Promise<void> | void;
   /** Retries every generation change that failed to reach the database; throws while one still fails. */
   reconcileScheduleInvalidations?: () => Promise<void> | void;
-  setScheduleEnabled: (connectorInstanceId: string, enabled: boolean, updatedAt: string) => Promise<void> | void;
+  setScheduleEnabled: (connectorInstanceId: string, enabled: boolean, updatedAt: string, ownerAssisted?: boolean) => Promise<void> | void;
   updateSchedule: (connectorInstanceId: string, patch: ScheduleUpdate) => Promise<void> | void;
   upsertActiveRun: (record: ActiveRunRecord) => Promise<boolean> | boolean;
   /** Clear one connection's owner cursor and claim its run in one transaction. */
@@ -487,6 +490,7 @@ export function newestRunHistoryPerConnectionSql(filter: string): string {
 // ─── SQLite implementation ──────────────────────────────────────────────────
 
 interface ScheduleSqliteRow {
+  readonly owner_assisted?: 0 | 1 | boolean;
   readonly connector_id: string;
   readonly connector_instance_id: string;
   readonly created_at: string;
@@ -551,6 +555,7 @@ function rowToScheduleRecord(row: ScheduleSqliteRow): ScheduleRecord {
     connector_instance_id: row.connector_instance_id,
     created_at: row.created_at,
     enabled: row.enabled === true || row.enabled === 1,
+    ...(row.owner_assisted === true || row.owner_assisted === 1 ? { owner_assisted: true } : {}),
     generation: row.generation,
     interval_seconds: row.interval_seconds,
     jitter_seconds: row.jitter_seconds,
@@ -940,6 +945,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         record.created_at,
         record.updated_at,
         randomUUID(),
+        record.owner_assisted ? 1 : 0,
       ]);
     },
 
@@ -1255,7 +1261,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         rows.push(
           ...[
             ...iterateDynamicSqlAcknowledged<ScheduleSqliteRow>(
-              `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+              `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, owner_assisted, generation, created_at, updated_at
              FROM connector_schedules
              WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
              ORDER BY connector_id ASC, connector_instance_id ASC`,
@@ -1280,9 +1286,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       }
     },
 
-    setScheduleEnabled(connectorInstanceId, enabled, updatedAt) {
+    setScheduleEnabled(connectorInstanceId, enabled, updatedAt, ownerAssisted = false) {
       const flag = enabled ? 1 : 0;
-      exec(referenceQueries.controllerUpdateScheduleEnabled, [flag, randomUUID(), flag, updatedAt, connectorInstanceId]);
+      exec(referenceQueries.controllerUpdateScheduleEnabled, [flag, ownerAssisted ? 1 : 0, randomUUID(), flag, ownerAssisted ? 1 : 0, updatedAt, connectorInstanceId]);
     },
 
     updateSchedule(connectorInstanceId, patch) {
@@ -1292,6 +1298,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
         patch.jitter_seconds,
         randomUUID(),
         flag,
+        patch.owner_assisted ? 1 : 0,
         patch.updated_at,
         connectorInstanceId,
       ]);
@@ -1471,8 +1478,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
       await postgresQuery(
         `INSERT INTO connector_schedules(
-           connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, created_at, updated_at, generation
-         ) VALUES($1, $2, $3, $4, $5, $6, $7, $8)`,
+           connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, created_at, updated_at, generation, owner_assisted
+         ) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           connectorInstanceId,
           record.connector_id,
@@ -1482,6 +1489,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           record.created_at,
           record.updated_at,
           randomUUID(),
+          record.owner_assisted ?? false,
         ]
       );
     },
@@ -1686,7 +1694,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
 
     async getSchedule(connectorInstanceId) {
       const result = await postgresQuery(
-        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, owner_assisted, generation, created_at, updated_at
          FROM connector_schedules
          WHERE connector_instance_id = $1`,
         [connectorInstanceId]
@@ -1992,7 +2000,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
 
     async listSchedules() {
       const result = await postgresQuery(
-        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+        `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, owner_assisted, generation, created_at, updated_at
          FROM connector_schedules
          ORDER BY connector_id, connector_instance_id`
       );
@@ -2009,7 +2017,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
         const result = await postgresQuery(
           `SELECT schedules.connector_instance_id, schedules.connector_id,
-                schedules.interval_seconds, schedules.jitter_seconds, schedules.enabled, schedules.generation,
+                schedules.interval_seconds, schedules.jitter_seconds, schedules.enabled, schedules.owner_assisted, schedules.generation,
                 schedules.created_at, schedules.updated_at
          FROM unnest($1::text[]) AS input(connector_instance_id)
          JOIN connector_schedules AS schedules USING (connector_instance_id)
@@ -2034,14 +2042,14 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       }
     },
 
-    async setScheduleEnabled(connectorInstanceId, enabled, updatedAt) {
+    async setScheduleEnabled(connectorInstanceId, enabled, updatedAt, ownerAssisted = false) {
       await postgresQuery(
         `UPDATE connector_schedules
-         SET generation = CASE WHEN enabled IS DISTINCT FROM $1::boolean THEN $2 ELSE generation END,
-             enabled = $1::boolean,
+         SET generation = CASE WHEN enabled IS DISTINCT FROM $1::boolean OR owner_assisted <> $5 THEN $2 ELSE generation END,
+             enabled = $1::boolean, owner_assisted = $5,
              updated_at = $3
          WHERE connector_instance_id = $4`,
-        [enabled, randomUUID(), updatedAt, connectorInstanceId]
+        [enabled, randomUUID(), updatedAt, connectorInstanceId, ownerAssisted]
       );
     },
 
@@ -2051,10 +2059,10 @@ export function createPostgresSchedulerStore(): SchedulerStore {
          SET interval_seconds = $1,
              jitter_seconds = $2,
              generation = $3,
-             enabled = $4::boolean,
+             enabled = $4::boolean, owner_assisted = $7,
              updated_at = $5
          WHERE connector_instance_id = $6`,
-        [patch.interval_seconds, patch.jitter_seconds, randomUUID(), patch.enabled, patch.updated_at, connectorInstanceId]
+        [patch.interval_seconds, patch.jitter_seconds, randomUUID(), patch.enabled, patch.updated_at, connectorInstanceId, patch.owner_assisted ?? false]
       );
     },
 

@@ -917,9 +917,9 @@ export function WebPushSettings({
 
   const syncOfferMade = useSyncExternalStore(subscribeBrowser, readSyncOfferMadeBeforeLoad, syncOfferMadeOnServer);
   const offerShown = offerOnWait && canOfferSyncNotifications({
-    checked: swState === "registered" || swState === "absent",
+    checked: !checking && (swState === "registered" || swState === "absent"),
     canSubscribe: config.enabled && Boolean(config.public_key) && !unavailable && !switchAddress,
-    subscribed: endpoint !== null,
+    subscribed: matchesThisBrowser,
     // Granted but not subscribed here (for example just after pressing the offer):
     // keep the offer so "Finish setting up notifications" shows.
     permission: permission === "granted" ? "default" : permission,

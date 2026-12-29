@@ -7336,7 +7336,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       scheduleControl().setScheduleEnabled(
         connectorId,
         enabled,
-        options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]
+        { ...(options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]), ownerChoice: true }
       ),
     // Connection revoke/delete share the SAME store primitives the owner-agent
     // bearer routes use (`mountOwnerConnectionRevoke` / `mountOwnerConnectionDelete`
@@ -7354,7 +7354,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       scheduleControl().upsertSchedule(
         connectorId,
         input as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[1],
-        options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2]
+        { ...(options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2]), ownerChoice: true }
       ),
   };
 
@@ -9010,7 +9010,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       (opts.controller as unknown as Record<string, (...args: unknown[]) => unknown>).setScheduleEnabled?.(
         connectorId,
         enabled,
-        options
+        { ...(options as object), ownerChoice: true }
       ),
   } as unknown as Parameters<typeof mountOwnerConnectionSchedule>[1]);
 
@@ -10424,6 +10424,7 @@ async function startServerOwned(
   const connectionScopedRunEnvResolver =
     opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
   const controller = createController({
+    webPush: { config: webPushConfig, store: webPushStore },
     dailySlotScope: SCHEDULER_SCOPE,
     ...(opts.onInteractionPending ? { onInteractionPending: opts.onInteractionPending } : {}),
     ...(opts.onAssistanceRequestRecordedForTest
@@ -12233,7 +12234,7 @@ export function createReferenceSchedulerManager({
         if (!manifest) {
           continue;
         }
-        const scheduleIneligibilityReason = getScheduleIneligibilityReason(getManifestRefreshPolicy(manifest));
+        const scheduleIneligibilityReason = getScheduleIneligibilityReason(getManifestRefreshPolicy(manifest), schedule.owner_assisted);
         if (scheduleIneligibilityReason) {
           logger?.warn?.(
             { connector_id: connectorId, reason: scheduleIneligibilityReason },
@@ -12270,6 +12271,7 @@ export function createReferenceSchedulerManager({
           connectorInstanceId: namespace.connectorInstanceId,
           connectorPath,
           intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
+          ...(schedule.owner_assisted ? { ownerAssisted: true, maxRetries: 0 } : {}),
           manifest,
           ownerSubjectId: namespace.ownerSubjectId,
           ownerToken: await controller.issueRuntimeOwnerToken(namespace.ownerSubjectId),
@@ -12294,17 +12296,12 @@ export function createReferenceSchedulerManager({
       return;
     }
     type RunManagedFn = import("../runtime/scheduler-domain-types.ts").RunManagedConnectorViaController;
-    const runManagedConnectorViaController: RunManagedFn | null = controller?.browserSurfaceLeaseManager
-      ? // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-        ((async (connectorId: string, opts: Parameters<RunManagedFn>[1]) => {
-          const bslm = (
-            controller as unknown as {
-              browserSurfaceLeaseManager: {
-                isManagedConnector: (id: string) => boolean;
-              };
-            }
-          ).browserSurfaceLeaseManager;
-          if (!bslm.isManagedConnector(connectorId)) {
+    // A direct run cancels questions immediately. A chosen assisted schedule
+    // needs the same answerable request as a sync started by the person.
+    const assisted = new Set(connectors.filter(c => c.ownerAssisted).map(c => c.connectorInstanceId));
+    const runManagedConnectorViaController: RunManagedFn | null = controller?.browserSurfaceLeaseManager || assisted.size
+      ? ((async (connectorId: string, opts: Parameters<RunManagedFn>[1]) => {
+          if (!assisted.has(opts.connectorInstanceId) && !controller.browserSurfaceLeaseManager?.isManagedConnector(connectorId)) {
             return null;
           }
           const handle = await controller.runNow(connectorId, {

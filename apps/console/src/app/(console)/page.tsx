@@ -33,7 +33,7 @@ import { personDate } from "./history/day-cut.ts";
 import { COULD_NOT_LOAD_PAGE, parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
-import { getWebPushConfig } from "./lib/ref-client.ts";
+import { getWebPushConfig, listWebPushSubscriptions } from "./lib/ref-client.ts";
 import { WebPushSettings } from "./components/web-push-settings.tsx";
 import { TryAgain } from "./components/try-again.tsx";
 import {
@@ -122,8 +122,11 @@ function listFallback<T>(): ListResponse<T> {
 
 async function WaitingSyncNotificationOffer() {
   // An optional offer can never keep Needs you from rendering.
-  const config = await getWebPushConfig().catch(() => null);
-  return config?.enabled ? <WebPushSettings config={config} subscriptions={[]} offerOnWait /> : null;
+  const [config, devices] = await Promise.all([
+    getWebPushConfig().catch(() => null),
+    listWebPushSubscriptions().catch(() => null),
+  ]);
+  return config?.enabled && devices ? <WebPushSettings config={config} subscriptions={devices.data} offerOnWait /> : null;
 }
 
 async function readHomeApps(

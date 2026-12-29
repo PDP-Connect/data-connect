@@ -531,39 +531,41 @@ test("connection-level terminal disposition is not erased by a retryable stream 
   assert.notEqual(v.required_actions[0]?.kind, "retry_gap");
 });
 
-test("freshness annotation describes an explicit manual-default schedule as scheduled", () => {
-  const mode = progressMode({
-    hasRecoveredDetailGaps: false,
-    localDeviceBacked: false,
-    refresh: { backgroundSafe: true, recommendedMode: "manual" },
-    schedule: { enabled: true },
+for (const backgroundSafe of [true, false]) {
+  test(`freshness describes a chosen schedule as scheduled (background safe: ${backgroundSafe})`, () => {
+    const mode = progressMode({
+      hasRecoveredDetailGaps: false,
+      localDeviceBacked: false,
+      refresh: { backgroundSafe, recommendedMode: "manual" },
+      schedule: { enabled: true, eligible: true },
+    });
+    const v = synthesizeRenderedVerdict(
+      snapshot({
+        axes: { freshness: "stale" },
+        forward_disposition: "complete",
+        state: "idle",
+      }),
+      [stream()],
+      { backgroundSafe, recommendedMode: "manual" },
+      true,
+      {
+        last_refreshed_at: "2026-06-29T12:00:00.000Z",
+        mode,
+        observed_at: "2026-07-01T12:00:00.000Z",
+        retained_records: 100,
+      },
+      { hasPriorSuccess: true, mode: "scheduled-active", eligible: true }
+    );
+    const freshness = v.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "";
+    assert.equal(mode, "scheduled");
+    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+    assert.match(freshness, /schedule/i);
+    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+    assert.doesNotMatch(freshness, /refreshes when you run it/i);
+    // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+    assert.doesNotMatch(freshness, /manual/i);
   });
-  const v = synthesizeRenderedVerdict(
-    snapshot({
-      axes: { freshness: "stale" },
-      forward_disposition: "complete",
-      state: "idle",
-    }),
-    [stream()],
-    { backgroundSafe: true, recommendedMode: "manual" },
-    true,
-    {
-      last_refreshed_at: "2026-06-29T12:00:00.000Z",
-      mode,
-      observed_at: "2026-07-01T12:00:00.000Z",
-      retained_records: 100,
-    },
-    { hasPriorSuccess: true, mode: "scheduled-active" }
-  );
-  const freshness = v.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "";
-  assert.equal(mode, "scheduled");
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.match(freshness, /schedule/i);
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.doesNotMatch(freshness, /refreshes when you run it/i);
-  // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-  assert.doesNotMatch(freshness, /manual/i);
-});
+}
 
 test("tone: unknown freshness renders Not measured rather than Healthy, Degraded, or Checking", () => {
   const snap = snapshot({

@@ -1117,6 +1117,12 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return { row: 16, words: text, tone: "attention", action: syncAction(source), sentence: { text, slot: null }, problem: true,
       needsOwner: exhausted ? true : undefined };
   }
+  const hold = source.schedule?.hold;
+  if (hold?.start === "person" && (hold.reason === "asked" || hold.reason === "sign_in_repair")) {
+    const text = `${name} is waiting for you to sign in.`;
+    return { row: 16, words: text, tone: "attention", needsOwner: true, problem: true,
+      action: canStartSync(source) ? action("sync_now", syncAgainLabel(), true) : null, sentence: { text, slot: null } };
+  }
   const ended = crashedAnswer(source, name, options) ?? displayMissingAnswer(source) ?? endedRunAnswer(source, name, options);
   if (ended) {
     return ended;

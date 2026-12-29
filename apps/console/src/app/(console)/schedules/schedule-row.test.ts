@@ -131,7 +131,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     await act(async () => button("Delete").click());
     await act(async () => button("Delete schedule").click());
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"]]);
-    assert.match(container.textContent ?? "", /Only when you choose Sync now/);
+    assert.match(container.textContent ?? "", /Only when I start a sync/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
 
     // Keep the old server summary to exercise the action acknowledgement, not a test refetch.
@@ -151,7 +151,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     });
     assert.equal(cadence.getAttribute("aria-expanded"), "true", "the actual Select opened");
     const manual = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((option) => option.textContent?.replace("✓", "").trim() === "Only when you choose Sync now");
+      .find((option) => option.textContent?.replace("✓", "").trim() === "Only when I start a sync");
     assert.ok(manual, "the portalled menu offers a manual cadence");
     assert.equal(deleteCalls.length, 1, "opening the cadence menu does not change the schedule");
     await act(async () => {
@@ -161,10 +161,10 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
       manual.dispatchEvent(pointer("pointerup", 0));
       manual.dispatchEvent(pointer("click", 0));
     });
-    assert.equal(cadence.textContent?.trim(), "Only when you choose Sync now",
+    assert.equal(cadence.textContent?.trim(), "Only when I start a sync",
       "the acknowledged stop remains selected with the old server summary");
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"], ["sample", "source-test-id"]]);
-    assert.match(container.textContent ?? "", /Only when you choose Sync now/);
+    assert.match(container.textContent ?? "", /Only when I start a sync/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
     assert.equal(container.querySelector('button[aria-label="Pause syncing Example source"]'), null);
 
@@ -192,7 +192,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     });
     const refusal = container.querySelector('[role="status"]')?.textContent ?? "";
     assert.match(refusal, /Example source is not set up yet\. Finish setting it up, then choose how often it syncs\./);
-    assert.doesNotMatch(refusal, /Try again/);
+    assert.doesNotMatch(refusal, /Try again|Copy details/);
   } finally {
     upsertResult = { ok: true };
     await act(async () => root.unmount());
@@ -216,7 +216,7 @@ test("schedule rows use the shared source status and identify the same data sour
 test("schedule editor and action errors remain visible when row details are closed", async () => {
   const src = await readFile(ROW_FILE, "utf8");
   // PAGE-RULES.md #1: moving technical facts into Details must keep controls usable.
-  const editorIndex = src.indexOf("{editState === \"editing\" && (");
+  const editorIndex = src.indexOf("{!policyPaused && editState === \"editing\" && (");
   const detailsIndex = src.indexOf("<details className=\"rr-g-text-small text-muted-foreground\">");
   assert.ok(editorIndex >= 0 && editorIndex < detailsIndex);
   assert.match(src, /Next sync <IcTimestamp mode="relative" value=\{schedule\.next_due_at\} \/>/);
@@ -387,9 +387,9 @@ test("hourly schedules say about every hour", () => {
   assert.equal(formatIntervalWords(3600), "About every hour");
 });
 
-const plainRow = async (summary: RefConnectorSummary) => {
+const plainRow = async (summary: RefConnectorSummary, noDevices = false) => {
   const { ScheduleRow } = await import("./schedule-row.tsx");
-  return new JSDOM(renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain" }))).window.document;
+  return new JSDOM(renderToStaticMarkup(createElement(ScheduleRow, { summary, noDevices, runsHref: "/sync-history", presentation: "plain" }))).window.document;
 };
 
 test("a paused source says so, can be resumed, and shows the frequency it goes back to in a menu that waits", async () => {
@@ -400,7 +400,7 @@ test("a paused source says so, can be resumed, and shows the frequency it goes b
     assert.ok(document.querySelector('button[aria-label="Resume syncing Example source"]'));
     const menu = document.querySelector('button[aria-label="How often Example source syncs"]');
     assert.equal(menu?.hasAttribute("disabled") || menu?.hasAttribute("data-disabled"), true);
-    assert.match(menu?.textContent ?? "", schedule ? /About every 6 hours/ : /Only when you choose Sync now/);
+    assert.match(menu?.textContent ?? "", schedule ? /About every 6 hours/ : /Only when I start a sync/);
   }
 });
 
@@ -410,7 +410,7 @@ test("a schedule that is off on a connected source is that choice, not a pause",
     schedule: { ...makeSchedule(), enabled: false, effective_mode: "paused" },
     owner_state: { resolver: "owner_paused" } as RefConnectorSummary["owner_state"],
   }));
-  assert.match(document.querySelector('button[aria-label="How often Example source syncs"]')?.textContent ?? "", /Only when you choose Sync now/);
+  assert.match(document.querySelector('button[aria-label="How often Example source syncs"]')?.textContent ?? "", /Only when I start a sync/);
   assert.ok(document.querySelector('button[aria-label="Pause syncing Example source"]'));
   assert.doesNotMatch(document.body.textContent ?? "", /Paused|Resume|Automatic sync is off/);
 });
@@ -507,4 +507,24 @@ test("a reason that already names the last sync leaves the date to the row's own
   } as never))).body.textContent ?? "";
   assert.match(text, /The last 3 checks did not finish\./);
   assert.equal(text.match(/synced/giu)?.length, 1, text);
+});
+
+test("a schedule that can ask for sign-in warns in advance and offers notifications only without a device", async () => {
+  const refresh_policy = { recommended_mode: "manual" as const, background_safe: false };
+  const summary = makeSummary({ refresh_policy });
+  assert.match((await plainRow(summary)).body.textContent ?? "", /Example source may ask you to sign in/);
+  const chosen = { ...summary, schedule: makeSchedule() };
+  const row = await plainRow(chosen, true);
+  assert.equal(row.querySelector('a[href="/notifications"]')?.textContent, "Turn on notifications");
+  assert.match(row.body.textContent ?? "", /No device/);
+  assert.doesNotMatch(row.body.textContent ?? "", /Copy details|Sync now/);
+  assert.equal((await plainRow(chosen)).querySelector('a[href="/notifications"]'), null);
+  const waiting = await plainRow({ ...chosen, schedule: { ...chosen.schedule, hold: { crashes: 0, reason: "asked", start: "person" } } });
+  assert.match(waiting.body.textContent ?? "", /waiting for you to sign in/i);
+  assert.doesNotMatch(waiting.body.textContent ?? "", /may ask/);
+  const paused = await plainRow({ ...summary, refresh_policy: { recommended_mode: "paused" } });
+  assert.equal(paused.querySelector('[aria-label^="How often"]'), null);
+  assert.match(paused.body.textContent ?? "", /paused/);
+  const old = await plainRow({ ...summary, schedule: { ...makeSchedule(), ineligibility_reason: "manual" } });
+  assert.doesNotMatch(old.body.textContent ?? "", /every 6 hours|Sync now/);
 });

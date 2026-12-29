@@ -238,13 +238,8 @@ test("cooldown next_run_at grows with pressure persistence", async (t) => {
 // source-pressure copy reads "the scheduler is spacing out automatic attempts;
 // the captured progress is retained and it resumes at <next>." That promise is
 // only true when the connection actually has an eligible automatic schedule.
-// A manual-only / background-unsafe connector (e.g. ChatGPT — browser-scraped
-// behind a login wall, large history caught up slowly) has no such schedule, so
-// the projection must NOT stamp `cooling_off` + `next_run_at` for it even while
-// pending source-pressure gaps exist. These tests pin the two gates that keep
-// that promise honest, so a future refactor of `buildSchedulerBackoffApi` or the
-// schedule-creation gate cannot silently regress a manual connector into a false
-// auto-resume promise.
+// A manual source has no such schedule until the owner chooses one. Pending
+// source-pressure gaps alone must never promise an automatic retry.
 
 test("a DISABLED schedule with pending pressure gaps projects no cooling_off (nothing will auto-resume)", async (t) => {
   const controller = await buildScheduledController(t, { gaps: [pressureGapRow({ attempt_count: 2 })] });
@@ -263,10 +258,7 @@ test("a DISABLED schedule with pending pressure gaps projects no cooling_off (no
   );
 });
 
-// A manual/background-unsafe manifest is rejected at schedule creation time —
-// the operator can never reach the enabled-eligible state that would project
-// `cooling_off` + `next_run_at`. This is the authoritative gate upstream of
-// the projection: it keeps the catch-up copy honest by construction.
+// Setup and automatic enrollment cannot supply the owner's choice.
 const MANUAL_CONNECTOR_MANIFEST = {
   capabilities: {
     refresh_policy: {
@@ -291,7 +283,7 @@ const MANUAL_CONNECTOR_MANIFEST = {
   version: "0.1.0",
 };
 
-test("a manual / background-unsafe connector cannot enable an automatic schedule (creation-time gate)", async (t) => {
+test("a manual source gets no schedule without an explicit owner choice", async (t) => {
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-cooldown-proj-manual-"));
   __resetControllerInteractionStateForTests();

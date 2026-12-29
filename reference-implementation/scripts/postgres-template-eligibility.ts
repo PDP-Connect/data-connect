@@ -122,6 +122,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/boot-orphan-run-history-projection.test.ts",
   // Starts the server program again and again on one store; what a start does with earlier syncs is the subject, not schema bootstrap.
   "test/source-hold-real-server.test.ts",
+  "test/source-hold-end-to-end.test.ts",
   "test/browser-surface-external-loss-receipt-atomicity.test.ts",
   "test/browser-surface-readiness-generation-atomicity.test.ts",
   "test/browser-surface-replacement-correction-artifact.test.ts",

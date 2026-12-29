@@ -71,6 +71,7 @@ import {
   type ConnectionHealthSnapshot,
   type ConnectionLocalDeviceCollectionEvidence,
   type ConnectionRefreshEvidence,
+  type ConnectionScheduleEvidence,
   type ConnectionRemoteSurfaceEvidence,
   type CoverageAxis,
   computeConnectionHealth,
@@ -5996,7 +5997,7 @@ interface ConnectionHealthScheduleEvidence {
    * `{ enabled }` and discarded the interval, which is why no cadence-relative
    * judgement was possible downstream.
    */
-  readonly schedule: { readonly enabled: boolean; readonly intervalSeconds: number | null } | null;
+  readonly schedule: (ConnectionScheduleEvidence & { readonly intervalSeconds: number | null }) | null;
 }
 
 function projectConnectionHealthScheduleEvidence(
@@ -6030,6 +6031,7 @@ function projectConnectionHealthScheduleEvidence(
     schedule: schedule
       ? {
           enabled: schedule.enabled !== false,
+          ...scheduleEligibility(schedule),
           intervalSeconds:
             typeof schedule.interval_seconds === "number" && Number.isFinite(schedule.interval_seconds)
               ? schedule.interval_seconds
@@ -7058,6 +7060,7 @@ function buildRenderedVerdictForSummary(input: {
   // `annotations`/`trace` are always derived from the SAME action set the
   // owner sees.
   const scheduleEvidence: ScheduleEvidence = {
+    ...scheduleEligibility(input.schedule),
     automaticRetryAt: automaticRetryAt(input.schedule as ArmableSchedule | null, new Date(input.observedAt)),
     hasPriorSuccess: input.connectionHealth.last_success_at !== null,
     mode: scheduleModeFrom(scheduleApiShape(input.schedule)),
@@ -7076,11 +7079,17 @@ function buildRenderedVerdictForSummary(input: {
   });
 }
 
-function normalizeScheduleEvidence(schedule: unknown): { readonly enabled: boolean } | null {
+/** The controller projects both the manifest policy and explicit consent into this field. */
+function scheduleEligibility(schedule: unknown): Pick<ConnectionScheduleEvidence, "eligible"> {
+  if (!schedule || typeof schedule !== "object" || !("ineligibility_reason" in schedule)) return {};
+  return { eligible: schedule.ineligibility_reason === null };
+}
+
+function normalizeScheduleEvidence(schedule: unknown): ConnectionScheduleEvidence | null {
   if (!schedule || typeof schedule !== "object" || !("enabled" in schedule)) {
     return null;
   }
-  return { enabled: Boolean((schedule as { enabled?: unknown }).enabled) };
+  return { enabled: Boolean(schedule.enabled), ...scheduleEligibility(schedule) };
 }
 
 /**

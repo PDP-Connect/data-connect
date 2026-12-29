@@ -14,6 +14,7 @@ import { describeWebPushUnavailable, type WebPushUnavailableCause } from "../lib
 const READY: WebPushConfig = { enabled: true, object: "web_push_config", public_key: "key", unavailable_reason: null };
 
 interface Browser {
+  endpoint?: string;
   notification?: { permission: NotificationPermission };
   pushManager?: boolean;
   secure?: boolean;
@@ -37,7 +38,7 @@ const CASES: ReadonlyArray<[WebPushUnavailableCause, WebPushConfig, Browser]> = 
 
 async function renderNotificationsPage(config: WebPushConfig, browser: Browser, offerOnWait = false) {
   const dom = new JSDOM("<!doctype html><body></body>", { url: "https://example.test/notifications" });
-  const registration = { update: async () => {}, pushManager: { getSubscription: async () => null } };
+  const registration = { update: async () => {}, pushManager: { getSubscription: async () => browser.endpoint ? { endpoint: browser.endpoint } : null } };
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
@@ -114,6 +115,17 @@ test("Home offers an enabled notification button on a capable browser", async ()
     const button = page.container.querySelector("button");
     assert.equal(button?.textContent, "Turn on notifications");
     assert.equal(button?.disabled, false);
+  } finally {
+    await page.close();
+  }
+});
+
+test("Home offers notifications again when sign-out ended registration but the browser kept its subscription", async () => {
+  const page = await renderNotificationsPage(READY, {
+    ...CAPABLE, endpoint: "https://push.example/device", notification: { permission: "granted" },
+  }, true);
+  try {
+    assert.equal(page.container.querySelector("button")?.textContent, "Turn on notifications");
   } finally {
     await page.close();
   }

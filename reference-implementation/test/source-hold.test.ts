@@ -128,7 +128,19 @@ test("a connector that ends its own sync as cancelled is judged like any other r
   assert.equal(waits([run({ ...asked, status: "cancelled", terminalReason: "connector_reported_cancelled" })]), "asked");
 });
 
-test("a sign-in repair holds only from DataConnect's own typed gap, never from text", () => {
+test("a rejected sign-in survives a failed or interrupted manual try until the owner signs in", () => {
+  const refusal = run({ connectorError: { code: "account_login_failed" }, status: "failed" });
+  for (const attempt of [failed, crash(10)]) {
+    assert.deepEqual(hold([attempt, refusal], LOGIN),
+      { crashes: 0, reason: "sign_in_repair", runId: refusal.runId, start: "person" });
+  }
+  assert.equal(waits([good, refusal], LOGIN), "start");
+  assert.equal(waits([refusal], { ...LOGIN, savedAt: ago(1) }), "start");
+  assert.equal(waits([run({ failureReason: "authentication_error", status: "failed" })]), "start");
+  assert.equal(waits([run({ connectorError: { code: "http_403" }, status: "failed" })]), "start");
+});
+
+test("a sign-in repair holds from a typed gap, never from text", () => {
   const repair = (action: string, over: Partial<SourceRun> = {}) =>
     run({ knownGaps: [{ recovery_hint: { action } }], status: "failed", ...over });
   assert.equal(waits([repair("manual_action_required")]), "sign_in_repair");

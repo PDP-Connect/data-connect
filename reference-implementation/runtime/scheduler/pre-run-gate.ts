@@ -266,6 +266,7 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
         ready: false,
         reason: readiness.reason || "scheduled connector runtime prerequisites are not currently satisfied",
       },
+      ownerAssisted: schedule.ownerAssisted === true,
       refreshPolicy: getManifestRefreshPolicy(schedule.manifest),
       triggerKind: "scheduled",
     });
@@ -320,14 +321,13 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     });
   }
 
-  /** A failed read must not pause a schedule for good, so it counts as "may start", as for the attention probe. */
-  async function readSourceHold(connectorId: string, connectorInstanceId: string): Promise<SourceHold> {
+  async function readSourceHold(connectorId: string, connectorInstanceId: string): Promise<SourceHold | null> {
     try {
       return await getSourceHold(connectorId, connectorInstanceId);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[scheduler] source hold read failed for ${connectorId}: ${message}`);
-      return { marked: false, start: "now" };
+      return null;
     }
   }
 
@@ -365,13 +365,15 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
   /** Comes before the attention gate, which also stops a source without a good key but tells nobody. */
   async function gateMissingKey(connectorId: string, connectorInstanceId: string, key: string): Promise<GateDecision> {
     const hold = await readSourceHold(connectorId, connectorInstanceId);
-    return hold.start === "person" && hold.reason === "key_missing"
+    return hold?.start === "person" && hold.reason === "key_missing"
       ? waitForPerson(hold, connectorId, connectorInstanceId, key)
       : PROCEED;
   }
 
-  async function gateSourceHold(connectorId: string, connectorInstanceId: string, key: string): Promise<GateDecision> {
+  async function gateSourceHold(connectorId: string, connectorInstanceId: string, key: string, ownerAssisted = false): Promise<GateDecision> {
     const hold = await readSourceHold(connectorId, connectorInstanceId);
+    // An unreadable history is no evidence the person answered. Try the read again next tick.
+    if (!hold) return ownerAssisted ? SILENT : PROCEED;
     if (hold.start === "person") {
       return waitForPerson(hold, connectorId, connectorInstanceId, key);
     }
@@ -443,7 +445,7 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
       stage(await gateAttention(connectorId, connectorInstanceId, key)) ??
       stage(gateAutomationPolicy(connectorId, connectorInstanceId, key, automationPolicy)) ??
       stage(await decideNotReady(schedule));
-    return ended ?? settle(await gateSourceHold(connectorId, connectorInstanceId, key));
+    return ended ?? settle(await gateSourceHold(connectorId, connectorInstanceId, key, schedule.ownerAssisted));
   }
 
   return {

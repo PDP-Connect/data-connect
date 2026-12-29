@@ -13,7 +13,7 @@
 
 import type { HistoryImportRun } from "./history-import.ts";
 import { CUT_WHILE_ASKING_REASON, RESTART_TERMINAL_REASONS } from "./restart-reasons.ts";
-import { isSavedKey, PRIVATE_DISPLAY_UNAVAILABLE, resolveSyncCause } from "./sync-cause.ts";
+import { isSavedKey, isSignInFailureCode, PRIVATE_DISPLAY_UNAVAILABLE, resolveSyncCause } from "./sync-cause.ts";
 
 /** One run as this decision needs it. Rows come newest first, running rows included, ticks that started nothing not. */
 export interface SourceRun extends HistoryImportRun {
@@ -116,6 +116,12 @@ function askedWithoutAnswer(run: SourceRun): boolean {
   );
 }
 
+function signInFailed(run: SourceRun, credential: SourceCredential | null): boolean {
+  if (run.status !== "failed" || isSavedKey(credential?.kind ?? null)) return false;
+  const code = (run.connectorError as { code?: unknown } | null)?.code;
+  return isSignInFailureCode(code);
+}
+
 /** Typed gaps only: the words of a failure ("403") may say this of a source that needs nothing. */
 function needsSignInRepair(run: SourceRun, credential: SourceCredential | null): boolean {
   if (run.status === "succeeded") {
@@ -178,14 +184,20 @@ function holdOfRuns(
     return { marked: false, start: "now" };
   }
   const { runId } = newest;
-  const waitForPerson = (reason: PersonHoldReason, crashes = 0): SourceHold => ({
+  const waitForPerson = (reason: PersonHoldReason, crashes = 0, evidence = runId): SourceHold => ({
     crashes,
     reason,
-    runId,
+    runId: evidence,
     start: "person",
   });
-  if (newest.terminalReason === CUT_WHILE_ASKING_REASON) {
-    return waitForPerson("asked_cut");
+  // A failed attempt to sync by hand does not answer an earlier request.
+  for (const run of telling) {
+    if (run.status === "succeeded" || savedSince(run, credential)) break;
+    if (run.terminalReason === CUT_WHILE_ASKING_REASON) return waitForPerson("asked_cut", 0, run.runId);
+    if (askedWithoutAnswer(run)) return waitForPerson("asked", 0, run.runId);
+    if (signInFailed(run, credential) || needsSignInRepair(run, credential)) {
+      return waitForPerson(run.askedPerson ? "asked" : "sign_in_repair", 0, run.runId);
+    }
   }
   if (newest.endedBy === "crash") {
     const other = telling.findIndex((run) => run.endedBy !== "crash");
@@ -201,12 +213,6 @@ function holdOfRuns(
   }
   if (needsDisplay && telling.length >= DISPLAY_REFUSALS && telling.slice(0, DISPLAY_REFUSALS).every(refusedForDisplay)) {
     return waitForPerson("display_missing");
-  }
-  if (askedWithoutAnswer(newest)) {
-    return waitForPerson("asked");
-  }
-  if (needsSignInRepair(newest, credential)) {
-    return waitForPerson("sign_in_repair");
   }
   return keyRefused(telling, credential) ? waitForPerson("key_refused") : { marked: false, start: "now" };
 }

@@ -3,6 +3,8 @@
 
 import { countForm } from "@pdpp/display/plain-words";
 
+export const MANUAL_CADENCE = "Only when I start a sync";
+
 export function formatIntervalWords(seconds: number): string {
   if (seconds === 3600) return "About every hour";
   if (seconds === 604_800) return "Every week";

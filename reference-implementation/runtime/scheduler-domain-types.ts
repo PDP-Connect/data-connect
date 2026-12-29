@@ -128,6 +128,7 @@ export interface RunConnectorResult {
 export type SchedulerManifest = Record<string, unknown>;
 
 export interface ConnectorSchedule {
+  readonly ownerAssisted?: boolean;
   readonly connectorId: string;
   readonly connectorInstanceId?: string;
   readonly connectorPath: string;

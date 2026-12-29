@@ -125,6 +125,7 @@ import { noteSavedKey, type SavedKeyStore } from "./refused-saved-key.ts";
 import type { RequiredAction } from "./rendered-verdict.ts";
 import {
   automaticIneligibilityReason,
+  scheduleIneligibilityReason,
   automationModeCopy,
   projectRunAutomationPolicy,
   type RunAutomationMode,
@@ -244,9 +245,7 @@ export interface RefreshPolicy {
   readonly session_lifetime_seconds?: number;
 }
 
-export function getScheduleIneligibilityReason(policy: RefreshPolicy | null): string | null {
-  return automaticIneligibilityReason(policy);
-}
+export { scheduleIneligibilityReason as getScheduleIneligibilityReason };
 
 export interface ScheduleHoldApi {
   /** Times in a row DataConnect went down while this source was syncing. */
@@ -272,17 +271,7 @@ export interface ScheduleApi {
   /** Why the source does not start by itself now, or null when it does or when a run is going. */
   readonly hold: ScheduleHoldApi | null;
   readonly human_attention_needed: boolean;
-  /**
-   * Reason the persisted schedule is not eligible for automatic background
-   * refresh under the connector's *current* manifest policy. Computed from
-   * `recommended_policy` via the same gate the scheduler uses to skip stale
-   * unsafe rows. `null` means the persisted `enabled` flag is the authority:
-   * if `enabled=true` the schedule actually runs; if `enabled=false` it is
-   * paused as operator intent. Set when `enabled=true` but the manifest has
-   * since changed to `manual` / `paused` / `background_safe: false` — the row
-   * persists as operator intent, but the runtime will not start automatic runs
-   * for it. Resuming is rejected with this same reason.
-   */
+  /** A paused policy or a schedule that still needs the owner's explicit choice. */
   readonly ineligibility_reason: string | null;
   readonly interval_seconds: number;
   readonly jitter_seconds: number;
@@ -380,6 +369,11 @@ export interface RunNowOptions {
   triggerKind?: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">;
 }
 
+interface ScheduleWriteOptions extends ConnectorInstanceOptions {
+  /** Set by the owner routes only, never taken from the request body. */
+  ownerChoice?: boolean;
+}
+
 export interface ConnectorInstanceOptions {
   connectorInstanceId?: string;
 }
@@ -469,10 +463,12 @@ function controllerErrorCode(err: unknown): string | undefined {
 
 function runAutomationMetadata(
   policy: RefreshPolicy | null,
-  triggerKind: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">
+  triggerKind: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">,
+  ownerAssisted: boolean
 ): Pick<RunNowResult, "automation_mode" | "automation_summary" | "trigger_kind"> {
   const projection = projectRunAutomationPolicy({
     refreshPolicy: policy,
+    ownerAssisted,
     triggerKind,
   });
   return {
@@ -620,6 +616,10 @@ export interface RunTargetNonceHooks {
 export type RunBlobUploadCredentialHooks = import("../server/run-blob-upload-credentials.ts").RunBlobUploadCredentialHooks;
 
 export interface ControllerOptions {
+  webPush?: {
+    config: import("../server/web-push-notifications.ts").WebPushConfig;
+    store: import("../server/web-push-notifications.ts").WebPushSubscriptionStore;
+  } | undefined;
   /** Observe a controller-confirmed pending interaction after it enters run-scoped state. */
   onInteractionPending?: (pending: PendingInteractionProjection) => void;
   /** Whether each source may start by itself, as the scheduler reads it. Absent means no source is held. */
@@ -1063,7 +1063,7 @@ export interface Controller {
   setScheduleEnabled: (
     connectorId: string,
     enabled: boolean,
-    options?: ConnectorInstanceOptions
+    options?: ScheduleWriteOptions
   ) => Promise<ScheduleApi | null>;
   /**
    * Independent periodic sweep for the managed browser-surface lease
@@ -1077,7 +1077,7 @@ export interface Controller {
   upsertSchedule: (
     connectorId: string,
     input: ConnectorSchedulePatch,
-    options?: ConnectorInstanceOptions
+    options?: ScheduleWriteOptions
   ) => Promise<ScheduleUpsertResult>;
 }
 
@@ -2112,6 +2112,7 @@ async function buildAttentionOutcomeRecorder(args: {
 }
 
 async function fireWebPush(args: {
+  webPush?: ControllerOptions["webPush"];
   interaction: RuntimeInteraction;
   connectorDisplayName: string;
   connectorInstanceId: string;
@@ -2128,6 +2129,7 @@ async function fireWebPush(args: {
       runId: args.runId,
     });
     await fanoutPendingInteractionWebPush({
+      ...args.webPush,
       connectorDisplayName: args.connectorDisplayName,
       interaction: { kind: args.interaction.kind, request_id: args.interaction.request_id },
       log: args.log as Console,
@@ -2142,6 +2144,7 @@ async function fireWebPush(args: {
 }
 
 async function fireAssistanceWebPush(args: {
+  webPush?: ControllerOptions["webPush"];
   assistance: Record<string, unknown>;
   connectorDisplayName: string;
   connectorInstanceId: string;
@@ -2161,6 +2164,7 @@ async function fireAssistanceWebPush(args: {
       runId: args.runId,
     });
     await fanoutAssistanceWebPush({
+      ...args.webPush,
       assistance: args.assistance,
       connectorDisplayName: args.connectorDisplayName,
       log: args.log as Console,
@@ -2206,6 +2210,7 @@ function brokerInteraction(
   connectorId: string,
   interaction: RuntimeInteraction,
   notifyArgs?: {
+    webPush?: ControllerOptions["webPush"];
     connectorDisplayName: string;
     connectorInstanceId: string;
     log: ControllerLogger;
@@ -2259,6 +2264,7 @@ function brokerInteraction(
       );
       detachControllerTask(
         fireWebPush({
+          webPush: notifyArgs.webPush,
           connectorDisplayName: notifyArgs.connectorDisplayName,
           connectorInstanceId: notifyArgs.connectorInstanceId,
           interaction,
@@ -2566,16 +2572,12 @@ async function scheduleToApi(
   const humanAttentionNeeded = runtimeProjection?.human_attention_needed ?? false;
   const automationPolicy = projectRunAutomationPolicy({
     humanAttentionNeeded,
+    ownerAssisted: schedule.owner_assisted === true,
     refreshPolicy: policy,
     triggerKind: "scheduled",
   });
   const minimumIntervalWarning = buildMinimumIntervalWarning(schedule.interval_seconds, policy);
-  // If the row is enabled but the connector's current manifest policy makes
-  // automatic runs ineligible, surface the same reason the controller uses
-  // when rejecting create/resume and the scheduler uses when skipping. This
-  // keeps persisted operator intent visible while making it explicit that
-  // the row will not actually run under the current policy.
-  const ineligibilityReason = schedule.enabled ? getScheduleIneligibilityReason(policy) : null;
+  const ineligibilityReason = schedule.enabled ? scheduleIneligibilityReason(policy, schedule.owner_assisted) : null;
   // Projected next-due timestamp: one interval after the last run that read
   // the source. Runs that only fetch left-over details do not move it.
   // The runtime scheduler computes the real dispatch instant from its own
@@ -3404,14 +3406,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function upsertSchedule(
     connectorId: string,
     input: ConnectorSchedulePatch,
-    options: ConnectorInstanceOptions = {}
+    options: ScheduleWriteOptions = {}
   ): Promise<ScheduleUpsertResult> {
     const resolvedConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
     const connectorInstanceId = options.connectorInstanceId || resolvedConnectorId;
     const now = nowIso();
     const validated = validateScheduleInput(input);
     const policy = await getConnectorRefreshPolicy(resolvedConnectorId);
-    const ineligibilityReason = validated.enabled ? getScheduleIneligibilityReason(policy) : null;
+    const ownerAssisted = validated.enabled && options.ownerChoice === true && automaticIneligibilityReason(policy) !== null;
+    const ineligibilityReason = validated.enabled ? scheduleIneligibilityReason(policy, ownerAssisted) : null;
     if (ineligibilityReason) {
       throw new ControllerError(ineligibilityReason, "invalid_request");
     }
@@ -3419,6 +3422,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     if (existing) {
       await schedulerStore.updateSchedule(connectorInstanceId, {
         enabled: validated.enabled,
+        owner_assisted: ownerAssisted,
         interval_seconds: validated.interval_seconds,
         jitter_seconds: validated.jitter_seconds,
         updated_at: now,
@@ -3429,6 +3433,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         connector_instance_id: connectorInstanceId,
         created_at: now,
         enabled: validated.enabled,
+        owner_assisted: ownerAssisted,
         interval_seconds: validated.interval_seconds,
         jitter_seconds: validated.jitter_seconds,
         updated_at: now,
@@ -3456,7 +3461,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function setScheduleEnabled(
     connectorId: string,
     enabled: boolean,
-    options: ConnectorInstanceOptions = {}
+    options: ScheduleWriteOptions = {}
   ): Promise<ScheduleApi | null> {
     const resolvedConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
     const connectorInstanceId = options.connectorInstanceId || resolvedConnectorId;
@@ -3465,11 +3470,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
       throw new ControllerError(`Schedule not found for connector: ${resolvedConnectorId}`, "not_found");
     }
     const policy = await getConnectorRefreshPolicy(resolvedConnectorId);
-    const ineligibilityReason = enabled ? getScheduleIneligibilityReason(policy) : null;
+    const ownerAssisted = enabled && options.ownerChoice === true && automaticIneligibilityReason(policy) !== null;
+    const ineligibilityReason = enabled ? scheduleIneligibilityReason(policy, ownerAssisted) : null;
     if (ineligibilityReason) {
       throw new ControllerError(ineligibilityReason, "invalid_request");
     }
-    await schedulerStore.setScheduleEnabled(connectorInstanceId, enabled, nowIso());
+    await schedulerStore.setScheduleEnabled(connectorInstanceId, enabled, nowIso(), ownerAssisted);
     const historyIndex = await loadScheduleHistoryIndex([existing]);
     return await scheduleToApi(
       await getScheduleRecord(connectorInstanceId),
@@ -4226,15 +4232,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // THE CONTROLLER, not by an owner gesture: it is an unattended automatic
     // run wearing `triggerKind: "manual"` (that tag exists so the continuation
     // inherits manual-run admission, not because a human pressed anything).
-    // So it must clear the same policy bar as a scheduled run.
-    //
-    // `getScheduleIneligibilityReason` is the one predicate the schedule API
-    // (`scheduleToApi`, `upsertSchedule`, `setScheduleEnabled`) and the
-    // scheduler's runnable-set filter already use to decide "this connector's
-    // manifest forbids automatic runs". Reusing it here — rather than
-    // re-reading `recommended_mode` locally — keeps one definition of the
-    // policy: `recommended_mode: "paused"`, `background_safe: false`, or
-    // `recommended_mode: "manual"` without an explicit `background_safe: true`.
+    // A chosen cadence never grants permission to self-chain outside it.
     //
     // What happens instead of self-chaining: nothing further starts on its own.
     // The run that just finished stands as the last run, and the withheld
@@ -4302,7 +4300,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       );
       return;
     }
-    const automationIneligibility = getScheduleIneligibilityReason(readManifestRefreshPolicy(admittedManifest));
+    const automationIneligibility = automaticIneligibilityReason(readManifestRefreshPolicy(admittedManifest));
     if (automationIneligibility) {
       log.warn?.(
         `[controller] recovery continuation withheld for ${input.connectorId} ` +
@@ -4942,7 +4940,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
 
     const triggerKind = options.triggerKind ?? "manual";
-    const automationMetadata = runAutomationMetadata(readManifestRefreshPolicy(manifest), triggerKind);
+    const policy = readManifestRefreshPolicy(manifest);
+    const ownerAssisted = triggerKind === "scheduled" && automaticIneligibilityReason(policy) !== null &&
+      (await getScheduleRecord(connectorInstanceId))?.owner_assisted === true;
+    const automationMetadata = runAutomationMetadata(policy, triggerKind, ownerAssisted);
     const traceContext =
       options.traceContext ??
       (options.scenarioId ? createTraceContext({ scenarioId: options.scenarioId }) : createTraceContext());
@@ -5096,6 +5097,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     const connectorDisplayName = readManifestDisplayName(manifest) ?? connectorId;
     const baseInteractionHandler = (interaction: unknown) =>
       brokerInteraction(runId, connectorId, readRuntimeInteraction(interaction), {
+        webPush: opts.webPush,
         connectorDisplayName,
         connectorInstanceId,
         log,
@@ -5129,6 +5131,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       if (shouldFanoutAssistanceProgressMessage(msg)) {
         detachControllerTask(
           fireAssistanceWebPush({
+            webPush: opts.webPush,
             assistance: msg as Record<string, unknown>,
             connectorDisplayName,
             connectorInstanceId,
