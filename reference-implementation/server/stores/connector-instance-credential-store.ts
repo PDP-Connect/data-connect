@@ -771,6 +771,7 @@ export function createSqliteConnectorInstanceCredentialStore({
           record.rejectedAt,
           record.rejectionReason,
           serializeCredentialStateChange(record.stateChange),
+          record.connectorInstanceId,
         ]);
         return Promise.resolve();
       },
@@ -881,9 +882,11 @@ export function createPostgresConnectorInstanceCredentialStore({
         await postgresQuery(
           `INSERT INTO connector_instance_credentials(
              connector_instance_id, owner_subject_id, credential_kind, sealed_secret, fingerprint,
-             status, captured_at, rotated_at, revoked_at, rejected_at, rejection_reason, state_change_json
+             status, captured_at, rotated_at, revoked_at, rejected_at, rejection_reason, state_change_json, saved_after_run
            )
-           VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+           VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb,
+                  COALESCE((SELECT id FROM run_history WHERE connector_instance_id = $1 AND status <> 'skipped'
+                            ORDER BY id DESC LIMIT 1), 0))
            ON CONFLICT(connector_instance_id) DO UPDATE SET
              owner_subject_id = excluded.owner_subject_id,
              credential_kind = excluded.credential_kind,
@@ -894,7 +897,8 @@ export function createPostgresConnectorInstanceCredentialStore({
              revoked_at = excluded.revoked_at,
              rejected_at = excluded.rejected_at,
              rejection_reason = excluded.rejection_reason,
-             state_change_json = excluded.state_change_json`,
+             state_change_json = excluded.state_change_json,
+             saved_after_run = excluded.saved_after_run`,
           [
             record.connectorInstanceId,
             record.ownerSubjectId,

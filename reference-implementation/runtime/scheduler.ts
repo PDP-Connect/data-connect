@@ -32,7 +32,7 @@ import { createRunLogger, NOOP_RUN_BASE_LOGGER } from "./run-logger.ts";
 import type { DailySlotReservation } from "./scheduler-daily-slot.ts";
 import { SOURCE_HISTORY_ROWS } from "./scheduler-backoff.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
-import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
+import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket, readEligibleScheduledManifest } from "./scheduler/admission.ts";
 import { createEscalationLedger } from "./scheduler/escalation-ledger.ts";
 import { createPreRunGate, type EndingGateDecision, NEEDS_HUMAN_SKIP_ERROR } from "./scheduler/pre-run-gate.ts";
 import { createRunExecutor } from "./scheduler/run-executor.ts";
@@ -853,12 +853,30 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
+  // A failed or stalled registry read grants no permission and uses no attempt.
+  async function currentScheduledManifest(schedule: ConnectorSchedule) {
+    if (!opts.readRegisteredManifest) return schedule.manifest;
+    const manifest = await raceDispatchLivenessDeadline(
+      readEligibleScheduledManifest(opts.readRegisteredManifest, schedule.connectorId, schedule.ownerAssisted === true),
+      schedulerDispatchLivenessCeilingMs
+    );
+    return manifest === DISPATCH_LIVENESS_TIMEOUT ? null : manifest;
+  }
+
   // The executor holds the active-run row and any browser it needs.
   // A refresh preserves queued work, but a stop fences the old ticket.
-  async function claimRetry(ticket: DispatchTicket, retry: DailySlotReservation, started: number): Promise<boolean> {
+  async function admitPreparedStart(
+    schedule: ConnectorSchedule,
+    ticket: DispatchTicket,
+    retry: DailySlotReservation | undefined,
+    started: number
+  ): Promise<boolean> {
     const current = () => started === startNumber && (runtime.running || (retired && !!readSchedule));
     const valid = async () => current() && (!readSchedule || await admitAutomaticStart(readSchedule, ticket)) && current();
-    if (!dailySlotScope || !schedulerStore?.reserveDailySlot || !(await valid())) return false;
+    // A browser queue or preparation can outlive the declaration checked at preflight.
+    if (!(await currentScheduledManifest(schedule)) || !(await valid())) return false;
+    if (!retry) return true;
+    if (!dailySlotScope || !schedulerStore?.reserveDailySlot) return false;
     const { runId, previous, count, failureClass } = retry;
     try {
       const won = await schedulerStore.reserveDailySlot(dailySlotScope, ticket.connectorInstanceId, runId,
@@ -879,25 +897,26 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     options: { recoveryOnly?: boolean; savingResumeTry?: number; ticket?: DispatchTicket; dailySlot?: DailySlotReservation } = {}
   ): Promise<RunRecord | null> {
     const started = startNumber;
-    const { connectorInstanceId, manifest } = schedule;
+    const { connectorInstanceId } = schedule;
     if (!connectorInstanceId) {
       throw new Error("scheduler requires an admitted connectorInstanceId before creating a run");
     }
     const key = connectorInstanceId;
     const recoveryOnly = options.recoveryOnly === true;
     const triggerKind: RunTriggerKind = isManual ? "manual" : "scheduled";
-    const automationPolicy = projectRunAutomationPolicy({
-      ownerAssisted: schedule.ownerAssisted === true,
-      refreshPolicy: getManifestRefreshPolicy(manifest),
-      triggerKind,
-    });
-
     if (runtime.activeRuns.has(key)) {
       return null;
     }
     runtime.activeRuns.add(key);
 
     try {
+      const manifest = isManual || !opts.readRegisteredManifest ? schedule.manifest : await currentScheduledManifest(schedule);
+      if (!manifest) return null;
+      const automationPolicy = projectRunAutomationPolicy({
+        ownerAssisted: schedule.ownerAssisted === true,
+        refreshPolicy: getManifestRefreshPolicy(manifest),
+        triggerKind,
+      });
       if (!isManual) {
         const preflight = await runBoundedPreflight(schedule, key, automationPolicy, options.ticket);
         if ("ended" in preflight) {
@@ -916,7 +935,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
       const record = await runExecutor.launchRun(options.dailySlot ? { ...schedule, maxRetries: 0 } : schedule, isManual, automationPolicy, {
         recoveryOnly,
-        ...(dailySlot && ticket ? { beforeScheduledStart: () => claimRetry(ticket, dailySlot, started) } : {}),
+        ...(!isManual && ticket && (opts.readRegisteredManifest || dailySlot) ? {
+          beforeScheduledStart: () => admitPreparedStart(schedule, ticket, dailySlot, started),
+        } : {}),
         ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
         ...(options.ticket ? { ticket: options.ticket } : {}),
       });

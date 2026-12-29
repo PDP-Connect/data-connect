@@ -776,6 +776,7 @@ export function createReferenceSchedulerManager({
         : runtimeContext.referenceBaseUrl;
     const schedulerRsUrl = "selfCallRsUrl" in runtimeContext ? runtimeContext.selfCallRsUrl : runtimeContext.rsUrl;
     scheduler = createScheduler({
+      readRegisteredManifest: getConnectorManifest,
       ...(controller.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
       refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),

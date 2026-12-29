@@ -143,7 +143,7 @@ import {
 import { type PersonScope, requirePersonScope } from "../server/person-scope.ts";
 import { type SatisfactionEvidenceBag, satisfiedOwnerActions } from "./satisfaction-watcher.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from "../server/schedule-generation.ts";
-import { admitAutomaticStart } from "./scheduler/admission.ts";
+import { admitAutomaticStart, readEligibleScheduledManifest } from "./scheduler/admission.ts";
 import type { RunRecord } from "./scheduler.ts";
 import { type BackoffDecision, computeNextRunWithBackoff } from "./scheduler-backoff.ts";
 import { planDailySlot, type DailySlotHistoryRow } from "./scheduler-daily-slot.ts";
@@ -367,6 +367,11 @@ export interface RunNowOptions {
   sourceWebhookEvent?: SourceWebhookRunEvent;
   traceContext?: SpineTraceContext;
   triggerKind?: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">;
+}
+
+interface ScheduleToggleOptions extends ConnectorInstanceOptions {
+  /** Resume may reuse an earlier choice, never grant a new one. */
+  resumeExisting?: boolean;
 }
 
 interface ScheduleWriteOptions extends ConnectorInstanceOptions {
@@ -1063,7 +1068,7 @@ export interface Controller {
   setScheduleEnabled: (
     connectorId: string,
     enabled: boolean,
-    options?: ScheduleWriteOptions
+    options?: ScheduleToggleOptions
   ) => Promise<ScheduleApi | null>;
   /**
    * Independent periodic sweep for the managed browser-surface lease
@@ -3461,7 +3466,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function setScheduleEnabled(
     connectorId: string,
     enabled: boolean,
-    options: ScheduleWriteOptions = {}
+    options: ScheduleToggleOptions = {}
   ): Promise<ScheduleApi | null> {
     const resolvedConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
     const connectorInstanceId = options.connectorInstanceId || resolvedConnectorId;
@@ -3470,12 +3475,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
       throw new ControllerError(`Schedule not found for connector: ${resolvedConnectorId}`, "not_found");
     }
     const policy = await getConnectorRefreshPolicy(resolvedConnectorId);
-    const ownerAssisted = enabled && options.ownerChoice === true && automaticIneligibilityReason(policy) !== null;
+    const ownerAssisted = options.resumeExisting === true && existing.owner_assisted === true;
     const ineligibilityReason = enabled ? scheduleIneligibilityReason(policy, ownerAssisted) : null;
     if (ineligibilityReason) {
       throw new ControllerError(ineligibilityReason, "invalid_request");
     }
-    await schedulerStore.setScheduleEnabled(connectorInstanceId, enabled, nowIso(), ownerAssisted);
+    await schedulerStore.setScheduleEnabled(connectorInstanceId, enabled, nowIso());
     const historyIndex = await loadScheduleHistoryIndex([existing]);
     return await scheduleToApi(
       await getScheduleRecord(connectorInstanceId),
@@ -5039,10 +5044,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
       // A refusal releases what this run holds and records nothing.
       if (
         options.scheduleGeneration !== undefined &&
-        !(await admitAutomaticStart((id) => schedulerStore.getSchedule(id), {
+        (!(await admitAutomaticStart((id) => schedulerStore.getSchedule(id), {
           connectorInstanceId,
           generation: options.scheduleGeneration,
-        }))
+        })) ||
+          // A queued launch recovered after a restart has lost the scheduler's callback.
+          (!options.beforeScheduledStart && !(await readEligibleScheduledManifest(getConnectorManifest, connectorId, ownerAssisted))))
       ) {
         await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, traceContext });
         if (options.scheduleGeneration === PRE_UPGRADE_SCHEDULE_GENERATION) {

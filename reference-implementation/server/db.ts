@@ -803,6 +803,7 @@ CREATE TABLE IF NOT EXISTS connector_instance_credentials (
   rejected_at           TEXT,
   rejection_reason      TEXT,
   state_change_json     TEXT,
+  saved_after_run       INTEGER,
   FOREIGN KEY(connector_instance_id) REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE
 );
 
@@ -7924,6 +7925,7 @@ CREATE INDEX IF NOT EXISTS idx_run_history_scheduled_status_completed
   // NULL preserves the honest "unknown" state for credentials written before
   // latest-transition provenance existed; no historical actor is invented.
   addColumnIfMissing(raw, "connector_instance_credentials", "state_change_json", "TEXT");
+  addColumnIfMissing(raw, "connector_instance_credentials", "saved_after_run", "INTEGER");
   migrateClientEventSubscriptionAuthority(raw);
   ensureClientEventSubscriptionAuthorityIndex(raw);
   removeStoredIdsFromQueuedAppNotices(scope, raw);

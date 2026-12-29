@@ -374,3 +374,105 @@ test("an owner schedules no paused source", async (t) => {
   await assert.rejects(source.resume(), /schedule: 400/);
   assert.equal(source.reads().length, 0);
 });
+
+// These cases share the real server, schedule routes and clock on each storage backend.
+function scheduleCase(name: string, check: (t: TestContext, connector: string, databaseUrl: string) => Promise<void>) {
+  test(`schedule guard ${name} on SQLite`, (t) => check(t, `guard-${name}-sqlite`, ""));
+  test(`schedule guard ${name} on PostgreSQL`, { skip: !configuredPostgresTestUrl }, async (t) => {
+    await withTemporaryPostgresDatabase(
+      { connectionString: configuredPostgresTestUrl!, databaseName: "pdpp_schedule_guard" },
+      async (url) => { await t.test(name, (child) => check(child, `guard-${name}-postgres`, url)); }
+    );
+  });
+}
+
+for (const mode of ["automatic", "manual"]) {
+  scheduleCase(`pause-${mode}`, async (t, connector, databaseUrl) => {
+    const source = await install(t, connector, {}, undefined, { databaseUrl, posture: "otp_likely", mode, itemCount: 0 });
+    await source.resume();
+    await until("first sync", async () => source.reads().length === 1 && !(await source.schedule()).active_run_id, source.tick);
+    await source.pauseByPolicy();
+    assert.ok((await source.schedule()).ineligibility_reason);
+    await source.quietFor(2 * DAY, DAY);
+  });
+}
+
+scheduleCase("resume", async (t, connector, databaseUrl) => {
+  const source = await install(t, connector, {}, undefined, { databaseUrl, posture: "otp_likely", mode: "manual", itemCount: 0 });
+  await source.pause();
+  assert.equal(await source.agentToggle(true), 400);
+  await source.resume();
+  await until("chosen sync", async () => source.reads().length === 1 && !(await source.schedule()).active_run_id, source.tick);
+  assert.equal(await source.agentToggle(false), 200);
+  await source.restart({ closing });
+  assert.equal(await source.agentToggle(true), 200);
+  t.mock.timers.tick(DAY);
+  await until("resumed sync", async () => source.reads().length === 2 && !(await source.schedule()).active_run_id, source.tick);
+});
+
+scheduleCase("clock", async (t, connector, databaseUrl) => {
+  const source = await install(t, connector, { 1: "ask-and-hang" }, undefined, { databaseUrl, posture: "otp_likely", mode: "manual", itemCount: 0 });
+  await source.resume();
+  await until("question", () => source.asked.length === 1 && source.pushes() === 1, source.tick);
+  source.expireQuestion();
+  await until("hold", async () => (await source.schedule()).hold?.start === "person");
+  t.mock.timers.setTime(Date.now() - 3 * DAY);
+  await source.quietFor(PAUSE);
+  await source.restart({ closing });
+  await source.quietFor(PAUSE);
+  assert.equal((await source.schedule()).hold?.start, "person");
+  assert.equal(source.pushes(), 1);
+  await source.sync();
+  await until("repair", async () => source.reads().length === 2 && !(await source.schedule()).active_run_id);
+  assert.equal((await source.schedule()).hold, null);
+  await source.restart({ closing });
+  assert.equal((await source.schedule()).hold, null);
+  t.mock.timers.tick(DAY);
+  await until("healthy sync", async () => source.reads().length === 3 && !(await source.schedule()).active_run_id, source.tick);
+  assert.equal((await source.schedule()).hold, null);
+});
+
+for (const turn of ["ask-short-and-hang", "ask-optional", "ask-again"] as const) {
+  scheduleCase(turn, async (t, connector, databaseUrl) => {
+    const source = await install(t, connector, { 1: turn }, undefined, { databaseUrl, posture: "otp_likely", mode: "manual", itemCount: 0 });
+    await source.resume();
+    await until("short question", () => source.asked.length === 1 && source.pushes() === 1, source.tick);
+    source.expireQuestion(MIN);
+    const deadline = performance.now() + 10_000;
+    await until("end after timeout", async () => {
+      assert.ok(performance.now() < deadline, "the unanswered question still holds the source");
+      return !(await source.schedule()).active_run_id;
+    });
+    const row = await source.schedule();
+    if (turn === "ask-optional") {
+      assert.ok(row.last_successful_at);
+      assert.equal(row.hold, null);
+    } else {
+      assert.equal(row.hold?.start, "person");
+      await source.quietFor(DAY, DAY);
+    }
+    assert.equal(source.pushes(), 1);
+    assert.equal(source.asked.length, 1);
+  });
+}
+
+scheduleCase("save-after-clock-change", async (t, connector, databaseUrl) => {
+  const source = await install(t, connector, { 1: "ask-and-hang", 2: "ask-and-hang" }, undefined, {
+    databaseUrl, savedKey: true, mode: "manual", posture: "otp_likely", itemCount: 0,
+  });
+  await source.saveKey();
+  await source.resume();
+  await until("first question", () => source.asked.length === 1, source.tick);
+  source.expireQuestion();
+  await until("first hold", async () => (await source.schedule()).hold?.start === "person");
+  t.mock.timers.setTime(Date.now() - 3 * DAY);
+  assert.equal((await source.schedule()).hold?.start, "person");
+  await source.saveKey();
+  assert.equal((await source.schedule()).hold, null, "the sign-in was saved after the unanswered question");
+  t.mock.timers.setTime(Date.now() - 3 * DAY);
+  await until("next question", () => source.asked.length === 2, source.tick);
+  source.expireQuestion();
+  await until("second question ends", async () => !(await source.schedule()).active_run_id);
+  assert.equal((await source.schedule()).hold?.start, "person", "the earlier save cannot answer a later question");
+  await source.quietFor(DAY, DAY);
+});

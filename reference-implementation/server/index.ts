@@ -7336,7 +7336,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       scheduleControl().setScheduleEnabled(
         connectorId,
         enabled,
-        { ...(options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]), ownerChoice: true }
+        { ...(options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]), resumeExisting: true }
       ),
     // Connection revoke/delete share the SAME store primitives the owner-agent
     // bearer routes use (`mountOwnerConnectionRevoke` / `mountOwnerConnectionDelete`
@@ -8981,6 +8981,17 @@ function buildRsApp(opts: ServerOpts = {}) {
   // with a typed `ambiguous_connection` (409) carrying available `connection_id`
   // values; `/mcp` owner-bearer rejection is untouched. See
   // openspec/changes/add-owner-agent-control-surface (tasks 6.1-6.3).
+  //
+  // Only an owner-session PUT of an enabled schedule can authorize sign-in
+  // prompts. Both address forms above preserve that choice on pause/resume
+  // and erase it on delete. Other routes available to the agent:
+  // - Run once, cancel and reset the cursor act on work, never the schedule.
+  // - Pause/resume a connection, revoke and reactivate change access. Deleting
+  //   the connection also removes its schedule.
+  // - Setup, activation and updates may attach an eligible automatic schedule.
+  //   Self-healing can restore automatic starts. None can opt into prompts.
+  // - Settings, configuration, subscriptions, listings and diagnostics have
+  //   no schedule write path.
   mountOwnerConnectionSchedule(app, {
     AmbiguousConnectionError,
     canonicalConnectorKey,
@@ -9010,7 +9021,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       (opts.controller as unknown as Record<string, (...args: unknown[]) => unknown>).setScheduleEnabled?.(
         connectorId,
         enabled,
-        { ...(options as object), ownerChoice: true }
+        { ...(options as object), resumeExisting: true }
       ),
   } as unknown as Parameters<typeof mountOwnerConnectionSchedule>[1]);
 
@@ -12376,6 +12387,7 @@ export function createReferenceSchedulerManager({
       ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
       ...(schedulerSetInterval ? { setInterval: schedulerSetInterval } : {}),
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
+      readRegisteredManifest: getConnectorManifest,
       // Every direct (non-managed) scheduled launch starts the implementation
       // installed at that moment, under the connector lifecycle lock.
       admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>

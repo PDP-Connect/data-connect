@@ -3622,13 +3622,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         revoked_at TEXT,
         rejected_at TEXT,
         rejection_reason TEXT,
-        state_change_json JSONB
+        state_change_json JSONB,
+        saved_after_run BIGINT
       );
     `);
     await ensurePostgresColumns(client, "connector_instance_credentials", [
       { definition: "TEXT", name: "rejected_at" },
       { definition: "TEXT", name: "rejection_reason" },
       { definition: "JSONB", name: "state_change_json" },
+      { definition: "BIGINT", name: "saved_after_run" },
     ]);
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_connector_instance_credentials_owner_status

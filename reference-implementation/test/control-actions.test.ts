@@ -1565,7 +1565,7 @@ test("schedule upsert permits assisted-after-owner-auth schedules as unattended 
   }
 });
 
-test("schedule resume lets the owner opt in when the connector needs a person", async () => {
+test("schedule resume cannot opt in when the connector needs a person", async () => {
   const manifest = withFixtureSourceDeclaration(
     {
       capabilities: {
@@ -1617,11 +1617,8 @@ test("schedule resume lets the owner opt in when the connector needs a person", 
       `${asUrl}/_ref/connectors/${encodeURIComponent(manifest.connector_id)}/schedule/resume`,
       { method: "POST" }
     );
-    assert.equal(resumeResp.status, 200);
-    const body = (await resumeResp.json()) as RefScheduleBody;
-    assert.equal(body.enabled, true);
-    assert.equal(body.automation_mode, "assisted");
-    assert.equal(body.ineligibility_reason, null);
+    assert.equal(resumeResp.status, 400);
+    assert.equal(((await resumeResp.json()) as ErrorBody).error.code, "invalid_request");
   } finally {
     await closeServer(server);
   }
@@ -1726,14 +1723,12 @@ test("GET /_ref/schedules surfaces ineligibility_reason for a stale enabled row 
     assert.equal(entry.enabled, true);
     assert.equal(entry.ineligibility_reason, scheduleBody.ineligibility_reason);
 
-    // Resuming the old row is a new choice by the owner.
+    // A toggle cannot turn an old row into permission to start.
     const resumeResp = await fetch(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}/schedule/resume`, {
       method: "POST",
     });
-    assert.equal(resumeResp.status, 200);
-    const resumed = (await resumeResp.json()) as RefScheduleBody;
-    assert.equal(resumed.automation_mode, "assisted");
-    assert.equal(resumed.ineligibility_reason, null);
+    assert.equal(resumeResp.status, 400);
+    assert.equal(((await resumeResp.json()) as ErrorBody).error.code, "invalid_request");
   } finally {
     await closeServer(server);
   }

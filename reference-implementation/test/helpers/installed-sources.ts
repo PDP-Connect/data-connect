@@ -28,11 +28,12 @@ import {
 } from "../../runtime/controller.ts";
 import { closeDb, getDb } from "../../server/db.ts";
 import { startServer } from "../../server/index.ts";
-import { createSqliteConnectorInstanceCredentialStore } from "../../server/stores/connector-instance-credential-store.ts";
+import { createPostgresConnectorInstanceCredentialStore, createSqliteConnectorInstanceCredentialStore } from "../../server/stores/connector-instance-credential-store.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../../server/stores/credential-encryption.ts";
 import { closePostgresStorage } from "../../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./credential-free-run-fixture.ts";
+import { issueOwnerToken } from "./legacy-upgrade.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
 
 export const MIN = 60_000;
@@ -115,6 +116,9 @@ export const connectionOf = (connector: string) => `cin_added_${connector.replac
 /** What the stand-in does in its n-th run (from 1); it reads its next part when the run is not named. */
 export type Turn =
 	| "ask-and-hang"
+	| "ask-short-and-hang"
+	| "ask-optional"
+	| "ask-again"
 	| "ask-code"
 	| "ask-elsewhere"
 	| "ask-elsewhere-and-hang"
@@ -198,7 +202,7 @@ const noteRest = (start, turn) => {
 };
 createInterface({ input: process.stdin }).on("line", async (line) => {
   const start = JSON.parse(line);
-  if (start.type === "INTERACTION_RESPONSE") return answered(start);
+  if (start.type === "INTERACTION_RESPONSE") return answered?.(start);
   if (start.type !== "START") return;
   const nth = existsSync(reads) ? readFileSync(reads, "utf8").trim().split("\\n").length + 1 : 1;
   const turn = ${JSON.stringify(turns)}[nth] ?? ${JSON.stringify(always ?? null)};
@@ -219,6 +223,15 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   if (turn === "fail") {
     send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "stand_in_failed", message: "The stand-in failed.", retryable: false } });
     process.exit(1);
+  }
+  if (turn === "ask-short-and-hang" || turn === "ask-optional" || turn === "ask-again") {
+    send({ type: "INTERACTION", kind: "otp", request_id: "unanswered", message: "Enter the code.", timeout_seconds: 60 });
+    if (turn === "ask-short-and-hang") return void hang(nth);
+    await new Promise((resolve) => { answered = resolve; });
+    if (turn === "ask-again") {
+      send({ type: "INTERACTION", kind: "otp", request_id: "again", message: "Another code.", timeout_seconds: 60 });
+      return void hang(nth);
+    }
   }
   if (turn === "ask-and-hang") {
     hang(nth).unref();
@@ -552,6 +565,15 @@ export async function installSources(
 			/** Turns the schedule off and on. */
 			pause: () => schedule(false),
 			resume: () => schedule(true),
+			async agentToggle(on: boolean) {
+				const token = await issueOwnerToken(`http://localhost:${server.asPort}`);
+				const path = `/v1/owner/connections/${connection}/schedule/${on ? "resume" : "pause"}`;
+				const response = await fetch(`http://localhost:${server.rsPort}${path}`, {
+					method: "POST", headers: { Authorization: `Bearer ${token}` },
+				});
+				await response.text();
+				return response.status;
+			},
 			/** What the person reads the source's schedule from. */
 			async schedule() {
 				const found = (await onPage())?.schedule;
@@ -567,7 +589,7 @@ export async function installSources(
 			}),
 			/** Saves a key, also in place of one that is no longer good. */
 			saveKey: () =>
-				createSqliteConnectorInstanceCredentialStore().capture({
+				(databaseUrl ? createPostgresConnectorInstanceCredentialStore() : createSqliteConnectorInstanceCredentialStore()).capture({
 					connectorInstanceId: connection,
 					credentialKind: "api_key",
 					now: new Date().toISOString(),
@@ -660,10 +682,10 @@ export async function installSources(
 		answered,
 		asked,
 		pushes: () => pushes,
-		expireQuestion() {
-			assert.deepEqual([...deadlines.values()], [30 * MIN]);
-			t.mock.timers.tick(30 * MIN);
-			for (const expire of deadlines.keys()) expire();
+		expireQuestion(after = 30 * MIN) {
+			assert.deepEqual([...deadlines.values()], [after]);
+			t.mock.timers.tick(after);
+			for (const expire of [...deadlines.keys()]) expire();
 		},
 		/** Without `closing`, DataConnect goes down under its runs; with it, somebody closed it. */
 		async restart({ closing }: { closing?: () => Promise<void> } = {}) {

@@ -11,9 +11,12 @@ INSERT INTO connector_instance_credentials(
   revoked_at,
   rejected_at,
   rejection_reason,
-  state_change_json
+  state_change_json,
+  saved_after_run
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        COALESCE((SELECT id FROM run_history WHERE connector_instance_id = ? AND status <> 'skipped'
+                  ORDER BY id DESC LIMIT 1), 0))
 ON CONFLICT(connector_instance_id)
 DO UPDATE SET
   owner_subject_id = excluded.owner_subject_id,
@@ -25,4 +28,5 @@ DO UPDATE SET
   revoked_at = excluded.revoked_at,
   rejected_at = excluded.rejected_at,
   rejection_reason = excluded.rejection_reason,
-  state_change_json = excluded.state_change_json;
+  state_change_json = excluded.state_change_json,
+  saved_after_run = excluded.saved_after_run;

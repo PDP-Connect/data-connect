@@ -312,7 +312,8 @@ test(
     const paused = await controller.upsertSchedule(connectorId, { enabled: false, interval_seconds: 21_600 });
     assert.equal(paused.schedule.enabled, false);
     assert.equal((await controller.getSchedule(connectorId))?.interval_seconds, 21_600);
-    const chosen = await controller.setScheduleEnabled(connectorId, true, { ownerChoice: true });
+    await assert.rejects(controller.setScheduleEnabled(connectorId, true, { resumeExisting: true }), { code: "invalid_request" });
+    const { schedule: chosen } = await controller.upsertSchedule(connectorId, { enabled: true, interval_seconds: 21_600 }, { ownerChoice: true });
     assert.equal(chosen?.automation_mode, "assisted");
     assert.equal(chosen?.ineligibility_reason, null);
   })

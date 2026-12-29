@@ -51,8 +51,8 @@ const refused = (startedMinutesAgo = 2) =>
     status: "failed",
     terminalReason: "connector_reported_failed",
   });
-const KEY: SourceCredential = { kind: "api_key", savedAt: ago(600), usable: true };
-const LOGIN: SourceCredential = { kind: "username_password", savedAt: ago(600), usable: true };
+const KEY: SourceCredential = { kind: "api_key", usable: true };
+const LOGIN: SourceCredential = { kind: "username_password", usable: true };
 
 const hold = (runs: SourceRun[], credential: SourceCredential | null = null) => sourceHold(runs, credential, NOW);
 /** What the source waits for: "start", "start marked", "time" or the reason it waits for the person. */
@@ -106,10 +106,16 @@ test("closing DataConnect during a sync, however often, is not a crash", () => {
   assert.equal(waits([cutBeforeTheUpdate, cutBeforeTheUpdate, cutBeforeTheUpdate]), "start", "runs cut before the update");
 });
 
-test("runs dated in the future, from before the clock was set back, decide nothing until the clock passes them", () => {
+test("a clock reset clears a future crash delay but cannot answer a question", () => {
   assert.equal(waits([crash(-120), good]), "start");
   assert.equal(waits([crash(-120), crash(-150), crash(-180), good]), "start");
-  assert.equal(waits([run({ ...asked, completedAt: ago(-120) }), good]), "start");
+  const question = run({ ...asked, completedAt: ago(-120) });
+  assert.equal(waits([question, good]), "asked");
+  assert.equal(waits([good, question]), "start");
+  assert.equal(waits([{ ...question, savedSinceRun: true }], LOGIN), "start");
+  assert.equal(waits([{ ...refused(), completedAt: ago(-60) }, refused()], KEY), "key_refused");
+  assert.equal(waits([{ ...good, completedAt: ago(-60) }, crash(1)]), "start");
+  assert.equal(waits([run({ ...cutWhileAsking, completedAt: ago(-120) })]), "asked_cut");
   assert.equal(waits([crash(-120), crash(1), good]), "time", "what ended since still counts");
 });
 
@@ -135,7 +141,7 @@ test("a rejected sign-in survives a failed or interrupted manual try until the o
       { crashes: 0, reason: "sign_in_repair", runId: refusal.runId, start: "person" });
   }
   assert.equal(waits([good, refusal], LOGIN), "start");
-  assert.equal(waits([refusal], { ...LOGIN, savedAt: ago(1) }), "start");
+  assert.equal(waits([{ ...refusal, savedSinceRun: true }], LOGIN), "start");
   assert.equal(waits([run({ failureReason: "authentication_error", status: "failed" })]), "start");
   assert.equal(waits([run({ connectorError: { code: "http_403" }, status: "failed" })]), "start");
 });
@@ -145,7 +151,7 @@ test("a sign-in repair holds from a typed gap, never from text", () => {
     run({ knownGaps: [{ recovery_hint: { action } }], status: "failed", ...over });
   assert.equal(waits([repair("manual_action_required")]), "sign_in_repair");
   assert.equal(waits([repair("refresh_credentials")], LOGIN), "sign_in_repair");
-  assert.equal(waits([repair("refresh_credentials")], { ...LOGIN, savedAt: ago(1) }), "start", "a sign-in saved since repairs it");
+  assert.equal(waits([repair("refresh_credentials", { savedSinceRun: true })], LOGIN), "start", "a sign-in saved since repairs it");
   assert.equal(waits([repair("unknown")]), "start");
   assert.equal(waits([repair("manual_action_required", { status: "succeeded" })]), "start");
   const text = run({
@@ -160,8 +166,8 @@ test("a saved key that is refused twice in a row waits for a new key, which star
   assert.equal(waits([refused(), good], KEY), "start", "once may be chance");
   assert.equal(waits([refused(5), refused(50)], KEY), "key_refused");
   assert.equal(waits([refused(5), good, refused(50)], KEY), "start");
-  assert.equal(waits([refused(5), refused(50)], { ...KEY, savedAt: ago(1) }), "start", "a new key");
-  assert.equal(waits([refused(5), refused(50)], { ...KEY, savedAt: ago(20) }), "start", "only one run used this key");
+  assert.equal(waits([refused(5), refused(50)].map((row) => ({ ...row, savedSinceRun: true })), KEY), "start", "a new key");
+  assert.equal(waits([refused(5), { ...refused(50), savedSinceRun: true }], KEY), "start", "only one run used this key");
   assert.equal(waits([refused(5), closed, refused(50)], KEY), "key_refused");
 });
 
@@ -173,7 +179,7 @@ test("a sign-in source that a service turns away twice is not held: it may be a 
 });
 
 test("a source without the key it needs waits for it, whatever its runs say", () => {
-  const missing: SourceCredential = { kind: null, savedAt: null, usable: false };
+  const missing: SourceCredential = { kind: null, usable: false };
   assert.deepEqual(hold([good], missing), { crashes: 0, reason: "key_missing", runId: null, start: "person" });
   assert.equal(waits([], { ...KEY, usable: false }), "key_missing");
 });

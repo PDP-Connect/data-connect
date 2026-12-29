@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scheduleIneligibilityReason, type AutomationRefreshPolicy } from "../run-automation-policy.ts";
 import type { DispatchEscalationHandler, HumanRequiredStateEscalationHandler } from "../scheduler-domain-types.ts";
 
 /**
@@ -74,4 +75,21 @@ export function bindDispatchEscalation(
     }
     return handler({ ...info, shouldDeliver: () => stillValid(ticket) });
   };
+}
+
+/** Check the current declaration even when a launch was prepared under an older one. */
+export async function readEligibleScheduledManifest(
+  read: (id: string) => Promise<Record<string, unknown> | null>,
+  connectorId: string,
+  ownerAssisted: boolean
+): Promise<Record<string, unknown> | null> {
+  try {
+    const manifest = await read(connectorId);
+    if (!manifest) return null;
+    const caps = manifest.capabilities as { refresh_policy?: AutomationRefreshPolicy } | undefined;
+    return scheduleIneligibilityReason(caps?.refresh_policy ?? null, ownerAssisted) === null ? manifest : null;
+  } catch (err) {
+    console.error(`[scheduler] cannot read the current policy for ${connectorId}; deferring this start`, err);
+    return null;
+  }
 }

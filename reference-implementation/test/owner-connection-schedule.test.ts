@@ -532,7 +532,7 @@ test("owner-agent connector-only action rejects two active connections with type
   });
 });
 
-test("an owner-agent resume opts in to a schedule that can ask for sign-in", async () => {
+test("an owner-agent resume requires an existing choice for a schedule that can ask for sign-in", async () => {
   await withServer(async ({ asUrl, rsUrl }) => {
     const manifest = await registerConnector(asUrl, loadPackageManifest("usaa"));
     const connectorKey = mustCanonicalConnectorKey(manifest.connector_id);
@@ -550,8 +550,17 @@ test("an owner-agent resume opts in to a schedule that can ask for sign-in", asy
       ownerToken,
       "/v1/owner/connections/cin_usaa_solo/schedule/resume"
     );
-    assert.equal(status, 200);
-    assert.equal(body?.enabled, true);
+    assert.equal(status, 400);
+    assert.equal(body?.error?.code, "invalid_request");
+    assert.equal(await scheduleEnabled("cin_usaa_solo"), false);
+    const picked = await fetch(`${asUrl}/_ref/connections/cin_usaa_solo/schedule`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, interval_seconds: 86_400 }),
+    });
+    assert.equal(picked.status, 200);
+    const endpoint = "/v1/owner/connections/cin_usaa_solo/schedule/";
+    assert.equal((await postSchedule(rsUrl, ownerToken, endpoint + "pause")).status, 200);
+    assert.equal((await postSchedule(rsUrl, ownerToken, endpoint + "resume")).status, 200);
     assert.equal(await scheduleEnabled("cin_usaa_solo"), true);
   });
 });

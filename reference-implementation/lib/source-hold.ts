@@ -15,10 +15,12 @@ import type { HistoryImportRun } from "./history-import.ts";
 import { CUT_WHILE_ASKING_REASON, RESTART_TERMINAL_REASONS } from "./restart-reasons.ts";
 import { isSavedKey, isSignInFailureCode, PRIVATE_DISPLAY_UNAVAILABLE, resolveSyncCause } from "./sync-cause.ts";
 
-/** One run as this decision needs it. Rows come newest first, running rows included, ticks that started nothing not. */
+/** One run as this decision needs it. Rows come in reverse insertion order, running rows included, ticks that started nothing not. */
 export interface SourceRun extends HistoryImportRun {
   /** The run asked a person through structured assistance that ended with no answer. */
   readonly askedUnanswered: boolean;
+  /** The active key or sign-in was saved after this row. Absence proves no repair. */
+  readonly savedSinceRun?: boolean;
   readonly connectorError: unknown;
   /** How DataConnect's process ended under this run, as the next start judged it; null for every other end. */
   readonly endedBy: "close" | "crash" | null;
@@ -31,8 +33,6 @@ export interface SourceRun extends HistoryImportRun {
 /** What the source has saved to sign in with. */
 export interface SourceCredential {
   readonly kind: string | null;
-  /** When the current key or sign-in was saved. */
-  readonly savedAt: string | null;
   /** False when the source cannot run without a saved secret and has none that is still good. */
   readonly usable: boolean;
 }
@@ -98,11 +98,6 @@ export function refusedForDisplay(run: SourceRun): boolean {
   return run.failureReason === PRIVATE_DISPLAY_UNAVAILABLE || run.terminalReason === PRIVATE_DISPLAY_UNAVAILABLE;
 }
 
-/** Whether the current key or sign-in was saved after this run read the one it used. */
-function savedSince(run: SourceRun, credential: SourceCredential | null): boolean {
-  return Date.parse(credential?.savedAt ?? "") > Date.parse(run.startedAt ?? "");
-}
-
 /** A run that succeeded got what it needed, so a question nobody answered in it needs no answer now. */
 function askedWithoutAnswer(run: SourceRun): boolean {
   if (run.status === "succeeded") {
@@ -123,19 +118,16 @@ function signInFailed(run: SourceRun, credential: SourceCredential | null): bool
 }
 
 /** Typed gaps only: the words of a failure ("403") may say this of a source that needs nothing. */
-function needsSignInRepair(run: SourceRun, credential: SourceCredential | null): boolean {
-  if (run.status === "succeeded") {
-    return false;
-  }
+function needsSignInRepair(run: SourceRun): boolean {
   return run.knownGaps.some((gap) => {
     const action = (gap.recovery_hint as { action?: unknown } | null | undefined)?.action;
-    return REPAIR_ACTIONS.has(action) && !(action === "refresh_credentials" && savedSince(run, credential));
+    return REPAIR_ACTIONS.has(action);
   });
 }
 
 /** Only for a saved key. A sign-in source gives the same answer for a block or a rate limit, which needs no new sign-in. */
 function keyRefused(runs: readonly SourceRun[], credential: SourceCredential | null): boolean {
-  if (!(credential?.savedAt && isSavedKey(credential.kind)) || runs.length < KEY_REFUSALS) {
+  if (!(credential?.usable && isSavedKey(credential.kind)) || runs.length < KEY_REFUSALS) {
     return false;
   }
   return runs
@@ -143,7 +135,7 @@ function keyRefused(runs: readonly SourceRun[], credential: SourceCredential | n
     .every(
       (run) =>
         run.status !== "succeeded" &&
-        !savedSince(run, credential) &&
+        !run.savedSinceRun &&
         resolveSyncCause({ connector_error: run.connectorError, reason: run.failureReason ?? run.terminalReason }, "", {
           credentialKind: credential.kind,
         }).credentialRejected === true
@@ -177,42 +169,41 @@ function holdOfRuns(
   if (credential?.usable === false) {
     return { crashes: 0, reason: "key_missing", runId: null, start: "person" };
   }
-  // A run that ended in the future was stored before the clock was set back: until the clock passes it, it decides nothing.
-  const telling = runs.filter((run) => tells(run) && !(Date.parse(run.completedAt ?? "") > now));
-  const [newest] = telling;
-  if (!newest) {
-    return { marked: false, start: "now" };
-  }
-  const { runId } = newest;
-  const waitForPerson = (reason: PersonHoldReason, crashes = 0, evidence = runId): SourceHold => ({
+  const waitForPerson = (reason: PersonHoldReason, evidence: string | null, crashes = 0): SourceHold => ({
     crashes,
     reason,
     runId: evidence,
     start: "person",
   });
   // A failed attempt to sync by hand does not answer an earlier request.
+  const telling = runs.filter(tells);
   for (const run of telling) {
-    if (run.status === "succeeded" || savedSince(run, credential)) break;
-    if (run.terminalReason === CUT_WHILE_ASKING_REASON) return waitForPerson("asked_cut", 0, run.runId);
-    if (askedWithoutAnswer(run)) return waitForPerson("asked", 0, run.runId);
-    if (signInFailed(run, credential) || needsSignInRepair(run, credential)) {
-      return waitForPerson(run.askedPerson ? "asked" : "sign_in_repair", 0, run.runId);
+    if (run.status === "succeeded" || run.savedSinceRun) break;
+    if (run.terminalReason === CUT_WHILE_ASKING_REASON) return waitForPerson("asked_cut", run.runId);
+    if (askedWithoutAnswer(run)) return waitForPerson("asked", run.runId);
+    if (signInFailed(run, credential) || needsSignInRepair(run)) {
+      return waitForPerson(run.askedPerson ? "asked" : "sign_in_repair", run.runId);
     }
   }
-  if (newest.endedBy === "crash") {
-    const other = telling.findIndex((run) => run.endedBy !== "crash");
-    const crashes = other === -1 ? telling.length : other;
+  // Crash delays still use elapsed time. A clock reset must not strand a healthy source.
+  const timed = telling.filter((run) => !(Date.parse(run.completedAt ?? "") > now));
+  const [newest] = timed;
+  if (newest?.endedBy === "crash" && telling[0]?.endedBy === "crash") {
+    const { runId } = newest;
+    const other = timed.findIndex((run) => run.endedBy !== "crash");
+    const crashes = other === -1 ? timed.length : other;
     const waitMs = CRASH_WAITS_MS[crashes - 1];
     if (waitMs === undefined) {
-      return waitForPerson("crashed", crashes);
+      return waitForPerson("crashed", runId, crashes);
     }
     const at = Date.parse(newest.completedAt ?? "") + waitMs;
     return now < at
       ? { at, crashes, marked: true, reason: "crashed", runId, start: "later" }
       : { marked: true, start: "now" };
   }
+  const runId = telling[0]?.runId ?? null;
   if (needsDisplay && telling.length >= DISPLAY_REFUSALS && telling.slice(0, DISPLAY_REFUSALS).every(refusedForDisplay)) {
-    return waitForPerson("display_missing");
+    return waitForPerson("display_missing", runId);
   }
-  return keyRefused(telling, credential) ? waitForPerson("key_refused") : { marked: false, start: "now" };
+  return keyRefused(telling, credential) ? waitForPerson("key_refused", runId) : { marked: false, start: "now" };
 }
