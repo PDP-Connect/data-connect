@@ -79,7 +79,7 @@ test("captured chart brushes ignore other pointers, cancel without committing an
   assert.equal(ranges.length,1);assert.ok(Date.parse(ranges[0]!.until)>=buckets[2]!.startMs);
   await act(async()=>bars[0]!.dispatchEvent(new dom.window.MouseEvent("click",{bubbles:true,detail:1})));
   assert.equal(ranges.length,1,"release click must not replace the brushed range");
-  await act(async()=>root.render(React.createElement(OverTimeChart,{descriptorKind:"complete_chronological",series:{buckets,granularity:"day",total:70,partial:false},since:new Date(start).toISOString(),until:new Date(start+day-1).toISOString(),onSelectRange:r=>ranges.push(r)})));
+  await act(async()=>root.render(React.createElement(OverTimeChart,{descriptorKind:"complete_chronological",series:{buckets,granularity:"day",total:70,partial:false},since:new Date(start).toISOString(),until:new Date(start+day).toISOString(),onSelectRange:r=>ranges.push(r)})));
   assert.equal(bars[0]!.getAttribute("aria-pressed"), "true");
   assert.equal(bars[1]!.getAttribute("aria-pressed"), "false");
   await pointer(bars[0]!,"pointerdown",150);await pointer(band,"pointerup",150);

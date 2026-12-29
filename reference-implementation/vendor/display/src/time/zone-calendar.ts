@@ -149,6 +149,13 @@ export function startOfZoneDayMs(day: string, timeZone: string): number {
   return instantOfWall(year, month, date, 0, timeZone);
 }
 
+/** Resolve a [start, end) range. A named last day includes the whole day.
+ * An instant, including a chart bar's exclusive end, passes through unchanged. */
+export function zoneRangeBoundMs(value: string, boundary: "start" | "end", timeZone: string): number {
+  if (!isRealCalendarDay(value)) return Date.parse(value);
+  return boundary === "start" ? startOfZoneDayMs(value, timeZone) : startOfNextZoneDayMs(value, timeZone);
+}
+
 /** The first written day whose start is on or after a half-open window boundary. */
 export function firstDayStartingAtOrAfter(ms: number, timeZone: string): string {
   const day = zoneDayOfMs(ms, timeZone);
@@ -197,11 +204,16 @@ export function bucketStartMsInZone(ms: number, granularity: ZoneGranularity, ti
  */
 export function hourBucketEndMsInZone(ms: number, timeZone: string): number {
   const candidate = bucketStartMsInZone(ms, "hour", timeZone) + HOUR_MS;
+  return offsetRunEnd(ms, candidate, timeZone);
+}
+
+/** Stop at the first offset change inside a short interval. */
+function offsetRunEnd(ms: number, candidate: number, timeZone: string): number {
   const offset = offsetMsAt(ms, timeZone);
   if (offsetMsAt(candidate, timeZone) === offset) {
     return candidate;
   }
-  // The offset changed inside this hour: find the first millisecond at the new offset.
+  // The offset changed inside this interval: find the first millisecond at the new offset.
   let low = ms;
   let high = candidate;
   while (high - low > 1) {
@@ -258,4 +270,14 @@ export function nextBucketStartMsInZone(startMs: number, granularity: Exclude<Zo
     default:
       return instantOfWall(wall.year + 1, 1, 1, 0, timeZone);
   }
+}
+
+/** A clock can cross midnight and then return to yesterday. Never reuse a
+ * calendar key across an offset change without checking the new local date.
+ * Look ahead at most one day so two seasonal changes cannot cancel out. */
+export function calendarKeyRunEndMs(ms: number, key: number, unit: Exclude<ZoneGranularity, "hour">, zone: string): number {
+  const end = Math.min(nextBucketStartMsInZone(key, unit, zone), ms + DAY_MS);
+  if (end <= ms) return ms; // A return to a day whose first midnight boundary has passed.
+  const change = offsetRunEnd(ms, end, zone);
+  return change < end && bucketStartMsInZone(change, unit, zone) !== key ? change : end;
 }

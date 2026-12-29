@@ -24,7 +24,7 @@
  *     Column/table names come from the fixed schema.
  */
 
-import { firstDayStartingAtOrAfter, zoneDayOfMs } from "@pdpp/display/zone";
+import { firstDayStartingAtOrAfter, startOfZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import { streamFeedRole } from "@pdpp/connector-protocol";
 import {
   appendPostgresBrowsePredicate, appendSqliteBrowsePredicate, declaredRecordContentFields,
@@ -528,15 +528,15 @@ function partitionPageCursorValues(
 // changes. Retain a plain index bound and refine it at the viewer's day boundary.
 function placementBound(
   expression: string,
-  op: "<=" | ">" | ">=",
+  op: "<=" | ">" | ">=" | "<",
   instant: string,
   zone: string | undefined,
   bind: (value: string) => string
 ): string {
   const ms = Date.parse(instant);
   if (!Number.isFinite(ms)) return `${expression} ${op} ${bind(instant)}`;
-  const day = op === ">=" ? firstDayStartingAtOrAfter(ms, zone ?? "UTC") : zoneDayOfMs(ms, zone ?? "UTC");
-  const broad = (op === "<=" ? day > instant : day < instant) ? day : instant;
+  const day = op === ">=" || op === "<" ? firstDayStartingAtOrAfter(ms, zone ?? "UTC") : zoneDayOfMs(ms, zone ?? "UTC");
+  const broad = (op === "<=" || op === "<" ? day > instant : day < instant) ? day : instant;
   const limit = bind(broad);
   return `${expression} ${op} ${limit} AND ${expression} ${op} CASE WHEN length(${expression}) = 10 THEN ${bind(day)} ELSE ${bind(instant)} END`;
 }
@@ -1729,7 +1729,7 @@ function sqliteFetchExploreBucketRows(
   const whereParts = [...scope.whereParts, `${semExpr} IS NOT NULL`];
   const binds: (string | number)[] = [...scope.hiddenBinds, input.timeZone, ...scope.scopeBinds];
   const bind = (value: string) => { binds.push(value); return "?"; };
-  whereParts.push(placementBound(semExpr, "<=", input.until, input.timeZone, bind));
+  whereParts.push(placementBound(semExpr, "<", input.until, input.timeZone, bind));
   if (input.since) whereParts.push(placementBound(semExpr, ">=", input.since, input.timeZone, bind));
 
   ensureZoneBucketFunction();
@@ -1794,14 +1794,15 @@ function sqliteFetchExploreBucketRows(
 }
 
 function postgresBucketStartExpression(granularityExpr: string, semanticExpr: string, timeZoneExpr: string): string {
-  const unit = (name: string) =>
-    `date_trunc('${name}', ${semanticExpr} AT TIME ZONE ${timeZoneExpr}) AT TIME ZONE ${timeZoneExpr}`;
+  // Group calendar units by local date. PostgreSQL would pick the later
+  // midnight in a fold. Resolve the first midnight once per returned bar.
+  const unit = (name: string) => `date_trunc('${name}', ${semanticExpr} AT TIME ZONE ${timeZoneExpr})`;
   // An hour is cut on the instant, not on the wall clock: the wall hour that repeats when the clocks go back is
   // two buckets. The minutes and seconds past the local hour are taken off the instant itself.
   const local = `(${semanticExpr} AT TIME ZONE ${timeZoneExpr})`;
   const hourStart = `(${semanticExpr}) - (${local} - date_trunc('hour', ${local}))`;
   return `CASE ${granularityExpr}
-    WHEN 'hour' THEN ${hourStart}
+    WHEN 'hour' THEN (${hourStart}) AT TIME ZONE 'UTC'
     WHEN 'day' THEN ${unit("day")}
     WHEN 'week' THEN ${unit("week")}
     WHEN 'month' THEN ${unit("month")}
@@ -1888,7 +1889,8 @@ async function postgresCountUndated(input: ExploreRecordBucketQueryInput, person
 
 async function postgresFetchExploreBucketRows(
   input: ExploreRecordBucketQueryInput,
-  person: PersonScope
+  person: PersonScope,
+  validateDates = false
 ): Promise<readonly ExploreRecordBucketSparseRow[]> {
   const semText = await postgresPlacementSql();
   const scope = postgresBucketScope(input, person);
@@ -1897,22 +1899,26 @@ async function postgresFetchExploreBucketRows(
   // A record with no placement is in no bucket; it is counted apart, and bounded, by `postgresCountUndated`.
   const whereParts = [...scope.whereParts, `${semText} IS NOT NULL`];
   const bind = (value: string) => `$${params.push(value)}`;
-  whereParts.push(placementBound(semText, "<=", input.until, input.timeZone, bind));
+  whereParts.push(placementBound(semText, "<", input.until, input.timeZone, bind));
   if (input.since) whereParts.push(placementBound(semText, ">=", input.since, input.timeZone, bind));
   const granularityExpr = postgresGranularityExpression(input, params);
   // PostgreSQL reads numeric text zones with the POSIX sign. An interval is east-positive, like Intl.
   const zone = /^[+-]/.test(input.timeZone) ? `${bind(input.timeZone)}::interval` : `${bind(input.timeZone)}::text`;
-  // The stored clock without an offset uses UTC, regardless of the database session's time zone.
-  const semTs = `CASE WHEN length(${semText}) = 10 AND pg_input_is_valid(${semText}, 'date')
-      THEN (${semText})::date::timestamp AT TIME ZONE ${zone}
-      WHEN pg_input_is_valid(${semText}, 'timestamp with time zone') THEN
-        CASE WHEN ${semText} ~ '[T ][0-9:]+([.][0-9]+)?$'
-          THEN (${semText})::timestamp AT TIME ZONE 'UTC'
-          ELSE (${semText})::timestamptz END END`;
+  // A normal UTC instant needs just the original cast. A bare clock uses
+  // UTC even if the database session has a different time zone.
+  const semTs = `CASE
+      WHEN right(${semText}, 1) IN ('Z', 'z') THEN (${semText})::timestamptz
+      WHEN length(${semText}) = 10 THEN (${semText})::date::timestamp AT TIME ZONE ${zone}
+      WHEN strpos(substring(${semText} from 11), '+') > 0 OR strpos(substring(${semText} from 11), '-') > 0
+        THEN (${semText})::timestamptz
+      ELSE (${semText})::timestamp AT TIME ZONE 'UTC' END`;
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", zone);
+  const placement = validateDates
+    ? `CASE WHEN pg_input_is_valid(${semText}, 'timestamp with time zone') THEN ${semTs} END`
+    : semTs;
   const sql = `
     WITH ${hiddenPairs} scoped AS (
-      SELECT ${semText} AS semantic_time, ${semTs} AS semantic_ts
+      SELECT ${semText} AS semantic_time, ${placement} AS semantic_ts
       FROM records
       WHERE ${whereParts.join(" AND ")}
     ),
@@ -1936,7 +1942,8 @@ async function postgresFetchExploreBucketRows(
       GROUP BY bucket_start
     )
     SELECT
-      to_char(bucketed.bucket_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "bucketStart",
+      to_char(bucketed.bucket_start, CASE WHEN resolved.granularity = 'hour'
+        THEN 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"' ELSE 'YYYY-MM-DD' END) AS "bucketStart",
       COALESCE(bucketed.count, 0)::bigint AS "count",
       extract(epoch FROM resolved.extent_start_ts) * 1000 AS "firstMs",
       extract(epoch FROM resolved.extent_end_ts) * 1000 AS "lastMs",
@@ -1948,25 +1955,29 @@ async function postgresFetchExploreBucketRows(
     LEFT JOIN bucketed ON TRUE
     ORDER BY bucketed.bucket_start ASC
   `;
-  const result = await postgresQuery(sql, params);
+  let result;
+  try {
+    result = await postgresQuery(sql, params);
+  } catch (error) {
+    // Retry the same person's scope once if a damaged time needs validation.
+    if (validateDates || !(error instanceof Error && "code" in error && ["22007", "22008", "22009"].includes(String(error.code)))) {
+      throw error;
+    }
+    return postgresFetchExploreBucketRows(input, person, true);
+  }
   // The count is cheap only through its partial index. That index is built after the service starts listening, and
   // the statement stops after cap + 1 matches, not after cap + 1 rows examined. Until the index is valid the buckets
   // are returned without the count (null: not known yet) instead of making the interactive read wait on a table scan.
   const countable = semText === EXPLORE_PLACEMENT_SQL && (await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME));
   const undatedCount = countable ? await postgresCountUndated(input, person) : null;
-  return result.rows.map((row: unknown) => ({
-    ...parseBucketRow(
-      row as {
-        bucketStart: string | null;
-        count: string | number | null;
-        extentStart: string | null;
-        extentEnd: string | null;
-        extentCount: string | number | null;
-        granularity: string;
-      }
-    ),
-    undatedCount,
-  }));
+  return result.rows.map((raw) => {
+    const row = parseBucketRow(raw as Parameters<typeof parseBucketRow>[0]);
+    const day = row.bucketStart;
+    const bucketStart = day && row.granularity !== "hour"
+      ? new Date(startOfZoneDayMs(day, input.timeZone)).toISOString()
+      : day;
+    return { ...row, bucketStart, undatedCount };
+  });
 }
 
 export function buildSqliteExploreRecordBucketsDeps(scope: PersonScope): ExploreRecordBucketsDependencies {

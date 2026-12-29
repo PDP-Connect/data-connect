@@ -364,3 +364,19 @@ test("a refused date read leaves the available rows and never claims an exact re
     assert.deepEqual(result.feed.map(row => row.recordId), allFailed ? [] : ["ok"]);
   }
 });
+
+test("an unreadable declaration only warns for the selected date sources", async () => {
+  const source = {
+    ...chartDs(),
+    readConnectorManifests: async () => ({
+      manifests: [timeManifest("chase", ["transactions"])], unreadableConnectorIds: ["ynab"],
+    }),
+    queryRecords: async () => ({ data: [], has_more: false, object: "list" as const }),
+  };
+  for (const connection of ["cin_ynab", "cin_chase", ""]) {
+    const result = await assembleExplorerData({ connection, since: "2026-06-01" }, source, "https://rs.test");
+    const unavailable = connection !== "cin_chase";
+    assert.equal(result.warnings.some(w => w.code === "partial_fan_in_error"), unavailable, connection);
+    assert.equal(result.descriptor.completeness === "bounded_sample", unavailable);
+  }
+});

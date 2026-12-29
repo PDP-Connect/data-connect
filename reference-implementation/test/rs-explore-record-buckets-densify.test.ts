@@ -243,14 +243,14 @@ test("unknown granularity is rejected; auto and blank are accepted", async () =>
   await executeExploreRecordBuckets({ granularity: null }, depsReturning([]));
 });
 
-test("date-only since/until expand to start-of-day / end-of-day UTC in the query", async () => {
+test("date-only since/until expand to start-of-day / next-day UTC in the query", async () => {
   const deps = depsReturning([]);
   await executeExploreRecordBuckets({ granularity: "day", since: "2026-01-01", until: "2026-01-31" }, deps);
   // biome-ignore lint/style/useDestructuring: the property access names the fixture value at its point of use.
   const q = deps.calls[0];
   assert.ok(q);
   assert.equal(q.since, "2026-01-01T00:00:00.000Z", "since date expands to start-of-day");
-  assert.equal(q.until, "2026-01-31T23:59:59.999Z", "until date expands to end-of-day");
+  assert.equal(q.until, "2026-02-01T00:00:00.000Z", "until date expands to the next day");
 });
 
 test("since after until is rejected", async () => {

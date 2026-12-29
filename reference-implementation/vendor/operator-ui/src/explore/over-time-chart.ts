@@ -27,18 +27,10 @@
 
 import type { SetDescriptor } from "./set-descriptor.ts";
 import { personDateTime, personDateWithYear, personDayHeading } from "@pdpp/display/date-words";
-import { startOfNextZoneDayMs, startOfZoneDayMs, zoneDayOfMs } from "./zone-day.ts";
+import { zoneDayOfMs, zoneRangeBoundMs } from "./zone-day.ts";
 
 /** Fallback when the viewer's zone is unknown. */
 export const BUCKET_TIME_ZONE = "UTC";
-
-/** The bucket API includes its upper bound. A brushed end is exclusive,
- * while the default (now) and a named last day are already inclusive. */
-export function bucketRequestUntil(until: string, defaultRange: boolean): string | undefined {
-  if (!until) return undefined;
-  if (defaultRange || BARE_DAY.test(until)) return until;
-  return new Date(Date.parse(until) - 1).toISOString();
-}
 
 const MS_PER_DAY = 86_400_000;
 
@@ -368,31 +360,18 @@ export function rangeToSelectedBars(
   }
   // A bound with a time is an instant (`until` exclusive, as the chip and `barsToRange` write it); a bare
   // date is a calendar day in `timeZone`, whole.
-  const sinceMs = hasSince ? sinceInstantMs(since, timeZone) : Number.NEGATIVE_INFINITY;
-  const untilMs = hasUntil ? untilInclusiveMs(until, timeZone) : Number.POSITIVE_INFINITY;
+  const start = zoneRangeBoundMs(since, "start", timeZone);
+  const end = zoneRangeBoundMs(until, "end", timeZone);
+  const sinceMs = Number.isNaN(start) ? Number.NEGATIVE_INFINITY : start;
+  const untilMs = Number.isNaN(end) ? Number.POSITIVE_INFINITY : end;
   const out: number[] = [];
   for (let i = 0; i < buckets.length; i += 1) {
     const b = buckets[i] as Bucket;
-    // Overlap test against [startMs, endMs): the bucket [startMs, endMs) overlaps
-    // the inclusive window [sinceMs, untilMs] when startMs <= untilMs and endMs > sinceMs.
-    if (b.startMs <= untilMs && b.endMs > sinceMs) {
+    if (b.startMs < untilMs && b.endMs > sinceMs) {
       out.push(i);
     }
   }
   return out;
-}
-
-const BARE_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-function sinceInstantMs(since: string, timeZone: string): number {
-  const ms = BARE_DAY.test(since) ? startOfZoneDayMs(since, timeZone) : Date.parse(since);
-  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
-}
-
-/** The last millisecond the window includes: an instant `until` is exclusive, a bare day runs through its end. */
-function untilInclusiveMs(until: string, timeZone: string): number {
-  const ms = BARE_DAY.test(until) ? startOfNextZoneDayMs(until, timeZone) - 1 : Date.parse(until) - 1;
-  return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
 }
 
 // ── Descriptor gating (design §4.1 / §5) ────────────────────────────────────

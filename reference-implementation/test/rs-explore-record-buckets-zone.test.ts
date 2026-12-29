@@ -638,6 +638,24 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
       const chart = buildExploreRecordBucketsDeps(person);
       const timeline = buildExploreTimelineDeps(person);
+      for (const [timeZone, instants] of [
+        ["America/St_Johns", ["2009-11-01T02:30:00Z", "2009-11-01T02:45:00Z", "2009-11-01T03:30:00Z"]],
+        ["America/Havana", ["2020-11-01T03:45:00Z", "2020-11-01T04:30:00Z", "2020-11-01T05:30:00Z"]],
+      ] as const) {
+        const stream = timeZone.split("/")[1]!;
+        for (const [i, emitted_at] of instants.entries()) {
+          await ingestRecord(partition, { data: { id: String(i) }, emitted_at, key: String(i), stream });
+        }
+        for (const granularity of ["day", "month"] as const) {
+          const result = await executeExploreRecordBuckets({ streams: [stream], timeZone, granularity }, chart);
+          const counts = new Map<string, number>();
+          for (const instant of instants) {
+            const key = iso(bucketStartMsInZone(Date.parse(instant), granularity, timeZone));
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+          }
+          assert.deepEqual(result.buckets.map(b => [b.start, b.count]), [...counts].sort(), timeZone + " " + granularity);
+        }
+      }
       for (const [index, timeZone] of ["UTC", "America/Chicago", "Asia/Tokyo", "+05:30", "Etc/GMT+6"].entries()) {
         const stream = "zone" + index;
         const day = "2026-03-08";
@@ -655,11 +673,11 @@ for (const backend of ["sqlite", "postgres"] as const) {
         assert.equal(full.buckets[1]?.start, iso(start));
         assert.equal(full.buckets[1]?.end, iso(end));
         for (const bar of full.buckets) {
-          const selected = await run(bar.start, iso(Date.parse(bar.end) - 1));
+          const selected = await run(bar.start, bar.end);
           assert.equal(selected.extent.count, bar.count, timeZone);
         }
         assert.equal((await run(day, day)).extent.count, 3);
-        const deps = { ...timeline, now: () => iso(end - 1) };
+        const deps = { ...timeline, now: () => iso(end - 60_000) };
         for (const direction of ["asc", "desc"] as const) {
           const page = await executeExploreTimeline({ ...scope, direction, limit: 1, upcomingLimit: 1 }, deps);
           assert.ok(page.next_cursor && page.upcoming_next_cursor, timeZone);

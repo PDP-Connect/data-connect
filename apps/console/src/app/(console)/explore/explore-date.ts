@@ -138,8 +138,7 @@ export function resolveCustomRange(
  * in Custom — Primer's "never hide the resolved range" lesson).
  *
  *   - `from` = the day `since` falls in.
- *   - `to`   = the INCLUSIVE end day, derived from the EXCLUSIVE `until` by stepping
- *     back 1ms (so an exclusive May 15 boundary reflects as the inclusive May 14).
+ *   - `to` is the last calendar day before the exclusive end.
  */
 export function customRangeInputs(
   since: string,
@@ -214,7 +213,19 @@ function labelInstantMs(value: string, timeZone: string): number {
 
 /** An instant inside the last day a window holds: `until` is exclusive as an instant and inclusive as a bare day. */
 function inclusiveEndInstantMs(until: string, timeZone: string): number {
-  return YMD_RE.test(until) ? startOfZoneDayMs(until, timeZone) : Date.parse(until) - 1;
+  const end = labelInstantMs(until, timeZone);
+  if (YMD_RE.test(until)) return end;
+  const day = calendarDayInZone(end, timeZone);
+  if (end !== startOfDayMs(day, timeZone)) return end;
+  // A whole date can be skipped. Walk calendar dates until one starts before the bound.
+  let date = day.day;
+  let previous: number;
+  do {
+    date -= 1;
+    const written = new Date(Date.UTC(day.year, day.month - 1, date)).toISOString().slice(0, 10);
+    previous = startOfZoneDayMs(written, timeZone);
+  } while (previous >= end);
+  return previous;
 }
 
 /** Whether `since` is a relative-preset `since` whose end is "now" (a sliding window). */

@@ -92,6 +92,7 @@ export interface DashboardDataSource {
   isSemanticRetrievalAdvertised: () => Promise<boolean>;
   readonly kind: "live" | "sandbox";
   listConnectorManifests: () => Promise<ConnectorManifest[]>;
+  readConnectorManifests?: () => Promise<{ manifests: ConnectorManifest[]; unreadableConnectorIds: string[] }>;
   // ── Records ────────────────────────────────────────────────────────────
   /**
    * `profile: "identity_inventory"` (Fable ruling §8, R8.1) returns the
