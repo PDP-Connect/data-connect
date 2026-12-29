@@ -528,21 +528,53 @@ function partitionPageCursorValues(
 // changes. Retain a plain index bound and refine it at the viewer's day boundary.
 function placementBound(
   expression: string,
-  op: "<=" | ">" | ">=" | "<",
+  op: "<=" | ">",
   instant: string,
   zone: string | undefined,
   bind: (value: string) => string
 ): string {
   const ms = Date.parse(instant);
   if (!Number.isFinite(ms)) return `${expression} ${op} ${bind(instant)}`;
-  const day = op === ">=" || op === "<" ? firstDayStartingAtOrAfter(ms, zone ?? "UTC") : zoneDayOfMs(ms, zone ?? "UTC");
-  // The edge of a "[start, end)" range on a full second goes without its ending: "…T05:00:00" sorts before every spelling of that
-  // moment ("Z", ".000Z", "+00:00"), so a record exactly at the start is in and one exactly at the end is out.
-  const edge = op === ">=" || op === "<" ? new Date(ms).toISOString().replace(/\.000Z$/, "") : instant;
-  const broad = (op === "<=" || op === "<" ? day > edge : day < edge) ? day : edge;
+  const day = zoneDayOfMs(ms, zone ?? "UTC");
+  const broad = (op === "<=" ? day > instant : day < instant) ? day : instant;
   const limit = bind(broad);
-  return `${expression} ${op} ${limit} AND ${expression} ${op} CASE WHEN length(${expression}) = 10 THEN ${bind(day)} ELSE ${bind(edge)} END`;
+  return `${expression} ${op} ${limit} AND ${expression} ${op} CASE WHEN length(${expression}) = 10 THEN ${bind(day)} ELSE ${bind(instant)} END`;
 }
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * One edge of a "[start, end)" range over stored times in any spelling. A written day is compared as a day in the
+ * viewer's zone, a time with an offset as the moment it names (`moment` reads it), any other time as UTC text.
+ * The first condition is a plain bound for the index: a written clock is at most 12 hours behind UTC and 14 ahead.
+ */
+function rangeEdge(
+  expression: string,
+  op: ">=" | "<",
+  instant: string,
+  zone: string | undefined,
+  bind: (value: string) => string,
+  moment: (value: string) => string
+): string {
+  const ms = Date.parse(instant);
+  if (!Number.isFinite(ms)) return `${expression} ${op} ${bind(instant)}`;
+  const wide = new Date(op === "<" ? ms + 14 * HOUR_MS : ms - 12 * HOUR_MS).toISOString().slice(0, 19);
+  const day = firstDayStartingAtOrAfter(ms, zone ?? "UTC");
+  const limit = bind(op === "<" ? (day > wide ? day : wide) : day < wide ? day : wide);
+  // Without its ending a full second sorts before "Z" and ".000Z", which name the same moment.
+  const edge = new Date(ms).toISOString().replace(/\.000Z$/, "");
+  const clock = `substr(${expression}, 11)`;
+  return `${expression} ${op} ${limit} AND CASE
+    WHEN length(${expression}) = 10 THEN ${expression} ${op} ${bind(day)}
+    WHEN ${clock} LIKE '%+%' OR ${clock} LIKE '%-%' THEN ${moment(expression)} ${op} ${moment(bind(new Date(ms).toISOString()))}
+    ELSE ${expression} ${op} ${bind(edge)} END`;
+}
+
+const sqliteMoment = (value: string) => `julianday(${value})`;
+const postgresMoment = (value: string) => `(${value}::text)::timestamptz`;
+/** For a scope that holds a damaged time: that record is in no range. */
+const postgresCheckedMoment = (value: string) =>
+  `CASE WHEN pg_input_is_valid(${value}::text, 'timestamp with time zone') THEN (${value}::text)::timestamptz END`;
 
 function appendSqlitePartitionPageLaterThan(
   whereParts: string[],
@@ -1732,8 +1764,8 @@ function sqliteFetchExploreBucketRows(
   const whereParts = [...scope.whereParts, `${semExpr} IS NOT NULL`];
   const binds: (string | number)[] = [...scope.hiddenBinds, input.timeZone, ...scope.scopeBinds];
   const bind = (value: string) => { binds.push(value); return "?"; };
-  whereParts.push(placementBound(semExpr, "<", input.until, input.timeZone, bind));
-  if (input.since) whereParts.push(placementBound(semExpr, ">=", input.since, input.timeZone, bind));
+  whereParts.push(rangeEdge(semExpr, "<", input.until, input.timeZone, bind, sqliteMoment));
+  if (input.since) whereParts.push(rangeEdge(semExpr, ">=", input.since, input.timeZone, bind, sqliteMoment));
 
   ensureZoneBucketFunction();
   // Group first. A quarter whose extremes have different keys (e.g. Monrovia
@@ -1902,8 +1934,9 @@ async function postgresFetchExploreBucketRows(
   // A record with no placement is in no bucket; it is counted apart, and bounded, by `postgresCountUndated`.
   const whereParts = [...scope.whereParts, `${semText} IS NOT NULL`];
   const bind = (value: string) => `$${params.push(value)}`;
-  whereParts.push(placementBound(semText, "<", input.until, input.timeZone, bind));
-  if (input.since) whereParts.push(placementBound(semText, ">=", input.since, input.timeZone, bind));
+  const moment = validateDates ? postgresCheckedMoment : postgresMoment;
+  whereParts.push(rangeEdge(semText, "<", input.until, input.timeZone, bind, moment));
+  if (input.since) whereParts.push(rangeEdge(semText, ">=", input.since, input.timeZone, bind, moment));
   const granularityExpr = postgresGranularityExpression(input, params);
   // PostgreSQL reads numeric text zones with the POSIX sign. An interval is east-positive, like Intl.
   const zone = /^[+-]/.test(input.timeZone) ? `${bind(input.timeZone)}::interval` : `${bind(input.timeZone)}::text`;
