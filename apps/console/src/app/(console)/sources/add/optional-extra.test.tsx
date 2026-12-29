@@ -65,7 +65,11 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   const reads: string[] = [];
   mock.module("../../lib/ref-client.ts", {
     namedExports: {
-      getConnectionSetupStatus: async (id: string) => { reads.push(id); return { credential: { present: id === "cin_saved" } }; },
+      getConnectionSetupStatus: async (id: string) => {
+        reads.push(id);
+        if (id === "cin_unknown") throw new Error("Status unavailable");
+        return { credential: { present: id === "cin_saved" } };
+      },
       getStaticSecretSetupIfAny: async (connectorId: string) => ({ credential_capture: { label: "Backup", sign_in: connectorId !== "extra" } }),
     },
   });
@@ -73,9 +77,10 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   const optional = { setup: { credential_capture: { required: false } } };
   assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_saved"), { label: "Backup", saved: true });
   assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_empty"), { label: "Backup", saved: false });
+  assert.equal(await loadOptionalExtra(optional, "extra", "cin_unknown"), null, "a failed status read must not offer Add");
   assert.equal(await loadOptionalExtra(optional, "sign-in", "cin_saved"), null);
   assert.equal(await loadOptionalExtra({ setup: { credential_capture: { required: true } } }, "extra", "cin_saved"), null);
   // Signed in at the service itself: the extra would take the place of that sign-in.
   assert.equal(await loadOptionalExtra(optional, "extra", "cin_saved", "provider_auth_account"), null);
-  assert.deepEqual(reads, ["cin_saved", "cin_empty"]);
+  assert.deepEqual(reads, ["cin_saved", "cin_empty", "cin_unknown"]);
 });

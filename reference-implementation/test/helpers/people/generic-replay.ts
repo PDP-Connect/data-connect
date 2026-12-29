@@ -102,7 +102,7 @@ export const CANNOT_DRIVE_CODES = {
 	control_sees_no_seed:
 		"A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data",
 	console_session_forward:
-		"a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow",
+		"a console page, handler or action that forwards the caller's session and may also request an owner token. Running it requires the console runtime. The call map in fixtures/people/console-session-forward-map.json lists the routes and request sites it finds. Each listed route has its own access entry",
 } as const;
 export type CannotDriveCode = keyof typeof CANNOT_DRIVE_CODES;
 
