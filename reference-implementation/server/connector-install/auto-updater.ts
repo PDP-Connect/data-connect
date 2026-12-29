@@ -29,7 +29,7 @@
  * cannot read.
  */
 import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
-import { ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
+import { ConnectorInstallTimeoutError, ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
 import { DirectoryLockBusyError } from "./directory-lock.ts";
 import { ConnectorInstanceAdmissionError } from "../connector-instance-write-coordinator.ts";
 import { ConfigStaleWriteError } from "../stores/connector-instance-config-store.ts";
@@ -63,7 +63,7 @@ export interface AutoUpdaterDeps {
   readonly now?: () => Date;
   readonly onChanged?: (connectorId: string) => void;
   /** Told why an update was not installed, once for each release that is not tried again. */
-  readonly onInstallFailed?: (error: Error) => void;
+  readonly onInstallFailed?: (reason: string) => void;
   /** Settles interrupted work. Returned connector failures are isolated from other installed sources. */
   readonly reconcile: () => Promise<void | ReadonlySet<string>>;
   readonly rollback: (connectorId: string, fromDigest: string) => Promise<ConnectorInstallRecord>;
@@ -91,8 +91,16 @@ const INSTALL_BUSY = /installation is in progress/i;
  */
 function isPassingCondition(error: unknown): boolean {
   return error instanceof DirectoryLockBusyError || error instanceof ConnectorDownloadRefused ||
+    error instanceof ConnectorInstallTimeoutError ||
     error instanceof ConnectorInstanceAdmissionError || error instanceof ConfigStaleWriteError ||
     (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
+}
+
+const LOCAL_PATH = /(?:[A-Za-z]:\\|\/)[^\s'"]+/g;
+
+/** One short line for the server log, without the places of files on this computer. */
+function failureReason(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).replace(LOCAL_PATH, "<path>").slice(0, 300);
 }
 
 function latestOf(entries: readonly ConnectorCatalogEntry[], connectorId: string): ConnectorCatalogEntry | undefined {
@@ -310,9 +318,8 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
     }
     if (state.blocked) return { connectorId, outcome: "skipped", why: "blocked" };
     if (isSkippedDigest(state, candidate.digest)) return { connectorId, outcome: "skipped", why: "skipped version" };
-    // Only an answer of the rule in use now stands. A record of another rule is judged again, once.
-    const judged = (noted: { readonly digest: string; readonly fromDigest?: string; readonly rule?: number } | undefined) =>
-      noted?.digest === candidate.digest && noted.fromDigest === record.digest && noted.rule === UPDATE_RULE;
+    const judged = (noted: { readonly digest: string; readonly fromDigest?: string } | undefined) =>
+      noted?.digest === candidate.digest && noted.fromDigest === record.digest;
     if (judged(state.held)) return { connectorId, outcome: "held" };
     if (judged(state.failedAttempt)) {
       return { connectorId, outcome: "skipped", why: "failed before" };
@@ -350,10 +357,13 @@ export function createAutoUpdater(deps: AutoUpdaterDeps) {
       changed(connectorId);
       return { connectorId, outcome: "installed" };
     } catch (error) {
-      const report = () => deps.onInstallFailed?.(new Error(
-        `${connectorId} ${record.version ?? record.digest} to ${candidate.version ?? candidate.digest}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      ));
+      const report = () => {
+        try {
+          deps.onInstallFailed?.(`${connectorId} ${record.version ?? record.digest} to ${candidate.version ?? candidate.digest}: ${failureReason(error)}`);
+        } catch {
+          // The record below must be written even when nobody can be told.
+        }
+      };
       if (error instanceof UnattendedSwapRefusedError && error.why === "manifest_changed") {
         report();
         // What the registry served is not what was classified. Nothing was activated; the release is not tried again.

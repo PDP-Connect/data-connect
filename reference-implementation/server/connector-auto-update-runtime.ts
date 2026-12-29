@@ -46,6 +46,7 @@ export function startConnectorAutoUpdates(
   options: {
     readonly onChanged?: () => void;
     readonly onError?: (error: unknown) => void;
+    readonly onInstallFailed?: (reason: string) => void;
   } = {}
 ): () => void {
   const state = service.autoUpdateState;
@@ -58,7 +59,7 @@ export function startConnectorAutoUpdates(
     catalog: () => catalogView(),
     installed: () => service.status(),
     onChanged: () => options.onChanged?.(),
-    onInstallFailed: (error) => options.onError?.(error),
+    ...(options.onInstallFailed ? { onInstallFailed: options.onInstallFailed } : {}),
     ownersOfSources,
     reconcile,
     rollback,

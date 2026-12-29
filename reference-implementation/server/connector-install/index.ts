@@ -1062,6 +1062,7 @@ async function installStagedEntry(options: {
 }): Promise<ConnectorInstallRecord> {
   const transaction = mkdtempSync(join(dirname(options.root), `.${options.entry.digest.replace(":", "-")}-install-`));
   const staged = join(transaction, "next");
+  const orphan = join(transaction, "orphan");
   let published = false;
   try {
     const installed = installResultOf(await options.installArtifact(staged, options.entry, options.signal));
@@ -1075,10 +1076,11 @@ async function installStagedEntry(options: {
     await options.admission?.before(record);
     if (existsSync(options.root)) {
       // The install locks are held and no active record points here. A
-      // stopped install or a rollback can leave this root behind. Replace it
-      // only after freshly verifying the catalog-pinned download.
+      // stopped install or a rollback can leave this root behind, and a later
+      // rollback may need it. Replace it only after freshly verifying the
+      // catalog-pinned download, and put it back when this install fails.
       assertNoSymlinkBelowDataDir(connectorDataDir(options.dataDir), options.root);
-      renameSync(options.root, join(transaction, "orphan"));
+      renameSync(options.root, orphan);
     }
     renameSync(staged, options.root);
     published = true;
@@ -1099,6 +1101,9 @@ async function installStagedEntry(options: {
         await options.store.deactivate(options.connectorId);
       }
       removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
+    }
+    if (existsSync(orphan) && !existsSync(options.root)) {
+      renameSync(orphan, options.root);
     }
     throw error;
   } finally {

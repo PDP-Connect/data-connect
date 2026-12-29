@@ -11703,6 +11703,7 @@ async function startServerOwned(
         });
       },
       onError: (err) => logger.warn({ err }, "automatic connector update round failed"),
+      onInstallFailed: (reason) => logger.warn(`an automatic connector update was not installed: ${reason}`),
     });
     rsServer.once("close", stopAutoUpdates);
   }

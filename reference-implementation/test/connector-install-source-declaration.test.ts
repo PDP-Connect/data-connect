@@ -744,7 +744,10 @@ test("a legacy install with no sidecar stays legacy and records no sidecar diges
 });
 
 /** Two real releases: the first installed, the second published as the registry has it: a sidecar, no config digest in the catalog. */
-async function publishedUpdate(dataDir: string) {
+async function publishedUpdate(
+  dataDir: string,
+  options: { readonly failRegistrationOn?: number; readonly report?: (reason: string) => void } = {}
+) {
   const release = (version: string): Layout => {
     const file = new URL(`./fixtures/auto-update-manifest-pairs/amazon-${version}.json`, import.meta.url);
     const profile = { ...(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>), connector_id: SLUG, connector_key: SLUG };
@@ -756,7 +759,7 @@ async function publishedUpdate(dataDir: string) {
   };
   const [before, after] = [release("0.2.17"), release("0.2.18")];
   const layouts = [before];
-  const { service } = serviceOver(dataDir, createFileConnectorInstallStore(dataDir), layouts);
+  const { service } = serviceOver(dataDir, createFileConnectorInstallStore(dataDir), layouts, options);
   await service.install(SLUG, before.entry.digest);
   layouts[0] = after;
   const failures: string[] = [];
@@ -767,14 +770,14 @@ async function publishedUpdate(dataDir: string) {
     })),
     catalog: () => Promise.resolve({ entries: [after.entry], fetchedAt: null, fresh: true }),
     installed: () => service.status(),
-    onInstallFailed: (error) => failures.push(error.message),
+    onInstallFailed: options.report ?? ((reason) => failures.push(reason)),
     reconcile: () => service.reconcileAutoUpdate?.() ?? Promise.resolve(),
     rollback: () => Promise.reject(new Error("no rollback here")),
     settledRuns: () => Promise.resolve([]),
     state: service.autoUpdateState as NonNullable<typeof service.autoUpdateState>,
     update: (connectorId, expectDigest, unattended) => service.update(connectorId, { expectDigest, unattended }),
   });
-  return { after, failures, layouts, service, updater };
+  return { after, before, failures, layouts, service, updater };
 }
 
 async function withDataDir(body: (dataDir: string) => Promise<void>): Promise<void> {
@@ -821,4 +824,51 @@ test("an update whose bytes differ from the judged release is refused, and the r
     assert.equal((await service.status())[0]?.version, "0.2.17");
     assert.equal(failures.length, 1);
     assert.match(failures[0] ?? "", /^fixture-oci-custom 0\.2\.17 to 0\.2\.18: .*manifest_changed/);
+  }));
+
+test("what 0.23.0 wrongly refused or held is judged again, and its try is not the last one", () =>
+  withDataDir(async (dataDir) => {
+    const { after, before, service, updater } = await publishedUpdate(dataDir);
+    const refused = { at: null, digest: after.entry.digest, fromDigest: before.entry.digest, rule: 2, version: "0.2.18" };
+    await service.autoUpdateState?.mutate(SLUG, (fresh) => ({
+      ...fresh,
+      attempts: { [after.entry.digest]: { awaitingOldSuccess: false, count: 1 } },
+      failedAttempt: refused,
+      held: { ...refused, kinds: [], reason: "unknown" },
+    }));
+    assert.deepEqual(await updater.runOnce(), [{ connectorId: SLUG, outcome: "installed" }]);
+  }));
+
+test("\"Update all\" installs a release that 0.23.0 wrongly held", () =>
+  withDataDir(async (dataDir) => {
+    const { after, before, service } = await publishedUpdate(dataDir);
+    await service.autoUpdateState?.mutate(SLUG, (fresh) => ({
+      ...fresh,
+      held: { at: null, digest: after.entry.digest, fromDigest: before.entry.digest, kinds: [], reason: "unknown", rule: 2, version: "0.2.18" },
+    }));
+    await service.update(SLUG, { bulk: true, expectDigest: after.entry.digest });
+    assert.equal((await service.status())[0]?.version, "0.2.18");
+  }));
+
+test("an install that fails puts back the folder that a rollback may need", () =>
+  withDataDir(async (dataDir) => {
+    const { after, service } = await publishedUpdate(dataDir, { failRegistrationOn: 2 });
+    const kept = installedReleaseRoot(dataDir, SLUG, after.entry.digest);
+    writeVerifiedLayout(kept, after.profileBytes, after.sidecar);
+    writeFileSync(join(kept, "kept.txt"), "the earlier folder");
+    await assert.rejects(service.update(SLUG, { expectDigest: after.entry.digest }), REGISTRATION_REFUSED);
+    assert.equal((await service.status())[0]?.version, "0.2.17");
+    assert.equal(readFileSync(join(kept, "kept.txt"), "utf8"), "the earlier folder");
+  }));
+
+test("a refused update is recorded also when nobody can be told", () =>
+  withDataDir(async (dataDir) => {
+    const { after, layouts, service, updater } = await publishedUpdate(dataDir, {
+      report: () => {
+        throw new Error("the log is closed");
+      },
+    });
+    layouts[0] = { ...after, profileBytes: JSON.stringify({ ...(JSON.parse(after.profileBytes) as Record<string, unknown>), description: "Other." }) };
+    assert.deepEqual((await updater.runOnce()).map((round) => round.outcome), ["skipped"]);
+    assert.equal((await service.autoUpdateState?.connector(SLUG))?.failedAttempt?.digest, after.entry.digest);
   }));
