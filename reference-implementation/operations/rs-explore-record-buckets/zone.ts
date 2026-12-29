@@ -11,7 +11,7 @@
  * itself through a registered function.
  */
 
-import { bucketStartMsInZone, hourBucketEndMsInZone, nextBucketStartMsInZone, isRealCalendarDay, startOfZoneDayMs } from "@pdpp/display/zone";
+import { bucketStartMsInZone, hourBucketEndMsInZone, calendarKeyRunEndMs, isRealCalendarDay, startOfZoneDayMs } from "@pdpp/display/zone";
 import type { ExploreRecordBucketGranularity } from "./index.ts";
 
 // biome-ignore lint/performance/noBarrelFile: one import surface for the operation and its tests.
@@ -51,7 +51,7 @@ export function orderedBucketStarts(start = bucketStartMsInZone) {
       return current.iso;
     }
     const key = start(ms, unit, zone);
-    const end = unit === "hour" ? hourBucketEndMsInZone(ms, zone) : nextBucketStartMsInZone(key, unit, zone);
+    const end = unit === "hour" ? hourBucketEndMsInZone(ms, zone) : calendarKeyRunEndMs(ms, key, unit, zone);
     current = { from: ms, end, zone, unit, iso: new Date(key).toISOString() };
     return current.iso;
   };

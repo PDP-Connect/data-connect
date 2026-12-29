@@ -244,8 +244,10 @@ function denseBuckets(
       cursor = end;
     }
   } else {
-    const endMs = bucketStartMsInZone(extentEndMs, granularity, timeZone);
-    let cursor = bucketStartMsInZone(extentStartMs, granularity, timeZone);
+    // Local dates can go backwards when midnight repeats. A key between the
+    // first and last instants can therefore fall outside their calendar span.
+    const endMs = Math.max(keys.at(-1)!, bucketStartMsInZone(extentEndMs, granularity, timeZone));
+    let cursor = Math.min(keys[0]!, bucketStartMsInZone(extentStartMs, granularity, timeZone));
     while (cursor <= endMs) {
       const next = nextBucketStartMsInZone(cursor, granularity, timeZone);
       if (!(next > cursor)) {

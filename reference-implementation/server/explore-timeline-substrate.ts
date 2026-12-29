@@ -24,7 +24,7 @@
  *     Column/table names come from the fixed schema.
  */
 
-import { firstDayStartingAtOrAfter, zoneDayOfMs } from "@pdpp/display/zone";
+import { firstDayStartingAtOrAfter, startOfZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import { streamFeedRole } from "@pdpp/connector-protocol";
 import {
   appendPostgresBrowsePredicate, appendSqliteBrowsePredicate, declaredRecordContentFields,
@@ -1794,14 +1794,15 @@ function sqliteFetchExploreBucketRows(
 }
 
 function postgresBucketStartExpression(granularityExpr: string, semanticExpr: string, timeZoneExpr: string): string {
-  const unit = (name: string) =>
-    `date_trunc('${name}', ${semanticExpr} AT TIME ZONE ${timeZoneExpr}) AT TIME ZONE ${timeZoneExpr}`;
+  // Group calendar units by local date. PostgreSQL would pick the later
+  // midnight in a fold. Resolve the first midnight once per returned bar.
+  const unit = (name: string) => `date_trunc('${name}', ${semanticExpr} AT TIME ZONE ${timeZoneExpr})`;
   // An hour is cut on the instant, not on the wall clock: the wall hour that repeats when the clocks go back is
   // two buckets. The minutes and seconds past the local hour are taken off the instant itself.
   const local = `(${semanticExpr} AT TIME ZONE ${timeZoneExpr})`;
   const hourStart = `(${semanticExpr}) - (${local} - date_trunc('hour', ${local}))`;
   return `CASE ${granularityExpr}
-    WHEN 'hour' THEN ${hourStart}
+    WHEN 'hour' THEN (${hourStart}) AT TIME ZONE 'UTC'
     WHEN 'day' THEN ${unit("day")}
     WHEN 'week' THEN ${unit("week")}
     WHEN 'month' THEN ${unit("month")}
@@ -1936,7 +1937,8 @@ async function postgresFetchExploreBucketRows(
       GROUP BY bucket_start
     )
     SELECT
-      to_char(bucketed.bucket_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "bucketStart",
+      to_char(bucketed.bucket_start, CASE WHEN resolved.granularity = 'hour'
+        THEN 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"' ELSE 'YYYY-MM-DD' END) AS "bucketStart",
       COALESCE(bucketed.count, 0)::bigint AS "count",
       extract(epoch FROM resolved.extent_start_ts) * 1000 AS "firstMs",
       extract(epoch FROM resolved.extent_end_ts) * 1000 AS "lastMs",
@@ -1954,19 +1956,14 @@ async function postgresFetchExploreBucketRows(
   // are returned without the count (null: not known yet) instead of making the interactive read wait on a table scan.
   const countable = semText === EXPLORE_PLACEMENT_SQL && (await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME));
   const undatedCount = countable ? await postgresCountUndated(input, person) : null;
-  return result.rows.map((row: unknown) => ({
-    ...parseBucketRow(
-      row as {
-        bucketStart: string | null;
-        count: string | number | null;
-        extentStart: string | null;
-        extentEnd: string | null;
-        extentCount: string | number | null;
-        granularity: string;
-      }
-    ),
-    undatedCount,
-  }));
+  return result.rows.map((raw) => {
+    const row = parseBucketRow(raw as Parameters<typeof parseBucketRow>[0]);
+    const day = row.bucketStart;
+    const bucketStart = day && row.granularity !== "hour"
+      ? new Date(startOfZoneDayMs(day, input.timeZone)).toISOString()
+      : day;
+    return { ...row, bucketStart, undatedCount };
+  });
 }
 
 export function buildSqliteExploreRecordBucketsDeps(scope: PersonScope): ExploreRecordBucketsDependencies {
