@@ -146,6 +146,11 @@ for the production setup too.
 
 ### Use a tunnel for remote MCP access
 
+**Bring your own tunnel.** Serve your public hostname over HTTPS, preserve
+the original `Host`, set `X-Forwarded-Proto` to `https`, and pass the visitor's
+address in `X-Forwarded-For`. See [Reverse proxy](#reverse-proxy) for the
+requirements.
+
 Keep the Docker port bound to host loopback and point the tunnel at
 `http://127.0.0.1:7662`. Set the tunnel's public hostname as the advertised
 origin and allow it as a trusted host when you start Core:
@@ -301,13 +306,22 @@ your-domain {
 }
 ```
 
+#### Traefik (bring your own)
+
+Set up an HTTPS router for your domain and send requests to the Core address
+and port above. Keep the original `Host` and pass `X-Forwarded-Proto` and
+`X-Forwarded-For`. Use the same HTTPS domain for `PDPP_REFERENCE_ORIGIN`
+and include its hostname in `PDPP_TRUSTED_HOSTS`. If you configure upload
+limits or buffering, let device batches through and stream export files to
+Core. If Traefik runs in a container, use the Docker network described below.
+
 #### A CDN in front of the proxy
 
-DataConnect limits sign-in attempts per visitor. With a CDN in front of your
-proxy, the last address in `X-Forwarded-For` is the CDN's, so all visitors share
-the limit of a few CDN addresses. Set `PDPP_TRUSTED_PROXIES` to the address
-ranges your CDN publishes, separated by commas, and DataConnect counts the
-visitor's address in front of them. The value replaces the built-in one, so keep
+With a CDN in front of your proxy, add its published address ranges to
+`PDPP_TRUSTED_PROXIES` to let DataConnect find the visitor's address in
+`X-Forwarded-For`. DataConnect counts sign-in attempts by visitor and also
+applies a shared limit to attempts coming through the proxy. Separate the
+ranges with commas. The value replaces the built-in one, so keep
 `127.0.0.1,::1` in it:
 
 ```sh
@@ -347,11 +361,20 @@ networks:
     name: pdpp_default
 ```
 
-In that container the upstream is `core:3000`, not `127.0.0.1:7662`: for
+In that container use `core:3000`. For
 Caddy, `reverse_proxy core:3000`; for nginx, `proxy_pass http://core:3000;`
-in both `location` blocks above. For a quickstart container, make a network with
-`docker network create`, connect both containers to it, and use
-`http://pdpp:3000`.
+in both `location` blocks above.
+
+For quickstart, create a network and connect the existing `pdpp` container
+and your proxy. Replace `your-proxy-container` with its container name:
+
+```sh
+docker network create pdpp-proxy
+docker network connect pdpp-proxy pdpp
+docker network connect pdpp-proxy your-proxy-container
+```
+
+Point the proxy at `http://pdpp:3000`.
 
 ## Connect your first data source
 
