@@ -1789,14 +1789,24 @@ export function ConnectionFacets({
 }) {
   const [filter, setFilter] = useState("");
   const [openConnectionId, setOpenConnectionId] = useState<string | null>(null);
+  // Opening or closing a group while searching belongs to that search alone: clearing it brings back the browsing choice.
+  const [searchOpen, setSearchOpen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const query = filter.trim().toLowerCase();
   const rows = exploreDataSourceRows(connections, groups);
-  const visibleRows = rows.filter(({ connection, kinds }) => {
+  const visibleRows = rows.flatMap((row) => {
     if (!query) {
-      return true;
+      return [{ ...row, shown: row.kinds, revealed: false }];
     }
-    return connection.displayName.toLowerCase().includes(query) || kinds.some((kind) => kind.label.toLowerCase().includes(query));
+    const nameMatches = row.connection.displayName.toLowerCase().includes(query);
+    const matching = row.kinds.filter((kind) => kind.label.toLowerCase().includes(query));
+    if (!nameMatches && matching.length === 0) {
+      return [];
+    }
+    // A source found by its name opens to all its types. One found only by a type shows the types that match, already open.
+    return [{ ...row, shown: nameMatches ? row.kinds : matching, revealed: !nameMatches }];
   });
+  const chooseWhileSearching = (connectionId: string, open: boolean) =>
+    setSearchOpen((previous) => new Map(previous).set(connectionId, open));
   const kindCount = rows.reduce((count, row) => count + row.kinds.length, 0);
 
   return (
@@ -1806,15 +1816,20 @@ export function ConnectionFacets({
         <IcInput
           aria-label="Filter data sources and types of data"
           className="rr-x-facets__search"
-          onChange={(event) => setFilter(event.target.value)}
+          onChange={(event) => {
+            setFilter(event.target.value);
+            setSearchOpen(new Map());
+          }}
           placeholder="Find a data source or type of data…"
           type="search"
           value={filter}
         />
       ) : null}
       <div className="rr-x-facets__scroll">
-        {visibleRows.map(({ connection, kinds }) => {
-          const expanded = openConnectionId === connection.connectionId;
+        {visibleRows.map(({ connection, kinds, shown, revealed }) => {
+          const expanded = query
+            ? (searchOpen.get(connection.connectionId) ?? revealed)
+            : openConnectionId === connection.connectionId;
           return (
             <div className="rr-x-source-entry" key={connection.connectionId}>
               <FacetRow
@@ -1827,7 +1842,13 @@ export function ConnectionFacets({
                     aria-expanded={expanded}
                     aria-label={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
                     className="rr-x-source-disclosure"
-                    onClick={() => setOpenConnectionId(expanded ? null : connection.connectionId)}
+                    onClick={() => {
+                      if (query) {
+                        chooseWhileSearching(connection.connectionId, !expanded);
+                      } else {
+                        setOpenConnectionId(expanded ? null : connection.connectionId);
+                      }
+                    }}
                     title={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
                     type="button"
                   >
@@ -1839,17 +1860,24 @@ export function ConnectionFacets({
                 leading={<ConnectorMark connectorId={connection.connectorId} icon={connectorIcons[connection.connectorId]} name={connection.displayName} />}
                 on={selected.includes(connection.connectionId)}
                 onToggle={() => {
+                  if (query && kinds.length > 0) {
+                    chooseWhileSearching(connection.connectionId, true);
+                  }
                   setOpenConnectionId(kinds.length > 0 ? connection.connectionId : null);
                   onToggle(connection.connectionId);
                 }}
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
                 sourceAccount={connection.sourceAccount ?? exploreSourceAccount(connection.displayName)}
               />
-              {expanded && kinds.length > 0 ? (
+              {expanded && shown.length > 0 ? (
                 <div className="rr-x-source-group">
-                  <span className="rr-g-second">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</span>
+                  <span className="rr-g-second">
+                    {shown.length < kinds.length
+                      ? `${shown.length} of ${kinds.length} types of data`
+                      : kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}
+                  </span>
                   <div className="rr-x-source-group__body">
-                    {kinds.map((kind) => (
+                    {shown.map((kind) => (
                       <FacetRow
                         count={kind.count}
                         countNode={
@@ -1873,7 +1901,12 @@ export function ConnectionFacets({
             </div>
           );
         })}
-        {connections.length > 0 && visibleRows.length === 0 ? <span className="rr-x-facets__note">No matching data sources or types of data. Try a different search.</span> : null}
+        {connections.length > 0 ? (
+          // Always on the page while there are sources, so the line is announced when a search empties the list.
+          <span className={visibleRows.length === 0 ? "rr-x-facets__note" : "sr-only"} role="status">
+            {visibleRows.length === 0 ? "No matching data sources or types of data. Try a different search." : null}
+          </span>
+        ) : null}
         {connections.length === 0 ? <span className="rr-x-facets__note">{NO_DATA_SOURCES_YET}</span> : null}
       </div>
     </div>
