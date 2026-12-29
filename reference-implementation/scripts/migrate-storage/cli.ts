@@ -19,7 +19,7 @@ import type { Pool, PoolClient } from "pg";
 import { historyTokenNames } from "../../lib/access-token-id.ts";
 import { alignCopiedIdCounters } from "./id-counters.ts";
 import { applyLedgerRule, ledgerRefusals, type SourceLedgerRow } from "./ledger-rule.ts";
-import { compareMovedTable, wrongLiveCounts } from "./move-check.ts";
+import { checkExistingRows, compareMovedTable, rememberExistingRows, wrongLiveCounts } from "./move-check.ts";
 import {
   bootstrapTargetSchema,
   closeTargetSchema,
@@ -274,7 +274,7 @@ function parseArgs(): { command: string | undefined; opts: CliOptions } {
     // docs/reference/binary-content-invariant-design-brief.md §4.7.
     jsonbNulPolicy: "strict",
     // Path to the extraction ledger file. Each extracted JSON leaf
-    // emits one JSONL line: {timestamp, connector_id, stream,
+    // emits one JSONL line: {timestamp, connector_id, connector_instance_id, stream,
     // record_key, json_path, sha256, original_byte_length, reason}.
     // Defaults to ./pdpp-data/migration-extractions.jsonl.
     ledgerPath: "./pdpp-data/migration-extractions.jsonl",
@@ -399,6 +399,7 @@ function buildExtractionSink({ ledgerPath, dryRun }: Pick<CliOptions, "ledgerPat
     }
     const line = JSON.stringify({
       connector_id: extraction.connector_id,
+      connector_instance_id: extraction.connector_instance_id,
       json_path: extraction.json_path,
       original_byte_length: extraction.size_bytes,
       reason: extraction.reason,
@@ -428,12 +429,13 @@ function buildExtractionSink({ ledgerPath, dryRun }: Pick<CliOptions, "ledgerPat
         seenSha256.add(e.sha256);
         await client.query(
           `INSERT INTO blobs
-             (blob_id, connector_id, stream, record_key, mime_type, size_bytes, sha256, data)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             (blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            ON CONFLICT (blob_id) DO NOTHING`,
           [
             e.blob_id,
             e.connector_id,
+            e.connector_instance_id,
             e.stream,
             e.record_key,
             "application/octet-stream",
@@ -445,10 +447,10 @@ function buildExtractionSink({ ledgerPath, dryRun }: Pick<CliOptions, "ledgerPat
       }
       await client.query(
         `INSERT INTO blob_bindings
-           (blob_id, connector_id, stream, record_key, json_path)
-         VALUES ($1, $2, $3, $4, $5)
+           (blob_id, connector_id, connector_instance_id, stream, record_key, json_path)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT DO NOTHING`,
-        [e.blob_id, e.connector_id, e.stream, e.record_key, e.json_path]
+        [e.blob_id, e.connector_id, e.connector_instance_id, e.stream, e.record_key, e.json_path]
       );
       await persistAt(index + 1);
     }
@@ -517,6 +519,11 @@ function openMigrationSource(
       throw new Error(`${refusal} Source table inventory is unreadable.`);
     }
     const blockers: string[] = [];
+    for (const [name, kind] of kinds) {
+      if (kind === "view" && Object.hasOwn(TABLE_TREATMENTS, name.toLowerCase())) {
+        blockers.push(JSON.stringify(name) + " is a view, not a table");
+      }
+    }
     for (const name of [...sourceTables].sort()) {
       // Do not infer that an unknown table is rebuildable from a prefix or
       // an apparent shadow name. A real virtual table's auxiliaries are tagged
@@ -829,14 +836,16 @@ async function compareTable(
   client: PoolClient,
   sqlite: SqliteSource,
   { name, table, transform }: TableMove,
-  { batchSize, json, jsonbNulPolicy, quiet }: Pick<ExecuteCommandOptions, "batchSize" | "json" | "jsonbNulPolicy" | "quiet">
+  { batchSize, json, jsonbNulPolicy, quiet }: Pick<ExecuteCommandOptions, "batchSize" | "json" | "jsonbNulPolicy" | "quiet">,
+  before?: string
 ): Promise<void> {
   const result = await compareMovedTable(
     client,
     name,
     table.columns,
     movedRows(sqlite, name, batchSize),
-    transform
+    transform,
+    before
   ).catch((error: unknown) => {
     throw new Error(`${name}: could not be compared: ${errorMessage(error)}`, { cause: error });
   });
@@ -856,6 +865,20 @@ async function compareTable(
 // execute command
 // ─────────────────────────────────────────────────────────────────────────
 
+/** Check the source types we know before initializing the destination. The live catalog still decides which columns move. */
+function checkSourceValues(sqlite: SqliteSource, batchSize: number): void {
+  const sources = listSourceTables(sqlite.handle);
+  for (const table of TABLES) {
+    if (DERIVED_TABLES.has(table.name) || !sources.has(table.name)) continue;
+    const columns = table.columns.filter((column) => column.jsonb || column.bytea);
+    if (!columns.length) continue;
+    const check = buildRowTransformer({ ...table, columns });
+    for (const batch of movedRows(sqlite, table.name, batchSize)) {
+      for (const row of batch) check(row);
+    }
+  }
+}
+
 async function executeCommand({
   from,
   to,
@@ -873,16 +896,8 @@ async function executeCommand({
 
   const sqlite = openMigrationSource(from);
   let extractionSinkHelper: ExtractionSink | null = null;
-
+  let openedTarget = false;
   try {
-    // Set up optional extraction only after the source-only preflight, and
-    // inside the cleanup scope. No local ledger exists until an extraction.
-    if (jsonbNulPolicy === "migrate-to-blobs") {
-      extractionSinkHelper = buildExtractionSink({ dryRun, ledgerPath });
-      setExtractionSink(extractionSinkHelper.sink);
-    } else {
-      setExtractionSink(null);
-    }
     const { locked, reason } = sqlite.lock;
     if (locked) {
       emitError(
@@ -893,12 +908,20 @@ async function executeCommand({
       process.exit(1);
     }
 
-    await bootstrapTargetSchema(to);
+    // Keep the same source snapshot for preflight, copy and comparison. The preflight never writes an extraction ledger.
+    sqlite.handle.prepare("BEGIN").run();
+    checkSourceValues(sqlite, batchSize);
+    resetMigrationStats();
+    setJsonbNulPolicy(jsonbNulPolicy);
+    if (jsonbNulPolicy === "migrate-to-blobs") {
+      extractionSinkHelper = buildExtractionSink({ dryRun, ledgerPath });
+      setExtractionSink(extractionSinkHelper.sink);
+    }
+    const nonSkipTables = TABLES.filter((t) => !DERIVED_TABLES.has(t.name)).map((t) => t.name);
+    openedTarget = true;
+    await bootstrapTargetSchema(to, allowNonEmpty ? undefined : nonSkipTables);
     const pool = currentTargetPool();
-
-    // Check target is empty
     if (!allowNonEmpty) {
-      const nonSkipTables = TABLES.filter((t) => !DERIVED_TABLES.has(t.name)).map((t) => t.name);
       const targetEmpty = await isTargetEmpty(pool, nonSkipTables);
       if (!targetEmpty) {
         emitError("Target database is not empty. Use --allow-non-empty to override.", { json, quiet });
@@ -907,8 +930,6 @@ async function executeCommand({
     }
 
     const startTime = Date.now();
-    // One state of the source for the whole run: the copy and the comparison read it at different times.
-    sqlite.handle.prepare("BEGIN").run();
     const moves = planTableMoves(sqlite, await describeTargetTables(pool, TABLES), { json, quiet });
 
     // One transaction for everything. A move that is stopped, by an error, a difference or a power cut, leaves the
@@ -917,6 +938,7 @@ async function executeCommand({
     let stats = getMigrationStats();
     await withTx(pool, async (client) => {
       const names = moves.map((move) => move.name);
+      const before = allowNonEmpty && !dryRun ? await rememberExistingRows(client, nonSkipTables) : new Map<string, string>();
       const putBack = dryRun ? null : await letRowsArriveAsTheyAre(client, names);
       for (const move of moves) {
         // biome-ignore lint/performance/noAwaitInLoops: the order of the tables is the order of their foreign keys.
@@ -929,9 +951,10 @@ async function executeCommand({
         return;
       }
       await putBack();
+      await checkExistingRows(client, before);
       await alignCopiedIdCounters(client, names, readGivenOutIds(sqlite.handle));
       for (const move of moves) {
-        await compareTable(client, sqlite, move, { batchSize, json, jsonbNulPolicy, quiet });
+        await compareTable(client, sqlite, move, { batchSize, json, jsonbNulPolicy, quiet }, before.get(move.name));
       }
       // A target that already held records can have counts that wait for a correction, so only an empty one is checked.
       const wrongCounts = allowNonEmpty ? 0 : await wrongLiveCounts(client);
@@ -1001,7 +1024,7 @@ async function executeCommand({
       setExtractionSink(null);
     }
     sqlite.close();
-    await closeTargetSchema();
+    if (openedTarget) await closeTargetSchema();
   }
 }
 
@@ -1221,6 +1244,7 @@ async function verifyBinaryContentInvariant(pool: Pool, { json, quiet }: OutputO
     FROM blob_bindings bb
     LEFT JOIN records r
       ON r.connector_id = bb.connector_id
+     AND r.connector_instance_id = bb.connector_instance_id
      AND r.stream = bb.stream
      AND r.record_key = bb.record_key
     WHERE bb.json_path LIKE '/%'

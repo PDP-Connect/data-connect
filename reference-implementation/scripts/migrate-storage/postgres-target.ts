@@ -13,7 +13,7 @@
 import type { Pool as PgPool, PoolClient } from "pg";
 import { Pool } from "pg";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../../server/postgres-storage.ts";
-import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
+import { admitOwnerOperationDatabase, declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 import type { ColumnMeta, TableMeta } from "./schema.ts";
 import type { RawValue } from "./transformers.ts";
 
@@ -92,8 +92,23 @@ export function openPostgresTarget(databaseUrl: string): { pool: PgPool; close: 
  * @param {string} databaseUrl - Connection string
  * @returns {Promise<void>}
  */
-export async function bootstrapTargetSchema(databaseUrl: string): Promise<void> {
-  declareOwnerOperation("migrate-storage");
+export async function bootstrapTargetSchema(databaseUrl: string, mustBeEmpty?: readonly string[]): Promise<void> {
+  await admitOwnerOperationDatabase("migrate-storage", databaseUrl);
+  if (mustBeEmpty) {
+    const target = openPostgresTarget(databaseUrl);
+    try {
+      // Check only tables that already exist. Initializing storage creates tables even when the move is then refused.
+      const { rows } = await target.pool.query<{ table_name: string }>(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ANY($1::text[])",
+        [mustBeEmpty]
+      );
+      if (!(await isTargetEmpty(target.pool, rows.map((row) => row.table_name)))) {
+        throw new Error("Target database is not empty. Use --allow-non-empty to override.");
+      }
+    } finally {
+      await target.close();
+    }
+  }
   await initPostgresStorage({
     backend: "postgres",
     databaseUrl,

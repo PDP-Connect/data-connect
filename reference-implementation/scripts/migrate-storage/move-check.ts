@@ -14,6 +14,29 @@ function quoted(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
+/** Keep the old rows on the database side, including duplicate rows and columns absent from the source. */
+export async function rememberExistingRows(client: Pick<PoolClient, "query">, tables: readonly string[]): Promise<Map<string, string>> {
+  const before = new Map<string, string>();
+  for (const name of tables) {
+    // biome-ignore lint/performance/noAwaitInLoops: one transaction, one table at a time.
+    const found = await client.query(`SELECT 1 FROM ${quoted(name)} LIMIT 1`);
+    if (!found.rows.length) continue;
+    const copy = "before_move_" + before.size;
+    // biome-ignore lint/performance/noAwaitInLoops: keep the snapshot inside the copy transaction.
+    await client.query(`CREATE TEMP TABLE ${quoted(copy)} ON COMMIT DROP AS TABLE ${quoted(name)}`);
+    before.set(name, copy);
+  }
+  return before;
+}
+
+export async function checkExistingRows(client: Pick<PoolClient, "query">, before: ReadonlyMap<string, string>): Promise<void> {
+  for (const [name, copy] of before) {
+    // biome-ignore lint/performance/noAwaitInLoops: stop at the first table whose original rows changed.
+    const missing = await client.query(`SELECT 1 FROM (TABLE ${quoted(copy)} EXCEPT ALL TABLE ${quoted(name)}) AS missing LIMIT 1`);
+    if (missing.rows.length) throw new Error(name + ": an existing row changed or disappeared. The move was undone.");
+  }
+}
+
 /** Rows per read: few where one value can be large, because a whole read is held in memory. */
 function rowsPerRead(columns: readonly ColumnMeta[]): number {
   if (columns.some((column) => column.bytea)) {
@@ -43,10 +66,12 @@ async function* targetTuples(
   client: Pick<PoolClient, "query">,
   table: string,
   columns: readonly ColumnMeta[],
-  jsonb: readonly boolean[]
+  jsonb: readonly boolean[],
+  before?: string
 ): AsyncGenerator<CompareRow> {
   const list = columns.map((column) => `${quoted(column.name)}${column.jsonb ? "::text" : ""} AS ${quoted(column.name)}`);
-  await client.query(`DECLARE ${CURSOR} NO SCROLL CURSOR FOR SELECT ${list.join(", ")} FROM ${quoted(table)}`);
+  const moved = before ? `(TABLE ${quoted(table)} EXCEPT ALL TABLE ${quoted(before)}) AS moved` : quoted(table);
+  await client.query(`DECLARE ${CURSOR} NO SCROLL CURSOR FOR SELECT ${list.join(", ")} FROM ${moved}`);
   const read = `FETCH ${rowsPerRead(columns)} FROM ${CURSOR}`;
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: a cursor is read in order.
@@ -70,12 +95,13 @@ export function compareMovedTable(
   table: string,
   columns: readonly ColumnMeta[],
   sourceBatches: Iterable<readonly Record<string, RawValue>[]>,
-  transform: (row: Record<string, RawValue>) => RawValue[]
+  transform: (row: Record<string, RawValue>) => RawValue[],
+  before?: string
 ): Promise<TableComparison> {
   const jsonb = columns.map((column) => column.jsonb);
   return compareTableContents(
     sourceTuples(sourceBatches, transform, jsonb),
-    targetTuples(client, table, columns, jsonb),
+    targetTuples(client, table, columns, jsonb, before),
     columns
   );
 }

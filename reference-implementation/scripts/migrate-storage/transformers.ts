@@ -32,6 +32,7 @@ type ColumnMetaLike = Partial<ColumnMeta> & { tableName?: string };
 export type JsonbPolicy = "strict" | "migrate-to-blobs";
 interface RowContext {
   connectorId: string;
+  connectorInstanceId: string;
   recordKey: string;
   stream: string;
 }
@@ -42,6 +43,7 @@ export interface Extraction {
   blob_id: string;
   bytes: Buffer;
   connector_id: string;
+  connector_instance_id: string;
   json_path: string;
   reason: string;
   record_key: string;
@@ -93,7 +95,7 @@ let jsonbNulPolicy: JsonbPolicy = "strict";
 let currentRowContext: RowContext | null = null;
 
 // Caller-supplied callback that persists an extraction. Signature:
-//   onExtraction({ connector_id, stream, record_key, json_path,
+//   onExtraction({ connector_id, connector_instance_id, stream, record_key, json_path,
 //                  sha256, blob_id, size_bytes, reason, bytes })
 // The callback is responsible for inserting into blobs + blob_bindings
 // and writing the ledger line. May be sync or async (we don't await it
@@ -130,7 +132,7 @@ export function setExtractionSink(sink: ((extraction: Extraction) => void) | nul
 }
 
 /**
- * Set the per-row context (connector_id, stream, record_key) so
+ * Set the per-row context (connector_id, connector_instance_id, stream, record_key) so
  * extractions can be tagged with the correct binding tuple. Cleared
  * automatically at the end of each row transform.
  *
@@ -302,6 +304,9 @@ function handleForbiddenString(
         "Use --jsonb-nul-policy=migrate-to-blobs to extract legacy binary leaves to the blobs table."
     );
   }
+  if (extractionSink && !currentRowContext) {
+    throw new Error("Cannot attach binary text to a row without a record identity.");
+  }
   const bytes = Buffer.from(value, "utf8");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const extraction = {
@@ -319,6 +324,7 @@ function handleForbiddenString(
   if (extractionSink && currentRowContext) {
     extractionSink({
       connector_id: currentRowContext.connectorId,
+      connector_instance_id: currentRowContext.connectorInstanceId,
       record_key: currentRowContext.recordKey,
       stream: currentRowContext.stream,
       ...extraction,
@@ -350,7 +356,8 @@ function applyNulPolicyToValue(value: JsonValue, ctx: PolicyContext): JsonValue 
   }
 
   if (typeof value === "object") {
-    const result: { [key: string]: JsonValue } = {};
+    if (exactJson.isRawJSON(value)) return value;
+    const result: { [key: string]: JsonValue } = Object.create(null);
     for (const key in value) {
       if (Object.hasOwn(value, key)) {
         const child = value[key];
@@ -372,7 +379,6 @@ function applyNulPolicyToValue(value: JsonValue, ctx: PolicyContext): JsonValue 
 /**
  * Coerce a value to JSONB.
  * Accepts: plain object, JSON string, null, or undefined.
- * Empty string "" treated as null (SQLite artifact).
  * Returns: plain object/array or null.
  *
  * Postgres JSONB does not allow NUL bytes (U+0000) in text values.
@@ -386,7 +392,7 @@ function applyNulPolicyToValue(value: JsonValue, ctx: PolicyContext): JsonValue 
  * @throws {Error} If value is not parseable JSON
  */
 export function coerceJsonb(value: RawValue, columnMeta?: ColumnMetaLike): JsonValue | null {
-  if (value === null || value === undefined || value === "") {
+  if (value === null || value === undefined) {
     return null;
   }
   return coerceParsedJsonb(value, columnMeta).handled;
@@ -397,10 +403,10 @@ export function coerceJsonb(value: RawValue, columnMeta?: ColumnMetaLike): JsonV
  * the object "{}") and a parsed number may have lost digits, so JSON that needs no change is sent as it was stored.
  */
 export function coerceJsonbText(value: RawValue, columnMeta?: ColumnMetaLike): string | null {
-  if (value === null || value === undefined || value === "") {
+  if (value === null || value === undefined) {
     return null;
   }
-  const { handled, parsed } = coerceParsedJsonb(value, columnMeta);
+  const { handled, parsed } = coerceParsedJsonb(value, columnMeta, true);
   if (handled === parsed && typeof value === "string") {
     return value;
   }
@@ -408,9 +414,13 @@ export function coerceJsonbText(value: RawValue, columnMeta?: ColumnMetaLike): s
   return handled === null ? null : JSON.stringify(handled);
 }
 
+// Only a document we rewrite needs its number tokens back. Parsing them as JS numbers can lose digits or yield Infinity.
+const exactJson = JSON as unknown as { rawJSON(text: string): JsonValue; isRawJSON(value: unknown): boolean };
+
 function coerceParsedJsonb(
   value: Exclude<RawValue, null | undefined>,
-  columnMeta?: ColumnMetaLike
+  columnMeta?: ColumnMetaLike,
+  preserveNumbers = false
 ): { handled: JsonValue; parsed: JsonValue } {
   let parsed: JsonValue;
 
@@ -440,6 +450,13 @@ function coerceParsedJsonb(
     return { handled: parsed, parsed };
   }
 
+  if (preserveNumbers && typeof value === "string" && jsonbNulPolicy === "migrate-to-blobs") {
+    parsed = JSON.parse(value, (_key, item: unknown, context?: { source?: string }) => {
+      if (typeof item !== "number") return item;
+      if (!context?.source) throw new Error("Cannot preserve JSON numbers during binary extraction on this runtime.");
+      return exactJson.rawJSON(context.source);
+    });
+  }
   const rowState: RowState = { hasExtraction: false };
   const ctx = {
     columnName: columnMeta?.name || "unknown",
@@ -490,37 +507,11 @@ function structureContainsForbidden(value: JsonValue): boolean {
   return false;
 }
 
-/**
- * Coerce a value to BYTEA.
- * Accepts: Buffer, base64 string, or null.
- * If string, treat as base64 and decode to Buffer.
- *
- * @param {*} value - Raw value from SQLite
- * @param {object} [columnMeta] - Column metadata (name, type)
- * @returns {Buffer|null}
- * @throws {Error} If value is not a valid base64 string or Buffer
- */
+/** SQLite BLOBs arrive as buffers. A text value has no declared binary encoding. */
 export function coerceBytea(value: RawValue, columnMeta?: ColumnMetaLike): Buffer | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-
-  if (Buffer.isBuffer(value)) {
-    return value;
-  }
-
-  if (typeof value === "string") {
-    try {
-      return Buffer.from(value, "base64");
-    } catch (err) {
-      const colName = columnMeta?.name || "unknown";
-      const sample = value.slice(0, 80);
-      throw new Error(`coerceBytea: invalid base64 in column "${colName}": ${sample}`, { cause: err });
-    }
-  }
-
-  const colName = columnMeta?.name || "unknown";
-  throw new Error(`coerceBytea: expected Buffer or base64 string in column "${colName}", got ${typeof value}`);
+  if (value === null || value === undefined) return null;
+  if (Buffer.isBuffer(value)) return value;
+  throw new Error('coerceBytea: expected Buffer in column "' + (columnMeta?.name ?? "unknown") + '", got ' + typeof value);
 }
 
 /**
@@ -809,12 +800,11 @@ export function buildRowTransformer(
 
   // For tables that produce blob-binding extractions, expose the
   // per-row context so coerceJsonb can tag each extraction with
-  // (connector_id, stream, record_key). `records` is the canonical
+  // (connector_id, connector_instance_id, stream, record_key). `records` is the canonical
   // current state; `record_changes` is the version-history mirror.
   // Both have the binding tuple; both can contain U+0000 in record_json.
   // Other JSONB columns elsewhere in the schema (manifests, oauth
-  // metadata, scheduler state, etc.) do not have a (connector_id,
-  // stream, record_key) shape; strict policy surfaces each surprise loudly.
+  // metadata, scheduler state, etc.) do not have a record identity; strict policy surfaces each surprise loudly.
   const exposesRowBinding = tableName === "records" || tableName === "record_changes";
 
   function transformValue(sqliteRow: Record<string, RawValue>, column: ColumnMeta, index: number): RawValue {
@@ -842,6 +832,7 @@ export function buildRowTransformer(
     if (exposesRowBinding) {
       setCurrentRowContext({
         connectorId: requiredText(sqliteRow.connector_id, "connector_id"),
+        connectorInstanceId: requiredText(sqliteRow.connector_instance_id, "connector_instance_id"),
         recordKey: requiredText(sqliteRow.record_key, "record_key"),
         stream: requiredText(sqliteRow.stream, "stream"),
       });

@@ -389,6 +389,9 @@ test("an existing row is checked alongside a different newly moved row", options
     assert.match(refused.output, /connectors.*existing row/);
     assert.deepEqual((await query(url, "SELECT manifest FROM connectors")).rows, [{ manifest: {} }]);
     await query(url, "DROP TRIGGER change_existing ON connectors");
+    // Clear the read-only move’s SQLite side files before retrying, as the server would.
+    initDb(path);
+    closeDb();
     const result = await start(path, url, "--allow-non-empty").done;
     assert.equal(result.code, 0, result.output.slice(-1200));
     assert.deepEqual((await query(url, "SELECT count(*)::int AS n FROM connectors")).rows, [{ n: ROWS + 1 }]);
