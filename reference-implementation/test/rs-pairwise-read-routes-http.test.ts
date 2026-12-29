@@ -93,3 +93,27 @@ test("a text window says when the searched text is not there, and which rule a w
 		assert.equal(errorOf(reply.body).message, message);
 	}
 });
+
+test("an app's saved link may repeat its connector but cannot silently name a different one", async (t) => {
+	const fx = await makeFixture(t, { withBlobStream: true });
+	const matching = await fx.client(`/v1/streams/top_artists/records?connector_id=${CONNECTOR_ID}`);
+	assert.equal(matching.status, 200, matching.text);
+	for (const path of [
+		"/v1/streams",
+		"/v1/connectors",
+		"/v1/schema",
+		"/v1/streams/top_artists",
+		"/v1/streams/top_artists/records",
+		`/v1/streams/top_artists/records/shared?instance_id=${CLIENT_A}`,
+		`/v1/streams/top_artists/records/shared/field-window?field=name&instance_id=${CLIENT_A}`,
+		"/v1/streams/top_artists/aggregate?metric=count",
+		`/v1/blobs/missing?instance_id=${CLIENT_A}`,
+	]) {
+		const reply = await fx.client(`${path}${path.includes("?") ? "&" : "?"}connector_id=other-source`);
+		assert.equal(reply.status, 400, path);
+		const error = reply.body.error as { code: string; param: string };
+		assert.equal(error.code, "invalid_request", path);
+		assert.equal(error.param, "connector_id", path);
+		assert.ok(!Object.hasOwn(reply.body, "data"), path);
+	}
+});
