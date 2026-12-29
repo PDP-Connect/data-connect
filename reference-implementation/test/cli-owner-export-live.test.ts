@@ -79,6 +79,8 @@ const isPageOf = (path: string, kind: string) => path.startsWith(`/v1/streams/${
 
 test("everything of every connection is written, and the numbers agree with the server's own", async (t) => {
   const { dir } = await setUp(t);
+  const literal = { id: "made-up-0", name: "Made up 0", ["__proto__"]: { nested: [{ ["__proto__"]: "kept" }] } };
+  await put(INTERNAL_A, "parents", literal.id, literal);
   const run = await runExport(dir, "all");
   assert.equal(run.code, 0, run.stdout + run.stderr);
   assert.ok(run.contents?.complete);
@@ -91,6 +93,7 @@ test("everything of every connection is written, and the numbers agree with the 
   assert.equal(parents?.on_server, MANY + 1);
   const rows = await lines(join(run.to, parents?.path as string));
   assert.deepEqual(new Set(rows.map((row) => row.id)), new Set(["parent-a", ...Array.from({ length: MANY }, (_, n) => `made-up-${n}`)]));
+  assert.deepEqual(rows.find((row) => row.id === literal.id)?.data, literal);
   // Equal keys in two connections are two records, each in the files of its own connection.
   for (const [id, name] of [[INTERNAL_A, "application A"], [INTERNAL_B, "application B"]] as const) {
     const artists = of(id)?.kinds.find((kind) => kind.kind === "top_artists");

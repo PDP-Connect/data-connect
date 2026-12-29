@@ -4992,6 +4992,73 @@ async function runOtherRecordsUsableAfterUpdateOracle(driver: Driver): Promise<v
   assert.deepEqual(told, [1, 2, 3], "each record is announced once");
 }
 
+async function runLiteralFieldOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "literal-field");
+  const key = "literal-field";
+  const make = (value: number) => deviceRecord(key, "unchanged", {
+    fields: { ["__proto__"]: { value }, nested: [{ ["__proto__"]: null }] },
+  });
+  const first = make(1);
+  const legacy = batch(device, nextId("legacy"), [first]);
+  legacy.body_hash = bodyHash([deviceRecord(key, "unchanged", { fields: { nested: [{}] } })]);
+  const response = await driver.ingest(device, legacy);
+  assert.equal(response.status, 201, JSON.stringify(response.body));
+  assert.deepEqual((await driver.record(device.connector_instance_id, key))?.record_json, first.data);
+
+  const second = make(2);
+  const request = batch(device, nextId("full"), [second], 2);
+  const changed = await driver.ingest(device, request);
+  assert.equal(changed.status, 201, JSON.stringify(changed.body));
+  assert.equal(await driver.changes(device.connector_instance_id, key), 2);
+  assert.deepEqual((await driver.record(device.connector_instance_id, key))?.record_json, second.data);
+
+  const bad = { ...request, batch_id: nextId("other"), records: [deviceRecord(key, "different")] };
+  assert.equal((await driver.ingest(device, bad)).status, 400);
+  const client = new LocalDeviceClient({
+    baseUrl: driver.asUrl, deviceId: device.device_id, deviceToken: device.device_token,
+  });
+  const state = await client.getSourceInstanceState({ sourceInstanceId: device.source_instance_id });
+  assert.ok(state.protocol_capabilities?.includes("LITERAL_PROTO_FIELD"));
+}
+
+async function runLiteralCollectorOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "literal-collector");
+  const dir = await mkdtemp(join(tmpdir(), "pdpp-literal-"));
+  try {
+    const key = "literal-collected";
+    const script = join(dir, "source.mjs");
+    const collect = async (value: number) => {
+      const message = directRecord(key, "unchanged", {
+        fields: { ["__proto__"]: { value }, nested: [{ ["__proto__"]: false }] },
+      });
+      const lines = [
+        { type: "RECORD", ...message },
+        { type: "DONE", status: "succeeded", records_emitted: 1 },
+      ].map((line) => JSON.stringify(line)).join("\n");
+      await writeFile(script, `process.stdin.once("data", () => console.log(${JSON.stringify(lines)}));`);
+      const result = await runCollectorConnector({
+        baseUrl: driver.asUrl,
+        connector: {
+          args: [script], command: "node", connector_id: device.connector_id,
+          protocol_capabilities: [], runtime_requirements: { bindings: {} }, streams: ["messages"],
+        },
+        deviceId: device.device_id,
+        deviceToken: device.device_token,
+        executionRoot: await realpath(dir),
+        queuePath: join(dir, "outbox.sqlite"),
+        sourceInstanceId: device.source_instance_id,
+      });
+      assert.equal(result.done?.status, "succeeded");
+      assert.deepEqual((await driver.record(device.connector_instance_id, key))?.record_json, message.data);
+    };
+    await collect(1);
+    await collect(2);
+    assert.equal(await driver.changes(device.connector_instance_id, key), 2);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+}
+
 const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["phase fault/resume matrix", runPhaseFaultMatrix],
   ["full durable prefix settles under an expired deadline", runFullPrefixDeadlineOracle],
@@ -5007,6 +5074,8 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["a damaged record in a long batch", runGroupDamagedRecordOracle],
   ["an append-only stream in a long batch", runGroupAppendOnlyOracle],
   ["words over the limit are found at once and meanings after a sweep", runSearchBacklogOracle],
+  ["a literal __proto__ field survives both batch formats", runLiteralFieldOracle],
+  ["the collector delivers a change to only __proto__", runLiteralCollectorOracle],
   ["text the database cannot hold", runUnstorableTextOracle],
   ["one refused record does not stop its neighbours", runRefusedRecordOracle],
   ["an update makes more records of a half saved batch usable", runMoreRecordsUsableAfterUpdateOracle],

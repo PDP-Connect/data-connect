@@ -62,6 +62,7 @@ function notesStream(): JsonObject {
         id: { type: "string" },
         kind: { type: "string" },
         secret: { type: "string" },
+        ["__proto__"]: { type: "string" },
         title: { type: "string" },
       },
       required: ["id", "kind"],
@@ -402,7 +403,7 @@ async function runScenario(backend: Backend): Promise<void> {
     const storageTarget = { connector_id: connectorKey, connector_instance_id: connectorInstanceId };
     for (const id of ["n1", "n2"]) {
       await ingestRecord(storageTarget, {
-        data: { id, kind: "note", secret: `hidden-${id}`, title: `Title ${id}` },
+        data: { id, kind: "note", secret: `hidden-${id}`, title: `Title ${id}`, ["__proto__"]: `literal-${id}` },
         key: id,
         stream: "notes",
       });
@@ -411,6 +412,12 @@ async function runScenario(backend: Backend): Promise<void> {
     const clientToken = await approveClientGrant(asUrl, sourceId);
     await assertReadQueryKeys(asUrl, rsUrl, ownerToken);
     await assertReadQueryKeys(asUrl, rsUrl, clientToken);
+    const literal = await fetchJson(`${rsUrl}/v1/streams/notes/records?fields=__proto__`, bearer(ownerToken));
+    assert.equal(literal.status, 200, JSON.stringify(literal.body));
+    assert.equal(literal.body.data.length, 2);
+    for (const { data } of literal.body.data) {
+      assert.equal(data["__proto__"], `literal-${data.id}`);
+    }
     await assertLegalReadEncodings(rsUrl, ownerToken, connectorInstanceId);
     await assertLegalReadEncodings(rsUrl, clientToken, connectorInstanceId);
 
@@ -423,7 +430,7 @@ async function runScenario(backend: Backend): Promise<void> {
     }
     const ownerFull = await fetchJson(`${rsUrl}/v1/streams/notes/records`, bearer(ownerToken));
     assert.equal(ownerFull.status, 200);
-    assert.deepEqual(Object.keys(ownerFull.body.data[0].data).sort(), ["id", "kind", "secret", "title"]);
+    assert.deepEqual(Object.keys(ownerFull.body.data[0].data).sort(), ["__proto__", "id", "kind", "secret", "title"]);
 
     // Client sparse reads carry the grant's frozen required fields, and nothing outside the grant.
     const clientSparse = await fetchJson(`${rsUrl}/v1/streams/notes/records?fields=title`, bearer(clientToken));
