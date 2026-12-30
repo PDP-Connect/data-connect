@@ -43,6 +43,7 @@ import { readShippedManifests } from "../shipped-manifests.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorResponse, sendActorRequest } from "./actors.ts";
+import { isConnectionFileUploadRoute, seedConnectionFileUpload, withUploadTestKey } from "./connection-file-upload.ts";
 import { type MarkReport, markPerson, scannedColumns } from "./marking.ts";
 import { changedTables, hashPersonRows } from "./row-fingerprint.ts";
 import {
@@ -1880,7 +1881,9 @@ export async function driveRoutes(
 				: SESSION_ENDING.test(key)
 					? 10
 					: 0) +
-		(({ DELETE: 3, GET: 0, POST: 1 } as Record<string, number>)[
+		// The upload controls register a connector and create sources. Run them
+		// after the ordinary catalog and source controls, before sessions end.
+		(isConnectionFileUploadRoute(key.split(" ")[2] ?? "") ? 4 : ({ DELETE: 3, GET: 0, POST: 1 } as Record<string, number>)[
 			key.split(" ")[1] as string
 		] ?? 2);
 	const ordered = [...keys].sort((x, y) => rank(x) - rank(y));
@@ -1918,7 +1921,14 @@ export async function driveRoutes(
 		// The wrong-code budget is what these routes are for, not what the replay measures: each route and its
 		// unknown-id twin start from an empty window, so the sixth guess of a whole replay is not read as a leak.
 		if (/^AS (GET|POST) \/device(\/|$)/.test(key)) await db.run("DELETE FROM owner_device_code_guesses");
-		const request = build(key, world, targets);
+		const [, method, template] = key.split(" ") as [string, string, string];
+		const fileUpload = isConnectionFileUploadRoute(template) ? await seedConnectionFileUpload(world, "A", template, method) : undefined;
+		const request = fileUpload ? {
+			listener: "AS" as const, credential: "session" as const, method, path: fileUpload.path(),
+			headers: fileUpload.init.headers ?? {}, ...(fileUpload.init.body === undefined ? {} : { body: fileUpload.init.body }),
+		} : build(key, world, targets);
+		const uploadBefore = await fileUpload?.snapshot();
+		const uploadKey = <T,>(send: () => Promise<T>) => fileUpload ? withUploadTestKey(send) : send();
 		const mutating = request.method !== "GET";
 		const before = mutating ? await snapshotA() : "";
 		// A previous canonical write may be acknowledged before its index work
@@ -1947,7 +1957,7 @@ export async function driveRoutes(
 			} else if (name !== undefined) unobserved.push(name);
 			return undefined;
 		};
-		const response = await leg(undefined, (signal) =>
+		const response = await leg(undefined, (signal) => uploadKey(() =>
 			callerB.send(
 				request.listener,
 				request.path,
@@ -1959,7 +1969,7 @@ export async function driveRoutes(
 				},
 				credentialOf(request),
 			),
-		);
+		));
 		if (halted !== undefined) {
 			out.set(key, notJudged("timeout"));
 			continue;
@@ -1972,7 +1982,7 @@ export async function driveRoutes(
 					body: request.body,
 					key,
 					method: request.method,
-					needles: targets.needlesA,
+					needles: [...targets.needlesA, ...(fileUpload?.needles ?? [])],
 					path: request.path,
 					status: response.status,
 				})
@@ -1981,7 +1991,7 @@ export async function driveRoutes(
 			callerB.password = NEW_B_PASSWORD;
 		// The same request with every id of A's replaced by one that names nothing.
 		const carried = request.path + JSON.stringify(request.body ?? "");
-		const named = namedIds(targets, carried);
+		const named = namedIds(targets, carried).concat(fileUpload?.needles.filter((needle) => request.path.includes(needle)) ?? []);
 		// A route keyed by a URI in its body (the agent-connect registration) names A's request there.
 		const bodyKeyed = JSON.stringify(request.body ?? "").includes(world.people.A.pendingConsent.requestUri);
 		// A request that carries parameters or a body but none of A's ids has no unknown-id twin:
@@ -1991,7 +2001,7 @@ export async function driveRoutes(
 		let unknownStatus: number | undefined;
 		if (response && named.length > 0) {
 			const swap = (text: string) => swapIds(text, named);
-			const unknownResponse = await leg("unknown", (signal) =>
+			const unknownResponse = await leg("unknown", (signal) => uploadKey(() =>
 				callerB.send(
 					request.listener,
 					swap(request.path),
@@ -2005,7 +2015,7 @@ export async function driveRoutes(
 					},
 					credentialOf(request),
 				),
-			);
+			));
 			if (unknownResponse) {
 				unknownStatus = unknownResponse.status;
 				differsFromUnknown =
@@ -2059,17 +2069,22 @@ export async function driveRoutes(
 		let exactUnpinned: readonly string[] | undefined;
 		let ownSawB: string[] = [];
 		let adminStatus: number | undefined;
-		if (response && request.method === "GET") {
-			const own = await leg("own", (signal) =>
+		if (fileUpload) {
+			const uploadAfter = await fileUpload.snapshot();
+			changedA ||= JSON.stringify(uploadBefore) !== JSON.stringify(uploadAfter);
+		}
+		if (response && (request.method === "GET" || fileUpload)) {
+			const own = await leg("own", (signal) => uploadKey(() =>
 				callerA.send(
 					request.listener,
 					request.path,
-					{ headers: request.headers, method: "GET", signal },
+					{ headers: request.headers, method: request.method, ...(request.body === undefined ? {} : { body: request.body }), signal },
 					credentialOf(request),
 				),
-			);
+			));
 			if (own) {
 				ownStatus = own.status;
+				if (fileUpload && ok(own.status)) await fileUpload.checkControl(own);
 				// A route that holds the caller's own settings, inventory, revision or counts is judged on the whole answer:
 				// B's answer must be exactly what B is owed, read from the seeded rows and never from the route under test.
 				const spec = EXACT_ANSWER[key];
@@ -2195,7 +2210,7 @@ export async function driveRoutes(
  * must say `cannot_drive`, or the request must be fixed.
  */
 export function judge(cls: RouteClass, key: string, seen: Observation): Judgement {
-	const method = key.split(" ")[1];
+	const [, method, template] = key.split(" ");
 	// What was found counts first, whatever the class and whatever else went unobserved:
 	// A's name in an answer, or a change to A's state, is a leak even when a later
 	// control leg failed or B's own answer never arrived.
@@ -2283,7 +2298,7 @@ export function judge(cls: RouteClass, key: string, seen: Observation): Judgemen
 			detail: `B's request naming A's id answered ${seen.status}; the same request naming an id that names nothing answered ${seen.unknownStatus}`,
 			kind: "leak",
 		};
-	if (method === "GET" && seen.ownStatus !== undefined && !ok(seen.ownStatus))
+	if ((method === "GET" || isConnectionFileUploadRoute(template ?? "")) && seen.ownStatus !== undefined && !ok(seen.ownStatus))
 		return { detail: `A's own control answers ${seen.ownStatus}`, kind: "undriven" };
 	// A route keyed by a URI the caller holds cannot answer by who the caller is. B's answer for A's
 	// pending request URI equal to its answer for one that names nothing shows B learned nothing from it.

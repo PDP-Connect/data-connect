@@ -4,12 +4,14 @@
 import { ConnectionFileUploadError, CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadFile, type ConnectionUploadOwner, type createConnectionFileUploads } from "../connection-file-uploads.ts";
 import type { ConnectorManifestLike } from "../connection-setup-plan.ts";
 import { staticSecretFileUploadFromManifest } from "../connection-file-upload-setup.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import { isRecoveredFragmentBinding } from "../recovered-fragment.ts";
 import { PDPP_MANUAL_UPLOAD_STREAM_CONTENT_TYPE } from "../transport.ts";
 import { assertRouteGuards, type MiddlewareHandler, type PdppErrorFn, type RouteArg } from "./_route-contract.ts";
 
 type UploadSetup = NonNullable<ReturnType<typeof staticSecretFileUploadFromManifest>>;
 interface Request {
+  readonly readAuthority?: ReadAuthority;
   readonly params: Readonly<Record<string, string>>;
   readonly query?: Readonly<Record<string, unknown>>;
   readonly body?: unknown;
@@ -27,7 +29,6 @@ interface App {
 
 interface Context {
   readonly uploads: ReturnType<typeof createConnectionFileUploads>;
-  readonly getOwnerSubjectId: (req: Request) => string;
   readonly requireOwnerSession: MiddlewareHandler;
   readonly requireReadAuthority: MiddlewareHandler;
   readonly getConnection: (id: string, subject: string) => Promise<{ connectorId: string; status: string; sourceBinding?: unknown } | null>;
@@ -99,8 +100,12 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
   const withOwner = (action: (req: Request, owner: ConnectionUploadOwner, setup: UploadSetup, status: string) => Promise<unknown>): Handler =>
     async (req, res) => {
       try {
+        if (req.readAuthority?.access !== "own_data") {
+          ctx.pdppError(res, 403, "permission_error", "Owner session required");
+          return;
+        }
         const connectionId = req.params.connectionId ?? "";
-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
+        const ownerSubjectId = ownDataOwner(req);
         const target = await ctx.getConnection(connectionId, ownerSubjectId);
         if (!target || !["draft", "active", "paused"].includes(target.status) || isRecoveredFragmentBinding(target.sourceBinding) || record(target.sourceBinding).kind === "provider_auth_account") {
           throw new ConnectionFileUploadError(404, "upload_source_not_found", "This source is unavailable for uploads.");

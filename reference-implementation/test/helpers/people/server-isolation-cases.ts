@@ -25,6 +25,7 @@ import { createConsentChallengeStore } from "../../../server/stores/consent-chal
 import { createOwnerShowOnTodayStore } from "../../../server/stores/owner-show-on-today-store.ts";
 import { createSchedulerStore } from "../../../server/stores/scheduler-store.ts";
 import { type ActorRequest, type ActorResponse, actAs, credentialActor, personActor, sendActorRequest } from "./actors.ts";
+import { type ConnectionFileUploadFixture, isConnectionFileUploadRoute, seedConnectionFileUpload, withUploadTestKey } from "./connection-file-upload.ts";
 import { proveGroupControl } from "./group-proofs/index.ts";
 import { containsTarget, normalizeReply, sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
@@ -156,6 +157,7 @@ export function routeFamily(key: string): string {
 interface Targets {
   readonly ids: Record<string, string>;
   readonly needles: readonly string[];
+  readonly fileUpload?: ConnectionFileUploadFixture;
 }
 
 function stringField(value: unknown, key: string): string {
@@ -166,6 +168,10 @@ function stringField(value: unknown, key: string): string {
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Independent fixture recipes stay beside the route-family dispatch; splitting them by a score obscures which real target each family receives.
 async function targets(world: PeopleWorld, personId: PersonId, template: string, method: string): Promise<Targets> {
+  if (isConnectionFileUploadRoute(template)) {
+    const fileUpload = await seedConnectionFileUpload(world, personId, template, method);
+    return { ids: { connectionId: fileUpload.connectionId, uploadId: fileUpload.uploadId }, needles: fileUpload.needles, fileUpload };
+  }
   const p = world.people[personId];
   const client = actAs(world, personActor(world, personId));
   const ids: Record<string, string> = {
@@ -483,7 +489,8 @@ function request(
   method: string,
   p: Person,
   ids: Record<string, string>,
-  unknown: boolean
+  unknown: boolean,
+  fileUpload?: ConnectionFileUploadFixture,
 ): {
   path: string;
   init: ActorRequest;
@@ -498,6 +505,7 @@ function request(
     selectors.push(resolved);
     return resolved;
   };
+  if (fileUpload) return { path: fileUpload.path(select), init: fileUpload.init, selectors };
   const value = (name: string) => {
     const real = ids[name];
     assert.ok(real, `${template}: no real target for :${name}`);
@@ -979,16 +987,16 @@ export async function runIsolationRow(
   );
   const other = await targets(world, otherPersonId, template, method);
   const own = await targets(world, ownPersonId, template, method);
-  let foreignRequest = request(template, method, world.people[otherPersonId], other.ids, false);
+  let foreignRequest = request(template, method, world.people[otherPersonId], other.ids, false, other.fileUpload);
   if (key === "RS POST /v1/owner/show-on-today") {
     // The member can only change their own preference. Use B's connection as
     // input; A's seeded connection is never supplied to the route.
     foreignRequest = request(template, method, ownPerson, own.ids, false);
   }
   const absentRequest = foreignRequest.selectors.length
-    ? request(template, method, world.people[otherPersonId], other.ids, true)
+    ? request(template, method, world.people[otherPersonId], other.ids, true, other.fileUpload)
     : null;
-  const ownRequest = request(template, method, ownPerson, own.ids, false);
+  const ownRequest = request(template, method, ownPerson, own.ids, false, own.fileUpload);
   const connectorAction = listener === "RS" && [
     "/v1/owner/connectors/:connectorId",
     "/v1/owner/connectors/:connectorId/pause",
@@ -1007,12 +1015,17 @@ export async function runIsolationRow(
       const cookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
       return a.as(selected.path, { ...selected.init, headers: { ...selected.init.headers, Cookie: cookie } });
     }
-    return (listener === "RS" ? a.rs : a.as)(selected.path, selected.init);
+    const call = () => (listener === "RS" ? a.rs : a.as)(selected.path, selected.init);
+    return own.fileUpload ? withUploadTestKey(call) : call();
   }
   // Repeating the same operation can mint a new token or change state.
   // For requests without a selector, scan one response for B's seeded data.
+  const foreignUploadBefore = await other.fileUpload?.snapshot();
   const absent = absentRequest ? await send(absentRequest) : null;
   const foreign = await send(foreignRequest);
+  if (other.fileUpload) {
+    assert.deepEqual(await other.fileUpload.snapshot(), foreignUploadBefore, "the cross-person request must leave the file set unchanged");
+  }
   if (process.env.PEOPLE_ISOLATION_DEBUG && key === "RS POST /v1/owner/connectors/:connectorId/run") {
     console.log("GROUP6_RUN_RESPONSE", JSON.stringify(foreign.body));
   }
@@ -1042,7 +1055,7 @@ export async function runIsolationRow(
     { own: ownRecordCount, shared: recordCount },
     foreignRequest.init.body
   );
-  if (!finding && foreign.status === 401 && mine.status === 401 && CREDENTIAL_REFUSAL.test(foreign.text)) {
+  if (!own.fileUpload && !finding && foreign.status === 401 && mine.status === 401 && CREDENTIAL_REFUSAL.test(foreign.text)) {
     return {
       family,
       key,
@@ -1057,6 +1070,12 @@ export async function runIsolationRow(
       console.log("ISOLATION_DIFF", key, JSON.stringify({ absent: absent?.body, foreign: foreign.body, mine: mine.body }));
     }
     return { family, key, leak: finding.leak, reason: `${finding.reason}; ${target}`, result: "red", statuses };
+  }
+  if (own.fileUpload) {
+    await own.fileUpload.checkControl(mine);
+    assert.equal(foreign.status, 404, "the other person's upload must be refused");
+    assert.equal(absent?.status, 404, "the missing upload must be refused the same way");
+    return { family, key, reason: `the owner used a real file set; ${target}`, result: "green", statuses };
   }
   const controlProof = await proveOwnControl(key, mine, absent, own, other, ownRequest, ownPerson);
   if (controlProof) {

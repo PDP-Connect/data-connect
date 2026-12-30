@@ -3331,7 +3331,7 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
   };
 }
 
-function manualUploadBaseDirectory(dbPath: string): string {
+export function manualUploadBaseDirectory(dbPath: string): string {
   return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
 }
 
@@ -7704,7 +7704,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     mountRefConnectionFileUpload(app, {
       getConnection: async (id: string, subject: string) => createRequestConnectorInstanceStore().getForOwner(id, subject),
       getManifest: (id: string) => findRegisteredConnectorManifest(id),
-      getOwnerSubjectId,
       handleError,
       pdppError,
       requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -11520,13 +11519,12 @@ async function startServerOwned(
     controller,
     logger,
     ownerSubjectId: ownerAuthSubjectId,
-    resolveRunFileEnv: buildControllerStaticSecretRunEnvResolver(connectionUploads(importBaseDir), true),
     runtimeContext,
     schedulerClearInterval: opts.schedulerClearInterval,
     schedulerSetInterval: opts.schedulerSetInterval,
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
-  });
+  }, buildControllerStaticSecretRunEnvResolver(connectionUploads(importBaseDir), true));
   const startingScheduler = schedulerManager;
   owner.own("scheduler", () => startingScheduler.stop());
   await startingScheduler.start();
@@ -12228,7 +12226,6 @@ export function createReferenceSchedulerManager({
   schedulerStore = getDefaultSchedulerStore(),
   connectorPathResolver = resolveActiveInstallFirstConnectorPath,
   ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,
-  resolveRunFileEnv,
   schedulerClearInterval,
   schedulerSetInterval,
   webPushConfig = resolveWebPushConfig(),
@@ -12251,12 +12248,11 @@ export function createReferenceSchedulerManager({
     opts?: Record<string, unknown>
   ) => string | null | Promise<string | null>;
   ownerSubjectId?: string;
-  resolveRunFileEnv?: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv;
   schedulerClearInterval?: ServerOpts["schedulerClearInterval"];
   schedulerSetInterval?: ServerOpts["schedulerSetInterval"];
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
-}) {
+}, resolveRunFileEnv?: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv) {
 
   type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
   const directRunCancellations = new Map<string, ScheduledRun>();
