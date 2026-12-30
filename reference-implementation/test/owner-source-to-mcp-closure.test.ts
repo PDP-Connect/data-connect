@@ -9,7 +9,7 @@ import { buildLocalDeviceIngestBatchRequest } from "@pdpp/collector-runtime/loca
 import { readSampleRecord } from "@pdpp/polyfill-connectors/fixture-samples";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
-import { startServer } from "../server/index.ts";
+import { startServerWithPrivateUploads } from "./helpers/private-upload-server.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
@@ -22,7 +22,6 @@ const FIXTURE_TIME = "2026-08-06T12:00:00.000Z";
 const CSRF_FIELD_RE = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const CLOSURE_MCP_MISSING_RE = /scoped MCP must read exactly the newly accepted fixture record/;
 
-type StartedServer = Awaited<ReturnType<typeof startServer>>;
 type JsonRecord = Record<string, unknown>;
 
 interface JsonResponse {
@@ -148,18 +147,8 @@ function permissiveCredentialProber() {
   });
 }
 
-async function closeServer(server: StartedServer): Promise<void> {
-  server.schedulerManager?.stop?.();
-  (server.asServer as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
-  (server.rsServer as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
-}
-
-function startClosureServer(): Promise<StartedServer> {
-  return startServer({
+function startClosureServer() {
+  return startServerWithPrivateUploads({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
     dbPath: ":memory:",
@@ -477,7 +466,7 @@ function introspectionActive(body: unknown): boolean {
 
 test("owner-source-to-mcp-closure", async () => {
   await withCredentialKey(async () => {
-    const server = await startClosureServer();
+    const { server, close } = await startClosureServer();
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
 
@@ -683,7 +672,7 @@ test("owner-source-to-mcp-closure", async () => {
         CLOSURE_MCP_MISSING_RE
       );
     } finally {
-      await closeServer(server);
+      await close();
     }
   });
 });

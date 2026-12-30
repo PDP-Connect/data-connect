@@ -576,14 +576,88 @@ test("an owner resumes a set and retries a stored file (PostgreSQL)", {
   });
 });
 
-test("another in-memory server can start without deleting this server's file set", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "pdpp-upload-second-server-"));
+test("PostgreSQL keeps uploaded files across a restart without a database path", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-postgres-upload-restart-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
+  await withTemporaryPostgresDatabase({
+    connectionString: configuredPostgresTestUrl as string,
+    databaseName: `dc_upload_restart_${randomUUID().replaceAll("-", "")}`,
+  }, async (databaseUrl) => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, TMPDIR: dir, PDPP_DATA_DIR: dir, [CREDENTIAL_ENCRYPTION_KEY_ENV]: "fixture-encryption-material",
+    };
+    delete env.PDPP_DB_PATH;
+    delete env.DB_PATH;
+    await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import { startServer, closeStartedServerStorage } from ${JSON.stringify(new URL("../server/index.ts", import.meta.url).href)};
+      import { registerConnector } from ${JSON.stringify(new URL("../server/auth.ts", import.meta.url).href)};
+      import { createRequestConnectorInstanceStore } from ${JSON.stringify(new URL("../server/request-store-factories.ts", import.meta.url).href)};
+      import { closeTestServer } from ${JSON.stringify(new URL("./helpers/close-test-server.ts", import.meta.url).href)};
+      import { signInAs } from ${JSON.stringify(new URL("./helpers/people/world.ts", import.meta.url).href)};
+      const password = "fixture-owner-password";
+      const opts = { asPort: 0, rsPort: 0, storageBackend: "postgres", databaseUrl: ${JSON.stringify(databaseUrl)},
+        autoEnrollEligibleSchedules: false, ownerAuthPassword: password, quiet: true };
+      const connectionId = "cin_postgres_upload_restart";
+      const folder = "/_ref/connections/" + connectionId + "/file-upload";
+      async function withServer(action) {
+        const server = await startServer(opts);
+        try {
+          const base = "http://localhost:" + server.asPort;
+          const cookie = await signInAs(base, "", password);
+          return await action((path, init) => fetch(base + path, { ...init, headers: { ...init?.headers, cookie } }));
+        } finally {
+          await closeTestServer(server);
+          assert.equal((await closeStartedServerStorage(server)).closed, true);
+        }
+      }
+      const uploadId = await withServer(async (request) => {
+        await registerConnector(${JSON.stringify(fileOnlyManifest())});
+        await createRequestConnectorInstanceStore().upsert({
+          connectorId: ${JSON.stringify(FILE_ONLY)}, connectorInstanceId: connectionId, ownerSubjectId: "owner_local",
+          displayName: connectionId, sourceBinding: { kind: "browser_collector" }, sourceBindingKey: connectionId,
+          sourceKind: "account", status: "paused", createdAt: ${JSON.stringify(NOW)}, updatedAt: ${JSON.stringify(NOW)},
+        });
+        const started = await request(folder, { method: "POST", headers: { "content-type": "application/json" },
+          body: ${JSON.stringify(JSON.stringify({ files: [fileSpec("file.snapshot", "fixture")] }))} });
+        assert.equal(started.status, 200);
+        const { id } = await started.json();
+        const chunk = await request(folder + "/" + id + "/chunk?index=0&offset=0", {
+          method: "POST", headers: { "content-type": "application/vnd.pdpp.manual-upload" }, body: "fixture",
+        });
+        assert.equal(chunk.status, 200);
+        return id;
+      });
+      await withServer(async (request) => {
+        assert.ok(await createRequestConnectorInstanceStore().get(connectionId), "the source survived the restart");
+        const receipt = await request(folder + "/" + uploadId);
+        assert.equal(receipt.status, 200, "the uploaded file set must survive a PostgreSQL restart");
+        assert.equal((await receipt.json()).files[0].offset, Buffer.byteLength("fixture"));
+        const submitted = await request(folder + "/" + uploadId + "/submit", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fields: {} }),
+        });
+        assert.equal(submitted.status, 200, "the files must still pass validation after the restart");
+      });
+    `], { env });
+  });
+});
+
+test("another in-memory server with its own upload directory leaves this file set intact", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-upload-second-server-"));
+  const importBaseDir = join(dir, "first-imports");
+  const secondImportBaseDir = join(dir, "second-imports");
   const server = await startServer({
-    asPort: 0, rsPort: 0, dbPath: ":memory:", storageBackend: "sqlite",
+    asPort: 0, rsPort: 0, dbPath: ":memory:", storageBackend: "sqlite", importBaseDir,
     autoEnrollEligibleSchedules: false, ownerAuthPassword: "fixture-owner-password", quiet: true,
   });
-  t.after(() => closeTestServer(server));
+  t.after(async () => {
+    await closeTestServer(server);
+    assert.equal((await server.controller.drainActiveRuns(10_000)).timedOut, 0);
+    rmSync(dir, { force: true, recursive: true });
+  });
+  assert.equal(server.importBaseDir, importBaseDir);
   const base = `http://localhost:${server.asPort}`;
   const cookie = await signInAs(base, "", "fixture-owner-password");
   await registerConnector(fileOnlyManifest());
@@ -607,22 +681,22 @@ test("another in-memory server can start without deleting this server's file set
 
   await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { existsSync } from "node:fs";
     import { startServer } from ${JSON.stringify(new URL("../server/index.ts", import.meta.url).href)};
     import { closeTestServer } from ${JSON.stringify(new URL("./helpers/close-test-server.ts", import.meta.url).href)};
     const server = await startServer({
       asPort: 0, rsPort: 0, dbPath: ":memory:", storageBackend: "sqlite",
+      importBaseDir: ${JSON.stringify(secondImportBaseDir)},
       autoEnrollEligibleSchedules: false, quiet: true,
     });
     await closeTestServer(server);
-    assert.equal(existsSync(server.importBaseDir), false, "the second server removed its temporary directory");
+    assert.equal(server.importBaseDir, ${JSON.stringify(secondImportBaseDir)});
   `], { env: { ...process.env, PDPP_DATA_DIR: dir } });
 
   const after = await json(status, undefined, cookie);
   assert.equal(after.status, 200, "the first server still holds the file set after the second server starts");
   assert.deepEqual(after.body, before.body);
   await closeTestServer(server);
-  assert.equal(existsSync(server.importBaseDir), false, "the first server removed its temporary directory");
+  assert.ok(existsSync(importBaseDir), "closing both listeners leaves the upload directory to the test");
 });
 
 test("file sets resume after interruption, reject a foreign owner, and expire without publishing", async (t) => {

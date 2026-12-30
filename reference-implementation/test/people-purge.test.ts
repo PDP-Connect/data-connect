@@ -148,6 +148,7 @@ test("the server restarts with the second admin after the original account is pu
     autoEnrollEligibleSchedules: false,
     ...(configuredPostgresTestUrl ? { databaseUrl: configuredPostgresTestUrl } : {}),
     dbPath: world.dbPath,
+    importBaseDir: world.server.importBaseDir,
     quiet: true,
     rsPort: 0,
     startClientEventDeliveryWorker: false,

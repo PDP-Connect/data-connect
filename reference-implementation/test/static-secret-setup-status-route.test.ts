@@ -7,7 +7,8 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { emitSpineEvent } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
-import { startServer } from "../server/index.ts";
+import type { TestServer } from "./helpers/close-test-server.ts";
+import { startServerWithPrivateUploads } from "./helpers/private-upload-server.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { prepareManualImportRun } from "../server/stores/manual-import-set-store.ts";
 import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
@@ -26,26 +27,6 @@ const SECRET = "status app password synthetic";
 const NO_BROWSER_CREDENTIAL_REMEDIATION = /provider credential/i;
 const NO_BROWSER_REENTER_REMEDIATION = /re-enter/i;
 const SECURE_BROWSER_REMEDIATION = /secure browser/i;
-
-type StartedServer = Awaited<ReturnType<typeof startServer>>;
-
-function hasCloseAllConnections(server: object): server is { closeAllConnections: () => void } {
-  return "closeAllConnections" in server && typeof server.closeAllConnections === "function";
-}
-
-async function closeServer(server: StartedServer): Promise<void> {
-  server.schedulerManager?.stop?.();
-  if (hasCloseAllConnections(server.asServer)) {
-    server.asServer.closeAllConnections();
-  }
-  if (hasCloseAllConnections(server.rsServer)) {
-    server.rsServer.closeAllConnections();
-  }
-  await Promise.allSettled([
-    new Promise((resolve) => server.asServer.close(resolve)),
-    new Promise((resolve) => server.rsServer.close(resolve)),
-  ]);
-}
 
 async function withCredentialKey<T>(value: string | null, fn: () => Promise<T>): Promise<T> {
   const old = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
@@ -76,9 +57,9 @@ function permissiveProber() {
 }
 
 async function withServer(
-  fn: (harness: { asUrl: string; rsUrl: string; server: StartedServer }) => Promise<void>
+  fn: (harness: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>
 ): Promise<void> {
-  const server = await startServer({
+  const { server, close } = await startServerWithPrivateUploads({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
     dbPath: ":memory:",
@@ -94,7 +75,7 @@ async function withServer(
   try {
     await fn({ asUrl, rsUrl, server });
   } finally {
-    await closeServer(server);
+    await close();
   }
 }
 
@@ -104,9 +85,9 @@ async function withServer(
 // `/device/approve` issues a bearer token without a CSRF-gated owner session.
 // Mirrors static-secret-draft-connection-route.test.js.
 async function withOpenServer(
-  fn: (harness: { asUrl: string; rsUrl: string; server: StartedServer }) => Promise<void>
+  fn: (harness: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>
 ): Promise<void> {
-  const server = await startServer({
+  const { server, close } = await startServerWithPrivateUploads({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
     dbPath: ":memory:",
@@ -122,7 +103,7 @@ async function withOpenServer(
   try {
     await fn({ asUrl, rsUrl, server });
   } finally {
-    await closeServer(server);
+    await close();
   }
 }
 

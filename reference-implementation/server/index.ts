@@ -20,7 +20,7 @@ import { startupFailureMessage } from "./startup-failure-message.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainModule } from "../scripts/is-main-module.js";
@@ -1061,7 +1061,7 @@ interface MutationContext {
 
 
 interface ServerOpts {
-  /** Shared by both listeners of a started server. */
+  /** Override the upload directory for this server. The caller owns its lifetime. */
   importBaseDir?: string;
   /**
    * The handle that stops the pairwise identity work and waits for it. A host that installs signal handlers before
@@ -3334,8 +3334,7 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
 }
 
 function manualUploadBaseDirectory(dbPath: string): string {
-  if (dbPath !== ":memory:") return path.join(path.dirname(dbPath), "imports");
-  return mkdtempSync(path.join(os.tmpdir(), "pdpp-imports-"));
+  return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
 }
 
 export function connectionUploads(importBaseDir: string) {
@@ -10337,9 +10336,7 @@ async function startServerOwned(
   }
 
   const dbPath = opts.dbPath || DB_PATH;
-  const importBaseDir = manualUploadBaseDirectory(dbPath);
-  const removeTemporaryImports = () => rmSync(importBaseDir, { recursive: true, force: true });
-  if (dbPath === ":memory:") owner.own("temporary uploads", removeTemporaryImports);
+  const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(dbPath);
   const sweepConnectionUploads = () => connectionUploads(importBaseDir).sweep(
     async (source) => {
       const instance = await createRequestConnectorInstanceStore().getForOwner(source.connectionId, source.ownerSubjectId);
@@ -11781,20 +11778,6 @@ async function startServerOwned(
   rsServer.once("close", () => {
     releaseDeliveryWorkerLease(1);
   });
-  if (dbPath === ":memory:") {
-    // Either listener can use the import directory until it closes.
-    let listeners = 2;
-    const removeImportsAfterClose = () => {
-      if (--listeners !== 0) return;
-      try {
-        removeTemporaryImports();
-      } catch (error) {
-        logger.warn(describeErrorForLog(error), "temporary upload cleanup failed");
-      }
-    };
-    asServer.once("close", removeImportsAfterClose);
-    rsServer.once("close", removeImportsAfterClose);
-  }
   // Restore missing installs after schedule hydration. A restored implementation
   // may make a previously skipped schedule runnable.
   const reconcileInstalls = connectorInstallService.reconcileMissingInstalls;
