@@ -2933,11 +2933,16 @@ export async function getStaticSecretSetup(connectorId: string): Promise<StaticS
   )) as StaticSecretSetup;
 }
 
-export async function hasSubmittedConnectionUpload(connectionId: string): Promise<boolean> {
+export async function getConnectionUploadSummary(connectionId: string) {
   const result = await refFetch(`/_ref/connections/${encodeURIComponent(connectionId)}/file-upload`) as {
-    upload: { state: string } | null;
+    current: { primary_name?: string } | null;
+    upload: { state: string; primary_name?: string } | null;
   };
-  return Boolean(result.upload && ["ready", "opened", "wrong_key", "retry_needed", "unconfirmed"].includes(result.upload.state));
+  return {
+    saved: Boolean(result.current || (result.upload && ["ready", "opened", "wrong_key", "retry_needed"].includes(result.upload.state))),
+    currentFile: result.current?.primary_name,
+    unfinishedFile: result.upload?.state === "uploading" ? result.upload.primary_name : undefined,
+  };
 }
 
 /**

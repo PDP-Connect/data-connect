@@ -8,7 +8,7 @@
  */
 
 import { defineScene, done, record } from "../scene-types.ts"
-import { steam, steamRun } from "./kit.ts"
+import { failedDone, steam, steamRun } from "./kit.ts"
 
 const twoSteamAccounts = [
   steam("a", steamRun(2), "Personal", "76561190000000001"),
@@ -86,8 +86,19 @@ export const routeScenes = [
     id: "source-file-upload-retry",
     title: "Try a stopped sync again with the saved files",
     pages: [{ name: "retry", path: cabinetSourcePath, expect: "The sync stopped before it finished. Your files are saved.", also: ["Try again"], absent: ["Choose a folder"] }],
-    steps: [cabinetDraft, cabinetSaved, { run: "import", via: "owner", script: { messages: [{ type: "DONE", status: "failed", records_emitted: 0,
-      error: { code: "temporarily_unavailable", message: "The source was temporarily unavailable.", retryable: true } }] } }],
+    steps: [cabinetDraft, cabinetSaved, { run: "import", via: "owner", script: { messages: [failedDone("upstream_unavailable", "The source was temporarily unavailable.", 0, true)] } }],
+  }),
+  defineScene({
+    id: "source-file-upload-current-refusal",
+    title: "Correct the file in use while a newer upload is interrupted",
+    pages: [
+      { name: "source", path: "/data-sources/{conn:import}", expect: "In use: example.cabinet.", also: ["Unfinished upload: newer.cabinet."] },
+      { name: "correct-current", path: cabinetSourcePath, expect: "Try different details", also: ["In use: example.cabinet", "Unfinished upload: newer.cabinet"],
+        actions: [{ role: "button", name: "Correct details for example.cabinet" }] },
+    ],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet,
+      { run: "import", via: "setup", script: { messages: [{ type: "SKIP_RESULT", reason: "file_details_invalid", stream: "documents", message: "The saved file details were refused." }, done(0)] } },
+      { fileUpload: { on: "import", ...cabinetFile, name: "newer.cabinet", prefixBytes: 12 } }],
   }),
   defineScene({
     id: "routes-technical",

@@ -508,6 +508,31 @@ input.on("line", async (line) => {
   const afterRefusal = (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
   assert.deepEqual(afterRefusal.items, { page: "completed-before-refusal" });
   assert.equal(afterRefusal.extras, undefined);
+
+  const staged = (await ownerJson(liveFolder, { files: [fileSpec("backup.db", "next backup")] })).body;
+  assert.equal((await chunk(liveFolder, String(staged.id), 0, 0, "next")).status, 200);
+  const interrupted = (await ownerJson(liveFolder)).body;
+  assert.equal((interrupted.upload as Json).id, staged.id);
+  assert.equal((interrupted.upload as Json).state, "uploading");
+  assert.equal((interrupted.current as Json).id, liveSet);
+  assert.equal((interrupted.current as Json).state, "wrong_key");
+  assert.equal((await ownerJson(`${receipt}/discard`, {})).status, 409);
+
+  const savedCorrection = await ownerJson(`${receipt}/submit`, { fields: { ...fields, phrase: "corrected-fixture-value" } });
+  assert.equal((savedCorrection.body.upload as Json).state, "ready");
+  writeFileSync(fixtureResponse, JSON.stringify([succeeded]));
+  const correction = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: liveSet });
+  assert.equal(correction.status, 202, JSON.stringify(correction.body));
+  const correctionRun = String(correction.body.run_id);
+  await server.controller.awaitRun(correctionRun);
+  assert.equal((await getRunTerminalEvent(correctionRun, "owner_local", draftId))?.status, "completed");
+  const correctedSnapshot = (await ownerJson(liveFolder)).body;
+  assert.equal((correctedSnapshot.current as Json).id, liveSet);
+  assert.equal((correctedSnapshot.current as Json).state, "opened");
+  assert.equal((correctedSnapshot.upload as Json).id, staged.id);
+  const correctedEnv = await runEnv({ ...source, connectorInstanceId: draftId });
+  assert.equal(correctedEnv?.STAND_IN_PHRASE, "corrected-fixture-value");
+  assert.equal(readFileSync(join(dir, "imports", "_connection_uploads", liveSet, "published", "backup.db"), "utf8"), "fixture");
 }
 
 test("an owner resumes a set and retries a stored file (SQLite)", async (t) => fileUploadStory(t));

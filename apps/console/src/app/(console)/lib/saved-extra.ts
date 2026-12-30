@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { getConnectionSetupStatus, getStaticSecretSetupIfAny, hasSubmittedConnectionUpload } from "./ref-client.ts";
+import { getConnectionSetupStatus, getConnectionUploadSummary, getStaticSecretSetupIfAny } from "./ref-client.ts";
 
 /**
  * The optional extra a source can save, and whether it has one. Only a capture the connector marks as not required can
@@ -11,7 +11,7 @@ export async function loadOptionalExtra(
   connectorId: string,
   connectionId: string,
   sourceBindingKind?: string | null
-): Promise<{ label: string; saved: boolean } | null> {
+) {
   const setup = (manifest as { setup?: { credential_capture?: { required?: unknown } } } | null | undefined)?.setup;
   // A source signed in at the service keeps that sign-in where an extra would go, so it is offered none.
   if (setup?.credential_capture?.required !== false || sourceBindingKind === "provider_auth_account") return null;
@@ -20,7 +20,12 @@ export async function loadOptionalExtra(
   if (capture?.sign_in !== false) return null;
   const [status, uploaded] = await Promise.all([
     getConnectionSetupStatus(connectionId).catch(() => null),
-    read?.file_upload ? hasSubmittedConnectionUpload(connectionId).catch(() => false) : false,
+    read?.file_upload ? getConnectionUploadSummary(connectionId).catch(() => null) : null,
   ]);
-  return { label: capture.label, saved: uploaded || status?.credential.present === true };
+  return {
+    label: capture.label,
+    saved: uploaded?.saved === true || status?.credential.present === true,
+    ...(uploaded?.currentFile && { currentFile: uploaded.currentFile }),
+    ...(uploaded?.unfinishedFile && { unfinishedFile: uploaded.unfinishedFile }),
+  };
 }

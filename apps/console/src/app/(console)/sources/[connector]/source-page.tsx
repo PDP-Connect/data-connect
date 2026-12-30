@@ -273,7 +273,7 @@ export interface ConnectorPageModel {
   registeredKeys?: readonly string[];
   manualUploadHref: string | null;
   /** An optional extra this source can save (never a sign-in), and whether it has. */
-  optionalExtra?: { label: string; saved: boolean } | null;
+  optionalExtra?: Awaited<ReturnType<typeof loadOptionalExtra>>;
   overview: ConnectorOverview;
   /** Public reference origin, for resolving `<provider-url>` in remediation
    *  command templates. `null` when unavailable → command fails closed. */
@@ -1157,7 +1157,14 @@ export function ConnectorPageView({
               topButtonShown={sourceStatus.action?.kind === "repair_sign_in"}
               label={sourceStatus.action?.kind === "repair_sign_in" ? sourceStatus.action.label : savedSecretUpdateLabel(manifestCredentialKind(manifest))}
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
-              extra={optionalExtra && storedCredentialUpdateHref ? { href: storedCredentialUpdateHref, words: extraActionWords(optionalExtra.label, optionalExtra.saved) } : null}
+              extra={optionalExtra && storedCredentialUpdateHref ? {
+                href: storedCredentialUpdateHref,
+                words: extraActionWords(optionalExtra.label, optionalExtra.saved),
+                second: [
+                  optionalExtra.currentFile && `In use: ${optionalExtra.currentFile}.`,
+                  optionalExtra.unfinishedFile && `Unfinished upload: ${optionalExtra.unfinishedFile}.`,
+                ].filter(Boolean).join(" "),
+              } : null}
             />
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring && (hasSynced || (deviceSource && !running)) ? <ConnectionDangerZone
@@ -2341,7 +2348,7 @@ function CredentialRepairLinks({
   extra,
 }: {
   /** Set when the capture is an optional extra: its own page and its own words, never a sign-in to replace. */
-  extra: { href: string; words: string } | null;
+  extra: { href: string; words: string; second: string } | null;
   /** The saved secret's one name ("key" or "sign-in details"). */
   noun: string;
   /** The top of the page already offers this step: Manage does not repeat the button. */
@@ -2353,7 +2360,7 @@ function CredentialRepairLinks({
   storedCredentialUpdateHref: string | null;
   hasStaticSecretCredentialUpdate: boolean;
 }) {
-  if (extra && !setupFailed) return revoked ? null : <Row href={extra.href} label="replace-sign-in" name={extra.words} second={extraCopy.storage} />;
+  if (extra && !setupFailed) return revoked ? null : <Row href={extra.href} label="replace-sign-in" name={extra.words} second={extra.second || extraCopy.storage} />;
   if (setupFailed || topButtonShown) return null;
   return storedCredentialUpdateHref && !revoked && hasStaticSecretCredentialUpdate ? (
     <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. ${recordsKept("en-US")}`} />
