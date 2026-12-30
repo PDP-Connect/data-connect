@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { connectionUploadPathKey } from "./manual-upload-limits.ts";
+
 const DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
 
 export function safeConnectionUploadPath(path: string): boolean {
-  return Buffer.byteLength(path) <= 1024 && !/[\\:<>"|?*\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(path) &&
+  return Buffer.byteLength(path) <= 1024 && !/[\\:<>"|?*\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(path) &&
     path.split("/").every((part) => part !== "" && Buffer.byteLength(part) <= 255 && !/[. ]$/.test(part) && !DEVICE_NAME.test(part));
 }
 
@@ -27,4 +29,20 @@ export function validConnectionUploadTree(files: readonly string[], emptyDirecto
     });
   };
   return emptyDirectories.every((path) => children(path, "directory")) && files.every((path) => children(path, "file"));
+}
+
+/** A sorted path can share only identically spelled parent components with its neighbour. */
+export function sameConnectionUploadParents(previous: string, next: string, previousIsDirectory: boolean): boolean {
+  const prior = connectionUploadPathKey(previous);
+  const current = connectionUploadPathKey(next);
+  if (!previousIsDirectory && current.startsWith(prior + "\0")) return false;
+
+  const left = prior.split("\0");
+  const right = current.split("\0");
+  const leftOriginal = previous.split("/");
+  const rightOriginal = next.split("/");
+  for (let i = 0; i < left.length && left[i] === right[i]; i++) {
+    if (leftOriginal[i] !== rightOriginal[i]) return false;
+  }
+  return true;
 }

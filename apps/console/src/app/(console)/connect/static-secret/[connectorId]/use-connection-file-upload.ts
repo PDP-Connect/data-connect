@@ -3,12 +3,16 @@
 
 "use client";
 
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { ORDINARY_REQUEST_MAX_BYTES } from "pdpp-reference-implementation/hosted-ingest-limits";
-import { CONNECTION_UPLOAD_MAX_FILES } from "pdpp-reference-implementation/manual-upload-limits";
+import {
+  CONNECTION_UPLOAD_CHUNK_BYTES as CHUNK_BYTES, CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, CONNECTION_UPLOAD_MANIFEST_FILES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES,
+  connectionUploadFileCountMessage, connectionUploadFileSizeMessage, connectionUploadPathKey,
+} from "pdpp-reference-implementation/manual-upload-limits";
 import { useEffect, useRef, useState } from "react";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
 
-const CHUNK_BYTES = 8 * 1024 * 1024;
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
 
 interface FileProgress {
@@ -23,6 +27,16 @@ export interface UploadChoice { readonly file: File; readonly archive?: true }
 
 interface Upload {
   readonly files: readonly FileProgress[];
+  readonly folder?: {
+    readonly file_count: number;
+    readonly total_bytes: number;
+    readonly manifest_index: number;
+    readonly manifest_digest: string;
+    readonly index: number;
+    readonly offset: number;
+    readonly received_bytes: number;
+    readonly verify_large_files: boolean;
+  };
   readonly id: string;
   readonly run_id: string | null;
   readonly records_copied?: number;
@@ -43,9 +57,11 @@ interface Snapshot {
 
 class UploadRequestError extends Error {
   readonly code: string | undefined;
-  constructor(code: string | undefined) {
-    super("The upload could not continue.");
+  readonly detail: string | undefined;
+  constructor(code: string | undefined, detail?: string) {
+    super(detail ?? "The upload could not continue.");
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -56,12 +72,12 @@ function endpoint(connection: string) {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init });
   const value = await response.json().catch(() => null);
-  if (!response.ok || value === null) throw new UploadRequestError(value?.error?.code);
+  if (!response.ok || value === null) throw new UploadRequestError(value?.error?.code, value?.error?.message);
   return value as T;
 }
 
-function post<T>(url: string, value: unknown): Promise<T> {
-  return request<T>(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
+function post<T>(url: string, value: unknown, signal?: AbortSignal): Promise<T> {
+  return request<T>(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value), signal: signal ?? null });
 }
 
 function filesMatch(files: readonly Omit<FileProgress, "offset">[], progress: readonly FileProgress[]) {
@@ -71,27 +87,52 @@ function filesMatch(files: readonly Omit<FileProgress, "offset">[], progress: re
   });
 }
 
-export async function identifyFiles(files: readonly UploadChoice[]): Promise<Omit<FileProgress, "offset">[]> {
+function uploadPath(file: File) {
+  return file.webkitRelativePath || file.name;
+}
+
+const encoder = new TextEncoder();
+
+async function identifyFile(file: File, signal?: AbortSignal) {
+  const path = uploadPath(file);
+  signal?.throwIfAborted();
+  let hash: string;
+  let bytes: number;
+  if (file.size <= 64 * 1024) {
+    const data = new Uint8Array(await file.arrayBuffer());
+    bytes = data.byteLength;
+    hash = bytesToHex(sha256(data));
+  } else {
+    ({ sha256: hash, bytes } = await sha256OfStream(file.stream(), undefined, signal));
+  }
+  if (bytes !== file.size) throw new UploadRequestError("upload_content_mismatch", `“${path}” changed. Choose it again to start a new transfer.`);
+  return { path, size: file.size, sha256: hash };
+}
+
+export async function identifyFiles(files: readonly UploadChoice[], signal?: AbortSignal): Promise<Omit<FileProgress, "offset">[]> {
   const entries = files.map(({ file, archive }) => ({
-    path: file.webkitRelativePath || file.name, size: file.size, sha256: "0".repeat(64), ...(archive && { archive }),
+    path: uploadPath(file), size: file.size, sha256: "0".repeat(64), ...(archive && { archive }),
   }));
-  if (entries.length > CONNECTION_UPLOAD_MAX_FILES || new TextEncoder().encode(JSON.stringify({ files: entries })).byteLength > ORDINARY_REQUEST_MAX_BYTES) {
+  if (entries.length > LEGACY_CONNECTION_UPLOAD_MAX_FILES || encoder.encode(JSON.stringify({ files: entries })).byteLength > ORDINARY_REQUEST_MAX_BYTES) {
     throw new UploadRequestError("upload_file_list_too_large");
   }
 
   const identified = [];
-  for (const [index, { file, archive }] of files.entries()) {
-    const { sha256, bytes } = await sha256OfStream(file.stream());
-    if (bytes !== file.size) throw new UploadRequestError("upload_content_mismatch");
-    identified.push({ ...entries[index]!, sha256, ...(archive && { archive }) });
+  for (const { file, archive } of files) {
+    identified.push({ ...await identifyFile(file, signal), ...(archive && { archive }) });
   }
   return identified;
 }
 
-export function useConnectionFileUpload({ connectionId, connectorId, displayName }: {
+function chunk(url: string, query: string, body: BodyInit, signal: AbortSignal) {
+  return request<Upload>(`${url}/chunk?${query}`, { body, headers: { "content-type": STREAM_TYPE }, method: "POST", signal });
+}
+
+export function useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes }: {
   connectionId?: string | undefined;
   connectorId: string;
   displayName?: string | undefined;
+  maxFileBytes: number | null;
 }) {
   const [connection, setConnection] = useState(connectionId);
   const [upload, setUpload] = useState<Upload | null>(null);
@@ -110,6 +151,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+
+  useEffect(() => () => transfer.current?.abort(), []);
 
   useEffect(() => {
     if (!connectionId) return;
@@ -189,9 +232,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     for (const [index, file] of files.entries()) {
       let offset = current.files[index]?.offset ?? 0;
       while (offset < file.size) {
-        const next = await request<Upload>(`${path}/${encodeURIComponent(current.id)}/chunk?index=${index}&offset=${offset}`, {
-          body: file.slice(offset, offset + CHUNK_BYTES), headers: { "content-type": STREAM_TYPE }, method: "POST", signal,
-        });
+        const next = await chunk(`${path}/${encodeURIComponent(current.id)}`, `index=${index}&offset=${offset}`, file.slice(offset, offset + CHUNK_BYTES), signal);
         const written = next.files[index]?.offset ?? offset;
         if (written <= offset) throw new UploadRequestError(undefined);
         offset = written;
@@ -202,12 +243,55 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     return current;
   }
 
+  async function sendFolder(path: string, files: readonly File[], initial: Upload, signal: AbortSignal) {
+    let work = initial;
+    const progress = initial.folder!;
+    const url = `${path}/${encodeURIComponent(initial.id)}`;
+    let digest = "";
+    for (let index = 0; index < files.length; index += CONNECTION_UPLOAD_MANIFEST_FILES) {
+      const end = Math.min(files.length, index + CONNECTION_UPLOAD_MANIFEST_FILES);
+      const page = [];
+      for (let start = index; start < end; start += 16) {
+        const group = files.slice(start, Math.min(end, start + 16));
+        page.push(...await Promise.all(group.map((file) => identifyFile(file, signal))));
+      }
+      const body = JSON.stringify(page);
+      digest = bytesToHex(sha256(encoder.encode(digest + body)));
+      if (end === progress.manifest_index && digest !== progress.manifest_digest) {
+        throw new UploadRequestError("upload_selection_changed", "These files differ from the unfinished upload. Choose the same files or discard that upload and start again.");
+      }
+      if (index < progress.manifest_index) continue;
+      work = await chunk(url, `part=manifest&index=${index}`, body, signal);
+      setUpload(work);
+    }
+
+    setChecking(false);
+    setSending(true);
+    try {
+      let place = work.folder!;
+      while (place.index < files.length) {
+        const end = Math.min(files.length, (Math.floor(place.index / CONNECTION_UPLOAD_MANIFEST_FILES) + 1) * CONNECTION_UPLOAD_MANIFEST_FILES);
+        let remaining = CHUNK_BYTES;
+        let offset = place.offset;
+        const slices = [];
+        for (let index = place.index; index < end && remaining > 0; index++) {
+          const file = files[index]!;
+          const bytes = Math.min(file.size - offset, remaining);
+          if (bytes) slices.push(file.slice(offset, offset + bytes));
+          remaining -= bytes;
+          offset = 0;
+        }
+        work = await chunk(url, `part=folder&index=${place.index}&offset=${place.offset}`, new Blob(slices), signal);
+        place = work.folder!;
+        setUpload(work);
+      }
+      return work;
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function submit(choices: readonly UploadChoice[], fields: FormData, target = upload) {
-    const files = [...choices].sort(({ file: left }, { file: right }) => {
-      const a = left.webkitRelativePath || left.name;
-      const b = right.webkitRelativePath || right.name;
-      return a < b ? -1 : Number(a > b);
-    });
     if (busy) return;
     setBusy(true);
     const abort = new AbortController();
@@ -215,31 +299,71 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     let receiptConnection = connection;
     setError(null);
     try {
-      setChecking(files.length > 0);
-      const identified = await identifyFiles(files);
-      setChecking(false);
+      if (choices.length > CONNECTION_UPLOAD_MAX_FILES + 1) {
+        throw new UploadRequestError("upload_too_many_files", connectionUploadFileCountMessage());
+      }
+      for (const { file, archive } of choices) {
+        if (!archive && maxFileBytes !== null && file.size > maxFileBytes) {
+          throw new UploadRequestError("upload_file_too_large", connectionUploadFileSizeMessage(uploadPath(file)));
+        }
+      }
+      setChecking(choices.length > 0);
+      let work = target;
+      const isFolder = choices.some(({ file }) => file.webkitRelativePath);
+      const legacy = work?.state === "uploading" && !work.folder ? work : null;
+      const byPath = (left: { key: string }, right: { key: string }) => left.key < right.key ? -1 : Number(left.key > right.key);
+      const sameCount = legacy?.files.length === choices.length;
+      const ordered = (!isFolder || sameCount) ? choices.map((entry) => ({ ...entry, key: uploadPath(entry.file) })).sort(byPath) : [];
+      const legacyMatch = legacy && sameCount && ordered.every(({ file, archive }, index) => {
+        const saved = legacy.files[index];
+        return saved?.path === uploadPath(file) && saved.size === file.size && saved.archive === archive;
+      });
       const id = await ensureDraft();
       receiptConnection = id;
       const path = endpoint(id);
-      let work = target;
-      if (files.length > 0) {
-        if (work?.state === "uploading" && filesMatch(identified, work.files)) {
-          work = await request<Upload>(`${path}/${encodeURIComponent(work.id)}`);
+      if (isFolder && !legacyMatch) {
+        const primary = choices.find(({ file, archive }) => !archive && !file.webkitRelativePath)?.file.name ?? "";
+        const total = choices.reduce((sum, { file }) => sum + file.size, 0);
+        if (work?.state === "uploading" && work.folder?.file_count === choices.length &&
+          work.primary_name === primary && work.folder.total_bytes === total) {
+          work = await request<Upload>(`${path}/${encodeURIComponent(work.id)}`, { signal: abort.signal });
+        } else {
+          work = await post<Upload>(path, { layout: "folder", primary_name: primary, file_count: choices.length, total_bytes: total });
+          setRunId(null);
+          setUpload(work);
+        }
+        const files = choices.map(({ file }) => ({ file, key: connectionUploadPathKey(uploadPath(file)) })).sort(byPath).map(({ file }) => file);
+        work = await sendFolder(path, files, work, abort.signal);
+      } else if (ordered.length) {
+        const identified = await identifyFiles(ordered, abort.signal);
+        setChecking(false);
+        if (legacy && filesMatch(identified, legacy.files)) {
+          work = await request<Upload>(`${path}/${encodeURIComponent(legacy.id)}`, { signal: abort.signal });
         } else {
           work = await post<Upload>(path, { files: identified });
           setRunId(null);
           setUpload(work);
         }
         setSending(true);
-        try { work = await sendFiles(path, files.map(({ file }) => file), work, abort.signal); }
+        try { work = await sendFiles(path, ordered.map(({ file }) => file), work, abort.signal); }
         finally { setSending(false); }
       }
-      if (!work || (files.length === 0 && !["complete", "wrong_key", "retry_needed"].includes(work.state))) {
+      if (!work || (choices.length === 0 && !["complete", "wrong_key", "retry_needed"].includes(work.state))) {
         setError("Choose the file or folder to continue.");
         return;
       }
       const textFields = Object.fromEntries([...fields].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-      const result = await post<{ status: string; upload: Upload }>(`${path}/${encodeURIComponent(work.id)}/submit`, { fields: textFields });
+      const defer = work.state === "uploading" && (work.folder?.verify_large_files ||
+        work.files.some((file) => file.archive || file.size > CONNECTION_UPLOAD_INLINE_DIGEST_BYTES));
+      const url = `${path}/${encodeURIComponent(work.id)}/submit${defer ? "?defer=true" : ""}`;
+      type Submission = { status: string; upload: Upload } | { pending: true };
+      const submitReceipt = () => post<Submission>(url, { fields: textFields }, abort.signal);
+      let result = await submitReceipt();
+      for (let delay = 750; "pending" in result; delay = Math.min(delay * 2, 5000)) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
+        abort.signal.throwIfAborted();
+        result = await submitReceipt();
+      }
       if (work.id === current?.id) setCurrent(result.upload);
       if (work.id !== current?.id || work.id === upload?.id) setUpload(result.upload);
       setPaused(result.status === "paused");
@@ -253,7 +377,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       return true;
     } catch (caught) {
       if (abort.signal.aborted) return false;
-      const code = caught instanceof UploadRequestError ? caught.code : undefined;
+      const problem = caught instanceof UploadRequestError ? caught : undefined;
+      const code = problem?.code;
       const snapshot = receiptConnection ? await request<Snapshot>(endpoint(receiptConnection)).catch(() => null) : null;
       if (snapshot) applySnapshot(snapshot);
       const names = (snapshot?.earlier ?? earlier).flatMap((receipt) => receipt.primary_name ? [receipt.primary_name] : []);
@@ -263,9 +388,9 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         : code === "upload_file_list_too_large" ? "This folder has too many file names to send at once. Use a ZIP instead."
         : code === "upload_fields_invalid" ? "Fill in the required fields for these files."
         : code === "upload_in_use" ? "Wait for the sync using these files to finish, then try again."
-        : code === "upload_content_mismatch" ? "One of the files changed during upload. Choose it again to start a new transfer."
-        : code === "upload_zip_invalid" ? "Choose a ZIP containing one folder and no links."
-        : code === "upload_files_invalid" || code === "upload_file_too_large" ? "Check the selected file type and size."
+        : code === "upload_content_mismatch" ? problem?.detail ?? "One of the files changed during upload. Choose it again to start a new transfer."
+        : code && (code.startsWith("upload_zip_") || ["upload_files_invalid", "upload_file_too_large", "upload_too_many_files",
+          "upload_total_too_large", "upload_path_invalid", "upload_selection_changed"].includes(code)) ? problem?.detail ?? "Choose the files again."
         : "The transfer or sync couldn’t continue. Try again to pick up where you left off.");
       return false;
     } finally {

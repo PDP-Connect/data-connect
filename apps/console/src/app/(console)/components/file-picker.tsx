@@ -6,7 +6,7 @@
 /**
  * A file chooser that reads like the rest of the app: a "Choose a file" button and, beside it, the
  * name of each chosen file. The real file input stays in the form (so the browser still submits, validates and
- * reports the files); it is only hidden from view and keeps keyboard focus and its screen-reader
+ * reports the files for named inputs); it is only hidden from view and keeps keyboard focus and its screen-reader
  * name. The button is its label, so pressing it, or Space or Enter on the focused input, opens the chooser.
  */
 
@@ -37,7 +37,7 @@ export function FilePicker({
 	directory?: boolean;
 	id: string;
 	multiple?: boolean;
-	name: string;
+	name?: string | undefined;
 	/** Told how many files are chosen after each change. */
 	onChange?: (fileCount: number) => void;
 	onFilesChange?: (files: readonly File[]) => void;
