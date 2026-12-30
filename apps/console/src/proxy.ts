@@ -236,7 +236,7 @@ export const config = {
     "/introspect",
     // Uploads and record batches have large bodies. Next would keep a copy of
     // each, so their own route handlers pass them on (src/lib/request-body.ts).
-    "/_ref/((?!device-exporters/|connectors/[^/]+/manual-upload-(?:validation-preview|staged-artifact|draft-connection)$).*)",
+    "/_ref/((?!device-exporters/|connectors/[^/]+/manual-upload-(?:validation-preview|staged-artifact|draft-connection)$|connections/[^/]+/file-upload/[^/]+/chunk$).*)",
     "/neko",
     "/neko/:path*",
     "/owner/:path*",

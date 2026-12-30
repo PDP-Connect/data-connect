@@ -735,7 +735,7 @@ async function capture(
             }
             if (scenePage.file) {
               const { name, mimeType, text } = scenePage.file
-              await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+              await page.locator('input[type="file"]:not([webkitdirectory])').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
             }
             if (scenePage.acceptInvite) {
               const { landOnHome, password, signInName } = scenePage.acceptInvite

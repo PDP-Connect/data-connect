@@ -73,7 +73,8 @@ type SourceSummary = {
 }
 
 function manifestFor(stack: Stack, key: string): SeedManifest {
-  const file = join(stack.codeRoot, MANIFESTS, key, "manifest.json")
+  const sceneFixture = join(stack.codeRoot, "e2e/scenes/fixtures/manifests", `${key}.json`)
+  const file = existsSync(sceneFixture) ? sceneFixture : join(stack.codeRoot, MANIFESTS, key, "manifest.json")
   if (!existsSync(file))
     throw new SceneError("scene", `No shipped manifest for "${key}"`, `Pick a key from ${MANIFESTS}/`)
   return JSON.parse(readFileSync(file, "utf8"))

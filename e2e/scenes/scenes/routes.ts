@@ -17,6 +17,13 @@ const twoSteamAccounts = [
 
 export const routeScenes = [
   defineScene({
+    id: "source-file-upload-setup",
+    title: "Add a file and optional folder to a source",
+    pages: [{ expect: "Import your Cabinet archive", name: "file-upload-setup", path: "/connect/static-secret/cabinet?connection_id={conn:import}&draft_retry=1",
+      file: { name: "example.cabinet", mimeType: "application/octet-stream", text: "A small scene archive" } }],
+    steps: [{ as: "import", draft: "cabinet" }],
+  }),
+  defineScene({
     id: "routes-technical",
     pages: [
       { expect: "Scene Assistant", name: "audit-technical", path: "/activity/technical" },

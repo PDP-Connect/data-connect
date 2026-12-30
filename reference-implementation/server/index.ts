@@ -265,6 +265,9 @@ import {
   projectBindingForWire,
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
+import { staticSecretFileUploadFromManifest } from "./connection-file-upload-setup.ts";
+import { createConnectionFileUploads, type ConnectionUploadOutcome } from "./connection-file-uploads.ts";
+import { mountRefConnectionFileUpload } from "./routes/ref-connection-file-upload.ts";
 import {
   assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
@@ -3286,24 +3289,31 @@ async function buildStaticSecretCredentialProber() {
 // revoked, or rejected; optional captures and browser-session connections may
 // proceed without a stored secret. The child receives only this connection's
 // env fragment.
-export function buildControllerStaticSecretRunEnvResolver() {
+export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<typeof createConnectionFileUploads>) {
   return async ({
     connectorId,
     connectorInstanceId,
     ownerSubjectId,
+    runId,
   }: {
     connectorId: string;
     connectorInstanceId: string;
     ownerSubjectId: string;
+    runId?: string;
   }) => {
     const [manifest, connectorInstance] = await Promise.all([
       findRunConnectorManifest(connectorId).catch(() => null),
       createRequestConnectorInstanceStore().get(connectorInstanceId),
     ]);
+    const setup = uploads && connectorInstance?.ownerSubjectId === ownerSubjectId && connectorInstance.connectorId === connectorId &&
+      staticSecretFileUploadFromManifest(manifest as ConnectorManifestLike | null);
+    const uploadedBundle = setup ? await uploads?.bundleForRun({ connectionId: connectorInstanceId, connectorId, ownerSubjectId }, runId) : null;
     return await resolveStaticSecretRunEnv({
       connectorId,
       connectorInstanceId,
-      credentialStore: createRequestConnectorInstanceCredentialStore(),
+      credentialStore: setup && uploadedBundle
+        ? { recoverSecret: async () => ({ credentialKind: setup.capture.kind, secret: uploadedBundle }) }
+        : createRequestConnectorInstanceCredentialStore(),
       manifest,
       ownerSubjectId,
       sourceBinding: connectorInstance?.sourceBinding ?? null,
@@ -3313,6 +3323,26 @@ export function buildControllerStaticSecretRunEnvResolver() {
 
 function manualUploadBaseDirectory(dbPath: string): string {
   return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
+}
+
+function connectionUploads(importBaseDir: string) {
+  return createConnectionFileUploads(importBaseDir, {
+    async runOutcome(source, runId): Promise<ConnectionUploadOutcome> {
+      const terminal = await getRunTerminalEvent(runId, source.ownerSubjectId, source.connectionId);
+      if (!terminal) return "running";
+      const page = await listSpineEventsPage("run", runId, { limit: 32, newest: true, subjectId: source.ownerSubjectId });
+      const diagnostic = page.events.find((event) => {
+        const data = event.data as { connector_instance_id?: unknown } | null;
+        return event.event_type === "run.connector_diagnostics_recorded" && event.actor_id === source.connectorId &&
+          data?.connector_instance_id === source.connectionId;
+      });
+      const lines = (diagnostic?.data as { lines?: unknown } | undefined)?.lines;
+      const marker = Array.isArray(lines) ? lines.findLast((line) => typeof line === "string" && /\] file_import_(opened|wrong_key)(?: \{\})?$/.test(line)) as string | undefined : undefined;
+      if (marker?.includes("] file_import_wrong_key")) return "wrong_key";
+      if (marker && terminal.status === "completed") return "opened";
+      return "retry_needed";
+    },
+  });
 }
 
 async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: string | null) {
@@ -3745,7 +3775,8 @@ function buildControllerProviderAuthRunEnvResolver() {
 }
 
 function buildConnectionScopedRunEnvResolver(dbPath: string) {
-  const staticSecretResolver = buildControllerStaticSecretRunEnvResolver();
+  const uploads = connectionUploads(manualUploadBaseDirectory(dbPath));
+  const staticSecretResolver = buildControllerStaticSecretRunEnvResolver(uploads);
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
   const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
   return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string }) => {
@@ -7617,6 +7648,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   {
     const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
+    mountRefConnectionFileUpload(app, {
+      getConnection: async (id: string, subject: string) => createRequestConnectorInstanceStore().getForOwner(id, subject),
+      getManifest: (id: string) => findRegisteredConnectorManifest(id),
+      getOwnerSubjectId,
+      handleError,
+      pdppError,
+      requireOwnerSession: ownerAuth.requireOwnerSession,
+      requireReadAuthority,
+      uploads: connectionUploads(importBaseDir),
+    } as unknown as Parameters<typeof mountRefConnectionFileUpload>[1]);
     mountRefManualUploadDraftConnection(app, {
       canonicalConnectorKey,
       createRequestAcquisitionBatchStore,
@@ -10240,6 +10281,13 @@ async function startServerOwned(
   }
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
+  const sweepConnectionUploads = () => connectionUploads(importBaseDir).sweep(
+    async (source) => {
+      const instance = await createRequestConnectorInstanceStore().getForOwner(source.connectionId, source.ownerSubjectId);
+      return instance !== null && instance.status !== "revoked";
+    },
+    async (source) => !(await createRequestConnectorInstanceStore().getActiveRun(source.connectionId)),
+  );
   const sweepManualUploadStaging = () =>
     cleanExpiredManualUploadStaging(
       systemScope("sweep import files that no import set claims"),
@@ -10247,6 +10295,7 @@ async function startServerOwned(
       createRequestManualUploadArtifactStore()
     );
   await sweepManualUploadStaging();
+  await sweepConnectionUploads();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
   (configureNativeManifest as (m: ConnectorManifest | null) => void)(nativeConfig?.nativeManifest || null);
@@ -11655,6 +11704,7 @@ async function startServerOwned(
       Promise.all([
         cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
         sweepManualUploadStaging(),
+        sweepConnectionUploads(),
       ]).catch((err) =>
         logger.warn({ err }, "manual upload cleanup failed")
       );
