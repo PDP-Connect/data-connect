@@ -13,11 +13,11 @@ export async function clearConnectionUploadZipIndex(directory: string): Promise<
 }
 
 /** Open a disposable ZIP validation index on the upload's filesystem. */
-export async function withDisposableUploadIndex<T>(directory: string, use: (index: DatabaseSync) => Promise<T>): Promise<T> {
+export async function withDisposableUploadIndex<T>(directory: string, operation: (index: DatabaseSync) => Promise<T>): Promise<T> {
   await clearConnectionUploadZipIndex(directory);
   const index = new DatabaseSync(join(directory, INDEX_FILE));
   try {
-    return await use(index);
+    return await operation(index);
   } finally {
     try { index.close(); }
     finally { await clearConnectionUploadZipIndex(directory); }
