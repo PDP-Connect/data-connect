@@ -7,7 +7,8 @@ import { OpenExternalLink } from "@/app/(console)/components/open-external-link.
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
-import { isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
+import { Row } from "../../components/row.tsx";
+import { extraActionWords, extraReason, isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
 import { addWayWords, browserSetupBlock, connectHeading, extraCopy, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
@@ -48,14 +49,15 @@ interface ServiceFacts {
 
 export interface SignInCapture {
   readonly checkboxName: string;
-  readonly extra?: { readonly label: string; readonly description: string | null } | undefined;
+  /** `importHref`: the page that takes the extra as a file. The form then asks for none of its fields. */
+  readonly extra?: { readonly label: string; readonly description: string | null; readonly importHref?: string | undefined } | undefined;
   readonly fields: readonly CredentialFieldSpec[];
   readonly required: boolean;
 }
 
 /** The boxes the sign-in form still waits for: a required capture always, an optional one only once the save box is ticked and one box filled. */
 export function signInGate(capture: SignInCapture | null): SubmitGate | undefined {
-  if (!capture) return undefined;
+  if (!capture || capture.extra?.importHref) return undefined;
   return capture.required ? { enforced: true, fields: capture.fields } : { enforced: false, fields: capture.fields, whenChecked: capture.checkboxName };
 }
 
@@ -126,7 +128,9 @@ export function SignInConnectBody({
                     <div>
                       <SubmitButton gate={signInGate(capture)}>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
                     </div>
-                    {capture && !capture.required ? (
+                    {capture?.extra?.importHref ? repairMode ? null : (
+                      <Row href={capture.extra.importHref} label="add-extra" name={extraActionWords(capture.extra.label, false)} second={extraReason(capture.extra.description)} />
+                    ) : capture && !capture.required ? (
                       <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} extra={capture.extra} fields={capture.fields} home={dataHome()} name={name} />
                     ) : null}
                   </>
@@ -210,6 +214,7 @@ export function KeyConnectBody({
         definition={service.definition}
         description={extra?.description ?? undefined}
         icon={service.icon}
+        lastCrumb={connectionId && mode === "replace" ? { href: `/data-sources/${encodeURIComponent(connectionId)}`, label: name } : undefined}
         name={name}
         showDefinitionRemoval={mode !== "replace" && !fileUploadForm}
         offAtFirst={mode === "new" ? service.offAtFirst : undefined}

@@ -2913,6 +2913,8 @@ export interface StaticSecretSetup {
     accepted_file_extensions: string[];
     accepted_file_names: string[];
     acquisition_methods: Array<{ label: string; detail: string | null; help_url: string | null }>;
+    /** What the file brings; an older server does not send it. */
+    description?: string | null;
     directory_field: string;
     folder_selection: boolean;
     help_text: string | null;

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { extraReason } from "./credential-setup-kind.ts";
 import { getConnectionSetupStatus, getConnectionUploadSummary, getStaticSecretSetupIfAny } from "./ref-client.ts";
 
 /**
@@ -22,8 +23,10 @@ export async function loadOptionalExtra(
     getConnectionSetupStatus(connectionId).catch(() => null),
     read?.file_upload ? getConnectionUploadSummary(connectionId).catch(() => null) : null,
   ]);
+  const reason = extraReason(read?.file_upload?.description ?? capture.description);
   return {
     label: capture.label,
+    ...(reason && { reason }),
     saved: uploaded?.saved === true || status?.credential.present === true,
     ...(uploaded?.currentFile && { currentFile: uploaded.currentFile }),
     ...(uploaded?.unfinishedFile && { unfinishedFile: uploaded.unfinishedFile }),

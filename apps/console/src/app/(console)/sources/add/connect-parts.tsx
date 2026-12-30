@@ -51,7 +51,7 @@ export function ConnectTask({
   /** Raw facts for whoever runs the server; folded at the foot. */
   technicalFold?: ReactNode;
   /** The trail's last step. Default: "Add a data source"; a source's own page names the source. */
-  lastCrumb?: { href: string; label: string };
+  lastCrumb?: { href: string; label: string } | undefined;
   connectorKey: string;
   definition?: ConnectorDefinition | undefined;
   description?: ReactNode;
