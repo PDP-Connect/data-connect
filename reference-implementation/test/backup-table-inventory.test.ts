@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Backend-independent half of the backup table inventory suite. These
+// Backend-independent half of the backup table inventory suite. These five
 // cases read source files, docs and the static backup/migration policy
 // exports; none of them opens a database, so this entry has no backend and
 // runs once. The SQLite cases live in backup-table-inventory-sqlite.test.ts
@@ -15,7 +15,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 
 import { DERIVED_TABLES, SKIP_TABLES, TABLES } from "../scripts/migrate-storage/schema.ts";
 import { BACKUP_TABLE_INVENTORY, isInternalBackupCatalogTable } from "../server/backup-table-policy.ts";
@@ -41,84 +40,29 @@ function walkFiles(dir: string): string[] {
   });
 }
 
-/** The disposable index helper opens its own file under the upload directory.
- * Exempt only literal SQL sent directly to that callback's index handle. */
-function disposableSqlRanges(source: string): Array<{ start: number; end: number }> {
-  const helper = "withDisposableUploadIndex";
-  if (!source.includes(helper)) return [];
-  const file = ts.createSourceFile("server.ts", source, ts.ScriptTarget.Latest, true);
-  const importsHelper = file.statements.some((statement) => {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
-      statement.moduleSpecifier.text !== "./disposable-upload-index.ts") return false;
-    const names = statement.importClause?.namedBindings;
-    return names && ts.isNamedImports(names) && names.elements.some((name) => !name.propertyName && name.name.text === helper);
-  });
-  if (!importsHelper) return [];
-
-  const ranges: Array<{ start: number; end: number }> = [];
-  let rebound = false;
-  function visit(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node) || ts.isFunctionDeclaration(node)) {
-      if (node.name && ts.isIdentifier(node.name) && node.name.text === helper) rebound = true;
-    }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === helper) {
-      const callback = node.arguments[1];
-      if (callback && ts.isArrowFunction(callback) && ts.isBlock(callback.body)) {
-        const parameter = callback.parameters[0]?.name;
-        for (const statement of callback.body.statements) {
-          if (!parameter || !ts.isIdentifier(parameter) || !ts.isExpressionStatement(statement)) continue;
-          const call = statement.expression;
-          if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) ||
-            call.expression.name.text !== "exec" || !ts.isIdentifier(call.expression.expression) ||
-            call.expression.expression.text !== parameter.text) continue;
-          const sql = call.arguments[0];
-          if (sql && ts.isStringLiteralLike(sql)) ranges.push({ start: sql.getStart(file), end: sql.end });
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(file);
-  return rebound ? [] : ranges;
-}
-
-function createdApplicationTables(source: string): string[] {
-  const disposable = disposableSqlRanges(source);
-  return [...source.matchAll(CREATE_TABLE_NAME_RE)].flatMap((match) => {
-    const tableName = match[1];
-    if (!tableName || tableName.endsWith("_new") || tableName === "scheduler_run_history" ||
-      disposable.some(({ start, end }) => start < match.index && match.index < end)) return [];
-    return [tableName];
-  });
-}
-
-test("backup inventory distinguishes a disposable index from application DDL", () => {
-  const importHelper = 'import { withDisposableUploadIndex } from "./disposable-upload-index.ts";';
-  const usage = `
-    app.exec("CREATE TABLE app_rows (id TEXT)");
-    withDisposableUploadIndex(dataDirectory, async (index) => {
-      index.exec("CREATE TABLE scratch_paths (path TEXT)");
-      app.exec("CREATE TABLE other_rows (id TEXT)");
-    });
-  `;
-  assert.deepEqual(createdApplicationTables(importHelper + usage), ["app_rows", "other_rows"]);
-  assert.deepEqual(createdApplicationTables(usage), ["app_rows", "scratch_paths", "other_rows"]);
-  const rebound = `${importHelper}
-    function scan(withDisposableUploadIndex) {
-      withDisposableUploadIndex(dataDirectory, async (index) => {
-        index.exec("CREATE TABLE app_rows (id TEXT)");
-      });
-    }
-  `;
-  assert.deepEqual(createdApplicationTables(rebound), ["app_rows"]);
-});
-
 test("backup inventory accounts for store-created table DDL outside bootstrap", () => {
   const classifiedTables = new Set(Object.keys(BACKUP_TABLE_INVENTORY));
   const createdTables = new Set<string>();
-  for (const path of walkFiles(join(repoRoot, "reference-implementation/server"))) {
+  const server = join(repoRoot, "reference-implementation/server");
+  // This module sorts the paths of one ZIP in a throw-away file of its own and
+  // never sees the application database. Its table is pinned here, so a second
+  // one, or the same name in any other file, still has to be classified.
+  const zipPathIndex = join(server, "connection-upload-zip-index.ts");
+  const zipPathIndexSource = readFileSync(zipPathIndex, "utf8");
+  assert.deepEqual([...zipPathIndexSource.matchAll(CREATE_TABLE_NAME_RE)].map(([, name]) => name), ["paths"]);
+  assert.deepEqual([...zipPathIndexSource.matchAll(/\bfrom "([^"]+)"|\bimport\(/g)].map(([, from]) => from), [
+    "node:fs/promises",
+    "node:path",
+    "node:sqlite",
+  ]);
+  for (const path of walkFiles(server)) {
+    if (path === zipPathIndex) continue;
     const source = readFileSync(path, "utf8");
-    for (const tableName of createdApplicationTables(source)) createdTables.add(tableName);
+    for (const [, tableName] of source.matchAll(CREATE_TABLE_NAME_RE)) {
+      if (tableName && !tableName.endsWith("_new") && tableName !== "scheduler_run_history") {
+        createdTables.add(tableName);
+      }
+    }
   }
 
   assert.deepEqual(

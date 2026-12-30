@@ -11,7 +11,7 @@ import { digestUploadFile, measureUploadTree, removeUploadTree, syncUploadDirect
 import { FOLDER_MANIFEST_BYTES, type FolderFile, type FolderProgress, readUploadPart, saveFolderManifestPage, verifyLargeFolderFiles, writeFolderPart } from "./connection-upload-folder.ts";
 import { safeConnectionUploadPath, validConnectionUploadTree } from "./connection-upload-path.ts";
 import { unpackConnectionUploadZip } from "./connection-upload-zip.ts";
-import { clearConnectionUploadZipIndex } from "./disposable-upload-index.ts";
+import { clearZipPathIndex } from "./connection-upload-zip-index.ts";
 import { CONNECTION_UPLOAD_CHUNK_BYTES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, manualUploadMaxBytes } from "./manual-upload-limits.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
@@ -200,7 +200,7 @@ export function createConnectionFileUploads(baseDir: string, {
     await removeUploadTree(filesDir(id));
     await removeUploadTree(manifestDir(id));
     await rm(join(folder(id), "folder.zip"), { force: true });
-    await clearConnectionUploadZipIndex(folder(id));
+    await clearZipPathIndex(folder(id));
     await removeUploadTree(join(folder(id), "publishing"));
   }
 
@@ -776,7 +776,7 @@ export function createConnectionFileUploads(baseDir: string, {
                 ...(releaseExpansion && { expansionBytes: undefined }) });
             }
             if (interruptedZip) {
-              await clearConnectionUploadZipIndex(folder(id));
+              await clearZipPathIndex(folder(id));
               await removeUploadTree(join(folder(id), "publishing"));
               await removeUploadTree(publishedDir(id));
             }

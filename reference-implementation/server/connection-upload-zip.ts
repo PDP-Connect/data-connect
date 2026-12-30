@@ -8,7 +8,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32 } from "node:zlib";
 import { type Entry, openPromise } from "yauzl";
-import { withDisposableUploadIndex } from "./disposable-upload-index.ts";
+import { withZipPathIndex } from "./connection-upload-zip-index.ts";
 import { ConnectionFileUploadError } from "./connection-upload-error.ts";
 import { safeConnectionUploadPath, sameConnectionUploadParents } from "./connection-upload-path.ts";
 import { CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, connectionUploadFileSizeMessage, connectionUploadPathKey } from "./manual-upload-limits.ts";
@@ -69,10 +69,7 @@ async function* entries(archive: string) {
 
 async function inspectZip(archive: string, uploadDirectory: string, maxBytes: number, maxFileBytes?: number) {
   try {
-    return await withDisposableUploadIndex(uploadDirectory, async (index) => {
-      // The index is disposable. Keep its cache bounded and spill to disk.
-      index.exec("PRAGMA cache_size=-2048; PRAGMA journal_mode=OFF; CREATE TABLE paths (key BLOB PRIMARY KEY, path TEXT NOT NULL, directory INTEGER NOT NULL) WITHOUT ROWID; BEGIN");
-      const insert = index.prepare("INSERT OR IGNORE INTO paths VALUES (?, ?, ?)");
+    return await withZipPathIndex(uploadDirectory, async (index) => {
       let root = "";
       let count = 0;
       let bytes = 0;
@@ -94,14 +91,12 @@ async function inspectZip(archive: string, uploadDirectory: string, maxBytes: nu
             throw new ConnectionFileUploadError(413, "upload_zip_expansion_too_large", "The ZIP exceeds the upload size limit when unpacked. Remove some files and create a smaller ZIP.");
           }
         }
-        if (!insert.run(Buffer.from(connectionUploadPathKey(path)), path, Number(isDirectory)).changes) throw zipPathError();
+        if (!index.add(connectionUploadPathKey(path), path, isDirectory)) throw zipPathError();
       }
       if (!count) throw zipDirectoryError();
-      index.exec("COMMIT");
-      let previous: { path: string; directory: number } | undefined;
-      for (const row of index.prepare("SELECT path, directory FROM paths ORDER BY key").iterate()) {
-        const current = row as { path: string; directory: number };
-        if (previous && !sameConnectionUploadParents(previous.path, current.path, Boolean(previous.directory))) throw zipPathError();
+      let previous: { path: string; directory: boolean } | undefined;
+      for (const current of index.sorted()) {
+        if (previous && !sameConnectionUploadParents(previous.path, current.path, previous.directory)) throw zipPathError();
         previous = current;
       }
       return { root, bytes };
