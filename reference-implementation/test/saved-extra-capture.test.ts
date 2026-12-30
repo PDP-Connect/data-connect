@@ -8,15 +8,17 @@
  */
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { promisify } from "node:util";
 import { emitSpineEvent, getCurrentBootEpoch, getRunTerminalEvent, setCurrentBootEpoch } from "../lib/spine.ts";
 import { noteSavedKey } from "../runtime/refused-saved-key.ts";
-import { issueOwnerToken } from "../server/auth.ts";
+import { issueOwnerToken, registerConnector } from "../server/auth.ts";
 import { buildControllerStaticSecretRunEnvResolver, connectionUploads, startServer } from "../server/index.ts";
 import { CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadOutcome, createConnectionFileUploads } from "../server/connection-file-uploads.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
@@ -277,6 +279,28 @@ input.on("line", async (line) => {
     });
   }
   const fields = { phrase: "first-fixture-value", credential: "second-fixture-value", optional: "" };
+  await pauseSource(EXTRA, "cin_other_folder_import", "person_file_b");
+  const otherFolder = `${base}/_ref/connections/cin_other_folder_import/file-upload`;
+  const otherReceipt = await json(otherFolder, { files: [fileSpec("backup.db", "other")] }, otherCookie);
+  assert.equal(otherReceipt.status, 200);
+  const ownSetPath = `${otherFolder}/${otherReceipt.body.id}`;
+  const ownBefore = await json(ownSetPath, undefined, otherCookie);
+  assert.equal(ownBefore.status, 200);
+  const firstBefore = await ownerJson(`${folder}/${id}`);
+  assert.equal(firstBefore.status, 200);
+  const foreignSet = await json(`${otherFolder}/${id}/discard`, {}, otherCookie);
+  const missingSet = await json(`${otherFolder}/${randomUUID()}/discard`, {}, otherCookie);
+  assert.equal(foreignSet.status, 404);
+  assert.equal(missingSet.status, 404);
+  assert.deepEqual(
+    { ...foreignSet.body.error as Json, request_id: null },
+    { ...missingSet.body.error as Json, request_id: null },
+  );
+  assert.deepEqual(await json(ownSetPath, undefined, otherCookie), ownBefore);
+  assert.deepEqual(await ownerJson(`${folder}/${id}`), firstBefore);
+  const ownDiscard = await json(`${ownSetPath}/discard`, {}, otherCookie);
+  assert.deepEqual(ownDiscard, { status: 200, body: { discarded: true } });
+  assert.equal((await json(ownSetPath, undefined, otherCookie)).status, 404);
   assert.equal((await json(folder, undefined, otherCookie)).status, 404);
   assert.equal((await json(folder, { files: [fileSpec("backup.db", "ab")] }, otherCookie)).status, 404);
   assert.equal((await json(`${folder}/${id}`, undefined, otherCookie)).status, 404);
@@ -550,6 +574,55 @@ test("an owner resumes a set and retries a stored file (PostgreSQL)", {
     // Close listeners before the temporary database helper drops the database.
     await t.test("owner file upload", async (nested) => fileUploadStory(nested, databaseUrl));
   });
+});
+
+test("another in-memory server can start without deleting this server's file set", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-upload-second-server-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const server = await startServer({
+    asPort: 0, rsPort: 0, dbPath: ":memory:", storageBackend: "sqlite",
+    autoEnrollEligibleSchedules: false, ownerAuthPassword: "fixture-owner-password", quiet: true,
+  });
+  t.after(() => closeTestServer(server));
+  const base = `http://localhost:${server.asPort}`;
+  const cookie = await signInAs(base, "", "fixture-owner-password");
+  await registerConnector(fileOnlyManifest());
+  const connectionId = "cin_in_memory_upload";
+  await createSqliteConnectorInstanceStore().upsert({
+    connectorId: FILE_ONLY, connectorInstanceId: connectionId, ownerSubjectId: "owner_local",
+    displayName: connectionId, sourceBinding: { kind: "browser_collector" }, sourceBindingKey: connectionId,
+    sourceKind: "account", status: "paused", createdAt: NOW, updatedAt: NOW,
+  });
+  const folder = `${base}/_ref/connections/${connectionId}/file-upload`;
+  const upload = await json(folder, { files: [fileSpec("file.snapshot", "fixture")] }, cookie);
+  assert.equal(upload.status, 200, JSON.stringify(upload.body));
+  const status = `${folder}/${upload.body.id}`;
+  const chunk = await fetch(`${status}/chunk?index=0&offset=0`, {
+    method: "POST", headers: { cookie, "content-type": "application/vnd.pdpp.manual-upload" }, body: "fixture",
+  });
+  assert.equal(chunk.status, 200);
+  const before = await json(status, undefined, cookie);
+  assert.equal(before.status, 200);
+  assert.equal((before.body.files as Json[])[0]?.offset, Buffer.byteLength("fixture"));
+
+  await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { existsSync } from "node:fs";
+    import { startServer } from ${JSON.stringify(new URL("../server/index.ts", import.meta.url).href)};
+    import { closeTestServer } from ${JSON.stringify(new URL("./helpers/close-test-server.ts", import.meta.url).href)};
+    const server = await startServer({
+      asPort: 0, rsPort: 0, dbPath: ":memory:", storageBackend: "sqlite",
+      autoEnrollEligibleSchedules: false, quiet: true,
+    });
+    await closeTestServer(server);
+    assert.equal(existsSync(server.importBaseDir), false, "the second server removed its temporary directory");
+  `], { env: { ...process.env, PDPP_DATA_DIR: dir } });
+
+  const after = await json(status, undefined, cookie);
+  assert.equal(after.status, 200, "the first server still holds the file set after the second server starts");
+  assert.deepEqual(after.body, before.body);
+  await closeTestServer(server);
+  assert.equal(existsSync(server.importBaseDir), false, "the first server removed its temporary directory");
 });
 
 test("file sets resume after interruption, reject a foreign owner, and expire without publishing", async (t) => {

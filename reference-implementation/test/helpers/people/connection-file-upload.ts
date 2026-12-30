@@ -7,7 +7,6 @@ import { Readable } from "node:stream";
 import cabinet from "../../../../e2e/scenes/fixtures/manifests/cabinet.json" with { type: "json" };
 import { registerConnector } from "../../../server/auth.ts";
 import { createConnectionFileUploads, type ConnectionUploadOutcome } from "../../../server/connection-file-uploads.ts";
-import { manualUploadBaseDirectory } from "../../../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../../../server/request-store-factories.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../../../server/stores/credential-encryption.ts";
 import { PDPP_MANUAL_UPLOAD_STREAM_CONTENT_TYPE } from "../../../server/transport.ts";
@@ -35,7 +34,7 @@ export async function withUploadTestKey<T>(run: () => Promise<T>): Promise<T> {
 }
 
 export async function seedConnectionFileUpload(world: PeopleWorld, personId: PersonId, template: string, method: string) {
-  const directory = manualUploadBaseDirectory(world.dbPath);
+  const directory = world.server.importBaseDir;
   let worldId = worldIds.get(world);
   if (worldId === undefined) {
     await registerConnector({ ...cabinet, connector_id: connectorId, connector_key: connectorId,

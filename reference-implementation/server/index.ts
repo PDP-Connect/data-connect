@@ -20,7 +20,7 @@ import { startupFailureMessage } from "./startup-failure-message.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainModule } from "../scripts/is-main-module.js";
@@ -1061,6 +1061,8 @@ interface MutationContext {
 
 
 interface ServerOpts {
+  /** Shared by both listeners of a started server. */
+  importBaseDir?: string;
   /**
    * The handle that stops the pairwise identity work and waits for it. A host that installs signal handlers before
    * it calls `startServer` makes the handle first, uses it in those handlers, and passes it here, so a signal at any
@@ -3331,8 +3333,9 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
   };
 }
 
-export function manualUploadBaseDirectory(dbPath: string): string {
-  return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
+function manualUploadBaseDirectory(dbPath: string): string {
+  if (dbPath !== ":memory:") return path.join(path.dirname(dbPath), "imports");
+  return mkdtempSync(path.join(os.tmpdir(), "pdpp-imports-"));
 }
 
 export function connectionUploads(importBaseDir: string) {
@@ -3380,7 +3383,7 @@ async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: 
   return legacyBatch ?? null;
 }
 
-function buildControllerManualUploadRunEnvResolver(dbPath: string) {
+function buildControllerManualUploadRunEnvResolver(importBaseDir: string) {
   return async ({ connectorInstanceId, runId }: { connectorInstanceId: string; runId?: string }) => {
     const instance = await createRequestConnectorInstanceStore().get(connectorInstanceId);
     const binding = instance?.sourceBinding as Record<string, unknown> | null | undefined;
@@ -3399,7 +3402,7 @@ function buildControllerManualUploadRunEnvResolver(dbPath: string) {
     const setId = assignedSetId ?? (await getMostRecentlyImportedSet(connectorInstanceId));
     return {
       [binding.import_dir_env_var]: setId
-        ? manualImportSetDirectory(manualUploadBaseDirectory(dbPath), setId)
+        ? manualImportSetDirectory(importBaseDir, setId)
         : binding.import_dir,
     };
   };
@@ -3800,12 +3803,12 @@ function buildControllerProviderAuthRunEnvResolver() {
   };
 }
 
-function buildConnectionScopedRunEnvResolver(dbPath: string) {
-  const uploads = connectionUploads(manualUploadBaseDirectory(dbPath));
+function buildConnectionScopedRunEnvResolver(dbPath: string, importBaseDir = manualUploadBaseDirectory(dbPath)) {
+  const uploads = connectionUploads(importBaseDir);
   const staticSecretResolver = buildControllerStaticSecretRunEnvResolver(uploads);
   const credentialResolver = buildControllerStaticSecretRunEnvResolver();
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
-  const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
+  const manualUploadResolver = buildControllerManualUploadRunEnvResolver(importBaseDir);
   return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string; sourceFileUploadId?: string; onUploadedFiles?: () => void }) => {
     // The scheduler preflights credentials before it reserves its run id.
     // Read an uploaded directory only once the attempt can pin it.
@@ -5375,6 +5378,7 @@ function runStopSources(controller: Controller | null | undefined, cancelSchedul
 }
 
 export function buildAsApp(opts: ServerOpts = {}) {
+  const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
@@ -7176,7 +7180,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
       deleteOwnedConnection(connectorInstanceId, {
         ...(options as DeleteOwnedConnectionOptions),
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
+        importBaseDir,
       }),
     deleteSchedule: (connectorId: string, options: unknown) =>
       scheduleControl().deleteSchedule(
@@ -7381,7 +7385,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     runNow: async (connectorId: string, options: Parameters<NonNullable<typeof controller>["runNow"]>[1]) => {
       if (options?.runAdmission === "setup" && options.connectorInstanceId && options.ownerSubjectId && controller) {
         const source = { connectionId: options.connectorInstanceId, connectorId, ownerSubjectId: options.ownerSubjectId };
-        const uploads = connectionUploads(manualUploadBaseDirectory(opts.dbPath || DB_PATH));
+        const uploads = connectionUploads(importBaseDir);
         // The source's own Sync now can read the stored files after the owner resumes it.
         const sourceFileUploadId = options.sourceFileUploadId ?? (options.manualImport ? null : await uploads.pendingForSource(source));
         if (sourceFileUploadId) {
@@ -7410,7 +7414,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           .then(() =>
             cleanRetryableManualImportSets(
               systemScope("remove the import sets a finished run no longer needs"),
-              manualUploadBaseDirectory(opts.dbPath || DB_PATH)
+              importBaseDir
             )
           )
           .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
@@ -7700,7 +7704,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
 
   {
-    const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
     mountRefConnectionFileUpload(app, {
       getConnection: async (id: string, subject: string) => createRequestConnectorInstanceStore().getForOwner(id, subject),
       getManifest: (id: string) => findRegisteredConnectorManifest(id),
@@ -8482,6 +8485,7 @@ function createOwnerConnectorInstallService(
 }
 
 function buildRsApp(opts: ServerOpts = {}) {
+  const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
   const rsPurgeBrowserProfile = createOwnerBrowserProfilePurger(opts);
   const app = createApp({
@@ -9425,7 +9429,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
       deleteOwnedConnection(connectorInstanceId, {
         ...(options as DeleteOwnedConnectionOptions),
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
+        importBaseDir,
       }),
     emitSpineEvent,
     ensureRequestId,
@@ -10332,7 +10336,10 @@ async function startServerOwned(
     );
   }
 
-  const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
+  const dbPath = opts.dbPath || DB_PATH;
+  const importBaseDir = manualUploadBaseDirectory(dbPath);
+  const removeTemporaryImports = () => rmSync(importBaseDir, { recursive: true, force: true });
+  if (dbPath === ":memory:") owner.own("temporary uploads", removeTemporaryImports);
   const sweepConnectionUploads = () => connectionUploads(importBaseDir).sweep(
     async (source) => {
       const instance = await createRequestConnectorInstanceStore().getForOwner(source.connectionId, source.ownerSubjectId);
@@ -10542,7 +10549,7 @@ async function startServerOwned(
     releaseLease: ((args: unknown) => Promise<void>) | null;
   } = { invoke: null, releaseLease: null };
   const connectionScopedRunEnvResolver =
-    opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
+    opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(dbPath, importBaseDir);
   const controller = createController({
     webPush: { config: webPushConfig, store: webPushStore },
     dailySlotScope: SCHEDULER_SCOPE,
@@ -10721,7 +10728,7 @@ async function startServerOwned(
     sweep: async () => {
       await connectorMaintenanceSweep.run();
       await sweepExpiredPeople({
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
+        importBaseDir,
         purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
       });
     },
@@ -11050,6 +11057,7 @@ async function startServerOwned(
         unhostedRouteMayRemain: !reachability?.service && unhostedRouteMayRemainAtStart,
       }));
   const asApp = buildAsApp({
+    importBaseDir,
     instanceIdentity,
     observeConsole: opts.observeConsole ?? (() => observeConsole(runtimeDataDir)),
     publishedOrigins,
@@ -11266,6 +11274,7 @@ async function startServerOwned(
   reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    importBaseDir,
     instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
@@ -11772,6 +11781,20 @@ async function startServerOwned(
   rsServer.once("close", () => {
     releaseDeliveryWorkerLease(1);
   });
+  if (dbPath === ":memory:") {
+    // Either listener can use the import directory until it closes.
+    let listeners = 2;
+    const removeImportsAfterClose = () => {
+      if (--listeners !== 0) return;
+      try {
+        removeTemporaryImports();
+      } catch (error) {
+        logger.warn(describeErrorForLog(error), "temporary upload cleanup failed");
+      }
+    };
+    asServer.once("close", removeImportsAfterClose);
+    rsServer.once("close", removeImportsAfterClose);
+  }
   // Restore missing installs after schedule hydration. A restored implementation
   // may make a previously skipped schedule runnable.
   const reconcileInstalls = connectorInstallService.reconcileMissingInstalls;
@@ -11875,6 +11898,7 @@ async function startServerOwned(
     asServer,
     // Settles when the history of older versions is updated, or when shutdown stops that work.
     historyUpgradeDone,
+    importBaseDir,
     // Settles when the check for records without a connection has reported, or when shutdown stops it.
     orphanedRecordCheckDone,
     // Exposed for the CLI entrypoint and for callers that need to await
