@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countWords } from "@pdpp/display/plain-words";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { type FormEvent, useState } from "react";
 import { ProgressBar } from "@/components/ask/progress-bar.tsx";
 import { Timestamp } from "@/components/ui/timestamp.tsx";
@@ -34,7 +34,7 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
   readonly skip: (form: FormData) => void | Promise<void>;
   readonly skipDraft: (form: FormData) => void | Promise<void>;
 }) {
-  const transfer = useConnectionFileUpload({ connectionId, connectorId, displayName });
+  const transfer = useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes: setup.max_file_bytes });
   const [file, setFile] = useState<File | null>(null);
   const [folder, setFolder] = useState<readonly File[]>([]);
   const [zip, setZip] = useState<File | null>(null);
@@ -42,9 +42,10 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
   const [folderVersion, setFolderVersion] = useState(0);
   const [zipVersion, setZipVersion] = useState(0);
   const [editing, setEditing] = useState<"file" | "details" | "current-details" | null>(null);
-  const progress = transfer.upload?.files.reduce((total, entry) => total + entry.offset, 0) ?? 0;
-  const size = transfer.upload?.files.reduce((total, entry) => total + entry.size, 0) ?? 0;
+  const progress = transfer.upload?.folder?.received_bytes ?? transfer.upload?.files.reduce((total, entry) => total + entry.offset, 0) ?? 0;
+  const size = transfer.upload?.folder?.total_bytes ?? transfer.upload?.files.reduce((total, entry) => total + entry.size, 0) ?? 0;
   const state = transfer.upload?.state;
+  const saving = transfer.busy && !transfer.sending && progress === size;
   const canUseStored = state === "wrong_key" || state === "complete";
   const separateCurrent = transfer.current?.id !== transfer.upload?.id;
   const currentRefused = separateCurrent && transfer.current?.state === "wrong_key";
@@ -118,10 +119,11 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
 
       <div aria-live="polite" className="rr-g-stack">
         {transfer.checking ? <p>Checking the selected files…</p> : null}
-        {state === "uploading" && size > 0 ? (
+        {state === "uploading" && size > 0 && !transfer.checking ? (
           <>
-            <p>{transfer.busy ? `Uploading · ${formatBytes(progress)} of ${formatBytes(size)}` : `Upload interrupted at ${formatBytes(progress)} of ${formatBytes(size)}. Choose the same files to continue.`}</p>
+            <p>{saving ? "Saving files…" : transfer.busy ? `Uploading · ${formatBytes(progress)} of ${formatBytes(size)}` : `Upload interrupted at ${formatBytes(progress)} of ${formatBytes(size)}. Choose the same files to continue.`}</p>
             {!transfer.busy && savedFile ? <p className="[overflow-wrap:anywhere]">Unfinished upload: {savedFile}</p> : null}
+            {transfer.upload?.folder ? <p className="rr-g-second">{formatCount(transfer.upload.folder.index, DEFAULT_LANGUAGE)} of {countWords(transfer.upload.folder.file_count, { one: "file", other: "files" }, DEFAULT_LANGUAGE)} uploaded.</p> : null}
             <div className="max-w-md"><ProgressBar label="Upload progress" percent={progress / size * 100} /></div>
           </>
         ) : null}
@@ -149,18 +151,18 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
         <fieldset className="rr-g-form" disabled={transfer.busy}>
           <Field id="connection-upload-file" label={setup.label} help={acceptedFilesLine(extensions, names, setup.max_file_bytes)}>
             {/* Native choosers can hide unfamiliar extensions. Check the selected name against the connector's declaration. */}
-            <FilePicker describedBy={fieldHelpId("connection-upload-file")} id="connection-upload-file" key={selectionVersion} name="primary-picker" onFilesChange={(files) => setFile(files[0] ?? null)} summarize={selectionSummary} />
+            <FilePicker describedBy={fieldHelpId("connection-upload-file")} id="connection-upload-file" key={selectionVersion} onFilesChange={(files) => setFile(files[0] ?? null)} summarize={selectionSummary} />
           </Field>
           {wrongFileName ? <p role="alert">{notThisKindOfFile(setup.label)}</p> : null}
           {setup.folder_selection ? (
             <fieldset className="rr-g-stack">
               <legend>Folder (optional)</legend>
-              <FilePicker buttonLabel="Choose a folder" directory id="connection-upload-folder" key={`folder-${selectionVersion}-${folderVersion}`} name="folder-picker"
+              <FilePicker buttonLabel="Choose a folder" directory id="connection-upload-folder" key={`folder-${selectionVersion}-${folderVersion}`}
                 onFilesChange={(files) => {
                   setFolder(files);
                   if (zip) { setZip(null); setZipVersion((version) => version + 1); }
                 }} showNames={folder.length > 0} summarize={selectionSummary} />
-              <FilePicker accept=".zip" buttonLabel="Use a ZIP instead" id="connection-upload-zip" key={`zip-${selectionVersion}-${zipVersion}`} name="zip-picker"
+              <FilePicker accept=".zip" buttonLabel="Use a ZIP instead" id="connection-upload-zip" key={`zip-${selectionVersion}-${zipVersion}`}
                 onFilesChange={(files) => {
                   setZip(files[0] ?? null);
                   if (folder.length > 0) { setFolder([]); setFolderVersion((version) => version + 1); }

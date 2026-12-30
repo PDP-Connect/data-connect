@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -21,6 +21,9 @@ import { noteSavedKey } from "../runtime/refused-saved-key.ts";
 import { issueOwnerToken, registerConnector } from "../server/auth.ts";
 import { buildControllerStaticSecretRunEnvResolver, connectionUploads, startServer } from "../server/index.ts";
 import { CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadOutcome, createConnectionFileUploads } from "../server/connection-file-uploads.ts";
+import type { FolderFile } from "../server/connection-upload-folder.ts";
+import { unpackConnectionUploadZip } from "../server/connection-upload-zip.ts";
+import { CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, manualUploadMaxBytes } from "../server/manual-upload-limits.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { getSyncState } from "../server/records.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
@@ -559,6 +562,33 @@ input.on("line", async (line) => {
   const correctedEnv = await runEnv({ ...source, connectorInstanceId: draftId });
   assert.equal(correctedEnv?.STAND_IN_PHRASE, "corrected-fixture-value");
   assert.equal(readFileSync(join(dir, "imports", "_connection_uploads", liveSet, "published", "backup.db"), "utf8"), "fixture");
+
+  async function submitZip(archive: Buffer) {
+    const started = await ownerJson(folder, { files: [fileSpec("backup.db", "primary"), fileSpec("extras.zip", archive, true)] });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const zipId = String(started.body.id);
+    assert.equal((await chunk(folder, zipId, 0, 0, "primary")).status, 200);
+    assert.equal((await chunk(folder, zipId, 1, 0, archive)).status, 200);
+    const submit = `${folder}/${zipId}/submit?defer=true`;
+    assert.equal((await json(submit, { fields }, otherCookie)).status, 404);
+    assert.deepEqual(await ownerJson(submit, { fields }), { status: 200, body: { pending: true } });
+    const deadline = performance.now() + 5000;
+    for (;;) {
+      const result = await ownerJson(submit, { fields });
+      if (!result.body.pending) return { result, zipId };
+      assert.ok(performance.now() < deadline, "the queued ZIP should finish");
+    }
+  }
+
+  const { result: savedZip, zipId } = await submitZip(ZIP_WITH_FILE);
+  assert.equal(savedZip.status, 200);
+  assert.equal((savedZip.body.upload as Json).state, "ready");
+  assert.equal(readFileSync(join(dir, "imports", "_connection_uploads", zipId, "published", "Extras", "example.txt"), "utf8"), "extra");
+  const { result: refusedZip, zipId: refusedId } = await submitZip(ZIP_WITH_LINK);
+  assert.equal(refusedZip.status, 422);
+  assert.equal((refusedZip.body.error as Json).code, "upload_zip_special_entry");
+  const repeatedRefusal = await ownerJson(`${folder}/${refusedId}/submit?defer=true`, { fields });
+  assert.equal((repeatedRefusal.body.error as Json).code, "upload_zip_special_entry");
 }
 
 test("an owner resumes a set and retries a stored file (SQLite)", async (t) => fileUploadStory(t));
@@ -867,6 +897,94 @@ test("publication survives restart and preserves files read by another run", asy
   assert.equal((await reopened.snapshot(source)).current, null);
 });
 
+test("a folder resumes at its durable part and publishes the same tree after a restart", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-folder-parts-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const source = { connectionId: "cin_folder_parts", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  const otherOwner = { ...source, ownerSubjectId: "person_b" };
+  const limit = manualUploadMaxBytes();
+  const config = { headroom: 0n, freeBytes: async () => BigInt(limit) + 1024n ** 3n };
+  const uploads = createConnectionFileUploads(dir, config);
+  await assert.rejects(uploads.beginFolder(source, 100_002, 1, "archive.export"), { code: "upload_too_many_files" });
+  await assert.rejects(uploads.beginFolder(source, 2, limit + 1, "archive.export"), { code: "upload_total_too_large" });
+  const atLimit = await uploads.beginFolder(source, 100_001, limit, "archive.export");
+  assert.equal(atLimit.folder?.total_bytes, limit);
+  await uploads.discard(source, atLimit.id);
+  const primary = fileSpec("archive.export", "primary");
+  const large = Buffer.alloc(CONNECTION_UPLOAD_CHUNK_BYTES + 3, 65);
+  const member = fileSpec("Folder/z", large);
+  const firstPage = [primary, ...Array.from({ length: 255 }, (_, i) => fileSpec(`Folder/${String(i).padStart(3, "0")}`, ""))];
+  const total = primary.size + member.size;
+  const upload = await uploads.beginFolder(source, firstPage.length + 1, total, primary.path);
+  const body = (value: string | Buffer) => Readable.from([Buffer.from(value)]);
+  const page = (files: readonly FolderFile[]) => body(JSON.stringify(files));
+  const asFile = (value: unknown) => value as FolderFile;
+  const authorize = async () => true;
+
+  await uploads.appendFolderManifest(source, upload.id, 0, page(firstPage), asFile, authorize);
+  const afterRestart = createConnectionFileUploads(dir, config);
+  assert.equal((await afterRestart.status(source, upload.id)).folder?.manifest_index, 256);
+  await assert.rejects(afterRestart.appendFolderManifest(otherOwner, upload.id, 256, page([member]), asFile, authorize), { code: "upload_not_found" });
+  await assert.rejects(afterRestart.appendFolderManifest(source, upload.id, 256, page([{ ...member, path: "folder/z" }]), asFile, authorize), { code: "upload_path_invalid" });
+  await afterRestart.appendFolderManifest(source, upload.id, 256, page([member]), asFile, authorize);
+
+  const first = await afterRestart.appendFolderPart(source, upload.id, 0, 0, body("primary"), authorize);
+  assert.equal(first.folder?.index, 256);
+  assert.equal(first.files.length, 0, "the receipt does not contain a list of files");
+  await assert.rejects(afterRestart.appendFolderPart(source, upload.id, 0, 0, body("primary"), authorize), { code: "upload_offset_mismatch" });
+  const second = await afterRestart.appendFolderPart(source, upload.id, 256, 0, body(large.subarray(0, CONNECTION_UPLOAD_CHUNK_BYTES)), authorize);
+  assert.equal(second.folder?.offset, CONNECTION_UPLOAD_CHUNK_BYTES);
+  await assert.rejects(afterRestart.appendFolderPart(source, upload.id, 256, CONNECTION_UPLOAD_CHUNK_BYTES, body("A"), authorize), { code: "upload_incomplete" });
+  const resumed = createConnectionFileUploads(dir, config);
+  const set = join(dir, "_connection_uploads", upload.id);
+  writeFileSync(join(set, "files", "Folder", "z"), "unacknowledged bytes", { flag: "a" });
+  assert.equal((await resumed.snapshot(source)).stored_bytes, total - 3);
+  await resumed.appendFolderPart(source, upload.id, 256, CONNECTION_UPLOAD_CHUNK_BYTES, body("AAA"), authorize);
+
+  renameSync(join(set, "files"), join(set, "published"));
+  assert.equal((await resumed.complete(source, upload.id)).state, "complete");
+  assert.deepEqual(readFileSync(join(set, "published", "Folder", "z")), large);
+  assert.equal(readFileSync(join(set, "published", "Folder", "000")).length, 0);
+  assert.equal(existsSync(join(set, "manifest")), false);
+  assert.equal((await resumed.snapshot(source)).stored_bytes, total);
+  await resumed.discard(source, upload.id);
+  assert.equal(existsSync(set), false);
+});
+
+test("a large folder file is verified before publication instead of in its last part", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-folder-large-file-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const source = { connectionId: "cin_large_folder_file", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  const uploads = createConnectionFileUploads(dir, { headroom: 0n, freeBytes: async () => 1024n ** 3n });
+  const first = { ...fileSpec("archive.export", "wrong checksum"), size: CONNECTION_UPLOAD_INLINE_DIGEST_BYTES + 1 };
+  const set = await uploads.beginFolder(source, 2, first.size, first.path);
+  const body = (value: Buffer) => Readable.from([value]);
+  const manifest = Buffer.from(JSON.stringify([first, fileSpec("Extras/empty", "")]));
+  const authorize = async () => true;
+  const listed = await uploads.appendFolderManifest(source, set.id, 0, body(manifest), (value) => value as FolderFile, authorize);
+  assert.equal(listed.folder?.verify_large_files, true);
+  const block = Buffer.alloc(CONNECTION_UPLOAD_CHUNK_BYTES);
+  for (let offset = 0; offset < first.size; offset += block.byteLength) {
+    const part = block.subarray(0, Math.min(block.byteLength, first.size - offset));
+    await uploads.appendFolderPart(source, set.id, 0, offset, body(part), authorize);
+  }
+  assert.equal((await uploads.status(source, set.id)).folder?.index, 2);
+  await assert.rejects(uploads.complete(source, set.id), { code: "upload_content_mismatch", message: /archive.export/ });
+  assert.equal((await uploads.status(source, set.id)).state, "invalid");
+  assert.equal(existsSync(join(dir, "_connection_uploads", set.id, "published")), false);
+});
+
+test("a ZIP refuses expansion beyond the remaining space budget before writing members", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-zip-budget-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const archive = join(dir, "extras.zip");
+  const destination = join(dir, "published");
+  writeFileSync(archive, ZIP_WITH_FILE);
+  await assert.rejects(unpackConnectionUploadZip({ archive, destination, reservedName: "records.export", maxBytes: 4,
+    reserve: async () => assert.fail("a refused ZIP should not reserve disk for extraction") }), { code: "upload_zip_expansion_too_large" });
+  assert.equal(existsSync(destination), false);
+});
+
 test("changed content, unsafe archives, source removal, and disk exhaustion leave files unreadable", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-unreadable-files-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
@@ -880,16 +998,28 @@ test("changed content, unsafe archives, source removal, and disk exhaustion leav
   await uploads.append(source, set.id, 0, 2, bytes("xy"));
   await assert.rejects(uploads.complete(source, set.id), { code: "upload_content_mismatch" });
   assert.equal(await uploads.bundleForRun(source, "corrupt"), null);
-  for (const archive of [ZIP_WITH_LINK, ZIP_WITH_TRAVERSAL]) {
+  const noFolder = Buffer.from(ZIP_WITH_FILE);
+  const memberName = Buffer.from("Extras/example.txt");
+  const rootName = Buffer.from("example-nofold.txt");
+  assert.equal(rootName.length, memberName.length);
+  rootName.copy(noFolder, noFolder.indexOf(memberName));
+  rootName.copy(noFolder, noFolder.indexOf(memberName));
+  const badArchives = [
+    { archive: noFolder, code: "upload_zip_folder_required" },
+    { archive: ZIP_WITH_LINK, code: "upload_zip_special_entry" },
+    { archive: ZIP_WITH_TRAVERSAL, code: "upload_path_invalid" },
+    { archive: Buffer.from("cut short"), code: "upload_zip_damaged" },
+  ];
+  for (const { archive, code } of badArchives) {
     const candidate = await uploads.begin(source, [sameName, fileSpec("extras.zip", archive, true)]);
     await uploads.append(source, candidate.id, 0, 0, bytes("abcd"));
     await uploads.append(source, candidate.id, 1, 0, bytes(archive));
-    await assert.rejects(uploads.complete(source, candidate.id), { code: "upload_zip_invalid" });
+    await assert.rejects(uploads.complete(source, candidate.id), { code });
   }
   const oversizedMember = await uploads.begin(source, [sameName, fileSpec("extras.zip", ZIP_WITH_FILE, true)]);
   await uploads.append(source, oversizedMember.id, 0, 0, bytes("abcd"));
   await uploads.append(source, oversizedMember.id, 1, 0, bytes(ZIP_WITH_FILE));
-  await assert.rejects(uploads.complete(source, oversizedMember.id, undefined, 4), { code: "upload_zip_invalid" });
+  await assert.rejects(uploads.complete(source, oversizedMember.id, undefined, 4), { code: "upload_file_too_large", message: /Extras\/example.txt/ });
   for (const path of ["CON.txt", "Extras//bad", `Extras/${"a".repeat(256)}`, "Extras/\u202efile"]) {
     await assert.rejects(uploads.begin(source, [fileSpec(path, "x")]), { code: "upload_files_invalid" });
   }

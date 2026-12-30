@@ -25,7 +25,26 @@
  */
 
 export const MAX_MANUAL_IMPORT_FILES = 100;
-export const CONNECTION_UPLOAD_MAX_FILES = 10_000;
+export const CONNECTION_UPLOAD_MAX_FILES = 100_000;
+export const LEGACY_CONNECTION_UPLOAD_MAX_FILES = 10_000;
+export const CONNECTION_UPLOAD_MANIFEST_FILES = 256;
+export const CONNECTION_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+// Larger files need a full read to verify their digest. Do it while saving the
+// set in the background so it cannot hold the last byte request open.
+export const CONNECTION_UPLOAD_INLINE_DIGEST_BYTES = 64 * 1024 * 1024;
+
+export function connectionUploadFileCountMessage() {
+  return "Choose a folder or ZIP with 100,000 files or fewer. Split larger folders into smaller uploads.";
+}
+
+export function connectionUploadFileSizeMessage(path: string) {
+  return `“${path}” exceeds the size limit for one file. Choose a smaller file or remove it from the folder or ZIP.`;
+}
+
+/** Sort each directory's descendants together, before the next sibling. */
+export function connectionUploadPathKey(path: string): string {
+  return path.normalize("NFC").toLowerCase().replaceAll("/", "\0");
+}
 
 export function manualUploadSingleFileMessage(source: string): string {
   return `${source} takes one export file at a time. Import them one after another.`;

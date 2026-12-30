@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ConnectionFileUploadError, CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadFile, type ConnectionUploadOwner, type createConnectionFileUploads } from "../connection-file-uploads.ts";
+import { safeConnectionUploadPath } from "../connection-upload-path.ts";
+import { CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, connectionUploadFileSizeMessage } from "../manual-upload-limits.ts";
 import type { ConnectorManifestLike } from "../connection-setup-plan.ts";
 import { staticSecretFileUploadFromManifest } from "../connection-file-upload-setup.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
@@ -41,26 +43,35 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function parseFile(value: unknown, setup: UploadSetup): ConnectionUploadFile {
+  const { path, size, sha256, archive } = record(value);
+  if (typeof path !== "string" || typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 ||
+    typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) || (archive !== undefined && archive !== true)) {
+    throw new ConnectionFileUploadError(400, "upload_files_invalid", "Each file needs a valid name, size and checksum. Select the files again.");
+  }
+  if (!safeConnectionUploadPath(path)) {
+    throw new ConnectionFileUploadError(400, "upload_path_invalid", "A file has an unsupported name. Rename it and select the files again.");
+  }
+  const fileMax = setup.validation?.maxFileBytes;
+  if (!archive && fileMax !== null && fileMax !== undefined && size > fileMax) {
+    throw new ConnectionFileUploadError(413, "upload_file_too_large", connectionUploadFileSizeMessage(path));
+  }
+  return { path, size, sha256, ...(archive && { archive }) };
+}
+
+function acceptedPrimary(path: string, setup: UploadSetup): boolean {
+  return setup.acceptedFileNames.includes(path) || setup.acceptedFileExtensions.some((ext) => path.toLowerCase().endsWith(ext)) ||
+    (setup.acceptedFileNames.length === 0 && setup.acceptedFileExtensions.length === 0);
+}
+
 function parseFiles(body: unknown, setup: UploadSetup): ConnectionUploadFile[] {
   const files = record(body).files;
   if (!Array.isArray(files)) throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose a file to upload.");
-  const entries = files.map((value): ConnectionUploadFile => {
-    const { path, size, sha256, archive } = record(value);
-    if (typeof path !== "string" || typeof size !== "number" || typeof sha256 !== "string" || (archive !== undefined && archive !== true)) {
-      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Each file needs a name and size.");
-    }
-    const fileMax = setup.validation?.maxFileBytes;
-    if (!archive && fileMax !== null && fileMax !== undefined && size > fileMax) {
-      throw new ConnectionFileUploadError(413, "upload_file_too_large", "A selected file is larger than this source accepts.");
-    }
-    return { path, size, sha256, ...(archive && { archive }) };
-  });
+  const entries = files.map((value) => parseFile(value, setup));
   const roots = entries.filter((entry) => !entry.archive && !entry.path.includes("/"));
   const archives = entries.filter((entry) => entry.archive);
   const primary = roots[0];
-  const allowed = Boolean(primary && primary.size > 0 &&
-    (setup.acceptedFileNames.includes(primary.path) || setup.acceptedFileExtensions.some((ext) => primary.path.toLowerCase().endsWith(ext)) ||
-      (setup.acceptedFileNames.length === 0 && setup.acceptedFileExtensions.length === 0)));
+  const allowed = primary && primary.size > 0 && acceptedPrimary(primary.path, setup);
   const validArchive = archives.length === 0 || (archives.length === 1 && entries.length === 2 &&
     !archives[0]?.path.includes("/") && archives[0]?.path.toLowerCase().endsWith(".zip"));
   if (roots.length !== 1 || !allowed || !validArchive || (!setup.folderSelection && entries.length !== 1)) {
@@ -126,23 +137,73 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
   };
 
   app.get(prefix, ...guards, withOwner(async (_req, owner, _setup, status) => ({ ...await ctx.uploads.snapshot(owner), status })));
-  app.post(prefix, ...guards, withOwner((req, owner, setup) => ctx.uploads.begin(owner, parseFiles(req.body, setup))));
+  app.post(prefix, ...guards, withOwner((req, owner, setup) => {
+    const body = record(req.body);
+    if (body.layout !== "folder") return ctx.uploads.begin(owner, parseFiles(body, setup));
+    const { file_count: count, total_bytes: total, primary_name: primary } = body;
+    if (!setup.folderSelection || typeof count !== "number" || typeof total !== "number" || typeof primary !== "string" ||
+      !acceptedPrimary(primary, setup)) {
+      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file in the format this source asks for and select its folder separately.");
+    }
+    return ctx.uploads.beginFolder(owner, count, total, primary);
+  }));
   app.get(`${prefix}/:uploadId`, ...guards, withOwner((req, owner) => ctx.uploads.status(owner, req.params.uploadId ?? "")));
   app.post(`${prefix}/:uploadId/chunk`, { bodyLimit: CONNECTION_UPLOAD_CHUNK_BYTES }, ...guards,
-    withOwner((req, owner) => {
-      const { index, offset } = req.query ?? {};
-      if (typeof index !== "string" || typeof offset !== "string" || !/^\d+$/.test(index) || !/^\d+$/.test(offset)) {
+    withOwner((req, owner, setup) => {
+      const { index, offset, part } = req.query ?? {};
+      const id = req.params.uploadId ?? "";
+      if (typeof index !== "string" || !/^\d+$/.test(index)) {
         throw new ConnectionFileUploadError(400, "upload_offset_invalid", "Specify which file and where to continue.");
       }
-      return ctx.uploads.append(owner, req.params.uploadId ?? "", Number(index), Number(offset), rawBody(req), stillOwned(owner));
+      if (part === "manifest") {
+        return ctx.uploads.appendFolderManifest(owner, id, Number(index), rawBody(req), (value) => {
+          const file = parseFile(value, setup);
+          if (file.archive) throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder or upload its ZIP separately.");
+          return file;
+        }, stillOwned(owner));
+      }
+      if (typeof offset !== "string" || !/^\d+$/.test(offset)) {
+        throw new ConnectionFileUploadError(400, "upload_offset_invalid", "Specify which file and where to continue.");
+      }
+      if (part === "folder") return ctx.uploads.appendFolderPart(owner, id, Number(index), Number(offset), rawBody(req), stillOwned(owner));
+      return ctx.uploads.append(owner, id, Number(index), Number(offset), rawBody(req), stillOwned(owner));
     }));
   app.post(`${prefix}/:uploadId/activate`, ...guards, withOwner((req, owner) => ctx.uploads.activate(owner, req.params.uploadId ?? "")));
   app.post(`${prefix}/:uploadId/retry`, ...guards, withOwner((req, owner) => ctx.uploads.retry(owner, req.params.uploadId ?? "")));
   app.post(`${prefix}/:uploadId/discard`, ...guards, withOwner((req, owner) => ctx.uploads.discard(owner, req.params.uploadId ?? "")));
+  // Verifying a large file or unpacking a ZIP can outlast the console proxy's
+  // idle deadline. The owner can poll the same receipt as the server saves it.
+  const saving = new Map<string, { state: "working" } | { state: "failed"; error: unknown }>();
   app.post(`${prefix}/:uploadId/submit`, ...guards, withOwner(async (req, owner, setup, status) => {
     const id = req.params.uploadId ?? "";
     const authorized = stillOwned(owner);
-    await ctx.uploads.complete(owner, id, authorized, setup.validation?.maxFileBytes ?? undefined);
+    const maxFileBytes = setup.validation?.maxFileBytes ?? undefined;
+    if (req.query?.defer === "true") {
+      const receipt = await ctx.uploads.status(owner, id);
+      const attempt = saving.get(id);
+      if (attempt?.state === "working") return { pending: true };
+      if (attempt?.state === "failed") {
+        saving.delete(id);
+        throw attempt.error;
+      }
+      const needsBackground = receipt.folder?.verify_large_files ||
+        receipt.files.some((file) => file.archive || file.size > CONNECTION_UPLOAD_INLINE_DIGEST_BYTES);
+      if (receipt.state === "uploading" && needsBackground) {
+        saving.set(id, { state: "working" });
+        void ctx.uploads.complete(owner, id, authorized, maxFileBytes).then(
+          () => { saving.delete(id); },
+          (error: unknown) => {
+            const failure = { state: "failed", error } as const;
+            saving.set(id, failure);
+            setTimeout(() => {
+              if (saving.get(id) === failure) saving.delete(id);
+            }, 5 * 60 * 1000).unref();
+          },
+        );
+        return { pending: true };
+      }
+    }
+    await ctx.uploads.complete(owner, id, authorized, maxFileBytes);
     return { upload: await ctx.uploads.submit(owner, id, (directory) => bundle(req.body, setup, directory), authorized), status };
   }));
 }
