@@ -9,7 +9,7 @@
 	},
 	"connector_key": "claude-code",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/claude-code",
-	"version": "0.3.63",
+	"version": "0.3.64",
 	"display_name": "Claude Code",
 	"brand": {
 		"icon": "icon.svg",
@@ -168,7 +168,7 @@
 		{
 			"name": "messages",
 			"required": true,
-			"description": "Messages within Claude Code sessions: user prompts and assistant responses. Includes both top-level session transcripts and nested subagent (sidechain) transcripts.",
+			"description": "Messages within Claude Code sessions: user prompts and assistant responses. Includes both top-level session transcripts and nested subagent (sidechain) transcripts. Without the attachments stream, messages that hold only tool calls, tool results or thinking are left out; they are sent when attachments are requested later, while the transcript still exists.",
 			"compaction_fingerprint": {
 				"exclude_keys": []
 			},

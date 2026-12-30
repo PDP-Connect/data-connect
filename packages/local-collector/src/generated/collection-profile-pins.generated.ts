@@ -14,10 +14,10 @@ export const COLLECTION_PROFILE_PINS: readonly CollectionProfilePin[] = Object.f
   {
     "connectorId": "claude-code",
     "connectorKey": "claude-code",
-    "version": "0.3.63",
-    "digest": "sha256:d6401259eb870935073f8986cc90e90183fc858a9c2d62053ece91cbea2a0c0e",
-    "profileSha256": "sha256:ab3c2b5fc70976e4ae47944a424e73b9ff45a9cd5de8ab6c561920f240bc00d1",
-    "entrypointSha256": "sha256:cdb46853455a8e2ed700fdb72cda784f7ab0d4dccaab5b86c81a9718009d895c"
+    "version": "0.3.64",
+    "digest": "sha256:b11c7800d2060e245b487d35d2a1430954b861d2e504931746d0f781ef5fb88f",
+    "profileSha256": "sha256:24b80e7aba974e0b4b392a7ce744a6989b1f9e141f42cdfacc23f49dd8511aa9",
+    "entrypointSha256": "sha256:f7b5adf6c35e275df2c419a5da369f87739e83dba4eecbcc079bbf436c3443bf"
   },
   {
     "connectorId": "codex",
