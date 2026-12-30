@@ -43,6 +43,7 @@ test("setup never issues a loopback command as an address for another computer",
     });
 
     const firstBinding = lastEnrollment.local_binding_name;
+    assert.match(firstBinding, /^practice-source-[a-f0-9]{16}$/);
     assert.ok(local.command.includes(`--profile ${firstBinding}`));
     process.env.PDPP_MANAGED_DESKTOP_HOST = "1";
     route = onAt("https://data.example.test", { validUntil: new Date(Date.now() + 30_000).toISOString() });

@@ -43,7 +43,7 @@ export async function createProgramCommandAction(connectorKey: string, allowLoca
     const templates = await loadLocalCollectorTemplates();
     const enrollmentKey = templates ? resolveLocalCollectorEnrollmentKey(templates, connectorKey) : null;
     if (!enrollmentKey) return { kind: "failed", message: "The server does not list this program for enrollment." };
-    const bindingName = `${enrollmentKey}-source_${randomBytes(8).toString("hex")}`;
+    const bindingName = `${enrollmentKey}-source-${randomBytes(8).toString("hex")}`;
     const code = await createDeviceEnrollmentCode({
       connector_id: enrollmentKey,
       expires_in_seconds: ENROLLMENT_LIFETIME_MINUTES * 60,
