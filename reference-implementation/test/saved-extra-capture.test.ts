@@ -19,6 +19,7 @@ import { noteSavedKey } from "../runtime/refused-saved-key.ts";
 import { buildControllerStaticSecretRunEnvResolver, connectionUploads, startServer } from "../server/index.ts";
 import { CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadOutcome, createConnectionFileUploads } from "../server/connection-file-uploads.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { getSyncState } from "../server/records.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceCredentialStore, createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -320,8 +321,8 @@ input.on("line", async (line) => {
     }
     const failed = outcome === "failed";
     const refused = outcome === "terminal_refusal";
-    await emitSpineEvent({ ...event, event_type: failed ? "run.failed" : refused ? "run.cancelled" : "run.completed",
-      status: failed ? "failed" : refused ? "cancelled" : "succeeded",
+    await emitSpineEvent({ ...event, event_type: failed || refused ? "run.failed" : "run.completed",
+      status: failed || refused ? "failed" : "succeeded",
       data: { connector_instance_id: connection, ...(refused && { connector_error_code: "file_details_invalid" }) } });
   }
   const priorBoot = getCurrentBootEpoch();
@@ -418,13 +419,23 @@ input.on("line", async (line) => {
   // the durable result back through the owner route on each database.
   const draftId = String(draft.body.connection_id);
   const liveFolder = `${base}/_ref/connections/${draftId}/file-upload`;
+  const failedDetails = { type: "DONE", status: "failed", records_emitted: 0,
+    error: { code: "file_details_invalid", message: "The file details were refused.", retryable: false } };
+  writeFileSync(fixtureResponse, JSON.stringify([failedDetails]));
+  const withoutFiles = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup" });
+  assert.equal(withoutFiles.status, 202, JSON.stringify(withoutFiles.body));
+  const unscopedRun = String(withoutFiles.body.run_id);
+  await server.controller.awaitRun(unscopedRun);
+  const unscopedTerminal = await getRunTerminalEvent(unscopedRun, "owner_local", draftId);
+  assert.equal(unscopedTerminal?.status, "failed");
+  assert.equal((unscopedTerminal?.data as Json).connector_error_retryable, false);
   const liveSet = (await ownerJson(liveFolder, { files: [fileSpec("backup.db", "fixture")] })).body.id as string;
   assert.equal((await chunk(liveFolder, liveSet, 0, 0, "fixture")).status, 200);
   const receipt = `${liveFolder}/${liveSet}`;
   const succeeded = { type: "DONE", status: "succeeded", records_emitted: 0 };
   for (const [messages, runStatus, receiptState] of [
     [[{ type: "SKIP_RESULT", reason: "file_details_invalid", message: "The file details were refused." }, succeeded], "completed", "wrong_key"],
-    [[{ type: "DONE", status: "failed", records_emitted: 0, error: { code: "file_details_invalid", message: "The file details were refused.", retryable: false } }], "cancelled", "wrong_key"],
+    [[failedDetails], "failed", "wrong_key"],
     [[succeeded], "completed", "opened"],
   ] as const) {
     writeFileSync(fixtureResponse, JSON.stringify(messages));
@@ -437,8 +448,66 @@ input.on("line", async (line) => {
     assert.equal(terminal?.status, runStatus, String((terminal?.data as Json | null)?.reason));
     const terminalData = terminal.data as { known_gaps?: Json[] };
     assert.ok(!(terminalData.known_gaps ?? []).some((gap) => gap.reason === "file_details_invalid"));
+    if (runStatus === "failed") assert.equal((terminal.data as Json).connector_error_retryable, true);
     assert.equal((await ownerJson(receipt)).body.state, receiptState);
   }
+
+  // This fixture deliberately emits successful DONE without looking at any
+  // attached file. Even two such replacements cannot retire a used set.
+  const earlierIds = [liveSet];
+  writeFileSync(fixtureResponse, JSON.stringify([succeeded]));
+  for (const text of ["second fixture", "third fixture"]) {
+    const { body } = await ownerJson(liveFolder, { files: [fileSpec("backup.db", text)] });
+    const replacementId = String(body.id);
+    assert.equal((await chunk(liveFolder, replacementId, 0, 0, text)).status, 200);
+    assert.equal((await ownerJson(`${liveFolder}/${replacementId}/submit`, { fields })).status, 200);
+    const launch = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: replacementId });
+    assert.equal(launch.status, 202, JSON.stringify(launch.body));
+    await server.controller.awaitRun(String(launch.body.run_id));
+    earlierIds.push(replacementId);
+  }
+  const retainedSnapshot = (await ownerJson(liveFolder)).body;
+  assert.equal((retainedSnapshot.current as Json).id, earlierIds[2]);
+  assert.deepEqual((retainedSnapshot.earlier as Json[]).map(({ id }) => id), [earlierIds[1], earlierIds[0]]);
+  assert.equal(retainedSnapshot.stored_bytes, 7 + "second fixture".length + "third fixture".length);
+  const distantClock = createConnectionFileUploads(join(dir, "imports"), { now: () => Date.now() + 90 * 86_400_000 });
+  await distantClock.sweep(async () => true);
+  assert.ok(existsSync(join(dir, "imports", "_connection_uploads", liveSet, "published", "backup.db")));
+  assert.equal((await ownerJson(`${receipt}/activate`, {})).status, 200);
+  assert.equal((await ownerJson(`${liveFolder}/${earlierIds[1]}/discard`, {})).status, 200);
+  const restored = (await ownerJson(liveFolder)).body;
+  assert.equal((restored.current as Json).id, liveSet);
+  assert.deepEqual((restored.earlier as Json[]).map(({ id }) => id), [earlierIds[2]]);
+
+  writeFileSync(fixtureResponse, JSON.stringify([
+    { type: "STATE", stream: "items", cursor: { page: "ordinary" } },
+    { type: "STATE", stream: "extras", cursor: { page: "unread-file" } },
+    { type: "SKIP_RESULT", stream: "extras", reason: "file_details_invalid", message: "The file details were refused." },
+    succeeded,
+  ]));
+  await instances.updateStatus(draftId, { status: "active", revokedAt: null, updatedAt: NOW });
+  const ordinary = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {});
+  assert.equal(ordinary.status, 202, JSON.stringify(ordinary.body));
+  await server.controller.awaitRun(String(ordinary.body.run_id));
+  const state = (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
+  assert.deepEqual(state.items, { page: "ordinary" });
+  assert.equal(state.extras, undefined);
+
+  writeFileSync(fixtureResponse, JSON.stringify([
+    { type: "STATE", stream: "items", cursor: { page: "completed-before-refusal" } },
+    { type: "STATE", stream: "extras", cursor: { page: "unread-file" } },
+    { type: "SKIP_RESULT", stream: "extras", reason: "file_details_invalid" },
+    failedDetails,
+  ]));
+  const failed = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {});
+  assert.equal(failed.status, 202, JSON.stringify(failed.body));
+  await server.controller.awaitRun(String(failed.body.run_id));
+  const failedTerminal = await getRunTerminalEvent(String(failed.body.run_id), "owner_local", draftId);
+  assert.equal(failedTerminal?.status, "failed");
+  assert.equal((failedTerminal.data as Json).ordinary_schedule_read, true);
+  const afterRefusal = (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
+  assert.deepEqual(afterRefusal.items, { page: "completed-before-refusal" });
+  assert.equal(afterRefusal.extras, undefined);
 }
 
 test("an owner resumes a set and retries a stored file (SQLite)", async (t) => fileUploadStory(t));
@@ -460,7 +529,7 @@ test("file sets resume after interruption, reject a foreign owner, and expire wi
   const dir = mkdtempSync(join(tmpdir(), "pdpp-transfer-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   let now = 1;
-  const uploads = createConnectionFileUploads(dir, { now: () => now });
+  const uploads = createConnectionFileUploads(dir, { now: () => now, elapsed: () => now });
   const source = { connectionId: "cin_transfer", connectorId: "document-sample", ownerSubjectId: "person_a" };
   const filePath = "record.export";
   const largeSize = 8 * CONNECTION_UPLOAD_CHUNK_BYTES;
@@ -472,8 +541,11 @@ test("file sets resume after interruption, reject a foreign owner, and expire wi
     yield Buffer.from("incomplete data");
     throw new Error("connection was interrupted");
   }
+  now += 6 * 86_400_000;
   await assert.rejects(uploads.append(source, set.id, 0, 0, interrupted()), /interrupted/);
-  const reopened = createConnectionFileUploads(dir, { now: () => now });
+  now += 2 * 86_400_000;
+  await uploads.sweep(async () => true);
+  const reopened = createConnectionFileUploads(dir, { now: () => now, elapsed: () => now });
   assert.equal((await reopened.status(source, set.id)).files[0]?.offset, 0);
   const other = { ...source, ownerSubjectId: "person_b" };
   await assert.rejects(reopened.status(other, set.id), { code: "upload_not_found" });
@@ -489,7 +561,7 @@ test("file sets resume after interruption, reject a foreign owner, and expire wi
   }
   await assert.rejects(reopened.complete(source, set.id), { code: "upload_incomplete" });
   assert.equal(await reopened.bundleForRun(source, "run_unfinished"), null);
-  now += 2 * 24 * 60 * 60 * 1000;
+  now += 8 * 24 * 60 * 60 * 1000;
   await reopened.sweep(async () => true);
   await assert.rejects(reopened.status(source, set.id), { code: "upload_not_found" });
 });
@@ -505,7 +577,9 @@ test("publication survives restart and preserves files read by another run", asy
   });
   let now = 1;
   const results = new Map<string, ConnectionUploadOutcome>();
-  const config = { now: () => now, runOutcome: async (_source: unknown, id: string) => results.get(id) ?? { state: "running" } as const };
+  let elapsed = 1;
+  let epoch = "first";
+  const config = { now: () => now, elapsed: () => elapsed, bootEpoch: () => epoch, runOutcome: async (_source: unknown, id: string) => results.get(id) ?? { state: "running" } as const };
   const uploads = createConnectionFileUploads(dir, config);
   const source = { connectionId: "cin_publish", connectorId: "document-sample", ownerSubjectId: "person_a" };
   const first = await uploads.begin(source, [fileSpec("records.export", "first")]);
@@ -573,40 +647,49 @@ test("publication survives restart and preserves files read by another run", asy
   assert.equal((await reopened.status(source, second.id)).state, "opened");
   assert.equal((await reopened.snapshot(source)).upload?.id, competing.id);
   assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
-  assert.equal((await reopened.snapshot(source)).previous?.id, first.id);
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [first.id]);
 
-  // Replace twice within a week. Only the latest previous set is offered.
-  now += 2 * 24 * 60 * 60 * 1000;
+  // Completion order follows the claim sequence even if the wall clock jumps.
+  now = -5000;
   await reopened.bundleForRun(source, "new_check", competing.id);
   results.set("new_check", { state: "succeeded" });
-  assert.equal((await reopened.snapshot(source)).previous?.id, second.id);
   assert.equal((await reopened.snapshot(source)).current?.id, competing.id);
-  await reopened.bundleForRun(source, "early_success");
-  results.set("early_success", { state: "succeeded" });
-  await reopened.sweep(async () => true, async () => true);
-  assert.equal((await reopened.snapshot(source)).previous?.id, second.id, "a second success does not shorten seven days");
-  await reopened.activate(source, second.id);
-  assert.equal((await reopened.snapshot(source)).current?.id, second.id);
-  assert.equal((await reopened.snapshot(source)).previous?.id, competing.id);
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [second.id, first.id]);
 
   const unused = await reopened.begin(source, [fileSpec("unused.export", "unused")]);
   await reopened.append(source, unused.id, 0, 0, Readable.from([Buffer.from("unused")]));
   await reopened.complete(source, unused.id);
   await reopened.submit(source, unused.id, (path) => path);
-  now += 90 * 24 * 60 * 60 * 1000;
-  await reopened.sweep(async () => true, async () => true);
+  const refused = await reopened.begin(source, [fileSpec("refused.export", "refused")]);
+  await reopened.append(source, refused.id, 0, 0, Readable.from([Buffer.from("refused")]));
+  await reopened.complete(source, refused.id);
+  await reopened.submit(source, refused.id, (path) => path);
+  await reopened.bundleForRun(source, "refused", refused.id);
+  results.set("refused", { state: "wrong_key" });
+  assert.equal((await reopened.status(source, refused.id)).state, "wrong_key");
+  assert.equal(await reopened.pendingForSource(source), null, "a refusal does not select an older unused submission");
+  now += 90 * 86_400_000;
+  await reopened.sweep(async () => true);
+  assert.equal((await reopened.status(source, unused.id)).state, "ready", "a forward clock jump cannot age an upload");
+  assert.equal((await reopened.status(source, refused.id)).state, "wrong_key");
+  now -= 180 * 86_400_000;
+  elapsed += 8 * 86_400_000;
+  epoch = "restart";
+  await reopened.sweep(async () => true);
+  assert.equal((await reopened.status(source, unused.id)).state, "ready", "restart starts a conservative new grace period");
+  elapsed += 8 * 86_400_000;
+  await reopened.sweep(async () => true);
   await assert.rejects(reopened.status(source, unused.id), { code: "upload_not_found" });
-  assert.equal((await reopened.snapshot(source)).previous?.id, competing.id, "keep the previous set until the current set succeeds again");
-  assert.equal(readFileSync(join(premature, "records.export"), "utf8"), "first", "an old reader still owns its bytes");
-  const current = await reopened.bundleForRun(source, "current_again");
-  assert.equal(readFileSync(join(current ?? "", "records.export"), "utf8"), "second");
-  results.set("current_again", { state: "succeeded" });
+  await assert.rejects(reopened.status(source, refused.id), { code: "upload_not_found" });
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [second.id, first.id]);
+  assert.equal(readFileSync(join(premature, "records.export"), "utf8"), "first");
+
   results.set("old_reader", { state: "succeeded" });
-  await reopened.sweep(async () => true, async () => true);
-  await reopened.sweep(async () => true, async () => true);
-  assert.equal((await reopened.snapshot(source)).previous, null);
-  assert.equal(existsSync(premature), false);
-  await reopened.sweep(async () => false, async () => true);
+  await reopened.activate(source, first.id);
+  await reopened.discard(source, second.id);
+  assert.equal((await reopened.snapshot(source)).current?.id, first.id);
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [competing.id]);
+  await reopened.sweep(async () => false);
   assert.equal((await reopened.snapshot(source)).current, null);
 });
 

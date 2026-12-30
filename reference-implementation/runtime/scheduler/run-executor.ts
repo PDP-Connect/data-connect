@@ -403,6 +403,7 @@ interface RunConnectorCall {
   savingResumeTry?: number;
   state: Record<string, unknown> | null;
   staticSecretEnv?: Record<string, string> | null;
+  usesUploadedFiles?: boolean;
   traceContext?: SpineTraceContext;
   triggerKind?: RunTriggerKind;
   withLaunchAuthority?: LaunchAuthority;
@@ -1443,7 +1444,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           ownerSubjectId: call.ownerSubjectId,
           runId: lease.call.runId,
         });
-        if (fileEnv) lease.call.staticSecretEnv = fileEnv;
+        if (fileEnv) {
+          lease.call.staticSecretEnv = fileEnv;
+          lease.call.usesUploadedFiles = true;
+        }
         if (!(await stillAdmitted())) return { kind: "dropped" };
       }
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);

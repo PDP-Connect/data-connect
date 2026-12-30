@@ -3298,12 +3298,14 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
     ownerSubjectId,
     runId,
     sourceFileUploadId,
+    onUploadedFiles,
   }: {
     connectorId: string;
     connectorInstanceId: string;
     ownerSubjectId: string;
     runId?: string;
     sourceFileUploadId?: string;
+    onUploadedFiles?: () => void;
   }) => {
     const [manifest, connectorInstance] = await Promise.all([
       findRunConnectorManifest(connectorId).catch(() => null),
@@ -3314,7 +3316,7 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
     if (sourceFileUploadId && !setup) throw new ConnectionFileUploadError(404, "upload_not_found", "This upload was not found for this source.");
     const uploadedBundle = setup ? await uploads?.bundleForRun({ connectionId: connectorInstanceId, connectorId, ownerSubjectId }, runId, sourceFileUploadId) : null;
     if (fileOnly && !uploadedBundle) return null;
-    return await resolveStaticSecretRunEnv({
+    const resolved = await resolveStaticSecretRunEnv({
       connectorId,
       connectorInstanceId,
       credentialStore: setup && uploadedBundle
@@ -3324,6 +3326,8 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
       ownerSubjectId,
       sourceBinding: connectorInstance?.sourceBinding ?? null,
     });
+    if (resolved && uploadedBundle) onUploadedFiles?.();
+    return resolved;
   };
 }
 
@@ -3802,7 +3806,7 @@ function buildConnectionScopedRunEnvResolver(dbPath: string) {
   const credentialResolver = buildControllerStaticSecretRunEnvResolver();
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
   const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
-  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string; sourceFileUploadId?: string }) => {
+  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string; sourceFileUploadId?: string; onUploadedFiles?: () => void }) => {
     // The scheduler preflights credentials before it reserves its run id.
     // Read an uploaded directory only once the attempt can pin it.
     const staticSecretEnv = await (args.runId ? staticSecretResolver : credentialResolver)(args);

@@ -25,14 +25,20 @@ interface Upload {
   readonly records_copied?: number;
   readonly saved_at: number;
   readonly finished_at?: number;
+  readonly stored_bytes?: number;
   readonly state: "uploading" | "complete" | "ready" | "opened" | "wrong_key" | "retry_needed" | "unconfirmed" | "invalid";
 }
 
 interface Snapshot {
   readonly upload: Upload | null;
   readonly current: Upload | null;
-  readonly previous: Upload | null;
+  readonly earlier: readonly Upload[];
+  readonly stored_bytes: number;
   readonly status: string;
+}
+
+export function primaryName(receipt: Upload | null): string | undefined {
+  return receipt?.files.find((entry) => !entry.archive && !entry.path.includes("/"))?.path;
 }
 
 class UploadRequestError extends Error {
@@ -91,7 +97,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   const [upload, setUpload] = useState<Upload | null>(null);
   const [busy, setBusy] = useState(false);
   const [current, setCurrent] = useState<Upload | null>(null);
-  const [previous, setPrevious] = useState<Upload | null>(null);
+  const [earlier, setEarlier] = useState<readonly Upload[]>([]);
+  const [storedBytes, setStoredBytes] = useState(0);
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [showResult, setShowResult] = useState(false);
@@ -142,7 +149,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   function applySnapshot(result: Snapshot) {
     setUpload(result.upload);
     setCurrent(result.current);
-    setPrevious(result.previous);
+    setEarlier(result.earlier);
+    setStoredBytes(result.stored_bytes);
     setRunId(result.upload?.run_id ?? null);
     setPaused(result.status === "paused");
   }
@@ -194,12 +202,14 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     setBusy(true);
     const abort = new AbortController();
     transfer.current = abort;
+    let receiptConnection = connection;
     setError(null);
     try {
       setChecking(files.length > 0);
       const identified = await identifyFiles(files);
       setChecking(false);
       const id = await ensureDraft();
+      receiptConnection = id;
       const path = endpoint(id);
       let work = upload;
       if (files.length > 0) {
@@ -223,6 +233,11 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       setUpload(result.upload);
       setPaused(result.status === "paused");
       setRunId(result.upload.run_id);
+      const snapshot = await request<Snapshot>(path).catch(() => null);
+      if (snapshot) {
+        setEarlier(snapshot.earlier);
+        setStoredBytes(snapshot.stored_bytes);
+      }
       if (result.status !== "paused") {
         try { await startSync(id, result.upload.id); }
         catch { setError("The files were saved. The sync couldn’t start. Try again."); }
@@ -231,7 +246,12 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     } catch (caught) {
       if (abort.signal.aborted) return false;
       const code = caught instanceof UploadRequestError ? caught.code : undefined;
-      setError(code === "upload_disk_full" ? "The server doesn’t have enough free space for these files."
+      const snapshot = receiptConnection ? await request<Snapshot>(endpoint(receiptConnection)).catch(() => null) : null;
+      if (snapshot) applySnapshot(snapshot);
+      const names = (snapshot?.earlier ?? earlier).map(primaryName).filter((name): name is string => Boolean(name));
+      setError(code === "upload_disk_full" ? names.length > 0
+        ? `The server doesn’t have enough free space. You can remove earlier files to make room: ${names.join(", ")}.`
+        : "The server doesn’t have enough free space for these files."
         : code === "upload_file_list_too_large" ? "This folder has too many file names to send at once. Use a ZIP instead."
         : code === "upload_fields_invalid" ? "Fill in the required fields for these files."
         : code === "upload_content_mismatch" ? "One of the files changed during upload. Choose it again to start a new transfer."
@@ -284,8 +304,9 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       applySnapshot(await request<Snapshot>(endpoint(connection)));
       setShowResult(false);
       return true;
-    } catch {
-      setError("The saved files couldn’t be updated. Try again.");
+    } catch (error) {
+      const code = error instanceof UploadRequestError ? error.code : undefined;
+      setError(code === "upload_in_use" ? "These files are in use. Try again after the sync ends." : "The saved files couldn’t be updated. Try again.");
       return false;
     } finally {
       setCancelling(false);
@@ -293,5 +314,5 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  return { busy: busy || loading || cancelling, sending, showResult, checking, current, previous, connection, error, loading, paused, runId, submit, syncSaved, updateReceipt, upload };
+  return { busy: busy || loading || cancelling, sending, showResult, checking, current, earlier, storedBytes, connection, error, loading, paused, runId, submit, syncSaved, updateReceipt, upload };
 }

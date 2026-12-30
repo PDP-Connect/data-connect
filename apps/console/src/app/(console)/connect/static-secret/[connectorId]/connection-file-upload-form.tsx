@@ -12,7 +12,7 @@ import { OpenExternalLink } from "../../../components/open-external-link.tsx";
 import type { StaticSecretSetup } from "../../../lib/ref-client.ts";
 import { CredentialFields, type CredentialFieldSpec } from "../../../sources/add/credential-fields.tsx";
 import { formatBytes } from "../../../sources/add/connect-copy.ts";
-import { type UploadChoice, useConnectionFileUpload } from "./use-connection-file-upload.ts";
+import { primaryName, type UploadChoice, useConnectionFileUpload } from "./use-connection-file-upload.ts";
 
 function selectionSummary(files: readonly File[]): string {
   const name = files[0]?.webkitRelativePath.split("/")[0] || files[0]?.name;
@@ -44,10 +44,8 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
   const canUseStored = state === "wrong_key" || state === "complete" || state === "unconfirmed";
   const showDetails = !transfer.busy && canUseStored && (editing === "details" || (state === "wrong_key" && editing !== "file"));
   const showFiles = !transfer.busy && (editing === "file" || (!state && !transfer.loading) || state === "uploading" || state === "invalid");
-  const primaryName = (receipt: typeof transfer.upload) => receipt?.files.find((entry) => !entry.archive && !entry.path.includes("/"))?.path;
   const savedFile = primaryName(transfer.upload);
   const currentFile = primaryName(transfer.current);
-  const previousFile = primaryName(transfer.previous);
   const importFinished = state === "opened" && (transfer.showResult || allowSkip) && transfer.upload?.finished_at !== undefined;
   const copyCount = transfer.upload?.records_copied;
   const showDiscard = !transfer.busy && (["uploading", "complete", "wrong_key", "retry_needed", "unconfirmed", "invalid"].includes(state ?? "") || (state === "ready" && !transfer.runId));
@@ -104,13 +102,13 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
           </>
         ) : null}
         {state === "ready" ? <p>{transfer.paused ? "Files saved. Resume this source, then start a sync to read them." : transfer.runId ? "Waiting for the sync to read the files…" : "Files saved. Start a sync to read them."}</p> : null}
-        {importFinished ? <p>{copyCount === undefined ? "Import finished." : `Import finished. This sync saved ${copyCount.toLocaleString()} ${copyCount === 1 ? "record" : "records"}.`}</p> : null}
-        {!importFinished && currentFile && transfer.current ? <p className="break-words">File in use · {currentFile} · {new Date(transfer.current.saved_at).toLocaleDateString()}</p> : null}
+        {importFinished ? <p>{copyCount === undefined ? "Sync finished." : `Sync finished. It saved ${copyCount.toLocaleString()} ${copyCount === 1 ? "record" : "records"}.`}</p> : null}
+        {currentFile && transfer.current ? <p className="break-words">In use: {currentFile}, {new Date(transfer.current.saved_at).toLocaleDateString()}</p> : null}
         {state === "wrong_key" ? <p>The saved details couldn’t open <strong className="break-words">{savedFile}</strong>.</p> : null}
         {state === "retry_needed" ? <p>The sync stopped before it finished. Your files are saved.</p> : null}
         {state === "unconfirmed" ? <p>The sync finished without confirming that it read these files. {transfer.upload?.records_copied !== undefined ? `This sync saved ${transfer.upload.records_copied.toLocaleString()} ${transfer.upload.records_copied === 1 ? "record" : "records"}. ` : ""}Any previous files are still available.</p> : null}
         {state === "invalid" ? <p>These files couldn’t be saved. Choose them again to start a new transfer.</p> : null}
-        {transfer.error ? <p role="alert">{transfer.error}</p> : null}
+        {transfer.error ? <p role="alert" className="[overflow-wrap:anywhere]">{transfer.error}</p> : null}
       </div>
 
       {showDetails ? (
@@ -162,8 +160,28 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
       {state === "retry_needed" && !transfer.paused ? (
         <div><Button onClick={() => { void transfer.syncSaved(); }} disabled={transfer.busy}>Try again</Button></div>
       ) : null}
-      {!transfer.busy && transfer.previous && previousFile && !showFiles ? (
-        <div><Button tone="quiet" className="max-w-full whitespace-normal! text-left [overflow-wrap:anywhere]" onClick={() => { setEditing(null); void transfer.updateReceipt("activate", transfer.previous?.id); }}>Use the previous files again · {previousFile}</Button></div>
+      {!transfer.busy && transfer.storedBytes > 0 ? (
+        <p className="rr-g-second">Files for this source use {formatBytes(transfer.storedBytes)}.</p>
+      ) : null}
+      {!transfer.busy && transfer.earlier.length > 0 ? (
+        <section className="rr-g-stack" aria-labelledby="earlier-source-files">
+          <h2 id="earlier-source-files" className="font-medium">Earlier files</h2>
+          <ul className="grid gap-3">
+            {transfer.earlier.map((entry) => {
+              const name = primaryName(entry);
+              return (
+                <li className="grid min-w-0 gap-1" key={entry.id}>
+                  <p className="[overflow-wrap:anywhere]">{name}</p>
+                  <p className="rr-g-second">{new Date(entry.saved_at).toLocaleDateString()} · {formatBytes(entry.stored_bytes ?? 0)}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button tone="quiet" aria-label={`Use these again · ${name}`} onClick={() => { setEditing(null); void transfer.updateReceipt("activate", entry.id); }}>Use these again</Button>
+                    <Button tone="quiet" aria-label={`Remove · ${name}`} onClick={() => { void transfer.updateReceipt("discard", entry.id); }}>Remove</Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       ) : null}
       {transfer.sending ? <div><Button tone="quiet" onClick={cancelTransfer}>Cancel</Button></div> : null}
       {canUseStored && !showDetails && !showFiles ? (

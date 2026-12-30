@@ -59,7 +59,7 @@ export const routeScenes = [
     id: "source-file-upload-result",
     title: "See what was copied and choose a newer file",
     pages: [
-      { name: "copied", path: cabinetPath, expect: "Import finished. This sync saved 1 record.", also: ["View sync"] },
+      { name: "copied", path: cabinetPath, expect: "Sync finished. It saved 1 record.", also: ["View sync"] },
       { name: "replacement", path: cabinetSourcePath, expect: "january.cabinet", actions: [{ role: "button", name: "Import a newer file" }], file: { ...cabinetFile, name: "january.cabinet" } },
     ],
     steps: [cabinetDraft, cabinetSaved, openedCabinet],
@@ -71,10 +71,16 @@ export const routeScenes = [
     steps: [cabinetDraft, cabinetSaved, openedCabinet, { owner: "pause", on: "import" }, cabinetSaved],
   }),
   defineScene({
-    id: "source-file-upload-previous",
-    title: "See the current file and restore its predecessor",
-    pages: [{ name: "previous", path: cabinetSourcePath, expect: "File in use · update.cabinet", also: ["Use the previous files again · example.cabinet"], absent: ["Choose a folder"] }],
-    steps: [cabinetDraft, cabinetSaved, openedCabinet, { fileUpload: { on: "import", ...cabinetFile, name: "update.cabinet", fields: cabinetDetails } }, openedCabinet],
+    id: "source-file-upload-history",
+    title: "See, restore, and remove earlier files",
+    pages: [
+      { name: "earlier", path: cabinetSourcePath, expect: "In use: latest.cabinet", also: ["Earlier files", "example.cabinet", "update.cabinet", "Files for this source use"], absent: ["Choose a folder"] },
+      { name: "restored", path: cabinetSourcePath, expect: "In use: example.cabinet", also: ["Earlier files", "latest.cabinet", "Files for this source use 68 B."],
+        changesWorld: true, actions: [{ role: "button", name: "Use these again · example.cabinet" }, { role: "button", name: "Remove · update.cabinet" }] },
+    ],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet,
+      { fileUpload: { on: "import", ...cabinetFile, name: "update.cabinet", fields: cabinetDetails } }, openedCabinet,
+      { fileUpload: { on: "import", ...cabinetFile, name: "latest.cabinet", fields: cabinetDetails } }, openedCabinet],
   }),
   defineScene({
     id: "source-file-upload-retry",
