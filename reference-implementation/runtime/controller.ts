@@ -330,6 +330,8 @@ export interface RunNowOptions {
   fullRefresh?: boolean;
   /** Read the submitted export independently of the source’s last checkpoint. */
   manualImport?: boolean;
+  /** The owner selected this stored file set for the sync. */
+  sourceFileUploadId?: string;
   /** Atomically clear owner sync state with admission of this full-refresh run. */
   resetState?: boolean;
   manifest?: ConnectorManifest;
@@ -901,6 +903,7 @@ export type StaticSecretRunEnvResolver = (args: {
   readonly connectorInstanceId: string;
   readonly ownerSubjectId: string;
   readonly runId?: string;
+  readonly sourceFileUploadId?: string;
 }) => Promise<Record<string, string> | null> | Record<string, string> | null;
 
 export interface Controller {
@@ -4972,6 +4975,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           connectorInstanceId,
           ownerSubjectId: runOwnerSubjectId,
           ...(options.runId ? { runId } : {}),
+          ...(options.sourceFileUploadId ? { sourceFileUploadId: options.sourceFileUploadId, runId } : {}),
         })
       : null;
 

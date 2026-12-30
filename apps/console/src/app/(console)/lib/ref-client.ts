@@ -2937,7 +2937,7 @@ export async function hasSubmittedConnectionUpload(connectionId: string): Promis
   const result = await refFetch(`/_ref/connections/${encodeURIComponent(connectionId)}/file-upload`) as {
     upload: { state: string } | null;
   };
-  return Boolean(result.upload && ["ready", "opened", "wrong_key", "retry_needed"].includes(result.upload.state));
+  return Boolean(result.upload && ["ready", "opened", "wrong_key", "retry_needed", "unconfirmed"].includes(result.upload.state));
 }
 
 /**

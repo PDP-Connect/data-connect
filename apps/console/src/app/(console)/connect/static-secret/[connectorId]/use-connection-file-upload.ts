@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
 
 const CHUNK_BYTES = 8 * 1024 * 1024;
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
@@ -9,14 +10,18 @@ interface FileProgress {
   readonly path: string;
   readonly size: number;
   readonly offset: number;
-  readonly modified?: number;
+  readonly sha256: string;
+  readonly archive?: true;
 }
+
+export interface UploadChoice { readonly file: File; readonly archive?: true }
 
 interface Upload {
   readonly files: readonly FileProgress[];
   readonly id: string;
   readonly run_id: string | null;
-  readonly state: "uploading" | "complete" | "ready" | "opened" | "wrong_key" | "retry_needed";
+  readonly records_copied?: number;
+  readonly state: "uploading" | "complete" | "ready" | "opened" | "wrong_key" | "retry_needed" | "unconfirmed" | "invalid";
 }
 
 class UploadRequestError extends Error {
@@ -42,11 +47,21 @@ function post<T>(url: string, value: unknown): Promise<T> {
   return request<T>(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
 }
 
-function filesMatch(files: readonly File[], progress: readonly FileProgress[]) {
+function filesMatch(files: readonly Omit<FileProgress, "offset">[], progress: readonly FileProgress[]) {
   return files.length === progress.length && files.every((file, index) => {
     const previous = progress[index];
-    return previous?.path === (file.webkitRelativePath || file.name) && previous.size === file.size && previous.modified === file.lastModified;
+    return previous?.path === file.path && previous.size === file.size && previous.sha256 === file.sha256 && previous.archive === file.archive;
   });
+}
+
+async function identifyFiles(files: readonly UploadChoice[]): Promise<Omit<FileProgress, "offset">[]> {
+  const identified = [];
+  for (const { file, archive } of files) {
+    const { sha256, bytes } = await sha256OfStream(file.stream());
+    if (bytes !== file.size) throw new UploadRequestError("upload_content_mismatch");
+    identified.push({ path: file.webkitRelativePath || file.name, sha256, size: file.size, ...(archive && { archive }) });
+  }
+  return identified;
 }
 
 export function useConnectionFileUpload({ connectionId, connectorId, displayName }: {
@@ -57,6 +72,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   const [connection, setConnection] = useState(connectionId);
   const [upload, setUpload] = useState<Upload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [loading, setLoading] = useState(Boolean(connectionId));
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,8 +116,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     return () => { abort.abort(); window.clearInterval(timer); };
   }, [connection, paused, runId, state, uploadId]);
 
-  async function startSync(id: string) {
-    const run = await post<{ run_id: string }>(`/_ref/connections/${encodeURIComponent(id)}/run`, {});
+  async function startSync(id: string, sourceUploadId: string) {
+    const run = await post<{ run_id: string }>(`/_ref/connections/${encodeURIComponent(id)}/run`, { run_admission: "setup", source_file_upload_id: sourceUploadId });
     setRunId(run.run_id);
   }
 
@@ -136,53 +152,69 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     return current;
   }
 
-  async function submit(files: readonly File[], fields: FormData) {
+  async function submit(choices: readonly UploadChoice[], fields: FormData) {
+    const files = [...choices].sort(({ file: left }, { file: right }) => {
+      const a = left.webkitRelativePath || left.name;
+      const b = right.webkitRelativePath || right.name;
+      return a < b ? -1 : Number(a > b);
+    });
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
+      setChecking(files.length > 0);
+      const identified = await identifyFiles(files);
+      setChecking(false);
       const id = await ensureDraft();
       const path = endpoint(id);
       let work = upload;
       if (files.length > 0) {
-        if (work?.state === "uploading" && filesMatch(files, work.files)) {
+        if (work?.state === "uploading" && filesMatch(identified, work.files)) {
           work = await request<Upload>(`${path}/${encodeURIComponent(work.id)}`);
         } else {
-          work = await post<Upload>(path, { files: files.map((file) => ({ path: file.webkitRelativePath || file.name, size: file.size, modified: file.lastModified })) });
+          work = await post<Upload>(path, { files: identified });
           setRunId(null);
           setUpload(work);
         }
-        work = await sendFiles(path, files, work);
+        work = await sendFiles(path, files.map(({ file }) => file), work);
       }
-      if (!work || (files.length === 0 && !["complete", "wrong_key", "retry_needed"].includes(work.state))) {
+      if (!work || (files.length === 0 && !["complete", "wrong_key", "retry_needed", "unconfirmed"].includes(work.state))) {
         setError("Choose the file or folder to continue.");
         return;
       }
-      const result = await post<{ status: string; upload: Upload }>(`${path}/${encodeURIComponent(work.id)}/submit`, { fields: Object.fromEntries(fields) });
+      const textFields = Object.fromEntries([...fields].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      const result = await post<{ status: string; upload: Upload }>(`${path}/${encodeURIComponent(work.id)}/submit`, { fields: textFields });
       setUpload(result.upload);
       setPaused(result.status === "paused");
-      if (result.status !== "paused") await startSync(id);
+      setRunId(result.upload.run_id);
+      if (result.status !== "paused") {
+        try { await startSync(id, result.upload.id); }
+        catch { setError("The files were saved. The sync couldn’t start. Try again."); }
+      }
       return true;
     } catch (caught) {
       const code = caught instanceof UploadRequestError ? caught.code : undefined;
       setError(code === "upload_disk_full" ? "The server doesn’t have enough free space for these files."
         : code === "upload_fields_invalid" ? "Fill in the required fields for these files."
+        : code === "upload_content_mismatch" ? "One of the files changed during upload. Choose it again to start a new transfer."
+        : code === "upload_zip_invalid" ? "Choose a ZIP containing one folder and no links."
         : code === "upload_files_invalid" || code === "upload_file_too_large" ? "Check the selected file type and size."
         : "The transfer or sync couldn’t continue. Try again to pick up where you left off.");
       return false;
     } finally {
+      setChecking(false);
       setBusy(false);
     }
   }
 
   async function syncSaved() {
-    if (!connection || busy) return;
+    if (!connection || !uploadId || busy) return;
     setError(null);
     setBusy(true);
-    try { await startSync(connection); }
+    try { await startSync(connection, uploadId); }
     catch { setError("The files were saved. The sync couldn’t start. Try again."); }
     finally { setBusy(false); }
   }
 
-  return { busy: busy || loading, connection, error, paused, runId, submit, syncSaved, upload };
+  return { busy: busy || loading, checking, connection, error, paused, runId, submit, syncSaved, upload };
 }

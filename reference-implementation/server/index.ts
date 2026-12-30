@@ -19,7 +19,7 @@ import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile
 import { startupFailureMessage } from "./startup-failure-message.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -266,7 +266,7 @@ import {
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
 import { staticSecretFileUploadFromManifest } from "./connection-file-upload-setup.ts";
-import { createConnectionFileUploads, type ConnectionUploadOutcome } from "./connection-file-uploads.ts";
+import { ConnectionFileUploadError, createConnectionFileUploads, type ConnectionUploadOutcome } from "./connection-file-uploads.ts";
 import { mountRefConnectionFileUpload } from "./routes/ref-connection-file-upload.ts";
 import {
   assertConnectorInstanceWriteSettings,
@@ -3295,11 +3295,13 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
     connectorInstanceId,
     ownerSubjectId,
     runId,
+    sourceFileUploadId,
   }: {
     connectorId: string;
     connectorInstanceId: string;
     ownerSubjectId: string;
     runId?: string;
+    sourceFileUploadId?: string;
   }) => {
     const [manifest, connectorInstance] = await Promise.all([
       findRunConnectorManifest(connectorId).catch(() => null),
@@ -3307,7 +3309,8 @@ export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<t
     ]);
     const setup = uploads && connectorInstance?.ownerSubjectId === ownerSubjectId && connectorInstance.connectorId === connectorId &&
       staticSecretFileUploadFromManifest(manifest as ConnectorManifestLike | null);
-    const uploadedBundle = setup ? await uploads?.bundleForRun({ connectionId: connectorInstanceId, connectorId, ownerSubjectId }, runId) : null;
+    if (sourceFileUploadId && !setup) throw new ConnectionFileUploadError(404, "upload_not_found", "This upload was not found for this source.");
+    const uploadedBundle = setup ? await uploads?.bundleForRun({ connectionId: connectorInstanceId, connectorId, ownerSubjectId }, runId, sourceFileUploadId) : null;
     return await resolveStaticSecretRunEnv({
       connectorId,
       connectorInstanceId,
@@ -3329,7 +3332,7 @@ function connectionUploads(importBaseDir: string) {
   return createConnectionFileUploads(importBaseDir, {
     async runOutcome(source, runId): Promise<ConnectionUploadOutcome> {
       const terminal = await getRunTerminalEvent(runId, source.ownerSubjectId, source.connectionId);
-      if (!terminal) return "running";
+      if (!terminal) return { state: "running" };
       const page = await listSpineEventsPage("run", runId, { limit: 32, newest: true, subjectId: source.ownerSubjectId });
       const diagnostic = page.events.find((event) => {
         const data = event.data as { connector_instance_id?: unknown } | null;
@@ -3338,9 +3341,11 @@ function connectionUploads(importBaseDir: string) {
       });
       const lines = (diagnostic?.data as { lines?: unknown } | undefined)?.lines;
       const marker = Array.isArray(lines) ? lines.findLast((line) => typeof line === "string" && /\] file_import_(opened|wrong_key)(?: \{\})?$/.test(line)) as string | undefined : undefined;
-      if (marker?.includes("] file_import_wrong_key")) return "wrong_key";
-      if (marker && terminal.status === "completed") return "opened";
-      return "retry_needed";
+      if (marker?.includes("] file_import_wrong_key")) return { state: "wrong_key" };
+      if (terminal.status !== "completed") return { state: "retry_needed" };
+      if (!marker) return { state: "unconfirmed" };
+      const tally = terminal.data as { records_accepted?: unknown } | null;
+      return { state: "opened", ...(typeof tally?.records_accepted === "number" && { recordsCopied: tally.records_accepted }) };
     },
   });
 }
@@ -3779,7 +3784,7 @@ function buildConnectionScopedRunEnvResolver(dbPath: string) {
   const staticSecretResolver = buildControllerStaticSecretRunEnvResolver(uploads);
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
   const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
-  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string }) => {
+  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string; sourceFileUploadId?: string }) => {
     const staticSecretEnv = await staticSecretResolver(args);
     if (staticSecretEnv !== null) {
       return staticSecretEnv;
@@ -7350,6 +7355,25 @@ export function buildAsApp(opts: ServerOpts = {}) {
     prepareManualImportRun,
     undoManualImportRun,
     runNow: async (connectorId: string, options: Parameters<NonNullable<typeof controller>["runNow"]>[1]) => {
+      if (options?.runAdmission === "setup" && options.connectorInstanceId && options.ownerSubjectId && controller) {
+        const source = { connectionId: options.connectorInstanceId, connectorId, ownerSubjectId: options.ownerSubjectId };
+        const uploads = connectionUploads(manualUploadBaseDirectory(opts.dbPath || DB_PATH));
+        // The source's own Sync now can read the stored files after the owner resumes it.
+        const sourceFileUploadId = options.sourceFileUploadId ?? (options.manualImport ? null : await uploads.pendingForSource(source));
+        if (sourceFileUploadId) {
+          const runId = `run_${randomUUID()}`;
+          try {
+            return await controller.runNow(connectorId, { ...options, manualImport: true, runId, sourceFileUploadId });
+          } catch (err) {
+            await uploads.releaseRun(source, sourceFileUploadId, runId).catch((error) => {
+              if (!(error instanceof ConnectionFileUploadError && error.code === "upload_not_found")) {
+                opts.logger?.warn?.({ err: error }, "could not clear a failed file import launch");
+              }
+            });
+            throw err;
+          }
+        }
+      }
       const handle = await controller?.runNow(connectorId, options);
       if (controller && options?.runId && handle?.run_id === options.runId) {
         controller

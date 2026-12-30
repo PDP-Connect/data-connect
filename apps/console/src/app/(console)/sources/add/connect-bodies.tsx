@@ -211,7 +211,7 @@ export function KeyConnectBody({
         description={extra?.description ?? undefined}
         icon={service.icon}
         name={name}
-        showDefinitionRemoval={mode !== "replace"}
+        showDefinitionRemoval={mode !== "replace" && !fileUploadForm}
         offAtFirst={mode === "new" ? service.offAtFirst : undefined}
         promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
         technicalFold={storageReady ? undefined : (

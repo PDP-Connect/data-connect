@@ -15,13 +15,60 @@ const twoSteamAccounts = [
   steam("b", steamRun(2), "Work", "76561190000000002"),
 ] as const
 
+const cabinetFile = { name: "example.cabinet", mimeType: "application/octet-stream", text: "Scene documents in a small archive" } as const
+const cabinetDetails = { passphrase: "scene passphrase", code: "scene recovery code" } as const
+const cabinetDraft = { as: "import", draft: "cabinet" } as const
+const cabinetPath = "/connect/static-secret/cabinet?connection_id={conn:import}&draft_retry=1"
+const cabinetSourcePath = "/connect/static-secret/cabinet?connection_id={conn:import}"
+const cabinetPartial = { fileUpload: { on: "import", ...cabinetFile, prefixBytes: 12 } } as const
+const cabinetSaved = { fileUpload: { on: "import", ...cabinetFile, fields: cabinetDetails } } as const
+const openedCabinet = { run: "import", via: "owner", script: { messages: [record("documents", "a", { id: "a" }), { type: "_fileRead", outcome: "opened" }, done(1)] } } as const
+
 export const routeScenes = [
   defineScene({
     id: "source-file-upload-setup",
     title: "Add a file and optional folder to a source",
-    pages: [{ expect: "Import your Cabinet archive", name: "file-upload-setup", path: "/connect/static-secret/cabinet?connection_id={conn:import}&draft_retry=1",
-      file: { name: "example.cabinet", mimeType: "application/octet-stream", text: "A small scene archive" } }],
+    pages: [{ expect: "Extra documents · 2 files · 8 B", name: "file-upload-setup", path: cabinetPath,
+      file: { name: "example.cabinet", mimeType: "application/octet-stream", text: "A small scene archive" },
+      folder: { name: "Extra documents", files: { "first.txt": "two", "second.txt": "notes" } } }],
     steps: [{ as: "import", draft: "cabinet" }],
+  }),
+  defineScene({
+    id: "source-file-upload-transfer",
+    title: "Resume a file transfer with its saved progress",
+    pages: [
+      { name: "interrupted", path: cabinetPath, expect: "Upload interrupted", file: cabinetFile },
+      { name: "uploading", path: cabinetPath, expect: "Uploading", file: cabinetFile, press: "Continue import",
+        holdFileChunk: { "file-upload-passphrase": cabinetDetails.passphrase, "file-upload-code": cabinetDetails.code } },
+    ],
+    steps: [cabinetDraft, cabinetPartial],
+  }),
+  defineScene({
+    id: "source-file-upload-reading",
+    title: "Wait for a sync to read a saved file",
+    pages: [{ name: "reading", path: cabinetPath, expect: "Waiting for the sync to read the files" }],
+    steps: [cabinetDraft, cabinetSaved, { run: "import", via: "setup", script: { messages: [{ type: "_hold" }] } }],
+  }),
+  defineScene({
+    id: "source-file-upload-correct-details",
+    title: "Correct the details for a file without uploading again",
+    pages: [{ name: "wrong-details", path: cabinetPath, expect: "Try different details" }],
+    steps: [cabinetDraft, cabinetSaved, { run: "import", via: "owner", script: { messages: [{ type: "_fileRead", outcome: "wrong_key" }, done(0)] } }],
+  }),
+  defineScene({
+    id: "source-file-upload-result",
+    title: "See what was copied and choose a newer file",
+    pages: [
+      { name: "copied", path: cabinetSourcePath, expect: "Files read. This sync saved 1 record" },
+      { name: "replacement", path: cabinetSourcePath, expect: "january.cabinet", file: { ...cabinetFile, name: "january.cabinet" } },
+    ],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet],
+  }),
+  defineScene({
+    id: "source-file-upload-paused",
+    title: "Save a file while its source is paused",
+    pages: [{ name: "paused", path: cabinetSourcePath, expect: "Files saved. Resume this source" }],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet, { owner: "pause", on: "import" }, cabinetSaved],
   }),
   defineScene({
     id: "routes-technical",

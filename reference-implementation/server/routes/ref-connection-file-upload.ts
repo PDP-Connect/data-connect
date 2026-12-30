@@ -44,22 +44,25 @@ function parseFiles(body: unknown, setup: UploadSetup): ConnectionUploadFile[] {
   const files = record(body).files;
   if (!Array.isArray(files)) throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose a file to upload.");
   const entries = files.map((value): ConnectionUploadFile => {
-    const { path, size, modified } = record(value);
-    if (typeof path !== "string" || typeof size !== "number") {
+    const { path, size, sha256, archive } = record(value);
+    if (typeof path !== "string" || typeof size !== "number" || typeof sha256 !== "string" || (archive !== undefined && archive !== true)) {
       throw new ConnectionFileUploadError(400, "upload_files_invalid", "Each file needs a name and size.");
     }
     const fileMax = setup.validation?.maxFileBytes;
-    if (fileMax !== null && fileMax !== undefined && size > fileMax) {
+    if (!archive && fileMax !== null && fileMax !== undefined && size > fileMax) {
       throw new ConnectionFileUploadError(413, "upload_file_too_large", "A selected file is larger than this source accepts.");
     }
-    return { path, size, ...(typeof modified === "number" && Number.isSafeInteger(modified) && { modified }) };
+    return { path, size, sha256, ...(archive && { archive }) };
   });
-  const roots = entries.filter((entry) => !entry.path.includes("/"));
+  const roots = entries.filter((entry) => !entry.archive && !entry.path.includes("/"));
+  const archives = entries.filter((entry) => entry.archive);
   const primary = roots[0];
   const allowed = Boolean(primary && primary.size > 0 &&
     (setup.acceptedFileNames.includes(primary.path) || setup.acceptedFileExtensions.some((ext) => primary.path.toLowerCase().endsWith(ext)) ||
       (setup.acceptedFileNames.length === 0 && setup.acceptedFileExtensions.length === 0)));
-  if (roots.length !== 1 || !allowed || (!setup.folderSelection && entries.length !== 1)) {
+  const validArchive = archives.length === 0 || (archives.length === 1 && entries.length === 2 &&
+    !archives[0]?.path.includes("/") && archives[0]?.path.toLowerCase().endsWith(".zip"));
+  if (roots.length !== 1 || !allowed || !validArchive || (!setup.folderSelection && entries.length !== 1)) {
     throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file in the format this source asks for.");
   }
   return entries;
@@ -110,6 +113,11 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       }
     };
 
+  const stillOwned = (owner: ConnectionUploadOwner) => async () => {
+    const current = await ctx.getConnection(owner.connectionId, owner.ownerSubjectId);
+    return current?.connectorId === owner.connectorId && ["draft", "active", "paused"].includes(current.status);
+  };
+
   app.get(prefix, ...guards, withOwner(async (_req, owner, _setup, status) => ({ upload: await ctx.uploads.newest(owner), status })));
   app.post(prefix, ...guards, withOwner((req, owner, setup) => ctx.uploads.begin(owner, parseFiles(req.body, setup))));
   app.get(`${prefix}/:uploadId`, ...guards, withOwner((req, owner) => ctx.uploads.status(owner, req.params.uploadId ?? "")));
@@ -119,11 +127,12 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       if (typeof index !== "string" || typeof offset !== "string" || !/^\d+$/.test(index) || !/^\d+$/.test(offset)) {
         throw new ConnectionFileUploadError(400, "upload_offset_invalid", "Specify which file and where to continue.");
       }
-      return ctx.uploads.append(owner, req.params.uploadId ?? "", Number(index), Number(offset), rawBody(req));
+      return ctx.uploads.append(owner, req.params.uploadId ?? "", Number(index), Number(offset), rawBody(req), stillOwned(owner));
     }));
   app.post(`${prefix}/:uploadId/submit`, ...guards, withOwner(async (req, owner, setup, status) => {
     const id = req.params.uploadId ?? "";
-    await ctx.uploads.complete(owner, id);
-    return { upload: await ctx.uploads.submit(owner, id, (directory) => bundle(req.body, setup, directory)), status };
+    const authorized = stillOwned(owner);
+    await ctx.uploads.complete(owner, id, authorized, setup.validation?.maxFileBytes ?? undefined);
+    return { upload: await ctx.uploads.submit(owner, id, (directory) => bundle(req.body, setup, directory), authorized), status };
   }));
 }

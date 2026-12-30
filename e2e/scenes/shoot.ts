@@ -735,7 +735,17 @@ async function capture(
             }
             if (scenePage.file) {
               const { name, mimeType, text } = scenePage.file
-              await page.locator('input[type="file"]:not([webkitdirectory])').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+              await page.locator('input[type="file"]').first().setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+            }
+            if (scenePage.folder) {
+              const directory = join(stack.worldDir, "scene-folders", scenePage.folder.name)
+              await mkdir(directory, { recursive: true })
+              await Promise.all(Object.entries(scenePage.folder.files).map(([name, contents]) => writeFile(join(directory, name), contents)))
+              await page.locator('input[webkitdirectory]').setInputFiles(directory)
+            }
+            if (scenePage.holdFileChunk) {
+              await page.route(/\/file-upload\/[^/]+\/chunk\?/, () => {})
+              for (const [id, text] of Object.entries(scenePage.holdFileChunk)) await page.locator(`#${id}`).fill(text)
             }
             if (scenePage.acceptInvite) {
               const { landOnHome, password, signInName } = scenePage.acceptInvite
