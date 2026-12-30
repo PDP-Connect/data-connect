@@ -3,6 +3,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import cabinet from "../../e2e/scenes/fixtures/manifests/cabinet.json" with { type: "json" };
+import { staticSecretFileUploadFromManifest } from "../server/connection-file-upload-setup.ts";
+import { classifyUpdate } from "../server/connector-install/update-classifier.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import type { ConnectorManifestLike } from "../server/connection-setup-plan.ts";
@@ -14,7 +17,21 @@ import {
   isLocalCollectorProven,
   isProviderAuthLifecycleProven,
   isStaticSecretLiveProven,
+  manualUploadSetupFromManifest,
 } from "../server/connection-setup-plan.ts";
+
+test("an optional upload adds folder support without changing browser sign-in or holding the update", () => {
+  const { setup, ...browserOnly } = cabinet;
+  const plan = buildConnectionSetupPlan({ connectorKey: "cabinet", manifest: cabinet });
+  assert.equal(plan.connectorModality, "browser_bound");
+  assert.equal(plan.catalogDisposition, "static_secret_connect");
+  assert.equal(staticSecretFileUploadFromManifest(cabinet)?.folderSelection, true);
+  assert.deepEqual(classifyUpdate(browserOnly, { ...cabinet, version: "1.1.0" }), { action: "auto" });
+
+  const standalone = { ...cabinet, setup: { ...setup, modality: "manual_or_upload" } };
+  assert.equal(staticSecretFileUploadFromManifest(standalone), null);
+  assert.equal(manualUploadSetupFromManifest(standalone)?.importDirEnvVar, setup.manual_or_upload.import_dir_env_var);
+});
 
 function manifest(
   connectorId: string,

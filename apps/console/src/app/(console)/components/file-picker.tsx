@@ -18,44 +18,52 @@ export function FilePicker({
 	buttonLabel = "Choose a file",
 	describedBy,
 	disabled,
+	directory,
 	id,
 	multiple,
 	name,
 	onChange,
+	onFilesChange,
 	replacementLabel,
 	required,
 	showNames = true,
+	summarize,
 }: {
 	accept?: string | undefined;
 	buttonLabel?: string;
 	/** The id of the visible guidance beside the picker, such as accepted files and size, read with the input's name. */
 	describedBy?: string | undefined;
 	disabled?: boolean;
+	directory?: boolean;
 	id: string;
 	multiple?: boolean;
 	name: string;
 	/** Told how many files are chosen after each change. */
 	onChange?: (fileCount: number) => void;
+	onFilesChange?: (files: readonly File[]) => void;
 	replacementLabel?: string | undefined;
 	required?: boolean;
 	showNames?: boolean;
+	summarize?: (files: readonly File[]) => string;
 }) {
-	const [names, setNames] = useState<string[]>([]);
+	const [files, setFiles] = useState<File[]>([]);
 	const tone = replacementLabel ? "filled" : "outlined";
 	return (
-		<div className="rr-g-stack">
+		<div className="rr-g-stack relative">
 			<input
+				{...(directory ? { webkitdirectory: "" } : {})}
 				accept={accept}
 				aria-describedby={describedBy}
 				className="peer sr-only"
 				disabled={disabled}
 				id={id}
-				multiple={multiple}
+				multiple={directory || multiple}
 				name={name}
 				onChange={(event) => {
-					const chosen = Array.from(event.currentTarget.files ?? [], (file) => file.name);
-					setNames(chosen);
+					const chosen = Array.from(event.currentTarget.files ?? []);
+					setFiles(chosen);
 					onChange?.(chosen.length);
+					onFilesChange?.(chosen);
 				}}
 				onClick={(event) => {
 					if (replacementLabel) {
@@ -63,7 +71,7 @@ export function FilePicker({
 						// names say so too, also if the chooser is cancelled. Only a real selection reaches onChange, which
 						// is what clears the refusal.
 						event.currentTarget.value = "";
-						setNames([]);
+						setFiles([]);
 					}
 				}}
 				required={required}
@@ -82,7 +90,7 @@ export function FilePicker({
 					className="rr-g-second break-words"
 					data-testid="file-picker-names"
 				>
-					{names.length ? names.join(", ") : "No file chosen"}
+					{files.length ? (summarize?.(files) ?? files.map((file) => file.name).join(", ")) : "No file chosen"}
 				</p>
 			) : null}
 		</div>

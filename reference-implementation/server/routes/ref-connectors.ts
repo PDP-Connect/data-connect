@@ -23,6 +23,7 @@
 // implementation.
 
 import type { BrowserProfilePurger, BrowserProfilePurgeResult } from "../browser-profile-purge.ts";
+import { ConnectionFileUploadError } from "../connection-file-uploads.ts";
 import {
   executeRefConnectorScheduleGet,
   RefConnectorScheduleGetNotFoundError,
@@ -290,6 +291,7 @@ export interface MountRefConnectorsContext {
       force?: boolean;
       fullRefresh?: boolean;
       manualImport?: boolean;
+      sourceFileUploadId?: string;
       runAdmission?: RunAdmission;
       runId?: string;
       resources?: Readonly<Record<string, readonly string[]>>;
@@ -981,6 +983,7 @@ async function executeRunNow(
     tombstoneCleared?: boolean;
     retryOlderItems?: boolean;
     importSetId?: string | undefined;
+    sourceFileUploadId?: string | undefined;
     usePendingImportSet?: boolean;
   }
 ): Promise<void> {
@@ -1007,7 +1010,7 @@ async function executeRunNow(
     }
   }
   const importRun =
-    audit.usePendingImportSet && audit.ownerSubjectId && ctx.prepareManualImportRun
+    !audit.sourceFileUploadId && audit.usePendingImportSet && audit.ownerSubjectId && ctx.prepareManualImportRun
       ? await ctx.prepareManualImportRun(ownPersonScope(req), {
           connectionId: namespace.connectorInstanceId,
           setId: audit.importSetId,
@@ -1031,6 +1034,7 @@ async function executeRunNow(
       ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
       ...(resources ? { resources } : {}),
       ...(importRun ? { runId: importRun.runId, manualImport: true } : {}),
+      ...(audit.sourceFileUploadId ? { sourceFileUploadId: audit.sourceFileUploadId, manualImport: true } : {}),
     });
   } catch (err) {
     if (importRun) await ctx.undoManualImportRun?.(ownPersonScope(req), namespace.connectorInstanceId, importRun.runId);
@@ -1156,7 +1160,13 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
         });
         connectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
-        const importSetId = (req.body as Record<string, unknown> | null | undefined)?.import_set_id;
+        const body = req.body as Record<string, unknown> | null | undefined;
+        const importSetId = body?.import_set_id;
+        const sourceFileUploadId = body?.source_file_upload_id;
+        if (sourceFileUploadId !== undefined && (typeof sourceFileUploadId !== "string" || !sourceFileUploadId || importSetId || runAdmission !== "setup")) {
+          ctx.pdppError(res, 400, "invalid_request", "Choose one saved file set for this sync.");
+          return;
+        }
         await executeRunNow(ctx, req, res, namespace, {
           connectionId,
           connectorKey,
@@ -1164,6 +1174,7 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
           ownerSubjectId,
           runAdmission,
           importSetId: typeof importSetId === "string" ? importSetId : undefined,
+          sourceFileUploadId: typeof sourceFileUploadId === "string" ? sourceFileUploadId : undefined,
           usePendingImportSet: runAdmission === "setup",
           retryOlderItems: (req.body as Record<string, unknown> | null | undefined)?.retry_older_items === true,
         });
@@ -1179,7 +1190,8 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
           outcome: "failed",
           ownerSubjectId,
         });
-        ctx.handleError(res, err);
+        if (err instanceof ConnectionFileUploadError) ctx.pdppError(res, err.status, err.code, err.message);
+        else ctx.handleError(res, err);
       }
     }
   );

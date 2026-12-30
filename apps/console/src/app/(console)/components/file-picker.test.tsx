@@ -6,6 +6,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { identifyFiles } from "../connect/static-secret/[connectorId]/use-connection-file-upload.ts";
 import { FilePicker } from "./file-picker.tsx";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost" });
@@ -101,4 +102,16 @@ test("cancelling the ordinary chooser keeps the file the browser still holds", a
 	await picker.cancel();
 	assert.equal(picker.names(), "invented-export.zip");
 	assert.deepEqual(picker.changes, [1]);
+});
+
+test("an oversized folder receipt is refused before any file is hashed", async () => {
+	const files = Array.from({ length: 9_000 }, (_, index) => ({
+		file: {
+			name: `note-${index}.txt`,
+			webkitRelativePath: `Documents/${"d".repeat(70)}/note-${index}.txt`,
+			size: 1,
+			stream() { assert.fail("the upload opened a file before validating the list"); },
+		} as unknown as File,
+	}));
+	await assert.rejects(identifyFiles(files), { code: "upload_file_list_too_large" });
 });

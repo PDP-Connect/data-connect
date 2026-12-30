@@ -500,7 +500,11 @@ export function manualUploadSetupFromManifest(
   if (manifest?.setup?.modality !== "manual_or_upload") {
     return null;
   }
-  const meta = manifest.setup.manual_or_upload;
+  return readManualUploadMetadata(manifest);
+}
+
+export function readManualUploadMetadata(manifest: ConnectorManifestLike): ManualUploadSetup {
+  const meta = manifest.setup?.manual_or_upload;
   const acceptedFileNames = Array.isArray(meta?.accepted_file_names)
     ? meta.accepted_file_names.filter((value): value is string => cleanString(value) !== null)
     : [];
@@ -533,6 +537,7 @@ export function manualUploadSetupFromManifest(
       : [],
   };
 }
+
 
 export function expectedStaticSecretCredentialKind(
   _connectorId: string,

@@ -2909,6 +2909,16 @@ export interface StaticSecretSetup {
     state: "needs_config" | "ready";
   };
   display_name: string;
+  file_upload?: {
+    accepted_file_extensions: string[];
+    accepted_file_names: string[];
+    acquisition_methods: Array<{ label: string; detail: string | null; help_url: string | null }>;
+    directory_field: string;
+    folder_selection: boolean;
+    help_text: string | null;
+    label: string;
+    max_file_bytes: number | null;
+  };
   object: "static_secret_setup";
   // Whether the credential is validated synchronously at capture (the route
   // probes the secret and echoes the account identity before storing) or only
@@ -2921,6 +2931,18 @@ export async function getStaticSecretSetup(connectorId: string): Promise<StaticS
   return (await refFetch(
     `/_ref/connectors/${encodeURIComponent(connectorId)}/static-secret-setup`
   )) as StaticSecretSetup;
+}
+
+export async function getConnectionUploadSummary(connectionId: string) {
+  const result = await refFetch(`/_ref/connections/${encodeURIComponent(connectionId)}/file-upload`) as {
+    current: { primary_name?: string } | null;
+    upload: { state: string; primary_name?: string } | null;
+  };
+  return {
+    saved: Boolean(result.current || (result.upload && ["ready", "opened", "wrong_key", "retry_needed"].includes(result.upload.state))),
+    currentFile: result.current?.primary_name,
+    unfinishedFile: result.upload?.state === "uploading" ? result.upload.primary_name : undefined,
+  };
 }
 
 /**

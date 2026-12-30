@@ -152,6 +152,7 @@ export interface RunExecutorDeps {
   referenceBaseUrl: string | null;
   registerRunCancellation: RegisterRunCancellationHandler | null | undefined;
   resolveStaticSecretRunEnv: ResolveStaticSecretRunEnv | null;
+  resolveRunFileEnv?: ResolveStaticSecretRunEnv | null;
   savedKeyStore?: SavedKeyStore | null;
   rsUrl: string;
   runManagedConnectorViaController: RunManagedConnectorViaController | null;
@@ -402,6 +403,7 @@ interface RunConnectorCall {
   savingResumeTry?: number;
   state: Record<string, unknown> | null;
   staticSecretEnv?: Record<string, string> | null;
+  usesUploadedFiles?: boolean;
   traceContext?: SpineTraceContext;
   triggerKind?: RunTriggerKind;
   withLaunchAuthority?: LaunchAuthority;
@@ -914,6 +916,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     referenceBaseUrl,
     registerRunCancellation,
     resolveStaticSecretRunEnv,
+    resolveRunFileEnv,
     savedKeyStore,
     rsUrl,
     runManagedConnectorViaController,
@@ -1434,6 +1437,19 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         lease.call.withLaunchAuthority = admission.withLaunchAuthority(lease.call.cancelSignal ?? undefined);
       }
       if (beforeScheduledStart && !(await beforeScheduledStart())) return { kind: "dropped" };
+      if (resolveRunFileEnv && lease.call.runId) {
+        const fileEnv = await resolveRunFileEnv({
+          connectorId: schedule.connectorId,
+          connectorInstanceId: schedule.connectorInstanceId ?? schedule.connectorId,
+          ownerSubjectId: call.ownerSubjectId,
+          runId: lease.call.runId,
+        });
+        if (fileEnv) {
+          lease.call.staticSecretEnv = fileEnv;
+          lease.call.usesUploadedFiles = true;
+        }
+        if (!(await stillAdmitted())) return { kind: "dropped" };
+      }
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);
       const result = await runConnectorImpl({
         ...lease.call,
@@ -1452,7 +1468,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         terminal_reason: result.terminal_reason || null,
       };
 
-      if (result.status !== "succeeded" && attempt <= maxRetries && mayRetryRunFailure(candidateError)) {
+      if (result.status !== "succeeded" && result.status !== "cancelled" && attempt <= maxRetries && mayRetryRunFailure(candidateError)) {
         return { error: describeFailedRunResult(result), kind: "retry" };
       }
 

@@ -106,6 +106,8 @@ const LEGACY_DONE_ERROR_CONTRACT: DoneErrorContract = {
   idLedgerOverflowed: false,
 };
 
+export const FILE_DETAILS_INVALID = "file_details_invalid";
+
 export function validateDoneError(
   status: DoneStatus | unknown,
   error: DoneErrorInput | null | undefined,

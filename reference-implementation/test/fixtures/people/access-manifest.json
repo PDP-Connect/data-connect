@@ -226,6 +226,20 @@
 			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "function"
 		},
+		"AS GET /_ref/connections/:connectionId/file-upload": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS GET /_ref/connections/:connectionId/file-upload/:uploadId": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS GET /_ref/connections/:connectorInstanceId": {
 			"class": "person",
 			"evidence": "replayed",
@@ -956,6 +970,48 @@
 			"reason": "Replayed: B answered 201 with none of A's things.",
 			"readAuthority": "function",
 			"noTwin": "creates a client document from a URL the caller supplies; it names no object of A's, and A's rows hash the same after it"
+		},
+		"AS POST /_ref/connections/:connectionId/file-upload": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/activate": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/chunk": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/discard": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/retry": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/submit": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": {
 			"class": "person",

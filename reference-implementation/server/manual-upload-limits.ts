@@ -25,6 +25,7 @@
  */
 
 export const MAX_MANUAL_IMPORT_FILES = 100;
+export const CONNECTION_UPLOAD_MAX_FILES = 10_000;
 
 export function manualUploadSingleFileMessage(source: string): string {
   return `${source} takes one export file at a time. Import them one after another.`;

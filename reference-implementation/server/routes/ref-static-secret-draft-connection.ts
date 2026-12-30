@@ -19,6 +19,7 @@
 import { randomBytes } from "node:crypto";
 
 import { credentialValidationMode } from "../polyfill-connectors-runtime.ts";
+import { staticSecretFileUploadFromManifest } from "../connection-file-upload-setup.ts";
 import {
   isSignInCapture,
   type ConnectorManifestLike,
@@ -246,6 +247,7 @@ function projectSetup(connectorId: string, manifest: ConnectorManifestLike): Rec
     return null;
   }
   const displayName = displayNameForConnector(connectorId, manifest);
+  const upload = staticSecretFileUploadFromManifest(manifest);
   return {
     connector_id: connectorId,
     credential_capture: {
@@ -260,6 +262,18 @@ function projectSetup(connectorId: string, manifest: ConnectorManifestLike): Rec
     credential_kind: credentialKind,
     deployment_readiness: staticSecretDeploymentReadiness(),
     display_name: displayName,
+    ...(upload && {
+      file_upload: {
+        accepted_file_extensions: upload.acceptedFileExtensions,
+        accepted_file_names: upload.acceptedFileNames,
+        acquisition_methods: upload.acquisitionMethods.map(({ label, detail, helpUrl }) => ({ label, detail, help_url: helpUrl })),
+        directory_field: upload.directoryField.name,
+        folder_selection: upload.folderSelection,
+        help_text: upload.helpText,
+        label: upload.label,
+        max_file_bytes: upload.validation?.maxFileBytes ?? null,
+      },
+    }),
     object: "static_secret_setup",
     // Whether the credential is validated synchronously at capture (a registry
     // connector with a `probeCredential` hook echoes the account identity in
@@ -518,7 +532,12 @@ export function mountRefStaticSecretDraftConnection(
           ctx.pdppError(res, 503, "credential_encryption_key_missing", staticSecretSetupErrorMessage());
           return;
         }
-        const parsedSetup = parseDraftSetup(ctx, res, req.body, captureSetup.fields);
+        // An upload needs a draft id before the browser can send files. The
+        // optional bundle's fields become required when the upload is submitted.
+        const fieldsForDraft = staticSecretFileUploadFromManifest(manifest)
+          ? captureSetup.fields.map((field) => ({ ...field, required: false }))
+          : captureSetup.fields;
+        const parsedSetup = parseDraftSetup(ctx, res, req.body, fieldsForDraft);
         if (parsedSetup === null) {
           await emitDraftAudit(ctx, req, res, {
             connectorId,

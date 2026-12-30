@@ -25,7 +25,7 @@ export const ORDINARY_BODY_MAX_BYTES = ORDINARY_REQUEST_MAX_BYTES;
 const UPLOAD_CONTENT_TYPE = "application/vnd.pdpp.manual-upload";
 
 const UPLOAD_PATH =
-  /^\/_ref\/connectors\/[^/]+\/manual-upload-(?:validation-preview|staged-artifact|draft-connection)$/;
+  /^\/_ref\/(?:connectors\/[^/]+\/manual-upload-(?:validation-preview|staged-artifact|draft-connection)|connections\/[^/]+\/file-upload\/[^/]+\/chunk)$/;
 const BATCH_PATH = /^\/(?:v1|_ref\/device-exporters)\//;
 
 export function isUploadPath(pathname: string): boolean {

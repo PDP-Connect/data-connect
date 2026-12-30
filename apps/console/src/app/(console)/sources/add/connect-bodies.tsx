@@ -152,6 +152,7 @@ export function KeyConnectBody({
   error,
   extra,
   fields,
+  fileUploadForm,
   helpUrl,
   keyIsOptional,
   mode,
@@ -167,6 +168,7 @@ export function KeyConnectBody({
   /** Set when the capture is an optional extra, not a sign-in: the connector's own words for it. */
   extra?: { readonly label: string; readonly description: string | null; readonly submitLabel: string | null } | undefined;
   fields: readonly CredentialFieldSpec[];
+  fileUploadForm?: ReactNode;
   helpUrl: string | null;
   /** True when the server says a blank submission is valid. */
   keyIsOptional: boolean;
@@ -209,7 +211,7 @@ export function KeyConnectBody({
         description={extra?.description ?? undefined}
         icon={service.icon}
         name={name}
-        showDefinitionRemoval={mode !== "replace"}
+        showDefinitionRemoval={mode !== "replace" && !fileUploadForm}
         offAtFirst={mode === "new" ? service.offAtFirst : undefined}
         promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
         technicalFold={storageReady ? undefined : (
@@ -228,7 +230,7 @@ export function KeyConnectBody({
         {storageReady ? (
           <>
             <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
-            {form(extra ? (
+            {fileUploadForm ?? form(extra ? (
               <>
                 {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
                 <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={false} />

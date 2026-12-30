@@ -1,0 +1,36 @@
+{
+  "protocol_version": "0.1.0",
+  "connector_id": "cabinet",
+  "connector_key": "cabinet",
+  "manifest_uri": "https://registry.pdpp.dev/connectors/cabinet",
+  "version": "1.0.0",
+  "display_name": "Cabinet",
+  "source": { "id": "https://registry.pdpp.dev/sources/cabinet", "display": { "name": "Cabinet" } },
+  "runtime_requirements": {
+    "bindings": {
+      "browser": { "required": true }
+    }
+  },
+  "setup": {
+    "modality": "static_secret",
+    "credential_capture": {
+      "kind": "secret_bundle",
+      "label": "Import your Cabinet archive",
+      "required": false,
+      "fields": [
+        { "name": "directory", "label": "Archive directory", "secret": false, "required": true, "type": "text", "env": ["CABINET_ARCHIVE_DIR"] },
+        { "name": "passphrase", "label": "Archive passphrase", "secret": true, "required": true, "type": "password", "env": ["CABINET_PASSPHRASE"] },
+        { "name": "code", "label": "Recovery code", "secret": true, "required": true, "type": "password", "env": ["CABINET_RECOVERY_CODE"] }
+      ]
+    },
+    "manual_or_upload": {
+      "label": "Cabinet archive file",
+      "accepted_file_extensions": [".cabinet"],
+      "import_dir_env_var": "CABINET_ARCHIVE_DIR",
+      "acquisition_methods": [{ "label": "Export an archive from Cabinet", "detail": "Open Cabinet, choose Export, and save the archive and its passphrase." }]
+    }
+  },
+  "streams": [
+    { "name": "documents", "primary_key": ["id"], "semantics": "mutable_state", "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } }
+  ]
+}

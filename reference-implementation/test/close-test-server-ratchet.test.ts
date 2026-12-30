@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const TEST_ROOT = fileURLToPath(new URL(".", import.meta.url));
-const BASELINE = 183;
+const BASELINE = 180;
 const HAND_ROLLED_TEARDOWN = /(?:async\s+)?function\s+closeServer\s*\(|(?:const|let)\s+closeServer\s*=|\.\s*closeAllConnections\s*\(/;
 
 function testAndFixtureFiles(directory: string): string[] {

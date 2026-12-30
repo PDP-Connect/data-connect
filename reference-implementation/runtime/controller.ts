@@ -330,6 +330,8 @@ export interface RunNowOptions {
   fullRefresh?: boolean;
   /** Read the submitted export independently of the source’s last checkpoint. */
   manualImport?: boolean;
+  /** The owner selected this stored file set for the sync. */
+  sourceFileUploadId?: string;
   /** Atomically clear owner sync state with admission of this full-refresh run. */
   resetState?: boolean;
   manifest?: ConnectorManifest;
@@ -901,6 +903,8 @@ export type StaticSecretRunEnvResolver = (args: {
   readonly connectorInstanceId: string;
   readonly ownerSubjectId: string;
   readonly runId?: string;
+  readonly sourceFileUploadId?: string;
+  readonly onUploadedFiles?: () => void;
 }) => Promise<Record<string, string> | null> | Record<string, string> | null;
 
 export interface Controller {
@@ -4966,12 +4970,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
         `[controller] could not check or mark the saved key of ${connectorId} (connection=${connectorInstanceId}): ${message}`
       )
     );
+    let usesUploadedFiles = false;
     const staticSecretEnv = opts.resolveStaticSecretRunEnv
       ? await opts.resolveStaticSecretRunEnv({
           connectorId: admittedConnectorId,
           connectorInstanceId,
           ownerSubjectId: runOwnerSubjectId,
-          ...(options.runId ? { runId } : {}),
+          runId,
+          onUploadedFiles: () => { usesUploadedFiles = true; },
+          ...(options.sourceFileUploadId ? { sourceFileUploadId: options.sourceFileUploadId } : {}),
         })
       : null;
 
@@ -5222,6 +5229,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           runId,
           ...(runSource ? { runSource } : {}),
           staticSecretEnv,
+          usesUploadedFiles,
           // Mode-A streaming registration env. Both fields must be present
           // for runConnector to thread them into the spawn env; either
           // omitted is a graceful no-op.

@@ -7,6 +7,7 @@ import { KeyConnectBody } from "../../../sources/add/connect-bodies.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { getStaticSecretSetup, RefNotFoundError } from "../../../lib/ref-client.ts";
 import { createStaticSecretConnectionAction, replaceStaticSecretCredentialAction } from "./actions.ts";
+import { ConnectionFileUploadForm } from "./connection-file-upload-form.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,18 @@ export default async function StaticSecretConnectPage({
         error={error}
         extra={setup.credential_capture.sign_in === false ? { description: setup.credential_capture.description, label: setup.credential_capture.label, submitLabel: setup.credential_capture.submit_label } : undefined}
         fields={fields}
+        fileUploadForm={setup.file_upload ? (
+          <ConnectionFileUploadForm
+            allowSkip={!isReplaceMode}
+            connectionId={connectionId}
+            connectorId={connectorId}
+            displayName={displayNameParam}
+            fields={fields.filter((field) => field.name !== setup.file_upload?.directory_field)}
+            setup={setup.file_upload}
+            skip={createStaticSecretConnectionAction}
+            skipDraft={replaceStaticSecretCredentialAction}
+          />
+        ) : undefined}
         helpUrl={setup.credential_capture.fields.find((field) => field.help_url)?.help_url ?? null}
         keyIsOptional={setup.credential_capture.required === false}
         mode={isReplaceMode ? "replace" : isDraftRetryMode ? "draft-retry" : "new"}

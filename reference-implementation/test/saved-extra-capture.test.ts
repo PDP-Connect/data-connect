@@ -8,18 +8,29 @@
  */
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import test from "node:test";
+import { promisify } from "node:util";
+import { emitSpineEvent, getCurrentBootEpoch, getRunTerminalEvent, setCurrentBootEpoch } from "../lib/spine.ts";
 import { noteSavedKey } from "../runtime/refused-saved-key.ts";
-import { startServer } from "../server/index.ts";
+import { issueOwnerToken, registerConnector } from "../server/auth.ts";
+import { buildControllerStaticSecretRunEnvResolver, connectionUploads, startServer } from "../server/index.ts";
+import { CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadOutcome, createConnectionFileUploads } from "../server/connection-file-uploads.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { getSyncState } from "../server/records.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceCredentialStore, createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { signInAs } from "./helpers/people/world.ts";
+import { deferred } from "./helpers/scheduler-stop-harness.ts";
 import { manifestOf } from "./helpers/installed-sources.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -27,12 +38,25 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const NOW = "2026-12-28T12:00:00.000Z";
 const EXTRA = "saved-extra-stand-in";
 const SIGN_IN = "saved-sign-in-stand-in";
+const FILE_ONLY = "plain-file-stand-in";
 const FOLDER = "/invented/backups";
+
+// Each fixture contains one ZIP member. The two rejected samples declare a link and a traversal.
+const ZIP_WITH_FILE = Buffer.from("UEsDBBQAAAAAAAAAIQBlDT9NBQAAAAUAAAASAAAARXh0cmFzL2V4YW1wbGUudHh0ZXh0cmFQSwECFAMUAAAAAAAAACEAZQ0/TQUAAAAFAAAAEgAAAAAAAAAAAAAAgIEAAAAARXh0cmFzL2V4YW1wbGUudHh0UEsFBgAAAAABAAEAQAAAADUAAAAAAA==", "base64");
+const ZIP_WITH_LINK = Buffer.from("UEsDBBQAAAAAAAAAIQBASv+xDQAAAA0AAAALAAAARXh0cmFzL2xpbmsuLi8uLi9vdXRzaWRlUEsBAhQDFAAAAAAAAAAhAEBK/7ENAAAADQAAAAsAAAAAAAAAAAAAAP+hAAAAAEV4dHJhcy9saW5rUEsFBgAAAAABAAEAOQAAADYAAAAAAA==", "base64");
+const ZIP_WITH_TRAVERSAL = Buffer.from("UEsDBBQAAAAAAAAAIQBuA8/yBgAAAAYAAAATAAAARXh0cmFzLy4uLy4uL2VzY2FwZXVuc2FmZVBLAQIUAxQAAAAAAAAAIQBuA8/yBgAAAAYAAAATAAAAAAAAAAAAAACAgQAAAABFeHRyYXMvLi4vLi4vZXNjYXBlUEsFBgAAAAABAAEAQQAAADcAAAAAAA==", "base64");
 
 type Json = Record<string, unknown>;
 
-async function json(url: string, body?: Json): Promise<{ body: Json; status: number }> {
-  const response = await fetch(url, body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, method: "POST" } : {});
+function fileSpec(path: string, value: string | Buffer, archive?: true) {
+  const data = Buffer.from(value);
+  return { path, size: data.byteLength, sha256: createHash("sha256").update(data).digest("hex"), ...(archive && { archive }) };
+}
+
+async function json(url: string, body?: Json, cookie?: string): Promise<{ body: Json; status: number }> {
+  const headers = new Headers(cookie ? { cookie } : undefined);
+  if (body) headers.set("Content-Type", "application/json");
+  const response = await fetch(url, { headers, ...(body && { body: JSON.stringify(body), method: "POST" }) });
   const text = await response.text();
   return { body: text ? (JSON.parse(text) as Json) : {}, status: response.status };
 }
@@ -42,9 +66,27 @@ function field(name: string, secret: boolean, required: boolean) {
 }
 
 function manifest(id: string, kind: string, fields: ReturnType<typeof field>[]) {
+  const base = manifestOf(id, "none", false, true);
   return {
-    ...manifestOf(id, "none", false, true),
-    setup: { credential_capture: { description: "Invented values.", fields, kind, label: "Optional invented backup", required: false, submit_label: "Keep it" } },
+    ...base,
+    setup: {
+      credential_capture: { description: "Invented values.", fields, kind, label: "Optional invented backup", required: false, submit_label: "Keep it" },
+      ...(kind === "secret_bundle" && {
+        modality: "static_secret",
+        manual_or_upload: { accepted_file_names: ["backup.db"], import_dir_env_var: "STAND_IN_FOLDER", label: "Backup file" },
+      }),
+    },
+  };
+}
+
+function fileOnlyManifest() {
+  return {
+    ...manifestOf(FILE_ONLY, "none", false, true),
+    setup: {
+      modality: "static_secret",
+      credential_capture: { fields: [{ ...field("folder", true, true), type: "text" }], kind: "secret_bundle", label: "Import snapshot", required: false },
+      manual_or_upload: { accepted_file_extensions: [".snapshot"], import_dir_env_var: "STAND_IN_FOLDER", label: "Snapshot file" },
+    },
   };
 }
 
@@ -84,10 +126,17 @@ async function extraIsSaved(backend: { databaseUrl?: string }, autoResume = fals
       json(`${asUrl}/_ref/connections/${id}/static-secret-credential`, { credential_kind: kind, secret: JSON.stringify(secret), setup_fields: setupFields });
     const code = (answer: { body: Json }) => (answer.body.error as Json | undefined)?.code;
     const present = async (id: string) => ((await json(`${asUrl}/_ref/connections/${id}/setup-status`)).body.credential as Json).present;
-    const signIn = async (connectorId: string) => ((await json(`${asUrl}/_ref/connectors/${connectorId}/static-secret-setup`)).body.credential_capture as Json).sign_in;
+    const setup = async (connectorId: string) => (await json(`${asUrl}/_ref/connectors/${connectorId}/static-secret-setup`)).body;
 
-    assert.equal(await signIn(EXTRA), false);
-    assert.equal(await signIn(SIGN_IN), true);
+    const extraSetup = await setup(EXTRA);
+    assert.equal((extraSetup.credential_capture as Json).sign_in, false);
+    assert.deepEqual(extraSetup.file_upload, {
+      accepted_file_extensions: [], accepted_file_names: ["backup.db"], acquisition_methods: [], directory_field: "folder", folder_selection: true,
+      help_text: null, label: "Backup file", max_file_bytes: null,
+    });
+    const signInSetup = await setup(SIGN_IN);
+    assert.equal((signInSetup.credential_capture as Json).sign_in, true);
+    assert.equal(signInSetup.file_upload, undefined);
 
     const values = { folder: FOLDER, key: "synthetic-key" };
     // An extra is no sign-in: saving one neither wakes a paused source nor starts a sync. A sign-in does wake it.
@@ -152,6 +201,711 @@ test("a sync that is refused marks a saved sign-in, never an extra", async () =>
   }
 });
 
+async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?: string) {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-source-files-"));
+  const previousKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+  process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "fixture-encryption-material";
+  const fixture = join(dir, "file-result.mjs");
+  const fixtureResponse = join(dir, "messages.json");
+  writeFileSync(fixture, `
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const input = createInterface({ input: process.stdin });
+input.on("line", async (line) => {
+  if (JSON.parse(line).type !== "START") return;
+  const messages = JSON.parse(readFileSync(${JSON.stringify(fixtureResponse)}, "utf8"));
+  const separator = String.fromCharCode(10);
+  const output = messages.map((message) => JSON.stringify(message)).join(separator) + separator;
+  process.stdout.write(output, () => {
+    input.close();
+    process.exit(messages.at(-1).status === "failed" ? 1 : 0);
+  });
+});
+`);
+  const server = await startServer({ asPort: 0, rsPort: 0, dbPath: join(dir, "pdpp.sqlite"), autoEnrollEligibleSchedules: false, ownerAuthPassword: "fixture-owner-password", quiet: true,
+    connectorPathResolver: () => fixture,
+    ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" } : {}),
+  });
+  t.after(async () => {
+    await closeTestServer(server);
+    if (previousKey === undefined) delete process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+    else process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = previousKey;
+    rmSync(dir, { force: true, recursive: true });
+  });
+  const base = `http://localhost:${server.asPort}`;
+  const people = createPeopleStore();
+  await people.adoptInstallOwner("owner_local");
+  await people.setSignInName("owner_local", "fixture-owner");
+  await people.createPerson({
+    isAdmin: false, name: "Second person", signInName: "fixture-other", subjectId: "person_file_b",
+    verifier: await createOwnerPasswordVerifier("fixture-other-password"),
+  });
+  const ownerCookie = await signInAs(base, "fixture-owner", "fixture-owner-password");
+  const otherCookie = await signInAs(base, "fixture-other", "fixture-other-password");
+  const ownerJson = (url: string, body?: Json) => json(url, body, ownerCookie);
+  const instances = databaseUrl ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+  const entries = [
+    manifest(EXTRA, "secret_bundle", [field("folder", false, true), field("phrase", true, true), field("credential", true, true), field("optional", true, false)]),
+    fileOnlyManifest(),
+  ];
+  for (const entry of entries) assert.equal((await ownerJson(`${base}/connectors`, entry)).status, 201);
+  const draft = await ownerJson(`${base}/_ref/connectors/${EXTRA}/draft-connection`, { setup_fields: {} });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  assert.equal((await ownerJson(`${base}/_ref/connections/${draft.body.connection_id}/file-upload`)).body.status, "draft");
+  async function pauseSource(connectorId: string, id: string, owner = "owner_local") {
+    await instances.upsert({
+      connectorId, connectorInstanceId: id, createdAt: NOW, displayName: id, ownerSubjectId: owner,
+      sourceBinding: { kind: "browser_collector" }, sourceBindingKey: id, sourceKind: "account", status: "paused", updatedAt: NOW,
+    });
+  }
+  await pauseSource(EXTRA, "cin_folder_import");
+  await pauseSource(FILE_ONLY, "cin_snapshot_import");
+  const folder = `${base}/_ref/connections/cin_folder_import/file-upload`;
+  const plain = `${base}/_ref/connections/cin_snapshot_import/file-upload`;
+  const unsigned = await json(folder);
+  assert.equal(unsigned.status, 401);
+  assert.equal((unsigned.body.error as Json).code, "owner_session_required");
+  const ownerKey = await issueOwnerToken("owner_local", { clientId: "pdpp_cli" });
+  const bearer = { Authorization: `Bearer ${ownerKey}` };
+  assert.equal((await fetch(folder, { headers: bearer })).status, 401);
+  assert.equal((await fetch(folder, { headers: { ...bearer, Cookie: ownerCookie } })).status, 200);
+  assert.equal((await fetch(folder, { headers: { ...bearer, Cookie: otherCookie } })).status, 404);
+  const started = await ownerJson(folder, { files: [fileSpec("backup.db", "abcd"), fileSpec("Assets/example.data", "ef")] });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const id = started.body.id as string;
+  async function chunk(prefix: string, uploadId: string, index: number, offset: number, bytes: string | Buffer, cookie = ownerCookie) {
+    return fetch(`${prefix}/${uploadId}/chunk?index=${index}&offset=${offset}`, {
+      method: "POST", headers: { cookie, "content-type": "application/vnd.pdpp.manual-upload" }, body: typeof bytes === "string" ? bytes : new Uint8Array(bytes),
+    });
+  }
+  const fields = { phrase: "first-fixture-value", credential: "second-fixture-value", optional: "" };
+  await pauseSource(EXTRA, "cin_other_folder_import", "person_file_b");
+  const otherFolder = `${base}/_ref/connections/cin_other_folder_import/file-upload`;
+  const otherReceipt = await json(otherFolder, { files: [fileSpec("backup.db", "other")] }, otherCookie);
+  assert.equal(otherReceipt.status, 200);
+  const ownSetPath = `${otherFolder}/${otherReceipt.body.id}`;
+  const ownBefore = await json(ownSetPath, undefined, otherCookie);
+  assert.equal(ownBefore.status, 200);
+  const firstBefore = await ownerJson(`${folder}/${id}`);
+  assert.equal(firstBefore.status, 200);
+  const foreignSet = await json(`${otherFolder}/${id}/discard`, {}, otherCookie);
+  const missingSet = await json(`${otherFolder}/${randomUUID()}/discard`, {}, otherCookie);
+  assert.equal(foreignSet.status, 404);
+  assert.equal(missingSet.status, 404);
+  assert.deepEqual(
+    { ...foreignSet.body.error as Json, request_id: null },
+    { ...missingSet.body.error as Json, request_id: null },
+  );
+  assert.deepEqual(await json(ownSetPath, undefined, otherCookie), ownBefore);
+  assert.deepEqual(await ownerJson(`${folder}/${id}`), firstBefore);
+  const ownDiscard = await json(`${ownSetPath}/discard`, {}, otherCookie);
+  assert.deepEqual(ownDiscard, { status: 200, body: { discarded: true } });
+  assert.equal((await json(ownSetPath, undefined, otherCookie)).status, 404);
+  assert.equal((await json(folder, undefined, otherCookie)).status, 404);
+  assert.equal((await json(folder, { files: [fileSpec("backup.db", "ab")] }, otherCookie)).status, 404);
+  assert.equal((await json(`${folder}/${id}`, undefined, otherCookie)).status, 404);
+  assert.equal((await chunk(folder, id, 0, 0, "ab", otherCookie)).status, 404);
+  assert.equal((await json(`${folder}/${id}/submit`, { fields }, otherCookie)).status, 404);
+  assert.equal((await json(`${base}/_ref/connections/cin_folder_import/run`, { run_admission: "setup", source_file_upload_id: id }, otherCookie)).status, 404);
+  assert.equal((await ownerJson(`${folder}/${id}/submit`, { fields })).status, 409);
+  assert.equal((await chunk(plain, id, 0, 0, "ab")).status, 404);
+  assert.equal((await chunk(folder, id, 0, 0, "ab")).status, 200);
+  assert.equal((await chunk(folder, id, 0, 0, "ab")).status, 409);
+  assert.equal(((await ownerJson(`${folder}/${id}`)).body.files as Json[])[0]?.offset, 2);
+  assert.equal((await chunk(folder, id, 0, 2, "cd")).status, 200);
+  assert.equal((await chunk(folder, id, 1, 0, "ef")).status, 200);
+  assert.equal((await ownerJson(`${folder}/${id}/submit`, { fields: { phrase: fields.phrase } })).status, 400);
+  const saved = await ownerJson(`${folder}/${id}/submit`, { fields });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.status, "paused");
+  assert.equal((saved.body.upload as Json).state, "ready");
+  assert.ok(!JSON.stringify(saved.body).includes(fields.phrase));
+  const otherSetup = await ownerJson(`${base}/_ref/connectors/${FILE_ONLY}/static-secret-setup`);
+  assert.equal((otherSetup.body.file_upload as Json).folder_selection, true);
+  assert.equal((await ownerJson(plain, { files: [fileSpec("backup.db", "x")] })).status, 400);
+  const snapshot = await ownerJson(plain, { files: [fileSpec("local.snapshot", "x")] });
+  assert.equal(snapshot.status, 200, JSON.stringify(snapshot.body));
+  const snapshotId = snapshot.body.id as string;
+  assert.equal((await chunk(plain, snapshotId, 0, 0, "x")).status, 200);
+  assert.equal((await ownerJson(`${plain}/${snapshotId}/submit`, { fields: {} })).status, 200);
+  const restoreUploads = connectionUploads(join(dir, "imports"));
+  assert.equal(await restoreUploads.pendingForSource({ connectionId: "cin_folder_import", connectorId: EXTRA, ownerSubjectId: "owner_local" }), id);
+  const runEnv = buildControllerStaticSecretRunEnvResolver(restoreUploads);
+  const source = { connectorId: EXTRA, connectorInstanceId: "cin_folder_import", ownerSubjectId: "owner_local" };
+  async function recordRead(runId: string, outcome: "opened" | "wrong_key" | "failed" | "terminal_refusal", connection = source.connectorInstanceId) {
+    const event = {
+      actor_id: EXTRA, actor_type: "runtime", object_id: runId, object_type: "run", run_id: runId,
+      scenario_id: "default", source_id: EXTRA, source_kind: "connector", subject_id: "owner_local",
+      trace_id: "trc_source_file_read",
+    };
+    if (outcome === "wrong_key") {
+      await emitSpineEvent({ ...event, event_type: "run.stream_skipped", status: "skipped",
+        data: { connector_instance_id: connection, reason: "file_details_invalid" } });
+    } else {
+      await emitSpineEvent({ ...event, event_type: "run.connector_diagnostics_recorded", status: "recorded",
+        data: { connector_instance_id: connection, lines: [`[${EXTRA}-diagnostic] file_import_opened {}`] } });
+    }
+    const failed = outcome === "failed";
+    const refused = outcome === "terminal_refusal";
+    await emitSpineEvent({ ...event, event_type: failed || refused ? "run.failed" : "run.completed",
+      status: failed || refused ? "failed" : "succeeded",
+      data: { connector_instance_id: connection, ...(refused && { connector_error_code: "file_details_invalid" }) } });
+  }
+  const priorBoot = getCurrentBootEpoch();
+  assert.ok(priorBoot);
+  await runEnv({ ...source, runId: "run_unadmitted", sourceFileUploadId: id });
+  setCurrentBootEpoch({ ...priorBoot, boot_epoch: "fixture-restarted" });
+  try {
+    const receipt = await ownerJson(`${folder}/${id}`);
+    assert.equal(receipt.body.run_id, null);
+    assert.equal(receipt.body.state, "ready");
+  } finally { setCurrentBootEpoch(priorBoot); }
+  const claimOwner = { connectionId: source.connectorInstanceId, connectorId: source.connectorId, ownerSubjectId: source.ownerSubjectId };
+  const blocked = deferred<void>();
+  const unblocked = deferred<void>();
+  const heldReceipt = createConnectionFileUploads(join(dir, "imports"), {
+    runOutcome: async () => { blocked.resolve(); await unblocked.promise; return { state: "running" }; },
+  });
+  await runEnv({ ...source, runId: "run_failed_launch", sourceFileUploadId: id });
+  const poll = heldReceipt.status(claimOwner, id);
+  await blocked.promise;
+  try { await restoreUploads.releaseRun(claimOwner, id, "run_failed_launch"); }
+  finally { unblocked.resolve(); await poll; }
+  assert.equal((await ownerJson(`${folder}/${id}`)).body.run_id, null);
+  const candidate = await runEnv({ ...source, runId: "run_first_read", sourceFileUploadId: id });
+  assert.equal(candidate?.STAND_IN_PHRASE, fields.phrase);
+  assert.equal(candidate?.STAND_IN_CREDENTIAL, fields.credential);
+  assert.equal(candidate?.STAND_IN_OPTIONAL, undefined);
+  assert.equal(readFileSync(join(candidate?.STAND_IN_FOLDER ?? "", "backup.db"), "utf8"), "abcd");
+  assert.equal(readFileSync(join(candidate?.STAND_IN_FOLDER ?? "", "Assets/example.data"), "utf8"), "ef");
+  assert.equal(await runEnv(source), null, "the unverified candidate is unused by ordinary runs");
+  await recordRead("run_first_read", "opened");
+  assert.equal((await ownerJson(`${folder}/${id}`)).body.state, "opened", "a completed run selects the files automatically");
+  assert.equal((await runEnv(source))?.STAND_IN_FOLDER, candidate?.STAND_IN_FOLDER);
+
+  const archive = ZIP_WITH_FILE;
+  const replacement = await ownerJson(folder, { files: [fileSpec("backup.db", "z"), fileSpec("extras.zip", archive, true)] });
+  const newerId = replacement.body.id as string;
+  assert.equal((await chunk(folder, newerId, 0, 0, "z")).status, 200);
+  assert.equal((await chunk(folder, newerId, 1, 0, archive)).status, 200);
+  assert.equal((await ownerJson(`${folder}/${newerId}/submit`, { fields: { ...fields, phrase: "wrong-fixture-value" } })).status, 200);
+  assert.equal((await runEnv({ ...source, runId: "run_wrong_value", sourceFileUploadId: newerId }))?.STAND_IN_PHRASE, "wrong-fixture-value");
+  await recordRead("run_wrong_value", "opened", "cin_snapshot_import");
+  assert.equal((await ownerJson(`${folder}/${newerId}`)).body.state, "ready", "another source cannot acknowledge this import");
+  await recordRead("run_wrong_value", "wrong_key");
+  assert.equal((await ownerJson(`${folder}/${newerId}`)).body.state, "wrong_key");
+  assert.equal((await runEnv(source))?.STAND_IN_FOLDER, candidate?.STAND_IN_FOLDER, "an unreadable replacement leaves the older files usable");
+  assert.equal((await ownerJson(`${folder}/${newerId}/submit`, { fields })).status, 200);
+  const corrected = await runEnv({ ...source, runId: "run_corrected_value", sourceFileUploadId: newerId });
+  assert.equal(corrected?.STAND_IN_PHRASE, fields.phrase);
+  assert.equal(readFileSync(join(corrected?.STAND_IN_FOLDER ?? "", "Extras/example.txt"), "utf8"), "extra");
+  assert.equal((await ownerJson(`${folder}/${newerId}/discard`, {})).status, 409);
+  await recordRead("run_corrected_value", "failed");
+  assert.equal((await ownerJson(`${folder}/${newerId}`)).body.state, "retry_needed");
+  assert.equal((await ownerJson(`${folder}/${newerId}/retry`, {})).body.state, "ready");
+  assert.equal((await runEnv({ ...source, runId: "run_second_try", sourceFileUploadId: newerId }))?.STAND_IN_PHRASE, fields.phrase);
+  await recordRead("run_second_try", "terminal_refusal");
+  assert.equal((await ownerJson(`${folder}/${newerId}`)).body.state, "wrong_key");
+  assert.equal((await json(`${folder}/${newerId}/discard`, {}, otherCookie)).status, 404);
+  assert.equal((await ownerJson(`${folder}/${newerId}/discard`, {})).status, 200);
+  assert.equal((await ownerJson(`${folder}/${newerId}`)).status, 404);
+
+  const unused = await ownerJson(folder, { files: [fileSpec("backup.db", "unused")] });
+  const unusedId = unused.body.id as string;
+  assert.equal((await chunk(folder, unusedId, 0, 0, "unused")).status, 200);
+  assert.equal((await ownerJson(`${folder}/${unusedId}/submit`, { fields })).body.status, "paused");
+  assert.equal((await ownerJson(`${folder}/${unusedId}/discard`, {})).status, 200);
+  const currentPath = candidate?.STAND_IN_FOLDER ?? "";
+  const otherSource = { connectionId: "cin_other_upload", connectorId: FILE_ONLY, ownerSubjectId: "person_file_b" };
+  const otherSet = await restoreUploads.begin(otherSource, [fileSpec("local.snapshot", "slow")]);
+  const writing = deferred<void>();
+  const finish = deferred<void>();
+  async function* slowPart() {
+    writing.resolve();
+    await finish.promise;
+    yield Buffer.from("slow");
+  }
+  const otherWrite = restoreUploads.append(otherSource, otherSet.id, 0, 0, slowPart());
+  await writing.promise;
+  const ordinaryRun = "run_current_reader";
+  try {
+    assert.equal((await runEnv({ ...source, runId: ordinaryRun }))?.STAND_IN_FOLDER, currentPath);
+  } finally {
+    finish.resolve();
+    await otherWrite;
+  }
+  const disconnected = async (upload: { connectionId: string }) => upload.connectionId !== source.connectorInstanceId;
+  await restoreUploads.sweep(disconnected, async () => true);
+  assert.equal(readFileSync(join(currentPath, "backup.db"), "utf8"), "abcd");
+  await recordRead(ordinaryRun, "opened");
+  await restoreUploads.sweep(disconnected, async () => true);
+  assert.equal(existsSync(currentPath), false);
+
+  // Send both refusal forms through the real connector runtime and read
+  // the durable result back through the owner route on each database.
+  const draftId = String(draft.body.connection_id);
+  const liveFolder = `${base}/_ref/connections/${draftId}/file-upload`;
+  const failedDetails = { type: "DONE", status: "failed", records_emitted: 0,
+    error: { code: "file_details_invalid", message: "The file details were refused.", retryable: false } };
+  writeFileSync(fixtureResponse, JSON.stringify([failedDetails]));
+  const withoutFiles = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup" });
+  assert.equal(withoutFiles.status, 202, JSON.stringify(withoutFiles.body));
+  const unscopedRun = String(withoutFiles.body.run_id);
+  await server.controller.awaitRun(unscopedRun);
+  const unscopedTerminal = await getRunTerminalEvent(unscopedRun, "owner_local", draftId);
+  assert.equal(unscopedTerminal?.status, "failed");
+  assert.equal((unscopedTerminal?.data as Json).connector_error_retryable, false);
+  const liveSet = (await ownerJson(liveFolder, { files: [fileSpec("backup.db", "fixture")] })).body.id as string;
+  assert.equal((await chunk(liveFolder, liveSet, 0, 0, "fixture")).status, 200);
+  const receipt = `${liveFolder}/${liveSet}`;
+  const succeeded = { type: "DONE", status: "succeeded", records_emitted: 0 };
+  for (const [messages, runStatus, receiptState] of [
+    [[{ type: "SKIP_RESULT", reason: "file_details_invalid", message: "The file details were refused." }, succeeded], "completed", "wrong_key"],
+    [[failedDetails], "failed", "wrong_key"],
+    [[succeeded], "completed", "opened"],
+  ] as const) {
+    writeFileSync(fixtureResponse, JSON.stringify(messages));
+    assert.equal((await ownerJson(`${receipt}/submit`, { fields })).status, 200);
+    const launched = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: liveSet });
+    assert.equal(launched.status, 202, JSON.stringify(launched.body));
+    const runId = String(launched.body.run_id);
+    await server.controller.awaitRun(runId);
+    const terminal = await getRunTerminalEvent(runId, "owner_local", draftId);
+    assert.equal(terminal?.status, runStatus, String((terminal?.data as Json | null)?.reason));
+    const terminalData = terminal.data as { known_gaps?: Json[] };
+    assert.ok(!(terminalData.known_gaps ?? []).some((gap) => gap.reason === "file_details_invalid"));
+    if (runStatus === "failed") assert.equal((terminal.data as Json).connector_error_retryable, true);
+    assert.equal((await ownerJson(receipt)).body.state, receiptState);
+  }
+
+  // This fixture deliberately emits successful DONE without looking at any
+  // attached file. Even two such replacements cannot retire a used set.
+  const earlierIds = [liveSet];
+  writeFileSync(fixtureResponse, JSON.stringify([succeeded]));
+  for (const text of ["second fixture", "third fixture"]) {
+    const { body } = await ownerJson(liveFolder, { files: [fileSpec("backup.db", text)] });
+    const replacementId = String(body.id);
+    assert.equal((await chunk(liveFolder, replacementId, 0, 0, text)).status, 200);
+    assert.equal((await ownerJson(`${liveFolder}/${replacementId}/submit`, { fields })).status, 200);
+    const launch = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: replacementId });
+    assert.equal(launch.status, 202, JSON.stringify(launch.body));
+    await server.controller.awaitRun(String(launch.body.run_id));
+    earlierIds.push(replacementId);
+  }
+  const retainedSnapshot = (await ownerJson(liveFolder)).body;
+  assert.equal((retainedSnapshot.current as Json).id, earlierIds[2]);
+  assert.deepEqual((retainedSnapshot.earlier as Json[]).map(({ id }) => id), [earlierIds[1], earlierIds[0]]);
+  assert.equal(retainedSnapshot.stored_bytes, 7 + "second fixture".length + "third fixture".length);
+  const distantClock = createConnectionFileUploads(join(dir, "imports"), { now: () => Date.now() + 90 * 86_400_000 });
+  await distantClock.sweep(async () => true);
+  assert.ok(existsSync(join(dir, "imports", "_connection_uploads", liveSet, "published", "backup.db")));
+  assert.equal((await ownerJson(`${receipt}/activate`, {})).status, 200);
+  assert.equal((await ownerJson(`${liveFolder}/${earlierIds[1]}/discard`, {})).status, 200);
+  const restored = (await ownerJson(liveFolder)).body;
+  assert.equal((restored.current as Json).id, liveSet);
+  assert.deepEqual((restored.earlier as Json[]).map(({ id }) => id), [earlierIds[2]]);
+
+  writeFileSync(fixtureResponse, JSON.stringify([
+    { type: "STATE", stream: "items", cursor: { page: "ordinary" } },
+    { type: "STATE", stream: "extras", cursor: { page: "unread-file" } },
+    { type: "SKIP_RESULT", stream: "extras", reason: "file_details_invalid", message: "The file details were refused." },
+    succeeded,
+  ]));
+  await instances.updateStatus(draftId, { status: "active", revokedAt: null, updatedAt: NOW });
+  const ordinary = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {});
+  assert.equal(ordinary.status, 202, JSON.stringify(ordinary.body));
+  await server.controller.awaitRun(String(ordinary.body.run_id));
+  const state = (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
+  assert.deepEqual(state.items, { page: "ordinary" });
+  assert.equal(state.extras, undefined);
+
+  writeFileSync(fixtureResponse, JSON.stringify([
+    { type: "STATE", stream: "items", cursor: { page: "completed-before-refusal" } },
+    { type: "STATE", stream: "extras", cursor: { page: "unread-file" } },
+    { type: "SKIP_RESULT", stream: "extras", reason: "file_details_invalid" },
+    failedDetails,
+  ]));
+  const failed = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {});
+  assert.equal(failed.status, 202, JSON.stringify(failed.body));
+  await server.controller.awaitRun(String(failed.body.run_id));
+  const failedTerminal = await getRunTerminalEvent(String(failed.body.run_id), "owner_local", draftId);
+  assert.equal(failedTerminal?.status, "failed");
+  assert.equal((failedTerminal.data as Json).ordinary_schedule_read, true);
+  const afterRefusal = (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
+  assert.deepEqual(afterRefusal.items, { page: "completed-before-refusal" });
+  assert.equal(afterRefusal.extras, undefined);
+
+  const staged = (await ownerJson(liveFolder, { files: [fileSpec("backup.db", "next backup")] })).body;
+  assert.equal((await chunk(liveFolder, String(staged.id), 0, 0, "next")).status, 200);
+  const interrupted = (await ownerJson(liveFolder)).body;
+  assert.equal((interrupted.upload as Json).id, staged.id);
+  assert.equal((interrupted.upload as Json).state, "uploading");
+  assert.equal((interrupted.current as Json).id, liveSet);
+  assert.equal((interrupted.current as Json).state, "wrong_key");
+  assert.equal((await ownerJson(`${receipt}/discard`, {})).status, 409);
+
+  const savedCorrection = await ownerJson(`${receipt}/submit`, { fields: { ...fields, phrase: "corrected-fixture-value" } });
+  assert.equal((savedCorrection.body.upload as Json).state, "ready");
+  writeFileSync(fixtureResponse, JSON.stringify([succeeded]));
+  const correction = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: liveSet });
+  assert.equal(correction.status, 202, JSON.stringify(correction.body));
+  const correctionRun = String(correction.body.run_id);
+  await server.controller.awaitRun(correctionRun);
+  assert.equal((await getRunTerminalEvent(correctionRun, "owner_local", draftId))?.status, "completed");
+  const correctedSnapshot = (await ownerJson(liveFolder)).body;
+  assert.equal((correctedSnapshot.current as Json).id, liveSet);
+  assert.equal((correctedSnapshot.current as Json).state, "opened");
+  assert.equal((correctedSnapshot.upload as Json).id, staged.id);
+  const correctedEnv = await runEnv({ ...source, connectorInstanceId: draftId });
+  assert.equal(correctedEnv?.STAND_IN_PHRASE, "corrected-fixture-value");
+  assert.equal(readFileSync(join(dir, "imports", "_connection_uploads", liveSet, "published", "backup.db"), "utf8"), "fixture");
+}
+
+test("an owner resumes a set and retries a stored file (SQLite)", async (t) => fileUploadStory(t));
+
+test("an owner resumes a set and retries a stored file (PostgreSQL)", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async (t) => {
+  await withTemporaryPostgresDatabase({
+    closeConnections: closePostgresStorage,
+    connectionString: configuredPostgresTestUrl as string,
+    databaseName: `dc_source_files_${randomUUID().replaceAll("-", "")}`,
+  }, async (databaseUrl) => {
+    // Close listeners before the temporary database helper drops the database.
+    await t.test("owner file upload", async (nested) => fileUploadStory(nested, databaseUrl));
+  });
+});
+
+test("PostgreSQL keeps uploaded files across a restart without a database path", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-postgres-upload-restart-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  await withTemporaryPostgresDatabase({
+    connectionString: configuredPostgresTestUrl as string,
+    databaseName: `dc_upload_restart_${randomUUID().replaceAll("-", "")}`,
+  }, async (databaseUrl) => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, TMPDIR: dir, PDPP_DATA_DIR: dir, [CREDENTIAL_ENCRYPTION_KEY_ENV]: "fixture-encryption-material",
+    };
+    delete env.PDPP_DB_PATH;
+    delete env.DB_PATH;
+    await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import { startServer, closeStartedServerStorage } from ${JSON.stringify(new URL("../server/index.ts", import.meta.url).href)};
+      import { registerConnector } from ${JSON.stringify(new URL("../server/auth.ts", import.meta.url).href)};
+      import { createRequestConnectorInstanceStore } from ${JSON.stringify(new URL("../server/request-store-factories.ts", import.meta.url).href)};
+      import { closeTestServer } from ${JSON.stringify(new URL("./helpers/close-test-server.ts", import.meta.url).href)};
+      import { signInAs } from ${JSON.stringify(new URL("./helpers/people/world.ts", import.meta.url).href)};
+      const password = "fixture-owner-password";
+      const opts = { asPort: 0, rsPort: 0, storageBackend: "postgres", databaseUrl: ${JSON.stringify(databaseUrl)},
+        autoEnrollEligibleSchedules: false, ownerAuthPassword: password, quiet: true };
+      const connectionId = "cin_postgres_upload_restart";
+      const folder = "/_ref/connections/" + connectionId + "/file-upload";
+      async function withServer(action) {
+        const server = await startServer(opts);
+        try {
+          const base = "http://localhost:" + server.asPort;
+          const cookie = await signInAs(base, "", password);
+          return await action((path, init) => fetch(base + path, { ...init, headers: { ...init?.headers, cookie } }));
+        } finally {
+          await closeTestServer(server);
+          assert.equal((await closeStartedServerStorage(server)).closed, true);
+        }
+      }
+      const uploadId = await withServer(async (request) => {
+        await registerConnector(${JSON.stringify(fileOnlyManifest())});
+        await createRequestConnectorInstanceStore().upsert({
+          connectorId: ${JSON.stringify(FILE_ONLY)}, connectorInstanceId: connectionId, ownerSubjectId: "owner_local",
+          displayName: connectionId, sourceBinding: { kind: "browser_collector" }, sourceBindingKey: connectionId,
+          sourceKind: "account", status: "paused", createdAt: ${JSON.stringify(NOW)}, updatedAt: ${JSON.stringify(NOW)},
+        });
+        const started = await request(folder, { method: "POST", headers: { "content-type": "application/json" },
+          body: ${JSON.stringify(JSON.stringify({ files: [fileSpec("file.snapshot", "fixture")] }))} });
+        assert.equal(started.status, 200);
+        const { id } = await started.json();
+        const chunk = await request(folder + "/" + id + "/chunk?index=0&offset=0", {
+          method: "POST", headers: { "content-type": "application/vnd.pdpp.manual-upload" }, body: "fixture",
+        });
+        assert.equal(chunk.status, 200);
+        return id;
+      });
+      await withServer(async (request) => {
+        assert.ok(await createRequestConnectorInstanceStore().get(connectionId), "the source survived the restart");
+        const receipt = await request(folder + "/" + uploadId);
+        assert.equal(receipt.status, 200, "the uploaded file set must survive a PostgreSQL restart");
+        assert.equal((await receipt.json()).files[0].offset, Buffer.byteLength("fixture"));
+        const submitted = await request(folder + "/" + uploadId + "/submit", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fields: {} }),
+        });
+        assert.equal(submitted.status, 200, "the files must still pass validation after the restart");
+      });
+    `], { env });
+  });
+});
+
+test("another in-memory server with its own upload directory leaves this file set intact", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-upload-second-server-"));
+  const importBaseDir = join(dir, "first-imports");
+  const secondImportBaseDir = join(dir, "second-imports");
+  const server = await startServer({
+    asPort: 0, rsPort: 0, dbPath: ":memory:", storageBackend: "sqlite", importBaseDir,
+    autoEnrollEligibleSchedules: false, ownerAuthPassword: "fixture-owner-password", quiet: true,
+  });
+  t.after(async () => {
+    await closeTestServer(server);
+    assert.equal((await server.controller.drainActiveRuns(10_000)).timedOut, 0);
+    rmSync(dir, { force: true, recursive: true });
+  });
+  assert.equal(server.importBaseDir, importBaseDir);
+  const base = `http://localhost:${server.asPort}`;
+  const cookie = await signInAs(base, "", "fixture-owner-password");
+  await registerConnector(fileOnlyManifest());
+  const connectionId = "cin_in_memory_upload";
+  await createSqliteConnectorInstanceStore().upsert({
+    connectorId: FILE_ONLY, connectorInstanceId: connectionId, ownerSubjectId: "owner_local",
+    displayName: connectionId, sourceBinding: { kind: "browser_collector" }, sourceBindingKey: connectionId,
+    sourceKind: "account", status: "paused", createdAt: NOW, updatedAt: NOW,
+  });
+  const folder = `${base}/_ref/connections/${connectionId}/file-upload`;
+  const upload = await json(folder, { files: [fileSpec("file.snapshot", "fixture")] }, cookie);
+  assert.equal(upload.status, 200, JSON.stringify(upload.body));
+  const status = `${folder}/${upload.body.id}`;
+  const chunk = await fetch(`${status}/chunk?index=0&offset=0`, {
+    method: "POST", headers: { cookie, "content-type": "application/vnd.pdpp.manual-upload" }, body: "fixture",
+  });
+  assert.equal(chunk.status, 200);
+  const before = await json(status, undefined, cookie);
+  assert.equal(before.status, 200);
+  assert.equal((before.body.files as Json[])[0]?.offset, Buffer.byteLength("fixture"));
+
+  await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { startServer } from ${JSON.stringify(new URL("../server/index.ts", import.meta.url).href)};
+    import { closeTestServer } from ${JSON.stringify(new URL("./helpers/close-test-server.ts", import.meta.url).href)};
+    const server = await startServer({
+      asPort: 0, rsPort: 0, dbPath: ":memory:", storageBackend: "sqlite",
+      importBaseDir: ${JSON.stringify(secondImportBaseDir)},
+      autoEnrollEligibleSchedules: false, quiet: true,
+    });
+    await closeTestServer(server);
+    assert.equal(server.importBaseDir, ${JSON.stringify(secondImportBaseDir)});
+  `], { env: { ...process.env, PDPP_DATA_DIR: dir } });
+
+  const after = await json(status, undefined, cookie);
+  assert.equal(after.status, 200, "the first server still holds the file set after the second server starts");
+  assert.deepEqual(after.body, before.body);
+  await closeTestServer(server);
+  assert.ok(existsSync(importBaseDir), "closing both listeners leaves the upload directory to the test");
+});
+
+test("file sets resume after interruption, reject a foreign owner, and expire without publishing", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-transfer-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  let now = 1;
+  const uploads = createConnectionFileUploads(dir, { now: () => now, elapsed: () => now });
+  const source = { connectionId: "cin_transfer", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  const filePath = "record.export";
+  const largeSize = 8 * CONNECTION_UPLOAD_CHUNK_BYTES;
+  const block = Buffer.alloc(1024 * 1024, 5);
+  const largeHash = createHash("sha256");
+  for (let offset = 0; offset < largeSize; offset += block.length) largeHash.update(block);
+  const set = await uploads.begin(source, [{ path: filePath, size: largeSize, sha256: largeHash.digest("hex") }, fileSpec("Extras/note.txt", "x")]);
+  async function* interrupted() {
+    yield Buffer.from("incomplete data");
+    throw new Error("connection was interrupted");
+  }
+  now += 6 * 86_400_000;
+  await assert.rejects(uploads.append(source, set.id, 0, 0, interrupted()), /interrupted/);
+  now += 2 * 86_400_000;
+  await uploads.sweep(async () => true);
+  const reopened = createConnectionFileUploads(dir, { now: () => now, elapsed: () => now });
+  assert.equal((await reopened.status(source, set.id)).files[0]?.offset, 0);
+  const other = { ...source, ownerSubjectId: "person_b" };
+  await assert.rejects(reopened.status(other, set.id), { code: "upload_not_found" });
+  await assert.rejects(reopened.append(other, set.id, 0, 0, interrupted()), { code: "upload_not_found" });
+  await assert.rejects(reopened.complete(other, set.id), { code: "upload_not_found" });
+  await assert.rejects(reopened.begin(source, [fileSpec("../outside", "x")]), { code: "upload_files_invalid" });
+  async function* blocks() {
+    for (let index = 0; index < CONNECTION_UPLOAD_CHUNK_BYTES / block.byteLength; index++) yield block;
+  }
+  for (let offset = 0; offset < largeSize; offset += CONNECTION_UPLOAD_CHUNK_BYTES) {
+    const update = await reopened.append(source, set.id, 0, offset, blocks());
+    assert.equal(update.files[0]?.offset, offset + CONNECTION_UPLOAD_CHUNK_BYTES);
+  }
+  await assert.rejects(reopened.complete(source, set.id), { code: "upload_incomplete" });
+  assert.equal(await reopened.bundleForRun(source, "run_unfinished"), null);
+  now += 8 * 24 * 60 * 60 * 1000;
+  await reopened.sweep(async () => true);
+  await assert.rejects(reopened.status(source, set.id), { code: "upload_not_found" });
+});
+
+test("publication survives restart and preserves files read by another run", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-published-files-"));
+  const previousKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+  process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "fixture-publication-material";
+  t.after(() => {
+    rmSync(dir, { force: true, recursive: true });
+    if (previousKey === undefined) delete process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+    else process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = previousKey;
+  });
+  let now = 1;
+  const results = new Map<string, ConnectionUploadOutcome>();
+  let elapsed = 1;
+  let epoch = "first";
+  const config = { now: () => now, elapsed: () => elapsed, bootEpoch: () => epoch, runOutcome: async (_source: unknown, id: string) => results.get(id) ?? { state: "running" } as const };
+  const uploads = createConnectionFileUploads(dir, config);
+  const source = { connectionId: "cin_publish", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  const first = await uploads.begin(source, [fileSpec("records.export", "first")]);
+  const second = await uploads.begin(source, [fileSpec("records.export", "second")]);
+  const writing = deferred<void>();
+  const finish = deferred<void>();
+  async function* firstBody() {
+    writing.resolve();
+    await finish.promise;
+    yield Buffer.from("first");
+  }
+  const write = uploads.append(source, first.id, 0, 0, firstBody());
+  await writing.promise;
+  try {
+    assert.equal((await uploads.append(source, second.id, 0, 0, Readable.from([Buffer.from("second")]))).files[0]?.offset, 6);
+  } finally {
+    finish.resolve();
+    await write;
+  }
+
+  // The process quit between publishing the directory and replacing the receipt.
+  const premature = join(dir, "_connection_uploads", first.id, "published");
+  mkdirSync(premature);
+  writeFileSync(join(premature, "unused"), "left behind");
+  const reopened = createConnectionFileUploads(dir, config);
+  assert.equal(await reopened.bundleForRun(source, "premature"), null);
+  await reopened.complete(source, first.id);
+  assert.equal(existsSync(join(premature, "unused")), false);
+  await reopened.submit(source, first.id, (path) => path);
+  assert.equal(await reopened.bundleForRun(source, "first_check", first.id), premature);
+  results.set("first_check", { state: "accepted", recordsCopied: 3 });
+  assert.equal((await reopened.status(source, first.id)).records_copied, 3);
+  const staging = join(dir, "_connection_uploads", first.id, "files");
+  mkdirSync(staging);
+  writeFileSync(join(staging, "recover"), "left after receipt");
+  await reopened.complete(source, first.id);
+  assert.equal(existsSync(staging), false);
+  const otherSource = { ...source, connectionId: "cin_other_upload", ownerSubjectId: "person_b" };
+  const other = await reopened.begin(otherSource, [fileSpec("other.export", "other")]);
+  const slowStarted = deferred<void>();
+  const slowFinished = deferred<void>();
+  async function* slowBody() {
+    slowStarted.resolve();
+    await slowFinished.promise;
+    yield Buffer.from("other");
+  }
+  const slow = reopened.append(otherSource, other.id, 0, 0, slowBody());
+  await slowStarted.promise;
+  try { assert.equal(await reopened.bundleForRun(source, "active_reader"), premature); }
+  finally { slowFinished.resolve(); await slow; }
+  results.set("active_reader", { state: "accepted" });
+  assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
+
+  await reopened.complete(source, second.id);
+  const competing = await reopened.begin(source, [fileSpec("records.export", "another")]);
+  await reopened.append(source, competing.id, 0, 0, Readable.from([Buffer.from("another")]));
+  await reopened.complete(source, competing.id);
+  await reopened.submit(source, second.id, (path) => path);
+  await reopened.submit(source, competing.id, (path) => path);
+  const selected = await reopened.bundleForRun(source, "silent_reader", second.id);
+  assert.equal(readFileSync(join(selected ?? "", "records.export"), "utf8"), "second");
+  assert.equal((await reopened.status(source, competing.id)).run_id, null);
+  assert.equal(await reopened.pendingForSource(source), competing.id);
+  results.set("silent_reader", { state: "accepted" });
+  assert.equal((await reopened.status(source, second.id)).state, "opened");
+  assert.equal((await reopened.snapshot(source)).upload?.id, competing.id);
+  assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [first.id]);
+
+  // Completion order follows the claim sequence even if the wall clock jumps.
+  now = -5000;
+  await reopened.bundleForRun(source, "new_check", competing.id);
+  results.set("new_check", { state: "accepted" });
+  assert.equal((await reopened.snapshot(source)).current?.id, competing.id);
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [second.id, first.id]);
+
+  const unused = await reopened.begin(source, [fileSpec("unused.export", "unused")]);
+  await reopened.append(source, unused.id, 0, 0, Readable.from([Buffer.from("unused")]));
+  await reopened.complete(source, unused.id);
+  await reopened.submit(source, unused.id, (path) => path);
+  const refused = await reopened.begin(source, [fileSpec("refused.export", "refused")]);
+  await reopened.append(source, refused.id, 0, 0, Readable.from([Buffer.from("refused")]));
+  await reopened.complete(source, refused.id);
+  await reopened.submit(source, refused.id, (path) => path);
+  await reopened.bundleForRun(source, "refused", refused.id);
+  results.set("refused", { state: "wrong_key" });
+  assert.equal((await reopened.status(source, refused.id)).state, "wrong_key");
+  assert.equal(await reopened.pendingForSource(source), null, "a refusal does not select an older unused submission");
+  now += 90 * 86_400_000;
+  await reopened.sweep(async () => true);
+  assert.equal((await reopened.status(source, unused.id)).state, "ready", "a forward clock jump cannot age an upload");
+  assert.equal((await reopened.status(source, refused.id)).state, "wrong_key");
+  now -= 180 * 86_400_000;
+  elapsed += 8 * 86_400_000;
+  epoch = "restart";
+  await reopened.sweep(async () => true);
+  assert.equal((await reopened.status(source, unused.id)).state, "ready", "restart starts a conservative new grace period");
+  elapsed += 8 * 86_400_000;
+  await reopened.sweep(async () => true);
+  await assert.rejects(reopened.status(source, unused.id), { code: "upload_not_found" });
+  await assert.rejects(reopened.status(source, refused.id), { code: "upload_not_found" });
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [second.id, first.id]);
+  assert.equal(readFileSync(join(premature, "records.export"), "utf8"), "first");
+
+  results.set("old_reader", { state: "accepted" });
+  await reopened.activate(source, first.id);
+  await reopened.discard(source, second.id);
+  assert.equal((await reopened.snapshot(source)).current?.id, first.id);
+  assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [competing.id]);
+  await reopened.sweep(async () => false);
+  assert.equal((await reopened.snapshot(source)).current, null);
+});
+
+test("changed content, unsafe archives, source removal, and disk exhaustion leave files unreadable", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-unreadable-files-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  let free = 10_000_000n;
+  const uploads = createConnectionFileUploads(dir, { headroom: 1_000_000n, freeBytes: async () => free });
+  const source = { connectionId: "cin_bad_file", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  const bytes = (value: string | Buffer) => Readable.from([Buffer.from(value)]);
+  const sameName = fileSpec("records.export", "abcd");
+  const set = await uploads.begin(source, [sameName]);
+  await uploads.append(source, set.id, 0, 0, bytes("ab"));
+  await uploads.append(source, set.id, 0, 2, bytes("xy"));
+  await assert.rejects(uploads.complete(source, set.id), { code: "upload_content_mismatch" });
+  assert.equal(await uploads.bundleForRun(source, "corrupt"), null);
+  for (const archive of [ZIP_WITH_LINK, ZIP_WITH_TRAVERSAL]) {
+    const candidate = await uploads.begin(source, [sameName, fileSpec("extras.zip", archive, true)]);
+    await uploads.append(source, candidate.id, 0, 0, bytes("abcd"));
+    await uploads.append(source, candidate.id, 1, 0, bytes(archive));
+    await assert.rejects(uploads.complete(source, candidate.id), { code: "upload_zip_invalid" });
+  }
+  const oversizedMember = await uploads.begin(source, [sameName, fileSpec("extras.zip", ZIP_WITH_FILE, true)]);
+  await uploads.append(source, oversizedMember.id, 0, 0, bytes("abcd"));
+  await uploads.append(source, oversizedMember.id, 1, 0, bytes(ZIP_WITH_FILE));
+  await assert.rejects(uploads.complete(source, oversizedMember.id, undefined, 4), { code: "upload_zip_invalid" });
+  for (const path of ["CON.txt", "Extras//bad", `Extras/${"a".repeat(256)}`, "Extras/\u202efile"]) {
+    await assert.rejects(uploads.begin(source, [fileSpec(path, "x")]), { code: "upload_files_invalid" });
+  }
+  const removed = await uploads.begin(source, [sameName]);
+  await assert.rejects(uploads.append(source, removed.id, 0, 0, bytes("abcd"), async () => false), { code: "upload_source_not_found" });
+  await assert.rejects(uploads.status(source, removed.id), { code: "upload_not_found" });
+  const removedBeforePublish = await uploads.begin(source, [sameName]);
+  await uploads.append(source, removedBeforePublish.id, 0, 0, bytes("abcd"));
+  await assert.rejects(uploads.complete(source, removedBeforePublish.id, async () => false), { code: "upload_source_not_found" });
+  await assert.rejects(uploads.status(source, removedBeforePublish.id), { code: "upload_not_found" });
+  const noRoom = await uploads.begin(source, [sameName]);
+  free = 999_999n;
+  await assert.rejects(uploads.append(source, noRoom.id, 0, 0, bytes("abcd")), { code: "upload_disk_full" });
+  assert.equal((await uploads.status(source, noRoom.id)).files[0]?.offset, 0);
+});
+
 test("saving an extra on a paused source starts nothing", async () => {
   await extraIsSaved({}, true);
 });
@@ -170,4 +924,43 @@ test("an optional extra is saved for a browser source, set up or not (PostgreSQL
   }, async (databaseUrl) => {
     await extraIsSaved({ databaseUrl });
   });
+});
+
+test("disconnect waits for a claim but removes every unused or settled file state", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-file-disconnect-"));
+  const previousKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+  process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "fixture-disconnect-material";
+  t.after(() => {
+    rmSync(dir, { force: true, recursive: true });
+    if (previousKey === undefined) delete process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+    else process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = previousKey;
+  });
+  const results = new Map<string, ConnectionUploadOutcome>();
+  const uploads = createConnectionFileUploads(dir, { runOutcome: async (_source, runId) => results.get(runId) ?? { state: "running" } });
+  for (const state of ["uploading", "complete", "ready", "claimed", "wrong_key", "retry_needed", "opened"] as const) {
+    const source = { connectionId: `cin_${state}`, connectorId: "document-sample", ownerSubjectId: "person_a" };
+    const set = await uploads.begin(source, [fileSpec("records.export", "record")]);
+    if (state !== "uploading") {
+      await uploads.append(source, set.id, 0, 0, Readable.from([Buffer.from("record")]));
+      await uploads.complete(source, set.id);
+      if (state !== "complete") await uploads.submit(source, set.id, (directory) => directory);
+    }
+    if (state === "claimed" || state === "wrong_key" || state === "retry_needed" || state === "opened") {
+      await uploads.bundleForRun(source, state, set.id);
+      if (state === "opened") results.set(state, { state: "accepted" });
+      else if (state !== "claimed") results.set(state, { state });
+    }
+    await uploads.sweep(async () => false);
+    if (state === "claimed") {
+      assert.equal((await uploads.status(source, set.id)).run_id, state);
+      results.set(state, { state: "retry_needed" });
+      await uploads.sweep(async () => false);
+    }
+    await assert.rejects(uploads.status(source, set.id), { code: "upload_not_found" });
+  }
+});
+
+test("the upload sweeper passes only the redacted error fields to its logger", () => {
+  const server = readFileSync(new URL("../server/index.ts", import.meta.url), "utf8");
+  assert.match(server, /logger\.warn\(describeErrorForLog\(err\), "manual upload cleanup failed"\)/);
 });

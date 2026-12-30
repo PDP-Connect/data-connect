@@ -8,14 +8,98 @@
  */
 
 import { defineScene, done, record } from "../scene-types.ts"
-import { steam, steamRun } from "./kit.ts"
+import { failedDone, steam, steamRun } from "./kit.ts"
 
 const twoSteamAccounts = [
   steam("a", steamRun(2), "Personal", "76561190000000001"),
   steam("b", steamRun(2), "Work", "76561190000000002"),
 ] as const
 
+const cabinetFile = { name: "example.cabinet", mimeType: "application/octet-stream", text: "Scene documents in a small archive" } as const
+const cabinetDetails = { passphrase: "scene passphrase", code: "scene recovery code" } as const
+const cabinetDraft = { as: "import", draft: "cabinet" } as const
+const cabinetPath = "/connect/static-secret/cabinet?connection_id={conn:import}&draft_retry=1"
+const cabinetSourcePath = "/connect/static-secret/cabinet?connection_id={conn:import}"
+const cabinetPartial = { fileUpload: { on: "import", ...cabinetFile, prefixBytes: 12 } } as const
+const cabinetSaved = { fileUpload: { on: "import", ...cabinetFile, fields: cabinetDetails } } as const
+const openedCabinet = { run: "import", via: "owner", script: { messages: [record("documents", "a", { id: "a" }), done(1)] } } as const
+
 export const routeScenes = [
+  defineScene({
+    id: "source-file-upload-setup",
+    title: "Add a file and optional folder to a source",
+    pages: [{ expect: "Extra documents · 2 files · 8 B", also: ["Folder (optional)", "Use a ZIP instead"], name: "file-upload-setup", path: cabinetPath,
+      file: { name: "example.cabinet", mimeType: "application/octet-stream", text: "A small scene archive" },
+      folder: { name: "Extra documents", files: { "first.txt": "two", "second.txt": "notes" } } }],
+    steps: [{ as: "import", draft: "cabinet" }],
+  }),
+  defineScene({
+    id: "source-file-upload-transfer",
+    title: "Resume a file transfer with its saved progress",
+    pages: [
+      { name: "interrupted", path: cabinetPath, expect: "Upload interrupted", file: cabinetFile },
+      { name: "uploading", path: cabinetPath, expect: "Uploading", also: ["Cancel"], file: cabinetFile, press: "Continue import",
+        holdFileChunk: { "file-upload-passphrase": cabinetDetails.passphrase, "file-upload-code": cabinetDetails.code } },
+    ],
+    steps: [cabinetDraft, cabinetPartial],
+  }),
+  defineScene({
+    id: "source-file-upload-reading",
+    title: "Wait for a sync to read a saved file",
+    pages: [{ name: "reading", path: cabinetPath, expect: "Waiting for the sync to read the files", absent: ["No file chosen", "Choose a folder"] }],
+    steps: [cabinetDraft, cabinetSaved, { run: "import", via: "setup", script: { messages: [{ type: "_hold" }] } }],
+  }),
+  defineScene({
+    id: "source-file-upload-correct-details",
+    title: "Correct the details for a file without uploading again",
+    pages: [{ name: "wrong-details", path: cabinetPath, expect: "Try different details", also: ["example.cabinet"], absent: ["No file chosen", "Choose a folder"] }],
+    steps: [cabinetDraft, cabinetSaved, { run: "import", via: "owner", script: { messages: [{ type: "SKIP_RESULT", reason: "file_details_invalid", stream: "documents", message: "The saved file details were refused." }, done(0)] } }],
+  }),
+  defineScene({
+    id: "source-file-upload-result",
+    title: "See what was copied and choose a newer file",
+    pages: [
+      { name: "copied", path: cabinetPath, expect: "Sync finished. It saved 1 record.", also: ["View sync"] },
+      { name: "replacement", path: cabinetSourcePath, expect: "january.cabinet", actions: [{ role: "button", name: "Import a newer file" }], file: { ...cabinetFile, name: "january.cabinet" } },
+    ],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet],
+  }),
+  defineScene({
+    id: "source-file-upload-paused",
+    title: "Save a file while its source is paused",
+    pages: [{ name: "paused", path: cabinetSourcePath, expect: "Files saved. Resume this source", also: ["Open source to resume", "Discard these files"], absent: ["No file chosen", "Choose a folder"] }],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet, { owner: "pause", on: "import" }, cabinetSaved],
+  }),
+  defineScene({
+    id: "source-file-upload-history",
+    title: "See, restore, and remove earlier files",
+    pages: [
+      { name: "earlier", path: cabinetSourcePath, expect: "In use: latest.cabinet", also: ["Earlier files", "example.cabinet", "update.cabinet", "Files for this source use"], absent: ["Choose a folder"] },
+      { name: "restored", path: cabinetSourcePath, expect: "In use: example.cabinet", also: ["Earlier files", "latest.cabinet", "Files for this source use 68 B."],
+        changesWorld: true, actions: [{ role: "button", name: "Use these again · example.cabinet" }, { role: "button", name: "Remove · update.cabinet" }] },
+    ],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet,
+      { fileUpload: { on: "import", ...cabinetFile, name: "update.cabinet", fields: cabinetDetails } }, openedCabinet,
+      { fileUpload: { on: "import", ...cabinetFile, name: "latest.cabinet", fields: cabinetDetails } }, openedCabinet],
+  }),
+  defineScene({
+    id: "source-file-upload-retry",
+    title: "Try a stopped sync again with the saved files",
+    pages: [{ name: "retry", path: cabinetSourcePath, expect: "The sync stopped before it finished. Your files are saved.", also: ["Try again"], absent: ["Choose a folder"] }],
+    steps: [cabinetDraft, cabinetSaved, { run: "import", via: "owner", script: { messages: [failedDone("upstream_unavailable", "The source was temporarily unavailable.", 0, true)] } }],
+  }),
+  defineScene({
+    id: "source-file-upload-current-refusal",
+    title: "Correct the file in use while a newer upload is interrupted",
+    pages: [
+      { name: "source", path: "/data-sources/{conn:import}", expect: "In use: example.cabinet.", also: ["Unfinished upload: newer.cabinet."] },
+      { name: "correct-current", path: cabinetSourcePath, expect: "Try different details", also: ["In use: example.cabinet", "Unfinished upload: newer.cabinet"],
+        actions: [{ role: "button", name: "Correct details for example.cabinet" }] },
+    ],
+    steps: [cabinetDraft, cabinetSaved, openedCabinet,
+      { run: "import", via: "setup", script: { messages: [{ type: "SKIP_RESULT", reason: "file_details_invalid", stream: "documents", message: "The saved file details were refused." }, done(0)] } },
+      { fileUpload: { on: "import", ...cabinetFile, name: "newer.cabinet", prefixBytes: 12 } }],
+  }),
   defineScene({
     id: "routes-technical",
     pages: [

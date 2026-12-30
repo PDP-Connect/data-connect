@@ -19,7 +19,7 @@ import { STARTUP_PROFILE_PHASE, startupTestProfileName } from "./startup-profile
 import { startupFailureMessage } from "./startup-failure-message.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,11 +49,13 @@ import {
   recordControllerClosing,
 } from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
+import { FILE_DETAILS_INVALID } from "../runtime/done-validators.ts";
 import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import {
   createTraceContext,
   emitSpineEvent,
   generateSpineId,
+  getCurrentBootEpoch,
   getLatestRunEvent,
   getRunRecordOutcomes,
   getRunStartedEvent,
@@ -265,6 +267,9 @@ import {
   projectBindingForWire,
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
+import { staticSecretFileUploadFromManifest } from "./connection-file-upload-setup.ts";
+import { ConnectionFileUploadError, createConnectionFileUploads, type ConnectionUploadOutcome, type ConnectionUploadOwner } from "./connection-file-uploads.ts";
+import { mountRefConnectionFileUpload } from "./routes/ref-connection-file-upload.ts";
 import {
   assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
@@ -1056,6 +1061,8 @@ interface MutationContext {
 
 
 interface ServerOpts {
+  /** Override the upload directory for this server. The caller owns its lifetime. */
+  importBaseDir?: string;
   /**
    * The handle that stops the pairwise identity work and waits for it. A host that installs signal handlers before
    * it calls `startServer` makes the handle first, uses it in those handlers, and passes it here, so a signal at any
@@ -3286,33 +3293,84 @@ async function buildStaticSecretCredentialProber() {
 // revoked, or rejected; optional captures and browser-session connections may
 // proceed without a stored secret. The child receives only this connection's
 // env fragment.
-export function buildControllerStaticSecretRunEnvResolver() {
+export function buildControllerStaticSecretRunEnvResolver(uploads?: ReturnType<typeof createConnectionFileUploads>, fileOnly = false) {
   return async ({
     connectorId,
     connectorInstanceId,
     ownerSubjectId,
+    runId,
+    sourceFileUploadId,
+    onUploadedFiles,
   }: {
     connectorId: string;
     connectorInstanceId: string;
     ownerSubjectId: string;
+    runId?: string;
+    sourceFileUploadId?: string;
+    onUploadedFiles?: () => void;
   }) => {
     const [manifest, connectorInstance] = await Promise.all([
       findRunConnectorManifest(connectorId).catch(() => null),
       createRequestConnectorInstanceStore().get(connectorInstanceId),
     ]);
-    return await resolveStaticSecretRunEnv({
+    const setup = uploads && connectorInstance?.ownerSubjectId === ownerSubjectId && connectorInstance.connectorId === connectorId &&
+      staticSecretFileUploadFromManifest(manifest as ConnectorManifestLike | null);
+    if (sourceFileUploadId && !setup) throw new ConnectionFileUploadError(404, "upload_not_found", "This upload was not found for this source.");
+    const uploadedBundle = setup ? await uploads?.bundleForRun({ connectionId: connectorInstanceId, connectorId, ownerSubjectId }, runId, sourceFileUploadId) : null;
+    if (fileOnly && !uploadedBundle) return null;
+    const resolved = await resolveStaticSecretRunEnv({
       connectorId,
       connectorInstanceId,
-      credentialStore: createRequestConnectorInstanceCredentialStore(),
+      credentialStore: setup && uploadedBundle
+        ? { recoverSecret: async () => ({ credentialKind: setup.capture.kind, secret: uploadedBundle }) }
+        : createRequestConnectorInstanceCredentialStore(),
       manifest,
       ownerSubjectId,
       sourceBinding: connectorInstance?.sourceBinding ?? null,
     });
+    if (resolved && uploadedBundle) onUploadedFiles?.();
+    return resolved;
   };
 }
 
 function manualUploadBaseDirectory(dbPath: string): string {
   return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
+}
+
+export function connectionUploads(importBaseDir: string) {
+  const bootEpoch = () => getCurrentBootEpoch()?.boot_epoch ?? "";
+  async function launchedOrStarting(source: ConnectionUploadOwner, runId: string, epoch?: string) {
+    return epoch === bootEpoch() || Boolean(await getRunStartedEvent(runId, source.ownerSubjectId, source.connectionId));
+  }
+  return createConnectionFileUploads(importBaseDir, {
+    bootEpoch,
+    async runIsLive(source, runId, epoch) {
+      return !(await getRunTerminalEvent(runId, source.ownerSubjectId, source.connectionId)) && await launchedOrStarting(source, runId, epoch);
+    },
+    async runOutcome(source, runId, epoch): Promise<ConnectionUploadOutcome> {
+      const terminal = await getRunTerminalEvent(runId, source.ownerSubjectId, source.connectionId);
+      if (!terminal) return { state: await launchedOrStarting(source, runId, epoch) ? "running" : "unclaimed" };
+      const tally = terminal.data as { records_accepted?: unknown; connector_error_code?: unknown } | null;
+      if (tally?.connector_error_code === FILE_DETAILS_INVALID) return { state: "wrong_key" };
+
+      // SKIP_RESULT can report a refused input even when the rest of the sync succeeds.
+      // Each page is bounded; a later progress or diagnostic event cannot displace it.
+      let cursor: string | null = null;
+      do {
+        const page = await listSpineEventsPage("run", runId, { limit: 100, cursor, subjectId: source.ownerSubjectId });
+        if (page.events.some((event) => {
+          const data = event.data as { connector_instance_id?: unknown; reason?: unknown } | null;
+          return event.event_type === "run.stream_skipped" && event.actor_id === source.connectorId &&
+            data?.connector_instance_id === source.connectionId && data.reason === FILE_DETAILS_INVALID;
+        })) return { state: "wrong_key" };
+        cursor = page.next_cursor;
+      } while (cursor);
+      if (terminal.status !== "completed") return { state: "retry_needed" };
+      const completedAt = Date.parse(terminal.occurred_at ?? "");
+      return { state: "accepted", ...(Number.isFinite(completedAt) && { completedAt }),
+        ...(typeof tally?.records_accepted === "number" && { recordsCopied: tally.records_accepted }) };
+    },
+  });
 }
 
 async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: string | null) {
@@ -3324,7 +3382,7 @@ async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: 
   return legacyBatch ?? null;
 }
 
-function buildControllerManualUploadRunEnvResolver(dbPath: string) {
+function buildControllerManualUploadRunEnvResolver(importBaseDir: string) {
   return async ({ connectorInstanceId, runId }: { connectorInstanceId: string; runId?: string }) => {
     const instance = await createRequestConnectorInstanceStore().get(connectorInstanceId);
     const binding = instance?.sourceBinding as Record<string, unknown> | null | undefined;
@@ -3343,7 +3401,7 @@ function buildControllerManualUploadRunEnvResolver(dbPath: string) {
     const setId = assignedSetId ?? (await getMostRecentlyImportedSet(connectorInstanceId));
     return {
       [binding.import_dir_env_var]: setId
-        ? manualImportSetDirectory(manualUploadBaseDirectory(dbPath), setId)
+        ? manualImportSetDirectory(importBaseDir, setId)
         : binding.import_dir,
     };
   };
@@ -3744,12 +3802,16 @@ function buildControllerProviderAuthRunEnvResolver() {
   };
 }
 
-function buildConnectionScopedRunEnvResolver(dbPath: string) {
-  const staticSecretResolver = buildControllerStaticSecretRunEnvResolver();
+function buildConnectionScopedRunEnvResolver(dbPath: string, importBaseDir = manualUploadBaseDirectory(dbPath)) {
+  const uploads = connectionUploads(importBaseDir);
+  const staticSecretResolver = buildControllerStaticSecretRunEnvResolver(uploads);
+  const credentialResolver = buildControllerStaticSecretRunEnvResolver();
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
-  const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
-  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string }) => {
-    const staticSecretEnv = await staticSecretResolver(args);
+  const manualUploadResolver = buildControllerManualUploadRunEnvResolver(importBaseDir);
+  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string; sourceFileUploadId?: string; onUploadedFiles?: () => void }) => {
+    // The scheduler preflights credentials before it reserves its run id.
+    // Read an uploaded directory only once the attempt can pin it.
+    const staticSecretEnv = await (args.runId ? staticSecretResolver : credentialResolver)(args);
     if (staticSecretEnv !== null) {
       return staticSecretEnv;
     }
@@ -5315,6 +5377,7 @@ function runStopSources(controller: Controller | null | undefined, cancelSchedul
 }
 
 export function buildAsApp(opts: ServerOpts = {}) {
+  const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
@@ -7116,7 +7179,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
       deleteOwnedConnection(connectorInstanceId, {
         ...(options as DeleteOwnedConnectionOptions),
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
+        importBaseDir,
       }),
     deleteSchedule: (connectorId: string, options: unknown) =>
       scheduleControl().deleteSchedule(
@@ -7319,6 +7382,30 @@ export function buildAsApp(opts: ServerOpts = {}) {
     prepareManualImportRun,
     undoManualImportRun,
     runNow: async (connectorId: string, options: Parameters<NonNullable<typeof controller>["runNow"]>[1]) => {
+      if (options?.runAdmission === "setup" && options.connectorInstanceId && options.ownerSubjectId && controller) {
+        const source = { connectionId: options.connectorInstanceId, connectorId, ownerSubjectId: options.ownerSubjectId };
+        const uploads = connectionUploads(importBaseDir);
+        // The source's own Sync now can read the stored files after the owner resumes it.
+        const sourceFileUploadId = options.sourceFileUploadId ?? (options.manualImport ? null : await uploads.pendingForSource(source));
+        if (sourceFileUploadId) {
+          const runId = `run_${randomUUID()}`;
+          try {
+            return await controller.runNow(connectorId, { ...options, manualImport: true, runId, sourceFileUploadId });
+          } catch (err) {
+            // As with undoManualImportRun, avoid dropping a durably admitted claim.
+            await (async () => {
+              if (!(await getRunStartedEvent(runId, source.ownerSubjectId, source.connectionId))) {
+                await uploads.releaseRun(source, sourceFileUploadId, runId);
+              }
+            })().catch((error) => {
+              if (!(error instanceof ConnectionFileUploadError && error.code === "upload_not_found")) {
+                opts.logger?.warn?.(describeErrorForLog(error), "could not clear a failed file import launch");
+              }
+            });
+            throw err;
+          }
+        }
+      }
       const handle = await controller?.runNow(connectorId, options);
       if (controller && options?.runId && handle?.run_id === options.runId) {
         controller
@@ -7326,7 +7413,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           .then(() =>
             cleanRetryableManualImportSets(
               systemScope("remove the import sets a finished run no longer needs"),
-              manualUploadBaseDirectory(opts.dbPath || DB_PATH)
+              importBaseDir
             )
           )
           .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
@@ -7616,7 +7703,15 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
 
   {
-    const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
+    mountRefConnectionFileUpload(app, {
+      getConnection: async (id: string, subject: string) => createRequestConnectorInstanceStore().getForOwner(id, subject),
+      getManifest: (id: string) => findRegisteredConnectorManifest(id),
+      handleError,
+      pdppError,
+      requireOwnerSession: ownerAuth.requireOwnerSession,
+      requireReadAuthority,
+      uploads: connectionUploads(importBaseDir),
+    } as unknown as Parameters<typeof mountRefConnectionFileUpload>[1]);
     mountRefManualUploadDraftConnection(app, {
       canonicalConnectorKey,
       createRequestAcquisitionBatchStore,
@@ -8389,6 +8484,7 @@ function createOwnerConnectorInstallService(
 }
 
 function buildRsApp(opts: ServerOpts = {}) {
+  const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
   const rsPurgeBrowserProfile = createOwnerBrowserProfilePurger(opts);
   const app = createApp({
@@ -9332,7 +9428,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
       deleteOwnedConnection(connectorInstanceId, {
         ...(options as DeleteOwnedConnectionOptions),
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
+        importBaseDir,
       }),
     emitSpineEvent,
     ensureRequestId,
@@ -10239,7 +10335,15 @@ async function startServerOwned(
     );
   }
 
-  const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
+  const dbPath = opts.dbPath || DB_PATH;
+  const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(dbPath);
+  const sweepConnectionUploads = () => connectionUploads(importBaseDir).sweep(
+    async (source) => {
+      const instance = await createRequestConnectorInstanceStore().getForOwner(source.connectionId, source.ownerSubjectId);
+      return instance !== null && instance.status !== "revoked";
+    },
+    async (source) => !(await createRequestConnectorInstanceStore().getActiveRun(source.connectionId)),
+  );
   const sweepManualUploadStaging = () =>
     cleanExpiredManualUploadStaging(
       systemScope("sweep import files that no import set claims"),
@@ -10247,6 +10351,7 @@ async function startServerOwned(
       createRequestManualUploadArtifactStore()
     );
   await sweepManualUploadStaging();
+  await sweepConnectionUploads();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.recoveryAndReconciliation);
 
   (configureNativeManifest as (m: ConnectorManifest | null) => void)(nativeConfig?.nativeManifest || null);
@@ -10441,7 +10546,7 @@ async function startServerOwned(
     releaseLease: ((args: unknown) => Promise<void>) | null;
   } = { invoke: null, releaseLease: null };
   const connectionScopedRunEnvResolver =
-    opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
+    opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(dbPath, importBaseDir);
   const controller = createController({
     webPush: { config: webPushConfig, store: webPushStore },
     dailySlotScope: SCHEDULER_SCOPE,
@@ -10620,7 +10725,7 @@ async function startServerOwned(
     sweep: async () => {
       await connectorMaintenanceSweep.run();
       await sweepExpiredPeople({
-        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
+        importBaseDir,
         purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
       });
     },
@@ -10949,6 +11054,7 @@ async function startServerOwned(
         unhostedRouteMayRemain: !reachability?.service && unhostedRouteMayRemainAtStart,
       }));
   const asApp = buildAsApp({
+    importBaseDir,
     instanceIdentity,
     observeConsole: opts.observeConsole ?? (() => observeConsole(runtimeDataDir)),
     publishedOrigins,
@@ -11165,6 +11271,7 @@ async function startServerOwned(
   reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    importBaseDir,
     instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
@@ -11423,7 +11530,7 @@ async function startServerOwned(
     schedulerSetInterval: opts.schedulerSetInterval,
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
-  });
+  }, buildControllerStaticSecretRunEnvResolver(connectionUploads(importBaseDir), true));
   const startingScheduler = schedulerManager;
   owner.own("scheduler", () => startingScheduler.stop());
   await startingScheduler.start();
@@ -11655,8 +11762,9 @@ async function startServerOwned(
       Promise.all([
         cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
         sweepManualUploadStaging(),
+        sweepConnectionUploads(),
       ]).catch((err) =>
-        logger.warn({ err }, "manual upload cleanup failed")
+        logger.warn(describeErrorForLog(err), "manual upload cleanup failed")
       );
     },
     15 * 60 * 1000
@@ -11773,6 +11881,7 @@ async function startServerOwned(
     asServer,
     // Settles when the history of older versions is updated, or when shutdown stops that work.
     historyUpgradeDone,
+    importBaseDir,
     // Settles when the check for records without a connection has reported, or when shutdown stops it.
     orphanedRecordCheckDone,
     // Exposed for the CLI entrypoint and for callers that need to await
@@ -12150,7 +12259,7 @@ export function createReferenceSchedulerManager({
   schedulerSetInterval?: ServerOpts["schedulerSetInterval"];
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
-}) {
+}, resolveRunFileEnv?: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv) {
 
   type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
   const directRunCancellations = new Map<string, ScheduledRun>();
@@ -12640,6 +12749,7 @@ export function createReferenceSchedulerManager({
       registerRunCancellation,
       resolveStaticSecretRunEnv:
         resolveScheduledConnectionScopedRunEnv as import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv,
+      ...(resolveRunFileEnv ? { resolveRunFileEnv } : {}),
       savedKeyStore: createRequestConnectorInstanceCredentialStore(),
       // Route managed-connector scheduled runs through controller.runNow so
       // they acquire the neko browser-surface lease (warm persistent profile,

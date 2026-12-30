@@ -322,6 +322,7 @@ export type IsManagedConnectorHandler = (connectorId: string) => boolean;
  * provider-account secret.
  */
 export type ResolveStaticSecretRunEnv = (args: {
+  runId?: string;
   connectorId: string;
   connectorInstanceId: string;
   ownerSubjectId: string;
@@ -567,6 +568,7 @@ export interface SchedulerOptions {
   referenceBaseUrl?: string | null;
   registerRunCancellation?: RegisterRunCancellationHandler;
   resolveStaticSecretRunEnv?: ResolveStaticSecretRunEnv | null;
+  resolveRunFileEnv?: ResolveStaticSecretRunEnv | null;
   /**
    * Where a run launched here marks the saved key it used when the provider
    * refuses it (`refused-saved-key.ts`). Absent: no key is marked.

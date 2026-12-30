@@ -25,42 +25,7 @@ import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
-import { startServer } from "../server/index.ts";
-
-type StartedServer = Awaited<ReturnType<typeof startServer>>;
-type StoppableServer = StartedServer["asServer"] | StartedServer["rsServer"];
-
-function hasCloseAllConnections(server: object): server is { closeAllConnections: () => void } {
-  return "closeAllConnections" in server && typeof server.closeAllConnections === "function";
-}
-
-async function closeServer(server: StartedServer): Promise<void> {
-  const closeOne = (httpServer: StoppableServer) =>
-    new Promise<void>((resolve) => {
-      if (!httpServer) {
-        resolve();
-        return;
-      }
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
-      }, 2000);
-      if (hasCloseAllConnections(httpServer)) {
-        httpServer.closeAllConnections();
-      }
-      httpServer.close(() => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-    });
-  await Promise.allSettled([closeOne(server.asServer), closeOne(server.rsServer)]);
-}
+import { startServerWithPrivateUploads } from "./helpers/private-upload-server.ts";
 
 interface ConnectorManifest {
   connector_id: string;
@@ -80,7 +45,7 @@ function loadManifest(name: string): ConnectorManifest {
 }
 
 test("manual-upload validation-preview refuses an empty body with import_file_required (400)", async () => {
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const { server, close } = await startServerWithPrivateUploads({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
 
   try {
@@ -133,6 +98,6 @@ test("manual-upload validation-preview refuses an empty body with import_file_re
       "a non-empty body SHALL pass the import-file guard"
     );
   } finally {
-    await closeServer(server);
+    await close();
   }
 });

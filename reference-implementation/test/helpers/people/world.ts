@@ -716,6 +716,7 @@ export async function unclaimedServerRoutes(): Promise<{
 	asServer: { __pdppRegisteredRoutes: readonly { method: string; url: string }[] };
 	rsServer: { __pdppRegisteredRoutes: readonly { method: string; url: string }[] };
 }> {
+	const scratchDir = await mkdtemp(join(tmpdir(), "pdpp-unclaimed-world-"));
 	const before = process.env.PDPP_OWNER_AUTH_REQUIRED;
 	process.env.PDPP_OWNER_AUTH_REQUIRED = "1";
 	try {
@@ -723,6 +724,7 @@ export async function unclaimedServerRoutes(): Promise<{
 			asPort: 0,
 			autoEnrollEligibleSchedules: false,
 			dbPath: ":memory:",
+			importBaseDir: join(scratchDir, "imports"),
 			quiet: true,
 			rsPort: 0,
 			startClientEventDeliveryWorker: false,
@@ -745,6 +747,7 @@ export async function unclaimedServerRoutes(): Promise<{
 	} finally {
 		if (before === undefined) delete process.env.PDPP_OWNER_AUTH_REQUIRED;
 		else process.env.PDPP_OWNER_AUTH_REQUIRED = before;
+		await rm(scratchDir, { force: true, recursive: true });
 	}
 }
 
@@ -766,7 +769,7 @@ export async function startPeopleWorld(
 			databaseUrl: postgresUrl,
 		});
 	}
-	let scratchDir: string | null = null;
+	const scratchDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-"));
 	// Pairing creates <PDPP_DATA_DIR>/instance-identity.json on first use. Unset, that
 	// is reference-implementation/data inside the repo; a world gets its own temp dir.
 	let dataDir: string | null = null;
@@ -781,7 +784,6 @@ export async function startPeopleWorld(
 	let dbPath = ":memory:";
 	if (options.appManagedPassword) {
 		if (!postgresUrl) {
-			scratchDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-"));
 			dbPath = join(scratchDir, "people.sqlite");
 			initDb(dbPath);
 		}
@@ -809,6 +811,7 @@ export async function startPeopleWorld(
 		autoEnrollEligibleSchedules: false,
 		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
 		dbPath,
+		importBaseDir: join(scratchDir, "imports"),
 		ownerLive,
 		...(options.appManagedPassword
 			? {}
@@ -850,6 +853,7 @@ export async function startPeopleWorld(
 	const credentialSourceA = options.appManagedPassword ? "app" : "env";
 	const close = async () => {
 		await closeTestServer(server);
+		const { timedOut } = await server.controller.drainActiveRuns(10_000);
 		if (referenceOrigin === undefined) delete process.env.PDPP_REFERENCE_ORIGIN;
 		else process.env.PDPP_REFERENCE_ORIGIN = referenceOrigin;
 		if (options.credentialCaptureTest) {
@@ -864,7 +868,7 @@ export async function startPeopleWorld(
 		} else {
 			closeDb();
 		}
-		if (scratchDir) await rm(scratchDir, { force: true, recursive: true });
+		if (timedOut === 0) await rm(scratchDir, { force: true, recursive: true });
 		if (dataDir) {
 			delete process.env.PDPP_DATA_DIR;
 			await rm(dataDir, { force: true, recursive: true });
@@ -872,6 +876,7 @@ export async function startPeopleWorld(
 		if (realHome === undefined) delete process.env.HOME;
 		else process.env.HOME = realHome;
 		await rm(homeDir, { force: true, recursive: true });
+		assert.equal(timedOut, 0, "syncs must end before removing the world’s imports");
 	};
 	try {
 		assert.equal(

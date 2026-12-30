@@ -73,7 +73,8 @@ type SourceSummary = {
 }
 
 function manifestFor(stack: Stack, key: string): SeedManifest {
-  const file = join(stack.codeRoot, MANIFESTS, key, "manifest.json")
+  const sceneFixture = join(stack.codeRoot, "e2e/scenes/fixtures/manifests", `${key}.json`)
+  const file = existsSync(sceneFixture) ? sceneFixture : join(stack.codeRoot, MANIFESTS, key, "manifest.json")
   if (!existsSync(file))
     throw new SceneError("scene", `No shipped manifest for "${key}"`, `Pick a key from ${MANIFESTS}/`)
   return JSON.parse(readFileSync(file, "utf8"))
@@ -188,6 +189,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   const connections: Record<string, string> = {}
   const keys: Record<string, string> = {}
   const runs: Record<string, string> = {}
+  const fileUploads: Record<string, string> = {}
   const runStatus: Record<string, string> = {}
   const registered = new Set<string>()
   let offset = 0
@@ -327,6 +329,24 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     keys[step.as] = step.draft
   }
 
+  async function fileUpload(step: Extract<SceneStep, { fileUpload: unknown }>["fileUpload"]) {
+    const connectionId = connections[step.on]
+    if (!connectionId) throw new SceneError("scene", "The upload has no source", "Add a draft or a source first")
+    const url = `${stack.asUrl}/_ref/connections/${connectionId}/file-upload`
+    const bytes = Buffer.from(step.text)
+    const { id } = must<{ id: string }>(await call(request, "POST", url, {
+      files: [{ path: step.name, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }],
+    }), "Preparing the file upload", "Use a source with a file input")
+    const part = await request.post(`${url}/${id}/chunk?index=0&offset=0`, {
+      data: bytes.subarray(0, step.prefixBytes ?? bytes.length), headers: { "content-type": "application/vnd.pdpp.manual-upload" },
+    })
+    must({ body: await part.json(), ok: part.ok(), status: part.status() }, "Sending a file part", "Check the upload status")
+    if (step.fields) {
+      must(await call(request, "POST", `${url}/${id}/submit`, { fields: step.fields }), "Saving the files", "Check the connector's declared fields")
+      fileUploads[step.on] = id
+    }
+  }
+
   async function connect(step: Extract<SceneStep, { connect: string }>) {
     const key = step.connect
     await register(key)
@@ -393,8 +413,11 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     if (!connectionId) throw new SceneError("scene", `Unknown connection "${step.run}"`, "Add it with a connect step first")
     await enqueue(key, step.script)
     let runId: string
-    if (step.via === "owner") {
-      runId = must<{ run_id: string }>(await call(request, "POST", `${stack.asUrl}/_ref/connections/${connectionId}/run`, {}), "Sync now", "Is the connection paused or revoked?").run_id
+    if (step.via !== "schedule") {
+      const uploadId = fileUploads[step.run]
+      const input = step.via === "setup" ? { run_admission: "setup" }
+        : uploadId ? { run_admission: "setup", source_file_upload_id: uploadId } : {}
+      runId = must<{ run_id: string }>(await call(request, "POST", `${stack.asUrl}/_ref/connections/${connectionId}/run`, input), "Sync now", "Is the connection paused or revoked?").run_id
     } else {
       const manifest = manifestFor(stack, key)
       const interval = Math.max(manifest.capabilities?.refresh_policy?.minimum_interval_seconds ?? 3600, 300)
@@ -722,6 +745,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     }
     else if ("connect" in step) await connect(step)
     else if ("draft" in step) await draft(step)
+    else if ("fileUpload" in step) await fileUpload(step.fileUpload)
     else if ("register" in step) for (const key of step.register) await register(key)
     else if ("uninstall" in step) {
       const key = keys[step.uninstall]

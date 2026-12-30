@@ -112,7 +112,7 @@ import {
   readCollectionProfileDeclaration,
   REFERENCE_COLLECTION_PROFILE_SUPPORT,
 } from "./collection-profile-support.ts";
-import type { DoneError } from "./done-validators.ts";
+import { FILE_DETAILS_INVALID, type DoneError } from "./done-validators.ts";
 import {
   validateDoneError,
   validateDoneExitCode,
@@ -745,6 +745,8 @@ export interface RuntimeRunConnectorOptions {
    * See add-static-secret-owner-connect-primitive design Decision 5.
    */
   staticSecretEnv?: Record<string, string> | null;
+  /** The run received a stored upload. This does not attest that it read the files. */
+  usesUploadedFiles?: boolean;
   /**
    * Cross-invocation STREAM_EVIDENCE duplicate-registry store override for
    * tests and integration seams. Defaults to
@@ -3163,6 +3165,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // direct standalone connector execution may still rely on process env.
     // See add-static-secret-owner-connect-primitive design Decision 5.
     staticSecretEnv = null,
+    usesUploadedFiles = false,
     triggerKind = null,
     automationMode = null,
     // Optional owner-cancel signal. The controller passes one AbortSignal per
@@ -4018,6 +4021,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // continuation. The owning checkpoint must stay put for the next run to
   // replay them. `stream: null` is a skip that named no stream.
   const skipOmissions: ReportedOmission[] = [];
+  let namedFileRefusal = false;
   // Streams whose SKIP_RESULT carried a runtime continuation: this run stopped at its limit and more is waiting.
   // `null` is a continuation that named no stream.
   const continuedStreams = new Set<string | null>();
@@ -4150,7 +4154,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     connectorError: ConnectorDoneError | null = null
   ): Record<string, unknown>[] {
     const terminalGaps = [...knownGaps];
-    if (finalStatus === "failed") {
+    const fileDetailsRefused = usesUploadedFiles && connectorError?.code === FILE_DETAILS_INVALID;
+    if (finalStatus === "failed" && !fileDetailsRefused) {
       terminalGaps.push(
         buildKnownGap({
           kind: "run_failed",
@@ -4161,7 +4166,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
     }
     const commitStatus = checkpointCommitStatus();
-    if (commitStatus === "not_committed" || commitStatus === "partially_committed") {
+    if (!fileDetailsRefused && (commitStatus === "not_committed" || commitStatus === "partially_committed")) {
       terminalGaps.push(
         buildKnownGap({
           kind: "checkpoint_commit",
@@ -6363,10 +6368,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           msg
         );
       }
-      dailyReadVeto ||= observationVetoesDailyRead(validatedDoneError);
-      const normalizedDoneError = validatedDoneError === null ? null : withoutDoneBasis(validatedDoneError);
+      const fileDetailsRefused = usesUploadedFiles && validatedDoneError?.code === FILE_DETAILS_INVALID;
+      if (!fileDetailsRefused) dailyReadVeto ||= observationVetoesDailyRead(validatedDoneError);
+      const normalizedDoneError = validatedDoneError === null ? null : fileDetailsRefused
+        ? { code: FILE_DETAILS_INVALID, message: "The saved file details were refused.", retryable: true }
+        : withoutDoneBasis(validatedDoneError);
       doneBasis = validatedDoneError?.basis ?? [];
-      doneRecoveryHint = gatedRecoveryHint(validatedDoneError?.recovery_hint ?? null, "done_error");
+      doneRecoveryHint = gatedRecoveryHint(fileDetailsRefused ? null : validatedDoneError?.recovery_hint ?? null, "done_error");
       finalStatus = doneStatus;
       doneMessage = {
         error: normalizedDoneError as ConnectorDoneError | null,
@@ -7056,7 +7064,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         validateRuntimeContinuationFact(continuation);
         continuedStreams.add(skipStream);
       }
-      dailyReadVeto ||= observationVetoesDailyRead(msg);
+      const fileDetailsRefused = usesUploadedFiles && msg.reason === FILE_DETAILS_INVALID;
+      namedFileRefusal ||= fileDetailsRefused && skipStream !== null;
+      if (!fileDetailsRefused) dailyReadVeto ||= observationVetoesDailyRead(msg);
       const gap = buildKnownGap({
         boundaryClaim: msg.boundary_claim ?? null,
         continuation,
@@ -7080,20 +7090,19 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // skip without a continuation is an omission.
       if (msg.reason === "stream_collection_failed") {
         skipOmissions.push({ source: "stream_collection_failed", stream: skipStream });
-      } else if (continuation === null) {
+      } else if (continuation === null && (!fileDetailsRefused || skipStream !== null)) {
         skipOmissions.push({ source: "retryable_skip", stream: skipStream });
       }
-      appendKnownGap(gap);
+      if (!fileDetailsRefused) appendKnownGap(gap);
       await emitSpineEventTracked({
         actor_id: connectorId,
         actor_type: "runtime",
         data: {
-          known_gap: gap,
-          message: boundGapString(msg.message) || null,
+          ...(!fileDetailsRefused && { known_gap: gap, message: boundGapString(msg.message) || null }),
           reason: (msg.reason as string | undefined) || null,
           source: runSource,
           stream: skipStream,
-          ...(gap.diagnostics ? { diagnostics: gap.diagnostics } : {}),
+          ...(!fileDetailsRefused && gap.diagnostics ? { diagnostics: gap.diagnostics } : {}),
         },
         event_type: "run.stream_skipped",
         object_id: runId,
@@ -7827,18 +7836,21 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         done.status === "failed" &&
         done.error?.code === "stream_collection_failed" &&
         streamCollectionFailedStreams.size > 0;
+      const isScopedFileFailure = terminalStatus === "failed" && usesUploadedFiles &&
+        done.error?.code === FILE_DETAILS_INVALID && namedFileRefusal;
 
-      if (persistState && (terminalStatus === "succeeded" || isCertifiedStreamCollectionFailure)) {
+      if (persistState && (terminalStatus === "succeeded" || isCertifiedStreamCollectionFailure || isScopedFileFailure)) {
         // A failed DONE is normally a global failure: the run's state map is
         // unproven and nothing commits (the outer condition excludes every
         // other failed/cancelled/crashed/protocol-mismatched close). The one
-        // exception the runtime can verify structurally: the connector
+        // exceptions the runtime can verify structurally: the connector
         // certified the failure as stream-scoped by (a) declaring
         // DONE.error.code === "stream_collection_failed" AND (b) emitting at
         // least one in-scope SKIP_RESULT{reason:"stream_collection_failed"}
         // naming the failed stream(s). A DONE claiming this code with zero
         // matching SKIP_RESULT is not certified and falls through to the
-        // fail-closed default — never trust the code string alone.
+        // fail-closed default. File refusal uses the same evidence: the run
+        // received an upload, and SKIP_RESULT names the stream that read it.
         //
         // Either way, decideCheckpointCommits says which staged cursors may
         // move; this block only applies that decision. Coverage reasons become
@@ -7991,8 +8003,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       let closeTerminalReason = derivedTerminal.reason;
       if (runTimedOut) {
         closeTerminalReason = runtimeTimeoutReason || "run_timed_out";
-      } else if (finalStatus === "cancelled" && ownerCancelRequested) {
-        closeTerminalReason = cancelTerminalReason();
+      } else if (finalStatus === "cancelled") {
+        closeTerminalReason = doneTerminalReason(finalStatus) ?? closeTerminalReason;
       }
       const closeTerminalPhase = derivedTerminal.phase;
       const exposeConnectorExitDiagnostic = finalStatus === "failed" && !doneMessage;

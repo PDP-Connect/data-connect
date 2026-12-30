@@ -61,6 +61,7 @@ export type SceneStep =
     }
   /** Start adding a static-secret source and stop before the sign-in is saved. */
   | { readonly draft: ConnectorKey; readonly as: string; readonly displayName?: string; readonly fields?: Readonly<Record<string, string>> }
+  | { readonly fileUpload: { readonly on: string; readonly name: string; readonly text: string; readonly prefixBytes?: number; readonly fields?: Readonly<Record<string, string>> } }
   /**
    * Make the connector's program unavailable (no install answers for it), as
    * after an uninstall. A faked fact, so the scene counts as `seededBy: "store"`.
@@ -92,7 +93,7 @@ export type SceneStep =
   /** Stop an ongoing run through the owner route. */
   | { readonly cancelRun: string }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
-  | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
+  | { readonly run: string; readonly via: "owner" | "setup" | "schedule"; readonly script: Script }
   /**
    * An app gets access to a source's streams through the server's real grant flow, with a scripted
    * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
@@ -214,6 +215,7 @@ export interface ScenePage {
   readonly heardOnce?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
+  readonly folder?: { readonly name: string; readonly files: Readonly<Record<string, string>> }
   /** Delay only matching GET requests while photographing this page. */
   readonly delayRead?: string
   /** Drop only matching GET requests without a response while photographing this page. */
@@ -230,6 +232,8 @@ export interface ScenePage {
   readonly beforeRecovery?: string
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
+  /** Hold a file part in transit after the browser has restored its saved offset. */
+  readonly holdFileChunk?: Readonly<Record<string, string>>
   /**
    * From the invite intro the page opens on, press Continue, choose a password, fill the form and
    * press Continue, ending on the recovery code. With `landOnHome`, then say the code is saved and
