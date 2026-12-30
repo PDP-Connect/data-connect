@@ -120,7 +120,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
     return current?.connectorId === owner.connectorId && ["draft", "active", "paused"].includes(current.status);
   };
 
-  app.get(prefix, ...guards, withOwner(async (_req, owner, _setup, status) => ({ upload: await ctx.uploads.newest(owner), status })));
+  app.get(prefix, ...guards, withOwner(async (_req, owner, _setup, status) => ({ ...await ctx.uploads.snapshot(owner), status })));
   app.post(prefix, ...guards, withOwner((req, owner, setup) => ctx.uploads.begin(owner, parseFiles(req.body, setup))));
   app.get(`${prefix}/:uploadId`, ...guards, withOwner((req, owner) => ctx.uploads.status(owner, req.params.uploadId ?? "")));
   app.post(`${prefix}/:uploadId/chunk`, { bodyLimit: CONNECTION_UPLOAD_CHUNK_BYTES }, ...guards,
@@ -132,6 +132,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       return ctx.uploads.append(owner, req.params.uploadId ?? "", Number(index), Number(offset), rawBody(req), stillOwned(owner));
     }));
   app.post(`${prefix}/:uploadId/activate`, ...guards, withOwner((req, owner) => ctx.uploads.activate(owner, req.params.uploadId ?? "")));
+  app.post(`${prefix}/:uploadId/retry`, ...guards, withOwner((req, owner) => ctx.uploads.retry(owner, req.params.uploadId ?? "")));
   app.post(`${prefix}/:uploadId/discard`, ...guards, withOwner((req, owner) => ctx.uploads.discard(owner, req.params.uploadId ?? "")));
   app.post(`${prefix}/:uploadId/submit`, ...guards, withOwner(async (req, owner, setup, status) => {
     const id = req.params.uploadId ?? "";

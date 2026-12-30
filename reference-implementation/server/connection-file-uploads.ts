@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { link, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { tryAcquireDirectoryLock } from "./connector-install/directory-lock.ts";
 import { validConnectionUploadTree } from "./connection-upload-path.ts";
 import { unpackConnectionUploadZip } from "./connection-upload-zip.ts";
@@ -14,6 +15,7 @@ import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts
 export const CONNECTION_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 const DATABASE_HEADROOM = 1024n * 1024n * 1024n;
 const STAGING_RETENTION_MS = 24 * 60 * 60 * 1000;
+const PREVIOUS_RETENTION_MS = 7 * STAGING_RETENTION_MS;
 const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 
@@ -52,23 +54,22 @@ export interface ConnectionUploadFile {
  * A restart after it can clean the staging bytes without touching publication.
  * The owner can save corrected details against the same directory.
  *
- * An owner sync claims the ready receipt using its own run id. The runtime
- * records the run durably when it starts. A claim from a prior boot with no
- * admitted run is cleared, so the owner can start it again. A structured
- * refusal allows a retry; a completed sync without one leaves the read
- * unconfirmed. The protocol has no confirmation that a particular file opened.
+ * An owner sync claims the ready set by run id. An abandoned claim from a
+ * prior boot and a failed launch with a release receipt are free to retry.
+ * A file refusal keeps the bytes for corrected details; another failed sync
+ * keeps the same details for a retry. A successful read with no refusal
+ * makes the set current. The terminal time orders delayed observations.
  *
- * The owner can make an unconfirmed set current (stored as "opened" in the
- * receipt). Ordinary syncs pin the
- * current directory with their run id. A later choice replaces it for new
- * runs. A sweep can remove a replaced set or a disconnected source's files
- * only after its readers have finished. A restart preserves the receipt and
- * reconciles the run ids against the runtime's durable history.
+ * Ordinary syncs pin the current set until they end. On replacement the
+ * owner can switch back to the previous set. Keep that one for seven days
+ * and until another sync succeeds with the current set. Older or unused
+ * sets expire after a day. Disconnect and expiry both wait for readers.
+ * Restart reconciles claims, terminal outcomes and deferred cleanup.
  */
 type UploadState = "uploading" | "complete" | "ready" | "opened" | "wrong_key" | "retry_needed" | "unconfirmed" | "invalid";
 export type ConnectionUploadOutcome =
   | { readonly state: "running" | "unclaimed" | "wrong_key" | "retry_needed" }
-  | { readonly state: "unconfirmed"; readonly recordsCopied?: number };
+  | { readonly state: "succeeded"; readonly recordsCopied?: number; readonly completedAt?: number };
 
 interface UploadSet extends ConnectionUploadOwner {
   readonly id: string;
@@ -81,6 +82,9 @@ interface UploadSet extends ConnectionUploadOwner {
   readonly runId?: string | undefined;
   readonly submittedAt?: number;
   readonly activatedAt?: number;
+  readonly confirmedAgain?: boolean;
+  readonly previousId?: string | null | undefined;
+  readonly finishedAt?: number | undefined;
   readonly runEpoch?: string | undefined;
   readonly expansionBytes?: number | undefined;
   readonly recordsCopied?: number;
@@ -99,7 +103,8 @@ function sameSource(upload: ConnectionUploadOwner, source: ConnectionUploadOwner
 }
 
 function project(upload: UploadSet) {
-  return { id: upload.id, state: upload.state, run_id: upload.runId ?? null, records_copied: upload.recordsCopied,
+  return { id: upload.id, state: upload.state, run_id: upload.runId ?? null, records_copied: upload.recordsCopied, finished_at: upload.finishedAt,
+    saved_at: upload.submittedAt ?? upload.updatedAt,
     files: upload.files.map((file, index) => ({ ...file, offset: upload.offsets[index] ?? 0 })) };
 }
 
@@ -143,6 +148,7 @@ export function createConnectionFileUploads(baseDir: string, {
   const filesDir = (id: string) => join(folder(id), "files");
   const publishedDir = (id: string) => join(folder(id), "published");
   const metadata = (id: string) => join(folder(id), "upload.json");
+  const releasedClaim = (id: string, runId: string) => join(folder(id), `released-${createHash("sha256").update(runId).digest("hex")}`);
   const fileOnDisk = (id: string, file: ConnectionUploadFile) => file.archive ? join(folder(id), "folder.zip") : join(filesDir(id), file.path);
 
   async function locked<T>(name: string, work: () => Promise<T>): Promise<T> {
@@ -166,9 +172,15 @@ export function createConnectionFileUploads(baseDir: string, {
     }
   }
 
-  function lockUpload<T>(id: string, work: () => Promise<T>): Promise<T> {
+  async function lockUpload<T>(id: string, work: () => Promise<T>, waitForReceipt = false): Promise<T> {
     if (!UPLOAD_ID.test(id)) throw new ConnectionFileUploadError(404, "upload_not_found", "This upload was not found for this source.");
-    return locked(`set-${id}`, work);
+    for (let attempts = 0; ; attempts++) {
+      try { return await locked(`set-${id}`, work); }
+      catch (error) {
+        if (!waitForReceipt || !busy(error) || attempts >= 8) throw error;
+        await pause(15 * (attempts + 1));
+      }
+    }
   }
 
   async function lockOwned<T>(source: ConnectionUploadOwner, id: string, work: () => Promise<T>): Promise<T> {
@@ -239,12 +251,24 @@ export function createConnectionFileUploads(baseDir: string, {
   async function observe(upload: UploadSet): Promise<UploadSet> {
     if (upload.state !== "ready" || !upload.runId) return upload;
     const result = await runOutcome(upload, upload.runId, upload.runEpoch);
-    if (result.state === "running") return upload;
-    const settled: UploadSet = result.state === "unclaimed"
-      ? { ...upload, runId: undefined, runEpoch: undefined, updatedAt: now() }
-      : { ...upload, state: result.state, updatedAt: now(),
-          ...(result.state === "unconfirmed" && result.recordsCopied !== undefined && { recordsCopied: result.recordsCopied }) };
+    const marker = releasedClaim(upload.id, upload.runId);
+    const released = await stat(marker).then(() => true, (error: unknown) => {
+      if (!missing(error)) throw error;
+      return false;
+    });
+    if (result.state === "running" && !released) return upload;
+    let settled: UploadSet;
+    if (result.state === "running" || result.state === "unclaimed") {
+      settled = { ...upload, runId: undefined, runEpoch: undefined, updatedAt: now() };
+    } else if (result.state === "succeeded") {
+      const finishedAt = result.completedAt ?? now();
+      settled = { ...upload, state: "opened", activatedAt: finishedAt, finishedAt, confirmedAgain: false, previousId: undefined,
+        updatedAt: now(), ...(result.recordsCopied !== undefined && { recordsCopied: result.recordsCopied }) };
+    } else {
+      settled = { ...upload, state: result.state, updatedAt: now() };
+    }
     await save(settled);
+    if (released) await rm(marker, { force: true });
     return settled;
   }
 
@@ -252,12 +276,45 @@ export function createConnectionFileUploads(baseDir: string, {
     return upload.activatedAt ?? upload.submittedAt ?? 0;
   }
 
-  async function liveReaders(upload: UploadSet) {
+  function history(uploads: readonly UploadSet[]) {
+    return uploads.filter(({ state }) => state === "opened")
+      .sort((a, b) => activationOrder(b) - activationOrder(a) || (b.submittedAt ?? 0) - (a.submittedAt ?? 0));
+  }
+
+  function busy(error: unknown) {
+    return error instanceof ConnectionFileUploadError && error.code === "upload_busy";
+  }
+
+  function previousFor(ordered: readonly UploadSet[]) {
+    const [current, older] = ordered;
+    return current?.previousId === undefined ? older : ordered.find(({ id }) => id === current.previousId);
+  }
+
+  async function observeClaims(source: ConnectionUploadOwner) {
+    const uploads = await sourceUploads(source);
+    return Promise.all(uploads.map(async (upload) => {
+      if (upload.state !== "ready" || !upload.runId) return upload;
+      try { return await lockUpload(upload.id, async () => observe(await requireOwned(source, upload.id))); }
+      catch (error) {
+        if (busy(error)) return upload;
+        if (error instanceof ConnectionFileUploadError && error.code === "upload_not_found") return null;
+        throw error;
+      }
+    })).then((observed) => observed.filter((upload) => upload !== null));
+  }
+
+  async function reconcileReaders(upload: UploadSet) {
     const readers: string[] = [];
+    let confirmedAgain = upload.confirmedAgain ?? false;
     for (const reader of upload.readers ?? []) {
-      if (await runIsLive(upload, reader, upload.readerEpochs?.[reader])) readers.push(reader);
+      if (await runIsLive(upload, reader, upload.readerEpochs?.[reader])) {
+        readers.push(reader);
+      } else if (!confirmedAgain && upload.state === "opened") {
+        confirmedAgain = (await runOutcome(upload, reader, upload.readerEpochs?.[reader])).state === "succeeded";
+      }
     }
-    return readers;
+    const readerEpochs = Object.fromEntries(readers.map((reader) => [reader, upload.readerEpochs?.[reader] ?? ""]));
+    return { ...upload, readers, readerEpochs, confirmedAgain };
   }
 
   return {
@@ -283,7 +340,11 @@ export function createConnectionFileUploads(baseDir: string, {
     async status(source: ConnectionUploadOwner, id: string) {
       const upload = await requireOwned(source, id);
       if (upload.state !== "ready" || !upload.runId) return project(upload);
-      return lockUpload(id, async () => project(await observe(await requireOwned(source, id))));
+      try { return await lockUpload(id, async () => project(await observe(await requireOwned(source, id)))); }
+      catch (error) {
+        if (busy(error)) return project(upload);
+        throw error;
+      }
     },
 
     async append(source: ConnectionUploadOwner, id: string, index: number, offset: number, body: AsyncIterable<Uint8Array>,
@@ -418,33 +479,50 @@ export function createConnectionFileUploads(baseDir: string, {
       });
     },
 
-    async newest(source: ConnectionUploadOwner) {
-      const uploads = await sourceUploads(source);
-      const latest = uploads.sort((a, b) => (b.selectedAt ?? b.updatedAt) - (a.selectedAt ?? a.updatedAt))[0];
-      if (!latest) return null;
-      if (latest.state !== "ready" || !latest.runId) return project(latest);
-      return lockUpload(latest.id, async () => project(await observe(await requireOwned(source, latest.id))));
+    async snapshot(source: ConnectionUploadOwner) {
+      const uploads = await observeClaims(source);
+      const newest = uploads.sort((a, b) => (b.selectedAt ?? b.updatedAt) - (a.selectedAt ?? a.updatedAt))[0];
+      const ordered = history(uploads);
+      const [current] = ordered;
+      const previous = previousFor(ordered);
+      const active = newest?.state === "opened" ? current : newest;
+      return { upload: active ? project(active) : null, current: current ? project(current) : null, previous: previous ? project(previous) : null };
     },
 
     async pendingForSource(source: ConnectionUploadOwner): Promise<string | null> {
-      const [latest] = await sourceUploads(source);
-      if (latest?.state !== "ready") return null;
-      const receipt = latest.runId ? await lockUpload(latest.id, async () => observe(await requireOwned(source, latest.id))) : latest;
-      return receipt.state === "ready" && !receipt.runId ? receipt.id : null;
+      const [latest] = await observeClaims(source);
+      return latest?.state === "ready" && !latest.runId ? latest.id : null;
     },
 
     async activate(source: ConnectionUploadOwner, id: string) {
       const sourceLock = createHash("sha256").update(JSON.stringify([source.ownerSubjectId, source.connectionId, source.connectorId])).digest("hex");
-      return locked(`current-${sourceLock}`, () => lockUpload(id, async () => {
-        const upload = await observe(await requireOwned(source, id));
-        if (upload.state !== "unconfirmed" && upload.state !== "opened") {
-          throw new ConnectionFileUploadError(409, "upload_not_confirmable", "Finish a sync with these files before choosing them.");
+      await observeClaims(source);
+      return locked(`current-${sourceLock}`, () => lockOwned(source, id, async () => {
+        const upload = await requireOwned(source, id);
+        const ordered = history(await sourceUploads(source));
+        const [current] = ordered;
+        const previous = previousFor(ordered);
+        if (previous?.id !== upload.id || !current) {
+          throw new ConnectionFileUploadError(409, "upload_not_previous", "The previous files are no longer available.");
         }
-        const activatedAt = (await sourceUploads(source)).reduce((next, entry) => Math.max(next, activationOrder(entry) + 1), now());
-        const current: UploadSet = { ...upload, state: "opened", activatedAt, updatedAt: now() };
-        await save(current);
-        return project(current);
+        const activatedAt = Math.max(now(), activationOrder(current) + 1);
+        const restored: UploadSet = { ...upload, state: "opened", activatedAt, selectedAt: activatedAt, updatedAt: now(),
+          confirmedAgain: false, finishedAt: undefined, previousId: current.id };
+        await save(restored);
+        return project(restored);
       }));
+    },
+
+    async retry(source: ConnectionUploadOwner, id: string) {
+      return lockOwned(source, id, async () => {
+        const upload = await observe(await requireOwned(source, id));
+        if (upload.state !== "retry_needed" || !upload.sealed) {
+          throw new ConnectionFileUploadError(409, "upload_not_retryable", "These files are no longer waiting for a retry.");
+        }
+        const ready: UploadSet = { ...upload, state: "ready", runId: undefined, runEpoch: undefined, updatedAt: now() };
+        await save(ready);
+        return project(ready);
+      });
     },
 
     async discard(source: ConnectionUploadOwner, id: string) {
@@ -469,36 +547,36 @@ export function createConnectionFileUploads(baseDir: string, {
           const bundle = createCredentialCipherFromEnv().open(selected.sealed);
           if (!selected.runId) await save({ ...selected, runId, runEpoch: bootEpoch(), updatedAt: now() });
           return bundle;
-        });
+        }, true);
       }
 
-      const uploads = await sourceUploads(source);
+      const uploads = await observeClaims(source);
       const pinned = runId && uploads.find((upload) => upload.sealed && (upload.runId === runId || upload.readers?.includes(runId)));
       if (pinned && pinned.sealed) return createCredentialCipherFromEnv().open(pinned.sealed);
-      const current = uploads.filter(({ state }) => state === "opened").sort((a, b) => activationOrder(b) - activationOrder(a))[0];
+      const [current] = history(uploads);
       if (!current?.sealed) return null;
       if (!runId) return createCredentialCipherFromEnv().open(current.sealed);
 
       return lockUpload(current.id, async () => {
         const opened = await requireOwned(source, current.id);
         if (!opened.sealed) return null;
-        const live = await liveReaders(opened);
-        await save({ ...opened, readers: [...live, runId],
-          readerEpochs: Object.fromEntries([...live.map((reader) => [reader, opened.readerEpochs?.[reader] ?? ""]), [runId, bootEpoch()]]) });
+        const reconciled = await reconcileReaders(opened);
+        await save({ ...reconciled, readers: [...reconciled.readers, runId],
+          readerEpochs: { ...reconciled.readerEpochs, [runId]: bootEpoch() } });
         return createCredentialCipherFromEnv().open(opened.sealed);
-      });
+      }, true);
     },
 
     async releaseRun(source: ConnectionUploadOwner, id: string, runId: string) {
-      await lockUpload(id, async () => {
-        const upload = await requireOwned(source, id);
-        if (upload.state === "ready" && upload.runId === runId) {
-          await save({ ...upload, runId: undefined, runEpoch: undefined, updatedAt: now() });
-        }
-      });
+      const upload = await requireOwned(source, id);
+      if (upload.state !== "ready" || upload.runId !== runId) return;
+      // The receipt poll can hold the set lock. A run-specific release file
+      // records the failed launch without waiting or touching a newer claim.
+      await writeFile(releasedClaim(id, runId), "", { flush: true, mode: 0o600 });
+      await syncDirectory(folder(id));
     },
 
-    async sweep(sourceExists: (source: ConnectionUploadOwner) => Promise<boolean>, canRemoveReplaced: (source: ConnectionUploadOwner) => Promise<boolean> = async () => false) {
+    async sweep(sourceExists: (source: ConnectionUploadOwner) => Promise<boolean>, canRemoveReplaced: (source: ConnectionUploadOwner) => Promise<boolean> = async () => true) {
       for (const id of await ids()) {
         try {
           await lockUpload(id, async () => {
@@ -508,23 +586,44 @@ export function createConnectionFileUploads(baseDir: string, {
               if (info && now() - info.mtimeMs > STAGING_RETENTION_MS) await rm(folder(id), { force: true, recursive: true });
               return;
             }
-            const upload = await observe(receipt);
+            const settled = await observe(receipt);
+            const upload = await reconcileReaders(settled);
+            if (settled.confirmedAgain !== upload.confirmedAgain || settled.readers?.length !== upload.readers.length) {
+              await save(upload);
+            }
             const expired = now() - upload.updatedAt > STAGING_RETENTION_MS;
-            const abandoned = ["uploading", "complete", "invalid"].includes(upload.state);
             const removed = !(await sourceExists(upload));
-            const replaced = upload.state === "opened" && expired && (await sourceUploads(upload)).some((other) =>
-              other.state === "opened" && other.activatedAt !== undefined && activationOrder(other) > activationOrder(upload)
-            );
-            const live = await liveReaders(upload);
-            if ((removed || replaced) && (upload.hasUntrackedReader || live.length > 0 || (upload.state === "ready" && upload.runId) || !(await canRemoveReplaced(upload)))) return;
-            if (removed || replaced || (abandoned && expired)) {
+            const ordered = history(await sourceUploads(upload));
+            const [current] = ordered;
+            const previous = previousFor(ordered);
+            const expiredPrevious = previous?.id === id && current?.confirmedAgain === true &&
+              now() - activationOrder(current) >= PREVIOUS_RETENTION_MS;
+            const newer = ordered.slice(0, ordered.findIndex((entry) => entry.id === id));
+            const becameOlder = newer.at(-2) ?? current;
+            const expiredUnused = expired && id !== current?.id && id !== previous?.id &&
+              (upload.state !== "opened" || (becameOlder && now() - activationOrder(becameOlder) >= STAGING_RETENTION_MS));
+            const removable = removed || expiredPrevious || expiredUnused;
+            if (removable && (upload.hasUntrackedReader || upload.readers.length > 0 || (upload.state === "ready" && upload.runId) || !(await canRemoveReplaced(upload)))) return;
+            if (removable) {
+              if (expiredPrevious && !removed && current) {
+                // Remember that this choice's predecessor was retired. An
+                // older directory pinned by a run must never become Previous.
+                const matched = await lockUpload(current.id, async () => {
+                  const orderedNow = history(await sourceUploads(upload));
+                  const [latest] = orderedNow;
+                  if (latest?.id !== current.id || activationOrder(latest) !== activationOrder(current) || previousFor(orderedNow)?.id !== id) return false;
+                  await save({ ...latest, previousId: null });
+                  return true;
+                });
+                if (!matched) return;
+              }
               await rm(folder(id), { force: true, recursive: true });
             } else if (upload.state !== "uploading" && upload.state !== "invalid") {
               await clearStaging(id);
             }
           });
         } catch (error) {
-          if (!(error instanceof ConnectionFileUploadError && error.code === "upload_busy")) throw error;
+          if (!busy(error)) throw error;
         }
       }
     },

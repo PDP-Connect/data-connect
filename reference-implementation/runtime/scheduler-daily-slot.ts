@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { FILE_DETAILS_INVALID } from "./done-validators.ts";
+
 import { isFailedRunStatus, isFinishedWellRunStatus } from "@pdpp/display/run-status";
 
 // These are facts about the runtime's observation and the person's existing
@@ -20,7 +22,9 @@ const REFUSAL_KINDS = new Set([
 export function observationVetoesDailyRead(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const observation = value as { retryable?: unknown; recovery_hint?: unknown; code?: unknown; reason?: unknown };
-  if ([observation.code, observation.reason].some(kind => typeof kind === "string" && REFUSAL_KINDS.has(kind))) return true;
+  const kinds = [observation.code, observation.reason];
+  if (kinds.includes(FILE_DETAILS_INVALID)) return false;
+  if (kinds.some(kind => typeof kind === "string" && REFUSAL_KINDS.has(kind))) return true;
   if (observation.retryable === false) return true;
   const hint = observation.recovery_hint;
   if (hint === undefined || hint === null) return false;

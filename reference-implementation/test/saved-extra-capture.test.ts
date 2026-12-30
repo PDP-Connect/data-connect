@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
-import { emitSpineEvent, getCurrentBootEpoch, setCurrentBootEpoch } from "../lib/spine.ts";
+import { emitSpineEvent, getCurrentBootEpoch, getRunTerminalEvent, setCurrentBootEpoch } from "../lib/spine.ts";
 import { noteSavedKey } from "../runtime/refused-saved-key.ts";
 import { buildControllerStaticSecretRunEnvResolver, connectionUploads, startServer } from "../server/index.ts";
 import { CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadOutcome, createConnectionFileUploads } from "../server/connection-file-uploads.ts";
@@ -207,7 +207,25 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   const dir = mkdtempSync(join(tmpdir(), "pdpp-source-files-"));
   const previousKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
   process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "fixture-encryption-material";
+  const fixture = join(dir, "file-result.mjs");
+  const fixtureResponse = join(dir, "messages.json");
+  writeFileSync(fixture, `
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const input = createInterface({ input: process.stdin });
+input.on("line", async (line) => {
+  if (JSON.parse(line).type !== "START") return;
+  const messages = JSON.parse(readFileSync(${JSON.stringify(fixtureResponse)}, "utf8"));
+  const separator = String.fromCharCode(10);
+  const output = messages.map((message) => JSON.stringify(message)).join(separator) + separator;
+  process.stdout.write(output, () => {
+    input.close();
+    process.exit(messages.at(-1).status === "failed" ? 1 : 0);
+  });
+});
+`);
   const server = await startServer({ asPort: 0, rsPort: 0, dbPath: join(dir, "pdpp.sqlite"), autoEnrollEligibleSchedules: false, ownerAuthPassword: "fixture-owner-password", quiet: true,
+    connectorPathResolver: () => fixture,
     ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" } : {}),
   });
   t.after(async () => {
@@ -287,7 +305,7 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   assert.equal(await restoreUploads.pendingForSource({ connectionId: "cin_folder_import", connectorId: EXTRA, ownerSubjectId: "owner_local" }), id);
   const runEnv = buildControllerStaticSecretRunEnvResolver(restoreUploads);
   const source = { connectorId: EXTRA, connectorInstanceId: "cin_folder_import", ownerSubjectId: "owner_local" };
-  async function recordRead(runId: string, outcome: "opened" | "wrong_key", connection = source.connectorInstanceId) {
+  async function recordRead(runId: string, outcome: "opened" | "wrong_key" | "failed" | "terminal_refusal", connection = source.connectorInstanceId) {
     const event = {
       actor_id: EXTRA, actor_type: "runtime", object_id: runId, object_type: "run", run_id: runId,
       scenario_id: "default", source_id: EXTRA, source_kind: "connector", subject_id: "owner_local",
@@ -295,12 +313,16 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
     };
     if (outcome === "wrong_key") {
       await emitSpineEvent({ ...event, event_type: "run.stream_skipped", status: "skipped",
-        data: { connector_instance_id: connection, reason: "credential_rejected" } });
+        data: { connector_instance_id: connection, reason: "file_details_invalid" } });
     } else {
       await emitSpineEvent({ ...event, event_type: "run.connector_diagnostics_recorded", status: "recorded",
         data: { connector_instance_id: connection, lines: [`[${EXTRA}-diagnostic] file_import_opened {}`] } });
     }
-    await emitSpineEvent({ ...event, event_type: "run.completed", status: "succeeded", data: { connector_instance_id: connection } });
+    const failed = outcome === "failed";
+    const refused = outcome === "terminal_refusal";
+    await emitSpineEvent({ ...event, event_type: failed ? "run.failed" : refused ? "run.cancelled" : "run.completed",
+      status: failed ? "failed" : refused ? "cancelled" : "succeeded",
+      data: { connector_instance_id: connection, ...(refused && { connector_error_code: "file_details_invalid" }) } });
   }
   const priorBoot = getCurrentBootEpoch();
   assert.ok(priorBoot);
@@ -311,6 +333,18 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
     assert.equal(receipt.body.run_id, null);
     assert.equal(receipt.body.state, "ready");
   } finally { setCurrentBootEpoch(priorBoot); }
+  const claimOwner = { connectionId: source.connectorInstanceId, connectorId: source.connectorId, ownerSubjectId: source.ownerSubjectId };
+  const blocked = deferred<void>();
+  const unblocked = deferred<void>();
+  const heldReceipt = createConnectionFileUploads(join(dir, "imports"), {
+    runOutcome: async () => { blocked.resolve(); await unblocked.promise; return { state: "running" }; },
+  });
+  await runEnv({ ...source, runId: "run_failed_launch", sourceFileUploadId: id });
+  const poll = heldReceipt.status(claimOwner, id);
+  await blocked.promise;
+  try { await restoreUploads.releaseRun(claimOwner, id, "run_failed_launch"); }
+  finally { unblocked.resolve(); await poll; }
+  assert.equal((await ownerJson(`${folder}/${id}`)).body.run_id, null);
   const candidate = await runEnv({ ...source, runId: "run_first_read", sourceFileUploadId: id });
   assert.equal(candidate?.STAND_IN_PHRASE, fields.phrase);
   assert.equal(candidate?.STAND_IN_CREDENTIAL, fields.credential);
@@ -319,10 +353,7 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   assert.equal(readFileSync(join(candidate?.STAND_IN_FOLDER ?? "", "Assets/example.data"), "utf8"), "ef");
   assert.equal(await runEnv(source), null, "the unverified candidate is unused by ordinary runs");
   await recordRead("run_first_read", "opened");
-  assert.equal((await ownerJson(`${folder}/${id}`)).body.state, "unconfirmed", "stderr cannot make a file current");
-  assert.equal(await runEnv(source), null);
-  assert.equal((await json(`${folder}/${id}/activate`, {}, otherCookie)).status, 404);
-  assert.equal((await ownerJson(`${folder}/${id}/activate`, {})).body.state, "opened");
+  assert.equal((await ownerJson(`${folder}/${id}`)).body.state, "opened", "a completed run selects the files automatically");
   assert.equal((await runEnv(source))?.STAND_IN_FOLDER, candidate?.STAND_IN_FOLDER);
 
   const archive = ZIP_WITH_FILE;
@@ -342,11 +373,21 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   assert.equal(corrected?.STAND_IN_PHRASE, fields.phrase);
   assert.equal(readFileSync(join(corrected?.STAND_IN_FOLDER ?? "", "Extras/example.txt"), "utf8"), "extra");
   assert.equal((await ownerJson(`${folder}/${newerId}/discard`, {})).status, 409);
-  await recordRead("run_corrected_value", "wrong_key");
+  await recordRead("run_corrected_value", "failed");
+  assert.equal((await ownerJson(`${folder}/${newerId}`)).body.state, "retry_needed");
+  assert.equal((await ownerJson(`${folder}/${newerId}/retry`, {})).body.state, "ready");
+  assert.equal((await runEnv({ ...source, runId: "run_second_try", sourceFileUploadId: newerId }))?.STAND_IN_PHRASE, fields.phrase);
+  await recordRead("run_second_try", "terminal_refusal");
+  assert.equal((await ownerJson(`${folder}/${newerId}`)).body.state, "wrong_key");
   assert.equal((await json(`${folder}/${newerId}/discard`, {}, otherCookie)).status, 404);
   assert.equal((await ownerJson(`${folder}/${newerId}/discard`, {})).status, 200);
   assert.equal((await ownerJson(`${folder}/${newerId}`)).status, 404);
 
+  const unused = await ownerJson(folder, { files: [fileSpec("backup.db", "unused")] });
+  const unusedId = unused.body.id as string;
+  assert.equal((await chunk(folder, unusedId, 0, 0, "unused")).status, 200);
+  assert.equal((await ownerJson(`${folder}/${unusedId}/submit`, { fields })).body.status, "paused");
+  assert.equal((await ownerJson(`${folder}/${unusedId}/discard`, {})).status, 200);
   const currentPath = candidate?.STAND_IN_FOLDER ?? "";
   const otherSource = { connectionId: "cin_other_upload", connectorId: FILE_ONLY, ownerSubjectId: "person_file_b" };
   const otherSet = await restoreUploads.begin(otherSource, [fileSpec("local.snapshot", "slow")]);
@@ -372,6 +413,32 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   await recordRead(ordinaryRun, "opened");
   await restoreUploads.sweep(disconnected, async () => true);
   assert.equal(existsSync(currentPath), false);
+
+  // Send both refusal forms through the real connector runtime and read
+  // the durable result back through the owner route on each database.
+  const draftId = String(draft.body.connection_id);
+  const liveFolder = `${base}/_ref/connections/${draftId}/file-upload`;
+  const liveSet = (await ownerJson(liveFolder, { files: [fileSpec("backup.db", "fixture")] })).body.id as string;
+  assert.equal((await chunk(liveFolder, liveSet, 0, 0, "fixture")).status, 200);
+  const receipt = `${liveFolder}/${liveSet}`;
+  const succeeded = { type: "DONE", status: "succeeded", records_emitted: 0 };
+  for (const [messages, runStatus, receiptState] of [
+    [[{ type: "SKIP_RESULT", reason: "file_details_invalid", message: "The file details were refused." }, succeeded], "completed", "wrong_key"],
+    [[{ type: "DONE", status: "failed", records_emitted: 0, error: { code: "file_details_invalid", message: "The file details were refused.", retryable: false } }], "cancelled", "wrong_key"],
+    [[succeeded], "completed", "opened"],
+  ] as const) {
+    writeFileSync(fixtureResponse, JSON.stringify(messages));
+    assert.equal((await ownerJson(`${receipt}/submit`, { fields })).status, 200);
+    const launched = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: liveSet });
+    assert.equal(launched.status, 202, JSON.stringify(launched.body));
+    const runId = String(launched.body.run_id);
+    await server.controller.awaitRun(runId);
+    const terminal = await getRunTerminalEvent(runId, "owner_local", draftId);
+    assert.equal(terminal?.status, runStatus, String((terminal?.data as Json | null)?.reason));
+    const terminalData = terminal.data as { known_gaps?: Json[] };
+    assert.ok(!(terminalData.known_gaps ?? []).some((gap) => gap.reason === "file_details_invalid"));
+    assert.equal((await ownerJson(receipt)).body.state, receiptState);
+  }
 }
 
 test("an owner resumes a set and retries a stored file (SQLite)", async (t) => fileUploadStory(t));
@@ -469,9 +536,8 @@ test("publication survives restart and preserves files read by another run", asy
   assert.equal(existsSync(join(premature, "unused")), false);
   await reopened.submit(source, first.id, (path) => path);
   assert.equal(await reopened.bundleForRun(source, "first_check", first.id), premature);
-  results.set("first_check", { state: "unconfirmed", recordsCopied: 3 });
+  results.set("first_check", { state: "succeeded", recordsCopied: 3 });
   assert.equal((await reopened.status(source, first.id)).records_copied, 3);
-  await reopened.activate(source, first.id);
   const staging = join(dir, "_connection_uploads", first.id, "files");
   mkdirSync(staging);
   writeFileSync(join(staging, "recover"), "left after receipt");
@@ -490,7 +556,7 @@ test("publication survives restart and preserves files read by another run", asy
   await slowStarted.promise;
   try { assert.equal(await reopened.bundleForRun(source, "active_reader"), premature); }
   finally { slowFinished.resolve(); await slow; }
-  results.set("active_reader", { state: "unconfirmed" });
+  results.set("active_reader", { state: "succeeded" });
   assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
 
   await reopened.complete(source, second.id);
@@ -503,25 +569,45 @@ test("publication survives restart and preserves files read by another run", asy
   assert.equal(readFileSync(join(selected ?? "", "records.export"), "utf8"), "second");
   assert.equal((await reopened.status(source, competing.id)).run_id, null);
   assert.equal(await reopened.pendingForSource(source), competing.id);
-  results.set("silent_reader", { state: "unconfirmed" });
-  assert.equal((await reopened.status(source, second.id)).state, "unconfirmed");
-  assert.equal((await reopened.newest(source))?.id, competing.id);
+  results.set("silent_reader", { state: "succeeded" });
+  assert.equal((await reopened.status(source, second.id)).state, "opened");
+  assert.equal((await reopened.snapshot(source)).upload?.id, competing.id);
   assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
-  await reopened.submit(source, second.id, (path) => path);
-  const replacement = await reopened.bundleForRun(source, "new_check", second.id);
-  assert.equal(readFileSync(join(replacement ?? "", "records.export"), "utf8"), "second");
-  results.set("new_check", { state: "unconfirmed" });
+  assert.equal((await reopened.snapshot(source)).previous?.id, first.id);
+
+  // Replace twice within a week. Only the latest previous set is offered.
   now += 2 * 24 * 60 * 60 * 1000;
-  await reopened.status(source, second.id);
-  await reopened.activate(source, second.id);
-  assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
+  await reopened.bundleForRun(source, "new_check", competing.id);
+  results.set("new_check", { state: "succeeded" });
+  assert.equal((await reopened.snapshot(source)).previous?.id, second.id);
+  assert.equal((await reopened.snapshot(source)).current?.id, competing.id);
+  await reopened.bundleForRun(source, "early_success");
+  results.set("early_success", { state: "succeeded" });
   await reopened.sweep(async () => true, async () => true);
-  assert.equal(readFileSync(join(premature, "records.export"), "utf8"), "first");
-  await reopened.sweep(async () => false, async () => true);
-  assert.equal(existsSync(premature), true, "disconnect leaves the reader's bytes pinned");
-  results.set("old_reader", { state: "unconfirmed" });
-  await reopened.sweep(async () => false, async () => true);
+  assert.equal((await reopened.snapshot(source)).previous?.id, second.id, "a second success does not shorten seven days");
+  await reopened.activate(source, second.id);
+  assert.equal((await reopened.snapshot(source)).current?.id, second.id);
+  assert.equal((await reopened.snapshot(source)).previous?.id, competing.id);
+
+  const unused = await reopened.begin(source, [fileSpec("unused.export", "unused")]);
+  await reopened.append(source, unused.id, 0, 0, Readable.from([Buffer.from("unused")]));
+  await reopened.complete(source, unused.id);
+  await reopened.submit(source, unused.id, (path) => path);
+  now += 90 * 24 * 60 * 60 * 1000;
+  await reopened.sweep(async () => true, async () => true);
+  await assert.rejects(reopened.status(source, unused.id), { code: "upload_not_found" });
+  assert.equal((await reopened.snapshot(source)).previous?.id, competing.id, "keep the previous set until the current set succeeds again");
+  assert.equal(readFileSync(join(premature, "records.export"), "utf8"), "first", "an old reader still owns its bytes");
+  const current = await reopened.bundleForRun(source, "current_again");
+  assert.equal(readFileSync(join(current ?? "", "records.export"), "utf8"), "second");
+  results.set("current_again", { state: "succeeded" });
+  results.set("old_reader", { state: "succeeded" });
+  await reopened.sweep(async () => true, async () => true);
+  await reopened.sweep(async () => true, async () => true);
+  assert.equal((await reopened.snapshot(source)).previous, null);
   assert.equal(existsSync(premature), false);
+  await reopened.sweep(async () => false, async () => true);
+  assert.equal((await reopened.snapshot(source)).current, null);
 });
 
 test("changed content, unsafe archives, source removal, and disk exhaustion leave files unreadable", async (t) => {
@@ -581,4 +667,43 @@ test("an optional extra is saved for a browser source, set up or not (PostgreSQL
   }, async (databaseUrl) => {
     await extraIsSaved({ databaseUrl });
   });
+});
+
+test("disconnect waits for a claim but removes every unused or settled file state", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-file-disconnect-"));
+  const previousKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+  process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "fixture-disconnect-material";
+  t.after(() => {
+    rmSync(dir, { force: true, recursive: true });
+    if (previousKey === undefined) delete process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+    else process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = previousKey;
+  });
+  const results = new Map<string, ConnectionUploadOutcome>();
+  const uploads = createConnectionFileUploads(dir, { runOutcome: async (_source, runId) => results.get(runId) ?? { state: "running" } });
+  for (const state of ["uploading", "complete", "ready", "claimed", "wrong_key", "retry_needed", "opened"] as const) {
+    const source = { connectionId: `cin_${state}`, connectorId: "document-sample", ownerSubjectId: "person_a" };
+    const set = await uploads.begin(source, [fileSpec("records.export", "record")]);
+    if (state !== "uploading") {
+      await uploads.append(source, set.id, 0, 0, Readable.from([Buffer.from("record")]));
+      await uploads.complete(source, set.id);
+      if (state !== "complete") await uploads.submit(source, set.id, (directory) => directory);
+    }
+    if (state === "claimed" || state === "wrong_key" || state === "retry_needed" || state === "opened") {
+      await uploads.bundleForRun(source, state, set.id);
+      if (state === "opened") results.set(state, { state: "succeeded" });
+      else if (state !== "claimed") results.set(state, { state });
+    }
+    await uploads.sweep(async () => false);
+    if (state === "claimed") {
+      assert.equal((await uploads.status(source, set.id)).run_id, state);
+      results.set(state, { state: "retry_needed" });
+      await uploads.sweep(async () => false);
+    }
+    await assert.rejects(uploads.status(source, set.id), { code: "upload_not_found" });
+  }
+});
+
+test("the upload sweeper passes only the redacted error fields to its logger", () => {
+  const server = readFileSync(new URL("../server/index.ts", import.meta.url), "utf8");
+  assert.match(server, /logger\.warn\(describeErrorForLog\(err\), "manual upload cleanup failed"\)/);
 });

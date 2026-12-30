@@ -1464,7 +1464,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         terminal_reason: result.terminal_reason || null,
       };
 
-      if (result.status !== "succeeded" && attempt <= maxRetries && mayRetryRunFailure(candidateError)) {
+      if (result.status !== "succeeded" && result.status !== "cancelled" && attempt <= maxRetries && mayRetryRunFailure(candidateError)) {
         return { error: describeFailedRunResult(result), kind: "retry" };
       }
 

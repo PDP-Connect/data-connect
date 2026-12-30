@@ -49,6 +49,7 @@ import {
   recordControllerClosing,
 } from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
+import { FILE_DETAILS_INVALID } from "../runtime/done-validators.ts";
 import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import {
   createTraceContext,
@@ -3344,7 +3345,7 @@ export function connectionUploads(importBaseDir: string) {
       const terminal = await getRunTerminalEvent(runId, source.ownerSubjectId, source.connectionId);
       if (!terminal) return { state: await launchedOrStarting(source, runId, epoch) ? "running" : "unclaimed" };
       const tally = terminal.data as { records_accepted?: unknown; connector_error_code?: unknown } | null;
-      if (tally?.connector_error_code === "credential_rejected") return { state: "wrong_key" };
+      if (tally?.connector_error_code === FILE_DETAILS_INVALID) return { state: "wrong_key" };
 
       // SKIP_RESULT can report a refused input even when the rest of the sync succeeds.
       // Each page is bounded; a later progress or diagnostic event cannot displace it.
@@ -3354,12 +3355,14 @@ export function connectionUploads(importBaseDir: string) {
         if (page.events.some((event) => {
           const data = event.data as { connector_instance_id?: unknown; reason?: unknown } | null;
           return event.event_type === "run.stream_skipped" && event.actor_id === source.connectorId &&
-            data?.connector_instance_id === source.connectionId && data.reason === "credential_rejected";
+            data?.connector_instance_id === source.connectionId && data.reason === FILE_DETAILS_INVALID;
         })) return { state: "wrong_key" };
         cursor = page.next_cursor;
       } while (cursor);
       if (terminal.status !== "completed") return { state: "retry_needed" };
-      return { state: "unconfirmed", ...(typeof tally?.records_accepted === "number" && { recordsCopied: tally.records_accepted }) };
+      const completedAt = Date.parse(terminal.occurred_at ?? "");
+      return { state: "succeeded", ...(Number.isFinite(completedAt) && { completedAt }),
+        ...(typeof tally?.records_accepted === "number" && { recordsCopied: tally.records_accepted }) };
     },
   });
 }
@@ -7389,7 +7392,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
               }
             })().catch((error) => {
               if (!(error instanceof ConnectionFileUploadError && error.code === "upload_not_found")) {
-                opts.logger?.warn?.({ err: error }, "could not clear a failed file import launch");
+                opts.logger?.warn?.(describeErrorForLog(error), "could not clear a failed file import launch");
               }
             });
             throw err;
@@ -11753,7 +11756,7 @@ async function startServerOwned(
         sweepManualUploadStaging(),
         sweepConnectionUploads(),
       ]).catch((err) =>
-        logger.warn({ err }, "manual upload cleanup failed")
+        logger.warn(describeErrorForLog(err), "manual upload cleanup failed")
       );
     },
     15 * 60 * 1000

@@ -999,6 +999,13 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/retry": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/submit": {
 			"class": "person",
 			"evidence": "replayed",

@@ -437,3 +437,10 @@ test("the next daily try waits a day after a long daily run ends, not after it s
   assert.equal(early?.nextAt, iso(START + 2 * DAY + 12 * 60 * 60_000));
   assert.equal(plan([longRun, marked], START + 2 * DAY + 12 * 60 * 60_000)?.reservation?.count, 2);
 });
+
+
+test("file details never veto the source's daily retry", () => {
+  assert.equal(observationVetoesDailyRead({ reason: "file_details_invalid", retryable: false }), false);
+  assert.equal(observationVetoesDailyRead({ code: "file_details_invalid", retryable: false }), false);
+  assert.equal(observationVetoesDailyRead({ reason: "credential_rejected", retryable: true }), true);
+});

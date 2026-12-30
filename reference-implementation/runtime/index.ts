@@ -112,7 +112,7 @@ import {
   readCollectionProfileDeclaration,
   REFERENCE_COLLECTION_PROFILE_SUPPORT,
 } from "./collection-profile-support.ts";
-import type { DoneError } from "./done-validators.ts";
+import { FILE_DETAILS_INVALID, type DoneError } from "./done-validators.ts";
 import {
   validateDoneError,
   validateDoneExitCode,
@@ -4161,7 +4161,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       );
     }
     const commitStatus = checkpointCommitStatus();
-    if (commitStatus === "not_committed" || commitStatus === "partially_committed") {
+    if (connectorError?.code !== FILE_DETAILS_INVALID && (commitStatus === "not_committed" || commitStatus === "partially_committed")) {
       terminalGaps.push(
         buildKnownGap({
           kind: "checkpoint_commit",
@@ -7056,6 +7056,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         validateRuntimeContinuationFact(continuation);
         continuedStreams.add(skipStream);
       }
+      const fileDetailsRefused = msg.reason === FILE_DETAILS_INVALID;
       dailyReadVeto ||= observationVetoesDailyRead(msg);
       const gap = buildKnownGap({
         boundaryClaim: msg.boundary_claim ?? null,
@@ -7083,17 +7084,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       } else if (continuation === null) {
         skipOmissions.push({ source: "retryable_skip", stream: skipStream });
       }
-      appendKnownGap(gap);
+      if (!fileDetailsRefused) appendKnownGap(gap);
       await emitSpineEventTracked({
         actor_id: connectorId,
         actor_type: "runtime",
         data: {
-          known_gap: gap,
-          message: boundGapString(msg.message) || null,
+          ...(!fileDetailsRefused && { known_gap: gap, message: boundGapString(msg.message) || null }),
           reason: (msg.reason as string | undefined) || null,
           source: runSource,
           stream: skipStream,
-          ...(gap.diagnostics ? { diagnostics: gap.diagnostics } : {}),
+          ...(!fileDetailsRefused && gap.diagnostics ? { diagnostics: gap.diagnostics } : {}),
         },
         event_type: "run.stream_skipped",
         object_id: runId,
@@ -7755,7 +7755,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
 
     function effectiveDoneStatus(doneStatus: DoneMessageState["status"]): DoneMessageState["status"] {
-      return ownerCancelRequested ? "cancelled" : doneStatus;
+      return ownerCancelRequested || (doneStatus === "failed" && doneMessage?.error?.code === FILE_DETAILS_INVALID) ? "cancelled" : doneStatus;
     }
 
     function doneTerminalEventType(
@@ -7764,7 +7764,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (status === "succeeded") {
         return "run.completed";
       }
-      if (status === "cancelled" && ownerCancelRequested) {
+      if (status === "cancelled" && (ownerCancelRequested || doneMessage?.error?.code === FILE_DETAILS_INVALID)) {
         return "run.cancelled";
       }
       return "run.failed";
@@ -7775,7 +7775,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return "connector_reported_failed";
       }
       if (status === "cancelled") {
-        return ownerCancelRequested ? cancelTerminalReason() : "connector_reported_cancelled";
+        return ownerCancelRequested ? cancelTerminalReason() : doneMessage?.error?.code === FILE_DETAILS_INVALID ? FILE_DETAILS_INVALID : "connector_reported_cancelled";
       }
       return null;
     }
@@ -7991,8 +7991,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       let closeTerminalReason = derivedTerminal.reason;
       if (runTimedOut) {
         closeTerminalReason = runtimeTimeoutReason || "run_timed_out";
-      } else if (finalStatus === "cancelled" && ownerCancelRequested) {
-        closeTerminalReason = cancelTerminalReason();
+      } else if (finalStatus === "cancelled") {
+        closeTerminalReason = doneTerminalReason(finalStatus) ?? closeTerminalReason;
       }
       const closeTerminalPhase = derivedTerminal.phase;
       const exposeConnectorExitDiagnostic = finalStatus === "failed" && !doneMessage;
