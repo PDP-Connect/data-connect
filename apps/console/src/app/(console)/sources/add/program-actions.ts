@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { programCopy } from "./connect-copy.ts";
+import { randomBytes } from "node:crypto";
 import { pdppEnrolledCollectorRunCommand, pdppLocalCollectorSetupCommand } from "@/lib/pdpp-cli-command.ts";
 import { addressReach } from "../../connect/remote-access.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
@@ -19,7 +19,7 @@ import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-
 const ENROLLMENT_LIFETIME_MINUTES = 15;
 
 export type ProgramCommandResult =
-  | { command: string; displayCommand: string; expiresInMinutes: number; issuedAt: string; kind: "waiting"; reach: "this-computer" | "private-network" | "public" }
+  | { command: string; displayCommand: string; expiresAt: string; expiresInMinutes: number; bindingName: string; kind: "waiting"; reach: "this-computer" | "private-network" | "public" }
   | { kind: "local-only" | "remote-required" }
   | { kind: "failed"; message: string };
 
@@ -43,19 +43,19 @@ export async function createProgramCommandAction(connectorKey: string, allowLoca
     const templates = await loadLocalCollectorTemplates();
     const enrollmentKey = templates ? resolveLocalCollectorEnrollmentKey(templates, connectorKey) : null;
     if (!enrollmentKey) return { kind: "failed", message: "The server does not list this program for enrollment." };
-    const issuedAt = new Date().toISOString();
+    const bindingName = `${enrollmentKey}-source-${randomBytes(8).toString("hex")}`;
     const code = await createDeviceEnrollmentCode({
       connector_id: enrollmentKey,
-      display_name: programCopy.defaultDeviceName,
       expires_in_seconds: ENROLLMENT_LIFETIME_MINUTES * 60,
-      local_binding_name: "this-computer",
+      local_binding_name: bindingName,
     });
-    const setup = { baseUrl: new URL(baseUrl).origin, connectorId: enrollmentKey };
+    const setup = { baseUrl: new URL(baseUrl).origin, connectorId: enrollmentKey, profile: bindingName };
     return {
       command: pdppLocalCollectorSetupCommand({ ...setup, code: code.enrollment_code }),
       displayCommand: pdppLocalCollectorSetupCommand({ ...setup, code: "••••••" }),
+      expiresAt: code.expires_at,
       expiresInMinutes: ENROLLMENT_LIFETIME_MINUTES,
-      issuedAt,
+      bindingName,
       kind: "waiting",
       reach,
     };
@@ -78,13 +78,12 @@ async function publishedCollectorOrigin(): Promise<string | null> {
 }
 
 /** Look up the enrolled binding, then read the same source summary as Home and Data sources. */
-export async function readProgramProgressAction(connectorKey: string, since: string): Promise<ProgramProgress> {
+export async function readProgramProgressAction(connectorKey: string, bindingName: string): Promise<ProgramProgress> {
   await requireDashboardAccess("/data-sources/add");
   const wanted = canonicalConnectorKey(connectorKey);
-  const sinceMs = Date.parse(since);
   const { data } = await listDeviceExporterSourceInstances();
   const instance = data.find(
-    (candidate) => canonicalConnectorKey(candidate.connector_id) === wanted && Date.parse(candidate.created_at) >= sinceMs
+    (candidate) => canonicalConnectorKey(candidate.connector_id) === wanted && candidate.local_binding_name === bindingName
   );
   if (!instance?.connector_instance_id) return { kind: "not-enrolled" };
   const connectionId = instance.connector_instance_id;

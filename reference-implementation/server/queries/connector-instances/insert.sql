@@ -35,7 +35,7 @@ VALUES (
 )
 ON CONFLICT(owner_subject_id, connector_id, source_kind, source_binding_key)
 DO UPDATE SET
-  display_name = excluded.display_name,
+  display_name = COALESCE(?, connector_instances.display_name),
   status = excluded.status,
   source_binding_json = excluded.source_binding_json,
   updated_at = excluded.updated_at,

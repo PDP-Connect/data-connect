@@ -78,10 +78,13 @@ interface ActiveRunSummary {
 // optional at the call site — `normalizeRecord` fills in the required
 // derived fields (id, status, sourceKind, sourceBindingKey/Json).
 interface ConnectorInstanceUpsertRecord {
+  enrollment?: boolean;
   connectorId: string;
   connectorInstanceId?: string | undefined;
   createdAt?: string | undefined;
   displayName?: string | undefined;
+  // Omitted uses the normal upsert name. Null keeps the current name atomically on re-enrollment.
+  displayNameOnConflict?: string | null;
   ownerSubjectId: string;
   revokedAt?: string | null | undefined;
   sourceBinding?: unknown;
@@ -98,6 +101,7 @@ interface NormalizedConnectorInstanceRecord {
   connectorInstanceId: string;
   createdAt: string | undefined;
   displayName: string;
+  displayNameOnConflict: string | null;
   ownerSubjectId: string;
   revokedAt: string | null;
   sourceBindingJson: string;
@@ -180,6 +184,7 @@ import {
   referenceQueries,
   writeTransaction,
 } from "../../lib/db.ts";
+import { assertActiveEnrollmentTarget } from "../enrollment-target.ts";
 import { startSettingsPostgres, startSettingsSqlite } from "./connector-instance-config-store.ts";
 import {
   withConnectorInstanceControlPlaneWrite,
@@ -767,7 +772,7 @@ export function makeConnectorInstanceSourceBindingKey(sourceBinding: unknown): s
   return hashKey(stableJson(sourceBinding ?? {}));
 }
 
-function makeConnectorInstanceId({
+export function makeConnectorInstanceId({
   ownerSubjectId,
   connectorId,
   sourceKind,
@@ -807,7 +812,7 @@ function extractLocalBindingName(sourceBinding: unknown): string | null {
 // stored source_binding_json matches the binding being upserted now. Never
 // matches on id alone (a coincidental PK collision against an unrelated
 // binding must fail closed, not be treated as a match).
-function isSameLogicalBindingUnderLegacyKey(
+export function isSameLogicalBindingUnderLegacyKey(
   existingRow:
     | { connector_id?: unknown; owner_subject_id?: unknown; source_binding_json?: unknown; source_kind?: unknown }
     | null
@@ -850,6 +855,15 @@ function assertOneOf(validSet: Set<string>, value: string, label: string): void 
   }
 }
 
+// Enrollment owns the device links. Keep evidence written by the scheduler and other source settings.
+function enrollmentBindingJson(status: string, saved: unknown, device: unknown): string {
+  assertActiveEnrollmentTarget(status);
+  if (!saved || typeof saved !== "object" || !device || typeof device !== "object") {
+    throw new Error("Cannot update a malformed device binding.");
+  }
+  return stableJson({ ...saved, ...device });
+}
+
 function normalizeRecord(record: ConnectorInstanceUpsertRecord): NormalizedConnectorInstanceRecord {
   if (!record.ownerSubjectId) {
     throw new Error("ownerSubjectId is required.");
@@ -861,6 +875,8 @@ function normalizeRecord(record: ConnectorInstanceUpsertRecord): NormalizedConne
   assertOneOf(VALID_SOURCE_KINDS, sourceKind, "sourceKind");
   const status = record.status ?? "active";
   assertOneOf(VALID_STATUSES, status, "status");
+  const displayName = record.displayName ?? record.connectorId;
+  const { displayNameOnConflict = displayName } = record;
   const sourceBindingJson = stableJson(record.sourceBinding ?? {});
   const sourceBindingKey = record.sourceBindingKey ?? makeConnectorInstanceSourceBindingKey(record.sourceBinding ?? {});
   return {
@@ -874,7 +890,8 @@ function normalizeRecord(record: ConnectorInstanceUpsertRecord): NormalizedConne
         sourceKind,
       }),
     createdAt: record.createdAt,
-    displayName: record.displayName ?? record.connectorId,
+    displayName,
+    displayNameOnConflict,
     ownerSubjectId: record.ownerSubjectId,
     revokedAt: record.revokedAt ?? null,
     sourceBindingJson,
@@ -992,6 +1009,10 @@ function assertIdentityNotTombstoned(
   if (!tombstone) {
     return;
   }
+  throwDeletedBinding(normalized);
+}
+
+export function throwDeletedBinding(normalized: ConnectorInstanceBindingIdentity): never {
   throw new ConnectorInstanceDeleteError(
     "connection_tombstoned",
     `Connector instance identity for owner '${normalized.ownerSubjectId}', connector '${normalized.connectorId}' was previously deleted by the owner and cannot be silently re-created. Re-enroll under a distinct binding, or ask the owner to explicitly re-initiate this connection.`,
@@ -2168,6 +2189,9 @@ export function createSqliteConnectorInstanceStore() {
       // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
       for (const met of [this.get(normalized.connectorInstanceId), this.getByBinding(normalized)]) {
         if (!met) continue;
+        if (record.enrollment) {
+          normalized.sourceBindingJson = enrollmentBindingJson(met.status, met.sourceBinding, record.sourceBinding);
+        }
         assertNotRecoveredFragment(met.connectorInstanceId, "any", met.sourceBinding);
         // `draft` is only ever a first state. Asked to write a draft over a source that has already left set-up,
         // keep that source exactly as it is and return it: its status, name and binding are not a new set-up's.
@@ -2207,6 +2231,7 @@ export function createSqliteConnectorInstanceStore() {
             normalized.updatedAt ?? null,
             normalized.revokedAt,
             normalized.connectorId,
+            normalized.displayNameOnConflict,
           ]);
           if (isNew) {
             startSettingsSqlite(normalized, normalized.createdAt ?? new Date().toISOString());
@@ -2226,7 +2251,7 @@ export function createSqliteConnectorInstanceStore() {
           throw err;
         }
         exec(referenceQueries.connectorInstancesMigrateLegacyBindingKey, [
-          normalized.displayName,
+          normalized.displayNameOnConflict,
           normalized.status,
           normalized.sourceBindingKey,
           normalized.sourceBindingJson,
@@ -2244,6 +2269,7 @@ export function createSqliteConnectorInstanceStore() {
     const dataDir = connectorLifecycleDataDir();
     return withConnectorLifecycleLockSync(dataDir, connectorId, () => {
       assertConnectorLifecycleAvailable(dataDir, connectorId);
+      if (record.enrollment) return writeTransaction(() => upsertWithoutLifecycleLock.call(store, record));
       return upsertWithoutLifecycleLock.call(store, record);
     });
   };
@@ -2257,7 +2283,7 @@ export function createSqliteConnectorInstanceStore() {
   // event loop that uninstall needs to finish.
   return Object.assign(store, {
     async upsertForEnrollment(record: ConnectorInstanceUpsertRecord): Promise<ConnectorInstance | null> {
-      return store.upsert(record);
+      return store.upsert({ ...record, enrollment: true });
     },
   });
 }
@@ -3225,15 +3251,18 @@ export function createPostgresConnectorInstanceStore() {
             [normalized.connectorInstanceId]
           );
           // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
-          // A draft locks what it meets, so the row cannot leave set-up between this read and the write below.
+          // Hold the row through the write so a pause, revocation or draft completion cannot slip between them.
           const met = await client.query<{ connector_instance_id: string; source_binding_json: unknown; status: string }>(
             `SELECT connector_instance_id, source_binding_json, status FROM connector_instances
              WHERE connector_instance_id = $1
                 OR (owner_subject_id = $2 AND connector_id = $3 AND source_kind = $4 AND source_binding_key = $5)
-             ${normalized.status === "draft" ? "FOR UPDATE" : ""}`,
+             ${record.enrollment || normalized.status === "draft" ? "FOR UPDATE" : ""}`,
             [normalized.connectorInstanceId, normalized.ownerSubjectId, normalized.connectorId, normalized.sourceKind, normalized.sourceBindingKey]
           );
           for (const row of met.rows) {
+            if (record.enrollment) {
+              normalized.sourceBindingJson = enrollmentBindingJson(row.status, row.source_binding_json, record.sourceBinding);
+            }
             assertNotRecoveredFragment(row.connector_instance_id, "any", row.source_binding_json);
             // The same rule as the SQLite arm: a draft never replaces a source that has already left set-up.
             if (normalized.status === "draft" && row.status !== "draft") return row.connector_instance_id;
@@ -3285,7 +3314,7 @@ export function createPostgresConnectorInstanceStore() {
                    0
                  ))
                ON CONFLICT(owner_subject_id, connector_id, source_kind, source_binding_key) DO UPDATE SET
-                 display_name = excluded.display_name,
+                 display_name = COALESCE($12, connector_instances.display_name),
                  status = excluded.status,
                  source_binding_json = excluded.source_binding_json,
                  updated_at = excluded.updated_at,
@@ -3303,6 +3332,7 @@ export function createPostgresConnectorInstanceStore() {
                 normalized.createdAt,
                 normalized.updatedAt,
                 normalized.revokedAt,
+                normalized.displayNameOnConflict,
               ]
             );
             await client.query("RELEASE SAVEPOINT upsert_insert_attempt");
@@ -3331,7 +3361,7 @@ export function createPostgresConnectorInstanceStore() {
             }
             await client.query(
               `UPDATE connector_instances SET
-                 display_name = $1,
+                 display_name = COALESCE($1, display_name),
                  status = $2,
                  source_binding_key = $3,
                  source_binding_json = $4::jsonb,
@@ -3339,7 +3369,7 @@ export function createPostgresConnectorInstanceStore() {
                  revoked_at = $6
                WHERE connector_instance_id = $7`,
               [
-                normalized.displayName,
+                normalized.displayNameOnConflict,
                 normalized.status,
                 normalized.sourceBindingKey,
                 normalized.sourceBindingJson,
@@ -3402,7 +3432,7 @@ export function createPostgresConnectorInstanceStore() {
       return withConnectorLifecycleLock(dataDir, connectorId, async () => {
         assertConnectorLifecycleAvailable(dataDir, connectorId);
         return await withConnectorInstanceControlPlaneWrite(normalizeRecord(record).connectorInstanceId, () =>
-          upsertUncoordinated.call(store, record)
+          upsertUncoordinated.call(store, { ...record, enrollment: true })
         );
       });
     },

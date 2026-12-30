@@ -48,7 +48,17 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { __setLocalCollectorProfilesDirectoryForTest } from "../server/local-collector-profiles.ts";
 import { startServer } from "../server/index.ts";
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
-import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { hashCanonicalJson } from "@pdpp/collector-runtime/local-device-envelope";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { BACKENDS, POSTGRES_URL, request, skipUnless } from "./helpers/state-changes-server.ts";
+import { oneShotGate } from "./helpers/lifecycle-race.ts";
+import { __setConnectorInstanceWritePhaseHookForTest } from "../server/connector-instance-write-coordinator.ts";
+import { createPostgresDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
+import { __setEnrollPhaseFaultHookForTest } from "../server/routes/ref-device-exporters.ts";
+import { getSyncState, putSyncState } from "../server/records.ts";
+import { getDb } from "../server/db.ts";
+import { postgresQuery, closePostgresStorage } from "../server/postgres-storage.ts";
+import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const OWNER_SUBJECT_ID = "owner_local";
@@ -94,10 +104,10 @@ async function fetchJson(url: string | URL, opts: RequestInit = {}): Promise<Jso
   return { body, resp, status: resp.status };
 }
 
-async function withServer(fn: (ctx: { asUrl: string; rsUrl: string }) => Promise<void>): Promise<void> {
+async function withServer(fn: (ctx: { asUrl: string; rsUrl: string }) => Promise<void>, databaseUrl?: string): Promise<void> {
   const server = (await startServer({
     asPort: 0,
-    dbPath: ":memory:",
+    ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" as const } : { dbPath: ":memory:" }),
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
@@ -220,6 +230,7 @@ interface IntentNextStep {
   enroll_endpoint?: string;
   enrollment_code?: string;
   expires_at?: string;
+  existing_connections?: { connection_id: string; display_name: string }[];
   kind?: string;
   local_binding_name?: string;
   reason?: string;
@@ -445,7 +456,7 @@ test("owner-agent initiates a local-collector connection and receives a real enr
     assert.ok(body.next_step.enrollment_code, "should mint a single-use enrollment code");
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.match(body.next_step.enroll_endpoint ?? "", /\/_ref\/device-exporters\/enroll$/);
-    assert.equal(body.next_step.local_binding_name, "codex");
+    assert.ok(body.next_step.local_binding_name?.startsWith("codex-"));
     assert.ok(body.next_step.expires_at, "should carry an expiry");
 
     // Audit: succeeded, owner_agent, codex, local_collector, enroll_local_collector.
@@ -589,7 +600,6 @@ test("omitting collection_scope at intent creation defaults the connection to re
   await withServer(async ({ asUrl, rsUrl }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     const intent = (await createIntent(rsUrl, ownerToken, { connector_id: "codex" })).body as IntentResponseBody;
-    assert.equal(intent.next_step?.collection_scope, null);
 
     const enrollResult = await fetchJson(intent.next_step?.enroll_endpoint ?? "", {
       body: JSON.stringify({ enrollment_code: intent.next_step?.enrollment_code }),
@@ -605,6 +615,7 @@ test("omitting collection_scope at intent creation defaults the connection to re
     // Neither the intent NOR the device declared a boundary, so the honest
     // system default applies: recent history, never an implicit full pass.
     // See enrollment-scope-narrowing.ts's resolveEffectiveEnrollmentScope.
+    assert.deepEqual(intent.next_step?.collection_scope, scopeBody.scope);
     assert.ok(scopeBody.scope?.since, "an undeclared enrollment defaults to a recent-history since, not null");
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.match(scopeBody.fingerprint ?? "", /^since=/);
@@ -1189,3 +1200,560 @@ test("owner-agent intent contract exposes the setup-plan next-step vocabulary", 
     "unsupported",
   ]);
 });
+
+async function withPairingServer(backend: (typeof BACKENDS)[number], exercise: (ctx: { asUrl: string; rsUrl: string }) => Promise<void>) {
+  if (backend === "sqlite") return withServer(exercise);
+  assert.ok(POSTGRES_URL);
+  await withTemporaryPostgresDatabase(
+    { closeConnections: closePostgresStorage, connectionString: POSTGRES_URL, databaseName: `pdpp_owner_pairing_${process.pid}` },
+    (databaseUrl) => withServer(exercise, databaseUrl)
+  );
+}
+
+for (const backend of BACKENDS) {
+  test(
+    `${backend}: separate collector accounts keep their records and pairing again targets only the named source`,
+    { skip: skipUnless(backend) },
+    async () => {
+      const exercise = async ({ asUrl, rsUrl }: { asUrl: string; rsUrl: string }) => {
+        const owner = await issueOwnerToken(asUrl);
+        const store =
+          backend === "postgres" ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+        const mint = async (options: Record<string, unknown> = {}) => {
+          const result = await createIntent(rsUrl, owner, { connector_id: "codex", ...options });
+          assert.equal(result.status, 201, JSON.stringify(result.body));
+          const { next_step: step } = result.body as IntentResponseBody;
+          assert.ok(step?.enrollment_code);
+          return step;
+        };
+        const enroll = async (step: IntentNextStep, deviceLabel?: string) => {
+          const result = await request(`${asUrl}/_ref/device-exporters/enroll`, "POST", PROTOCOL_HEADERS, {
+            device_label: deviceLabel,
+            enrollment_code: step.enrollment_code,
+          });
+          assert.equal(result.status, 201, JSON.stringify(result.body));
+          return result.body as {
+            connector_instance_id: string;
+            device_id: string;
+            device_token: string;
+            source_instance_id: string;
+          };
+        };
+
+        const sourceName = async (device: { device_id: string }) => {
+          const response = await request(
+            `${asUrl}/_ref/device-exporters/source-instances?device_id=${device.device_id}`,
+            "GET",
+            {}
+          );
+          assert.equal(response.status, 200);
+          const sources = response.body.data as { display_name: string | null }[];
+          assert.equal(sources.length, 1);
+          return sources[0]?.display_name;
+        };
+
+        const homeCode = await mint({ display_name: "Home" });
+        const home = await enroll(homeCode, "Laptop");
+        const homeId = home.connector_instance_id;
+        const workCode = await mint();
+        const work = await enroll(workCode);
+        const workId = work.connector_instance_id;
+        assert.notEqual(workId, homeId);
+        const homeTarget = { connection_id: homeId, display_name: "Home" };
+        assert.deepEqual(workCode.target, { kind: "new" });
+        assert.deepEqual(workCode.existing_connections, [homeTarget]);
+        assert.equal((await store.get(workId))?.displayName, "Codex");
+        assert.equal(await sourceName(work), "Codex");
+
+        for (const [device, content] of [
+          [home, "personal"],
+          [work, "business"],
+        ] as const) {
+          const records = [
+            {
+              data: { content, id: "same-key" },
+              emitted_at: new Date().toISOString(),
+              record_key: "same-key",
+              stream: "messages",
+            },
+          ];
+          const sent = await request(
+            `${asUrl}/_ref/device-exporters/${device.device_id}/ingest-batches`,
+            "POST",
+            { ...PROTOCOL_HEADERS, Authorization: `Bearer ${device.device_token}` },
+            {
+              batch_id: `batch-${content}`,
+              batch_seq: 1,
+              body_hash: hashCanonicalJson(records),
+              connector_id: "codex",
+              device_id: device.device_id,
+              records,
+              source_instance_id: device.source_instance_id,
+            }
+          );
+          assert.equal(sent.status, 201, JSON.stringify(sent.body));
+        }
+        for (const [id, expected] of [
+          [homeId, "personal"],
+          [workId, "business"],
+        ] as const) {
+          const rows =
+            backend === "postgres"
+              ? (
+                  await postgresQuery<{ content: string }>(
+                    "SELECT record_json->>'content' AS content FROM records WHERE connector_instance_id = $1",
+                    [id]
+                  )
+                ).rows
+              : (getDb()
+                  .prepare(
+                    "SELECT json_extract(record_json, '$.content') AS content FROM records WHERE connector_instance_id = ?"
+                  )
+                  .all(id) as { content: string }[]);
+          assert.deepEqual(
+            rows.map((row) => row.content),
+            [expected]
+          );
+        }
+
+        const retry = await enroll(workCode, "Replacement");
+        assert.equal(retry.connector_instance_id, workId);
+        assert.equal(retry.device_id, work.device_id);
+        const resume = await mint({ connection_id: homeId });
+        assert.deepEqual(resume.target, { kind: "existing", ...homeTarget });
+        assert.equal((await enroll(resume, "Laptop")).connector_instance_id, homeId);
+        assert.equal((await store.get(homeId))?.displayName, "Home");
+        const renamed = await mint({ connection_id: homeId, display_name: "Personal" });
+        assert.equal((await enroll(renamed, "Laptop")).connector_instance_id, homeId);
+        assert.equal((await store.get(homeId))?.displayName, "Personal");
+
+        const repair = await request(
+          `${asUrl}/_ref/device-exporters/enrollment-codes`,
+          "POST",
+          {},
+          { connector_instance_id: homeId }
+        );
+        assert.equal(repair.status, 201);
+        const repaired = await enroll(repair.body, "Replacement");
+        assert.equal(repaired.connector_instance_id, homeId);
+        assert.equal(await sourceName(repaired), "Personal");
+        assert.notEqual(repaired.device_id, home.device_id);
+        const originalDeviceState = await request(
+          `${asUrl}/_ref/device-exporters/${home.device_id}/source-instances/${home.source_instance_id}/state`,
+          "GET",
+          { ...PROTOCOL_HEADERS, Authorization: `Bearer ${home.device_token}` }
+        );
+        assert.equal(originalDeviceState.status, 200, "the older device keeps its own credential");
+        assert.equal((await store.get(homeId))?.displayName, "Personal");
+        assert.equal((await store.listByOwner(OWNER_SUBJECT_ID)).length, 2);
+
+        const wrong = await createIntent(rsUrl, owner, { connection_id: homeId, connector_id: "claude-code" });
+        assert.equal(wrong.status, 400);
+        for (const connection_id of ["", 7, null]) {
+          assert.equal((await createIntent(rsUrl, owner, { connection_id, connector_id: "codex" })).status, 400);
+        }
+        await store.upsert({
+          connectorId: "codex",
+          connectorInstanceId: "cin_foreign",
+          createdAt: NOW,
+          displayName: "Private",
+          ownerSubjectId: "someone_else",
+          sourceBinding: { kind: "local_device", local_binding_name: "foreign" },
+          sourceBindingKey: "foreign",
+          sourceKind: "local_device",
+          status: "active",
+          updatedAt: NOW,
+        });
+        const missing = await createIntent(rsUrl, owner, { connection_id: "cin_missing", connector_id: "codex" });
+        const foreign = await createIntent(rsUrl, owner, { connection_id: "cin_foreign", connector_id: "codex" });
+        assert.equal(missing.status, 404);
+        assert.equal(foreign.status, 404);
+        const errorWithoutRequestId = (result: JsonResult) => ({
+          ...(result.body as IntentResponseBody).error,
+          request_id: undefined,
+        });
+        assert.deepEqual(errorWithoutRequestId(foreign), errorWithoutRequestId(missing));
+
+        const interrupted = await mint();
+        assert.deepEqual(
+          interrupted.existing_connections?.map((row) => row.connection_id).sort(),
+          [homeId, workId].sort()
+        );
+        __setEnrollPhaseFaultHookForTest((point) => {
+          if (point === "after_identity_before_consume") throw new Error("interrupted");
+        });
+        try {
+          const failed = await request(`${asUrl}/_ref/device-exporters/enroll`, "POST", PROTOCOL_HEADERS, {
+            device_label: "Office",
+            enrollment_code: interrupted.enrollment_code,
+          });
+          assert.equal(failed.status, 500);
+        } finally {
+          __setEnrollPhaseFaultHookForTest(null);
+        }
+        const recovered = await enroll(interrupted, "Other label");
+        assert.equal((await store.get(recovered.connector_instance_id))?.displayName, "Office");
+        assert.equal((await store.listByOwner(OWNER_SUBJECT_ID)).length, 3);
+
+        const removedId = recovered.connector_instance_id;
+        const removed = await request(`${rsUrl}/v1/owner/connections/${removedId}`, "DELETE", {
+          Authorization: `Bearer ${owner}`,
+        });
+        assert.equal(removed.status, 200, JSON.stringify(removed.body));
+        const deleted = await createIntent(rsUrl, owner, { connection_id: removedId, connector_id: "codex" });
+        assert.equal(deleted.status, 404);
+        const replacement = await enroll(await mint());
+        assert.notEqual(replacement.connector_instance_id, removedId);
+        assert.equal(await store.get(removedId), null);
+        assert.equal((await store.listByOwner(OWNER_SUBJECT_ID)).length, 3);
+
+        await store.updateStatus(workId, { status: "revoked", revokedAt: NOW, updatedAt: NOW });
+        const inactive = await createIntent(rsUrl, owner, { connection_id: workId, connector_id: "codex" });
+        assert.equal(inactive.status, 409);
+        assert.equal(
+          (await mint()).existing_connections?.some((row) => row.connection_id === workId),
+          false
+        );
+        await store.upsert({
+          connectorId: "codex",
+          connectorInstanceId: "cin_no_device",
+          createdAt: NOW,
+          displayName: "No device",
+          ownerSubjectId: OWNER_SUBJECT_ID,
+          sourceBinding: {},
+          sourceBindingKey: "no-device",
+          sourceKind: "account",
+          status: "active",
+          updatedAt: NOW,
+        });
+        const unbound = await createIntent(rsUrl, owner, { connection_id: "cin_no_device", connector_id: "codex" });
+        assert.equal(unbound.status, 409);
+      };
+      await withPairingServer(backend, exercise);
+    }
+  );
+
+  test(`${backend}: pairing again respects current source settings`, { skip: skipUnless(backend) }, async (t) => {
+    await withPairingServer(backend, async ({ asUrl, rsUrl }) => {
+      const owner = await issueOwnerToken(asUrl);
+      const store = backend === "postgres" ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+      const mint = async (options: Record<string, unknown> = {}) => {
+        const response = await createIntent(rsUrl, owner, { connector_id: "codex", ...options });
+        assert.equal(response.status, 201);
+        const step = (response.body as IntentResponseBody).next_step;
+        assert.ok(step?.enrollment_code);
+        return step;
+      };
+      const exchange = (step: IntentNextStep, extra: Record<string, unknown> = {}) =>
+        request(`${asUrl}/_ref/device-exporters/enroll`, "POST", PROTOCOL_HEADERS, { enrollment_code: step.enrollment_code, ...extra });
+      const pair = async (step: IntentNextStep, extra: Record<string, unknown> = {}) => {
+        const response = await exchange(step, extra);
+        assert.equal(response.status, 201, JSON.stringify(response.body));
+        return String(response.body.connector_instance_id);
+      };
+      const project = { source_roots: ["/projects/work"] };
+      for (const limit of [project, null]) {
+        await t.test(`keep ${limit ? "one project" : "all history"} and reading place`, async () => {
+          const id = await pair(await mint(), { collection_scope: limit });
+          const target = { connector_id: "codex", connector_instance_id: id };
+          await putSyncState(target, { messages: { cursor: 42 } });
+          const before = await getSyncState(target, { withVersion: true });
+          const resume = await mint({ connection_id: id });
+          assert.equal(await pair(resume), id);
+          assert.deepEqual(await getSyncState(target, { withVersion: true }), before);
+          assert.deepEqual(resume.collection_scope, limit);
+          const raw = await request(`${asUrl}/_ref/device-exporters/enrollment-codes`, "POST", {}, { connector_instance_id: id });
+          assert.equal(raw.status, 201);
+          assert.deepEqual(raw.body.collection_scope, limit);
+          assert.equal(await pair(raw.body), id);
+          assert.deepEqual(await getSyncState(target, { withVersion: true }), before);
+        });
+      }
+      const snapshot = async (id: string) => {
+        const rows = async (sql: string): Promise<Record<string, unknown>[]> =>
+          backend === "postgres" ? (await postgresQuery(sql)).rows : getDb().prepare(sql).all() as Record<string, unknown>[];
+        return {
+          source: await store.get(id),
+          devices: await rows("SELECT * FROM device_exporters ORDER BY device_id"),
+          links: await rows("SELECT * FROM device_source_instances ORDER BY source_instance_id"),
+          credentials: await rows("SELECT * FROM device_ingest_credentials ORDER BY credential_id"),
+          codes: await rows("SELECT * FROM device_enrollment_codes ORDER BY enrollment_code_id"),
+          state: await getSyncState({ connector_id: "codex", connector_instance_id: id }, { withVersion: true }),
+        };
+      };
+      const useLegacyKey = async (id: string) => {
+        const sql = "UPDATE connector_instances SET source_binding_key = 'legacy-key' WHERE connector_instance_id = ";
+        if (backend === "postgres") await postgresQuery(sql + "$1", [id]);
+        else getDb().prepare(sql + "?").run(id);
+      };
+      await t.test("a deleted legacy binding refuses repair before creating a device", async () => {
+        const id = await pair(await mint());
+        await useLegacyKey(id);
+        const resume = await mint({ connection_id: id });
+        const removed = await request(`${rsUrl}/v1/owner/connections/${id}`, "DELETE", { Authorization: `Bearer ${owner}` });
+        assert.equal(removed.status, 200);
+        const before = await snapshot(id);
+        const denied = await exchange(resume);
+        assert.equal(denied.status, 409);
+        assert.match(JSON.stringify(denied.body), /connection_tombstoned/);
+        assert.deepEqual(await snapshot(id), before);
+      });
+      await t.test("a repair checks the saved limit before migrating a legacy binding key", async () => {
+        const id = await pair(await mint(), { collection_scope: project });
+        const originalKey = (await store.get(id))?.sourceBindingKey;
+        await useLegacyKey(id);
+        const resume = await mint({ connection_id: id });
+        const before = await snapshot(id);
+        assert.equal((await exchange(resume, { collection_scope: null })).status, 400);
+        assert.deepEqual(await snapshot(id), before);
+        assert.equal(await pair(resume), id);
+        assert.equal((await store.get(id))?.sourceBindingKey, originalKey);
+      });
+      await t.test("a repair can narrow a saved limit but only the owner can widen it", async () => {
+        const id = await pair(await mint());
+        const scope = async () => ((await getCollectionScope(rsUrl, owner, id)).body as CollectionScopeBody).scope;
+        const pending = await mint({ connection_id: id });
+        await pair(await mint({ connection_id: id, collection_scope: project }));
+        assert.deepEqual(await scope(), project);
+        await pair(pending);
+        assert.deepEqual(await scope(), project, "a code without a limit respects changes made since it was issued");
+        const restricted = await mint({ connection_id: id, display_name: "Changed" });
+        const before = await snapshot(id);
+        for (const limit of [null, { source_roots: ["/projects"] }]) {
+          const denied = await exchange(restricted, { collection_scope: limit });
+          assert.equal(denied.status, 400);
+          assert.match(JSON.stringify(denied.body), /only narrow/);
+          assert.deepEqual(await snapshot(id), before);
+        }
+        const narrow = { source_roots: ["/projects/work/sub"] };
+        await pair(restricted, { collection_scope: narrow });
+        assert.deepEqual(await scope(), narrow);
+        await pair(await mint({ connection_id: id, collection_scope: null }), { collection_scope: null });
+        assert.equal(await scope(), null);
+        await pair(await mint({ connection_id: id }), { collection_scope: project });
+        assert.deepEqual(await scope(), project);
+        await pair(await mint({ connection_id: id, collection_scope: null }));
+        assert.equal(await scope(), null);
+      });
+      await t.test("pairing updates the device without discarding the scheduler decision", async () => {
+        const id = await pair(await mint());
+        await store.updateStatus(id, {
+          status: "active", updatedAt: NOW, revokedAt: null, sourceBindingPatch: { auto_enroll_skip_reason: "disabled" },
+        });
+        const before = (await store.get(id))?.sourceBinding as Record<string, unknown>;
+        assert.equal(await pair(await mint({ connection_id: id })), id);
+        const after = (await store.get(id))?.sourceBinding as Record<string, unknown>;
+        assert.notEqual(after?.device_id, before?.device_id);
+        assert.equal(after?.auto_enroll_skip_reason, "disabled");
+      });
+      if (backend === "postgres") {
+        // Only this test uses this database. Release the lock holder as soon as the other
+        // transaction is queued behind it, without guessing when a request reached PostgreSQL.
+        const blocked = async () => {
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline) {
+            const result = await postgresQuery(
+              "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+            );
+            if (result.rowCount) return;
+          }
+          assert.fail("the competing transaction never reached its lock");
+        };
+        await t.test("a retry during first pairing cannot deadlock spending the same code", async () => {
+          const code = await mint();
+          const first = oneShotGate();
+          const retry = oneShotGate();
+          let firstArrival = true;
+          __setEnrollPhaseFaultHookForTest((point) => {
+            if (point !== "after_rotation_before_consume") return;
+            const gate = firstArrival ? first : retry;
+            firstArrival = false;
+            return gate.park();
+          });
+          const a = exchange(code);
+          let b: ReturnType<typeof exchange> | undefined;
+          try {
+            await Promise.race([first.entered, a.then(() => assert.fail("first pairing missed the gate"))]);
+            b = exchange(code);
+            await Promise.race([retry.entered, b.then(() => assert.fail("retry missed the gate"))]);
+            // The retry holds the source and device. Let the first attempt enter its
+            // code claim, then let the retry finish while that claim is blocked.
+            first.release();
+            await blocked();
+            retry.release();
+            const answers = await Promise.all([a, b]);
+            const successes = answers.filter(({ status }) => status === 201);
+            assert.ok(successes.length > 0);
+            for (const answer of answers) {
+              if (answer.status !== 201) {
+                assert.equal(answer.status, 409, JSON.stringify(answer.body));
+                assert.match(JSON.stringify(answer.body), /consumed by another device/);
+              }
+            }
+            const sources = await postgresQuery(
+              "SELECT connector_instance_id FROM connector_instances WHERE source_binding_json->>'local_binding_name' = $1",
+              [code.local_binding_name]
+            );
+            assert.equal(sources.rowCount, 1);
+            const heartbeats = await Promise.all(successes.map(({ body }) => {
+              assert.equal(body.connector_instance_id, sources.rows[0]?.connector_instance_id);
+              return request(`${asUrl}/_ref/device-exporters/${body.device_id}/heartbeat`, "POST",
+                { Authorization: `Bearer ${body.device_token}`, ...PROTOCOL_HEADERS }, { status: "healthy" });
+            }));
+            assert.equal(heartbeats.filter(({ status }) => status === 200).length, 1);
+            const active = await postgresQuery(
+              `SELECT 1 FROM device_ingest_credentials c JOIN device_source_instances s USING (device_id)
+                WHERE s.connector_instance_id = $1 AND c.status = 'active'`, [sources.rows[0]?.connector_instance_id]
+            );
+            assert.equal(active.rowCount, 1);
+          } finally {
+            first.release();
+            retry.release();
+            __setEnrollPhaseFaultHookForTest(null);
+            await Promise.allSettled([a, b]);
+          }
+        });
+        for (const action of ["pause", "delete", "revoke device"] as const) {
+          await t.test(`retrying a partial pairing serializes with ${action}`, async () => {
+            const code = await mint();
+            __setEnrollPhaseFaultHookForTest((point) => {
+              if (point === "after_rotation_before_consume") throw new Error("interrupt first pairing");
+            });
+            try {
+              assert.equal((await exchange(code)).status, 500);
+            } finally {
+              __setEnrollPhaseFaultHookForTest(null);
+            }
+            const { rows: [link] } = await postgresQuery(
+              "SELECT connector_instance_id, device_id FROM device_source_instances WHERE local_binding_id = $1",
+              [code.local_binding_name]
+            );
+            assert.ok(link);
+            const id = String(link.connector_instance_id);
+            const deleting = oneShotGate();
+            deleting.release();
+            let writer: Promise<unknown> | undefined;
+            __setEnrollPhaseFaultHookForTest(async (point) => {
+              if (point !== "after_device") return;
+              if (action === "delete") {
+                // The in-process source gate comes before the delete transaction.
+                __setConnectorInstanceWritePhaseHookForTest((phase, context) => {
+                  if (phase === "before_key_acquire" && context.connectorInstanceId === id) void deleting.park();
+                });
+                writer = request(`${rsUrl}/v1/owner/connections/${id}`, "DELETE", { Authorization: `Bearer ${owner}` })
+                  .then((answer) => assert.equal(answer.status, 200));
+                await Promise.race([deleting.entered, writer]);
+              } else {
+                writer = action === "pause"
+                  ? createPostgresConnectorInstanceStore().updateStatus(id, { status: "paused", updatedAt: NOW, revokedAt: null })
+                  : createPostgresDeviceExporterStore().revokeDevice(String(link.device_id), NOW);
+                await Promise.race([blocked(), writer.then(() => assert.fail("writer bypassed the source lock"))]);
+              }
+            });
+            try {
+              const result = await exchange(code);
+              assert.ok(writer);
+              await writer;
+              assert.equal(result.status, 201, JSON.stringify(result.body));
+              assert.equal((await store.get(id))?.status, action === "delete" ? undefined : action === "pause" ? "paused" : "revoked");
+            } finally {
+              __setConnectorInstanceWritePhaseHookForTest(null);
+              __setEnrollPhaseFaultHookForTest(null);
+            }
+          });
+        }
+      }
+      const phases = [
+        "after_device", "after_binding", "after_identity_before_consume", "after_rotation_before_consume", "after_scope", "after_consume",
+      ];
+      for (const point of phases) {
+        for (const status of ["paused", "revoked", "deleted"] as const) {
+          await t.test(`a repair interrupted at ${point} leaves no writes when the source is ${status}`, async () => {
+            const id = await pair(await mint());
+            const resume = await mint({ connection_id: id, display_name: "Changed", collection_scope: project });
+            await putSyncState({ connector_id: "codex", connector_instance_id: id }, { messages: { cursor: 42 } });
+            const before = await snapshot(id);
+            const changeSource = async () => {
+              if (status === "deleted") {
+                const removed = await request(`${rsUrl}/v1/owner/connections/${id}`, "DELETE", { Authorization: `Bearer ${owner}` });
+                assert.equal(removed.status, 200);
+              } else {
+                await store.updateStatus(id, { status, updatedAt: NOW, revokedAt: status === "revoked" ? NOW : null });
+              }
+            };
+            let ownerChange: Promise<void> | undefined;
+            __setEnrollPhaseFaultHookForTest((step) => {
+              if (step !== point) return;
+              // SQLite runs the queued owner command as soon as its synchronous writer releases the lock.
+              // Postgres can issue the command on another connection while the repair still owns the row.
+              ownerChange = backend === "sqlite" ? Promise.resolve().then(changeSource) : changeSource();
+              throw new Error("interrupted");
+            });
+            try {
+              assert.equal((await exchange(resume)).status, 500);
+              assert.ok(ownerChange);
+              await ownerChange;
+            } finally {
+              __setEnrollPhaseFaultHookForTest(null);
+            }
+            const after = await snapshot(id);
+            assert.deepEqual(after.devices, before.devices);
+            assert.deepEqual(after.credentials, before.credentials);
+            assert.deepEqual(after.codes, before.codes);
+            if (status === "deleted") {
+              assert.equal(after.source, null);
+              assert.deepEqual(after.state.state, {});
+              assert.deepEqual(after.links, before.links.map((row, index) =>
+                row.connector_instance_id === id ? { ...row, connector_instance_id: null, updated_at: after.links[index]?.updated_at } : row));
+            } else {
+              assert.equal(after.source?.status, status);
+              assert.equal(after.source?.displayName, before.source?.displayName);
+              assert.deepEqual(after.links, before.links);
+              assert.deepEqual(after.state, before.state);
+              assert.deepEqual(after.source?.sourceBinding, {
+                ...(before.source?.sourceBinding as Record<string, unknown>),
+                ...(status === "revoked" ? { revocation_reason: "connection_revoked" } : {}),
+              });
+            }
+            assert.equal((await exchange(resume)).status, 409);
+            assert.deepEqual(await snapshot(id), after);
+            if (status === "paused") {
+              await store.updateStatus(id, { status: "active", updatedAt: NOW, revokedAt: null });
+              assert.equal(await pair(resume), id);
+            }
+          });
+        }
+      }
+      for (const status of ["paused", "revoked", "deleted"] as const) {
+        await t.test(`code issued before source was ${status} cannot reactivate it`, async () => {
+          const first = await mint();
+          const id = await pair(first);
+          const resume = await mint({ connection_id: id, display_name: "Changed" });
+          const raw = await request(`${asUrl}/_ref/device-exporters/enrollment-codes`, "POST", {}, {
+            connector_id: "codex", local_binding_name: first.local_binding_name,
+          });
+          assert.equal(raw.status, 201);
+          if (status === "deleted") {
+            const removed = await request(`${rsUrl}/v1/owner/connections/${id}`, "DELETE", { Authorization: `Bearer ${owner}` });
+            assert.equal(removed.status, 200);
+          } else {
+            await store.updateStatus(id, { status, updatedAt: NOW, revokedAt: status === "revoked" ? NOW : null });
+          }
+          const before = await store.get(id);
+          for (const code of [resume, raw.body]) {
+            const denied = await exchange(code);
+            assert.equal(denied.status, 409);
+            assert.deepEqual(await store.get(id), before);
+          }
+          if (status === "paused") {
+            assert.equal(await pair(first), id, "a used code still retries on the original device");
+            assert.equal((await store.get(id))?.status, "paused");
+            await store.updateStatus(id, { status: "active", updatedAt: NOW, revokedAt: null });
+            assert.equal(await pair(resume), id);
+            assert.equal(await pair(raw.body), id);
+          }
+        });
+      }
+    });
+  });
+}

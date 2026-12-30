@@ -33,7 +33,7 @@ import {
   type StateChangesPart,
 } from "@pdpp/collector-runtime/state-changes";
 import { CONDITIONAL_RECORDS_CAPABILITY } from "@pdpp/connector-protocol/connector-runtime-protocol";
-import type { CollectionScope } from "@pdpp/reference-contract/evidence";
+import type { CollectionScope, DeviceScopeRequest } from "@pdpp/reference-contract/evidence";
 import { storableRecord } from "../../lib/storable-text.ts";
 import {
   handleLocalDeviceRunStart,
@@ -43,7 +43,9 @@ import {
 } from "../../operations/local-device-terminal-collection.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
-import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
+import { displayNameForConnector } from "../connection-setup-plan.ts";
+import { assertActiveEnrollmentTarget, type EnrollmentConnection, EnrollmentTargetInactiveError, resolveOwnedEnrollmentTarget } from "../enrollment-target.ts";
+import { parseDeviceScopeRequest, previewEnrollmentScope, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
 import { resolveRunSettings, RunConfigBlockedError } from "../connector-run-config.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
@@ -52,6 +54,8 @@ import type { PinnedLocalCollectorManifestResult } from "../local-collector-prof
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { StateChangedError, type StateChangesAnswer } from "../stores/connector-state-changes.ts";
+import { EnrollmentScopeError, type ResumeEnrollment } from "../stores/resume-enrollment.ts";
+import { makeConnectorInstanceId, throwDeletedBinding } from "../stores/connector-instance-store.ts";
 import { type StateWriteClaim, StateWriteNotClaimedError } from "../stores/connector-state-store.ts";
 import { normalizePrimaryKey, recordIdentityError } from "../record-expand-helpers.ts";
 import {
@@ -230,17 +234,9 @@ interface SourceInstanceRow {
   readonly updatedAt: string;
 }
 
-interface ConnectorInstanceRow {
-  readonly connectorId: string;
-  readonly connectorInstanceId: string;
-  readonly ownerSubjectId: string;
-  /** The stored `{kind, local_binding_name, device_id, source_instance_id}`
-   *  identity this connection was minted from. Only the first two are stable
-   *  per binding; the device/source ids are per-enrollment. */
-  readonly sourceBinding?: unknown;
+interface ConnectorInstanceRow extends EnrollmentConnection {
   readonly sourceBindingKey?: string | null;
   readonly sourceKind?: string | null;
-  readonly status: string;
 }
 
 interface BatchOutcomeRow {
@@ -344,6 +340,7 @@ interface DeviceExporterStore {
   }) => Promise<BatchOutcomeRow>;
   findCredentialByTokenHash: (hash: string) => Promise<CredentialRow | null>;
   findEnrollmentByCodeHash: (hash: string) => Promise<{
+    createdAt: string;
     enrollmentCodeId: string;
     ownerSubjectId: string;
     connectorId: string;
@@ -462,7 +459,15 @@ interface DeviceExporterStore {
 }
 
 interface ConnectorInstanceStore {
+  getForOwner: (id: string, owner: string) => Promise<ConnectorInstanceRow | null>;
   get: (connectorInstanceId: string) => Promise<ConnectorInstanceRow | null>;
+  getTombstoneByConnectionId: (id: string) => Promise<unknown>;
+  getTombstoneByBinding: (params: {
+    ownerSubjectId: string;
+    connectorId: string;
+    sourceKind: string;
+    sourceBindingKey: string;
+  }) => Promise<unknown>;
   getByBinding: (params: {
     ownerSubjectId: string;
     connectorId: string;
@@ -486,6 +491,7 @@ interface ConnectorInstanceStore {
     updatedAt: string;
   }) => Promise<ConnectorInstanceRow>;
   upsertForEnrollment: (params: {
+    displayNameOnConflict: string | null;
     ownerSubjectId: string;
     connectorId: string;
     displayName: string;
@@ -527,6 +533,7 @@ interface ConnectorDetailGapStore {
 }
 
 export interface MountRefDeviceExportersContext {
+  resumeEnrollment: (input: ResumeEnrollment) => { deviceId: string; sourceInstanceId: string } | Promise<{ deviceId: string; sourceInstanceId: string }>;
   acceptedCollectorProtocolVersions: readonly string[];
 
   // Canonical key resolution
@@ -580,6 +587,7 @@ export interface MountRefDeviceExportersContext {
   ) => RegisteredCollectionProfileRelease | null;
   getDefaultConnectorDetailGapStore: () => ConnectorDetailGapStore;
   getOwnerSubjectId: (req: unknown) => string;
+  ownerPersonScope: (req: unknown) => PersonScope;
   /** The person signed in on this request, or null when it carries no sign-in (a device presenting only its code). */
   readSignedInPerson: (req: unknown) => Promise<string | null>;
   getSemanticCapabilityIdentity: () => string;
@@ -714,18 +722,22 @@ function assertPinUsable(pin: PinnedLocalCollectorManifestResult): void {
 // signal. Throws `SourceKindResolutionError` (mapped to 400 by `handleError`)
 // when the source kind cannot be resolved or a requested kind contradicts the
 // manifest. See add-browser-collector-enrollment-primitive design Decision 2.
-async function resolveEnrollmentSourceKind(
+async function resolveEnrollmentSource(
   ctx: MountRefDeviceExportersContext,
   connectorKey: string,
   localResult: PinnedLocalCollectorManifestResult,
   requestedSourceKind?: string | null
-): Promise<EnrolledSourceKind> {
+): Promise<{ connectorName: string; sourceKind: EnrolledSourceKind }> {
   assertPinUsable(localResult);
   const manifest = localResult.kind === "verified" ? localResult.manifest : await ctx.getConnectorManifest(connectorKey);
-  return resolveEnrolledSourceKind({ connectorId: connectorKey, manifest, requestedSourceKind });
+  return {
+    connectorName: displayNameForConnector(connectorKey, manifest),
+    sourceKind: resolveEnrolledSourceKind({ connectorId: connectorKey, manifest, requestedSourceKind }),
+  };
 }
 
 interface ReEnrollableEnrollment {
+  createdAt: string;
   collectionScope?: { since?: string; source_roots?: string[] } | null;
   connectorId: string;
   consumedAt: string | null;
@@ -854,6 +866,14 @@ async function handleIdempotentReEnroll(
 // enroll path should not reach the writer fence at all; this is defense-in-depth.
 // See decouple-device-enrollment-from-ingest-writer-admission design D3.
 function respondEnrollError(ctx: MountRefDeviceExportersContext, res: RouteResponse, err: unknown): void {
+  if (err instanceof EnrollmentScopeError) {
+    ctx.pdppError(res, 400, "invalid_request", err.message, "collection_scope");
+    return;
+  }
+  if (err instanceof EnrollmentTargetInactiveError) {
+    ctx.pdppError(res, 409, "invalid_request", err.message, "enrollment_code");
+    return;
+  }
   if ((err as { code?: unknown } | null)?.code === "local_collector_profile_repair_required") {
     ctx.pdppError(res, 409, "local_collector_profile_repair_required", (err as Error).message, "connector_id");
     return;
@@ -924,16 +944,12 @@ async function performFirstEnrollment(
   enrollment: ReEnrollableEnrollment,
   now: Date,
   effectiveScope: CollectionScope | null,
+  deviceScope: DeviceScopeRequest,
   pin: PinnedLocalCollectorManifestResult
 ): Promise<void> {
   const collectorProtocolVersion = ctx.readCollectorProtocolHeader(req.headers);
   const candidateDeviceId = ctx.generateSpineId("dexp");
   const candidateSourceInstanceId = ctx.generateSpineId("dsrc");
-  const displayName =
-    typeof body.device_label === "string" && (body.device_label as string).trim()
-      ? (body.device_label as string).trim()
-      : enrollment.displayName || enrollment.localBindingId;
-
   // Canonicalize connector id at the enroll boundary. See
   // canonicalize-connector-keys design Decision 7. Resolved BEFORE the
   // locked resolveOrCreateEnrollmentDevice call so the orphan lookup/create
@@ -955,14 +971,66 @@ async function performFirstEnrollment(
   // adopted by a browser-collector enrollment sharing the same
   // owner/connector/binding, since the identity decision would have no way
   // to distinguish them.
-  const sourceKind = await resolveEnrollmentSourceKind(ctx, enrollConnectorKey, pin);
+  const { connectorName, sourceKind } = await resolveEnrollmentSource(ctx, enrollConnectorKey, pin);
+  const deviceLabel = typeof body.device_label === "string" ? body.device_label.trim() : "";
+  const deviceName = deviceLabel || enrollment.displayName || connectorName;
 
+  const instances = ctx.createRequestConnectorInstanceStore();
+  const sourceBindingKey = ctx.makeConnectorInstanceSourceBindingKey(
+    deviceExporterSourceBindingIdentity(enrollment.localBindingId, sourceKind)
+  );
+  // Avoid allocating a device for a paused or ended source. The write checks again under lock.
+  const binding = { connectorId: enrollConnectorKey, ownerSubjectId: enrollment.ownerSubjectId, sourceBindingKey, sourceKind };
+  const person = personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner");
+  let existing = await instances.getByBinding(binding);
+  if (!existing) {
+    // D8: a completed binding or its tombstone may still have the old key. The locked
+    // repair proves the owner, connector, kind and local name match before migrating it.
+    const id = makeConnectorInstanceId(binding);
+    existing = await instances.getForOwner(id, binding.ownerSubjectId);
+    if (!existing && (await instances.getTombstoneByConnectionId(id) || await instances.getTombstoneByBinding(binding))) {
+      throwDeletedBinding(binding);
+    }
+  }
+  if (existing) {
+    assertActiveEnrollmentTarget(existing.status);
+    const deviceToken = ctx.generateReferenceSecret("ldt", 32);
+    const { connectorInstanceId } = existing;
+    try {
+      const device = await ctx.resumeEnrollment({
+        candidateDeviceId, candidateSourceInstanceId, collectorProtocolVersion, connectorInstanceId,
+        connectorId: enrollConnectorKey, localBindingId: enrollment.localBindingId, sourceBindingKey, sourceKind,
+        credentialId: ctx.generateSpineId("dcred"), tokenHash: ctx.hashDeviceSecret(deviceToken),
+        person,
+        displayName: deviceName, rename: enrollment.displayName, enrollmentCodeId: enrollment.enrollmentCodeId,
+        codeScope: enrollment.collectionScope ?? null, deviceScope, createdAt: enrollment.createdAt,
+        now: now.toISOString(), fault: enrollPhaseFaultHook,
+      });
+      res.status(201).json({
+        connector_id: enrollConnectorKey,
+        connector_instance_id: connectorInstanceId,
+        device_id: device.deviceId,
+        device_token: deviceToken,
+        local_binding_name: enrollment.localBindingId,
+        object: "device_exporter_enrollment",
+        source_instance_id: device.sourceInstanceId,
+      });
+    } catch (error) {
+      if (error instanceof EnrollmentTargetInactiveError && await instances.getTombstoneByConnectionId(connectorInstanceId)) {
+        throwDeletedBinding(binding);
+      }
+      if (!(error instanceof StateWriteNotClaimedError)) throw error;
+      ctx.pdppError(res, 409, "invalid_request", "Enrollment code was consumed by another device", "enrollment_code");
+    }
+    return;
+  }
+  const initializeScopeOnly = enrollment.collectionScope == null && deviceScope.kind === "unspecified";
   const resolved = await ctx.deviceExporterStore.resolveOrCreateEnrollmentDevice({
     candidateDeviceId,
     candidateSourceInstanceId,
     collectorProtocolVersion,
     connectorId: enrollConnectorKey,
-    displayName,
+    displayName: deviceName,
     localBindingId: enrollment.localBindingId,
     now: now.toISOString(),
     ownerSubjectId: enrollment.ownerSubjectId,
@@ -973,12 +1041,13 @@ async function performFirstEnrollment(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const sourceInstanceId = resolved.sourceInstanceId;
 
-  await ctx.ensureReferenceConnectorCatalogEntry(enrollConnectorKey, enrollment.displayName || displayName, pin);
-  const sourceBindingIdentity = deviceExporterSourceBindingIdentity(enrollment.localBindingId, sourceKind);
-  const connectorInstance = await ctx.createRequestConnectorInstanceStore().upsertForEnrollment({
+  await ctx.ensureReferenceConnectorCatalogEntry(enrollConnectorKey, connectorName, pin);
+  const connectorInstance = await instances.upsertForEnrollment({
     connectorId: enrollConnectorKey,
     createdAt: now.toISOString(),
-    displayName,
+    displayName: enrollment.displayName ?? deviceName,
+    // A device label can name a new source. Only the owner can rename an existing one.
+    displayNameOnConflict: enrollment.displayName,
     ownerSubjectId: enrollment.ownerSubjectId,
     sourceBinding: {
       device_id: deviceId,
@@ -986,7 +1055,7 @@ async function performFirstEnrollment(
       local_binding_name: enrollment.localBindingId,
       source_instance_id: sourceInstanceId,
     },
-    sourceBindingKey: ctx.makeConnectorInstanceSourceBindingKey(sourceBindingIdentity),
+    sourceBindingKey,
     sourceKind,
     status: "active",
     updatedAt: now.toISOString(),
@@ -996,7 +1065,7 @@ async function performFirstEnrollment(
     connectorInstanceId: connectorInstance.connectorInstanceId,
     createdAt: now.toISOString(),
     deviceId,
-    displayName: enrollment.displayName,
+    displayName: connectorInstance.displayName,
     localBindingId: enrollment.localBindingId,
     sourceInstanceId,
     sourceKind,
@@ -1042,27 +1111,21 @@ async function performFirstEnrollment(
   // never installs this hook.
   await maybeEnrollPhaseFault("after_rotation_before_consume");
 
-  // Apply the EFFECTIVE boundary the route already resolved (server-declared
-  // narrowed-or-honored by the device's request, or the honest recent-history
-  // default when neither side declared anything — see
-  // `enrollment-scope-narrowing.ts`/`resolveEffectiveEnrollmentScope`). This
-  // is the FIRST write to `connector_state.$collection_scope` for this
-  // connection, so there is no prior proof to declassify — unlike
-  // `owner-connection-collection-scope.ts`'s PUT handler, which changes an
-  // already-declared boundary. `effectiveScope: null` is itself a real,
-  // deliberate declaration (an explicit full pass), written the same way as
-  // any other boundary — never left unwritten, which is why this call is
-  // unconditional rather than gated on truthiness.
+  // With no declaration, initialize only a missing scope. The state transaction checks
+  // for an existing envelope (including an explicit full pass) before it touches cursors.
   const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
   const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
   //
   // The code is spent in the same transaction. Of two computers that present one code at the same time, only the one
   // that gets the source says how far back it collects; and a code is never spent without that boundary stored.
   const consumed = await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, {
-    claim: ctx.deviceExporterStore.enrollmentCodeClaim(enrollment.enrollmentCodeId, deviceId, now.toISOString()),
+    claim: {
+      ...ctx.deviceExporterStore.enrollmentCodeClaim(enrollment.enrollmentCodeId, deviceId, now.toISOString()),
+      enrollmentScope: initializeScopeOnly ? "initialize" : "declare",
+    },
     grantId: null,
     // The person who made the enrollment code this device presented.
-    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
+    person,
   }).then(
     () => true,
     (err: unknown) => {
@@ -1151,7 +1214,7 @@ function extractManifestMaximumStalenessSeconds(manifest: unknown): number | nul
 }
 
 // Resolve the manifest-declared maximum-staleness window (seconds) for a
-// connector key, mirroring `resolveEnrollmentSourceKind`'s resolution order:
+// connector key, mirroring `resolveEnrollmentSource`'s resolution order:
 // the local-collector catalog first (claude-code/codex), then a registered
 // connector manifest. Returns `null` when no manifest resolves or the manifest
 // declares no positive `maximum_staleness_seconds`, so the caller can keep an
@@ -1928,93 +1991,6 @@ async function resolveActiveDeviceConnectorInstance(
   return instance;
 }
 
-// Read the stable `local_binding_name` out of a connection's stored
-// source_binding. Only that field (with `kind`) determines which connection an
-// enrollment resolves to — `device_id`/`source_instance_id` in the same object
-// are per-enrollment and deliberately ignored here.
-function connectionLocalBindingName(instance: ConnectorInstanceRow): string | null {
-  const binding = instance.sourceBinding;
-  if (!binding || typeof binding !== "object" || Array.isArray(binding)) {
-    return null;
-  }
-  const value = (binding as { local_binding_name?: unknown }).local_binding_name;
-  return typeof value === "string" && value.trim() ? value : null;
-}
-
-/**
- * Resolve the binding an enrollment code should carry when the owner minted it
- * against an EXISTING connection (`connector_instance_id`) rather than naming a
- * raw `local_binding_name`.
- *
- * Why this exists. `connector_instance_id` is a deterministic hash of
- * `{owner, connector, source_kind, hash({kind, local_binding_name})}`, so an
- * enrollment lands on a connection purely by reproducing its binding name. That
- * already makes re-enrollment resume the same connection — but only if the
- * owner types the same string. The binding name is not shown anywhere, so
- * getting it wrong silently mints a SECOND connection and forks the source in
- * two: the original keeps the records and becomes uncollectable, while the new
- * one collects into an empty history. Losing a device token (write-once by
- * design, unrecoverable) is exactly when an owner must re-enroll, so the one
- * moment rebinding is needed is the moment it is most likely to go wrong.
- *
- * Addressing the CONNECTION instead removes the guess. The owner names an id
- * they can see; the server derives the binding from that connection's own
- * stored `source_binding`. Enrollment then flows down the unchanged, already
- * tested path and lands on the same connector_instance by construction.
- *
- * Authorization. Ownership is verified HERE, at mint time, under the route's
- * existing owner-session guard — an unknown or foreign connection is 404, the
- * same non-leaking shape `revoke` uses. The enrolling device never names a
- * connection; it presents only the code. So a device cannot aim itself at
- * another connection's data — the target was fixed by the owner before the code
- * existed.
- */
-async function resolveEnrollmentTargetConnection(
-  ctx: MountRefDeviceExportersContext,
-  req: RouteRequest,
-  res: RouteResponse,
-  connectorInstanceId: string
-): Promise<{ connectorId: string; localBindingId: string } | null> {
-  const ownerSubjectId = ctx.getOwnerSubjectId(req);
-  const instance = await ctx.createRequestConnectorInstanceStore().get(connectorInstanceId);
-  if (!instance || instance.ownerSubjectId !== ownerSubjectId) {
-    ctx.pdppError(res, 404, "not_found", "Connection not found", "connector_instance_id");
-    return null;
-  }
-  if (instance.status !== "active") {
-    // A revoked or deleted connection must not be re-armed by the side door.
-    // Reactivating it is a separate, explicit owner decision.
-    ctx.pdppError(
-      res,
-      409,
-      "invalid_request",
-      "Connection is not active; reactivate it before enrolling a device",
-      "connector_instance_id"
-    );
-    return null;
-  }
-  const localBindingId = connectionLocalBindingName(instance);
-  if (!localBindingId) {
-    // Account-kind connections (and any legacy row without a stored binding
-    // name) have no device binding to reproduce. Failing closed is the only
-    // honest answer: inventing a binding name here would mint a code that
-    // silently resolves to a DIFFERENT connection than the one addressed.
-    ctx.pdppError(
-      res,
-      409,
-      "invalid_request",
-      "Connection has no local device binding to enroll against",
-      "connector_instance_id"
-    );
-    return null;
-  }
-  // `source_kind` is deliberately NOT returned: the mint path re-derives it
-  // from the connector manifest (resolveEnrollmentSourceKind), which is the
-  // same authority enrollment itself uses. Echoing the stored value here would
-  // let a legacy row's stale kind override the manifest.
-  return { connectorId: instance.connectorId, localBindingId };
-}
-
 // Enrollment-code lifetime in seconds: the caller's value when it is an
 // integer inside the accepted window, the 15-minute default when unstated, or
 // `null` when stated but out of range (the caller turns that into a typed 400).
@@ -2062,8 +2038,23 @@ async function resolveEnrollmentCodeTarget(
     );
     return null;
   }
-  const resolved = await resolveEnrollmentTargetConnection(ctx, req, res, addressedConnectionId);
-  return resolved ? { addressedConnectionId, ...resolved } : null;
+  return resolveEnrollmentTargetConnection(ctx, req, res, addressedConnectionId);
+}
+
+async function resolveEnrollmentTargetConnection(
+  ctx: MountRefDeviceExportersContext,
+  req: RouteRequest,
+  res: RouteResponse,
+  addressedConnectionId: string
+) {
+  const ownerSubjectId = ctx.ownerPersonScope(req).personId;
+  const instance = await ctx.createRequestConnectorInstanceStore().getForOwner(addressedConnectionId, ownerSubjectId);
+  const resolved = resolveOwnedEnrollmentTarget(instance);
+  if ("code" in resolved) {
+    ctx.pdppError(res, resolved.status, resolved.code, resolved.message, "connector_instance_id");
+    return null;
+  }
+  return { addressedConnectionId, connectorId: resolved.connectorId, localBindingId: resolved.localBindingId };
 }
 
 // ─── Route mounts ────────────────────────────────────────────────────────────
@@ -2090,7 +2081,7 @@ export function mountRefDeviceExporterEnrollmentCodes(app: AppLike, ctx: MountRe
         // than failing only at enroll time. Throws SourceKindResolutionError
         // (mapped to 400 by handleError).
         const enrollConnectorKey = ctx.canonicalConnectorKey(connectorId) ?? connectorId;
-        await resolveEnrollmentSourceKind(
+        const { sourceKind } = await resolveEnrollmentSource(
           ctx,
           enrollConnectorKey,
           ctx.readReferenceLocalConnectorCatalogManifestResult(enrollConnectorKey),
@@ -2121,7 +2112,13 @@ export function mountRefDeviceExporterEnrollmentCodes(app: AppLike, ctx: MountRe
           ctx.pdppError(res, 400, "invalid_request", parsedOwnerScope.message, "collection_scope");
           return;
         }
-        const ownerDeclaredScope = parsedOwnerScope.request.kind === "declared" ? parsedOwnerScope.request.scope : null;
+        const ownerDeclaredScope = parsedOwnerScope.request.kind === "declared" ? parsedOwnerScope.request.scope ?? {} : null;
+        const ownerSubjectId = ctx.ownerPersonScope(req).personId;
+        const targetId = addressedConnectionId ?? (await ctx.createRequestConnectorInstanceStore().getByBinding({
+          connectorId: enrollConnectorKey, ownerSubjectId, sourceKind,
+          sourceBindingKey: ctx.makeConnectorInstanceSourceBindingKey(deviceExporterSourceBindingIdentity(localBindingId, sourceKind)),
+        }))?.connectorInstanceId ?? null;
+        const preview = await previewEnrollmentScope(ctx.getSyncState, enrollConnectorKey, targetId, ownerDeclaredScope, now.toISOString());
 
         const enrollmentCode = ctx.generateReferenceSecret("lde", 18);
         const expiresAt = new Date(now.getTime() + expiresInSeconds * 1000).toISOString();
@@ -2137,10 +2134,10 @@ export function mountRefDeviceExporterEnrollmentCodes(app: AppLike, ctx: MountRe
           enrollmentCodeId: ctx.generateSpineId("denroll"),
           expiresAt,
           localBindingId,
-          ownerSubjectId: ctx.getOwnerSubjectId(req),
+          ownerSubjectId,
         });
         res.status(201).json({
-          collection_scope: ownerDeclaredScope,
+          collection_scope: preview,
           connector_id: connectorId,
           // Echo the connection this code will resolve to when it was addressed
           // by id, so the owner can confirm the target BEFORE handing the code
@@ -2246,7 +2243,7 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
         }
         const scopeVerdict = resolveEnrollmentScope({
           device: parsedScope.request,
-          now: now.toISOString(),
+          now: enrollment.createdAt,
           serverDeclared: enrollment.collectionScope,
         });
         if (!scopeVerdict.accepted) {
@@ -2263,7 +2260,7 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
           return;
         }
 
-        await performFirstEnrollment(ctx, req, res, body, enrollment, now, scopeVerdict.effective, pin);
+        await performFirstEnrollment(ctx, req, res, body, enrollment, now, scopeVerdict.effective, parsedScope.request, pin);
       } catch (err) {
         respondEnrollError(ctx, res, err);
       }

@@ -34,6 +34,8 @@ import {
   OWNER_WINDOW_SINCE_REQUIREMENT,
 } from "../../runtime/owner-time-window.ts";
 import { buildConnectionSetupPlan, type ConnectorIntentModality } from "../connection-setup-plan.ts";
+import { previewEnrollmentScope } from "../enrollment-scope-narrowing.ts";
+import { type EnrollmentConnection, resolveOwnedEnrollmentTarget } from "../enrollment-target.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { auditActorKind, buildAuditTrace } from "./_owner-connection-helpers.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg, TraceContext } from "./_route-contract.ts";
@@ -88,17 +90,18 @@ interface DeviceExporterEnrollmentStore {
     displayName: string | null;
     createdAt: string;
     expiresAt: string;
-    // The boundary the owner declared while initiating this connection, or
-    // `null` for an unscoped (full-corpus) collection. Staged here because no
-    // connection exists yet to hold `connector_state.$collection_scope`; the
-    // enroll route (`ref-device-exporters.ts`) applies it to that reserved key
-    // the moment the connector instance first materializes.
+    // NULL means no preference. An explicit empty object requests all history.
     collectionScope?: { since?: string; source_roots?: string[] } | null;
   }) => Promise<unknown> | unknown;
 }
 
 export interface MountOwnerConnectionIntentContext {
   canonicalConnectorKey: (value: string | null | undefined) => string | null;
+  createRequestConnectorInstanceStore: () => {
+    getForOwner: (id: string, owner: string) => Promise<EnrollmentConnection | null> | EnrollmentConnection | null;
+  };
+  getSyncState: Parameters<typeof previewEnrollmentScope>[0];
+  listOwnerVisibleConnectorInstances: (owner: string, connector: string) => Promise<readonly EnrollmentConnection[]>;
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   deviceExporterStore: DeviceExporterEnrollmentStore;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
@@ -155,6 +158,7 @@ async function emitConnectionIntentAudit(
   req: RouteRequest,
   res: RouteResponse,
   args: {
+    connectionId?: string | null;
     connectorKey?: string | null;
     connectorModality?: ConnectorIntentModality | null;
     displayNameSupplied?: boolean;
@@ -180,6 +184,7 @@ async function emitConnectionIntentAudit(
       auth_token_kind: req.tokenInfo?.pdpp_token_kind ?? null,
       client_id: clientId,
       client_name: clientName,
+      connection_id: args.connectionId ?? null,
       connector_key: args.connectorKey ?? null,
       connector_modality: args.connectorModality ?? null,
       display_name_supplied: args.displayNameSupplied ?? false,
@@ -293,8 +298,6 @@ function parseIntentCollectionScope(
     return roots;
   }
   if (since.since === undefined && roots.source_roots === undefined) {
-    // An explicitly-empty `{}` declares no boundary; omit the field entirely
-    // to mean the same thing. Neither is an error — only a malformed value is.
     return { ok: true, scope: null };
   }
   return {
@@ -314,13 +317,14 @@ function parseConnectionIntentBody(body: Record<string, unknown>):
   | {
       ok: true;
       connectorId: string;
+      connectionId: string | null;
       displayName: string | null;
       displayNameSupplied: boolean;
       collectionScope: { since?: string; source_roots?: string[] } | null;
     }
   | {
       ok: false;
-      field: "connector_id" | "display_name" | "collection_scope";
+      field: "connector_id" | "connection_id" | "display_name" | "collection_scope";
       message: string;
       displayNameSupplied: boolean;
     } {
@@ -334,6 +338,10 @@ function parseConnectionIntentBody(body: Record<string, unknown>):
     };
   }
   const displayNameSupplied = Object.hasOwn(body, "display_name");
+  const connectionId = body.connection_id;
+  if (Object.hasOwn(body, "connection_id") && (typeof connectionId !== "string" || !connectionId.trim())) {
+    return { displayNameSupplied, field: "connection_id", message: "connection_id must be a non-empty string", ok: false };
+  }
   const displayNameRaw = body.display_name;
   if (
     displayNameSupplied &&
@@ -356,7 +364,8 @@ function parseConnectionIntentBody(body: Record<string, unknown>):
     };
   }
   return {
-    collectionScope: parsedScope.scope,
+    collectionScope: parsedScope.scope ?? (Object.hasOwn(body, "collection_scope") ? {} : null),
+    connectionId: typeof connectionId === "string" ? connectionId.trim() : null,
     connectorId: rawConnectorId.trim(),
     displayName: typeof displayNameRaw === "string" ? displayNameRaw.trim() : null,
     displayNameSupplied,
@@ -372,18 +381,19 @@ async function mintEnrollmentNextStep(
   req: RouteRequest,
   args: {
     connectorKey: string;
+    localBindingId: string;
+    connectionId: string | null;
     displayName: string | null;
     ownerSubjectId: string;
     collectionScope: { since?: string; source_roots?: string[] } | null;
   }
-): Promise<{ enrollmentCode: string; enrollEndpoint: string; localBindingId: string; expiresAt: string }> {
+) {
   const enrollmentCode = ctx.generateReferenceSecret("lde", 18);
   const now = ctx.now ? ctx.now() : new Date().toISOString();
   const ENROLLMENT_TTL_SECONDS = 15 * 60;
   const expiresAt = new Date(Date.parse(now) + ENROLLMENT_TTL_SECONDS * 1000).toISOString();
-  // The local binding id defaults to the connector key; the owner's
-  // collector reuses it as the local binding name on enroll.
-  const localBindingId = args.connectorKey;
+  const { localBindingId } = args;
+  const preview = await previewEnrollmentScope(ctx.getSyncState, args.connectorKey, args.connectionId, args.collectionScope, now);
   await ctx.deviceExporterStore.createEnrollmentCode({
     codeHash: ctx.hashDeviceSecret(enrollmentCode),
     collectionScope: args.collectionScope,
@@ -396,7 +406,7 @@ async function mintEnrollmentNextStep(
     ownerSubjectId: args.ownerSubjectId,
   });
   const enrollEndpoint = `${stripTrailingSlash(ctx.resolveEnrollBaseUrl(req))}/_ref/device-exporters/enroll`;
-  return { enrollEndpoint, enrollmentCode, expiresAt, localBindingId };
+  return { enrollEndpoint, enrollmentCode, expiresAt, localBindingId, preview };
 }
 
 // POST /v1/owner/connections/intents — bearer-authed owner-agent connection
@@ -426,8 +436,26 @@ export function mountOwnerConnectionIntent(app: AppLike, ctx: MountOwnerConnecti
           ctx.pdppError(res, 400, "invalid_request", parsed.message, parsed.field);
           return;
         }
-        const { connectorId, displayName, displayNameSupplied, collectionScope } = parsed;
+        const { connectionId, connectorId, displayName, displayNameSupplied, collectionScope } = parsed;
         const connectorKey = ctx.canonicalConnectorKey(connectorId) ?? connectorId;
+
+        const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
+        const target = connectionId
+          ? resolveOwnedEnrollmentTarget(await ctx.createRequestConnectorInstanceStore().getForOwner(connectionId, ownerSubjectId))
+          : null;
+        if (
+          target &&
+          ("code" in target || (ctx.canonicalConnectorKey(target.connectorId) ?? target.connectorId) !== connectorKey)
+        ) {
+          const error = "code" in target ? target : {
+            code: "invalid_request", message: "connector_id does not match the connection", status: 400,
+          };
+          await emitConnectionIntentAudit(ctx, req, res, {
+            connectorKey, displayNameSupplied, error, outcome: "failed", ownerSubjectId,
+          });
+          ctx.pdppError(res, error.status, error.code, error.message, error.status === 400 ? "connector_id" : "connection_id");
+          return;
+        }
 
         // Resolve shipped local connectors first. Only keys outside that
         // inventory may fall back to the registered connector catalog.
@@ -450,7 +478,6 @@ export function mountOwnerConnectionIntent(app: AppLike, ctx: MountOwnerConnecti
                 : null,
         });
         const modality = plan.connectorModality;
-        const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
 
         if (
           plan.ownerAgentIntent.status === "supported" &&
@@ -462,13 +489,24 @@ export function mountOwnerConnectionIntent(app: AppLike, ctx: MountOwnerConnecti
           // local collector exchanges this code to materialize the connection and
           // performs any provider/browser step locally. No connection row is
           // written here; the instance materializes on enroll + ingest.
-          const { enrollmentCode, enrollEndpoint, localBindingId, expiresAt } = await mintEnrollmentNextStep(ctx, req, {
+          const destination = target
+            ? { target: { connection_id: connectionId, display_name: target.displayName, kind: "existing" } }
+            : {
+                existing_connections: (await ctx.listOwnerVisibleConnectorInstances(ownerSubjectId, connectorKey))
+                  .filter((source) => source.status === "active")
+                  .map(({ connectorInstanceId, displayName: name }) => ({ connection_id: connectorInstanceId, display_name: name })),
+                target: { kind: "new" },
+              };
+          const { enrollmentCode, enrollEndpoint, localBindingId, expiresAt, preview } = await mintEnrollmentNextStep(ctx, req, {
             collectionScope,
+            connectionId,
             connectorKey,
             displayName,
+            localBindingId: target?.localBindingId ?? ctx.generateSpineId(`${connectorKey}-source`),
             ownerSubjectId,
           });
           await emitConnectionIntentAudit(ctx, req, res, {
+            connectionId,
             connectorKey,
             connectorModality: modality,
             displayNameSupplied,
@@ -483,18 +521,15 @@ export function mountOwnerConnectionIntent(app: AppLike, ctx: MountOwnerConnecti
             connector_modality: modality,
             deployment_readiness: plan.deploymentReadiness,
             next_step: {
-              // Echoed non-secret so the caller can confirm what boundary will
-              // apply once the device enrolls, without a second round trip to
-              // GET .../collection-scope. `null` means unscoped (full pass) —
-              // the same honest default as declaring no scope at all.
-              collection_scope: collectionScope,
+              ...destination,
+              collection_scope: preview,
               enroll_endpoint: enrollEndpoint,
               enrollment_code: enrollmentCode,
               expires_at: expiresAt,
               kind: "enroll_local_collector",
               local_binding_name: localBindingId,
               reason:
-                "Run the owner's local collector for this connector and exchange the enrollment_code at enroll_endpoint. The connection materializes when the device enrolls and ingests; any provider login happens locally.",
+                "Check the target before pairing. Run the owner's local collector and exchange the enrollment_code at enroll_endpoint. Any provider login happens locally.",
             },
             object: "owner_connection_intent",
             proof_gate: plan.proofGate,

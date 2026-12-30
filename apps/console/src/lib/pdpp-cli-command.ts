@@ -88,6 +88,7 @@ export function pdppLocalCollectorSetupCommand(args: {
   code: string;
   connectorId: string;
   deviceLabel?: string | null | undefined;
+  profile?: string;
   sample?: number | undefined;
 }): string {
   const parts = [
@@ -102,6 +103,9 @@ export function pdppLocalCollectorSetupCommand(args: {
     "--connector",
     args.connectorId,
   ];
+  if (args.profile) {
+    parts.push("--profile", args.profile);
+  }
   const label = args.deviceLabel?.trim();
   if (label) {
     parts.push("--device-label", JSON.stringify(label));

@@ -102,6 +102,29 @@ npx -y @pdpp/local-collector run --connection-id <source_instance_id>
 suppress). `--sample <n>` works on `run` too, any time you want a bounded
 preview instead of a full collection.
 
+### Another account or computer
+
+Request a separate code for each new source. With an owner key, send
+`connector_id` to `POST /v1/owner/connections/intents` and check that
+`next_step.target.kind` is `new`. If another source already uses the profile,
+`setup` keeps it and saves the new credentials under a name that includes
+the source id. Use the command it prints to run that profile. You can also
+choose a name with `setup --profile codex-work`. Use the account's own data
+directory when collecting.
+
+To pair an existing source again, choose its `connection_id` from
+`next_step.existing_connections` and send it with `connector_id` in a new
+request. Check the `existing` target's id and name before using the code.
+Only `display_name` on the request renames that source. Pairing again keeps
+the saved collection limit and reading position unless you specify a limit
+on the code or at setup. Setup can only narrow the limit on the code or,
+if omitted, the saved limit. If enrollment was interrupted, retry the same
+unexpired code. The server returns the same source with a fresh device
+credential.
+
+The owner's `connection_id` selects a source when requesting a code. After
+enrollment, `run --connection-id` takes the returned `source_instance_id`.
+
 ### `connect`: declare a collection horizon at pairing time
 
 `connect` performs the same one-time-code exchange as `setup`, plus an
@@ -137,8 +160,9 @@ The scope flags are a REQUEST, never a local completeness authority: the
 server is the sole arbiter of the effective boundary. A device-declared scope
 can only NARROW whatever the server already declared (or defaulted) — a
 request that would WIDEN a server-declared boundary is rejected with a typed
-error, not silently clamped. When neither side declares a boundary the server
-defaults to recent history (30 days), never an implicit full pass.
+error, not silently clamped. When neither side declares a boundary, a new
+source starts with the last 30 days. An existing source keeps its saved
+boundary, including a choice to collect all history.
 
 If a profile already exists at the target name (default: the connector id),
 `connect` refuses to overwrite it — doing so silently would leave the OLD
@@ -155,7 +179,7 @@ The one-time `--code` above comes from the owner-authenticated
 same call accepts an optional `collection_scope` — `{ since, source_roots }`
 — declaring the boundary the collector should run within: recent history
 (e.g. `since` 30 days ago), a specific project (`source_roots`), or the
-default of no bound (full history). This is the same shape `connect`'s scope
+default of recent history (30 days). This is the same shape `connect`'s scope
 flags above build; declaring it at intent-mint time (owner-side, before a
 device ever enrolls) and declaring it via `connect` (device-side, at
 enrollment) both apply to every `run` against that connection from then on —

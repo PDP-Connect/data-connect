@@ -71,6 +71,13 @@ takes `protocol_capabilities` and `state_version`. `src/reference/index.ts` and
 `dist/reference/index.d.ts` are not regenerated. The same change is needed upstream in
 `PDP-Connect/pdpp` `packages/reference-contract/src/reference/index.ts`.
 
+**Update (2026-12-29) — collector pairing.** `ownerCreateConnectionIntent`
+accepts `connection_id` and describes the existing `collection_scope` option.
+The enrollment step reports `target` and, for a new source,
+`existing_connections`. The tarball includes the change in
+`src/reference/index.ts` and the compiled JavaScript and declarations for
+that operation. Carry this change to `PDP-Connect/pdpp` before re-vendoring.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 

@@ -1031,12 +1031,16 @@ export async function runSetup(options: CliOptions, deps: RunSetupDeps = {}): Pr
     ...(options.deviceLabel ? { deviceLabel: options.deviceLabel } : {}),
   });
 
+  const chosen = setupProfileDestination(destination, options.baseUrl, normalizedConnector, enrollment);
+  const profileName = chosen.fileName.replace(PROFILE_ENV_EXTENSION, "");
   const profilePath = writeLocalCollectorProfile({
     baseUrl: options.baseUrl,
     connectorId: normalizedConnector,
+    ...(enrollment.connector_instance_id ? { connectorInstanceId: enrollment.connector_instance_id } : {}),
+    createOnly: !chosen.exists,
     deviceId: enrollment.device_id,
     deviceToken: enrollment.device_token,
-    name: destination.fileName.replace(PROFILE_ENV_EXTENSION, ""),
+    name: profileName,
     sourceInstanceId: enrollment.source_instance_id,
   });
 
@@ -1052,7 +1056,8 @@ export async function runSetup(options: CliOptions, deps: RunSetupDeps = {}): Pr
     sample = await runSample(sampleOptions);
   }
 
-  const nextCommand = collectorCommand(`run --connection-id ${enrollment.source_instance_id}`);
+  const profileFlag = chosen.path === destination.path ? "" : ` --profile ${profileName}`;
+  const nextCommand = collectorCommand(`run --connection-id ${enrollment.source_instance_id}${profileFlag}`);
   const output: SetupOutput = {
     connector: normalizedConnector,
     device_id: enrollment.device_id,
@@ -1334,6 +1339,7 @@ export async function runConnect(options: CliOptions, deps: RunConnectDeps = {})
   const profilePath = writeLocalCollectorProfile({
     baseUrl: options.baseUrl,
     connectorId: normalizedConnector,
+    ...(enrollment.connector_instance_id ? { connectorInstanceId: enrollment.connector_instance_id } : {}),
     deviceId: enrollment.device_id,
     deviceToken: enrollment.device_token,
     name: destination.name,
@@ -2915,6 +2921,42 @@ function resolveConnectProfileDestination(
   return { exists: existsSync(path), fileName, path };
 }
 
+/** Re-read after the exchange. Another setup could have finished while we waited for the server. */
+function setupProfileDestination(
+  requested: ReturnType<typeof resolveConnectProfileDestination>,
+  baseUrl: string,
+  connector: string,
+  enrollment: Awaited<ReturnType<typeof enrollCollector>>
+) {
+  const stableId = enrollment.connector_instance_id;
+  const select = (path: string, fileName: string) => {
+    let contents: string;
+    try {
+      contents = readFileSync(path, "utf8");
+    } catch (error) {
+      if (isMissingFileError(error)) return { exists: false, fileName, path };
+      throw error;
+    }
+    const saved = parseCollectorProfileEnv(contents);
+    assertProfileMatchesConnector(path, saved, connector);
+    const sourceId = profileSourceInstanceId(saved);
+    if (!sourceId || !saved.PDPP_REFERENCE_BASE_URL) {
+      throw new CollectorUsageError(`Cannot identify the source in profile ${path}. Nothing was overwritten.`);
+    }
+    const sameServer = saved.PDPP_REFERENCE_BASE_URL === baseUrl;
+    const sameSource = stableId && saved.PDPP_CONNECTOR_INSTANCE_ID
+      ? stableId === saved.PDPP_CONNECTOR_INSTANCE_ID
+      : sourceId === enrollment.source_instance_id;
+    return sameServer && sameSource ? { exists: true, fileName, path } : null;
+  };
+  const primary = select(requested.path, requested.fileName);
+  if (primary) return primary;
+  const fileName = safeProfileFileName(`${connector}-${stableId || enrollment.source_instance_id}`);
+  const alternate = select(join(dirname(requested.path), fileName), fileName);
+  if (!alternate) throw new CollectorUsageError(`Profile ${fileName} belongs to another source. Choose a different --profile.`);
+  return alternate;
+}
+
 /**
  * Serialize a profile `.env` file body. Values are double-quoted so a base
  * URL or label containing spaces/special characters round-trips through
@@ -2930,6 +2972,8 @@ function serializeCollectorProfileEnv(env: Readonly<Record<string, string>>): st
 }
 
 export interface WriteLocalCollectorProfileInput {
+  connectorInstanceId?: string;
+  createOnly?: boolean;
   baseUrl: string;
   connectorId: string;
   deviceId: string;
@@ -2974,8 +3018,9 @@ export function writeLocalCollectorProfile(input: WriteLocalCollectorProfileInpu
     PDPP_LOCAL_DEVICE_ID: input.deviceId,
     PDPP_LOCAL_DEVICE_TOKEN: input.deviceToken,
     PDPP_CONNECTION_ID: input.sourceInstanceId,
+    ...(input.connectorInstanceId ? { PDPP_CONNECTOR_INSTANCE_ID: input.connectorInstanceId } : {}),
   });
-  writeFileSync(path, body, { mode: 0o600 });
+  writeFileSync(path, body, { flag: input.createOnly ? "wx" : "w", mode: 0o600 });
   if (process.platform !== "win32") {
     chmodSync(path, 0o600);
   }

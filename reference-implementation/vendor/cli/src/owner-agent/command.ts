@@ -56,7 +56,7 @@ const USAGE = `Trusted owner-agent onboarding (owner-level local automation):
   pdpp owner-agent status  [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent control [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent connectors list|search <query>|explain <connector-id> [--credential-file <path>] [--entrypoint <url>]
-  pdpp owner-agent setup   <connector-id> [--display-name <name>] [--credential-file <path>] [--entrypoint <url>]
+  pdpp owner-agent setup   <connector-id> [--connection-id <id>] [--display-name <name>] [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent export  --to <new-folder> [--credential-file <path>] [--entrypoint <url>] [--format json]
   pdpp owner-agent revoke  --entrypoint <url> | --credential-file <path> [--cache-root <dir>] [--owner-session <cookie>]
 
@@ -344,18 +344,22 @@ async function runExport(argv: string[], { err, out }: RunCtx, deps: OwnerAgentD
 }
 
 async function runSetup(argv: string[], { err, out }: RunCtx, deps: OwnerAgentDeps): Promise<number> {
-  const { record, flags, positionals } = await loadRecord(argv, deps, { err, flags: ["display-name"], maxPositionals: () => 1 });
+  const { record, flags, positionals } = await loadRecord(argv, deps, { err, flags: ["display-name", "connection-id"], maxPositionals: () => 1 });
   const [connectorId] = positionals;
   if (typeof connectorId !== "string" || !connectorId.trim()) {
     throw new OwnerAgentError(
       "invalid_request",
-      "Usage: pdpp owner-agent setup <connector-id> [--display-name <name>] [--credential-file <path>] [--entrypoint <url>]",
+      "Usage: pdpp owner-agent setup <connector-id> [--connection-id <id>] [--display-name <name>] [--credential-file <path>] [--entrypoint <url>]",
       64
     );
   }
+  const connectionId = flags["connection-id"];
+  if (connectionId !== undefined && (typeof connectionId !== "string" || !connectionId.trim())) {
+    throw new OwnerAgentError("invalid_request", "--connection-id needs an existing connection id.", 64);
+  }
   const displayName = typeof flags["display-name"] === "string" ? flags["display-name"] : null;
   const fetchFn = deps.fetch ?? globalThis.fetch;
-  const plan = await requestConnectionSetupPlan({ fetchFn, record, connectorId, displayName });
+  const plan = await requestConnectionSetupPlan({ fetchFn, record, connectorId, connectionId, displayName });
   out.write(formatConnectionSetupPlan(plan));
   return 0;
 }

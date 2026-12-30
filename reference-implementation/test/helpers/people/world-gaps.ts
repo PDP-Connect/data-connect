@@ -99,7 +99,6 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
 	"device_enrollment_codes.collection_scope_json": "set when the enrollment names a collection scope; the world's does not",
 	"device_enrollment_codes.display_name": "set when the enrollment names a display name; the world's does not",
 	"device_exporters.last_error_json": "set when a collector reports an error in a heartbeat; the world's collector sends none",
-	"device_source_instances.display_name": "set when the enrollment names a display name; the world's does not",
 	"device_source_instances.last_error_json": "set when a collector reports an error for a source; the world's collector sends none",
 	"device_source_instances.outbox_diagnostics_json": "set by a collector heartbeat with outbox diagnostics; the world's collector sends none",
 	"grants.trust_signal_json": "set when the app presents a trust signal at consent; the world's does not",
@@ -124,7 +123,6 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
 export const STRUCTURAL_ONLY: Readonly<Record<string, string>> = {
 	"blobs.record_key": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
 	"device_enrollment_codes.local_binding_id": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
-	"device_exporters.display_name": "every value the world gives A is an id the replay watches for by value (kept as it is), so no text of A's went in",
 	"grant_package_members.source_json": "the world's package member names its source by registry address and ids only; the address is kept by rule and the ids are watched for by value",
 	"grants.storage_binding_json": "the world's grant binds storage by ids and flags only, so the value holds no text; its ids are watched for by value",
 	"pairwise_as_instance_authority.accepted_legacy_source_aliases_json": "the world's app declares no legacy source aliases, so the value is an empty list",

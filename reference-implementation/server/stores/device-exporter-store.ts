@@ -21,7 +21,8 @@ import {
   getStorageBackendKind,
   isPostgresStorageBackend,
   postgresQuery,
-  withPostgresTransaction,
+  postgresStoreOperations,
+  type PostgresTransactionClient as StoreClient,
 } from "../postgres-storage.ts";
 import {
   type CollectionRevisionEventInput,
@@ -240,10 +241,7 @@ function mapEnrollment(row: Row | null | undefined) {
     displayName: row.display_name,
     enrollmentCodeId: row.enrollment_code_id,
     expiresAt: row.expires_at,
-    // Load-bearing at enrollment: `display_name` on an enrollment code is null
-    // unless the owner supplied one, and the enroll route falls back to this to
-    // name the device. Dropping it makes that fallback `undefined` and the
-    // device insert fails its NOT NULL constraint.
+    // This key selects the source on first enrollment and retry. It is never a display name.
     localBindingId: row.local_binding_id,
     ownerSubjectId: row.owner_subject_id,
     revokedAt: row.revoked_at,
@@ -673,10 +671,23 @@ export async function advancePostgresDeviceIngestPrefix(
 const POSTGRES_CONSUME_ENROLLMENT_CODE = `UPDATE device_enrollment_codes SET status = 'consumed', device_id = $1, consumed_at = $2
          WHERE enrollment_code_id = $3 AND status = 'pending'`;
 
+export async function lockPostgresEnrollmentCode(
+  client: Parameters<StateWriteClaim["postgres"]>[0],
+  person: PersonScope,
+  enrollmentCodeId: string
+): Promise<boolean> {
+  const result = await client.query(
+    "SELECT 1 FROM device_enrollment_codes WHERE enrollment_code_id = $1 AND owner_subject_id = $2 AND status = 'pending' FOR UPDATE",
+    [enrollmentCodeId, requirePersonScope(person).personId]
+  );
+  return result.rowCount === 1;
+}
+
 /** Spends a code once, inside the transaction of what the code allows: only the winner's write counts. */
 function enrollmentCodeClaim(enrollmentCodeId: string, deviceId: string, consumedAt: string): StateWriteClaim {
   const params = [deviceId, consumedAt, enrollmentCodeId];
   return {
+    lockPostgres: (client, person) => lockPostgresEnrollmentCode(client, person, enrollmentCodeId),
     postgres: async (client) => (await client.query(POSTGRES_CONSUME_ENROLLMENT_CODE, params)).rowCount === 1,
     sqlite: () => exec(referenceQueries.deviceExportersConsumeEnrollmentCode, params).changes === 1,
   };
@@ -1111,7 +1122,8 @@ export function createSqliteDeviceExporterStore() {
   };
 }
 
-export function createPostgresDeviceExporterStore() {
+export function createPostgresDeviceExporterStore(transaction?: StoreClient) {
+  const { postgresQuery, withPostgresTransaction } = postgresStoreOperations(transaction);
   return {
     completeProcessingBatch(record: Row) {
       return withPostgresTransaction(async (client: PostgresTransactionClient) => {
@@ -1762,7 +1774,7 @@ LIMIT (SELECT cap FROM params)`,
                 SELECT 1 FROM device_enrollment_codes dec
                 WHERE dec.device_id = dsi.device_id AND dec.status = 'consumed'
               )
-            ORDER BY dsi.created_at DESC`,
+            ORDER BY dsi.created_at DESC FOR UPDATE OF de`,
           [params.ownerSubjectId, params.connectorId, params.sourceKind, params.localBindingId]
         );
         if (orphans.rows.length > 1) {
@@ -1824,6 +1836,15 @@ LIMIT (SELECT cap FROM params)`,
 
     async revokeDevice(deviceId: string, revokedAt: string, onlyUnused = false) {
       return await withPostgresTransaction(async (client) => {
+        // The cascade below can end multiple sources. Lock them before the device and
+        // its links, in the same order as a repair adopting a partially paired device.
+        await client.query(
+          `SELECT connector_instance_id FROM connector_instances
+            WHERE owner_subject_id = (SELECT owner_subject_id FROM device_exporters WHERE device_id = $1)
+              AND connector_instance_id IN (SELECT connector_instance_id FROM device_source_instances WHERE device_id = $1)
+            ORDER BY connector_instance_id FOR UPDATE`,
+          [deviceId]
+        );
         if (onlyUnused) {
           const active = await client.query(
             "SELECT device_id FROM device_exporters WHERE device_id = $1 AND status = 'active' FOR UPDATE",

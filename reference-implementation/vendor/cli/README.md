@@ -51,8 +51,10 @@ supports these command namespaces:
   `proof-gated`, `unsupported`, `deployment-blocked`), modality, and primary
   owner next step, and surfaces owner-openable setup material (enrollment codes,
   enroll endpoints, runbook paths) when present. Pass `--display-name <name>` to
-  label the resulting connection. No connection is created by this call; it
-  materializes only when the owner-mediated step completes. The setup plan never
+  label the resulting connection. Each collector setup creates a new source
+  when the code is used. To pair an existing source again, pass
+  `--connection-id <id>` and check the name and id before using the code.
+  Omit `--display-name` to keep the source name. The setup plan never
   includes provider secrets, owner cookies, browser cookies, or grant-scoped MCP
   bearer material, and the bearer is never printed. `revoke` deletes its
   dynamically registered client via the owner-session-gated RFC 7592 dashboard

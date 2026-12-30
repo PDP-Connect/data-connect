@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { resumePostgresEnrollment, resumeSqliteEnrollment } from "../../server/stores/resume-enrollment.ts";
 import { mountRefDeviceExporterEnroll } from "../../server/routes/ref-device-exporters.ts";
 import { createSqliteDeviceExporterStore, createPostgresDeviceExporterStore } from "../../server/stores/device-exporter-store.ts";
 import { createSqliteConnectorInstanceStore, createPostgresConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
@@ -35,12 +36,13 @@ export async function consumePendingCode(query: Query, shape: { connector: strin
   const store = postgres ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
   const stateStore = postgres ? createPostgresConnectorStateStore() : createSqliteConnectorStateStore();
   mountRefDeviceExporterEnroll(app as never, {
+    resumeEnrollment: postgres ? resumePostgresEnrollment : resumeSqliteEnrollment,
     canonicalConnectorKey: (id: string) => id,
     deviceExporterStore: postgres ? createPostgresDeviceExporterStore() : createSqliteDeviceExporterStore(),
     createRequestConnectorInstanceStore: () => store,
-    putSyncState: async (target: { connector_id: string; connector_instance_id: string }, state: Record<string, unknown>, opts: Pick<Parameters<typeof stateStore.putState>[0], "claim"> = {}) => {
+    putSyncState: async (target: { connector_id: string; connector_instance_id: string }, state: Record<string, unknown>, opts: Pick<Parameters<typeof stateStore.putState>[0], "claim" | "person"> = {}) => {
       const scope = { connectorId: target.connector_id, connectorInstanceId: target.connector_instance_id, grantId: null };
-      await stateStore.putState({ ...scope, ...(opts.claim ? { claim: opts.claim } : {}) }, state);
+      await stateStore.putState({ ...scope, ...opts }, state);
       return stateStore.getState(scope);
     },
     enforceCollectorProtocolVersion: () => false,

@@ -213,6 +213,12 @@ From there:
   single-use `enrollment_code` to the operator's local collector (never print it);
   `unsupported` names the missing primitive and is the honest stopping point — including
   the Amazon second-account case today. You never perform the provider step yourself.
+- **Check which source the collector will use.** For another account, omit
+  `connection_id`, check for a `new` target, and use a different `--profile`
+  on the same computer. To pair again, choose an id from `existing_connections`
+  in the new code's `next_step` or from the connection list. Request a fresh
+  code with that `connection_id` and the same `connector_id`. Verify the id and
+  name in `next_step.target` before use. Omit `display_name` to keep the name.
 - **Follow a sync you started.** `GET /v1/owner/runs/{run_id}` says how it went and why it
   stopped; `GET /v1/owner/connections/{connection_id}/runs` lists the syncs of a connection.
   `POST /v1/owner/runs/{run_id}/cancel` stops a running one when the operator asks for it.

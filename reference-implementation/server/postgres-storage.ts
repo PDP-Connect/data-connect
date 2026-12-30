@@ -2826,6 +2826,17 @@ export function __acquireConnectorInstanceXactLockForTest(
 /** The client type `withPostgresTransaction`'s callback receives — shared so callers that thread a client through several functions (e.g. version-gated derived-index publish) don't each redeclare it. */
 export type PostgresTransactionClient = PoolClient;
 
+/** Bind a store's queries and transaction callbacks to one already-open transaction when supplied.
+ * The outer caller owns locks, commit and rollback. An inner failure propagates to that boundary. */
+export function postgresStoreOperations(client?: PostgresTransactionClient) {
+  if (!client) return { postgresQuery, withPostgresTransaction };
+  return {
+    postgresQuery: <Row extends QueryResultRow = QueryResultRow>(sql: string, params: unknown[] = []) =>
+      client.query<Row>(sql, params),
+    withPostgresTransaction: <T>(write: (connection: PostgresTransactionClient) => Promise<T>) => write(client),
+  };
+}
+
 export async function withPostgresTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
   options?: {

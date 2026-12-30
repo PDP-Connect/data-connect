@@ -754,13 +754,13 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 	);
 
 	record("UPDATE device_enrollment_codes SET status = 'revoked', revoked_at = ? WHERE owner_subject_id = ? AND status = 'pending'", [at, subject]);
+	// Lock devices before their credentials, as rotation and device revocation do. Sources and checkpoints stay.
+	record("UPDATE device_exporters SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
 	record(
 		`UPDATE device_ingest_credentials SET status = 'revoked', revoked_at = ?
 		 WHERE status = 'active' AND device_id IN (SELECT device_id FROM device_exporters WHERE owner_subject_id = ?)`,
 		[at, subject],
 	);
-	// The credentials and devices end. The sources and their checkpoints stay.
-	record("UPDATE device_exporters SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
 	record("UPDATE web_push_subscriptions SET revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
 
 	record(

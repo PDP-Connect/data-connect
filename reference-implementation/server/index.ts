@@ -150,6 +150,7 @@ import { createFileLocalConnectorSourceStore } from "./connector-install/local-s
 import { attendedBrowserHostAvailable, checkAttendedEnrollmentHostReadiness } from "../runtime/scheduler-readiness.ts";
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
 import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
+import { resumePostgresEnrollment, resumeSqliteEnrollment } from "./stores/resume-enrollment.ts";
 import { remoteAccessConfigPath, remoteAccessPostureOnReader } from "./remote-access-store.ts";
 import type { OwnerPasswordCheck } from "./owner-password-check.ts";
 import { ownerPasswordManagedByDesktop } from "./owner-password-owner-set.ts";
@@ -7860,6 +7861,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deviceExporterStore,
     emitSpineEvent,
     enforceCollectorProtocolVersion,
+    resumeEnrollment: isPostgresStorageBackend() ? resumePostgresEnrollment : resumeSqliteEnrollment,
     readSignedInPerson: async (req: unknown) =>
       ownerAuth.enabled ? ((await readAuthorityDeps.readSession(req as ReadAuthorityRequest))?.sub ?? null) : null,
     enqueueDeviceIndexMaintenance,
@@ -7874,6 +7876,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getRegisteredCollectionProfileRelease: (connectorId: string) => readLocalCollectorRelease(connectorId),
     getDefaultConnectorDetailGapStore,
     getOwnerSubjectId,
+    ownerPersonScope,
     getSemanticCapabilityIdentity,
     getSyncState,
     handleError,
@@ -9426,6 +9429,8 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerConnectionIntent(app, {
     canonicalConnectorKey,
     createTraceContext,
+    createRequestConnectorInstanceStore,
+    listOwnerVisibleConnectorInstances,
     deviceExporterStore: opts.deviceExporterStore || getDefaultDeviceExporterStore(),
     emitSpineEvent,
     ensureRequestId,
@@ -9433,6 +9438,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     generateSpineId,
     getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
     getOwnerTokenSubjectId,
+    getSyncState,
     handleError,
     hashDeviceSecret,
     pdppError,

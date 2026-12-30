@@ -40,7 +40,8 @@ function copySetupCommand(command: string): CopyOutcome | Promise<CopyOutcome> {
 export type ProgramView =
   | ProgramCommandResult
   | { readonly kind: "preparing" }
-  | { readonly command: string; readonly issuedAt: string; readonly kind: "checked-in" }
+  | { readonly kind: "expired"; readonly bindingName: string }
+  | { readonly command: string; readonly bindingName: string; readonly kind: "checked-in" }
   | { readonly connectionId: string; readonly kind: "synced" };
 
 /** What the person sees for a program they run themselves. Pure, so every state renders in a test. */
@@ -53,6 +54,12 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
       {view.kind === "preparing" ? <BoundedLoading><p role="status">{programCopy.preparing}</p></BoundedLoading> : null}
       {view.kind === "local-only" || view.kind === "remote-required" ? (
         <p>{programCopy.remoteRequired} <Link className="underline underline-offset-2" href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p>
+      ) : null}
+      {view.kind === "expired" ? (
+        <>
+          <p role="status">This setup command has expired.</p>
+          <div><Button tone="outlined" onClick={onRetry} type="button">Get a new command</Button></div>
+        </>
       ) : null}
       {view.kind === "failed" ? <StartFailed message={view.message} sentence="The command could not be made. Try again." /> : null}
       {view.kind === "local-only" || view.kind === "failed" ? (
@@ -124,7 +131,8 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
   const [view, setView] = useState<ProgramView>({ kind: "preparing" });
   const [request, setRequest] = useState({ allowLocal: false });
   const preparation = useRef<{ connectorKey: string; request: typeof request; result: Promise<ProgramCommandResult> } | null>(null);
-  const issuedAt = view.kind === "waiting" || view.kind === "checked-in" ? view.issuedAt : null;
+  const bindingName = "bindingName" in view ? view.bindingName : null;
+  const expiresAt = view.kind === "waiting" ? view.expiresAt : null;
 
   // A new connector or request starts over from preparing, in the render that sees it.
   const [preparedFor, setPreparedFor] = useState({ connectorKey, request });
@@ -143,17 +151,27 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
     return () => { cancelled = true; };
   }, [connectorKey, request]);
 
+  // Keep checking for a device that paired just before expiry until the owner asks for another command.
   useEffect(() => {
-    if (issuedAt === null) return;
+    if (!expiresAt || !bindingName) return;
+    const timer = window.setTimeout(() => {
+      setView((current) => current.kind === "waiting" && current.bindingName === bindingName
+        ? { kind: "expired", bindingName } : current);
+    }, Math.max(0, Date.parse(expiresAt) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [bindingName, expiresAt]);
+
+  useEffect(() => {
+    if (bindingName === null) return;
     let inFlight = false;
     let cancelled = false;
     const timer = window.setInterval(() => {
       if (inFlight) return;
       inFlight = true;
-      void readProgramProgressAction(connectorKey, issuedAt)
+      void readProgramProgressAction(connectorKey, bindingName)
         .then((progress) => {
           if (cancelled || progress.kind === "not-enrolled") return;
-          setView(progress.kind === "checked-in" ? { ...progress, issuedAt } : progress);
+          setView(progress.kind === "checked-in" ? { ...progress, bindingName } : progress);
         })
         .catch(() => undefined)
         .finally(() => { inFlight = false; });
@@ -162,7 +180,7 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [connectorKey, issuedAt]);
+  }, [connectorKey, bindingName]);
 
   const retry = useCallback(() => setRequest(({ allowLocal }) => ({ allowLocal })), []);
   const setupHere = useCallback(() => setRequest({ allowLocal: true }), []);

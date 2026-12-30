@@ -6,7 +6,7 @@
 -- current stable {kind, local_binding_name} key shape -- in place, keeping
 -- the same connector_instance_id and every reference to it.
 UPDATE connector_instances
-SET display_name = ?,
+SET display_name = COALESCE(?, display_name),
     status = ?,
     source_binding_key = ?,
     source_binding_json = ?,

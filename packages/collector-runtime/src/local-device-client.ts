@@ -77,6 +77,8 @@ export interface EnrollmentExchangeRequest {
 
 export interface EnrollmentExchangeResponse {
   connector_id: string;
+  /** Stable across replacement devices. Older servers may return only the device-specific source id. */
+  connector_instance_id?: string;
   device_id: string;
   device_token: string;
   local_binding_name: string;

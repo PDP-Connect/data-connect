@@ -29,8 +29,8 @@ import { getDb } from "../db.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
-  postgresQuery,
-  withPostgresTransaction,
+  postgresStoreOperations,
+  type PostgresTransactionClient as StoreClient,
 } from "../postgres-storage.ts";
 import {
   advancePostgresCollectionRevisionInTransaction,
@@ -47,6 +47,7 @@ import {
   type StateChangesOutcome,
   stateVersion,
 } from "./connector-state-changes.ts";
+import { assertActiveEnrollmentTarget } from "../enrollment-target.ts";
 import { assertNoActiveRun, removePostgresPositions } from "./moved-start-date.ts";
 
 export interface ConnectorStateScope {
@@ -61,6 +62,9 @@ export interface ConnectorStateScope {
 
 /** Runs first, in the transaction of the write. When it answers false, nothing is written. */
 export interface StateWriteClaim {
+  /** A pending code can supply an explicit limit or initialize a missing one. */
+  readonly enrollmentScope?: "declare" | "initialize";
+  readonly lockPostgres: (client: PostgresTransactionClient, person: PersonScope) => Promise<boolean>;
   readonly postgres: (client: PostgresTransactionClient) => Promise<boolean>;
   readonly sqlite: () => boolean;
 }
@@ -132,6 +136,7 @@ interface PostgresTransactionClient {
   ) => Promise<{
     readonly rowCount?: number | null;
     readonly rows: readonly {
+      readonly status?: string;
       readonly manifest?: unknown;
       readonly manifest_generation?: number;
       readonly run_id?: string;
@@ -253,7 +258,13 @@ function requireConnectorInstanceId(scope: ConnectorStateScope): string {
   return connectorInstanceId;
 }
 
-export function createSqliteConnectorStateStore(): ConnectorStateStore {
+// SQLite callers composing several writes must stay synchronous until BEGIN IMMEDIATE commits.
+export function createSqliteConnectorStateStore(mode: "sync"): {
+  getStateSync: (scope: ConnectorStateScope, options?: ConnectorStateReadOptions) => ConnectorStateProjection;
+  putStateSync: (scope: ConnectorStateScope, stateByStream: ConnectorStateMap) => ConnectorStateProjection;
+};
+export function createSqliteConnectorStateStore(): ConnectorStateStore;
+export function createSqliteConnectorStateStore(mode?: "sync") {
   function getStateSync(scope: ConnectorStateScope, options: ConnectorStateReadOptions = {}): ConnectorStateProjection {
     const { connectorId } = scope;
     const connectorInstanceId = requireConnectorInstanceId(scope);
@@ -307,12 +318,19 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     const now = nowIso();
     writeTransaction(() => {
       if (scope.claim && !scope.claim.sqlite()) throw new StateWriteNotClaimedError();
+      if (scope.claim?.enrollmentScope) {
+        const row = getOneOn<{ status: string }>(getDb(), referenceQueries.connectorInstancesGetByIdForOwner, [
+          connectorInstanceId, requirePersonScope(scope.person).personId,
+        ]);
+        assertActiveEnrollmentTarget(row?.status);
+      }
       assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
       if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
         const previous = getStateSync(
           { connectorId, connectorInstanceId },
           { allowedStreams: [COLLECTION_SCOPE_STATE_KEY] }
         ).state;
+        if (scope.claim?.enrollmentScope === "initialize" && Object.hasOwn(previous, COLLECTION_SCOPE_STATE_KEY)) return;
         const connector = getDb().prepare("SELECT manifest FROM connectors WHERE connector_id = ?").get(connectorId) as
           | { manifest: string }
           | undefined;
@@ -379,7 +397,8 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     return getStateSync({ connectorId, connectorInstanceId, grantId });
   }
 
-  return {
+  if (mode === "sync") return { getStateSync, putStateSync };
+  const store: ConnectorStateStore = {
     getState: (scope, options) => Promise.resolve(getStateSync(scope, options)),
     putState: async (scope, stateByStream) => putStateSync(scope, stateByStream),
     putStateChanges: async (connection, change) =>
@@ -393,9 +412,11 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
         )
       ),
   };
+  return store;
 }
 
-export function createPostgresConnectorStateStore(): ConnectorStateStore {
+export function createPostgresConnectorStateStore(transaction?: StoreClient): ConnectorStateStore {
+  const { postgresQuery, withPostgresTransaction } = postgresStoreOperations(transaction);
   async function getState(
     scope: ConnectorStateScope,
     options: ConnectorStateReadOptions = {},
@@ -468,14 +489,27 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
       const grantId = scope.grantId ?? null;
       const now = nowIso();
       await withPostgresTransaction(async (client: PostgresTransactionClient) => {
-        if (scope.claim && !(await scope.claim.postgres(client))) throw new StateWriteNotClaimedError();
+        // Ending a person's access locks the owner before revoking codes. A code's device_id
+        // foreign key locks the device, so reserve the code, lock the source, then spend it.
         await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
+        if (scope.claim && !(await scope.claim.lockPostgres(client, requirePersonScope(scope.person)))) {
+          throw new StateWriteNotClaimedError();
+        }
+        if (scope.claim?.enrollmentScope) {
+          const row = await client.query(
+            "SELECT status FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE",
+            [connectorInstanceId, requirePersonScope(scope.person).personId]
+          );
+          assertActiveEnrollmentTarget(row.rows[0]?.status);
+        }
+        if (scope.claim && !(await scope.claim.postgres(client))) throw new StateWriteNotClaimedError();
         if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
           const previous = await getState(
             { connectorId, connectorInstanceId },
             { allowedStreams: [COLLECTION_SCOPE_STATE_KEY] },
             (sql, params) => client.query(sql, params)
           );
+          if (scope.claim?.enrollmentScope === "initialize" && Object.hasOwn(previous.state, COLLECTION_SCOPE_STATE_KEY)) return;
           const connector = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1", [connectorId]);
           if (
             startDateMovesBack(previous.state, stateByStream) &&

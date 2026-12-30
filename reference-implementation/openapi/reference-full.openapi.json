@@ -19999,11 +19999,49 @@
                         "capture_endpoint": {
                           "type": "string"
                         },
+                        "collection_scope": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "since": {
+                              "type": "string"
+                            },
+                            "source_roots": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
                         "enroll_endpoint": {
                           "type": "string"
                         },
                         "enrollment_code": {
                           "type": "string"
+                        },
+                        "existing_connections": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "connection_id": {
+                                "type": "string"
+                              },
+                              "display_name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connection_id",
+                              "display_name"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
                         },
                         "expires_at": {
                           "type": "string"
@@ -20032,6 +20070,42 @@
                         },
                         "runbook_path": {
                           "type": "string"
+                        },
+                        "target": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "new"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "connection_id": {
+                                  "type": "string"
+                                },
+                                "display_name": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "const": "existing"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "connection_id",
+                                "display_name"
+                              ],
+                              "type": "object"
+                            }
+                          ]
                         },
                         "upload_endpoint": {
                           "type": "string"
@@ -20369,7 +20443,7 @@
             }
           }
         },
-        "summary": "Owner-agent bearer: initiate a new connection as a typed, auditable, owner-mediated intent. Returns the shared setup-plan projection (`setup_modality`, `support_state`, `deployment_readiness`, `proof_gate`, `runbook_path`) plus a typed `next_step`; it never marks a connection active. Owner bearers only; client/mcp_package grants SHALL NOT reach this route.",
+        "summary": "Request a setup plan with an owner bearer. Local collector codes create a new source by default. Supply `connection_id` to pair an existing active source of this connector again. Only an explicit `display_name` renames it. Check `next_step.target` before pairing. For a new source, `next_step.existing_connections` lists the owner's active sources of the same connector. The request itself never activates a connection.",
         "tags": [
           "reference",
           "connections",
@@ -20381,6 +20455,29 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "collection_scope": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "since": {
+                        "type": "string"
+                      },
+                      "source_roots": {
+                        "items": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "connection_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "connector_id": {
                     "minLength": 1,
                     "type": "string"
