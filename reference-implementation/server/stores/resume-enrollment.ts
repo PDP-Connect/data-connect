@@ -17,7 +17,7 @@ import { withPostgresTransaction } from "../postgres-storage.ts";
 import { assertNotRecoveredFragment } from "../recovered-fragment.ts";
 import { isSameLogicalBindingUnderLegacyKey } from "./connector-instance-store.ts";
 import { createPostgresConnectorStateStore, createSqliteConnectorStateStore, StateWriteNotClaimedError } from "./connector-state-store.ts";
-import { createPostgresDeviceExporterStore, createSqliteDeviceExporterStore } from "./device-exporter-store.ts";
+import { createPostgresDeviceExporterStore, createSqliteDeviceExporterStore, lockPostgresEnrollmentCode } from "./device-exporter-store.ts";
 
 type Device = { deviceId: string; sourceInstanceId: string };
 type Source = {
@@ -89,7 +89,8 @@ function records(input: ResumeEnrollment, device: Device, displayName: string) {
   };
 }
 
-// Both backends lock the source first and check its current status and limit. Then write the device,
+// PostgreSQL locks the pending code, source and device in that order, as on first pairing.
+// Check the locked source's status and limit before writing the device,
 // name and binding, source link, credential, limit and code claim in that order. Any failure rolls back
 // the entire repair. SQLite holds BEGIN IMMEDIATE throughout, so no callback here can yield.
 export function resumeSqliteEnrollment(input: ResumeEnrollment): Device {
@@ -142,6 +143,10 @@ export async function resumePostgresEnrollment(input: ResumeEnrollment): Promise
   return withConnectorLifecycleLock(dir, connectorId, async () => {
     assertConnectorLifecycleAvailable(dir, connectorId);
     return withConnectorInstanceControlPlaneWrite(connectorInstanceId, () => withPostgresTransaction(async (client) => {
+      await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
+      if (!(await lockPostgresEnrollmentCode(client, person, input.enrollmentCodeId))) {
+        throw new StateWriteNotClaimedError();
+      }
       const { rows: [source] } = await client.query<Source>(
         `SELECT owner_subject_id, connector_id, source_binding_key, source_kind, display_name, source_binding_json, status
            FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE`,
@@ -149,7 +154,6 @@ export async function resumePostgresEnrollment(input: ResumeEnrollment): Promise
       );
       checkSource(input, source);
       const displayName = input.rename ?? source.display_name;
-      await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
       const target = { connectorId, connectorInstanceId, person };
       const state = createPostgresConnectorStateStore(client);
       const change = scopeChange(input, (await state.getState(target, scopeRead)).state);

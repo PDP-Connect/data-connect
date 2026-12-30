@@ -51,6 +51,9 @@ import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } 
 import { hashCanonicalJson } from "@pdpp/collector-runtime/local-device-envelope";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { BACKENDS, POSTGRES_URL, request, skipUnless } from "./helpers/state-changes-server.ts";
+import { oneShotGate } from "./helpers/lifecycle-race.ts";
+import { __setConnectorInstanceWritePhaseHookForTest } from "../server/connector-instance-write-coordinator.ts";
+import { createPostgresDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
 import { __setEnrollPhaseFaultHookForTest } from "../server/routes/ref-device-exporters.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
 import { getDb } from "../server/db.ts";
@@ -1543,6 +1546,123 @@ for (const backend of BACKENDS) {
         assert.notEqual(after?.device_id, before?.device_id);
         assert.equal(after?.auto_enroll_skip_reason, "disabled");
       });
+      if (backend === "postgres") {
+        // Only this test uses this database. Release the lock holder as soon as the other
+        // transaction is queued behind it, without guessing when a request reached PostgreSQL.
+        const blocked = async () => {
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline) {
+            const result = await postgresQuery(
+              "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+            );
+            if (result.rowCount) return;
+          }
+          assert.fail("the competing transaction never reached its lock");
+        };
+        await t.test("a retry during first pairing cannot deadlock spending the same code", async () => {
+          const code = await mint();
+          const first = oneShotGate();
+          const retry = oneShotGate();
+          let firstArrival = true;
+          __setEnrollPhaseFaultHookForTest((point) => {
+            if (point !== "after_rotation_before_consume") return;
+            const gate = firstArrival ? first : retry;
+            firstArrival = false;
+            return gate.park();
+          });
+          const a = exchange(code);
+          let b: ReturnType<typeof exchange> | undefined;
+          try {
+            await Promise.race([first.entered, a.then(() => assert.fail("first pairing missed the gate"))]);
+            b = exchange(code);
+            await Promise.race([retry.entered, b.then(() => assert.fail("retry missed the gate"))]);
+            // The retry holds the source and device. Let the first attempt enter its
+            // code claim, then let the retry finish while that claim is blocked.
+            first.release();
+            await blocked();
+            retry.release();
+            const answers = await Promise.all([a, b]);
+            const successes = answers.filter(({ status }) => status === 201);
+            assert.ok(successes.length > 0);
+            for (const answer of answers) {
+              if (answer.status !== 201) {
+                assert.equal(answer.status, 409, JSON.stringify(answer.body));
+                assert.match(JSON.stringify(answer.body), /consumed by another device/);
+              }
+            }
+            const sources = await postgresQuery(
+              "SELECT connector_instance_id FROM connector_instances WHERE source_binding_json->>'local_binding_name' = $1",
+              [code.local_binding_name]
+            );
+            assert.equal(sources.rowCount, 1);
+            const heartbeats = await Promise.all(successes.map(({ body }) => {
+              assert.equal(body.connector_instance_id, sources.rows[0]?.connector_instance_id);
+              return request(`${asUrl}/_ref/device-exporters/${body.device_id}/heartbeat`, "POST",
+                { Authorization: `Bearer ${body.device_token}`, ...PROTOCOL_HEADERS }, { status: "healthy" });
+            }));
+            assert.equal(heartbeats.filter(({ status }) => status === 200).length, 1);
+            const active = await postgresQuery(
+              `SELECT 1 FROM device_ingest_credentials c JOIN device_source_instances s USING (device_id)
+                WHERE s.connector_instance_id = $1 AND c.status = 'active'`, [sources.rows[0]?.connector_instance_id]
+            );
+            assert.equal(active.rowCount, 1);
+          } finally {
+            first.release();
+            retry.release();
+            __setEnrollPhaseFaultHookForTest(null);
+            await Promise.allSettled([a, b]);
+          }
+        });
+        for (const action of ["pause", "delete", "revoke device"] as const) {
+          await t.test(`retrying a partial pairing serializes with ${action}`, async () => {
+            const code = await mint();
+            __setEnrollPhaseFaultHookForTest((point) => {
+              if (point === "after_rotation_before_consume") throw new Error("interrupt first pairing");
+            });
+            try {
+              assert.equal((await exchange(code)).status, 500);
+            } finally {
+              __setEnrollPhaseFaultHookForTest(null);
+            }
+            const { rows: [link] } = await postgresQuery(
+              "SELECT connector_instance_id, device_id FROM device_source_instances WHERE local_binding_id = $1",
+              [code.local_binding_name]
+            );
+            assert.ok(link);
+            const id = String(link.connector_instance_id);
+            const deleting = oneShotGate();
+            deleting.release();
+            let writer: Promise<unknown> | undefined;
+            __setEnrollPhaseFaultHookForTest(async (point) => {
+              if (point !== "after_device") return;
+              if (action === "delete") {
+                // The in-process source gate comes before the delete transaction.
+                __setConnectorInstanceWritePhaseHookForTest((phase, context) => {
+                  if (phase === "before_key_acquire" && context.connectorInstanceId === id) void deleting.park();
+                });
+                writer = request(`${rsUrl}/v1/owner/connections/${id}`, "DELETE", { Authorization: `Bearer ${owner}` })
+                  .then((answer) => assert.equal(answer.status, 200));
+                await Promise.race([deleting.entered, writer]);
+              } else {
+                writer = action === "pause"
+                  ? createPostgresConnectorInstanceStore().updateStatus(id, { status: "paused", updatedAt: NOW, revokedAt: null })
+                  : createPostgresDeviceExporterStore().revokeDevice(String(link.device_id), NOW);
+                await Promise.race([blocked(), writer.then(() => assert.fail("writer bypassed the source lock"))]);
+              }
+            });
+            try {
+              const result = await exchange(code);
+              assert.ok(writer);
+              await writer;
+              assert.equal(result.status, 201, JSON.stringify(result.body));
+              assert.equal((await store.get(id))?.status, action === "delete" ? undefined : action === "pause" ? "paused" : "revoked");
+            } finally {
+              __setConnectorInstanceWritePhaseHookForTest(null);
+              __setEnrollPhaseFaultHookForTest(null);
+            }
+          });
+        }
+      }
       const phases = [
         "after_device", "after_binding", "after_identity_before_consume", "after_rotation_before_consume", "after_scope", "after_consume",
       ];

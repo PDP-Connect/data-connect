@@ -64,6 +64,7 @@ export interface ConnectorStateScope {
 export interface StateWriteClaim {
   /** A pending code can supply an explicit limit or initialize a missing one. */
   readonly enrollmentScope?: "declare" | "initialize";
+  readonly lockPostgres: (client: PostgresTransactionClient, person: PersonScope) => Promise<boolean>;
   readonly postgres: (client: PostgresTransactionClient) => Promise<boolean>;
   readonly sqlite: () => boolean;
 }
@@ -488,7 +489,12 @@ export function createPostgresConnectorStateStore(transaction?: StoreClient): Co
       const grantId = scope.grantId ?? null;
       const now = nowIso();
       await withPostgresTransaction(async (client: PostgresTransactionClient) => {
-        if (scope.claim && !(await scope.claim.postgres(client))) throw new StateWriteNotClaimedError();
+        // Ending a person's access locks the owner before revoking codes. A code's device_id
+        // foreign key locks the device, so reserve the code, lock the source, then spend it.
+        await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
+        if (scope.claim && !(await scope.claim.lockPostgres(client, requirePersonScope(scope.person)))) {
+          throw new StateWriteNotClaimedError();
+        }
         if (scope.claim?.enrollmentScope) {
           const row = await client.query(
             "SELECT status FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE",
@@ -496,7 +502,7 @@ export function createPostgresConnectorStateStore(transaction?: StoreClient): Co
           );
           assertActiveEnrollmentTarget(row.rows[0]?.status);
         }
-        await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
+        if (scope.claim && !(await scope.claim.postgres(client))) throw new StateWriteNotClaimedError();
         if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
           const previous = await getState(
             { connectorId, connectorInstanceId },
