@@ -8,8 +8,7 @@
   "source": { "id": "https://registry.pdpp.dev/sources/cabinet", "display": { "name": "Cabinet" } },
   "runtime_requirements": {
     "bindings": {
-      "browser": { "required": true },
-      "archive": { "kind": "filesystem", "required": false, "constraints": { "inputs": [{ "kind": "dir", "access": "read", "env_var": "CABINET_ARCHIVE_DIR" }] } }
+      "browser": { "required": true }
     }
   },
   "setup": {

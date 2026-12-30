@@ -16,16 +16,17 @@ export function staticSecretFileUploadFromManifest(manifest: ConnectorManifestLi
     field.type === "text" && field.env.some((alias) => alias === upload.importDirEnvVar)
   );
   const directoryField = directoryFields[0];
-  if (!directoryField || directoryFields.length !== 1) return null;
+  if (!upload.importDirEnvVar || !directoryField || directoryFields.length !== 1) return null;
 
-  const folderSelection = normalizeBindingDeclarations(manifest.runtime_requirements?.bindings ?? undefined)
+  const inputs = normalizeBindingDeclarations(manifest.runtime_requirements?.bindings ?? undefined)
     .filter((binding) => binding.kind === "filesystem")
-    .some(({ declaration }) => {
-      const inputs = normalizeFilesystemInputs(declaration as Parameters<typeof normalizeFilesystemInputs>[0]);
-      return inputs?.some((input) => {
-        const slot = input as { access?: unknown; env_var?: unknown; kind?: unknown };
-        return slot.kind === "dir" && slot.access === "read" && slot.env_var === upload.importDirEnvVar;
-      });
-    });
+    .map(({ declaration }) => normalizeFilesystemInputs(declaration as Parameters<typeof normalizeFilesystemInputs>[0]))
+    .filter((list) => list !== undefined);
+  // Collection Profile §3.3.5: “A runtime that finds `import_dir_env_var` and no `inputs`
+  // SHOULD treat the variable as one `dir` input with `access: "read"`.”
+  const folderSelection = inputs.length === 0 || inputs.some((list) => list.some((input) => {
+    const slot = input as { access?: unknown; env_var?: unknown; kind?: unknown };
+    return slot.kind === "dir" && slot.access === "read" && slot.env_var === upload.importDirEnvVar;
+  }));
   return { ...upload, directoryField, capture, folderSelection };
 }

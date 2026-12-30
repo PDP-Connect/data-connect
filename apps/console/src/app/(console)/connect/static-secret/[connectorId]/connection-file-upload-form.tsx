@@ -3,21 +3,25 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
 import { type FormEvent, useState } from "react";
 import { ProgressBar } from "@/components/ask/progress-bar.tsx";
+import { Timestamp } from "@/components/ui/timestamp.tsx";
 import { Button, buttonClass } from "../../../components/button.tsx";
 import { Field, fieldHelpId } from "../../../components/field.tsx";
 import { FilePicker } from "../../../components/file-picker.tsx";
 import { OpenExternalLink } from "../../../components/open-external-link.tsx";
+import { Row } from "../../../components/row.tsx";
+import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
 import type { StaticSecretSetup } from "../../../lib/ref-client.ts";
 import { CredentialFields, type CredentialFieldSpec } from "../../../sources/add/credential-fields.tsx";
-import { formatBytes } from "../../../sources/add/connect-copy.ts";
+import { acceptedFilesLine, formatBytes, notThisKindOfFile } from "../../../sources/add/connect-copy.ts";
 import { type UploadChoice, useConnectionFileUpload } from "./use-connection-file-upload.ts";
 
 function selectionSummary(files: readonly File[]): string {
   const name = files[0]?.webkitRelativePath.split("/")[0] || files[0]?.name;
   const size = files.reduce((total, file) => total + file.size, 0);
-  return `${name} · ${files.length} ${files.length === 1 ? "file" : "files"} · ${formatBytes(size)}`;
+  return `${name} · ${countWords(files.length, { one: "file", other: "files" }, DEFAULT_LANGUAGE)} · ${formatBytes(size)}`;
 }
 
 export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId, displayName, fields, setup, skip, skipDraft }: {
@@ -56,7 +60,9 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
   const viewRunId = finished?.run_id ?? (transfer.ready && !transfer.paused ? transfer.runId : null);
   const retryUpload = [transfer.upload, transfer.current].find((receipt) => receipt?.state === "retry_needed");
   const showDiscard = !transfer.busy && separateCurrent && (["uploading", "complete", "wrong_key", "retry_needed", "invalid"].includes(state ?? "") || (state === "ready" && !transfer.upload?.run_id));
-  const accept = setup.accepted_file_extensions.join(",") || undefined;
+  const { accepted_file_extensions: extensions, accepted_file_names: names } = setup;
+  const wrongFileName = file !== null && (names.length > 0 || extensions.length > 0) &&
+    !names.includes(file.name) && !extensions.some((extension) => file.name.toLowerCase().endsWith(extension));
 
   function cancelTransfer() {
     void transfer.updateReceipt("discard", undefined, true).then((discarded) => {
@@ -71,6 +77,7 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
 
   function handleSubmit(event: FormEvent<HTMLFormElement>, correcting = false) {
     event.preventDefault();
+    if (!correcting && wrongFileName) return;
     const form = event.currentTarget;
     const values = new FormData(form);
     const choices: UploadChoice[] = !correcting && file ? [{ file }, ...folder.map((member) => ({ file: member }))] : [];
@@ -88,7 +95,7 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
 
   if (transfer.loadFailed) {
     return (
-      <div className="grid gap-4">
+      <div className="rr-g-stack">
         <p role="alert">Saved upload progress couldn’t be loaded.</p>
         <div><Button tone="quiet" onClick={transfer.retryLoad}>Try again</Button></div>
       </div>
@@ -96,20 +103,20 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="rr-g-stack">
       {showFiles && setup.help_text ? <p className="rr-g-second">{setup.help_text}</p> : null}
       {showFiles && setup.acquisition_methods.length > 0 ? (
-        <ul className="grid gap-2">
+        <ul className="rr-g-stack">
           {setup.acquisition_methods.map((method) => (
             <li key={method.label}>
-              {method.help_url ? <OpenExternalLink className="rr-g-inline underline" href={method.help_url}>{method.label}</OpenExternalLink> : <strong>{method.label}</strong>}
-              {method.detail ? <p className="rr-g-second">{method.detail}</p> : null}
+              <Row name={method.help_url ? <OpenExternalLink className="rr-g-inline underline" href={method.help_url}>{method.label}</OpenExternalLink> : method.label}
+                second={method.detail} />
             </li>
           ))}
         </ul>
       ) : null}
 
-      <div aria-live="polite" className="grid gap-2">
+      <div aria-live="polite" className="rr-g-stack">
         {transfer.checking ? <p>Checking the selected files…</p> : null}
         {state === "uploading" && size > 0 ? (
           <>
@@ -119,8 +126,8 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
           </>
         ) : null}
         {transfer.ready ? <p>{transfer.paused ? "Files saved. Resume this source, then start a sync to read them." : transfer.runId ? "Waiting for the sync to read the files…" : "Files saved. Start a sync to read them."}</p> : null}
-        {finished ? <p>{copyCount === undefined ? "Sync finished." : `Sync finished. It saved ${copyCount.toLocaleString()} ${copyCount === 1 ? "record" : "records"}.`}</p> : null}
-        {currentFile && transfer.current ? <p className="break-words">In use: {currentFile}, {new Date(transfer.current.saved_at).toLocaleDateString()}</p> : null}
+        {finished ? <p>{copyCount === undefined ? "Sync finished." : `Sync finished. It saved ${countWords(copyCount, { one: "record", other: "records" }, DEFAULT_LANGUAGE)}.`}</p> : null}
+        {currentFile && transfer.current ? <p className="break-words">In use: {currentFile}, <Timestamp value={transfer.current.saved_at} mode="absolute" precision="date" /></p> : null}
         {state === "wrong_key" ? <p>The saved details couldn’t open <strong className="break-words">{savedFile}</strong>.</p> : null}
         {currentRefused ? <p>The saved details couldn’t open <strong className="break-words">{currentFile}</strong>.</p> : null}
         {retryUpload ? <p>The sync stopped before it finished. Your files are saved.</p> : null}
@@ -131,7 +138,7 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
       {showDetails ? (
         <form className="rr-g-form" aria-label={`Correct details for ${detailsUpload?.primary_name}`} onSubmit={(event) => handleSubmit(event, true)}>
           <CredentialFields fields={fields} idPrefix="file-upload" required />
-          <div><Button size="large" type="submit">Try different details</Button></div>
+          <div><Button size="large" tone="outlined" type="submit">Try different details</Button></div>
         </form>
       ) : null}
       {!transfer.busy && currentRefused && editing !== "current-details" ? (
@@ -140,12 +147,14 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
 
       {showFiles ? <form className="rr-g-form" onSubmit={handleSubmit}>
         <fieldset className="rr-g-form" disabled={transfer.busy}>
-          <Field id="connection-upload-file" label={setup.label} help={setup.max_file_bytes ? `Up to ${formatBytes(setup.max_file_bytes)}` : undefined}>
-            <FilePicker accept={accept} describedBy={setup.max_file_bytes ? fieldHelpId("connection-upload-file") : undefined} id="connection-upload-file" key={selectionVersion} name="primary-picker" onFilesChange={(files) => setFile(files[0] ?? null)} summarize={selectionSummary} />
+          <Field id="connection-upload-file" label={setup.label} help={acceptedFilesLine(extensions, names, setup.max_file_bytes)}>
+            {/* Native choosers can hide unfamiliar extensions. Check the selected name against the connector's declaration. */}
+            <FilePicker describedBy={fieldHelpId("connection-upload-file")} id="connection-upload-file" key={selectionVersion} name="primary-picker" onFilesChange={(files) => setFile(files[0] ?? null)} summarize={selectionSummary} />
           </Field>
+          {wrongFileName ? <p role="alert">{notThisKindOfFile(setup.label)}</p> : null}
           {setup.folder_selection ? (
-            <fieldset className="grid gap-2">
-              <legend className="mb-2">Folder (optional)</legend>
+            <fieldset className="rr-g-stack">
+              <legend>Folder (optional)</legend>
               <FilePicker buttonLabel="Choose a folder" directory id="connection-upload-folder" key={`folder-${selectionVersion}-${folderVersion}`} name="folder-picker"
                 onFilesChange={(files) => {
                   setFolder(files);
@@ -161,14 +170,14 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
           {file && fields.length > 0 ? <CredentialFields fields={fields} idPrefix="file-upload" required /> : null}
           {file ? (
             <div>
-              <Button size="large" type="submit">{state === "uploading" ? "Continue import" : "Import"}</Button>
+              <Button disabled={wrongFileName} size="large" tone="outlined" type="submit">{state === "uploading" ? "Continue import" : "Import"}</Button>
             </div>
           ) : null}
         </fieldset>
       </form> : null}
 
       {transfer.ready && !transfer.paused && !transfer.runId ? (
-        <div><Button disabled={transfer.busy} onClick={() => { void transfer.syncSaved(transfer.ready); }}>Sync now</Button></div>
+        <div><Button disabled={transfer.busy} tone="outlined" onClick={() => { void transfer.syncSaved(transfer.ready); }}>Sync now</Button></div>
       ) : null}
       {transfer.ready && transfer.paused && transfer.connection ? (
         <div><a className={buttonClass({ tone: "quiet" })} href={`/data-sources/${encodeURIComponent(transfer.connection)}`}>Open source to resume</a></div>
@@ -178,7 +187,7 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
       ) : null}
       {(state === "opened" || (state === "wrong_key" && !separateCurrent)) && !showFiles ? <div><Button tone="quiet" onClick={() => setEditing("file")}>Import a newer file</Button></div> : null}
       {retryUpload && !transfer.paused ? (
-        <div><Button onClick={() => { void transfer.syncSaved(retryUpload); }} disabled={transfer.busy}>Try again</Button></div>
+        <div><Button tone="outlined" onClick={() => { void transfer.syncSaved(retryUpload); }} disabled={transfer.busy}>Try again</Button></div>
       ) : null}
       {!transfer.busy && transfer.storedBytes > 0 ? (
         <p className="rr-g-second">Files for this source use {formatBytes(transfer.storedBytes)}.</p>
@@ -186,17 +195,17 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
       {!transfer.busy && transfer.earlier.length > 0 ? (
         <section className="rr-g-stack" aria-labelledby="earlier-source-files">
           <h2 id="earlier-source-files" className="font-medium">Earlier files</h2>
-          <ul className="grid gap-3">
+          <ul className="rr-g-stack">
             {transfer.earlier.map((entry) => {
               const name = entry.primary_name;
               return (
-                <li className="grid min-w-0 gap-1" key={entry.id}>
-                  <p className="[overflow-wrap:anywhere]">{name}</p>
-                  <p className="rr-g-second">{new Date(entry.saved_at).toLocaleDateString()} · {formatBytes(entry.stored_bytes ?? 0)}</p>
-                  <div className="flex flex-wrap gap-2">
+                <li key={entry.id}>
+                  <Row name={name} second={<><Timestamp value={entry.saved_at} mode="absolute" precision="date" /> · {formatBytes(entry.stored_bytes ?? 0)}</>}>
+                    <div className="rr-g-form__submit">
                     <Button tone="quiet" aria-label={`Use these again · ${name}`} onClick={() => { setEditing(null); void transfer.updateReceipt("activate", entry.id); }}>Use these again</Button>
                     <Button tone="quiet" aria-label={`Remove · ${name}`} onClick={() => { void transfer.updateReceipt("discard", entry.id); }}>Remove</Button>
-                  </div>
+                    </div>
+                  </Row>
                 </li>
               );
             })}

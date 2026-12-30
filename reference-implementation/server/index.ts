@@ -3365,7 +3365,7 @@ export function connectionUploads(importBaseDir: string) {
       } while (cursor);
       if (terminal.status !== "completed") return { state: "retry_needed" };
       const completedAt = Date.parse(terminal.occurred_at ?? "");
-      return { state: "succeeded", ...(Number.isFinite(completedAt) && { completedAt }),
+      return { state: "accepted", ...(Number.isFinite(completedAt) && { completedAt }),
         ...(typeof tally?.records_accepted === "number" && { recordsCopied: tally.records_accepted }) };
     },
   });

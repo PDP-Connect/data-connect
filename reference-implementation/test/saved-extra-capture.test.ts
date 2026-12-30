@@ -66,12 +66,6 @@ function manifest(id: string, kind: string, fields: ReturnType<typeof field>[]) 
   const base = manifestOf(id, "none", false, true);
   return {
     ...base,
-    ...(kind === "secret_bundle" && {
-      runtime_requirements: { bindings: {
-        ...base.runtime_requirements.bindings,
-        backup: { kind: "filesystem", required: false, constraints: { inputs: [{ access: "read", env_var: "STAND_IN_FOLDER", kind: "dir" }] } },
-      } },
-    }),
     setup: {
       credential_capture: { description: "Invented values.", fields, kind, label: "Optional invented backup", required: false, submit_label: "Keep it" },
       ...(kind === "secret_bundle" && {
@@ -294,9 +288,8 @@ input.on("line", async (line) => {
   assert.equal((saved.body.upload as Json).state, "ready");
   assert.ok(!JSON.stringify(saved.body).includes(fields.phrase));
   const otherSetup = await ownerJson(`${base}/_ref/connectors/${FILE_ONLY}/static-secret-setup`);
-  assert.equal((otherSetup.body.file_upload as Json).folder_selection, false);
+  assert.equal((otherSetup.body.file_upload as Json).folder_selection, true);
   assert.equal((await ownerJson(plain, { files: [fileSpec("backup.db", "x")] })).status, 400);
-  assert.equal((await ownerJson(plain, { files: [fileSpec("local.snapshot", "x"), fileSpec("Assets/a", "y")] })).status, 400);
   const snapshot = await ownerJson(plain, { files: [fileSpec("local.snapshot", "x")] });
   assert.equal(snapshot.status, 200, JSON.stringify(snapshot.body));
   const snapshotId = snapshot.body.id as string;
@@ -635,7 +628,7 @@ test("publication survives restart and preserves files read by another run", asy
   assert.equal(existsSync(join(premature, "unused")), false);
   await reopened.submit(source, first.id, (path) => path);
   assert.equal(await reopened.bundleForRun(source, "first_check", first.id), premature);
-  results.set("first_check", { state: "succeeded", recordsCopied: 3 });
+  results.set("first_check", { state: "accepted", recordsCopied: 3 });
   assert.equal((await reopened.status(source, first.id)).records_copied, 3);
   const staging = join(dir, "_connection_uploads", first.id, "files");
   mkdirSync(staging);
@@ -655,7 +648,7 @@ test("publication survives restart and preserves files read by another run", asy
   await slowStarted.promise;
   try { assert.equal(await reopened.bundleForRun(source, "active_reader"), premature); }
   finally { slowFinished.resolve(); await slow; }
-  results.set("active_reader", { state: "succeeded" });
+  results.set("active_reader", { state: "accepted" });
   assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
 
   await reopened.complete(source, second.id);
@@ -668,7 +661,7 @@ test("publication survives restart and preserves files read by another run", asy
   assert.equal(readFileSync(join(selected ?? "", "records.export"), "utf8"), "second");
   assert.equal((await reopened.status(source, competing.id)).run_id, null);
   assert.equal(await reopened.pendingForSource(source), competing.id);
-  results.set("silent_reader", { state: "succeeded" });
+  results.set("silent_reader", { state: "accepted" });
   assert.equal((await reopened.status(source, second.id)).state, "opened");
   assert.equal((await reopened.snapshot(source)).upload?.id, competing.id);
   assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
@@ -677,7 +670,7 @@ test("publication survives restart and preserves files read by another run", asy
   // Completion order follows the claim sequence even if the wall clock jumps.
   now = -5000;
   await reopened.bundleForRun(source, "new_check", competing.id);
-  results.set("new_check", { state: "succeeded" });
+  results.set("new_check", { state: "accepted" });
   assert.equal((await reopened.snapshot(source)).current?.id, competing.id);
   assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [second.id, first.id]);
 
@@ -709,7 +702,7 @@ test("publication survives restart and preserves files read by another run", asy
   assert.deepEqual((await reopened.snapshot(source)).earlier.map(({ id }) => id), [second.id, first.id]);
   assert.equal(readFileSync(join(premature, "records.export"), "utf8"), "first");
 
-  results.set("old_reader", { state: "succeeded" });
+  results.set("old_reader", { state: "accepted" });
   await reopened.activate(source, first.id);
   await reopened.discard(source, second.id);
   assert.equal((await reopened.snapshot(source)).current?.id, first.id);
@@ -798,7 +791,7 @@ test("disconnect waits for a claim but removes every unused or settled file stat
     }
     if (state === "claimed" || state === "wrong_key" || state === "retry_needed" || state === "opened") {
       await uploads.bundleForRun(source, state, set.id);
-      if (state === "opened") results.set(state, { state: "succeeded" });
+      if (state === "opened") results.set(state, { state: "accepted" });
       else if (state !== "claimed") results.set(state, { state });
     }
     await uploads.sweep(async () => false);

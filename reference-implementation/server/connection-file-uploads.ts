@@ -70,7 +70,7 @@ export interface ConnectionUploadFile {
 type UploadState = "uploading" | "complete" | "ready" | "opened" | "wrong_key" | "retry_needed" | "invalid";
 export type ConnectionUploadOutcome =
   | { readonly state: "running" | "unclaimed" | "wrong_key" | "retry_needed" }
-  | { readonly state: "succeeded"; readonly recordsCopied?: number; readonly completedAt?: number };
+  | { readonly state: "accepted"; readonly recordsCopied?: number; readonly completedAt?: number };
 
 interface UploadSet extends ConnectionUploadOwner {
   readonly id: string;
@@ -298,7 +298,7 @@ export function createConnectionFileUploads(baseDir: string, {
     let settled: UploadSet;
     if (result.state === "running" || result.state === "unclaimed") {
       settled = { ...upload, runId: undefined, runEpoch: undefined, ...touch() };
-    } else if (result.state === "succeeded") {
+    } else if (result.state === "accepted") {
       const finishedAt = result.completedAt ?? now();
       settled = { ...upload, state: "opened", useSequence: upload.useSequence ?? upload.claimSequence ?? await nextSequence(), finishedAt,
         ...touch(), ...(result.recordsCopied !== undefined && { recordsCopied: result.recordsCopied }) };
