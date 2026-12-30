@@ -47,6 +47,7 @@ import {
   type StateChangesOutcome,
   stateVersion,
 } from "./connector-state-changes.ts";
+import { assertActiveEnrollmentTarget } from "../enrollment-target.ts";
 import { assertNoActiveRun, removePostgresPositions } from "./moved-start-date.ts";
 
 export interface ConnectorStateScope {
@@ -61,6 +62,8 @@ export interface ConnectorStateScope {
 
 /** Runs first, in the transaction of the write. When it answers false, nothing is written. */
 export interface StateWriteClaim {
+  /** A pending code can supply an explicit limit or initialize a missing one. */
+  readonly enrollmentScope?: "declare" | "initialize";
   readonly postgres: (client: PostgresTransactionClient) => Promise<boolean>;
   readonly sqlite: () => boolean;
 }
@@ -132,6 +135,7 @@ interface PostgresTransactionClient {
   ) => Promise<{
     readonly rowCount?: number | null;
     readonly rows: readonly {
+      readonly status?: string;
       readonly manifest?: unknown;
       readonly manifest_generation?: number;
       readonly run_id?: string;
@@ -307,12 +311,19 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     const now = nowIso();
     writeTransaction(() => {
       if (scope.claim && !scope.claim.sqlite()) throw new StateWriteNotClaimedError();
+      if (scope.claim?.enrollmentScope) {
+        const row = getOneOn<{ status: string }>(getDb(), referenceQueries.connectorInstancesGetByIdForOwner, [
+          connectorInstanceId, requirePersonScope(scope.person).personId,
+        ]);
+        assertActiveEnrollmentTarget(row?.status);
+      }
       assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
       if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
         const previous = getStateSync(
           { connectorId, connectorInstanceId },
           { allowedStreams: [COLLECTION_SCOPE_STATE_KEY] }
         ).state;
+        if (scope.claim?.enrollmentScope === "initialize" && Object.hasOwn(previous, COLLECTION_SCOPE_STATE_KEY)) return;
         const connector = getDb().prepare("SELECT manifest FROM connectors WHERE connector_id = ?").get(connectorId) as
           | { manifest: string }
           | undefined;
@@ -469,6 +480,13 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
       const now = nowIso();
       await withPostgresTransaction(async (client: PostgresTransactionClient) => {
         if (scope.claim && !(await scope.claim.postgres(client))) throw new StateWriteNotClaimedError();
+        if (scope.claim?.enrollmentScope) {
+          const row = await client.query(
+            "SELECT status FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2 FOR UPDATE",
+            [connectorInstanceId, requirePersonScope(scope.person).personId]
+          );
+          assertActiveEnrollmentTarget(row.rows[0]?.status);
+        }
         await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
         if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
           const previous = await getState(
@@ -476,6 +494,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
             { allowedStreams: [COLLECTION_SCOPE_STATE_KEY] },
             (sql, params) => client.query(sql, params)
           );
+          if (scope.claim?.enrollmentScope === "initialize" && Object.hasOwn(previous.state, COLLECTION_SCOPE_STATE_KEY)) return;
           const connector = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1", [connectorId]);
           if (
             startDateMovesBack(previous.state, stateByStream) &&

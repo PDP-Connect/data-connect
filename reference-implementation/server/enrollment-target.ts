@@ -48,3 +48,14 @@ export function resolveOwnedEnrollmentTarget(instance: EnrollmentConnection | nu
   // The manifest remains authoritative for the source kind at enrollment.
   return { connectorId: instance.connectorId, displayName: instance.displayName, localBindingId };
 }
+
+/** Both the binding update and spending a pending code must see an active source. */
+export class EnrollmentTargetInactiveError extends Error {
+  constructor() {
+    super("This source is no longer active. Check the source before pairing again.");
+  }
+}
+
+export function assertActiveEnrollmentTarget(status: string | undefined): void {
+  if (status !== "active") throw new EnrollmentTargetInactiveError();
+}

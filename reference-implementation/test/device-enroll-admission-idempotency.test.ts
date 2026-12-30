@@ -271,6 +271,7 @@ test("D2: a successful re-enroll emits a credential-rotation audit receipt", asy
     readReferenceLocalConnectorCatalogManifestResult: () => ({ kind: "not_local" }),
     deviceExporterStore: {
       findEnrollmentByCodeHash: async () => ({
+        createdAt: "2026-01-01T00:00:00.000Z",
         connectorId: "codex",
         consumedAt: "2026-01-01T00:00:00.000Z",
         deviceId: "dexp_bound",
@@ -337,6 +338,7 @@ test("D2 adversarial: a consumed code replayed after expiry is rejected 410, no 
       // A CONSUMED code whose expiry is in the past: a retry target that has
       // lapsed. Must be rejected as expired, never rotated.
       findEnrollmentByCodeHash: async () => ({
+        createdAt: "2026-01-01T00:00:00.000Z",
         connectorId: "codex",
         consumedAt: "1999-12-31T00:00:00.000Z",
         deviceId: "dexp_1",
@@ -392,9 +394,12 @@ test("D3: transient connector_instance_busy on the enroll path becomes a typed 5
   const ctx = {
     readSignedInPerson: async () => null,
     canonicalConnectorKey: (k: string | null | undefined) => k ?? null,
+    createRequestConnectorInstanceStore: () => ({ getByBinding: async () => null, getTombstoneByBinding: async () => null }),
+    makeConnectorInstanceSourceBindingKey: () => "new-binding",
     // A pending, unexpired code so we pass validation and reach the write path.
     deviceExporterStore: {
       findEnrollmentByCodeHash: async () => ({
+        createdAt: "2026-01-01T00:00:00.000Z",
         connectorId: "codex",
         consumedAt: null,
         deviceId: null,

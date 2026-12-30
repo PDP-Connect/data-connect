@@ -16,7 +16,7 @@ stub("../../lib/load-local-collector-support.ts", { loadLocalCollectorTemplates:
 stub("../../lib/local-collector-support.ts", { resolveLocalCollectorEnrollmentKey: () => "practice" });
 stub("../../lib/owner-token.ts", { getReferencePublicOrigin: async () => origin.value });
 stub("../../lib/ref-client.ts", {
-  createDeviceEnrollmentCode: async (input: typeof lastEnrollment) => { lastEnrollment = input; minted++; return { enrollment_code: "practice-code" }; },
+  createDeviceEnrollmentCode: async (input: typeof lastEnrollment) => { lastEnrollment = input; minted++; return { enrollment_code: "practice-code", expires_at: "2026-12-29T22:15:00Z" }; },
   listConnectorSummaries: () => ({ data: [] }),
   listDeviceExporterSourceInstances: () => ({ data: enrolled }),
 });
@@ -35,6 +35,7 @@ test("setup never issues a loopback command as an address for another computer",
     assert.ok(local.displayCommand.includes("--code ••••••"));
     assert.ok(!local.displayCommand.includes("practice-code"));
     assert.equal(local.expiresInMinutes, 15);
+    assert.equal(local.expiresAt, "2026-12-29T22:15:00Z");
     assert.equal(minted, 1);
     assert.deepEqual(lastEnrollment, {
       connector_id: "practice",

@@ -19,7 +19,7 @@ import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-
 const ENROLLMENT_LIFETIME_MINUTES = 15;
 
 export type ProgramCommandResult =
-  | { command: string; displayCommand: string; expiresInMinutes: number; bindingName: string; kind: "waiting"; reach: "this-computer" | "private-network" | "public" }
+  | { command: string; displayCommand: string; expiresAt: string; expiresInMinutes: number; bindingName: string; kind: "waiting"; reach: "this-computer" | "private-network" | "public" }
   | { kind: "local-only" | "remote-required" }
   | { kind: "failed"; message: string };
 
@@ -53,6 +53,7 @@ export async function createProgramCommandAction(connectorKey: string, allowLoca
     return {
       command: pdppLocalCollectorSetupCommand({ ...setup, code: code.enrollment_code }),
       displayCommand: pdppLocalCollectorSetupCommand({ ...setup, code: "••••••" }),
+      expiresAt: code.expires_at,
       expiresInMinutes: ENROLLMENT_LIFETIME_MINUTES,
       bindingName,
       kind: "waiting",

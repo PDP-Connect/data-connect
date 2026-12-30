@@ -1829,7 +1829,7 @@ test("connect --force stops before it writes when the profile changed during enr
   });
 });
 
-test("setup --profile claude_code beside two different Claude Code files refuses before it enrolls, and a lone canonical file is written in place", async () => {
+test("setup --profile claude_code beside two different Claude Code files refuses before it enrolls, and the same source updates a lone canonical file in place", async () => {
   const profileDir = tempDirSync();
   const literalPath = writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
   const canonicalPath = writeProfile(profileDir, "claude-code", "token-new", "dsrc_new");
@@ -1865,10 +1865,11 @@ test("setup --profile claude_code beside two different Claude Code files refuses
   });
 
   const loneDir = tempDirSync();
-  writeProfile(loneDir, "claude-code", "token-new", "dsrc_new");
+  writeProfile(loneDir, "claude-code", "token-new", "dsrc_fresh");
   await withProfileDir(loneDir, async () => {
     const output = await runSetup(setupOptions, deps);
     assert.equal(output.profile_path, join(loneDir, "claude-code.env"));
+    assert.ok(readFileSync(output.profile_path, "utf8").includes("token-fresh"));
     assert.equal(existsSync(join(loneDir, "claude_code.env")), false, "no second file for the same connector");
   });
 });
@@ -5829,4 +5830,36 @@ test("plain run installs a real SIGINT handler and an interrupt mid-run flushes 
       process.env[ALLOW_CUSTOM_COMMAND_ENV] = previous;
     }
   }
+});
+
+test("setup keeps another account's credentials and updates its own on a new device", async () => {
+  const dir = tempDirSync();
+  await withProfileDir(dir, async () => {
+    const setup = (source: string, device: string) =>
+      runSetup({ command: "setup", baseUrl: "https://pdpp.example.com", code: "code", connector: "codex", json: true } as CliOptions, {
+        enroll: async () => ({
+          connector_id: "codex", connector_instance_id: source, local_binding_name: source,
+          device_id: device, device_token: `token-${device}`, source_instance_id: `dsrc_${device}`,
+        }),
+      });
+    const home = await setup("cin_home", "first");
+    const original = readFileSync(home.profile_path, "utf8");
+    const work = await setup("cin_work", "second");
+    assert.notEqual(work.profile_path, home.profile_path);
+    assert.equal(readFileSync(home.profile_path, "utf8"), original);
+    assert.ok(work.profile_path.includes("cin_work"));
+    assert.ok(work.note.includes("run --connection-id dsrc_second --profile codex-cin_work"));
+    const again = await setup("cin_work", "third");
+    assert.equal(again.profile_path, work.profile_path);
+    assert.ok(readFileSync(work.profile_path, "utf8").includes("token-third"));
+    assert.equal(readFileSync(home.profile_path, "utf8"), original);
+    assert.equal((await setup("cin_home", "fourth")).profile_path, home.profile_path);
+    assert.ok(readFileSync(home.profile_path, "utf8").includes("token-fourth"));
+    writeFileSync(work.profile_path, original);
+    await assert.rejects(() => setup("cin_work", "other"), /another source/);
+    assert.equal(readFileSync(work.profile_path, "utf8"), original);
+    writeFileSync(home.profile_path, "malformed");
+    await assert.rejects(() => setup("cin_other", "fifth"), /profile/i);
+    assert.equal(readFileSync(home.profile_path, "utf8"), "malformed");
+  });
 });

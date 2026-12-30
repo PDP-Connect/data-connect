@@ -204,6 +204,10 @@ code and request another with that source's `connection_id`. Check that
 `next_step.target` says `existing` and gives the intended id and name.
 A device label alone never renames an existing source. Include `display_name`
 only for an intentional rename. Stop if the target is missing or unexpected.
+Check `next_step.collection_scope` for the proposed limit. Omit
+`collection_scope` on both requests to keep the saved limit and reading
+position. A new source defaults to 30 days. An explicit `null` requests all
+history.
 
 ```bash
 node --input-type=module <<'NODE'

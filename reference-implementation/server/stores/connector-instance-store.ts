@@ -78,6 +78,7 @@ interface ActiveRunSummary {
 // optional at the call site — `normalizeRecord` fills in the required
 // derived fields (id, status, sourceKind, sourceBindingKey/Json).
 interface ConnectorInstanceUpsertRecord {
+  enrollment?: boolean;
   connectorId: string;
   connectorInstanceId?: string | undefined;
   createdAt?: string | undefined;
@@ -183,6 +184,7 @@ import {
   referenceQueries,
   writeTransaction,
 } from "../../lib/db.ts";
+import { assertActiveEnrollmentTarget } from "../enrollment-target.ts";
 import { startSettingsPostgres, startSettingsSqlite } from "./connector-instance-config-store.ts";
 import {
   withConnectorInstanceControlPlaneWrite,
@@ -851,6 +853,15 @@ function assertOneOf(validSet: Set<string>, value: string, label: string): void 
   if (!validSet.has(value)) {
     throw new Error(`Invalid connector instance ${label} '${value}'.`);
   }
+}
+
+// Enrollment owns the device links. Keep evidence written by the scheduler and other source settings.
+function enrollmentBindingJson(status: string, saved: unknown, device: unknown): string {
+  assertActiveEnrollmentTarget(status);
+  if (!saved || typeof saved !== "object" || !device || typeof device !== "object") {
+    throw new Error("Cannot update a malformed device binding.");
+  }
+  return stableJson({ ...saved, ...device });
 }
 
 function normalizeRecord(record: ConnectorInstanceUpsertRecord): NormalizedConnectorInstanceRecord {
@@ -2174,6 +2185,9 @@ export function createSqliteConnectorInstanceStore() {
       // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
       for (const met of [this.get(normalized.connectorInstanceId), this.getByBinding(normalized)]) {
         if (!met) continue;
+        if (record.enrollment) {
+          normalized.sourceBindingJson = enrollmentBindingJson(met.status, met.sourceBinding, record.sourceBinding);
+        }
         assertNotRecoveredFragment(met.connectorInstanceId, "any", met.sourceBinding);
         // `draft` is only ever a first state. Asked to write a draft over a source that has already left set-up,
         // keep that source exactly as it is and return it: its status, name and binding are not a new set-up's.
@@ -2251,6 +2265,7 @@ export function createSqliteConnectorInstanceStore() {
     const dataDir = connectorLifecycleDataDir();
     return withConnectorLifecycleLockSync(dataDir, connectorId, () => {
       assertConnectorLifecycleAvailable(dataDir, connectorId);
+      if (record.enrollment) return writeTransaction(() => upsertWithoutLifecycleLock.call(store, record));
       return upsertWithoutLifecycleLock.call(store, record);
     });
   };
@@ -2264,7 +2279,7 @@ export function createSqliteConnectorInstanceStore() {
   // event loop that uninstall needs to finish.
   return Object.assign(store, {
     async upsertForEnrollment(record: ConnectorInstanceUpsertRecord): Promise<ConnectorInstance | null> {
-      return store.upsert(record);
+      return store.upsert({ ...record, enrollment: true });
     },
   });
 }
@@ -3232,15 +3247,18 @@ export function createPostgresConnectorInstanceStore() {
             [normalized.connectorInstanceId]
           );
           // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
-          // A draft locks what it meets, so the row cannot leave set-up between this read and the write below.
+          // Hold the row through the write so a pause, revocation or draft completion cannot slip between them.
           const met = await client.query<{ connector_instance_id: string; source_binding_json: unknown; status: string }>(
             `SELECT connector_instance_id, source_binding_json, status FROM connector_instances
              WHERE connector_instance_id = $1
                 OR (owner_subject_id = $2 AND connector_id = $3 AND source_kind = $4 AND source_binding_key = $5)
-             ${normalized.status === "draft" ? "FOR UPDATE" : ""}`,
+             ${record.enrollment || normalized.status === "draft" ? "FOR UPDATE" : ""}`,
             [normalized.connectorInstanceId, normalized.ownerSubjectId, normalized.connectorId, normalized.sourceKind, normalized.sourceBindingKey]
           );
           for (const row of met.rows) {
+            if (record.enrollment) {
+              normalized.sourceBindingJson = enrollmentBindingJson(row.status, row.source_binding_json, record.sourceBinding);
+            }
             assertNotRecoveredFragment(row.connector_instance_id, "any", row.source_binding_json);
             // The same rule as the SQLite arm: a draft never replaces a source that has already left set-up.
             if (normalized.status === "draft" && row.status !== "draft") return row.connector_instance_id;
@@ -3410,7 +3428,7 @@ export function createPostgresConnectorInstanceStore() {
       return withConnectorLifecycleLock(dataDir, connectorId, async () => {
         assertConnectorLifecycleAvailable(dataDir, connectorId);
         return await withConnectorInstanceControlPlaneWrite(normalizeRecord(record).connectorInstanceId, () =>
-          upsertUncoordinated.call(store, record)
+          upsertUncoordinated.call(store, { ...record, enrollment: true })
         );
       });
     },

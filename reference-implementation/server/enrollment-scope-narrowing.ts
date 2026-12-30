@@ -6,19 +6,15 @@
  * local collector may offer at enroll time (`POST
  * /_ref/device-exporters/enroll`'s optional `collection_scope` body field).
  *
- * The decision itself — default-to-recent, honor-as-is when nothing is
- * declared server-side, narrow-only otherwise, including the directional
- * path-containment check on the `source_roots` axis — is entirely owned by
- * the pure, connector-agnostic `resolveEffectiveEnrollmentScope` in
- * `@pdpp/reference-contract`. This module contains NO path-containment
- * logic of its own: it only validates the raw request body into the typed
- * request that function expects, using the SAME reject-rather-coerce rules
- * `owner-connection-collection-scope.ts`'s `parseScopeBody` already
- * enforces for the owner-authenticated route, then delegates the decision.
+ * The contract checks whether a device request would widen the limit on
+ * the code. The server distinguishes an explicit full pass from an omitted
+ * limit and previews the saved scope. The state write checks the current
+ * scope again when the device uses the code.
  */
 
+import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "./local-collection-scope.ts";
 import type { CollectionScope, DeviceScopeRequest, ScopeNarrowingVerdict } from "@pdpp/reference-contract/evidence";
-import { resolveEffectiveEnrollmentScope } from "@pdpp/reference-contract/evidence";
+import { defaultUndeclaredScope, normalizeCollectionScope, resolveEffectiveEnrollmentScope } from "@pdpp/reference-contract/evidence";
 
 /** Validate `collection_scope.since`. `undefined`/`null` means "not declared", not an error. */
 function parseScopeSince(value: unknown): { ok: true; since?: string } | { ok: false; message: string } {
@@ -99,11 +95,37 @@ export function parseDeviceScopeRequest(
   };
 }
 
-/** Resolve the effective enrollment scope. Delegates entirely to `@pdpp/reference-contract`. */
+/** Resolve the declared limit or the default used to initialize a new source. */
 export function resolveEnrollmentScope(input: {
   readonly device: DeviceScopeRequest;
   readonly now: string;
   readonly serverDeclared: CollectionScope | null | undefined;
 }): ScopeNarrowingVerdict {
+  // SQL NULL means omitted. An empty object preserves an explicit owner request for all history.
+  if (input.device.kind === "unspecified" && input.serverDeclared && !normalizeCollectionScope(input.serverDeclared)) {
+    return { accepted: true, effective: null };
+  }
   return resolveEffectiveEnrollmentScope(input);
+}
+
+/** Preview the limit without freezing an existing source's settings into the code. */
+export async function previewEnrollmentScope(
+  getState: (
+    target: { connector_id: string; connector_instance_id: string },
+    options: { grantId: null; allowedStreams: string[] }
+  ) => Promise<{ state?: Record<string, unknown> | null }>,
+  connectorId: string,
+  connectionId: string | null,
+  declared: CollectionScope | null,
+  createdAt: string
+): Promise<CollectionScope | null> {
+  if (declared) return normalizeCollectionScope(declared);
+  if (connectionId) {
+    const { state } = await getState(
+      { connector_id: connectorId, connector_instance_id: connectionId },
+      { allowedStreams: [COLLECTION_SCOPE_STATE_KEY], grantId: null }
+    );
+    if (state && Object.hasOwn(state, COLLECTION_SCOPE_STATE_KEY)) return readStoredCollectionScope(state).scope;
+  }
+  return defaultUndeclaredScope(createdAt);
 }

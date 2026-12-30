@@ -106,17 +106,20 @@ preview instead of a full collection.
 
 Request a separate code for each new source. With an owner key, send
 `connector_id` to `POST /v1/owner/connections/intents` and check that
-`next_step.target.kind` is `new`. On the same computer give each account a
-different profile, such as `setup --profile codex-work` and
-`setup --profile codex-home`, so each keeps its own credentials. Use the
-account's own data directory when collecting.
+`next_step.target.kind` is `new`. If another source already uses the profile,
+`setup` keeps it and saves the new credentials under a name that includes
+the source id. Use the command it prints to run that profile. You can also
+choose a name with `setup --profile codex-work`. Use the account's own data
+directory when collecting.
 
 To pair an existing source again, choose its `connection_id` from
 `next_step.existing_connections` and send it with `connector_id` in a new
 request. Check the `existing` target's id and name before using the code.
-Only `display_name` on the request renames that source. If enrollment was
-interrupted, retry the same unexpired code. The server returns the same
-source with a fresh device credential.
+Only `display_name` on the request renames that source. Pairing again keeps
+the saved collection limit and reading position unless you specify a limit
+on the code or at setup. If enrollment was interrupted, retry the same
+unexpired code. The server returns the same source with a fresh device
+credential.
 
 The owner's `connection_id` selects a source when requesting a code. After
 enrollment, `run --connection-id` takes the returned `source_instance_id`.
@@ -156,8 +159,9 @@ The scope flags are a REQUEST, never a local completeness authority: the
 server is the sole arbiter of the effective boundary. A device-declared scope
 can only NARROW whatever the server already declared (or defaulted) — a
 request that would WIDEN a server-declared boundary is rejected with a typed
-error, not silently clamped. When neither side declares a boundary the server
-defaults to recent history (30 days), never an implicit full pass.
+error, not silently clamped. When neither side declares a boundary, a new
+source starts with the last 30 days. An existing source keeps its saved
+boundary, including a choice to collect all history.
 
 If a profile already exists at the target name (default: the connector id),
 `connect` refuses to overwrite it — doing so silently would leave the OLD

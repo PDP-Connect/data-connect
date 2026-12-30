@@ -8,8 +8,16 @@ import { JSDOM } from "jsdom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 
+let issued = 0;
 mock.module(new URL("./program-actions.ts", import.meta.url).href, {
-  exports: { createProgramCommandAction() {}, readProgramProgressAction() {} },
+  exports: {
+    async createProgramCommandAction() {
+      issued++;
+      return { kind: "waiting", reach: "public", command: "setup", displayCommand: `setup ${issued}`,
+        bindingName: `profile-${issued}`, expiresInMinutes: 15, expiresAt: new Date(Date.now() + 900_000).toISOString() };
+    },
+    async readProgramProgressAction() { return { kind: "not-enrolled" }; },
+  },
 });
 globalThis.React = React;
 
@@ -37,7 +45,7 @@ test("a loopback address offers local setup and sends other computers to Remote 
 
 test("setup HTML masks the one-time code and Copy sends the real command to the clipboard", async () => {
   const view = {
-    kind: "waiting", reach: "private-network", bindingName: "practice-source", expiresInMinutes: 15,
+    kind: "waiting", reach: "private-network", bindingName: "practice-source", expiresInMinutes: 15, expiresAt: "2026-12-29T22:15:00Z",
     command: "npx practice setup --code practice-secret --connector practice",
     displayCommand: "npx practice setup --code •••••• --connector practice",
   } as const;
@@ -77,6 +85,37 @@ test("setup HTML masks the one-time code and Copy sends the real command to the 
     await React.act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy setup command"]')?.click());
     assert.deepEqual(copied, [view.command, view.command]);
     assert.doesNotMatch(container.innerHTML, /practice-secret/);
+  } finally {
+    await React.act(async () => root.unmount());
+    for (const key of Object.keys(values)) {
+      if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
+
+test("an expired setup command can be replaced without reloading", async (t) => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  const values = { window: dom.window, self: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    const { ProgramConnect } = await import("./program-connect.tsx");
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    dom.window.setTimeout = globalThis.setTimeout as unknown as typeof dom.window.setTimeout;
+    await React.act(async () => root.render(<ProgramConnect name="Practice" connectorKey="practice" />));
+    assert.ok(container.textContent.includes("setup 1"));
+    await React.act(async () => t.mock.timers.tick(900_000));
+    assert.ok(container.textContent.includes("expired"));
+    assert.ok(!container.textContent.includes("setup 1"));
+    const renew = container.querySelector("button");
+    assert.equal(renew?.textContent, "Get a new command");
+    await React.act(async () => renew?.click());
+    assert.ok(container.textContent.includes("setup 2"));
+    assert.equal(issued, 2);
   } finally {
     await React.act(async () => root.unmount());
     for (const key of Object.keys(values)) {

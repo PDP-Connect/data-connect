@@ -34,6 +34,7 @@ import {
   OWNER_WINDOW_SINCE_REQUIREMENT,
 } from "../../runtime/owner-time-window.ts";
 import { buildConnectionSetupPlan, type ConnectorIntentModality } from "../connection-setup-plan.ts";
+import { previewEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { type EnrollmentConnection, resolveOwnedEnrollmentTarget } from "../enrollment-target.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { auditActorKind, buildAuditTrace } from "./_owner-connection-helpers.ts";
@@ -89,11 +90,7 @@ interface DeviceExporterEnrollmentStore {
     displayName: string | null;
     createdAt: string;
     expiresAt: string;
-    // The boundary the owner declared while initiating this connection, or
-    // `null` for an unscoped (full-corpus) collection. Staged here because no
-    // connection exists yet to hold `connector_state.$collection_scope`; the
-    // enroll route (`ref-device-exporters.ts`) applies it to that reserved key
-    // the moment the connector instance first materializes.
+    // NULL means no preference. An explicit empty object requests all history.
     collectionScope?: { since?: string; source_roots?: string[] } | null;
   }) => Promise<unknown> | unknown;
 }
@@ -103,6 +100,7 @@ export interface MountOwnerConnectionIntentContext {
   createRequestConnectorInstanceStore: () => {
     getForOwner: (id: string, owner: string) => Promise<EnrollmentConnection | null> | EnrollmentConnection | null;
   };
+  getSyncState: Parameters<typeof previewEnrollmentScope>[0];
   listOwnerVisibleConnectorInstances: (owner: string, connector: string) => Promise<readonly EnrollmentConnection[]>;
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   deviceExporterStore: DeviceExporterEnrollmentStore;
@@ -300,8 +298,6 @@ function parseIntentCollectionScope(
     return roots;
   }
   if (since.since === undefined && roots.source_roots === undefined) {
-    // An explicitly-empty `{}` declares no boundary; omit the field entirely
-    // to mean the same thing. Neither is an error — only a malformed value is.
     return { ok: true, scope: null };
   }
   return {
@@ -368,7 +364,7 @@ function parseConnectionIntentBody(body: Record<string, unknown>):
     };
   }
   return {
-    collectionScope: parsedScope.scope,
+    collectionScope: parsedScope.scope ?? (Object.hasOwn(body, "collection_scope") ? {} : null),
     connectionId: typeof connectionId === "string" ? connectionId.trim() : null,
     connectorId: rawConnectorId.trim(),
     displayName: typeof displayNameRaw === "string" ? displayNameRaw.trim() : null,
@@ -386,16 +382,18 @@ async function mintEnrollmentNextStep(
   args: {
     connectorKey: string;
     localBindingId: string;
+    connectionId: string | null;
     displayName: string | null;
     ownerSubjectId: string;
     collectionScope: { since?: string; source_roots?: string[] } | null;
   }
-): Promise<{ enrollmentCode: string; enrollEndpoint: string; localBindingId: string; expiresAt: string }> {
+) {
   const enrollmentCode = ctx.generateReferenceSecret("lde", 18);
   const now = ctx.now ? ctx.now() : new Date().toISOString();
   const ENROLLMENT_TTL_SECONDS = 15 * 60;
   const expiresAt = new Date(Date.parse(now) + ENROLLMENT_TTL_SECONDS * 1000).toISOString();
   const { localBindingId } = args;
+  const preview = await previewEnrollmentScope(ctx.getSyncState, args.connectorKey, args.connectionId, args.collectionScope, now);
   await ctx.deviceExporterStore.createEnrollmentCode({
     codeHash: ctx.hashDeviceSecret(enrollmentCode),
     collectionScope: args.collectionScope,
@@ -408,7 +406,7 @@ async function mintEnrollmentNextStep(
     ownerSubjectId: args.ownerSubjectId,
   });
   const enrollEndpoint = `${stripTrailingSlash(ctx.resolveEnrollBaseUrl(req))}/_ref/device-exporters/enroll`;
-  return { enrollEndpoint, enrollmentCode, expiresAt, localBindingId };
+  return { enrollEndpoint, enrollmentCode, expiresAt, localBindingId, preview };
 }
 
 // POST /v1/owner/connections/intents — bearer-authed owner-agent connection
@@ -499,8 +497,9 @@ export function mountOwnerConnectionIntent(app: AppLike, ctx: MountOwnerConnecti
                   .map(({ connectorInstanceId, displayName: name }) => ({ connection_id: connectorInstanceId, display_name: name })),
                 target: { kind: "new" },
               };
-          const { enrollmentCode, enrollEndpoint, localBindingId, expiresAt } = await mintEnrollmentNextStep(ctx, req, {
+          const { enrollmentCode, enrollEndpoint, localBindingId, expiresAt, preview } = await mintEnrollmentNextStep(ctx, req, {
             collectionScope,
+            connectionId,
             connectorKey,
             displayName,
             localBindingId: target?.localBindingId ?? ctx.generateSpineId(`${connectorKey}-source`),
@@ -523,8 +522,7 @@ export function mountOwnerConnectionIntent(app: AppLike, ctx: MountOwnerConnecti
             deployment_readiness: plan.deploymentReadiness,
             next_step: {
               ...destination,
-              // Echo the declared scope. Enrollment applies the default if none was declared.
-              collection_scope: collectionScope,
+              collection_scope: preview,
               enroll_endpoint: enrollEndpoint,
               enrollment_code: enrollmentCode,
               expires_at: expiresAt,
