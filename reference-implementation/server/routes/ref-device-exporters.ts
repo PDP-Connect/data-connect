@@ -43,6 +43,8 @@ import {
 } from "../../operations/local-device-terminal-collection.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
+import { displayNameForConnector } from "../connection-setup-plan.ts";
+import { type EnrollmentConnection, resolveOwnedEnrollmentTarget } from "../enrollment-target.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
 import { resolveRunSettings, RunConfigBlockedError } from "../connector-run-config.ts";
@@ -230,17 +232,9 @@ interface SourceInstanceRow {
   readonly updatedAt: string;
 }
 
-interface ConnectorInstanceRow {
-  readonly connectorId: string;
-  readonly connectorInstanceId: string;
-  readonly ownerSubjectId: string;
-  /** The stored `{kind, local_binding_name, device_id, source_instance_id}`
-   *  identity this connection was minted from. Only the first two are stable
-   *  per binding; the device/source ids are per-enrollment. */
-  readonly sourceBinding?: unknown;
+interface ConnectorInstanceRow extends EnrollmentConnection {
   readonly sourceBindingKey?: string | null;
   readonly sourceKind?: string | null;
-  readonly status: string;
 }
 
 interface BatchOutcomeRow {
@@ -462,6 +456,7 @@ interface DeviceExporterStore {
 }
 
 interface ConnectorInstanceStore {
+  getForOwner: (id: string, owner: string) => Promise<ConnectorInstanceRow | null>;
   get: (connectorInstanceId: string) => Promise<ConnectorInstanceRow | null>;
   getByBinding: (params: {
     ownerSubjectId: string;
@@ -486,6 +481,7 @@ interface ConnectorInstanceStore {
     updatedAt: string;
   }) => Promise<ConnectorInstanceRow>;
   upsertForEnrollment: (params: {
+    displayNameOnConflict: string | null;
     ownerSubjectId: string;
     connectorId: string;
     displayName: string;
@@ -714,15 +710,18 @@ function assertPinUsable(pin: PinnedLocalCollectorManifestResult): void {
 // signal. Throws `SourceKindResolutionError` (mapped to 400 by `handleError`)
 // when the source kind cannot be resolved or a requested kind contradicts the
 // manifest. See add-browser-collector-enrollment-primitive design Decision 2.
-async function resolveEnrollmentSourceKind(
+async function resolveEnrollmentSource(
   ctx: MountRefDeviceExportersContext,
   connectorKey: string,
   localResult: PinnedLocalCollectorManifestResult,
   requestedSourceKind?: string | null
-): Promise<EnrolledSourceKind> {
+): Promise<{ connectorName: string; sourceKind: EnrolledSourceKind }> {
   assertPinUsable(localResult);
   const manifest = localResult.kind === "verified" ? localResult.manifest : await ctx.getConnectorManifest(connectorKey);
-  return resolveEnrolledSourceKind({ connectorId: connectorKey, manifest, requestedSourceKind });
+  return {
+    connectorName: displayNameForConnector(connectorKey, manifest),
+    sourceKind: resolveEnrolledSourceKind({ connectorId: connectorKey, manifest, requestedSourceKind }),
+  };
 }
 
 interface ReEnrollableEnrollment {
@@ -929,11 +928,6 @@ async function performFirstEnrollment(
   const collectorProtocolVersion = ctx.readCollectorProtocolHeader(req.headers);
   const candidateDeviceId = ctx.generateSpineId("dexp");
   const candidateSourceInstanceId = ctx.generateSpineId("dsrc");
-  const displayName =
-    typeof body.device_label === "string" && (body.device_label as string).trim()
-      ? (body.device_label as string).trim()
-      : enrollment.displayName || enrollment.localBindingId;
-
   // Canonicalize connector id at the enroll boundary. See
   // canonicalize-connector-keys design Decision 7. Resolved BEFORE the
   // locked resolveOrCreateEnrollmentDevice call so the orphan lookup/create
@@ -955,14 +949,16 @@ async function performFirstEnrollment(
   // adopted by a browser-collector enrollment sharing the same
   // owner/connector/binding, since the identity decision would have no way
   // to distinguish them.
-  const sourceKind = await resolveEnrollmentSourceKind(ctx, enrollConnectorKey, pin);
+  const { connectorName, sourceKind } = await resolveEnrollmentSource(ctx, enrollConnectorKey, pin);
+  const deviceLabel = typeof body.device_label === "string" ? body.device_label.trim() : "";
+  const deviceName = deviceLabel || enrollment.displayName || connectorName;
 
   const resolved = await ctx.deviceExporterStore.resolveOrCreateEnrollmentDevice({
     candidateDeviceId,
     candidateSourceInstanceId,
     collectorProtocolVersion,
     connectorId: enrollConnectorKey,
-    displayName,
+    displayName: deviceName,
     localBindingId: enrollment.localBindingId,
     now: now.toISOString(),
     ownerSubjectId: enrollment.ownerSubjectId,
@@ -973,12 +969,14 @@ async function performFirstEnrollment(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const sourceInstanceId = resolved.sourceInstanceId;
 
-  await ctx.ensureReferenceConnectorCatalogEntry(enrollConnectorKey, enrollment.displayName || displayName, pin);
+  await ctx.ensureReferenceConnectorCatalogEntry(enrollConnectorKey, connectorName, pin);
   const sourceBindingIdentity = deviceExporterSourceBindingIdentity(enrollment.localBindingId, sourceKind);
   const connectorInstance = await ctx.createRequestConnectorInstanceStore().upsertForEnrollment({
     connectorId: enrollConnectorKey,
     createdAt: now.toISOString(),
-    displayName,
+    displayName: enrollment.displayName ?? deviceName,
+    // A device label can name a new source. Only the owner can rename an existing one.
+    displayNameOnConflict: enrollment.displayName,
     ownerSubjectId: enrollment.ownerSubjectId,
     sourceBinding: {
       device_id: deviceId,
@@ -996,7 +994,7 @@ async function performFirstEnrollment(
     connectorInstanceId: connectorInstance.connectorInstanceId,
     createdAt: now.toISOString(),
     deviceId,
-    displayName: enrollment.displayName,
+    displayName: connectorInstance.displayName,
     localBindingId: enrollment.localBindingId,
     sourceInstanceId,
     sourceKind,
@@ -1151,7 +1149,7 @@ function extractManifestMaximumStalenessSeconds(manifest: unknown): number | nul
 }
 
 // Resolve the manifest-declared maximum-staleness window (seconds) for a
-// connector key, mirroring `resolveEnrollmentSourceKind`'s resolution order:
+// connector key, mirroring `resolveEnrollmentSource`'s resolution order:
 // the local-collector catalog first (claude-code/codex), then a registered
 // connector manifest. Returns `null` when no manifest resolves or the manifest
 // declares no positive `maximum_staleness_seconds`, so the caller can keep an
@@ -1928,93 +1926,6 @@ async function resolveActiveDeviceConnectorInstance(
   return instance;
 }
 
-// Read the stable `local_binding_name` out of a connection's stored
-// source_binding. Only that field (with `kind`) determines which connection an
-// enrollment resolves to — `device_id`/`source_instance_id` in the same object
-// are per-enrollment and deliberately ignored here.
-function connectionLocalBindingName(instance: ConnectorInstanceRow): string | null {
-  const binding = instance.sourceBinding;
-  if (!binding || typeof binding !== "object" || Array.isArray(binding)) {
-    return null;
-  }
-  const value = (binding as { local_binding_name?: unknown }).local_binding_name;
-  return typeof value === "string" && value.trim() ? value : null;
-}
-
-/**
- * Resolve the binding an enrollment code should carry when the owner minted it
- * against an EXISTING connection (`connector_instance_id`) rather than naming a
- * raw `local_binding_name`.
- *
- * Why this exists. `connector_instance_id` is a deterministic hash of
- * `{owner, connector, source_kind, hash({kind, local_binding_name})}`, so an
- * enrollment lands on a connection purely by reproducing its binding name. That
- * already makes re-enrollment resume the same connection — but only if the
- * owner types the same string. The binding name is not shown anywhere, so
- * getting it wrong silently mints a SECOND connection and forks the source in
- * two: the original keeps the records and becomes uncollectable, while the new
- * one collects into an empty history. Losing a device token (write-once by
- * design, unrecoverable) is exactly when an owner must re-enroll, so the one
- * moment rebinding is needed is the moment it is most likely to go wrong.
- *
- * Addressing the CONNECTION instead removes the guess. The owner names an id
- * they can see; the server derives the binding from that connection's own
- * stored `source_binding`. Enrollment then flows down the unchanged, already
- * tested path and lands on the same connector_instance by construction.
- *
- * Authorization. Ownership is verified HERE, at mint time, under the route's
- * existing owner-session guard — an unknown or foreign connection is 404, the
- * same non-leaking shape `revoke` uses. The enrolling device never names a
- * connection; it presents only the code. So a device cannot aim itself at
- * another connection's data — the target was fixed by the owner before the code
- * existed.
- */
-async function resolveEnrollmentTargetConnection(
-  ctx: MountRefDeviceExportersContext,
-  req: RouteRequest,
-  res: RouteResponse,
-  connectorInstanceId: string
-): Promise<{ connectorId: string; localBindingId: string } | null> {
-  const ownerSubjectId = ctx.getOwnerSubjectId(req);
-  const instance = await ctx.createRequestConnectorInstanceStore().get(connectorInstanceId);
-  if (!instance || instance.ownerSubjectId !== ownerSubjectId) {
-    ctx.pdppError(res, 404, "not_found", "Connection not found", "connector_instance_id");
-    return null;
-  }
-  if (instance.status !== "active") {
-    // A revoked or deleted connection must not be re-armed by the side door.
-    // Reactivating it is a separate, explicit owner decision.
-    ctx.pdppError(
-      res,
-      409,
-      "invalid_request",
-      "Connection is not active; reactivate it before enrolling a device",
-      "connector_instance_id"
-    );
-    return null;
-  }
-  const localBindingId = connectionLocalBindingName(instance);
-  if (!localBindingId) {
-    // Account-kind connections (and any legacy row without a stored binding
-    // name) have no device binding to reproduce. Failing closed is the only
-    // honest answer: inventing a binding name here would mint a code that
-    // silently resolves to a DIFFERENT connection than the one addressed.
-    ctx.pdppError(
-      res,
-      409,
-      "invalid_request",
-      "Connection has no local device binding to enroll against",
-      "connector_instance_id"
-    );
-    return null;
-  }
-  // `source_kind` is deliberately NOT returned: the mint path re-derives it
-  // from the connector manifest (resolveEnrollmentSourceKind), which is the
-  // same authority enrollment itself uses. Echoing the stored value here would
-  // let a legacy row's stale kind override the manifest.
-  return { connectorId: instance.connectorId, localBindingId };
-}
-
 // Enrollment-code lifetime in seconds: the caller's value when it is an
 // integer inside the accepted window, the 15-minute default when unstated, or
 // `null` when stated but out of range (the caller turns that into a typed 400).
@@ -2062,8 +1973,23 @@ async function resolveEnrollmentCodeTarget(
     );
     return null;
   }
-  const resolved = await resolveEnrollmentTargetConnection(ctx, req, res, addressedConnectionId);
-  return resolved ? { addressedConnectionId, ...resolved } : null;
+  return resolveEnrollmentTargetConnection(ctx, req, res, addressedConnectionId);
+}
+
+async function resolveEnrollmentTargetConnection(
+  ctx: MountRefDeviceExportersContext,
+  req: RouteRequest,
+  res: RouteResponse,
+  addressedConnectionId: string
+) {
+  const ownerSubjectId = ctx.getOwnerSubjectId(req);
+  const instance = await ctx.createRequestConnectorInstanceStore().getForOwner(addressedConnectionId, ownerSubjectId);
+  const resolved = resolveOwnedEnrollmentTarget(instance);
+  if ("code" in resolved) {
+    ctx.pdppError(res, resolved.status, resolved.code, resolved.message, "connector_instance_id");
+    return null;
+  }
+  return { addressedConnectionId, connectorId: resolved.connectorId, localBindingId: resolved.localBindingId };
 }
 
 // ─── Route mounts ────────────────────────────────────────────────────────────
@@ -2090,7 +2016,7 @@ export function mountRefDeviceExporterEnrollmentCodes(app: AppLike, ctx: MountRe
         // than failing only at enroll time. Throws SourceKindResolutionError
         // (mapped to 400 by handleError).
         const enrollConnectorKey = ctx.canonicalConnectorKey(connectorId) ?? connectorId;
-        await resolveEnrollmentSourceKind(
+        await resolveEnrollmentSource(
           ctx,
           enrollConnectorKey,
           ctx.readReferenceLocalConnectorCatalogManifestResult(enrollConnectorKey),

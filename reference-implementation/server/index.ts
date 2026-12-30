@@ -9426,6 +9426,8 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerConnectionIntent(app, {
     canonicalConnectorKey,
     createTraceContext,
+    createRequestConnectorInstanceStore,
+    listOwnerVisibleConnectorInstances,
     deviceExporterStore: opts.deviceExporterStore || getDefaultDeviceExporterStore(),
     emitSpineEvent,
     ensureRequestId,

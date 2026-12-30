@@ -189,12 +189,21 @@ copied stays, and so do the schedule and the connection. `409
 run_already_terminal` means that the sync had already ended, and `404 no_active_run`
 that you have no such running sync.
 
-## Initiating a new connection as a typed intent
+## Adding a source or pairing a collector again
 
 New connections are created as an **intent**, not a silent headless login.
 `POST /v1/owner/connections/intents` returns an auditable workflow object with a
 typed `next_step`; it never marks a connection active and never performs the
 provider step for you.
+
+For another account or computer, send `connector_id` and optionally a
+`display_name`. Check that `next_step.target.kind` is `new`. Review
+`next_step.existing_connections` for active sources of the same connector.
+If the operator meant to pair one of those sources again, discard the new
+code and request another with that source's `connection_id`. Check that
+`next_step.target` says `existing` and gives the intended id and name.
+A device label alone never renames an existing source. Include `display_name`
+only for an intentional rename. Stop if the target is missing or unexpected.
 
 ```bash
 node --input-type=module <<'NODE'
@@ -213,7 +222,8 @@ const response = await fetch(`${rsUrl}/v1/owner/connections/intents`, {
   },
   body: JSON.stringify({
     connector_id: connectorId,
-    display_name: process.env.PDPP_CONNECTION_LABEL ?? 'Shared Amazon',
+    connection_id: process.env.PDPP_CONNECTION_ID,
+    display_name: process.env.PDPP_CONNECTION_LABEL,
   }),
 });
 const body = await response.json();
@@ -221,6 +231,8 @@ console.log(JSON.stringify({
   connector_modality: body.connector_modality,
   connection_active: body.connection_active,
   next_step: body.next_step?.kind,
+  target: body.next_step?.target,
+  existing_connections: body.next_step?.existing_connections,
   reason: body.next_step?.reason,
 }, null, 2));
 NODE
@@ -233,7 +245,7 @@ NODE
   `enroll_endpoint`. Hand the `enrollment_code` to the operator's local collector
   machine-to-machine; the collector runs the connector and any provider login
   **locally**. Do not print the `enrollment_code` to chat or logs — treat it like
-  the bearer. The connection materializes only when the device enrolls and ingests.
+  the bearer. The device joins the selected source when it enrolls. Retry an interrupted enrollment with the same unexpired code.
 - `unsupported` — browser-bound (`amazon`, `chase`), API/network-only (`gmail`,
   `github`), or unknown connectors in this build. The `reason` names the exact
   missing primitive. Relay the reason to the operator and stop; do not attempt to

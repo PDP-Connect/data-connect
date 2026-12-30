@@ -1076,10 +1076,29 @@ const SUPPORTED_LOCAL_PLAN = {
     reason: "Run the owner’s local collector for this connector and exchange the enrollment_code at enroll_endpoint.",
     enrollment_code: "lde_setup_code_value",
     enroll_endpoint: "https://ref.test/_ref/device-exporters/enroll",
-    local_binding_name: "claude-code",
+    local_binding_name: "claude-code-source_1234",
+    target: { kind: "new" },
+    existing_connections: [{ connection_id: "cin_home", display_name: "Home" }],
     expires_at: "2026-06-09T00:15:00.000Z",
   },
 };
+
+test("setup shows a code for pairing again only if the server confirms the named source", async () => {
+  await withTmpHome(async (home) => {
+    await seedCredential(home);
+    const args = ["setup", "claude-code", "--connection-id", "cin_home"];
+    const target = { kind: "existing", connection_id: "cin_home", display_name: "Home" };
+    const body = { ...SUPPORTED_LOCAL_PLAN, next_step: { ...SUPPORTED_LOCAL_PLAN.next_step, target } };
+    const cap = {};
+    const confirmed = capture();
+    assert.equal(await runOwnerAgent(args, confirmed.io, { fetch: setupFetch({ body, capture: cap }), home }), 0);
+    assert.deepEqual(cap.body, { connection_id: "cin_home", connector_id: "claude-code" });
+    assert.ok(confirmed.stdout.includes('Pair again with "Home" (cin_home)'));
+    const refused = capture();
+    assert.notEqual(await runOwnerAgent(args, refused.io, { fetch: setupFetch({ body: SUPPORTED_LOCAL_PLAN }), home }), 0);
+    assert.ok(!refused.stdout.includes(SUPPORTED_LOCAL_PLAN.next_step.enrollment_code));
+  });
+});
 
 test("setup requests a supported local-collector plan with the bearer as a header", async () => {
   await withTmpHome(async (home) => {
@@ -1099,6 +1118,8 @@ test("setup requests a supported local-collector plan with the bearer as a heade
     // connector + optional display name forwarded in the request body
     assert.equal(cap.body.connector_id, "claude-code");
     assert.equal(cap.body.display_name, "the owner laptop");
+    assert.ok(captured.stdout.includes("This code creates a new source."));
+    assert.ok(captured.stdout.includes("--connection-id cin_home"));
     // formatted supported plan
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
     assert.match(captured.stdout, /status: supported/);

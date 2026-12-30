@@ -48,7 +48,13 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { __setLocalCollectorProfilesDirectoryForTest } from "../server/local-collector-profiles.ts";
 import { startServer } from "../server/index.ts";
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
-import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { hashCanonicalJson } from "@pdpp/collector-runtime/local-device-envelope";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { BACKENDS, POSTGRES_URL, request, skipUnless } from "./helpers/state-changes-server.ts";
+import { __setEnrollPhaseFaultHookForTest } from "../server/routes/ref-device-exporters.ts";
+import { getDb } from "../server/db.ts";
+import { postgresQuery, closePostgresStorage } from "../server/postgres-storage.ts";
+import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const OWNER_SUBJECT_ID = "owner_local";
@@ -94,10 +100,10 @@ async function fetchJson(url: string | URL, opts: RequestInit = {}): Promise<Jso
   return { body, resp, status: resp.status };
 }
 
-async function withServer(fn: (ctx: { asUrl: string; rsUrl: string }) => Promise<void>): Promise<void> {
+async function withServer(fn: (ctx: { asUrl: string; rsUrl: string }) => Promise<void>, databaseUrl?: string): Promise<void> {
   const server = (await startServer({
     asPort: 0,
-    dbPath: ":memory:",
+    ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" as const } : { dbPath: ":memory:" }),
     ownerAuthPassword: "",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
@@ -220,6 +226,7 @@ interface IntentNextStep {
   enroll_endpoint?: string;
   enrollment_code?: string;
   expires_at?: string;
+  existing_connections?: { connection_id: string; display_name: string }[];
   kind?: string;
   local_binding_name?: string;
   reason?: string;
@@ -445,7 +452,7 @@ test("owner-agent initiates a local-collector connection and receives a real enr
     assert.ok(body.next_step.enrollment_code, "should mint a single-use enrollment code");
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.match(body.next_step.enroll_endpoint ?? "", /\/_ref\/device-exporters\/enroll$/);
-    assert.equal(body.next_step.local_binding_name, "codex");
+    assert.ok(body.next_step.local_binding_name?.startsWith("codex-"));
     assert.ok(body.next_step.expires_at, "should carry an expiry");
 
     // Audit: succeeded, owner_agent, codex, local_collector, enroll_local_collector.
@@ -1189,3 +1196,232 @@ test("owner-agent intent contract exposes the setup-plan next-step vocabulary", 
     "unsupported",
   ]);
 });
+
+for (const backend of BACKENDS) {
+  test(
+    `${backend}: separate collector accounts keep their records and pairing again targets only the named source`,
+    { skip: skipUnless(backend) },
+    async () => {
+      const exercise = async ({ asUrl, rsUrl }: { asUrl: string; rsUrl: string }) => {
+        const owner = await issueOwnerToken(asUrl);
+        const store =
+          backend === "postgres" ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+        const mint = async (options: Record<string, unknown> = {}) => {
+          const result = await createIntent(rsUrl, owner, { connector_id: "codex", ...options });
+          assert.equal(result.status, 201, JSON.stringify(result.body));
+          const { next_step: step } = result.body as IntentResponseBody;
+          assert.ok(step?.enrollment_code);
+          return step;
+        };
+        const enroll = async (step: IntentNextStep, deviceLabel?: string) => {
+          const result = await request(`${asUrl}/_ref/device-exporters/enroll`, "POST", PROTOCOL_HEADERS, {
+            device_label: deviceLabel,
+            enrollment_code: step.enrollment_code,
+          });
+          assert.equal(result.status, 201, JSON.stringify(result.body));
+          return result.body as {
+            connector_instance_id: string;
+            device_id: string;
+            device_token: string;
+            source_instance_id: string;
+          };
+        };
+
+        const sourceName = async (device: { device_id: string }) => {
+          const response = await request(
+            `${asUrl}/_ref/device-exporters/source-instances?device_id=${device.device_id}`,
+            "GET",
+            {}
+          );
+          assert.equal(response.status, 200);
+          const sources = response.body.data as { display_name: string | null }[];
+          assert.equal(sources.length, 1);
+          return sources[0]?.display_name;
+        };
+
+        const homeCode = await mint({ display_name: "Home" });
+        const home = await enroll(homeCode, "Laptop");
+        const homeId = home.connector_instance_id;
+        const workCode = await mint();
+        const work = await enroll(workCode);
+        const workId = work.connector_instance_id;
+        assert.notEqual(workId, homeId);
+        const homeTarget = { connection_id: homeId, display_name: "Home" };
+        assert.deepEqual(workCode.target, { kind: "new" });
+        assert.deepEqual(workCode.existing_connections, [homeTarget]);
+        assert.equal((await store.get(workId))?.displayName, "Codex");
+        assert.equal(await sourceName(work), "Codex");
+
+        for (const [device, content] of [
+          [home, "personal"],
+          [work, "business"],
+        ] as const) {
+          const records = [
+            {
+              data: { content, id: "same-key" },
+              emitted_at: new Date().toISOString(),
+              record_key: "same-key",
+              stream: "messages",
+            },
+          ];
+          const sent = await request(
+            `${asUrl}/_ref/device-exporters/${device.device_id}/ingest-batches`,
+            "POST",
+            { ...PROTOCOL_HEADERS, Authorization: `Bearer ${device.device_token}` },
+            {
+              batch_id: `batch-${content}`,
+              batch_seq: 1,
+              body_hash: hashCanonicalJson(records),
+              connector_id: "codex",
+              device_id: device.device_id,
+              records,
+              source_instance_id: device.source_instance_id,
+            }
+          );
+          assert.equal(sent.status, 201, JSON.stringify(sent.body));
+        }
+        for (const [id, expected] of [
+          [homeId, "personal"],
+          [workId, "business"],
+        ] as const) {
+          const rows =
+            backend === "postgres"
+              ? (
+                  await postgresQuery<{ content: string }>(
+                    "SELECT record_json->>'content' AS content FROM records WHERE connector_instance_id = $1",
+                    [id]
+                  )
+                ).rows
+              : (getDb()
+                  .prepare(
+                    "SELECT json_extract(record_json, '$.content') AS content FROM records WHERE connector_instance_id = ?"
+                  )
+                  .all(id) as { content: string }[]);
+          assert.deepEqual(
+            rows.map((row) => row.content),
+            [expected]
+          );
+        }
+
+        const retry = await enroll(workCode, "Replacement");
+        assert.equal(retry.connector_instance_id, workId);
+        assert.equal(retry.device_id, work.device_id);
+        const resume = await mint({ connection_id: homeId });
+        assert.deepEqual(resume.target, { kind: "existing", ...homeTarget });
+        assert.equal((await enroll(resume, "Laptop")).connector_instance_id, homeId);
+        assert.equal((await store.get(homeId))?.displayName, "Home");
+        const renamed = await mint({ connection_id: homeId, display_name: "Personal" });
+        assert.equal((await enroll(renamed, "Laptop")).connector_instance_id, homeId);
+        assert.equal((await store.get(homeId))?.displayName, "Personal");
+
+        const repair = await request(
+          `${asUrl}/_ref/device-exporters/enrollment-codes`,
+          "POST",
+          {},
+          { connector_instance_id: homeId }
+        );
+        assert.equal(repair.status, 201);
+        const repaired = await enroll(repair.body, "Replacement");
+        assert.equal(repaired.connector_instance_id, homeId);
+        assert.equal(await sourceName(repaired), "Personal");
+        assert.equal((await store.get(homeId))?.displayName, "Personal");
+        assert.equal((await store.listByOwner(OWNER_SUBJECT_ID)).length, 2);
+
+        const wrong = await createIntent(rsUrl, owner, { connection_id: homeId, connector_id: "claude-code" });
+        assert.equal(wrong.status, 400);
+        for (const connection_id of ["", 7, null]) {
+          assert.equal((await createIntent(rsUrl, owner, { connection_id, connector_id: "codex" })).status, 400);
+        }
+        await store.upsert({
+          connectorId: "codex",
+          connectorInstanceId: "cin_foreign",
+          createdAt: NOW,
+          displayName: "Private",
+          ownerSubjectId: "someone_else",
+          sourceBinding: { kind: "local_device", local_binding_name: "foreign" },
+          sourceBindingKey: "foreign",
+          sourceKind: "local_device",
+          status: "active",
+          updatedAt: NOW,
+        });
+        const missing = await createIntent(rsUrl, owner, { connection_id: "cin_missing", connector_id: "codex" });
+        const foreign = await createIntent(rsUrl, owner, { connection_id: "cin_foreign", connector_id: "codex" });
+        assert.equal(missing.status, 404);
+        assert.equal(foreign.status, 404);
+        const errorWithoutRequestId = (result: JsonResult) => ({
+          ...(result.body as IntentResponseBody).error,
+          request_id: undefined,
+        });
+        assert.deepEqual(errorWithoutRequestId(foreign), errorWithoutRequestId(missing));
+
+        const interrupted = await mint();
+        assert.deepEqual(
+          interrupted.existing_connections?.map((row) => row.connection_id).sort(),
+          [homeId, workId].sort()
+        );
+        __setEnrollPhaseFaultHookForTest((point) => {
+          if (point === "after_identity_before_consume") throw new Error("interrupted");
+        });
+        try {
+          const failed = await request(`${asUrl}/_ref/device-exporters/enroll`, "POST", PROTOCOL_HEADERS, {
+            device_label: "Office",
+            enrollment_code: interrupted.enrollment_code,
+          });
+          assert.equal(failed.status, 500);
+        } finally {
+          __setEnrollPhaseFaultHookForTest(null);
+        }
+        const recovered = await enroll(interrupted, "Other label");
+        assert.equal((await store.get(recovered.connector_instance_id))?.displayName, "Office");
+        assert.equal((await store.listByOwner(OWNER_SUBJECT_ID)).length, 3);
+
+        const removedId = recovered.connector_instance_id;
+        const removed = await request(`${rsUrl}/v1/owner/connections/${removedId}`, "DELETE", {
+          Authorization: `Bearer ${owner}`,
+        });
+        assert.equal(removed.status, 200, JSON.stringify(removed.body));
+        const deleted = await createIntent(rsUrl, owner, { connection_id: removedId, connector_id: "codex" });
+        assert.equal(deleted.status, 404);
+        const replacement = await enroll(await mint());
+        assert.notEqual(replacement.connector_instance_id, removedId);
+        assert.equal(await store.get(removedId), null);
+        assert.equal((await store.listByOwner(OWNER_SUBJECT_ID)).length, 3);
+
+        await store.updateStatus(workId, { status: "revoked", revokedAt: NOW, updatedAt: NOW });
+        const inactive = await createIntent(rsUrl, owner, { connection_id: workId, connector_id: "codex" });
+        assert.equal(inactive.status, 409);
+        assert.equal(
+          (await mint()).existing_connections?.some((row) => row.connection_id === workId),
+          false
+        );
+        await store.upsert({
+          connectorId: "codex",
+          connectorInstanceId: "cin_no_device",
+          createdAt: NOW,
+          displayName: "No device",
+          ownerSubjectId: OWNER_SUBJECT_ID,
+          sourceBinding: {},
+          sourceBindingKey: "no-device",
+          sourceKind: "account",
+          status: "active",
+          updatedAt: NOW,
+        });
+        const unbound = await createIntent(rsUrl, owner, { connection_id: "cin_no_device", connector_id: "codex" });
+        assert.equal(unbound.status, 409);
+      };
+      if (backend === "sqlite") {
+        await withServer(exercise);
+        return;
+      }
+      assert.ok(POSTGRES_URL);
+      await withTemporaryPostgresDatabase(
+        {
+          closeConnections: closePostgresStorage,
+          connectionString: POSTGRES_URL,
+          databaseName: `pdpp_owner_pairing_${process.pid}`,
+        },
+        (databaseUrl) => withServer(exercise, databaseUrl)
+      );
+    }
+  );
+}

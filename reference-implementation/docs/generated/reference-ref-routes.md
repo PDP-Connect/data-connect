@@ -16,7 +16,7 @@ Generated from `packages/reference-contract/src/reference/`. Reference-designate
 | **GET** | `/v1/owner/connector-templates` | `ownerListConnectorTemplates` | Owner-agent bearer listing of connector templates separated from configured connection instances. Embeds related connection summaries and template-level supported_actions for adding new connections as typed intents. |
 | **GET** | `/v1/owner/control` | `ownerControlCapabilities` | Owner-agent bearer control entrypoint: capability document naming supported, owner-mediated, and unsupported owner-agent control action families with links to supported routes. |
 | **PATCH** | `/v1/owner/connections/{connectionId}` | `ownerSetConnectionDisplayName` | Owner-agent bearer rename of the owner-meaningful `display_name` on a connection, addressed by `connection_id`. Owner bearers only; client/mcp_package grants SHALL NOT reach this route. Shares the connector-instance store rename semantics with the cookie-authed `/_ref` PATCH; on success the returned row reports label_status owner_set. |
-| **POST** | `/v1/owner/connections/intents` | `ownerCreateConnectionIntent` | Owner-agent bearer: initiate a new connection as a typed, auditable, owner-mediated intent. Returns the shared setup-plan projection (`setup_modality`, `support_state`, `deployment_readiness`, `proof_gate`, `runbook_path`) plus a typed `next_step`; it never marks a connection active. Owner bearers only; client/mcp_package grants SHALL NOT reach this route. |
+| **POST** | `/v1/owner/connections/intents` | `ownerCreateConnectionIntent` | Request a setup plan with an owner bearer. Local collector codes create a new source by default. Supply `connection_id` to pair an existing active source of this connector again. Only an explicit `display_name` renames it. Check `next_step.target` before pairing. For a new source, `next_step.existing_connections` lists the owner's active sources of the same connector. The request itself never activates a connection. |
 | **POST** | `/v1/owner/connections/{connectionId}/schedule/pause` | `ownerPauseConnectionSchedule` | Owner-agent bearer: pause one configured connection's schedule, addressed by `connection_id`, without deleting its config. Owner bearers only; client/mcp_package grants SHALL NOT reach this route. Shares the controller `setScheduleEnabled` semantics with the cookie-authed `/_ref` pause route under a separate owner-bearer auth adapter. |
 | **POST** | `/v1/owner/connections/{connectionId}/schedule/resume` | `ownerResumeConnectionSchedule` | Owner-agent bearer: resume one paused configured connection's schedule, addressed by `connection_id`. Owner bearers only; client/mcp_package grants SHALL NOT reach this route. Shares the controller `setScheduleEnabled` semantics with the cookie-authed `/_ref` resume route under a separate owner-bearer auth adapter. |
 | **POST** | `/v1/owner/connectors/{connectorId}/schedule/pause` | `ownerPauseConnectorSchedule` | Owner-agent bearer: pause a connector's schedule addressed by `connector_id`. Auto-selects the only active connection for that connector. When more than one active connection exists the request is rejected with a typed `ambiguous_connection` (409) carrying the available `connection_id` values and `retry_with: connection_id`. Owner bearers only; client/mcp_package grants SHALL NOT reach this route. |
@@ -306,11 +306,13 @@ Owner-agent bearer rename of the owner-meaningful `display_name` on a connection
 
 `POST /v1/owner/connections/intents`
 
-Owner-agent bearer: initiate a new connection as a typed, auditable, owner-mediated intent. Returns the shared setup-plan projection (`setup_modality`, `support_state`, `deployment_readiness`, `proof_gate`, `runbook_path`) plus a typed `next_step`; it never marks a connection active. Owner bearers only; client/mcp_package grants SHALL NOT reach this route.
+Request a setup plan with an owner bearer. Local collector codes create a new source by default. Supply `connection_id` to pair an existing active source of this connector again. Only an explicit `display_name` renames it. Check `next_step.target` before pairing. For a new source, `next_step.existing_connections` lists the owner's active sources of the same connector. The request itself never activates a connection.
 
 ### Request body
 
 `application/json`
+- `collection_scope` — object|null
+- `connection_id` — string
 - `connector_id` (required) — string
 - `display_name` — string
 

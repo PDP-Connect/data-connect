@@ -27,7 +27,14 @@ type FetchFn = typeof fetch;
 
 const TRAILING_SLASH_PATTERN = /\/$/;
 
+interface PairingConnection {
+  connection_id: string;
+  display_name: string;
+}
+
 interface SetupPlanNextStep {
+  existing_connections?: PairingConnection[];
+  target?: { kind: "new" } | ({ kind: "existing" } & PairingConnection);
   authorization_url?: string;
   capture_endpoint?: string;
   enroll_endpoint?: string;
@@ -38,7 +45,7 @@ interface SetupPlanNextStep {
   reason?: string;
   runbook_path?: string;
   upload_endpoint?: string;
-  [key: string]: string | undefined;
+  [key: string]: unknown;
 }
 
 interface DeploymentBlocker {
@@ -65,6 +72,7 @@ export interface OwnerConnectionIntent {
 }
 
 interface RequestConnectionSetupPlanArgs {
+  connectionId?: string | undefined;
   connectorId: string;
   displayName?: string | null;
   fetchFn: FetchFn;
@@ -86,6 +94,7 @@ export async function requestConnectionSetupPlan({
   fetchFn,
   record,
   connectorId,
+  connectionId,
   displayName,
 }: RequestConnectionSetupPlanArgs): Promise<OwnerConnectionIntent> {
   const token = getOwnerAgentAccessToken(record);
@@ -103,12 +112,13 @@ export async function requestConnectionSetupPlan({
   if (!trimmedConnector) {
     throw new OwnerAgentError(
       "invalid_request",
-      "Usage: pdpp owner-agent setup <connector-id> [--display-name <name>]",
+      "Usage: pdpp owner-agent setup <connector-id> [--connection-id <id>] [--display-name <name>]",
       64
     );
   }
 
-  const body: { connector_id: string; display_name?: string } = { connector_id: trimmedConnector };
+  const body: { connection_id?: string; connector_id: string; display_name?: string } = { connector_id: trimmedConnector };
+  if (connectionId !== undefined) body.connection_id = connectionId.trim();
   const trimmedDisplayName = typeof displayName === "string" ? displayName.trim() : "";
   if (trimmedDisplayName) {
     body.display_name = trimmedDisplayName;
@@ -156,6 +166,10 @@ export async function requestConnectionSetupPlan({
 
   if (!json || typeof json !== "object") {
     throw new OwnerAgentError("setup_failed", `Response from ${url} was not a valid setup plan.`);
+  }
+  const target = json.next_step?.target;
+  if (connectionId !== undefined && (target?.kind !== "existing" || target.connection_id !== connectionId.trim())) {
+    throw new OwnerAgentError("setup_failed", "The server did not confirm the requested connection. No code was shown.");
   }
   return json;
 }
@@ -330,6 +344,16 @@ export function formatConnectionSetupPlan(plan: OwnerConnectionIntent): string {
     lines.push(`    ${nextStep.reason.trim()}`);
   }
 
+  const { target } = nextStep;
+  if (target?.kind === "existing") {
+    lines.push(`    Pair again with ${JSON.stringify(target.display_name)} (${target.connection_id}).`);
+  } else if (target?.kind === "new") {
+    lines.push("    This code creates a new source.");
+    for (const connection of nextStep.existing_connections ?? []) {
+      lines.push(`    To pair ${JSON.stringify(connection.display_name)} again, request a code with --connection-id ${connection.connection_id}.`);
+    }
+  }
+
   const detailLines: string[] = [];
   for (const [key, label] of NEXT_STEP_DETAIL_KEYS) {
     const value = nextStep[key];
@@ -436,7 +460,7 @@ export function formatConnectorTemplates(
     lines.push(`      explain: pdpp owner-agent connectors explain ${connectorKey}`);
   }
   lines.push("");
-  lines.push("  Start setup with: pdpp owner-agent setup <connector-id> [--display-name <name>]");
+  lines.push("  Start setup with: pdpp owner-agent setup <connector-id> [--connection-id <id>] [--display-name <name>]");
   lines.push("  Note: setup may mint short-lived enrollment material; explain/list/search are read-only.");
   return `${lines.join("\n")}\n`;
 }

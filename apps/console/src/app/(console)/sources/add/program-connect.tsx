@@ -40,7 +40,7 @@ function copySetupCommand(command: string): CopyOutcome | Promise<CopyOutcome> {
 export type ProgramView =
   | ProgramCommandResult
   | { readonly kind: "preparing" }
-  | { readonly command: string; readonly issuedAt: string; readonly kind: "checked-in" }
+  | { readonly command: string; readonly bindingName: string; readonly kind: "checked-in" }
   | { readonly connectionId: string; readonly kind: "synced" };
 
 /** What the person sees for a program they run themselves. Pure, so every state renders in a test. */
@@ -124,7 +124,7 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
   const [view, setView] = useState<ProgramView>({ kind: "preparing" });
   const [request, setRequest] = useState({ allowLocal: false });
   const preparation = useRef<{ connectorKey: string; request: typeof request; result: Promise<ProgramCommandResult> } | null>(null);
-  const issuedAt = view.kind === "waiting" || view.kind === "checked-in" ? view.issuedAt : null;
+  const bindingName = view.kind === "waiting" || view.kind === "checked-in" ? view.bindingName : null;
 
   // A new connector or request starts over from preparing, in the render that sees it.
   const [preparedFor, setPreparedFor] = useState({ connectorKey, request });
@@ -144,16 +144,16 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
   }, [connectorKey, request]);
 
   useEffect(() => {
-    if (issuedAt === null) return;
+    if (bindingName === null) return;
     let inFlight = false;
     let cancelled = false;
     const timer = window.setInterval(() => {
       if (inFlight) return;
       inFlight = true;
-      void readProgramProgressAction(connectorKey, issuedAt)
+      void readProgramProgressAction(connectorKey, bindingName)
         .then((progress) => {
           if (cancelled || progress.kind === "not-enrolled") return;
-          setView(progress.kind === "checked-in" ? { ...progress, issuedAt } : progress);
+          setView(progress.kind === "checked-in" ? { ...progress, bindingName } : progress);
         })
         .catch(() => undefined)
         .finally(() => { inFlight = false; });
@@ -162,7 +162,7 @@ export function ProgramConnect({ connectorKey, name }: { connectorKey: string; n
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [connectorKey, issuedAt]);
+  }, [connectorKey, bindingName]);
 
   const retry = useCallback(() => setRequest(({ allowLocal }) => ({ allowLocal })), []);
   const setupHere = useCallback(() => setRequest({ allowLocal: true }), []);

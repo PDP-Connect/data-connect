@@ -82,6 +82,8 @@ interface ConnectorInstanceUpsertRecord {
   connectorInstanceId?: string | undefined;
   createdAt?: string | undefined;
   displayName?: string | undefined;
+  // Omitted uses the normal upsert name. Null keeps the current name atomically on re-enrollment.
+  displayNameOnConflict?: string | null;
   ownerSubjectId: string;
   revokedAt?: string | null | undefined;
   sourceBinding?: unknown;
@@ -98,6 +100,7 @@ interface NormalizedConnectorInstanceRecord {
   connectorInstanceId: string;
   createdAt: string | undefined;
   displayName: string;
+  displayNameOnConflict: string | null;
   ownerSubjectId: string;
   revokedAt: string | null;
   sourceBindingJson: string;
@@ -861,6 +864,8 @@ function normalizeRecord(record: ConnectorInstanceUpsertRecord): NormalizedConne
   assertOneOf(VALID_SOURCE_KINDS, sourceKind, "sourceKind");
   const status = record.status ?? "active";
   assertOneOf(VALID_STATUSES, status, "status");
+  const displayName = record.displayName ?? record.connectorId;
+  const { displayNameOnConflict = displayName } = record;
   const sourceBindingJson = stableJson(record.sourceBinding ?? {});
   const sourceBindingKey = record.sourceBindingKey ?? makeConnectorInstanceSourceBindingKey(record.sourceBinding ?? {});
   return {
@@ -874,7 +879,8 @@ function normalizeRecord(record: ConnectorInstanceUpsertRecord): NormalizedConne
         sourceKind,
       }),
     createdAt: record.createdAt,
-    displayName: record.displayName ?? record.connectorId,
+    displayName,
+    displayNameOnConflict,
     ownerSubjectId: record.ownerSubjectId,
     revokedAt: record.revokedAt ?? null,
     sourceBindingJson,
@@ -2207,6 +2213,7 @@ export function createSqliteConnectorInstanceStore() {
             normalized.updatedAt ?? null,
             normalized.revokedAt,
             normalized.connectorId,
+            normalized.displayNameOnConflict,
           ]);
           if (isNew) {
             startSettingsSqlite(normalized, normalized.createdAt ?? new Date().toISOString());
@@ -2226,7 +2233,7 @@ export function createSqliteConnectorInstanceStore() {
           throw err;
         }
         exec(referenceQueries.connectorInstancesMigrateLegacyBindingKey, [
-          normalized.displayName,
+          normalized.displayNameOnConflict,
           normalized.status,
           normalized.sourceBindingKey,
           normalized.sourceBindingJson,
@@ -3285,7 +3292,7 @@ export function createPostgresConnectorInstanceStore() {
                    0
                  ))
                ON CONFLICT(owner_subject_id, connector_id, source_kind, source_binding_key) DO UPDATE SET
-                 display_name = excluded.display_name,
+                 display_name = COALESCE($12, connector_instances.display_name),
                  status = excluded.status,
                  source_binding_json = excluded.source_binding_json,
                  updated_at = excluded.updated_at,
@@ -3303,6 +3310,7 @@ export function createPostgresConnectorInstanceStore() {
                 normalized.createdAt,
                 normalized.updatedAt,
                 normalized.revokedAt,
+                normalized.displayNameOnConflict,
               ]
             );
             await client.query("RELEASE SAVEPOINT upsert_insert_attempt");
@@ -3331,7 +3339,7 @@ export function createPostgresConnectorInstanceStore() {
             }
             await client.query(
               `UPDATE connector_instances SET
-                 display_name = $1,
+                 display_name = COALESCE($1, display_name),
                  status = $2,
                  source_binding_key = $3,
                  source_binding_json = $4::jsonb,
@@ -3339,7 +3347,7 @@ export function createPostgresConnectorInstanceStore() {
                  revoked_at = $6
                WHERE connector_instance_id = $7`,
               [
-                normalized.displayName,
+                normalized.displayNameOnConflict,
                 normalized.status,
                 normalized.sourceBindingKey,
                 normalized.sourceBindingJson,

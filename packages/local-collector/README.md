@@ -102,6 +102,25 @@ npx -y @pdpp/local-collector run --connection-id <source_instance_id>
 suppress). `--sample <n>` works on `run` too, any time you want a bounded
 preview instead of a full collection.
 
+### Another account or computer
+
+Request a separate code for each new source. With an owner key, send
+`connector_id` to `POST /v1/owner/connections/intents` and check that
+`next_step.target.kind` is `new`. On the same computer give each account a
+different profile, such as `setup --profile codex-work` and
+`setup --profile codex-home`, so each keeps its own credentials. Use the
+account's own data directory when collecting.
+
+To pair an existing source again, choose its `connection_id` from
+`next_step.existing_connections` and send it with `connector_id` in a new
+request. Check the `existing` target's id and name before using the code.
+Only `display_name` on the request renames that source. If enrollment was
+interrupted, retry the same unexpired code. The server returns the same
+source with a fresh device credential.
+
+The owner's `connection_id` selects a source when requesting a code. After
+enrollment, `run --connection-id` takes the returned `source_instance_id`.
+
 ### `connect`: declare a collection horizon at pairing time
 
 `connect` performs the same one-time-code exchange as `setup`, plus an
@@ -155,7 +174,7 @@ The one-time `--code` above comes from the owner-authenticated
 same call accepts an optional `collection_scope` — `{ since, source_roots }`
 — declaring the boundary the collector should run within: recent history
 (e.g. `since` 30 days ago), a specific project (`source_roots`), or the
-default of no bound (full history). This is the same shape `connect`'s scope
+default of recent history (30 days). This is the same shape `connect`'s scope
 flags above build; declaring it at intent-mint time (owner-side, before a
 device ever enrolls) and declaring it via `connect` (device-side, at
 enrollment) both apply to every `run` against that connection from then on —

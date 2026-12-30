@@ -240,10 +240,7 @@ function mapEnrollment(row: Row | null | undefined) {
     displayName: row.display_name,
     enrollmentCodeId: row.enrollment_code_id,
     expiresAt: row.expires_at,
-    // Load-bearing at enrollment: `display_name` on an enrollment code is null
-    // unless the owner supplied one, and the enroll route falls back to this to
-    // name the device. Dropping it makes that fallback `undefined` and the
-    // device insert fails its NOT NULL constraint.
+    // This key selects the source on first enrollment and retry. It is never a display name.
     localBindingId: row.local_binding_id,
     ownerSubjectId: row.owner_subject_id,
     revokedAt: row.revoked_at,

@@ -220,6 +220,10 @@ full reference. The shape:
    operator's local collector (never print it); `unsupported` names the missing primitive
    and is the honest stopping point (this is the Amazon second-account case today). You
    never perform the provider login, upload, or device enrollment step yourself.
+   For another collector account or computer, omit `connection_id` and use a
+   separate local profile. To pair the same source again, include its
+   `connection_id` and check `next_step.target` before sharing the code with
+   the collector. Supply `display_name` only to name or rename the source.
 5. **Follow a sync to its end.** `run_connection` only starts one. Read how it went with
    `GET /v1/owner/runs/{run_id}` and list earlier ones with
    `GET /v1/owner/connections/{connection_id}/runs`. A sync that stopped says why in

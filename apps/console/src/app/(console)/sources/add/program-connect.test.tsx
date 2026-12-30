@@ -19,7 +19,7 @@ async function render(view: import("./program-connect.tsx").ProgramView) {
 }
 
 test("check-in directs the owner to run their first sync, and only sync unlocks the data link", async () => {
-  const checkedIn = await render({ kind: "checked-in", command: "practice sync", issuedAt: "2026-12-01" });
+  const checkedIn = await render({ kind: "checked-in", command: "practice sync", bindingName: "practice-source" });
   assert.match(checkedIn, /Waiting for the first sync/);
   assert.match(checkedIn, /Copy sync command/);
   assert.doesNotMatch(checkedIn, /practice sync/);
@@ -37,7 +37,7 @@ test("a loopback address offers local setup and sends other computers to Remote 
 
 test("setup HTML masks the one-time code and Copy sends the real command to the clipboard", async () => {
   const view = {
-    kind: "waiting", reach: "private-network", issuedAt: "2026-12-01", expiresInMinutes: 15,
+    kind: "waiting", reach: "private-network", bindingName: "practice-source", expiresInMinutes: 15,
     command: "npx practice setup --code practice-secret --connector practice",
     displayCommand: "npx practice setup --code •••••• --connector practice",
   } as const;
