@@ -206,8 +206,9 @@ A device label alone never renames an existing source. Include `display_name`
 only for an intentional rename. Stop if the target is missing or unexpected.
 Check `next_step.collection_scope` for the proposed limit. Omit
 `collection_scope` on both requests to keep the saved limit and reading
-position. A new source defaults to 30 days. An explicit `null` requests all
-history.
+position. The collector can only narrow the limit on the code or, if
+omitted, the saved limit. To allow all history, send `collection_scope: null`
+when requesting the code. A new source defaults to 30 days.
 
 ```bash
 node --input-type=module <<'NODE'

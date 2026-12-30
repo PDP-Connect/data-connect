@@ -772,7 +772,7 @@ export function makeConnectorInstanceSourceBindingKey(sourceBinding: unknown): s
   return hashKey(stableJson(sourceBinding ?? {}));
 }
 
-function makeConnectorInstanceId({
+export function makeConnectorInstanceId({
   ownerSubjectId,
   connectorId,
   sourceKind,
@@ -812,7 +812,7 @@ function extractLocalBindingName(sourceBinding: unknown): string | null {
 // stored source_binding_json matches the binding being upserted now. Never
 // matches on id alone (a coincidental PK collision against an unrelated
 // binding must fail closed, not be treated as a match).
-function isSameLogicalBindingUnderLegacyKey(
+export function isSameLogicalBindingUnderLegacyKey(
   existingRow:
     | { connector_id?: unknown; owner_subject_id?: unknown; source_binding_json?: unknown; source_kind?: unknown }
     | null
@@ -1009,6 +1009,10 @@ function assertIdentityNotTombstoned(
   if (!tombstone) {
     return;
   }
+  throwDeletedBinding(normalized);
+}
+
+export function throwDeletedBinding(normalized: ConnectorInstanceBindingIdentity): never {
   throw new ConnectorInstanceDeleteError(
     "connection_tombstoned",
     `Connector instance identity for owner '${normalized.ownerSubjectId}', connector '${normalized.connectorId}' was previously deleted by the owner and cannot be silently re-created. Re-enroll under a distinct binding, or ask the owner to explicitly re-initiate this connection.`,

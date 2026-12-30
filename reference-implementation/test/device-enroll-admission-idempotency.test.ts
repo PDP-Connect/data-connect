@@ -394,7 +394,12 @@ test("D3: transient connector_instance_busy on the enroll path becomes a typed 5
   const ctx = {
     readSignedInPerson: async () => null,
     canonicalConnectorKey: (k: string | null | undefined) => k ?? null,
-    createRequestConnectorInstanceStore: () => ({ getByBinding: async () => null, getTombstoneByBinding: async () => null }),
+    createRequestConnectorInstanceStore: () => ({
+      getByBinding: async () => null,
+      getForOwner: async () => null,
+      getTombstoneByBinding: async () => null,
+      getTombstoneByConnectionId: async () => null,
+    }),
     makeConnectorInstanceSourceBindingKey: () => "new-binding",
     // A pending, unexpired code so we pass validation and reach the write path.
     deviceExporterStore: {

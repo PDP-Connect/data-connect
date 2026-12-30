@@ -58,7 +58,7 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
       {view.kind === "expired" ? (
         <>
           <p role="status">This setup command has expired.</p>
-          <div><Button tone="filled" onClick={onRetry} type="button">Get a new command</Button></div>
+          <div><Button tone="outlined" onClick={onRetry} type="button">Get a new command</Button></div>
         </>
       ) : null}
       {view.kind === "failed" ? <StartFailed message={view.message} sentence="The command could not be made. Try again." /> : null}

@@ -21,7 +21,8 @@ import {
   getStorageBackendKind,
   isPostgresStorageBackend,
   postgresQuery,
-  withPostgresTransaction,
+  postgresStoreOperations,
+  type PostgresTransactionClient as StoreClient,
 } from "../postgres-storage.ts";
 import {
   type CollectionRevisionEventInput,
@@ -1108,7 +1109,8 @@ export function createSqliteDeviceExporterStore() {
   };
 }
 
-export function createPostgresDeviceExporterStore() {
+export function createPostgresDeviceExporterStore(transaction?: StoreClient) {
+  const { postgresQuery, withPostgresTransaction } = postgresStoreOperations(transaction);
   return {
     completeProcessingBatch(record: Row) {
       return withPostgresTransaction(async (client: PostgresTransactionClient) => {

@@ -117,7 +117,8 @@ To pair an existing source again, choose its `connection_id` from
 request. Check the `existing` target's id and name before using the code.
 Only `display_name` on the request renames that source. Pairing again keeps
 the saved collection limit and reading position unless you specify a limit
-on the code or at setup. If enrollment was interrupted, retry the same
+on the code or at setup. Setup can only narrow the limit on the code or,
+if omitted, the saved limit. If enrollment was interrupted, retry the same
 unexpired code. The server returns the same source with a fresh device
 credential.
 

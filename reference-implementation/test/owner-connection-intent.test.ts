@@ -1466,7 +1466,47 @@ for (const backend of BACKENDS) {
           assert.deepEqual(await getSyncState(target, { withVersion: true }), before);
         });
       }
-      await t.test("an explicit code or device limit wins", async () => {
+      const snapshot = async (id: string) => {
+        const rows = async (sql: string): Promise<Record<string, unknown>[]> =>
+          backend === "postgres" ? (await postgresQuery(sql)).rows : getDb().prepare(sql).all() as Record<string, unknown>[];
+        return {
+          source: await store.get(id),
+          devices: await rows("SELECT * FROM device_exporters ORDER BY device_id"),
+          links: await rows("SELECT * FROM device_source_instances ORDER BY source_instance_id"),
+          credentials: await rows("SELECT * FROM device_ingest_credentials ORDER BY credential_id"),
+          codes: await rows("SELECT * FROM device_enrollment_codes ORDER BY enrollment_code_id"),
+          state: await getSyncState({ connector_id: "codex", connector_instance_id: id }, { withVersion: true }),
+        };
+      };
+      const useLegacyKey = async (id: string) => {
+        const sql = "UPDATE connector_instances SET source_binding_key = 'legacy-key' WHERE connector_instance_id = ";
+        if (backend === "postgres") await postgresQuery(sql + "$1", [id]);
+        else getDb().prepare(sql + "?").run(id);
+      };
+      await t.test("a deleted legacy binding refuses repair before creating a device", async () => {
+        const id = await pair(await mint());
+        await useLegacyKey(id);
+        const resume = await mint({ connection_id: id });
+        const removed = await request(`${rsUrl}/v1/owner/connections/${id}`, "DELETE", { Authorization: `Bearer ${owner}` });
+        assert.equal(removed.status, 200);
+        const before = await snapshot(id);
+        const denied = await exchange(resume);
+        assert.equal(denied.status, 409);
+        assert.match(JSON.stringify(denied.body), /connection_tombstoned/);
+        assert.deepEqual(await snapshot(id), before);
+      });
+      await t.test("a repair checks the saved limit before migrating a legacy binding key", async () => {
+        const id = await pair(await mint(), { collection_scope: project });
+        const originalKey = (await store.get(id))?.sourceBindingKey;
+        await useLegacyKey(id);
+        const resume = await mint({ connection_id: id });
+        const before = await snapshot(id);
+        assert.equal((await exchange(resume, { collection_scope: null })).status, 400);
+        assert.deepEqual(await snapshot(id), before);
+        assert.equal(await pair(resume), id);
+        assert.equal((await store.get(id))?.sourceBindingKey, originalKey);
+      });
+      await t.test("a repair can narrow a saved limit but only the owner can widen it", async () => {
         const id = await pair(await mint());
         const scope = async () => ((await getCollectionScope(rsUrl, owner, id)).body as CollectionScopeBody).scope;
         const pending = await mint({ connection_id: id });
@@ -1474,7 +1514,18 @@ for (const backend of BACKENDS) {
         assert.deepEqual(await scope(), project);
         await pair(pending);
         assert.deepEqual(await scope(), project, "a code without a limit respects changes made since it was issued");
-        await pair(await mint({ connection_id: id }), { collection_scope: null });
+        const restricted = await mint({ connection_id: id, display_name: "Changed" });
+        const before = await snapshot(id);
+        for (const limit of [null, { source_roots: ["/projects"] }]) {
+          const denied = await exchange(restricted, { collection_scope: limit });
+          assert.equal(denied.status, 400);
+          assert.match(JSON.stringify(denied.body), /only narrow/);
+          assert.deepEqual(await snapshot(id), before);
+        }
+        const narrow = { source_roots: ["/projects/work/sub"] };
+        await pair(restricted, { collection_scope: narrow });
+        assert.deepEqual(await scope(), narrow);
+        await pair(await mint({ connection_id: id, collection_scope: null }), { collection_scope: null });
         assert.equal(await scope(), null);
         await pair(await mint({ connection_id: id }), { collection_scope: project });
         assert.deepEqual(await scope(), project);
@@ -1492,26 +1543,67 @@ for (const backend of BACKENDS) {
         assert.notEqual(after?.device_id, before?.device_id);
         assert.equal(after?.auto_enroll_skip_reason, "disabled");
       });
-      await t.test("pausing after device rotation rolls back the code claim and scope change", async () => {
-        const id = await pair(await mint());
-        const resume = await mint({ connection_id: id, collection_scope: project });
-        const target = { connector_id: "codex", connector_instance_id: id };
-        const before = await getSyncState(target, { withVersion: true });
-        __setEnrollPhaseFaultHookForTest(async (point) => {
-          if (point === "after_rotation_before_consume") {
-            await store.updateStatus(id, { status: "paused", updatedAt: NOW, revokedAt: null });
-          }
-        });
-        try {
-          assert.equal((await exchange(resume)).status, 409);
-        } finally {
-          __setEnrollPhaseFaultHookForTest(null);
+      const phases = [
+        "after_device", "after_binding", "after_identity_before_consume", "after_rotation_before_consume", "after_scope", "after_consume",
+      ];
+      for (const point of phases) {
+        for (const status of ["paused", "revoked", "deleted"] as const) {
+          await t.test(`a repair interrupted at ${point} leaves no writes when the source is ${status}`, async () => {
+            const id = await pair(await mint());
+            const resume = await mint({ connection_id: id, display_name: "Changed", collection_scope: project });
+            await putSyncState({ connector_id: "codex", connector_instance_id: id }, { messages: { cursor: 42 } });
+            const before = await snapshot(id);
+            const changeSource = async () => {
+              if (status === "deleted") {
+                const removed = await request(`${rsUrl}/v1/owner/connections/${id}`, "DELETE", { Authorization: `Bearer ${owner}` });
+                assert.equal(removed.status, 200);
+              } else {
+                await store.updateStatus(id, { status, updatedAt: NOW, revokedAt: status === "revoked" ? NOW : null });
+              }
+            };
+            let ownerChange: Promise<void> | undefined;
+            __setEnrollPhaseFaultHookForTest((step) => {
+              if (step !== point) return;
+              // SQLite runs the queued owner command as soon as its synchronous writer releases the lock.
+              // Postgres can issue the command on another connection while the repair still owns the row.
+              ownerChange = backend === "sqlite" ? Promise.resolve().then(changeSource) : changeSource();
+              throw new Error("interrupted");
+            });
+            try {
+              assert.equal((await exchange(resume)).status, 500);
+              assert.ok(ownerChange);
+              await ownerChange;
+            } finally {
+              __setEnrollPhaseFaultHookForTest(null);
+            }
+            const after = await snapshot(id);
+            assert.deepEqual(after.devices, before.devices);
+            assert.deepEqual(after.credentials, before.credentials);
+            assert.deepEqual(after.codes, before.codes);
+            if (status === "deleted") {
+              assert.equal(after.source, null);
+              assert.deepEqual(after.state.state, {});
+              assert.deepEqual(after.links, before.links.map((row, index) =>
+                row.connector_instance_id === id ? { ...row, connector_instance_id: null, updated_at: after.links[index]?.updated_at } : row));
+            } else {
+              assert.equal(after.source?.status, status);
+              assert.equal(after.source?.displayName, before.source?.displayName);
+              assert.deepEqual(after.links, before.links);
+              assert.deepEqual(after.state, before.state);
+              assert.deepEqual(after.source?.sourceBinding, {
+                ...(before.source?.sourceBinding as Record<string, unknown>),
+                ...(status === "revoked" ? { revocation_reason: "connection_revoked" } : {}),
+              });
+            }
+            assert.equal((await exchange(resume)).status, 409);
+            assert.deepEqual(await snapshot(id), after);
+            if (status === "paused") {
+              await store.updateStatus(id, { status: "active", updatedAt: NOW, revokedAt: null });
+              assert.equal(await pair(resume), id);
+            }
+          });
         }
-        assert.equal((await store.get(id))?.status, "paused");
-        assert.deepEqual(await getSyncState(target, { withVersion: true }), before);
-        await store.updateStatus(id, { status: "active", updatedAt: NOW, revokedAt: null });
-        assert.equal(await pair(resume), id);
-      });
+      }
       for (const status of ["paused", "revoked", "deleted"] as const) {
         await t.test(`code issued before source was ${status} cannot reactivate it`, async () => {
           const first = await mint();
@@ -1534,6 +1626,8 @@ for (const backend of BACKENDS) {
             assert.deepEqual(await store.get(id), before);
           }
           if (status === "paused") {
+            assert.equal(await pair(first), id, "a used code still retries on the original device");
+            assert.equal((await store.get(id))?.status, "paused");
             await store.updateStatus(id, { status: "active", updatedAt: NOW, revokedAt: null });
             assert.equal(await pair(resume), id);
             assert.equal(await pair(raw.body), id);

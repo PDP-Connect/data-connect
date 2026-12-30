@@ -29,8 +29,8 @@ import { getDb } from "../db.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
-  postgresQuery,
-  withPostgresTransaction,
+  postgresStoreOperations,
+  type PostgresTransactionClient as StoreClient,
 } from "../postgres-storage.ts";
 import {
   advancePostgresCollectionRevisionInTransaction,
@@ -257,7 +257,13 @@ function requireConnectorInstanceId(scope: ConnectorStateScope): string {
   return connectorInstanceId;
 }
 
-export function createSqliteConnectorStateStore(): ConnectorStateStore {
+// SQLite callers composing several writes must stay synchronous until BEGIN IMMEDIATE commits.
+export function createSqliteConnectorStateStore(mode: "sync"): {
+  getStateSync: (scope: ConnectorStateScope, options?: ConnectorStateReadOptions) => ConnectorStateProjection;
+  putStateSync: (scope: ConnectorStateScope, stateByStream: ConnectorStateMap) => ConnectorStateProjection;
+};
+export function createSqliteConnectorStateStore(): ConnectorStateStore;
+export function createSqliteConnectorStateStore(mode?: "sync") {
   function getStateSync(scope: ConnectorStateScope, options: ConnectorStateReadOptions = {}): ConnectorStateProjection {
     const { connectorId } = scope;
     const connectorInstanceId = requireConnectorInstanceId(scope);
@@ -390,7 +396,8 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     return getStateSync({ connectorId, connectorInstanceId, grantId });
   }
 
-  return {
+  if (mode === "sync") return { getStateSync, putStateSync };
+  const store: ConnectorStateStore = {
     getState: (scope, options) => Promise.resolve(getStateSync(scope, options)),
     putState: async (scope, stateByStream) => putStateSync(scope, stateByStream),
     putStateChanges: async (connection, change) =>
@@ -404,9 +411,11 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
         )
       ),
   };
+  return store;
 }
 
-export function createPostgresConnectorStateStore(): ConnectorStateStore {
+export function createPostgresConnectorStateStore(transaction?: StoreClient): ConnectorStateStore {
+  const { postgresQuery, withPostgresTransaction } = postgresStoreOperations(transaction);
   async function getState(
     scope: ConnectorStateScope,
     options: ConnectorStateReadOptions = {},

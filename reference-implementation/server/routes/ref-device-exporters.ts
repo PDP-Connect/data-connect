@@ -33,7 +33,7 @@ import {
   type StateChangesPart,
 } from "@pdpp/collector-runtime/state-changes";
 import { CONDITIONAL_RECORDS_CAPABILITY } from "@pdpp/connector-protocol/connector-runtime-protocol";
-import type { CollectionScope } from "@pdpp/reference-contract/evidence";
+import type { CollectionScope, DeviceScopeRequest } from "@pdpp/reference-contract/evidence";
 import { storableRecord } from "../../lib/storable-text.ts";
 import {
   handleLocalDeviceRunStart,
@@ -54,6 +54,8 @@ import type { PinnedLocalCollectorManifestResult } from "../local-collector-prof
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { StateChangedError, type StateChangesAnswer } from "../stores/connector-state-changes.ts";
+import { EnrollmentScopeError, type ResumeEnrollment } from "../stores/resume-enrollment.ts";
+import { makeConnectorInstanceId, throwDeletedBinding } from "../stores/connector-instance-store.ts";
 import { type StateWriteClaim, StateWriteNotClaimedError } from "../stores/connector-state-store.ts";
 import { normalizePrimaryKey, recordIdentityError } from "../record-expand-helpers.ts";
 import {
@@ -459,6 +461,7 @@ interface DeviceExporterStore {
 interface ConnectorInstanceStore {
   getForOwner: (id: string, owner: string) => Promise<ConnectorInstanceRow | null>;
   get: (connectorInstanceId: string) => Promise<ConnectorInstanceRow | null>;
+  getTombstoneByConnectionId: (id: string) => Promise<unknown>;
   getTombstoneByBinding: (params: {
     ownerSubjectId: string;
     connectorId: string;
@@ -530,6 +533,7 @@ interface ConnectorDetailGapStore {
 }
 
 export interface MountRefDeviceExportersContext {
+  resumeEnrollment: (input: ResumeEnrollment) => { deviceId: string; sourceInstanceId: string } | Promise<{ deviceId: string; sourceInstanceId: string }>;
   acceptedCollectorProtocolVersions: readonly string[];
 
   // Canonical key resolution
@@ -733,6 +737,7 @@ async function resolveEnrollmentSource(
 }
 
 interface ReEnrollableEnrollment {
+  createdAt: string;
   collectionScope?: { since?: string; source_roots?: string[] } | null;
   connectorId: string;
   consumedAt: string | null;
@@ -861,6 +866,10 @@ async function handleIdempotentReEnroll(
 // enroll path should not reach the writer fence at all; this is defense-in-depth.
 // See decouple-device-enrollment-from-ingest-writer-admission design D3.
 function respondEnrollError(ctx: MountRefDeviceExportersContext, res: RouteResponse, err: unknown): void {
+  if (err instanceof EnrollmentScopeError) {
+    ctx.pdppError(res, 400, "invalid_request", err.message, "collection_scope");
+    return;
+  }
   if (err instanceof EnrollmentTargetInactiveError) {
     ctx.pdppError(res, 409, "invalid_request", err.message, "enrollment_code");
     return;
@@ -935,7 +944,7 @@ async function performFirstEnrollment(
   enrollment: ReEnrollableEnrollment,
   now: Date,
   effectiveScope: CollectionScope | null,
-  initializeScopeOnly: boolean,
+  deviceScope: DeviceScopeRequest,
   pin: PinnedLocalCollectorManifestResult
 ): Promise<void> {
   const collectorProtocolVersion = ctx.readCollectorProtocolHeader(req.headers);
@@ -972,12 +981,50 @@ async function performFirstEnrollment(
   );
   // Avoid allocating a device for a paused or ended source. The write checks again under lock.
   const binding = { connectorId: enrollConnectorKey, ownerSubjectId: enrollment.ownerSubjectId, sourceBindingKey, sourceKind };
-  const existing = await instances.getByBinding(binding);
-  if (existing) assertActiveEnrollmentTarget(existing.status);
-  else if (await instances.getTombstoneByBinding(binding)) {
-    ctx.pdppError(res, 409, "connection_tombstoned", "This source was deleted. Request a code for a new source.", "enrollment_code");
+  const person = personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner");
+  let existing = await instances.getByBinding(binding);
+  if (!existing) {
+    // D8: a completed binding or its tombstone may still have the old key. The locked
+    // repair proves the owner, connector, kind and local name match before migrating it.
+    const id = makeConnectorInstanceId(binding);
+    existing = await instances.getForOwner(id, binding.ownerSubjectId);
+    if (!existing && (await instances.getTombstoneByConnectionId(id) || await instances.getTombstoneByBinding(binding))) {
+      throwDeletedBinding(binding);
+    }
+  }
+  if (existing) {
+    assertActiveEnrollmentTarget(existing.status);
+    const deviceToken = ctx.generateReferenceSecret("ldt", 32);
+    const { connectorInstanceId } = existing;
+    try {
+      const device = await ctx.resumeEnrollment({
+        candidateDeviceId, candidateSourceInstanceId, collectorProtocolVersion, connectorInstanceId,
+        connectorId: enrollConnectorKey, localBindingId: enrollment.localBindingId, sourceBindingKey, sourceKind,
+        credentialId: ctx.generateSpineId("dcred"), tokenHash: ctx.hashDeviceSecret(deviceToken),
+        person,
+        displayName: deviceName, rename: enrollment.displayName, enrollmentCodeId: enrollment.enrollmentCodeId,
+        codeScope: enrollment.collectionScope ?? null, deviceScope, createdAt: enrollment.createdAt,
+        now: now.toISOString(), fault: enrollPhaseFaultHook,
+      });
+      res.status(201).json({
+        connector_id: enrollConnectorKey,
+        connector_instance_id: connectorInstanceId,
+        device_id: device.deviceId,
+        device_token: deviceToken,
+        local_binding_name: enrollment.localBindingId,
+        object: "device_exporter_enrollment",
+        source_instance_id: device.sourceInstanceId,
+      });
+    } catch (error) {
+      if (error instanceof EnrollmentTargetInactiveError && await instances.getTombstoneByConnectionId(connectorInstanceId)) {
+        throwDeletedBinding(binding);
+      }
+      if (!(error instanceof StateWriteNotClaimedError)) throw error;
+      ctx.pdppError(res, 409, "invalid_request", "Enrollment code was consumed by another device", "enrollment_code");
+    }
     return;
   }
+  const initializeScopeOnly = enrollment.collectionScope == null && deviceScope.kind === "unspecified";
   const resolved = await ctx.deviceExporterStore.resolveOrCreateEnrollmentDevice({
     candidateDeviceId,
     candidateSourceInstanceId,
@@ -1078,7 +1125,7 @@ async function performFirstEnrollment(
     },
     grantId: null,
     // The person who made the enrollment code this device presented.
-    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
+    person,
   }).then(
     () => true,
     (err: unknown) => {
@@ -2213,8 +2260,7 @@ export function mountRefDeviceExporterEnroll(app: AppLike, ctx: MountRefDeviceEx
           return;
         }
 
-        const initializeScopeOnly = enrollment.collectionScope == null && parsedScope.request.kind === "unspecified";
-        await performFirstEnrollment(ctx, req, res, body, enrollment, now, scopeVerdict.effective, initializeScopeOnly, pin);
+        await performFirstEnrollment(ctx, req, res, body, enrollment, now, scopeVerdict.effective, parsedScope.request, pin);
       } catch (err) {
         respondEnrollError(ctx, res, err);
       }
