@@ -65,7 +65,7 @@ export default async function StaticSecretConnectPage({
         credentialKind={setup.credential_capture.kind}
         displayNameParam={displayNameParam}
         error={error}
-        extra={setup.credential_capture.sign_in === false ? { description: setup.credential_capture.description, label: setup.credential_capture.label, submitLabel: setup.credential_capture.submit_label } : undefined}
+        extra={setup.credential_capture.sign_in === false ? { description: setup.file_upload?.description ?? setup.credential_capture.description, label: setup.credential_capture.label, submitLabel: setup.credential_capture.submit_label } : undefined}
         fields={fields}
         fileUploadForm={setup.file_upload ? (
           <ConnectionFileUploadForm

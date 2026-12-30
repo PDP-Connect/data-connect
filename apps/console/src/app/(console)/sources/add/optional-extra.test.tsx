@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { extraActionWords } from "../../lib/credential-setup-kind.ts";
+import { extraActionWords, extraReason } from "../../lib/credential-setup-kind.ts";
 import { visibleText } from "./banned-copy.ts";
 import { KeyConnectBody, SignInConnectBody } from "./connect-bodies.tsx";
 import { OptionalSignIn } from "./credential-fields.tsx";
@@ -35,6 +35,31 @@ test("the browser page offers the extra in the connector's words", () => {
   assert.ok(open.includes(extra.description));
   assert.match(open, /Stored encrypted on your server\. Used only for this data source\./u);
   assert.doesNotMatch(open, SIGN_IN_WORDS);
+});
+
+test("an extra that comes as a file is offered with its reason and its own page, never as fields for a server path", () => {
+  const importHref = "/connect/static-secret/invented";
+  const capture = { checkboxName: "remember_sign_in_details", extra: { ...extra, description: "Optional. It brings the older records.", importHref }, fields, required: false };
+  const html = renderToStaticMarkup(<SignInConnectBody canConnect capture={capture} service={service} />);
+  const page = visibleText(html);
+  assert.ok(html.includes(`href="${importHref}"`));
+  assert.ok(page.includes("Add invented backup"));
+  assert.ok(page.includes("It brings the older records."));
+  assert.doesNotMatch(html, /type="checkbox"|name="folder"/u);
+});
+
+test("the import page of an existing source leads back to that source", () => {
+  const page = (mode: "new" | "replace") => renderToStaticMarkup(<KeyConnectBody action={() => undefined} blockers={[]} connectionId={mode === "replace" ? "cin_1" : undefined} credentialKind="secret_bundle" extra={{ ...extra, submitLabel: null }} fields={fields} helpUrl={null} keyIsOptional mode={mode} service={service} storageReady />);
+  assert.ok(page("replace").includes('href="/data-sources/cin_1"'));
+  assert.ok(!page("replace").includes('href="/data-sources/add"'));
+  assert.ok(page("new").includes('href="/data-sources/add"'));
+});
+
+test("the reason drops a leading \"optional\" and is absent when the connector gives none", () => {
+  assert.equal(extraReason("Optional. It brings the older records."), "It brings the older records.");
+  assert.equal(extraReason("It brings the older records."), "It brings the older records.");
+  assert.equal(extraReason("Optional."), undefined);
+  assert.equal(extraReason(null), undefined);
 });
 
 test("the values page for the extra is not a sign-in or a reconnect, new or for an account", () => {
@@ -65,14 +90,15 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   const reads: string[] = [];
   mock.module("../../lib/ref-client.ts", {
     namedExports: {
+      getConnectionUploadSummary: async () => ({ saved: false }),
       getConnectionSetupStatus: async (id: string) => { reads.push(id); return { credential: { present: id === "cin_saved" } }; },
-      getStaticSecretSetupIfAny: async (connectorId: string) => ({ credential_capture: { label: "Backup", sign_in: connectorId !== "extra" } }),
+      getStaticSecretSetupIfAny: async (connectorId: string) => ({ ...(connectorId === "extra" && { file_upload: { description: "Optional. Older records." } }), credential_capture: { label: "Backup", sign_in: connectorId !== "extra" } }),
     },
   });
   const { loadOptionalExtra } = await import("../../lib/saved-extra.ts");
   const optional = { setup: { credential_capture: { required: false } } };
-  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_saved"), { label: "Backup", saved: true });
-  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_empty"), { label: "Backup", saved: false });
+  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_saved"), { label: "Backup", reason: "Older records.", saved: true });
+  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_empty"), { label: "Backup", reason: "Older records.", saved: false });
   assert.equal(await loadOptionalExtra(optional, "sign-in", "cin_saved"), null);
   assert.equal(await loadOptionalExtra({ setup: { credential_capture: { required: true } } }, "extra", "cin_saved"), null);
   // Signed in at the service itself: the extra would take the place of that sign-in.

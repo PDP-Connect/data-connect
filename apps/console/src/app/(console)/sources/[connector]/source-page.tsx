@@ -962,6 +962,17 @@ export function ConnectorPageView({
     sessionBound,
     storedCredentialUpdateHref,
   });
+  const extraLink = optionalExtra && storedCredentialUpdateHref ? {
+    href: storedCredentialUpdateHref,
+    words: extraActionWords(optionalExtra.label, optionalExtra.saved),
+    second: [
+      !optionalExtra.saved && optionalExtra.reason,
+      optionalExtra.currentFile && `In use: ${optionalExtra.currentFile}.`,
+      optionalExtra.unfinishedFile && `Unfinished upload: ${optionalExtra.unfinishedFile}.`,
+    ].filter(Boolean).join(" ") || extraCopy.storage,
+  } : null;
+  // An extra nobody added yet is offered beside the records it would add to; a saved one is a setting, under Manage.
+  const offerExtraEarly = optionalExtra?.saved === false && !neverConnected && !archived && !revoked && !setupFailed;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const primaryActionSurface = connectionPrimaryAction?.surface?.kind ?? null;
   // The detail-page primary action is modality-aware for the same reason the
@@ -1119,6 +1130,7 @@ export function ConnectorPageView({
           {!interruptedExportHref ? <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{uploadLabel}</Link> : null}
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
+        {offerExtraEarly && extraLink ? <Row href={extraLink.href} label="add-extra" name={extraLink.words} second={extraLink.second} /> : null}
       </SourceRecords> : null}
       {neverConnected ? null : newestRecordsSlot ?? <NewestRecords connectionId={connectionId} failed={model.newestRecordsFailed} language={language} now={renderedAt.getTime()} records={model.newestRecords} saysNone={noRecordsAnywhere} zone={zone} />}
       {!neverConnected ? apps : null}
@@ -1149,7 +1161,7 @@ export function ConnectorPageView({
               typeName={serviceName}
             /> : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} language={language} /> : null}
-            <CredentialRepairLinks
+            {offerExtraEarly ? null : <CredentialRepairLinks
               revoked={revoked}
               setupFailed={setupFailed || archived}
               storedCredentialUpdateHref={credentialUpdateHref}
@@ -1157,15 +1169,8 @@ export function ConnectorPageView({
               topButtonShown={sourceStatus.action?.kind === "repair_sign_in"}
               label={sourceStatus.action?.kind === "repair_sign_in" ? sourceStatus.action.label : savedSecretUpdateLabel(manifestCredentialKind(manifest))}
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
-              extra={optionalExtra && storedCredentialUpdateHref ? {
-                href: storedCredentialUpdateHref,
-                words: extraActionWords(optionalExtra.label, optionalExtra.saved),
-                second: [
-                  optionalExtra.currentFile && `In use: ${optionalExtra.currentFile}.`,
-                  optionalExtra.unfinishedFile && `Unfinished upload: ${optionalExtra.unfinishedFile}.`,
-                ].filter(Boolean).join(" "),
-              } : null}
-            />
+              extra={extraLink}
+            />}
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring && (hasSynced || (deviceSource && !running)) ? <ConnectionDangerZone
               section="manage"
@@ -2360,7 +2365,7 @@ function CredentialRepairLinks({
   storedCredentialUpdateHref: string | null;
   hasStaticSecretCredentialUpdate: boolean;
 }) {
-  if (extra && !setupFailed) return revoked ? null : <Row href={extra.href} label="replace-sign-in" name={extra.words} second={extra.second || extraCopy.storage} />;
+  if (extra && !setupFailed) return revoked ? null : <Row href={extra.href} label="replace-sign-in" name={extra.words} second={extra.second} />;
   if (setupFailed || topButtonShown) return null;
   return storedCredentialUpdateHref && !revoked && hasStaticSecretCredentialUpdate ? (
     <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. ${recordsKept("en-US")}`} />

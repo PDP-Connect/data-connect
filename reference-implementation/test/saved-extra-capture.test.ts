@@ -78,7 +78,7 @@ function manifest(id: string, kind: string, fields: ReturnType<typeof field>[]) 
       credential_capture: { description: "Invented values.", fields, kind, label: "Optional invented backup", required: false, submit_label: "Keep it" },
       ...(kind === "secret_bundle" && {
         modality: "static_secret",
-        manual_or_upload: { accepted_file_names: ["backup.db"], import_dir_env_var: "STAND_IN_FOLDER", label: "Backup file" },
+        manual_or_upload: { accepted_file_names: ["backup.db"], import_dir_env_var: "STAND_IN_FOLDER", description: "Optional. Older records.", label: "Backup file" },
       }),
     },
   };
@@ -136,7 +136,7 @@ async function extraIsSaved(backend: { databaseUrl?: string }, autoResume = fals
     const extraSetup = await setup(EXTRA);
     assert.equal((extraSetup.credential_capture as Json).sign_in, false);
     assert.deepEqual(extraSetup.file_upload, {
-      accepted_file_extensions: [], accepted_file_names: ["backup.db"], acquisition_methods: [], directory_field: "folder", folder_selection: true,
+      accepted_file_extensions: [], accepted_file_names: ["backup.db"], acquisition_methods: [], description: "Optional. Older records.", directory_field: "folder", folder_selection: true,
       help_text: null, label: "Backup file", max_file_bytes: null,
     });
     const signInSetup = await setup(SIGN_IN);

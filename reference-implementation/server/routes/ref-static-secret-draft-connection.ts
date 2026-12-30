@@ -266,6 +266,7 @@ function projectSetup(connectorId: string, manifest: ConnectorManifestLike): Rec
       file_upload: {
         accepted_file_extensions: upload.acceptedFileExtensions,
         accepted_file_names: upload.acceptedFileNames,
+        description: upload.description,
         acquisition_methods: upload.acquisitionMethods.map(({ label, detail, helpUrl }) => ({ label, detail, help_url: helpUrl })),
         directory_field: upload.directoryField.name,
         folder_selection: upload.folderSelection,
