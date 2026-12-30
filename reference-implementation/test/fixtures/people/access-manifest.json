@@ -978,7 +978,21 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/activate": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/chunk": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectionId/file-upload/:uploadId/discard": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",

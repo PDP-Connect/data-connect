@@ -101,10 +101,6 @@ export async function replayQueue(dir) {
       fakeBrowserMode = message.mode
       continue
     }
-    if (message.type === "_fileRead") {
-      process.stderr.write(`[scene-diagnostic] file_import_${message.outcome} {}\n`)
-      continue
-    }
     if (message.type === "_hold") {
       writeFileSync(join(dir, "held"), `${process.env.PDPP_RUN_ID ?? ""}\n`)
       while (!existsSync(join(dir, "release"))) await delay(200)

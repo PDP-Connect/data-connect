@@ -37,11 +37,15 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
   const [selectionVersion, setSelectionVersion] = useState(0);
   const [folderVersion, setFolderVersion] = useState(0);
   const [zipVersion, setZipVersion] = useState(0);
+  const [editing, setEditing] = useState<"file" | "details" | null>(null);
   const progress = transfer.upload?.files.reduce((total, entry) => total + entry.offset, 0) ?? 0;
   const size = transfer.upload?.files.reduce((total, entry) => total + entry.size, 0) ?? 0;
   const state = transfer.upload?.state;
   const canUseStored = state === "wrong_key" || state === "retry_needed" || state === "complete" || state === "unconfirmed";
-  const fieldsVisible = Boolean(file || canUseStored);
+  const showDetails = !transfer.busy && canUseStored && (editing === "details" || (state === "wrong_key" && editing !== "file"));
+  const showFiles = !transfer.busy && (editing === "file" || (!state && !transfer.loading) || state === "uploading" || state === "invalid");
+  const savedFile = transfer.upload?.files.find((entry) => !entry.archive && !entry.path.includes("/"))?.path;
+  const showDiscard = !transfer.busy && (["uploading", "complete", "wrong_key", "retry_needed", "unconfirmed", "invalid"].includes(state ?? ""));
   const accept = setup.accepted_file_extensions.join(",") || undefined;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -57,13 +61,14 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
       setFolder([]);
       setZip(null);
       setSelectionVersion((previous) => previous + 1);
+      setEditing(null);
     });
   }
 
   return (
     <div className="grid gap-4">
-      {setup.help_text ? <p className="rr-g-second">{setup.help_text}</p> : null}
-      {setup.acquisition_methods.length > 0 ? (
+      {showFiles && setup.help_text ? <p className="rr-g-second">{setup.help_text}</p> : null}
+      {showFiles && setup.acquisition_methods.length > 0 ? (
         <ul className="grid gap-2">
           {setup.acquisition_methods.map((method) => (
             <li key={method.label}>
@@ -83,47 +88,70 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
           </>
         ) : null}
         {state === "ready" ? <p>{transfer.paused ? "Files saved. Resume this source, then start a sync to read them." : transfer.runId ? "Waiting for the sync to read the files…" : "Files saved. Start a sync to read them."}</p> : null}
-        {state === "opened" ? <p>{transfer.upload?.records_copied === undefined ? "Files read. See the sync for what was copied." : `Files read. This sync saved ${transfer.upload.records_copied.toLocaleString()} ${transfer.upload.records_copied === 1 ? "record" : "records"}.`}</p> : null}
-        {state === "wrong_key" ? <p>The saved details couldn’t open this file. You can try again without uploading it again.</p> : null}
+        {state === "opened" ? <p>These files are selected for future syncs.</p> : null}
+        {state === "wrong_key" ? <p>The saved details couldn’t open <strong className="break-words">{savedFile}</strong>.</p> : null}
         {state === "retry_needed" ? <p>The sync couldn’t read these files. You can try again without uploading them again.</p> : null}
-        {state === "unconfirmed" ? <p>The sync finished without confirming that it read these files. Any previous files are still available.</p> : null}
+        {state === "unconfirmed" ? <p>The sync finished without confirming that it read these files. {transfer.upload?.records_copied !== undefined ? `This sync saved ${transfer.upload.records_copied.toLocaleString()} ${transfer.upload.records_copied === 1 ? "record" : "records"}. ` : ""}Any previous files are still available.</p> : null}
         {state === "invalid" ? <p>These files couldn’t be saved. Choose them again to start a new transfer.</p> : null}
         {transfer.error ? <p role="alert">{transfer.error}</p> : null}
       </div>
 
-      <form className="rr-g-form" onSubmit={handleSubmit}>
+      {showDetails ? (
+        <form className="rr-g-form" onSubmit={handleSubmit}>
+          <CredentialFields fields={fields} idPrefix="file-upload" required />
+          <div><Button size="large" type="submit">Try different details</Button></div>
+        </form>
+      ) : null}
+
+      {showFiles ? <form className="rr-g-form" onSubmit={handleSubmit}>
         <fieldset className="rr-g-form" disabled={transfer.busy}>
           <Field id="connection-upload-file" label={setup.label} help={setup.max_file_bytes ? `Up to ${formatBytes(setup.max_file_bytes)}` : undefined}>
             <FilePicker accept={accept} describedBy={setup.max_file_bytes ? fieldHelpId("connection-upload-file") : undefined} id="connection-upload-file" key={selectionVersion} name="primary-picker" onFilesChange={(files) => setFile(files[0] ?? null)} summarize={selectionSummary} />
           </Field>
           {setup.folder_selection ? (
-            <div className="grid gap-2">
+            <fieldset className="grid gap-2">
+              <legend className="mb-2">Folder (optional)</legend>
               <FilePicker buttonLabel="Choose a folder" directory id="connection-upload-folder" key={`folder-${selectionVersion}-${folderVersion}`} name="folder-picker"
                 onFilesChange={(files) => {
                   setFolder(files);
                   if (zip) { setZip(null); setZipVersion((version) => version + 1); }
                 }} showNames={folder.length > 0} summarize={selectionSummary} />
-              <FilePicker accept=".zip" buttonLabel="Choose a ZIP instead" id="connection-upload-zip" key={`zip-${selectionVersion}-${zipVersion}`} name="zip-picker"
+              <FilePicker accept=".zip" buttonLabel="Use a ZIP instead" id="connection-upload-zip" key={`zip-${selectionVersion}-${zipVersion}`} name="zip-picker"
                 onFilesChange={(files) => {
                   setZip(files[0] ?? null);
                   if (folder.length > 0) { setFolder([]); setFolderVersion((version) => version + 1); }
                 }} showNames={Boolean(zip)} summarize={selectionSummary} />
-            </div>
+            </fieldset>
           ) : null}
-          {fieldsVisible && fields.length > 0 ? <CredentialFields fields={fields} idPrefix="file-upload" required /> : null}
-          {fieldsVisible ? (
+          {file && fields.length > 0 ? <CredentialFields fields={fields} idPrefix="file-upload" required /> : null}
+          {file ? (
             <div>
-              <Button size="large" type="submit">{state === "wrong_key" && !file ? "Try different details" : state === "uploading" ? "Continue import" : "Import"}</Button>
+              <Button size="large" type="submit">{state === "uploading" ? "Continue import" : "Import"}</Button>
             </div>
           ) : null}
         </fieldset>
-      </form>
+      </form> : null}
 
       {state === "ready" && !transfer.paused && !transfer.runId ? (
         <div><Button disabled={transfer.busy} onClick={() => { void transfer.syncSaved(); }}>Sync now</Button></div>
       ) : null}
-      {transfer.runId ? <div><a className={buttonClass()} href={`/syncs/${encodeURIComponent(transfer.runId)}`}>View sync</a></div> : null}
-      {allowSkip && !transfer.runId && (!state || state === "uploading" || state === "complete") ? (
+      {state === "ready" && transfer.paused && transfer.connection ? (
+        <div><a className={buttonClass({ tone: "quiet" })} href={`/data-sources/${encodeURIComponent(transfer.connection)}`}>Open source to resume</a></div>
+      ) : null}
+      {state === "ready" && transfer.runId && !transfer.paused ? (
+        <div><a className={buttonClass({ tone: "quiet" })} href={`/syncs/${encodeURIComponent(transfer.runId)}`}>View sync</a></div>
+      ) : null}
+      {state === "opened" && !showFiles ? <div><Button tone="quiet" onClick={() => setEditing("file")}>Import a newer file</Button></div> : null}
+      {state === "unconfirmed" && !showFiles && !showDetails ? (
+        <div><Button disabled={transfer.busy} onClick={() => { void transfer.updateReceipt("activate"); }}>Use these files for future syncs</Button></div>
+      ) : null}
+      {canUseStored && !showDetails && !showFiles ? (
+        <div><Button tone="quiet" onClick={() => setEditing("details")}>Change details</Button></div>
+      ) : null}
+      {showDiscard ? (
+        <div><Button tone="quiet" onClick={() => { setEditing(null); void transfer.updateReceipt("discard"); }}>{state === "uploading" ? "Cancel transfer" : "Discard these files"}</Button></div>
+      ) : null}
+      {allowSkip && showFiles && !state ? (
         <form action={transfer.connection ? skipDraft : skip}>
           <input name="connector_id" type="hidden" value={connectorId} />
           {transfer.connection ? <input name="connection_id" type="hidden" value={transfer.connection} /> : null}

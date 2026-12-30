@@ -1,5 +1,7 @@
 "use client";
 
+import { ORDINARY_REQUEST_MAX_BYTES } from "pdpp-reference-implementation/hosted-ingest-limits";
+import { CONNECTION_UPLOAD_MAX_FILES } from "pdpp-reference-implementation/manual-upload-limits";
 import { useEffect, useState } from "react";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
 
@@ -54,12 +56,19 @@ function filesMatch(files: readonly Omit<FileProgress, "offset">[], progress: re
   });
 }
 
-async function identifyFiles(files: readonly UploadChoice[]): Promise<Omit<FileProgress, "offset">[]> {
+export async function identifyFiles(files: readonly UploadChoice[]): Promise<Omit<FileProgress, "offset">[]> {
+  const entries = files.map(({ file, archive }) => ({
+    path: file.webkitRelativePath || file.name, size: file.size, sha256: "0".repeat(64), ...(archive && { archive }),
+  }));
+  if (entries.length > CONNECTION_UPLOAD_MAX_FILES || new TextEncoder().encode(JSON.stringify({ files: entries })).byteLength > ORDINARY_REQUEST_MAX_BYTES) {
+    throw new UploadRequestError("upload_file_list_too_large");
+  }
+
   const identified = [];
-  for (const { file, archive } of files) {
+  for (const [index, { file, archive }] of files.entries()) {
     const { sha256, bytes } = await sha256OfStream(file.stream());
     if (bytes !== file.size) throw new UploadRequestError("upload_content_mismatch");
-    identified.push({ path: file.webkitRelativePath || file.name, sha256, size: file.size, ...(archive && { archive }) });
+    identified.push({ ...entries[index]!, sha256, ...(archive && { archive }) });
   }
   return identified;
 }
@@ -106,7 +115,10 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     async function refresh(url: string) {
       try {
         const current = await request<Upload>(url, { signal: abort.signal });
-        if (!abort.signal.aborted) setUpload(current);
+        if (!abort.signal.aborted) {
+          setUpload(current);
+          setRunId(current.run_id);
+        }
       } catch {
         // Leave the current receipt visible while the sync is still reachable through its link.
       }
@@ -195,6 +207,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     } catch (caught) {
       const code = caught instanceof UploadRequestError ? caught.code : undefined;
       setError(code === "upload_disk_full" ? "The server doesn’t have enough free space for these files."
+        : code === "upload_file_list_too_large" ? "This folder has too many file names to send at once. Use a ZIP instead."
         : code === "upload_fields_invalid" ? "Fill in the required fields for these files."
         : code === "upload_content_mismatch" ? "One of the files changed during upload. Choose it again to start a new transfer."
         : code === "upload_zip_invalid" ? "Choose a ZIP containing one folder and no links."
@@ -216,5 +229,26 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     finally { setBusy(false); }
   }
 
-  return { busy: busy || loading, checking, connection, error, paused, runId, submit, syncSaved, upload };
+  async function updateReceipt(action: "activate" | "discard") {
+    if (!connection || !uploadId || busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const url = `${endpoint(connection)}/${encodeURIComponent(uploadId)}`;
+      if (action === "discard") {
+        await post(`${url}/discard`, {});
+        const result = await request<{ upload: Upload | null }>(endpoint(connection));
+        setUpload(result.upload);
+        setRunId(result.upload?.run_id ?? null);
+      } else {
+        setUpload(await post<Upload>(`${url}/activate`, {}));
+      }
+    } catch {
+      setError("The saved files couldn’t be updated. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return { busy: busy || loading, checking, connection, error, loading, paused, runId, submit, syncSaved, updateReceipt, upload };
 }

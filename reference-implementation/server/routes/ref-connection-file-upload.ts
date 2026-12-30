@@ -74,6 +74,7 @@ function bundle(body: unknown, setup: UploadSetup, directory: string): string {
   for (const field of setup.capture.fields) {
     if (field === setup.directoryField) continue;
     const value = fields[field.name];
+    if (!field.required && typeof value === "string" && !value.trim()) continue;
     if (typeof value === "string" && value.trim() && value.length <= 8192 && !value.includes("\0")) {
       supplied.set(field.name, value);
     } else if (field.required || value !== undefined) {
@@ -109,6 +110,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
         res.status(200).json(await action(req, { connectionId, connectorId: target.connectorId, ownerSubjectId }, setup, target.status));
       } catch (error) {
         if (error instanceof ConnectionFileUploadError) ctx.pdppError(res, error.status, error.code, error.message);
+        else if ((error as NodeJS.ErrnoException).code === "ENOSPC") ctx.pdppError(res, 507, "upload_disk_full", "The server ran out of space while saving the files.");
         else ctx.handleError(res, error);
       }
     };
@@ -129,6 +131,8 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       }
       return ctx.uploads.append(owner, req.params.uploadId ?? "", Number(index), Number(offset), rawBody(req), stillOwned(owner));
     }));
+  app.post(`${prefix}/:uploadId/activate`, ...guards, withOwner((req, owner) => ctx.uploads.activate(owner, req.params.uploadId ?? "")));
+  app.post(`${prefix}/:uploadId/discard`, ...guards, withOwner((req, owner) => ctx.uploads.discard(owner, req.params.uploadId ?? "")));
   app.post(`${prefix}/:uploadId/submit`, ...guards, withOwner(async (req, owner, setup, status) => {
     const id = req.params.uploadId ?? "";
     const authorized = stillOwned(owner);

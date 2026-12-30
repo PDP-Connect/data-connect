@@ -10,7 +10,7 @@ import { crc32 } from "node:zlib";
 import { type Entry, openPromise } from "yauzl";
 import { safeConnectionUploadPath, validConnectionUploadTree } from "./connection-upload-path.ts";
 
-export const CONNECTION_UPLOAD_MAX_FILES = 10_000;
+import { CONNECTION_UPLOAD_MAX_FILES } from "./manual-upload-limits.ts";
 
 export class ConnectionUploadZipError extends Error {}
 

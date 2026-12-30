@@ -4974,8 +4974,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
           connectorId: admittedConnectorId,
           connectorInstanceId,
           ownerSubjectId: runOwnerSubjectId,
-          ...(options.runId ? { runId } : {}),
-          ...(options.sourceFileUploadId ? { sourceFileUploadId: options.sourceFileUploadId, runId } : {}),
+          runId,
+          ...(options.sourceFileUploadId ? { sourceFileUploadId: options.sourceFileUploadId } : {}),
         })
       : null;
 

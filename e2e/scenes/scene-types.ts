@@ -19,7 +19,6 @@ export type SceneMessage =
   | (Omit<RecordMessage, "emitted_at"> & { emitted_at?: string })
   /** Stop here until the shots are taken: the run is still going. */
   | { type: "_hold" }
-  | { type: "_fileRead"; outcome: "opened" | "wrong_key" }
 
 export interface Script {
   readonly messages: readonly SceneMessage[]
