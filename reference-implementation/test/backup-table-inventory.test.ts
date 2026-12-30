@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 import { DERIVED_TABLES, SKIP_TABLES, TABLES } from "../scripts/migrate-storage/schema.ts";
 import { BACKUP_TABLE_INVENTORY, isInternalBackupCatalogTable } from "../server/backup-table-policy.ts";
@@ -50,11 +51,11 @@ test("backup inventory accounts for store-created table DDL outside bootstrap", 
   const zipPathIndex = join(server, "connection-upload-zip-index.ts");
   const zipPathIndexSource = readFileSync(zipPathIndex, "utf8");
   assert.deepEqual([...zipPathIndexSource.matchAll(CREATE_TABLE_NAME_RE)].map(([, name]) => name), ["paths"]);
-  assert.deepEqual([...zipPathIndexSource.matchAll(/\bfrom "([^"]+)"|\bimport\(/g)].map(([, from]) => from), [
-    "node:fs/promises",
-    "node:path",
-    "node:sqlite",
-  ]);
+  assert.doesNotMatch(zipPathIndexSource, /\b(?:import|require)\s*\(|\bcreateRequire\b|\bglobalThis\b/);
+  assert.deepEqual(
+    ts.preProcessFile(zipPathIndexSource).importedFiles.map(({ fileName }) => fileName),
+    ["node:fs/promises", "node:path", "node:sqlite"]
+  );
   for (const path of walkFiles(server)) {
     if (path === zipPathIndex) continue;
     const source = readFileSync(path, "utf8");
