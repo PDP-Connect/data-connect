@@ -10343,6 +10343,7 @@ async function startServerOwned(
       return instance !== null && instance.status !== "revoked";
     },
     async (source) => !(await createRequestConnectorInstanceStore().getActiveRun(source.connectionId)),
+    (err) => logger.warn(describeErrorForLog(err), "file upload cleanup failed and will be retried"),
   );
   const sweepManualUploadStaging = () =>
     cleanExpiredManualUploadStaging(

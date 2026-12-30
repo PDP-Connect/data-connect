@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, open, opendir, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { tryAcquireDirectoryLock } from "./connector-install/directory-lock.ts";
 import { ConnectionFileUploadError } from "./connection-upload-error.ts";
-import { digestUploadFile, removeUploadTree, syncUploadDirectory, syncUploadParents, uploadPathMissing } from "./connection-upload-filesystem.ts";
+import { digestUploadFile, measureUploadTree, removeUploadTree, syncUploadDirectory, syncUploadParents, uploadPathMissing } from "./connection-upload-filesystem.ts";
 import { FOLDER_MANIFEST_BYTES, type FolderFile, type FolderProgress, readUploadPart, saveFolderManifestPage, verifyLargeFolderFiles, writeFolderPart } from "./connection-upload-folder.ts";
 import { safeConnectionUploadPath, validConnectionUploadTree } from "./connection-upload-path.ts";
 import { unpackConnectionUploadZip } from "./connection-upload-zip.ts";
+import { clearConnectionUploadZipIndex } from "./disposable-upload-index.ts";
 import { CONNECTION_UPLOAD_CHUNK_BYTES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, manualUploadMaxBytes } from "./manual-upload-limits.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
@@ -199,7 +200,7 @@ export function createConnectionFileUploads(baseDir: string, {
     await removeUploadTree(filesDir(id));
     await removeUploadTree(manifestDir(id));
     await rm(join(folder(id), "folder.zip"), { force: true });
-    await rm(join(folder(id), "zip-paths.sqlite"), { force: true });
+    await clearConnectionUploadZipIndex(folder(id));
     await removeUploadTree(join(folder(id), "publishing"));
   }
 
@@ -325,20 +326,7 @@ export function createConnectionFileUploads(baseDir: string, {
       )));
       return sizes.reduce((total, size) => total + size, 0);
     }
-    async function measure(path: string): Promise<number> {
-      try {
-        let bytes = 0;
-        for await (const entry of await opendir(path)) {
-          const full = join(path, entry.name);
-          bytes += entry.isDirectory() ? await measure(full) : (await stat(full)).size;
-        }
-        return bytes;
-      } catch (error) {
-        if (uploadPathMissing(error)) return 0;
-        throw error;
-      }
-    }
-    return measure(publishedDir(upload.id));
+    return measureUploadTree(publishedDir(upload.id));
   }
 
   async function reconcileReaders(upload: UploadSet) {
@@ -756,7 +744,9 @@ export function createConnectionFileUploads(baseDir: string, {
       await syncUploadDirectory(folder(id));
     },
 
-    async sweep(sourceExists: (source: ConnectionUploadOwner) => Promise<boolean>, sourceIdle: (source: ConnectionUploadOwner) => Promise<boolean> = async () => true) {
+    async sweep(sourceExists: (source: ConnectionUploadOwner) => Promise<boolean>,
+      sourceIdle: (source: ConnectionUploadOwner) => Promise<boolean> = async () => true,
+      onFailure?: (error: unknown) => void) {
       for (const id of await ids()) {
         try {
           await lockUpload(id, async () => {
@@ -776,11 +766,26 @@ export function createConnectionFileUploads(baseDir: string, {
               await removeUploadTree(folder(id));
               return;
             }
-            if (resetIdle) await save({ ...upload, idleEpoch: bootEpoch(), touchedTick: elapsed() });
-            if (upload.state !== "uploading" && upload.state !== "invalid") await clearStaging(id);
+            const unfinished = upload.state === "uploading" || upload.state === "invalid";
+            // The upload lock excludes a live unpacker. Unpublished ZIP work
+            // can be rebuilt from the staged archive on the owner's next try.
+            const interruptedZip = unfinished && upload.files.some((file) => file.archive);
+            const releaseExpansion = interruptedZip && upload.expansionBytes !== undefined;
+            if (resetIdle || releaseExpansion) {
+              await save({ ...upload, ...(resetIdle && { idleEpoch: bootEpoch(), touchedTick: elapsed() }),
+                ...(releaseExpansion && { expansionBytes: undefined }) });
+            }
+            if (interruptedZip) {
+              await clearConnectionUploadZipIndex(folder(id));
+              await removeUploadTree(join(folder(id), "publishing"));
+              await removeUploadTree(publishedDir(id));
+            }
+            if (!unfinished) await clearStaging(id);
           });
         } catch (error) {
-          if (!busy(error)) throw error;
+          if (busy(error)) continue;
+          if (!onFailure) throw error;
+          onFailure(error);
         }
       }
     },

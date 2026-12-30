@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { promisify } from "node:util";
+import { crc32, deflateRawSync } from "node:zlib";
 import { emitSpineEvent, getCurrentBootEpoch, getRunTerminalEvent, setCurrentBootEpoch } from "../lib/spine.ts";
 import { noteSavedKey } from "../runtime/refused-saved-key.ts";
 import { issueOwnerToken, registerConnector } from "../server/auth.ts";
@@ -26,6 +27,7 @@ import { unpackConnectionUploadZip } from "../server/connection-upload-zip.ts";
 import { CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, manualUploadMaxBytes } from "../server/manual-upload-limits.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { getSyncState } from "../server/records.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceCredentialStore, createSqliteConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -1087,6 +1089,180 @@ test("disconnect waits for a claim but removes every unused or settled file stat
       await uploads.sweep(async () => false);
     }
     await assert.rejects(uploads.status(source, set.id), { code: "upload_not_found" });
+  }
+});
+
+function deflatedZipMember(path: string, contents: Buffer): Buffer {
+  const name = Buffer.from(path);
+  const data = deflateRawSync(contents);
+  const crc = crc32(contents);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(contents.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50);
+  local.copy(central, 6, 4);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + name.length, 12);
+  end.writeUInt32LE(local.length + name.length + data.length, 16);
+  return Buffer.concat([local, name, data, central, name, end]);
+}
+
+const uploadStoreUrl = new URL("../server/connection-file-uploads.ts", import.meta.url).href;
+const uploadServerUrl = new URL("../server/index.ts", import.meta.url).href;
+const closeServerUrl = new URL("./helpers/close-test-server.ts", import.meta.url).href;
+
+test("a deep ZIP saves, retries and cleans up under a low open-file limit", { skip: process.platform !== "linux" }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-deep-upload-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = `${"d/".repeat(300)}file.txt`;
+  writeFileSync(join(dir, "fixture.zip"), deflatedZipMember(path, Buffer.from("ok")));
+  const script = `
+    import assert from "node:assert/strict";
+    import { createHash } from "node:crypto";
+    import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+    import { join } from "node:path";
+    import { Readable } from "node:stream";
+    import { createConnectionFileUploads } from ${JSON.stringify(uploadStoreUrl)};
+    import { connectionUploads, startServer } from ${JSON.stringify(uploadServerUrl)};
+    import { closeTestServer } from ${JSON.stringify(closeServerUrl)};
+    const dir = ${JSON.stringify(dir)};
+    const source = { connectionId: "retired-source", connectorId: "fixture", ownerSubjectId: "owner_local" };
+    const uploads = createConnectionFileUploads(dir);
+    const archive = readFileSync(join(dir, "fixture.zip"));
+    const primary = Buffer.from("a");
+    const file = (path, data) => ({ path, size: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+    const root = join(dir, "_connection_uploads");
+    async function stage() {
+      const set = await uploads.begin(source, [file("primary.txt", primary), { ...file("files.zip", archive), archive: true }]);
+      await uploads.append(source, set.id, 0, 0, Readable.from([primary]));
+      await uploads.append(source, set.id, 1, 0, Readable.from([archive]));
+      return set.id;
+    }
+    const id = await stage();
+    const saved = join(root, id);
+    const receipt = readFileSync(join(saved, "upload.json"));
+    await uploads.complete(source, id);
+    assert.equal(readFileSync(join(saved, "published", ${JSON.stringify(path)}), "utf8"), "ok");
+    // A previous attempt can leave a complete tree before switching the receipt.
+    writeFileSync(join(saved, "upload.json"), receipt);
+    mkdirSync(join(saved, "files"));
+    writeFileSync(join(saved, "files", "primary.txt"), primary);
+    writeFileSync(join(saved, "folder.zip"), archive);
+    await uploads.complete(source, id);
+    const legacy = JSON.parse(readFileSync(join(saved, "upload.json"), "utf8"));
+    delete legacy.publishedBytes;
+    writeFileSync(join(saved, "upload.json"), JSON.stringify(legacy));
+    for (let i = 0; i < 140; i++) {
+      const extra = join(saved, "published", "wide-" + i);
+      mkdirSync(extra);
+      writeFileSync(join(extra, "file"), "x");
+    }
+    assert.equal((await uploads.snapshot(source)).stored_bytes, 143);
+    await uploads.discard(source, id);
+    assert.equal(existsSync(saved), false);
+
+    const retired = await stage();
+    await uploads.complete(source, retired);
+    // A second saved set with an unreadable receipt exercises startup's
+    // independent cleanup and the retry used by the periodic sweep.
+    const blocked = await stage();
+    const metadata = join(root, blocked, "upload.json");
+    renameSync(metadata, metadata + ".saved");
+    mkdirSync(metadata);
+    const warnings = [];
+    const logger = { level: "warn", info() {}, debug() {}, error() {}, fatal() {}, trace() {},
+      warn(...args) { warnings.push(args); }, child() { return this; } };
+    const server = await startServer({ asPort: 0, rsPort: 0, dbPath: join(dir, "db.sqlite"),
+      importBaseDir: dir, storageBackend: "sqlite", autoEnrollEligibleSchedules: false, quiet: true, logger });
+    try {
+      assert.ok(server.asPort > 0);
+      assert.equal(existsSync(join(root, retired)), false);
+      assert.ok(warnings.some((args) => args.includes("file upload cleanup failed and will be retried")));
+      const { rmdirSync } = await import("node:fs");
+      rmdirSync(metadata);
+      renameSync(metadata + ".saved", metadata);
+      await connectionUploads(dir).sweep(async () => false);
+      assert.equal(existsSync(join(root, blocked)), false);
+    } finally {
+      await closeTestServer(server);
+    }
+  `;
+  await promisify(execFile)("bash", ["-c", 'ulimit -n 96 && exec "$@"', "upload-test", process.execPath, "--import", "tsx", "--input-type=module", "-e", script]);
+});
+
+test("restart releases an interrupted ZIP reservation and keeps the upload retryable", { skip: process.platform === "win32" }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-zip-interrupted-"));
+  const dbPath = join(dir, "db.sqlite");
+  const source = { connectionId: "still-owned", connectorId: FILE_ONLY, ownerSubjectId: "owner_local" };
+  const serverOptions = { asPort: 0, rsPort: 0, dbPath, importBaseDir: dir, storageBackend: "sqlite" as const,
+    autoEnrollEligibleSchedules: false, quiet: true };
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const first = await startServer(serverOptions);
+  try {
+    await registerConnector(fileOnlyManifest());
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: source.connectorId, connectorInstanceId: source.connectionId, ownerSubjectId: source.ownerSubjectId,
+      displayName: source.connectionId, sourceBinding: { kind: "browser_collector" }, sourceBindingKey: source.connectionId,
+      sourceKind: "account", status: "paused", createdAt: NOW, updatedAt: NOW,
+    });
+  } finally {
+    await closeTestServer(first);
+  }
+  const archive = deflatedZipMember("Extras/file.txt", Buffer.alloc(6 * 1024 * 1024, "a"));
+  writeFileSync(join(dir, "fixture.zip"), archive);
+  const limits = { headroom: 0n, freeBytes: async () => 10n * 1024n ** 2n };
+  const uploads = createConnectionFileUploads(dir, limits);
+  const body = (value: string | Buffer) => Readable.from([Buffer.from(value)]);
+  const existing = await uploads.begin(source, [fileSpec("local.snapshot", "already saved")]);
+  await uploads.append(source, existing.id, 0, 0, body("already saved"));
+  await uploads.complete(source, existing.id);
+  const set = await uploads.begin(source, [fileSpec("local.snapshot", "p"), fileSpec("files.zip", archive, true)]);
+  await uploads.append(source, set.id, 0, 0, body("p"));
+  await uploads.append(source, set.id, 1, 0, body(archive));
+  const folder = join(dir, "_connection_uploads", set.id);
+  const metadata = join(folder, "upload.json");
+  const child = `
+    import assert from "node:assert/strict";
+    import { readFileSync, watch } from "node:fs";
+    import { createConnectionFileUploads } from ${JSON.stringify(uploadStoreUrl)};
+    const uploads = createConnectionFileUploads(${JSON.stringify(dir)}, { headroom: 0n, freeBytes: async () => {
+      watch(${JSON.stringify(join(folder, "publishing"))}, (_event, name) => {
+        if (name !== "Extras") return;
+        const receipt = JSON.parse(readFileSync(${JSON.stringify(metadata)}, "utf8"));
+        assert.equal(receipt.expansionBytes, 6 * 1024 * 1024);
+        process.kill(process.pid, "SIGKILL");
+      });
+      return 10n * 1024n ** 2n;
+    } });
+    await uploads.complete(${JSON.stringify(source)}, ${JSON.stringify(set.id)});
+    throw new Error("The unpack stopped without the crash fixture firing");
+  `;
+  await assert.rejects(promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", child]), { signal: "SIGKILL" });
+  assert.equal(JSON.parse(readFileSync(metadata, "utf8")).expansionBytes, 6 * 1024 * 1024);
+  writeFileSync(join(folder, "zip-paths.sqlite"), "scratch left by an interrupted index build");
+  const second = await startServer(serverOptions);
+  try {
+    const other = await uploads.begin({ ...source, connectionId: "new-source" }, [{ ...fileSpec("other.snapshot", "x"), size: 5 * 1024 * 1024 }]);
+    await uploads.discard({ ...source, connectionId: "new-source" }, other.id);
+    assert.equal(existsSync(join(folder, "publishing")), false);
+    assert.equal(existsSync(join(folder, "zip-paths.sqlite")), false);
+    assert.equal((await uploads.status(source, set.id)).state, "uploading");
+    assert.equal(readFileSync(join(dir, "_connection_uploads", existing.id, "published", "local.snapshot"), "utf8"), "already saved");
+    const tight = createConnectionFileUploads(dir, { headroom: 0n, freeBytes: async () => 5n * 1024n ** 2n });
+    await assert.rejects(tight.complete(source, set.id), { code: "upload_disk_full" });
+    await uploads.complete(source, set.id);
+    assert.equal(readFileSync(join(folder, "published", "Extras", "file.txt")).length, 6 * 1024 * 1024);
+  } finally {
+    await closeTestServer(second);
   }
 });
 

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createWriteStream } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32 } from "node:zlib";
 import { type Entry, openPromise } from "yauzl";
+import { withDisposableUploadIndex } from "./disposable-upload-index.ts";
 import { ConnectionFileUploadError } from "./connection-upload-error.ts";
 import { safeConnectionUploadPath, sameConnectionUploadParents } from "./connection-upload-path.ts";
 import { CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, connectionUploadFileSizeMessage, connectionUploadPathKey } from "./manual-upload-limits.ts";
@@ -67,52 +67,47 @@ async function* entries(archive: string) {
   }
 }
 
-async function inspectZip(archive: string, indexPath: string, maxBytes: number, maxFileBytes?: number) {
-  // Retried inspection can replace an index left by an interrupted unpack.
-  await rm(indexPath, { force: true });
-  await rm(indexPath + "-journal", { force: true });
-  const index = new DatabaseSync(indexPath);
+async function inspectZip(archive: string, uploadDirectory: string, maxBytes: number, maxFileBytes?: number) {
   try {
-    // The index is disposable. Keep its cache bounded and spill to disk.
-    index.exec("PRAGMA cache_size=-2048; PRAGMA journal_mode=OFF; CREATE TABLE paths (key BLOB PRIMARY KEY, path TEXT NOT NULL, directory INTEGER NOT NULL) WITHOUT ROWID; BEGIN");
-    const insert = index.prepare("INSERT OR IGNORE INTO paths VALUES (?, ?, ?)");
-    let root = "";
-    let count = 0;
-    let bytes = 0;
-    for await (const { entry } of entries(archive)) {
-      const isDirectory = entry.fileName.endsWith("/");
-      const path = isDirectory ? entry.fileName.slice(0, -1) : entry.fileName;
-      checkEntry(entry, path, isDirectory);
-      root ||= path.split("/", 1)[0]!;
-      if ((!isDirectory || path !== root) && !path.startsWith(root + "/")) throw zipDirectoryError();
-      if (!isDirectory) {
-        if (++count > CONNECTION_UPLOAD_MAX_FILES) {
-          throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
+    return await withDisposableUploadIndex(uploadDirectory, async (index) => {
+      // The index is disposable. Keep its cache bounded and spill to disk.
+      index.exec("PRAGMA cache_size=-2048; PRAGMA journal_mode=OFF; CREATE TABLE paths (key BLOB PRIMARY KEY, path TEXT NOT NULL, directory INTEGER NOT NULL) WITHOUT ROWID; BEGIN");
+      const insert = index.prepare("INSERT OR IGNORE INTO paths VALUES (?, ?, ?)");
+      let root = "";
+      let count = 0;
+      let bytes = 0;
+      for await (const { entry } of entries(archive)) {
+        const isDirectory = entry.fileName.endsWith("/");
+        const path = isDirectory ? entry.fileName.slice(0, -1) : entry.fileName;
+        checkEntry(entry, path, isDirectory);
+        root ||= path.split("/", 1)[0]!;
+        if ((!isDirectory || path !== root) && !path.startsWith(root + "/")) throw zipDirectoryError();
+        if (!isDirectory) {
+          if (++count > CONNECTION_UPLOAD_MAX_FILES) {
+            throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
+          }
+          if (maxFileBytes !== undefined && entry.uncompressedSize > maxFileBytes) {
+            throw new ConnectionFileUploadError(413, "upload_file_too_large", connectionUploadFileSizeMessage(path));
+          }
+          bytes += entry.uncompressedSize;
+          if (bytes > maxBytes) {
+            throw new ConnectionFileUploadError(413, "upload_zip_expansion_too_large", "The ZIP exceeds the upload size limit when unpacked. Remove some files and create a smaller ZIP.");
+          }
         }
-        if (maxFileBytes !== undefined && entry.uncompressedSize > maxFileBytes) {
-          throw new ConnectionFileUploadError(413, "upload_file_too_large", connectionUploadFileSizeMessage(path));
-        }
-        bytes += entry.uncompressedSize;
-        if (bytes > maxBytes) {
-          throw new ConnectionFileUploadError(413, "upload_zip_expansion_too_large", "The ZIP exceeds the upload size limit when unpacked. Remove some files and create a smaller ZIP.");
-        }
+        if (!insert.run(Buffer.from(connectionUploadPathKey(path)), path, Number(isDirectory)).changes) throw zipPathError();
       }
-      if (!insert.run(Buffer.from(connectionUploadPathKey(path)), path, Number(isDirectory)).changes) throw zipPathError();
-    }
-    if (!count) throw zipDirectoryError();
-    index.exec("COMMIT");
-    let previous: { path: string; directory: number } | undefined;
-    for (const row of index.prepare("SELECT path, directory FROM paths ORDER BY key").iterate()) {
-      const current = row as { path: string; directory: number };
-      if (previous && !sameConnectionUploadParents(previous.path, current.path, Boolean(previous.directory))) throw zipPathError();
-      previous = current;
-    }
-    return { root, bytes };
+      if (!count) throw zipDirectoryError();
+      index.exec("COMMIT");
+      let previous: { path: string; directory: number } | undefined;
+      for (const row of index.prepare("SELECT path, directory FROM paths ORDER BY key").iterate()) {
+        const current = row as { path: string; directory: number };
+        if (previous && !sameConnectionUploadParents(previous.path, current.path, Boolean(previous.directory))) throw zipPathError();
+        previous = current;
+      }
+      return { root, bytes };
+    });
   } catch (error) {
     translateZipError(error);
-  } finally {
-    index.close();
-    await rm(indexPath, { force: true });
   }
 }
 
@@ -170,7 +165,7 @@ export async function unpackConnectionUploadZip({
   reservedName: string;
   reserve: (bytes: number) => Promise<void>;
 }): Promise<void> {
-  const { root, bytes } = await inspectZip(archive, join(dirname(destination), "zip-paths.sqlite"), maxBytes, maxFileBytes);
+  const { root, bytes } = await inspectZip(archive, dirname(destination), maxBytes, maxFileBytes);
   if (connectionUploadPathKey(root) === connectionUploadPathKey(reservedName)) throw zipPathError();
   await reserve(bytes);
   await extractZip(archive, destination);
