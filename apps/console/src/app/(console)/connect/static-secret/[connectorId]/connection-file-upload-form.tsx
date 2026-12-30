@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { type FormEvent, useState } from "react";
 import { ProgressBar } from "@/components/ask/progress-bar.tsx";
@@ -15,7 +16,7 @@ import { Row } from "../../../components/row.tsx";
 import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
 import type { StaticSecretSetup } from "../../../lib/ref-client.ts";
 import { CredentialFields, type CredentialFieldSpec } from "../../../sources/add/credential-fields.tsx";
-import { acceptedFilesLine, formatBytes, notThisKindOfFile } from "../../../sources/add/connect-copy.ts";
+import { acceptedFilesLine, accountCopy, formatBytes, notThisKindOfFile } from "../../../sources/add/connect-copy.ts";
 import { type UploadChoice, useConnectionFileUpload } from "./use-connection-file-upload.ts";
 
 function selectionSummary(files: readonly File[]): string {
@@ -24,8 +25,10 @@ function selectionSummary(files: readonly File[]): string {
   return `${name} · ${countWords(files.length, { one: "file", other: "files" }, DEFAULT_LANGUAGE)} · ${formatBytes(size)}`;
 }
 
-export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId, displayName, fields, setup, skip, skipDraft }: {
+export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, connectorId, displayName: givenName, fields, setup, skip, skipDraft }: {
   readonly allowSkip: boolean;
+  /** The service whose new account needs a name of its own, because another account of it exists. */
+  readonly askNameFor?: string | undefined;
   readonly connectionId?: string | undefined;
   readonly connectorId: string;
   readonly displayName?: string | undefined;
@@ -34,6 +37,7 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
   readonly skip: (form: FormData) => void | Promise<void>;
   readonly skipDraft: (form: FormData) => void | Promise<void>;
 }) {
+  const [displayName, setDisplayName] = useState(givenName ?? "");
   const transfer = useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes: setup.max_file_bytes });
   const [file, setFile] = useState<File | null>(null);
   const [folder, setFolder] = useState<readonly File[]>([]);
@@ -149,6 +153,11 @@ export function ConnectionFileUploadForm({ allowSkip, connectionId, connectorId,
 
       {showFiles ? <form className="rr-g-form" onSubmit={handleSubmit}>
         <fieldset className="rr-g-form" disabled={transfer.busy}>
+          {askNameFor && !transfer.connection ? (
+            <Field id="connection-upload-name" label={accountCopy.nameLabel}>
+              <IcInput id="connection-upload-name" maxLength={200} onChange={(event) => setDisplayName(event.currentTarget.value)} placeholder={accountCopy.namePlaceholder(askNameFor)} value={displayName} />
+            </Field>
+          ) : null}
           <Field id="connection-upload-file" label={setup.label} help={acceptedFilesLine(extensions, names, setup.max_file_bytes)}>
             {/* Native choosers can hide unfamiliar extensions. Check the selected name against the connector's declaration. */}
             <FilePicker describedBy={fieldHelpId("connection-upload-file")} id="connection-upload-file" key={selectionVersion} onFilesChange={(files) => setFile(files[0] ?? null)} summarize={selectionSummary} />

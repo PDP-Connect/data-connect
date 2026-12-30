@@ -128,7 +128,7 @@ export function SignInConnectBody({
                     <div>
                       <SubmitButton gate={signInGate(capture)}>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
                     </div>
-                    {capture?.extra?.importHref ? (
+                    {capture?.extra?.importHref ? repairMode ? null : (
                       <Row href={capture.extra.importHref} label="add-extra" name={extraActionWords(capture.extra.label, false)} second={extraReason(capture.extra.description)} />
                     ) : capture && !capture.required ? (
                       <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} extra={capture.extra} fields={capture.fields} home={dataHome()} name={name} />

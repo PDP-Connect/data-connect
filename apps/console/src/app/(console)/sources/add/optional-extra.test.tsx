@@ -46,6 +46,8 @@ test("an extra that comes as a file is offered with its reason and its own page,
   assert.ok(page.includes("Add invented backup"));
   assert.ok(page.includes("It brings the older records."));
   assert.doesNotMatch(html, /type="checkbox"|name="folder"/u);
+  // Signing in again is about the sign-in; the source's own page offers the import.
+  assert.ok(!renderToStaticMarkup(<SignInConnectBody canConnect capture={capture} repairConnectionId="cin_1" service={service} />).includes(importHref));
 });
 
 test("the import page of an existing source leads back to that source", () => {

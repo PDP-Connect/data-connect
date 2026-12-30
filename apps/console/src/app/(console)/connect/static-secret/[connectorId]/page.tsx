@@ -70,6 +70,7 @@ export default async function StaticSecretConnectPage({
         fileUploadForm={setup.file_upload ? (
           <ConnectionFileUploadForm
             allowSkip={!isReplaceMode}
+            askNameFor={!connectionId && context.accounts.length > 0 ? context.displayName : undefined}
             connectionId={connectionId}
             connectorId={connectorId}
             displayName={displayNameParam}

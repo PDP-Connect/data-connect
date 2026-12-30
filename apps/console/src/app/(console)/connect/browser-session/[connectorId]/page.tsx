@@ -108,7 +108,7 @@ export default async function BrowserSessionConnectPage({
           checkboxName: capture.checkboxName,
           extra: storedCredentialSetup?.credential_capture?.sign_in === false ? {
             description: storedCredentialSetup.file_upload?.description ?? storedCredentialSetup.credential_capture.description,
-            importHref: storedCredentialSetup.file_upload ? `/connect/static-secret/${encodeURIComponent(connectorId)}${pageParams.connectionId ? `?connection_id=${encodeURIComponent(pageParams.connectionId)}` : ""}` : undefined,
+            importHref: storedCredentialSetup.file_upload ? `/connect/static-secret/${encodeURIComponent(connectorId)}` : undefined,
             label: storedCredentialSetup.credential_capture.label,
           } : undefined,
           fields,
