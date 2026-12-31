@@ -32,6 +32,8 @@ import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   closePostgresStorage,
+  getPostgresBulkPool,
+  getPostgresLockPool,
   getPostgresPool,
   initPostgresStorage,
   postgresQuery,
@@ -1232,18 +1234,32 @@ test("PostgreSQL newest-run reads and failure streaks keep their answers while r
   }
 });
 
+test("PostgreSQL server pools turn off JIT when a connection opens", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  assert.ok(POSTGRES_URL);
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  try {
+    const pools = [getPostgresPool(), getPostgresBulkPool(), getPostgresLockPool()];
+    const settings = await Promise.all(pools.map((pool) => pool.query("SHOW jit")));
+    assert.deepEqual(settings.map((result) => result.rows[0]?.jit), ["off", "off", "off"]);
+  } finally {
+    await closePostgresStorage();
+  }
+});
+
 test("PostgreSQL statement without JIT turns JIT off for that statement only", {
   skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   assert.ok(POSTGRES_URL, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
   try {
+    // Override the pool default so this test can detect a leaked SET.
+    await postgresQuery("SET jit = on");
     const during = await postgresQueryWithoutJit("SELECT current_setting('jit') AS jit");
     assert.equal(during.rows[0]?.jit, "off");
-    const before = (await postgresQuery("SELECT current_setting('jit') AS jit")).rows[0]?.jit;
-    // The pooled connection is back at the server's own setting, not left off for the next caller.
-    const server = (await getPostgresPool().query("SHOW jit")).rows[0]?.jit;
-    assert.equal(before, server);
+    const after = await postgresQuery("SHOW jit");
+    assert.equal(after.rows[0]?.jit, "on");
   } finally {
     await closePostgresStorage();
   }
