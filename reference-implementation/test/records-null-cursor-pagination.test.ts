@@ -127,8 +127,7 @@ async function seedConnection(store: InstanceStore, stream: string, rows: Json[]
       fields: FIELDS[stream], instance_ids: [instanceId], name: stream, ...(keyOrder ? {} : { sort_field: sortField }),
     }] };
     // As the route does when no change of the sort field waits for its repair: the stored values are of this field.
-    const oneSortField = new Set([instanceId]);
-    return queryRecords(binding, stream, grant as never, params as never, manifest as never, oneSortField) as unknown as Promise<ListPage>;
+    return queryRecords(binding, stream, grant as never, params as never, manifest as never, async () => true) as unknown as Promise<ListPage>;
   };
 }
 
