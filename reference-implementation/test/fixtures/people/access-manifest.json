@@ -4623,6 +4623,13 @@
 			"reason": "Delivers by subscription; see job kind webhook.",
 			"kind": "webhook"
 		},
+		"job interval server/event-loop-stall-monitor.ts#timer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Install-wide: measures how long the process stood still and logs it with route patterns and fixed job names; reads no records and chooses no subject.",
+			"kind": "install_maintenance"
+		},
 		"job interval server/connector-summary-evidence-engine.ts#interval": {
 			"class": "public",
 			"evidence": "read",

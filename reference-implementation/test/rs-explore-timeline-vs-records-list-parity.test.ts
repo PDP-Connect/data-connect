@@ -619,7 +619,7 @@ test("newest-first browse pages follow the published event-time role across a ti
     );
   });
 
-  await t.test("PostgreSQL cancels a child lookup after the console leaves", { skip: !configuredPostgresTestUrl }, async () => {
+  await t.test("PostgreSQL cancels a child lookup after the console leaves", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
     const stream = "message_bodies";
     const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream);
     const url = sourceUrl(stream, connectionId);
