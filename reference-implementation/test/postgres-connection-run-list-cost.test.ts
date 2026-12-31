@@ -236,6 +236,16 @@ test("one connection's runs are found by status without reading its whole histor
       try {
         await seed();
 
+        await t.test("PostgreSQL rejects a null event id and keeps the run intact", async () => {
+          await assert.rejects(postgresQuery("UPDATE spine_events SET event_id = NULL WHERE event_id = 'busy_06000_2'"), {
+            code: "23502",
+            column: "event_id",
+          });
+          const page = await runs(BUSY, { limit: 1 });
+          assert.equal(page.summaries[0]?.id, "busy_06000");
+          assert.equal(page.summaries[0]?.event_count, 2);
+        });
+
         await t.test("owner freshness selects first ended pair rather than a later event", async () => {
           const a="cin_freshness_a", b="cin_freshness_b";
           await postgresQuery(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,

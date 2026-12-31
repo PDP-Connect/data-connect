@@ -1880,6 +1880,11 @@ export function listRunSummariesByConnectorIds(
 }
 
 interface CorrelationAggregateSql {
+  readonly runWindow?: {
+    scoped: string;
+    binds: (string | number)[];
+    cursor: { lastAt: string; id: string } | null;
+  };
   readonly binds: (string | number)[];
   readonly sql: string;
 }
@@ -1959,29 +1964,20 @@ function buildCorrelationAggregateSql(
     whereBinds.push(filters.subjectId, ...terminalTypes);
   }
 
-  const scoped = `SELECT event_id, ${column}, occurred_at FROM spine_events WHERE ${whereParts.join(" AND ")}`;
+  const scoped = `SELECT ${column}, occurred_at FROM spine_events WHERE ${whereParts.join(" AND ")}`;
   const { lastAt: cursorLastAt, id: cursorId } = parseCursor(decodeCursor(filters.cursor));
   if (
     column === "run_id" && filters.connectorInstanceId && filters.sourceKind && filters.sourceId &&
     !isExactInProgressRunList(column, filters) && havingParts.length === 0
   ) {
-    // Walk the source time index, keeping only the newest visible event of each run. Apply the cursor
-    // to that event: an older event of a run on an earlier page must not bring the run back. Only
-    // the page and its lookahead need full totals, via the source/run index.
-    const cursor = cursorLastAt && cursorId ? [cursorLastAt, cursorId] : [];
-    const after = cursor.length ? "AND (event.occurred_at, event.run_id) < (?, ?)" : "";
+    // Include the cursor event so we can skip its whole run without probing for it again.
+    const cursor = cursorLastAt && cursorId ? { lastAt: cursorLastAt, id: cursorId } : null;
     return {
-      binds: [...whereBinds, ...cursor, sqlLimit],
-      sql: `WITH scoped AS NOT MATERIALIZED (${scoped}), page AS MATERIALIZED (
-              SELECT event.run_id AS id FROM scoped event
-              WHERE event.event_id = (
-                SELECT e.event_id FROM scoped e WHERE e.run_id = event.run_id ORDER BY e.occurred_at DESC LIMIT 1
-              ) ${after}
-              ORDER BY event.occurred_at DESC, event.run_id DESC LIMIT ?
-            )
-            SELECT page.id, MIN(e.occurred_at) AS first_at, MAX(e.occurred_at) AS last_at, COUNT(*) AS event_count
-            FROM page CROSS JOIN scoped e WHERE e.run_id = page.id
-            GROUP BY page.id ORDER BY last_at DESC, page.id DESC`,
+      binds: cursor ? [...whereBinds, cursor.lastAt, cursor.id] : whereBinds,
+      sql: `SELECT run_id AS id, occurred_at FROM (${scoped})
+            ${cursor ? "WHERE (occurred_at, run_id) <= (?, ?)" : ""}
+            ORDER BY occurred_at DESC, run_id DESC`,
+      runWindow: { scoped, binds: whereBinds, cursor },
     };
   }
 
@@ -2003,6 +1999,52 @@ function buildCorrelationAggregateSql(
     LIMIT ?
   `;
   return { binds: [...whereBinds, ...havingBinds, sqlLimit], sql };
+}
+
+function readCorrelationAggregates(query: CorrelationAggregateSql, limit: number): CorrelationAggregateRow[] {
+  const { sql, binds, runWindow } = query;
+  if (!runWindow) return [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
+
+  const { scoped, cursor } = runWindow;
+  const earlierRuns = new Set<string>();
+  const prior = `SELECT 1 FROM (${scoped}) WHERE run_id = ? AND (occurred_at, run_id) >= (?, ?) LIMIT 1`;
+  // The first event of each run fixes its place. Count as we walk so a short list needs just one pass.
+  // Once the page is full, finish its totals through the run index, strictly below the last event read.
+  const runs = new Map<string, { id: string; first_at: string; last_at: string; event_count: number }>();
+  for (const { id, occurred_at } of iterateDynamicSqlAcknowledged<{ id: string; occurred_at: string }>(sql, binds)) {
+    if (earlierRuns.has(id)) continue;
+    const run = runs.get(id);
+    if (run) {
+      run.first_at = occurred_at;
+      run.event_count++;
+      continue;
+    }
+    // An older event must not bring a run back. Check at most once per run, even for a long sync.
+    if (cursor && ((occurred_at === cursor.lastAt && id === cursor.id) ||
+      [...iterateDynamicSqlAcknowledged(prior, [...runWindow.binds, id, cursor.lastAt, cursor.id])].length)) {
+      earlierRuns.add(id);
+      continue;
+    }
+    runs.set(id, { id, first_at: occurred_at, last_at: occurred_at, event_count: 1 });
+    if (runs.size < limit) continue;
+
+    // The last run is only a lookahead. Its other events, including ties, need no totals.
+    const ids = [...runs.keys()].slice(0, -1);
+    const params = [...runWindow.binds, JSON.stringify(ids), occurred_at, id];
+    const totals = `SELECT run_id AS id, MIN(occurred_at) AS first_at, COUNT(*) AS event_count
+                    FROM (${scoped}) WHERE run_id IN (SELECT value FROM json_each(?))
+                      AND (occurred_at, run_id) < (?, ?)
+                    GROUP BY run_id`;
+    for (const older of iterateDynamicSqlAcknowledged<Omit<CorrelationAggregateRow, "last_at">>(totals, params)) {
+      const recent = runs.get(older.id);
+      if (recent) {
+        recent.first_at = older.first_at;
+        recent.event_count += older.event_count;
+      }
+    }
+    break;
+  }
+  return [...runs.values()];
 }
 
 function matchesSecondaryQ(summary: SpineSummary, id: string, q: string | null | undefined): boolean {
@@ -2143,8 +2185,8 @@ function listSpineCorrelationsSqlite(
   const hydrateFilters = exact ? { ...filters, status: null } : filters;
 
   // One lookahead row past the window says whether the window ended before the runs did.
-  const { sql, binds } = buildCorrelationAggregateSql(column, filters, scanLimit + 1);
-  const fetched = [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
+  const query = buildCorrelationAggregateSql(column, filters, scanLimit + 1);
+  const fetched = readCorrelationAggregates(query, scanLimit + 1);
   const aggRows = fetched.slice(0, scanLimit);
 
   const correlationKind = CORRELATION_KIND_FOR_COLUMN[column];
