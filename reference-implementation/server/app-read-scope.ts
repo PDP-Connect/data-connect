@@ -11,6 +11,17 @@ interface RequestScope {
 
 const scope = new AsyncLocalStorage<RequestScope | undefined>();
 
+export const APP_READ_BUSY_CODE = "app_read_busy";
+export const APP_READ_BUSY_MESSAGE = "The server is busy reading records. Try again shortly.";
+
+/** Rebuild the public answer without including backend messages or arbitrary fields. */
+export function appReadBusyError(cause?: unknown) {
+  return Object.assign(new Error(APP_READ_BUSY_MESSAGE, { cause }), {
+    code: APP_READ_BUSY_CODE,
+    retry_after_seconds: 5,
+  });
+}
+
 export function withResourceRequest<T>(signal: AbortSignal, dataRead: boolean, run: () => T): T {
   const parent = scope.getStore();
   return scope.run({

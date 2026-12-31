@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { blobFetchUrl } from "./blob-fetch-url.ts";
+import { APP_READ_BUSY_CODE, APP_READ_BUSY_MESSAGE, appReadBusyError } from "./app-read-scope.ts";
 import {
 	type PairwiseReadMap,
 	type PairwiseReadToken,
@@ -166,14 +167,15 @@ function buildClientError(
 	handles: ClientHandles,
 ): Record<string, unknown> {
 	const { allowed: allowedHandles, byStoredId } = normalizeHandles(handles);
+	const busy = source.code === APP_READ_BUSY_CODE;
 	const message =
 		typeof source.message === "string" && !holdsAnyStoredIdOrShape(source.message, storedIds, allowedHandles)
 			? source.message
 			: FIXED_ERROR_MESSAGE;
 	const out: Record<string, unknown> = {
 		// Dotted codes (e.g. source.authorization_details_invalid) are real codes with their own status.
-		code: safeErrorToken(source.code, /^[A-Za-z0-9][A-Za-z0-9_]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_]{0,63}){0,3}$/, storedIds, allowedHandles) ?? "api_error",
-		message,
+		code: busy ? APP_READ_BUSY_CODE : safeErrorToken(source.code, /^[A-Za-z0-9][A-Za-z0-9_]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_]{0,63}){0,3}$/, storedIds, allowedHandles) ?? "api_error",
+		message: busy ? APP_READ_BUSY_MESSAGE : message,
 	};
 	const type = safeErrorToken(source.type, /^[A-Za-z][A-Za-z0-9_]{0,63}$/, storedIds, allowedHandles);
 	if (type) out.type = type;
@@ -580,6 +582,7 @@ export function safeClientListError(
 ): unknown {
 	const source = error as Record<string, unknown> | null;
 	const code = typeof source?.code === "string" ? source.code : "";
+	if (code === APP_READ_BUSY_CODE) return appReadBusyError();
 	const message = typeof source?.message === "string" ? source.message : "";
 	if (
 		(code === "connection_not_found" || code === "connector_instance_not_found") &&

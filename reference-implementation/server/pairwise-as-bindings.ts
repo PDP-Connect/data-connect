@@ -153,6 +153,14 @@ export function createPairwiseBindingProducer(
   options: PairwiseBindingProducerOptions = {}
 ): PairwiseBindingProducer {
   const { context } = sources;
+  let authorityRepair: Promise<number> | undefined;
+
+  // Join before acquiring a database connection. The repair already uses one connection at a time.
+  function alignAuthorityVersions(): Promise<number> | undefined {
+    if (!sources.alignAuthorityVersions) return;
+    authorityRepair ??= sources.alignAuthorityVersions().finally(() => { authorityRepair = undefined; });
+    return authorityRepair;
+  }
 
   // A diagnostic hook is told after the fact. One that throws must not stop the work it reports on, so a throw is
   // dropped here: the failure it was told about is already counted or handled by the caller.
@@ -237,7 +245,7 @@ export function createPairwiseBindingProducer(
         return false;
       }
       try {
-        await sources.alignAuthorityVersions();
+        await alignAuthorityVersions();
       } catch (alignError) {
         throw repairFailure("Aligning retained declaration versions with the current authority", alignError, original);
       }
@@ -456,7 +464,7 @@ export function createPairwiseBindingProducer(
         return { failures, undeclared };
       }
       try {
-        await sources.alignAuthorityVersions?.();
+        await alignAuthorityVersions();
       } catch (error) {
         failures += 1;
         reportBackfillError({}, error);

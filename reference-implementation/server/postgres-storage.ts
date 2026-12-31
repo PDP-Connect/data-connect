@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { Client, type Pool as PgPool, Pool, type PoolClient, type QueryResultRow } from "pg";
-import { appReadSignal } from "./app-read-scope.ts";
+import { appReadBusyError, appReadSignal } from "./app-read-scope.ts";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
   type ConnectorIdRenameResult,
@@ -195,10 +195,7 @@ class AppReadPool extends Pool {
       signal?.throwIfAborted();
       if (cause instanceof Error && (cause.message === "timeout exceeded when trying to connect" ||
         cause.message === "Connection terminated due to connection timeout")) {
-        throw Object.assign(new Error("The server is busy reading records. Try again shortly.", { cause }), {
-          code: "app_read_busy",
-          retry_after_seconds: 5,
-        });
+        throw appReadBusyError(cause);
       }
       throw cause;
     }
