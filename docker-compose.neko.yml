@@ -56,7 +56,7 @@ services:
       context: .
       dockerfile: docker/neko/Dockerfile
       args:
-        NEKO_BASE_IMAGE: ${NEKO_BASE_IMAGE:-ghcr.io/m1k1o/neko/chromium:3.2.0@sha256:270face8b8111e639744fb7bcdbbf0deed227900bb89d58b2f8adfc12af8c41e}
+        - NEKO_BASE_IMAGE
     # n.eko's HTTP/control port stays on the private Compose network and is
     # reached by the reference app via service DNS. Only WebRTC media mux ports
     # are published to the host for browser clients.

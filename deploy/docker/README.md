@@ -535,6 +535,26 @@ restore the backup you made before the upgrade,
 What was synced after that backup is not in it. Access you ended and data you deleted after
 that backup come back too: end or delete them again.
 
+### Updating the shared browser in a locally built stack
+
+If you use `docker-compose.neko.yml`, save your current checkout and
+`.env.docker` before updating. Older copies of `.env.docker` may still pin the
+browser and video relay to their old versions. Delete the `NEKO_BASE_IMAGE`
+and `TURN_IMAGE` lines unless you deliberately chose different images. Rebuild
+the shared browser and restart the stack with the same Compose project name,
+profiles, and settings file. If you use the `turn` profile, pull the relay
+image before restarting it.
+
+Browsers created on demand keep their saved sign-ins. A browser that is
+already open can keep using the previous version until it stops.
+
+To go back, restore the previous checkout and its saved `.env.docker`
+together so the relay image and its startup options match, then rebuild and
+restart with the same profile storage.
+
+The static shared browser in this development stack stores sign-ins inside
+its container, so recreating that container clears its sign-ins.
+
 ### Moving from PostgreSQL 16 to 18
 
 For a new server the example `.env` chooses 18. A server whose existing

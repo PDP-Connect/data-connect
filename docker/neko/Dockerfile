@@ -50,6 +50,17 @@ RUN PATCHRIGHT_VERSION="$(node --input-type=module -e "import { readFileSync } f
 # ─── Stage 2: neko runtime ────────────────────────────────────────────────
 ARG NEKO_BASE_IMAGE
 FROM ${NEKO_BASE_IMAGE} AS neko-runtime
+USER root
+
+# Older copies of .env.docker explicitly selected the old base. Check the
+# binary so a newer build or a fork with custom version metadata can still run.
+RUN set -eu; \
+  version_output="$(/usr/bin/neko --version)"; \
+  version="$(printf '%s\n' "$version_output" | sed -nE 's/^neko version v?([0-9]+\.[0-9]+\.[0-9]+)([@+-].*)?$/\1/p')"; \
+  if [ -n "$version" ] && dpkg --compare-versions "$version" lt 3.2.0; then \
+    echo 'The shared browser needs n.eko 3.2.0 or later, so delete the NEKO_BASE_IMAGE line from .env.docker to use the current image.' >&2; \
+    exit 1; \
+  fi
 
 # Copy Patchright's downloaded Chromium tree (chromium-XXXX/, ffmpeg-XXXX/)
 # from the patchright-chromium stage. start-chromium.sh resolves the binary
@@ -61,7 +72,6 @@ COPY --from=patchright-chromium /opt/patchright-browsers /opt/patchright-browser
 # explicit comparison/fallback channel. start-chromium.sh prefers Patchright's
 # bundled Chromium, then google-chrome-stable, then system Chromium so the image
 # still boots if the preferred binary is unavailable.
-USER root
 RUN apt-get update \
   && apt-get install -y --no-install-recommends --no-upgrade curl gnupg \
   && install -d -m 0755 /etc/apt/keyrings \
