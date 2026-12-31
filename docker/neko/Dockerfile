@@ -3,7 +3,7 @@
 # Global ARG — re-declared inside each FROM stage that uses it. Default
 # pinned to a specific neko/chromium digest so the upstream base never
 # changes underneath us; bumping requires an explicit edit.
-ARG NEKO_BASE_IMAGE=ghcr.io/m1k1o/neko/chromium:3.0@sha256:13264ee217ecccda06b07aa7543dc12d8f9a423ace344b6bda6ebf6d2ecea193
+ARG NEKO_BASE_IMAGE=ghcr.io/m1k1o/neko/chromium:3.2.0@sha256:270face8b8111e639744fb7bcdbbf0deed227900bb89d58b2f8adfc12af8c41e
 
 # ─── Stage 1: fetch Patchright's bundled Chromium ─────────────────────────
 # We bake Patchright's binary into the neko image so the X server displays
@@ -73,6 +73,19 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends google-chrome-stable \
   && rm -rf /var/lib/apt/lists/*
 
+# Confirm the base still uses the files we replace below.
+RUN set -eu; \
+  if ! grep -Fq ' -config /etc/neko/xorg.conf ' /etc/neko/supervisord.conf || ! test -f /etc/neko/xorg.conf; then \
+    echo 'n.eko base image no longer starts Xorg with /etc/neko/xorg.conf' >&2; exit 1; \
+  fi; \
+  if ! grep -Fxq 'files=/etc/neko/supervisord/*.conf' /etc/neko/supervisord.conf; then \
+    echo 'n.eko base image no longer includes /etc/neko/supervisord/*.conf' >&2; exit 1; \
+  fi; \
+  for program in chromium openbox; do \
+    if ! grep -Fxq "[program:$program]" /etc/neko/supervisord/chromium.conf; then \
+      echo "n.eko base image is missing the $program program in /etc/neko/supervisord/chromium.conf" >&2; exit 1; \
+    fi; \
+  done
 COPY docker/neko/xorg.conf /etc/neko/xorg.conf
 COPY docker/neko/neko.yaml /etc/neko/neko.yaml
 COPY docker/neko/policies.json /etc/chromium/policies/managed/policies.json
@@ -106,9 +119,22 @@ COPY docker/neko/start-neko.sh /usr/local/bin/start-neko.sh
 COPY docker/neko/cdp-proxy.py /usr/local/bin/cdp-proxy.py
 COPY docker/neko/place-window.py /usr/local/bin/place-window.py
 
-RUN chmod +x /usr/local/bin/start-chromium.sh /usr/local/bin/start-neko.sh /usr/local/bin/cdp-proxy.py /usr/local/bin/place-window.py \
-  && sed -i 's#command=/usr/bin/neko serve --server.static "/var/www"#command=/usr/local/bin/start-neko.sh#' /etc/neko/supervisord.conf \
-  && sed -i '/<applications>/a\    <application class="RemoteBrowserApp">\
+# Dynamic browsers mount their saved profiles here. Static browsers use the
+# directory in the image and need it writable by the same user.
+RUN install -d -o "$USER" -g "$(id -gn "$USER")" -m 0700 /home/user/.config/chromium
+
+RUN set -eu; \
+  chmod +x /usr/local/bin/start-chromium.sh /usr/local/bin/start-neko.sh /usr/local/bin/cdp-proxy.py /usr/local/bin/place-window.py; \
+  neko_command='^command=/usr/bin/neko serve --server\.static "/var/www"$'; \
+  if ! grep -q "$neko_command" /etc/neko/supervisord.conf; then \
+    echo 'n.eko base image is missing the server command in /etc/neko/supervisord.conf' >&2; exit 1; \
+  fi; \
+  sed -i "s#$neko_command#command=/usr/local/bin/start-neko.sh#" /etc/neko/supervisord.conf; \
+  openbox_rule='^[[:space:]]*<application class="Chromium\*" name="chromium\*" role="browser">$'; \
+  if ! grep -q "$openbox_rule" /etc/neko/openbox.xml; then \
+    echo 'n.eko base image is missing the Chromium application rule in /etc/neko/openbox.xml' >&2; exit 1; \
+  fi; \
+  sed -i '/'"$openbox_rule"'/i\    <application class="RemoteBrowserApp">\
       <decor>no</decor>\
       <position force="yes">\
         <x>0</x>\
@@ -117,9 +143,9 @@ RUN chmod +x /usr/local/bin/start-chromium.sh /usr/local/bin/start-neko.sh /usr/
       <focus>yes</focus>\
       <layer>normal</layer>\
     </application>\
-' /etc/neko/openbox.xml \
-  && printf '#!/bin/sh\nrm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/xf86-input-neko.sock\nrm -f /home/user/.config/chromium/SingletonLock /home/user/.config/chromium/SingletonSocket /home/user/.config/chromium/SingletonCookie\nexec "$@"\n' > /usr/local/bin/pdpp-neko-entrypoint.sh \
-  && chmod +x /usr/local/bin/pdpp-neko-entrypoint.sh
+' /etc/neko/openbox.xml; \
+  printf '#!/bin/sh\nrm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/xf86-input-neko.sock\nrm -f /home/user/.config/chromium/SingletonLock /home/user/.config/chromium/SingletonSocket /home/user/.config/chromium/SingletonCookie\nexec "$@"\n' > /usr/local/bin/pdpp-neko-entrypoint.sh; \
+  chmod +x /usr/local/bin/pdpp-neko-entrypoint.sh
 
 ENTRYPOINT ["/usr/local/bin/pdpp-neko-entrypoint.sh"]
 CMD ["/usr/bin/supervisord", "-c", "/etc/neko/supervisord.conf"]
