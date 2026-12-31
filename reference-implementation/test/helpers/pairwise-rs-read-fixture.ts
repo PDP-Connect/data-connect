@@ -76,12 +76,14 @@ async function acquireFixtureDatabase() {
 
 export type Reply = { status: number; text: string; body: Record<string, unknown>; headers: string };
 export type Fixture = {
+	asUrl: string;
 	backend: "sqlite" | "postgres";
 	client: (path: string) => Promise<Reply>;
 	owner: (path: string) => Promise<Reply>;
 	request: (path: string, authorization?: string) => Promise<Reply>;
 	/** The address of the resource server, for a request that needs its own method or headers. */
 	rsUrl: string;
+	rsServer: Awaited<ReturnType<typeof startServer>>["rsServer"];
 	registerSource: (connectorId: string, sourceId: string) => Promise<void>;
 	/** Publishes the next version of this source's declaration, with `change` made to its streams. */
 	redeclare: (
@@ -98,6 +100,8 @@ export type Fixture = {
 export async function makeFixture(
 	t: TestContext,
 	options: {
+		ownerAuthPassword?: string;
+		groupedCounts?: boolean;
 		connectorKey?: string;
 		installedDeclaration?: "active" | "retained" | "missing";
 		/** Adds a stream, `attachments`, whose records carry a `blob_ref`, and grants it on both instances. */
@@ -135,7 +139,7 @@ export async function makeFixture(
 		),
 	];
 	declaration.streams[0].query = {
-		aggregations: { count: true },
+		aggregations: { count: true, ...(options.groupedCounts && { group_by: ["rank"] }) },
 		...(options.searchableNames ? { search: { lexical_fields: ["name"], semantic_fields: ["name"] } } : {}),
 	};
 	declaration.streams[0].schema.properties.rank = { type: "integer" };
@@ -354,6 +358,7 @@ export async function makeFixture(
 			},
 		],
 		quiet: true,
+		...(options.ownerAuthPassword && { ownerAuthPassword: options.ownerAuthPassword }),
 		resolveIntrospectionAudience: () => rsUrl || null,
 		resolveIntrospectionIssuer: () => ISSUER,
 		rsIntrospectionEndpoint: `http://127.0.0.1:${introspectionPort}/introspect`,
@@ -364,15 +369,19 @@ export async function makeFixture(
 	} as Parameters<typeof startServer>[0])) as NonNullable<typeof server>;
 	server = startedServer;
 	rsUrl = `http://localhost:${startedServer.rsPort}`;
-	const registration = await fetch(
-		`http://localhost:${startedServer.asPort}/connectors`,
-		{
-			body: JSON.stringify(options.installedDeclaration && options.installedDeclaration !== "retained" ? legacyManifest : manifest),
-			headers: { "Content-Type": "application/json" },
-			method: "POST",
-		},
-	);
-	assert.equal(registration.status, 201, await registration.text());
+	if (options.ownerAuthPassword) {
+		await registerConnector(manifest);
+	} else {
+		const registration = await fetch(
+			`http://localhost:${startedServer.asPort}/connectors`,
+			{
+				body: JSON.stringify(options.installedDeclaration && options.installedDeclaration !== "retained" ? legacyManifest : manifest),
+				headers: { "Content-Type": "application/json" },
+				method: "POST",
+			},
+		);
+		assert.equal(registration.status, 201, await registration.text());
+	}
 
 	if (options.installedDeclaration) {
 		const dataDir = process.env.PDPP_DATA_DIR;
@@ -603,10 +612,12 @@ export async function makeFixture(
 			return { body, headers: JSON.stringify([...response.headers]), status: response.status, text };
 		};
 	return {
+		asUrl: `http://localhost:${startedServer.asPort}`,
 		backend: database.backend,
 		client: read(`Bearer ${CLIENT_TOKEN}`),
 		owner: read(`Bearer ${OWNER_TOKEN}`),
 		request: (path, authorization) => read(authorization)(path),
+		rsServer: startedServer.rsServer,
 		rsUrl,
 		registerSource: async (otherConnectorId, otherSourceId) => {
 			const otherManifest = structuredClone(manifest) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any

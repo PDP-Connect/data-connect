@@ -78,6 +78,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/home-reads-combination-index.test.ts",
   // Lists seeded records before and after the background index build; the build is not part of schema bootstrap.
   "test/records-list-order-index.test.ts",
+  "test/record-event-day-index.test.ts",
+  "test/postgres-app-read-pool.test.ts",
   // Sends changed copies of seeded records; Postgres is a fixture, not the schema-bootstrap subject.
   "test/append-only-records.test.ts",
   "test/ref-app-history.test.ts",

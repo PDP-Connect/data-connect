@@ -4,6 +4,7 @@
 import { deriveTokenAuditId, historyTokenNames } from "./access-token-id.ts";
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
+import { withoutAppReadScope } from "../server/app-read-scope.ts";
 import { type PersonScope, requirePersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
@@ -582,7 +583,7 @@ export function emitSpineEvent(
   }
 
   if (!dbHandle && isPostgresStorageBackend()) {
-    return postgresEmitSpineEvent(input) as Promise<SpineEventRecord | null>;
+    return withoutAppReadScope(() => postgresEmitSpineEvent(input));
   }
 
   return Promise.resolve(insertSqliteSpineEvent(input, dbHandle));

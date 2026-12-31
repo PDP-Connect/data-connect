@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { Client, type Pool as PgPool, Pool, type PoolClient, type QueryResultRow } from "pg";
+import { appReadBusyError, appReadSignal } from "./app-read-scope.ts";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
   type ConnectorIdRenameResult,
@@ -141,6 +142,7 @@ interface StorageOptions {
 
 let activeBackend: StorageBackend = "sqlite";
 let pool: PgPool | null = null;
+let appReadPool: PgPool | null = null;
 let bulkPool: PgPool | null = null;
 let lockPool: PgPool | null = null;
 let lockPoolCapacity = 0;
@@ -160,15 +162,51 @@ let activeDatabaseUrl: string | null = null;
  *
  * Splitting the single pool in two is the node-postgres-layer equivalent of
  * PgBouncer's pool-alias partitioning, without adding PgBouncer to a
- * single-process deployment. `max_connections` on this instance is 100, so
- * 8 + 3 + 1 is nowhere near the server ceiling; the point is not to conserve
- * connections but to make the interactive lane's supply independent of bulk
- * demand. A refresh run's deadline cancel (`bounded-pg-statement.ts`) opens a
- * connection outside both pools, at most `MAX_CANCELS_IN_FLIGHT` (4) at once
- * in the process, so the process holds at most 8 + 3 + 1 + 4.
+ * single-process deployment. The app has four separate read connections and the owner keeps eight.
+ * The four pools can hold 8 + 4 + 3 + 1 = 16 connections. Deadline cancellation can use four more
+ * outside the pools (bounded-pg-statement.ts), and index maintenance opens its own short-lived sessions.
  */
 export const POSTGRES_INTERACTIVE_POOL_MAX = 8;
+export const POSTGRES_APP_READ_POOL_MAX = Math.floor(POSTGRES_INTERACTIVE_POOL_MAX / 2);
 const POSTGRES_BULK_POOL_MAX = 3;
+const APP_READ_BORROW_TIMEOUT_MS = 30_000;
+
+type ConnectCallback = (err: Error | undefined, client: PoolClient | undefined, release: PoolClient["release"]) => void;
+
+class AppReadPool extends Pool {
+  override connect(): Promise<PoolClient>;
+  override connect(callback: ConnectCallback): void;
+  override connect(callback?: ConnectCallback): Promise<PoolClient> | void {
+    const borrow = this.borrow();
+    if (!callback) return borrow;
+    void borrow.then(
+      (client) => callback(undefined, client, client.release),
+      (error: Error) => callback(error, undefined, () => undefined),
+    );
+  }
+
+  private async borrow(): Promise<PoolClient> {
+    const signal = appReadSignal();
+    signal?.throwIfAborted();
+    let client: PoolClient;
+    try {
+      client = await super.connect();
+    } catch (cause) {
+      signal?.throwIfAborted();
+      if (cause instanceof Error && (cause.message === "timeout exceeded when trying to connect" ||
+        cause.message === "Connection terminated due to connection timeout")) {
+        throw appReadBusyError(cause);
+      }
+      throw cause;
+    }
+    // pg-pool cannot remove an individual waiter. Do not hand it to the caller if it disconnected while queued.
+    if (signal?.aborted) {
+      client.release();
+      signal.throwIfAborted();
+    }
+    return client;
+  }
+}
 
 /**
  * PostgreSQL notices that a client has gone only when it next reads from the
@@ -192,8 +230,15 @@ const POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL_MS = 5_000;
  * reports it instead: the query in flight already rejects, the client is no
  * longer queryable, and pg-pool discards it on release.
  */
-function createPostgresPool(databaseUrl: string, max: number, log: StorageLog): PgPool {
-  const created = new Pool({ connectionString: databaseUrl, max });
+function createPostgresPool(databaseUrl: string, max: number, log: StorageLog, appReads = false): PgPool {
+  const config = { connectionString: databaseUrl, max };
+  const created = appReads
+    ? new AppReadPool({
+        ...config,
+        connectionTimeoutMillis: APP_READ_BORROW_TIMEOUT_MS,
+        onConnect: async (client) => { await client.query("SET max_parallel_workers_per_gather = 0"); },
+      })
+    : new Pool(config);
   const reportLostConnection = (error: Error) => log(`[postgres] pooled connection lost: ${error.message}`);
   created.on("error", reportLostConnection);
   created.on("connect", (client) => {
@@ -978,10 +1023,11 @@ export function getPostgresDatabaseUrl(): string {
 }
 
 export function getPostgresPool(): PgPool {
-  if (!pool) {
+  const selected = appReadSignal() ? appReadPool : pool;
+  if (!selected) {
     throw new Error("Postgres storage has not been initialized.");
   }
-  return pool;
+  return selected;
 }
 
 /**
@@ -3100,6 +3146,7 @@ export async function initExistingPostgresRepairStorage(
     await closePostgresStorage();
   }
   pool = createPostgresPool(config.databaseUrl, POSTGRES_INTERACTIVE_POOL_MAX, NOOP_STORAGE_LOG);
+  appReadPool = createPostgresPool(config.databaseUrl, POSTGRES_APP_READ_POOL_MAX, NOOP_STORAGE_LOG, true);
   bulkPool = createPostgresPool(config.databaseUrl, POSTGRES_BULK_POOL_MAX, NOOP_STORAGE_LOG);
   lockPoolCapacity = 1;
   lockPool = createPostgresPool(config.databaseUrl, lockPoolCapacity, NOOP_STORAGE_LOG);
@@ -3210,8 +3257,8 @@ export async function initPostgresStorage(
     await closePostgresStorage();
   }
 
-  // Two lanes, not one shared pool: see POSTGRES_INTERACTIVE_POOL_MAX.
   pool = createPostgresPool(config.databaseUrl, POSTGRES_INTERACTIVE_POOL_MAX, log);
+  appReadPool = createPostgresPool(config.databaseUrl, POSTGRES_APP_READ_POOL_MAX, log, true);
   bulkPool = createPostgresPool(config.databaseUrl, POSTGRES_BULK_POOL_MAX, log);
   lockPoolCapacity = 1;
   lockPool = createPostgresPool(config.databaseUrl, lockPoolCapacity, log);
@@ -3277,9 +3324,11 @@ export async function initPostgresStorage(
 
 export async function closePostgresStorage() {
   const current = pool;
+  const currentAppReadPool = appReadPool;
   const currentBulkPool = bulkPool;
   const currentLockPool = lockPool;
   pool = null;
+  appReadPool = null;
   bulkPool = null;
   lockPool = null;
   lockPoolCapacity = 0;
@@ -3304,7 +3353,7 @@ export async function closePostgresStorage() {
   // Bounded as a whole: a pool whose checked-out client never comes back must
   // not hold a graceful stop forever.
   await withDeadline(
-    Promise.allSettled([current?.end(), currentBulkPool?.end(), currentLockPool?.end()]),
+    Promise.allSettled([current?.end(), currentAppReadPool?.end(), currentBulkPool?.end(), currentLockPool?.end()]),
     POSTGRES_POOL_END_DEADLINE_MS
   );
 }
