@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Times the owner's pages on a database `fill.ts` made, with the real server and the built console.
+ * Times the owner's pages, and the two answers a program asks for first, on a database `fill.ts` made, with the real server and the
+ * built console.
  *
  *   cd e2e && node --import tsx page-speed/measure.ts --database <url> --container <name> [--rounds 5] [--out <file.json>]
  *
- * A time runs from the request to the moment the page's own content (rows, not a frame or a placeholder) is visible.
+ * A page's time runs from the request to the moment its own content (rows, not a frame or a placeholder) is visible.
+ * An answer's time runs from the request to its last byte.
  * - Cold: PostgreSQL, the server and the console were all just restarted, and this is the first view of the page.
  *   Each round starts with another page, since the first one also pays for the first connections.
  *   The operating system still holds the files in memory, so a machine that itself just started is slower.
@@ -24,8 +26,10 @@ import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs } from "node:util"
 import { type BrowserContext, chromium } from "playwright"
 import { findChromium } from "../scenes/shoot.ts"
+import { mintOwnerToken } from "../scenes/world/owner-api.ts"
 import { addApps } from "./apps.ts"
-import { BASE_URL, signIn, startServer } from "./server.ts"
+import { checkExitCode, median, reportTable } from "./report.ts"
+import { BASE_URL, RS_URL, signIn, startServer } from "./server.ts"
 
 interface TimedPage {
   readonly name: string
@@ -44,8 +48,14 @@ const PAGES: readonly TimedPage[] = [
   { content: ["ul.divide-y li a.rr-g-row >> nth=0"], name: "Chat messages (source)", path: "/data-sources/cin_made_up_03/messages" },
 ]
 
+/** What a program with full access asks the server for first. */
+const ANSWERS = ["/v1/streams", "/v1/schema"] as const
+const TIMED: readonly (TimedPage | typeof ANSWERS[number])[] = [...PAGES, ...ANSWERS]
+const nameOf = (timed: typeof TIMED[number]): string => typeof timed === "string" ? timed : timed.name
+
 const { values } = parseArgs({
   options: {
+    check: { type: "boolean" },
     container: { type: "string" },
     database: { type: "string" },
     out: { type: "string" },
@@ -56,6 +66,7 @@ const { values } = parseArgs({
 if (!(values.database && values.container)) throw new Error("Give --database <url> and --container <name>")
 const { container, database, work } = values as { container: string; database: string; work: string }
 const rounds = Number(values.rounds)
+if (!Number.isSafeInteger(rounds) || rounds < 1) throw new Error("Give a positive whole number for --rounds")
 
 const docker = (...args: string[]): string => execFileSync("docker", args, { encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] })
 
@@ -99,6 +110,20 @@ async function view(context: BrowserContext, page: TimedPage): Promise<View> {
   }
 }
 
+const answerBytes = new Map<string, number>()
+
+async function answer(path: string, token: string): Promise<View> {
+  const began = Date.now()
+  const response = await fetch(RS_URL + path, { headers: { Authorization: `Bearer ${token}` } })
+  const body = await response.text()
+  const ended = Date.now()
+  if (response.status !== 200) throw new Error(`${path} answered ${response.status}: ${body.slice(0, 300)}`)
+  const listed = JSON.stringify(JSON.parse(body)).includes('"messages"')
+  if (!listed) throw new Error(`${path} does not list the made-up streams: ${body.slice(0, 300)}`)
+  answerBytes.set(path, Buffer.byteLength(body))
+  return { from: new Date(began).toISOString(), ms: ended - began, to: new Date(ended).toISOString() }
+}
+
 interface Statement { readonly ms: number; readonly sql: string; readonly plan: string }
 
 /** The slowest statements of one kind that finished while a page was open. */
@@ -120,9 +145,8 @@ function slowStatements(views: readonly View[]): Statement[] {
   return [...slowest.values()].sort((a, b) => b.ms - a.ms).slice(0, 5)
 }
 
-const median = (times: readonly number[]): number => [...times].sort((a, b) => a - b)[Math.floor(times.length / 2)] ?? Number.NaN
-const cold = new Map<string, View[]>(PAGES.map(page => [page.name, []]))
-const warm = new Map<string, View[]>(PAGES.map(page => [page.name, []]))
+const cold = new Map<string, View[]>(TIMED.map(timed => [nameOf(timed), []]))
+const warm = new Map<string, View[]>(TIMED.map(timed => [nameOf(timed), []]))
 const starts: number[] = []
 /** The machine's one-minute load, looked at before each round and before each warm lap: other work makes every time longer. */
 const loads: number[] = []
@@ -143,6 +167,7 @@ try {
     try {
       const context = await browser.newContext({ viewport: { height: 900, width: 1280 } })
       await signIn(context)
+      const token = await mintOwnerToken(context.request, BASE_URL)
       if (round === 0) {
         await addApps(context, name => Number(psql(
           `SELECT count(*) FROM spine_events JOIN oauth_clients USING (client_id) WHERE event_type = 'disclosure.served' AND metadata_json::text LIKE '%${name}%'`,
@@ -150,16 +175,18 @@ try {
         )))
         console.log("Records, events, size:", psql("SELECT (SELECT count(*) FROM records), (SELECT count(*) FROM spine_events), pg_size_pretty(pg_database_size(current_database()))", databaseName))
       }
-      for (const page of [...PAGES.slice(round % PAGES.length), ...PAGES.slice(0, round % PAGES.length)]) cold.get(page.name)?.push(await view(context, page))
+      const look = (timed: typeof TIMED[number]) => typeof timed === "string" ? answer(timed, token) : view(context, timed)
+      const first = round % TIMED.length
+      for (const timed of [...TIMED.slice(first), ...TIMED.slice(0, first)]) cold.get(nameOf(timed))?.push(await look(timed))
       if (round === rounds - 1) {
         console.log(`Quiet ${await settled(6)} ms after the last cold view`)
-        for (const page of PAGES) await view(context, page)
+        for (const timed of TIMED) await look(timed)
         for (let again = 0; again < rounds; again += 1) {
           noteLoad()
-          for (const page of PAGES) {
+          for (const timed of TIMED) {
             // The page before may have left work running on the server.
             await settled(2)
-            warm.get(page.name)?.push(await view(context, page))
+            warm.get(nameOf(timed))?.push(await look(timed))
           }
         }
       }
@@ -167,13 +194,13 @@ try {
     } finally {
       await server.stop()
     }
-    console.log(`Round ${round + 1} of ${rounds} done (${load}), cold: ${PAGES.map(({ name }) => `${name} ${cold.get(name)?.at(-1)?.ms}`).join(", ")}`)
+    console.log(`Round ${round + 1} of ${rounds} done (${load}), cold: ${TIMED.map(nameOf).map(name => `${name} ${cold.get(name)?.at(-1)?.ms}`).join(", ")}`)
   }
 } finally {
   await browser.close()
 }
 
-const report = PAGES.map(({ name }) => {
+const rows = TIMED.map(nameOf).map(name => {
   const [first = [], again = []] = [cold.get(name), warm.get(name)]
   const times = (views: readonly View[]) => views.map(each => each.ms)
   return {
@@ -184,12 +211,18 @@ const report = PAGES.map(({ name }) => {
     warm: { median: median(times(again)), times: times(again), worst: Math.max(...times(again)) },
   }
 })
+const { report, table, over } = reportTable(rows)
 console.log(`\nServer and console start: median ${median(starts)} ms, worst ${Math.max(...starts)} ms. Load: median ${median(loads).toFixed(0)}, worst ${Math.max(...loads).toFixed(0)}, on ${cpus().length} processors\n`)
-console.log("| Page | Cold median | Cold worst | Warm median | Warm worst |\n|---|---|---|---|---|")
-for (const row of report) console.log(`| ${row.page} | ${row.cold.median} | ${row.cold.worst} | ${row.warm.median} | ${row.warm.worst} |`)
+console.log(table)
+console.log(`\nSize: ${ANSWERS.map(path => `${path} ${answerBytes.get(path)} bytes`).join(", ")}`)
+for (const item of over) {
+  const statement = item.slowest
+  console.log(`\n${item.page}, ${item.phase}: ${item.status}; slowest statement: ${statement ? Math.round(statement.ms) + " ms  " + statement.sql.slice(0, 220) : "none logged"}`)
+}
 for (const row of report) {
   for (const [kind, statements] of [["cold", row.slowCold], ["warm", row.slowWarm]] as const) {
     for (const each of statements) console.log(`\n${row.page}, ${kind}: ${Math.round(each.ms)} ms  ${each.sql.slice(0, 220)}`)
   }
 }
-if (values.out) writeFileSync(values.out, JSON.stringify({ loads, report, starts }, null, 2))
+if (values.out) writeFileSync(values.out, JSON.stringify({ answerBytes: Object.fromEntries(answerBytes), loads, over, report, starts }, null, 2))
+process.exitCode = checkExitCode(values.check === true, over)
