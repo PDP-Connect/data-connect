@@ -27,10 +27,16 @@ export class BlobUploadRefusal extends Error {
   readonly status: number;
   readonly code: string;
 
-  constructor(status: 413 | 507) {
-    super(status === 413 ? "File exceeds the upload limit." : "The server has no space left for this upload.");
+  constructor(status: 413 | 503 | 507) {
+    const errors = {
+      413: ["payload_too_large", "File exceeds the upload limit."],
+      503: ["temporarily_unavailable", "The server is busy receiving other files. Try again."],
+      507: ["upload_disk_full", "The server has no space left for this upload."],
+    } as const;
+    const [code, message] = errors[status];
+    super(message);
     this.status = status;
-    this.code = status === 413 ? "payload_too_large" : "upload_disk_full";
+    this.code = code;
   }
 }
 
@@ -48,16 +54,21 @@ async function checkSpace(): Promise<void> {
 // A published upload has no writer. Removing its blob sets blob_id to NULL,
 // making it eligible without touching a single piece in the owner's transaction.
 // An interrupted writer loses its lease even when the server cannot mark it.
-const LEASE_MS = 60_000;
+// Twice the socket idle timeout. Every server sharing PostgreSQL uses the same clock.
+const LEASE_MS = 10 * 60_000;
+const PG_NOW_MS = "(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
+const PG_RENEW = `UPDATE blob_uploads SET writer_until = ${PG_NOW_MS} + $1
+  WHERE upload_id = $2 AND blob_id IS NULL AND writer_until > 0`;
+const localWriters = new Set<string>();
 const CLEAR_PIECES = 16;
 
 export async function clearBlobPieceBatch(): Promise<boolean> {
-  const now = Date.now();
   if (isPostgresStorageBackend()) {
     return withPostgresBulkTransaction(async (client) => {
       const { rows: [pending] } = await client.query<{ upload_id: string; writer_until: string }>(
-        `SELECT upload_id, writer_until FROM blob_uploads WHERE blob_id IS NULL AND writer_until <= $1
-         ORDER BY writer_until, upload_id LIMIT 1 FOR UPDATE SKIP LOCKED`, [now]
+        `SELECT upload_id, writer_until FROM blob_uploads WHERE blob_id IS NULL AND writer_until <= ${PG_NOW_MS}
+           AND upload_id <> ALL($1::text[])
+         ORDER BY writer_until, upload_id LIMIT 1 FOR UPDATE SKIP LOCKED`, [[...localWriters]]
       );
       if (!pending) return false;
       const id = pending.upload_id;
@@ -75,7 +86,8 @@ export async function clearBlobPieceBatch(): Promise<boolean> {
       return true;
     });
   }
-  const pending = getOne<{ upload_id: string }>(referenceQueries.blobsPendingUpload, [now]);
+  const now = Date.now();
+  const pending = getOne<{ upload_id: string }>(referenceQueries.blobsPendingUpload, [now, JSON.stringify([...localWriters])]);
   if (!pending) return false;
   const id = pending.upload_id;
   const db = getDb();
@@ -123,20 +135,18 @@ async function beginUpload() {
   const generation = currentStorageGeneration();
   const until = () => Date.now() + LEASE_MS;
   if (pg) {
-    await postgresBulkQuery("INSERT INTO blob_uploads(upload_id, writer_until) VALUES ($1, $2)", [id, until()]);
+    await postgresBulkQuery(`INSERT INTO blob_uploads(upload_id, writer_until) VALUES ($1, ${PG_NOW_MS} + $2)`, [id, LEASE_MS]);
   } else {
     exec(referenceQueries.blobsBeginUpload, [id, until()]);
   }
+  localWriters.add(id);
   // A slow sender can pause between groups. No connection is held while we wait.
   let closed = false;
   const renew = async () => {
     if (closed || !isCurrentStorageGeneration(generation)) return;
     try {
       if (pg) {
-        await postgresBulkQuery(
-          "UPDATE blob_uploads SET writer_until = $1 WHERE upload_id = $2 AND blob_id IS NULL AND writer_until > 0",
-          [until(), id]
-        );
+        await postgresBulkQuery(PG_RENEW, [LEASE_MS, id]);
       } else {
         exec(referenceQueries.blobsRenewUpload, [until(), id]);
       }
@@ -152,10 +162,7 @@ async function beginUpload() {
     async append(pieces: Buffer[]) {
       if (pg) {
         await withPostgresBulkTransaction(async (client) => {
-          const active = await client.query(
-            "UPDATE blob_uploads SET writer_until = $1 WHERE upload_id = $2 AND blob_id IS NULL AND writer_until > 0",
-            [until(), id]
-          );
+          const active = await client.query(PG_RENEW, [LEASE_MS, id]);
           if (!active.rowCount) throw new Error("File upload expired");
           const values = pieces.map((_, index) => `($1, ${position + index}, $${index + 2})`);
           await client.query(`INSERT INTO blob_pieces(upload_id, position, data) VALUES ${values.join(",")}`, [id, ...pieces]);
@@ -171,6 +178,7 @@ async function beginUpload() {
       position += pieces.length;
     },
     async close() {
+      localWriters.delete(id);
       closed = true;
       clearTimeout(heartbeat);
       if (!isCurrentStorageGeneration(generation)) return;
@@ -192,22 +200,24 @@ async function beginUpload() {
 // A waiter holds only its place in the queue, without starting a read or a writer.
 let reading = 0;
 const waiting = new Set<() => void>();
-function acquireReader(body: Uint8Array | AsyncIterable<Uint8Array>): Promise<void> {
+function acquireReader(body: Uint8Array | AsyncIterable<Uint8Array>): Promise<boolean> {
   const request = body instanceof Readable ? body : null;
   if (request?.destroyed) return Promise.reject(new Error("Upload ended"));
   if (reading < 2) {
     reading += 1;
-    return Promise.resolve();
+    return Promise.resolve(false);
   }
   return new Promise((resolve, reject) => {
-    const admit = () => {
+    function finish(error?: Error) {
+      if (!waiting.delete(admit)) return;
+      clearTimeout(timer);
       request?.off("close", cancel);
-      waiting.delete(admit);
-      resolve();
-    };
-    const cancel = () => {
-      if (waiting.delete(admit)) reject(new Error("Upload ended"));
-    };
+      if (error) reject(error);
+      else resolve(true);
+    }
+    const admit = () => finish();
+    const cancel = () => finish(new Error("Upload ended"));
+    const timer = setTimeout(() => finish(new BlobUploadRefusal(503)), 60_000).unref();
     waiting.add(admit);
     request?.once("close", cancel);
   });
@@ -223,17 +233,19 @@ function releaseReader() {
 export async function withBlobUpload<T>(
   body: Uint8Array | AsyncIterable<Uint8Array>,
   length: unknown,
+  beforeRead: (waited: boolean) => Promise<void>,
   publish: (data: Buffer | StagedBlob) => Promise<T>
 ): Promise<T> {
   const limit = blobUploadMaxBytes();
   const stated = typeof length === "string" ? Number(length) : undefined;
   if (stated !== undefined && (!Number.isSafeInteger(stated) || stated < 0 || stated > limit)) throw new BlobUploadRefusal(413);
-  await acquireReader(body);
+  const waited = await acquireReader(body);
   let remaining = stated ?? INLINE_BYTES;
   reserved += remaining;
   let writer: Awaited<ReturnType<typeof beginUpload>> | undefined;
   try {
     await checkSpace();
+    await beforeRead(waited);
     const hash = createHash("sha256");
     const group: Buffer[] = [];
     let sizeBytes = 0;

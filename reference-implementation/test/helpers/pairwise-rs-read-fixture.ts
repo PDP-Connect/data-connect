@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 
+import type { RunBlobUploadCredentialRegistry } from "../../server/run-blob-upload-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./postgres-test-urls.ts";
 import {
@@ -101,6 +102,7 @@ export async function makeFixture(
 		installedDeclaration?: "active" | "retained" | "missing";
 		/** Adds a stream, `attachments`, whose records carry a `blob_ref`, and grants it on both instances. */
 		withBlobStream?: boolean;
+		blobUploadCredentials?: RunBlobUploadCredentialRegistry;
 		/** Adds `mentions`, whose records carry a `resource_ref` in `target`, and `pairs`, whose key has two parts; grants both. */
 		withReferenceStream?: boolean;
 		/** Declares the members of that `resource_ref`, so a change session follows the links. */
@@ -337,6 +339,7 @@ export async function makeFixture(
 	}
 	const startedServer = (await startServer({
 		asIssuer: ISSUER,
+		...(options.blobUploadCredentials ? { blobUploadCredentials: options.blobUploadCredentials } : {}),
 		asPort: 0,
 		dbPath: ":memory:",
 		storageBackend: database.backend,

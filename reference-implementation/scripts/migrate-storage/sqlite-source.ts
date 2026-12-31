@@ -237,6 +237,8 @@ export function* streamRows(
   let batch: Record<string, RawValue>[] = [];
   let bytes = 0;
   for (const row of iterator) {
+    // The SQLite marker for a file stored in pieces is NULL in PostgreSQL's bytea column.
+    if (tableName === "blobs" && row.data === -1n) row.data = null;
     batch.push(row);
     bytes += rowBytes(row);
     if (batch.length >= batchSize || bytes >= MAX_BATCH_BYTES) {

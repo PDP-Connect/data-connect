@@ -174,7 +174,7 @@ function fill(path: string, types: { int4: Set<string>; json: Set<string> }): Ma
     const hash = createHash("sha256");
     for (let position = 0; position < 9; position += 1) hash.update(piece.fill(position));
     const sha = hash.digest("hex");
-    db.prepare("INSERT INTO blobs VALUES (?, 'connector_1', 'inst_1', 's', 'r', 'image/png', ?, ?, NULL)")
+    db.prepare("INSERT INTO blobs VALUES (?, 'connector_1', 'inst_1', 's', 'r', 'image/png', ?, ?, -1)")
       .run(`blob_sha256_${sha}`, 9 * piece.length, sha);
     db.prepare("INSERT INTO blob_uploads VALUES ('moved', ?, 0)").run(`blob_sha256_${sha}`);
     const append = db.prepare("INSERT INTO blob_pieces VALUES ('moved', ?, ?)");
@@ -261,11 +261,11 @@ test("the 33 tables arrive whole and equal, and the target goes on counting", op
 
     // Read back with other eyes than the command's own comparison.
     const one = async (sql: string) => (await query(databaseUrl, sql)).rows[0];
-    assert.deepEqual(await one(`SELECT sum(length(p.data))::int AS bytes,
+    assert.deepEqual(await one(`SELECT sum(length(p.data))::int AS bytes, bool_and(b.data IS NULL AND b.size_bytes = 9437184) AS metadata,
       encode(sha256(string_agg(p.data, ''::bytea ORDER BY p.position)), 'hex') = b.sha256 AS intact
       FROM blob_bindings JOIN blobs b USING (blob_id) JOIN blob_uploads USING (blob_id)
       JOIN blob_pieces p USING (upload_id) WHERE upload_id = 'moved' GROUP BY b.sha256`),
-      { bytes: 9 * 1024 * 1024, intact: true });
+      { bytes: 9 * 1024 * 1024, intact: true, metadata: true });
     assert.deepEqual(
       await one("SELECT run_sequence_issued::text AS a, storage_epoch::text AS b, source_revision::text AS c FROM connector_instances WHERE connector_instance_id = 'inst_1'"),
       { a: "41", b: "7", c: "12" },

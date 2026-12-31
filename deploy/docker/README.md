@@ -543,6 +543,7 @@ was not finished starts again.
 If the background work disturbs you too much, go back: stop the server,
 restore the backup you made before the upgrade,
 [mark the data as restored](#after-you-restore-a-backup), and start the version you had.
+Without that restore, version 0.25.1 on PostgreSQL can return an empty file for an attachment stored in pieces.
 What was synced after that backup is not in it. Access you ended and data you deleted after
 that backup come back too: end or delete them again.
 

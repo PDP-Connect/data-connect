@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable, Writable } from "node:stream";
+import { setTimeout as wait } from "node:timers/promises";
 
 export interface ReferenceBlobRef {
   blob_id: string;
@@ -63,6 +64,7 @@ interface HashingUploadBody {
   body: ReadableStream<Uint8Array>;
   digest: Promise<{ sha256: string; sizeBytes: number }>;
   sourceFailure: () => { failed: boolean; reason: unknown };
+  started: () => boolean;
 }
 
 interface StreamingRequestInit extends Omit<RequestInit, "body"> {
@@ -132,6 +134,7 @@ function createHashingUploadBody(content: ReferenceBlobUploadContent, expectedSi
   const iterator = getUploadIterator(content);
   let sizeBytes = 0;
   let settled = false;
+  let started = false;
   let sourceFailure: unknown;
   let sourceFailed = false;
   let resolveDigest: (value: { sha256: string; sizeBytes: number }) => void = () => undefined;
@@ -165,6 +168,7 @@ function createHashingUploadBody(content: ReferenceBlobUploadContent, expectedSi
   };
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      started = true;
       try {
         const next = await iterator.next();
         if (next.done) {
@@ -196,11 +200,11 @@ function createHashingUploadBody(content: ReferenceBlobUploadContent, expectedSi
         }
       }
     },
-  });
+  }, { highWaterMark: 0 });
   // The uploader may return on fetch rejection before awaiting this promise.
   // Attach an observer now so a later source-pull rejection is never unhandled.
   digest.catch(() => undefined);
-  return { body, digest, sourceFailure: () => ({ failed: sourceFailed, reason: sourceFailure }) };
+  return { body, digest, started: () => started, sourceFailure: () => ({ failed: sourceFailed, reason: sourceFailure }) };
 }
 
 function hasMatchingCause(err: unknown, cause: unknown): boolean {
@@ -246,7 +250,7 @@ function sendFile(url: URL, init: StreamingRequestInit): Promise<Response> {
   return new Promise((resolve, reject) => {
     const request = url.protocol === "https:" ? httpsRequest : httpRequest;
     const outgoing = request(url, {
-      headers: Object.fromEntries(new Headers(init.headers)),
+      headers: { ...Object.fromEntries(new Headers(init.headers)), Expect: "100-continue" },
       method: "POST",
     });
     outgoing.setTimeout(5 * 60_000, () => outgoing.destroy(new Error("Upload stopped making progress")));
@@ -255,13 +259,19 @@ function sendFile(url: URL, init: StreamingRequestInit): Promise<Response> {
       const status = reply.statusCode ?? 502;
       const empty = status === 204 || status === 205 || status === 304;
       if (empty) reply.resume();
-      resolve(new Response(empty ? null : Readable.toWeb(reply) as ReadableStream<Uint8Array>, { status }));
+      const retry = reply.headers["retry-after"];
+      const headers = new Headers();
+      if (retry) headers.set("Retry-After", retry);
+      resolve(new Response(empty ? null : Readable.toWeb(reply) as ReadableStream<Uint8Array>, { status, headers }));
+    });
+    // Do not advance a one-shot source until the server gives it a place.
+    outgoing.once("continue", () => {
+      init.body.pipeTo(Writable.toWeb(outgoing)).catch((error: unknown) => {
+        outgoing.destroy();
+        reject(error);
+      });
     });
     outgoing.flushHeaders();
-    init.body.pipeTo(Writable.toWeb(outgoing)).catch((error: unknown) => {
-      outgoing.destroy();
-      reject(error);
-    });
   });
 }
 
@@ -335,21 +345,34 @@ export function makeReferenceBlobUploader(args: {
   uploadToken: string;
 }): ReferenceBlobUploadFn {
   return async ({ connectorId, connectorInstanceId, content, sizeBytes, jsonPath, mimeType, recordKey, stream }) => {
-    const upload = createHashingUploadBody(content, sizeBytes);
-    const response = await fetchUploadResponse({
-      fetchFn: args.fetchFn ?? sendFile,
-      requestInit: uploadRequestInit(args.uploadToken, upload, sizeBytes),
-      upload,
-      url: makeBlobUploadUrl({
-        connectorId,
-        connectorInstanceId: connectorInstanceId ?? args.connectorInstanceId ?? null,
-        mimeType,
-        recordKey,
-        rsUrl: args.rsUrl,
-        stream,
-        ...(jsonPath ? { jsonPath } : {}),
-      }),
+    const url = makeBlobUploadUrl({
+      connectorId,
+      connectorInstanceId: connectorInstanceId ?? args.connectorInstanceId ?? null,
+      mimeType,
+      recordKey,
+      rsUrl: args.rsUrl,
+      stream,
+      ...(jsonPath ? { jsonPath } : {}),
     });
-    return validatedBlobUploadResponse(response, upload);
+    let upload = createHashingUploadBody(content, sizeBytes);
+    for (let attempt = 0; ; attempt += 1) {
+      const response = await fetchUploadResponse({
+        fetchFn: args.fetchFn ?? sendFile,
+        requestInit: uploadRequestInit(args.uploadToken, upload, sizeBytes),
+        upload,
+        url,
+      });
+      const retry = response.headers.get("Retry-After");
+      if (response.status !== 503 || attempt >= 2 || !retry || !/^\d+$/.test(retry) || Number(retry) > 60) {
+        return validatedBlobUploadResponse(response, upload);
+      }
+      // A proxy may already have accepted the body. Never retry a partially consumed iterator as a shorter file.
+      if (upload.started() || upload.body.locked) {
+        if (!Array.isArray(content)) return validatedBlobUploadResponse(response, upload);
+        upload = createHashingUploadBody(content, sizeBytes);
+      }
+      await response.body?.cancel();
+      await wait(Number(retry) * 1000);
+    }
   };
 }

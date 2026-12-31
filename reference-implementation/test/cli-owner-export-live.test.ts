@@ -7,13 +7,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { makeReferenceBlobUploader } from "../../packages/polyfill-connectors/src/reference-blob-uploader.ts";
 import { exec, referenceQueries } from "../lib/db.ts";
 import { postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
+import { createRunBlobUploadCredentialRegistry } from "../server/run-blob-upload-credentials.ts";
 import { getDb } from "../server/db.ts";
 import { clearBlobPieceBatch, startBlobCleanup } from "../server/stores/blob-pieces.ts";
 import { deleteAllRecords, deleteConnectionRecordRowsPostgres, deleteConnectionRecordRowsSqlite, deleteRecord } from "../server/records.ts";
@@ -329,6 +331,11 @@ test("a large file round trips, exports and survives until its last record is de
   const size = 60 * MIB;
   const file = await fileUpload(fx, size, "large");
   assert.equal(file.size_bytes, size);
+  if (!isPostgresStorageBackend()) {
+    // The old reader turns NULL into an empty file. It rejects an integer instead.
+    const stored = getDb().prepare("SELECT data, size_bytes FROM blobs WHERE blob_id = ?").get(file.blob_id);
+    assert.deepEqual(stored, { data: -1, size_bytes: size });
+  }
   await put(INTERNAL_A, "attachments", "large", { blob_ref: file });
   const address = `${fx.rsUrl}/v1/blobs/${file.blob_id}?instance_id=${INTERNAL_A}&connector_id=${CONNECTOR_ID}`;
   const headers = { Authorization: `Bearer ${OWNER_TOKEN}` };
@@ -401,8 +408,14 @@ test("a sender can retry a broken upload, and a file still arriving respects del
   request.write(Buffer.alloc(9 * MIB));
   await waitForPieces(8);
   assert.deepEqual(await fileCounts(), { files: 0, pieces: 8, uploads: 1 });
+  // Even a lease that appears to have expired cannot retire this process's live writer.
+  if (isPostgresStorageBackend()) {
+    await postgresQuery("UPDATE blob_uploads SET writer_until = 1");
+  } else {
+    getDb().exec("UPDATE blob_uploads SET writer_until = 1");
+  }
   await clearBlobPieceBatch();
-  assert.equal((await fileCounts()).pieces, 8, "a second server leaves the current writer alone");
+  assert.equal((await fileCounts()).pieces, 8, "cleanup leaves the current writer alone");
   request.destroy();
   await assertReclaimed();
   const file = await fileUpload(fx, 9 * MIB, "retry");
@@ -583,4 +596,114 @@ test("four slow uploads leave room for bulk work and a cancelled waiter gives up
   b.request.end();
   assert.equal(await b.answer, 200);
   assert.deepEqual(await fileCounts(), { files: 3, uploads: 3, pieces: 27 });
+});
+
+test("a queued sender is checked again before the server asks for its bytes", { timeout: 15000 }, async (t) => {
+  const registry = createRunBlobUploadCredentialRegistry();
+  const fx = await makeFixture(t, { withBlobStream: true, blobUploadCredentials: registry });
+  registry.register({
+    token: "queued-run", runId: "waiting", connectorId: CONNECTOR_ID, connectorInstanceId: INTERNAL_A, ownerSubjectId: OWNER_SUBJECT,
+  });
+  const url = new URL("/v1/blobs", fx.rsUrl);
+  url.search = new URLSearchParams({
+    connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A, record_key: "waiting", stream: "attachments",
+  }).toString();
+  const headers = { Authorization: `Bearer ${OWNER_TOKEN}`, "Content-Type": "application/octet-stream" };
+  const hold = () => {
+    const request = httpRequest(url, { headers, method: "POST" });
+    t.after(() => { request.destroy(); });
+    request.on("error", () => undefined);
+    request.write(Buffer.alloc(9 * MIB));
+    return request;
+  };
+  const first = hold();
+  hold();
+  await waitForPieces(16);
+
+  // Expire one wait. End the run and owner session while both later requests are queued.
+  const realTimer = globalThis.setTimeout;
+  let waits = 0;
+  t.mock.method(globalThis, "setTimeout", ((...args: Parameters<typeof setTimeout>) => {
+    if (args[1] === 60_000) {
+      waits += 1;
+      if (waits === 1) args[1] = 1;
+      else if (waits === 3) {
+        registry.revoke({ runId: "waiting" });
+        fx.introspection.delete(OWNER_TOKEN);
+        first.destroy();
+      }
+    }
+    return realTimer(...args);
+  }) as typeof setTimeout);
+  const queued = (token: string) => new Promise<number | undefined>((resolve, reject) => {
+    const request = httpRequest(url, {
+      headers: { ...headers, Authorization: `Bearer ${token}`, Expect: "100-continue", "Content-Length": 128 }, method: "POST",
+    }, (reply) => {
+      reply.resume();
+      if (reply.statusCode === 503) assert.equal(reply.headers["retry-after"], "1");
+      resolve(reply.statusCode);
+    });
+    request.once("continue", () => reject(new Error("asked for bytes before admission")));
+    request.once("error", reject);
+    t.after(() => { request.destroy(); });
+    request.flushHeaders();
+  });
+  assert.equal(await queued(OWNER_TOKEN), 503);
+  assert.deepEqual(await Promise.all([queued(OWNER_TOKEN), queued("queued-run")]), [401, 401]);
+  assert.equal(waits, 3);
+  assert.equal((await fileCounts()).files, 0);
+});
+
+test("a busy server can ask the sender to retry a one-shot stream without losing bytes", async (t) => {
+  let attempts = 0;
+  let reads = 0;
+  const server = createServer();
+  server.on("checkContinue", (request, reply) => {
+    attempts += 1;
+    if (attempts === 1) {
+      reply.writeHead(503, { "Retry-After": "0" }).end();
+      return;
+    }
+    reply.writeContinue();
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const bytes = Buffer.concat(chunks);
+      reply.end(JSON.stringify({
+        object: "blob", blob_id: BLOB_ID, mime_type: "text/plain", size_bytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      }));
+    });
+  });
+  server.on("request", (_request, reply) => reply.writeHead(503, { "Retry-After": "0" }).end());
+  t.after(() => closeHttpServer(server));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const upload = makeReferenceBlobUploader({ rsUrl: `http://127.0.0.1:${address.port}`, uploadToken: OWNER_TOKEN });
+  function* content() { reads += 1; yield BYTES; }
+  const saved = await upload({
+    connectorId: CONNECTOR_ID, content: content(), mimeType: "text/plain", recordKey: "retry", stream: "attachments",
+  });
+  assert.equal(attempts, 2);
+  assert.equal(reads, 1);
+  assert.equal(saved.sha256, SHA);
+});
+
+test("cleanup respects another writer's lease even if a PostgreSQL client clock is a day ahead", async (t) => {
+  const fx = await makeFixture(t, { withBlobStream: true });
+  if (fx.backend === "postgres") {
+    await postgresQuery(`INSERT INTO blob_uploads(upload_id, writer_until)
+      VALUES ('remote', (extract(epoch FROM statement_timestamp()) * 1000)::bigint + 120000)`);
+  } else {
+    getDb().prepare("INSERT INTO blob_uploads(upload_id, writer_until) VALUES ('remote', ?)").run(Date.now() + 120000);
+  }
+  const fast = Date.now() + 24 * 60 * 60_000;
+  const clock = fx.backend === "postgres" ? t.mock.method(Date, "now", () => fast) : null;
+  try {
+    assert.equal(await clearBlobPieceBatch(), false);
+  } finally {
+    clock?.mock.restore();
+  }
+  assert.equal((await fileCounts()).uploads, 1);
 });

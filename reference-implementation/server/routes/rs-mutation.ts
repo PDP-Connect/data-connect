@@ -120,6 +120,7 @@ interface RouteRequest {
 }
 
 interface RouteResponse {
+  readonly raw: { writeContinue: () => void };
   end: () => unknown;
   json: (body: unknown) => unknown;
   setHeader: (name: string, value: string) => unknown;
@@ -645,12 +646,22 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
         } | null = null;
         let storageNamespace: ConnectorNamespaceLike | null = null;
         const persist = async ({ connectorId, stream, recordKey, jsonPath, mimeType, data }: BlobsUploadPersistArgs | BlobsUploadStreamArgs) => {
-          const namespace = storageNamespace ?? (await resolveStorageNamespace(connectorId));
-          return withBlobUpload(data, req.headers["content-length"], async (file) => {
-            // A run or owner session can end while a large file is arriving.
+          let namespace = storageNamespace ?? (await resolveStorageNamespace(connectorId));
+          const checkSender = async () => {
             let allowed = false;
             await ctx.requireBlobUploadAuth(req, res, () => { allowed = true; });
             if (!allowed) throw answered;
+          };
+          const beforeRead = async (waited: boolean) => {
+            if (waited) {
+              await checkSender();
+              namespace = await resolveStorageNamespace(connectorId);
+            }
+            if (req.headers.expect?.toString().toLowerCase() === "100-continue") res.raw.writeContinue();
+          };
+          return withBlobUpload(data, req.headers["content-length"], beforeRead, async (file) => {
+            // A run or owner session can end while a large file is arriving.
+            await checkSender();
             return ctx.persistContentAddressedBlob({
               connectorId: namespace.connectorId,
               connectorInstanceId: namespace.connectorInstanceId,
@@ -705,6 +716,7 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
       } catch (err) {
         if (err === answered) return;
         if (err instanceof BlobUploadRefusal) {
+          if (err.status === 503) res.setHeader("Retry-After", "1");
           return ctx.pdppError(res, err.status, err.code, err.message);
         }
         return ctx.handleError(res, err);
