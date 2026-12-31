@@ -195,3 +195,37 @@ test("search is untouched: every stored fingerprint keeps the value the deployed
     assert.doesNotMatch(server(file), /browse-content|declaredRecordContentFields/, `${file} does not read content fields`);
   }
 });
+
+test("content follows the direction of a declared child link", () => {
+  const parentSchema = { properties: { title: { x_pdpp_role: "primary-title" }, parent_id: {} } };
+  const childSchema = { properties: { text: { x_pdpp_role: "primary-title" }, session_id: {} } };
+  const down = { name: "messages", stream: "items", cardinality: "has_many", foreign_key: "session_id" };
+  const up = { name: "session", stream: "sessions", cardinality: "has_one", foreign_key: "session_id" };
+  const self = { name: "earlier", stream: "sessions", cardinality: "has_one", foreign_key: "parent_id" };
+  const cases = [
+    ["parent declared", [down], [], "messages"],
+    ["child declared", [], [up], null],
+    ["both", [down], [up], "messages"],
+    ["self reference", [self], [], undefined],
+    ["wrong direction", [], [{ ...up, cardinality: "has_many" }], undefined],
+    ["unknown foreign key", [], [{ ...up, foreign_key: "missing" }], undefined],
+  ] as const;
+
+  for (const [label, parents, children, expansion] of cases) {
+    const parent = { name: "sessions", schema: parentSchema, relationships: parents };
+    const child = { name: "items", schema: childSchema, relationships: children };
+    const m = { streams: [parent, child] };
+    const visible = expansion !== undefined;
+    assert.deepEqual(readableChildRelationships(parent, m.streams),
+      visible ? [{ name: expansion, stream: "items", foreignKey: "session_id" }] : [], label);
+    assert.deepEqual(readableChildRelationships(child, m.streams), [], label);
+    assert.equal(isContentlessRecord(parent, m.streams, { title: null }), !visible, label);
+    assert.deepEqual(browsed(m, "sessions", [{ title: null }, { title: "A title" }]), visible ? [0, 1] : [1], label);
+    assert.deepEqual(browsed(m, "items", [{ session_id: "s", text: "" }, { session_id: "s", text: "A message" }]), [1], label);
+
+    const where: string[] = [];
+    const binds: unknown[] = [];
+    appendPostgresBrowsePredicate(where, binds, parent, m.streams);
+    assert.equal(where.length, visible ? 0 : 1, label);
+  }
+});

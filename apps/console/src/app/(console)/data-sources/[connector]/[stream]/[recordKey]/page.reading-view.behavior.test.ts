@@ -28,6 +28,8 @@ const conversation = {
   data: { create_time: at(0), current_node: "43ec1ea4-node", id: "conv-big", is_archived: false, model_counts: { "gpt-x": 2 }, title: "Whey isolate deals", update_time: at(TOTAL) },
   emitted_at: at(TOTAL), id: "conv-big", object: "record", stream: "conversations", warnings: [],
 };
+const untitled = { ...conversation, id: "conv-untitled", data: { ...conversation.data, id: "conv-untitled", title: null } };
+const untitledEmpty = { ...untitled, id: "conv-untitled-empty", data: { ...untitled.data, id: "conv-untitled-empty" } };
 const messages = [
   { content: "", create_time: null, role: "system" },
   // user, assistant, then two tool steps, repeating; every tenth row is an empty tool row.
@@ -36,6 +38,10 @@ const messages = [
   data: { ...data, children_ids: ["x"], conversation_id: "conv-big", id: `conv-big:node-${n}`, node_id: `node-${n}`, on_current_branch: true },
   emitted_at: at(TOTAL), id: `conv-big:node-${n}`, object: "record", stream: "messages", warnings: [],
 }));
+messages.push({
+  data: { ...messages[1]!.data, conversation_id: untitled.id, content: "Text in an untitled session", id: "untitled-first", node_id: "untitled-first" },
+  emitted_at: at(TOTAL), id: "untitled-first", object: "record", stream: "messages", warnings: [],
+});
 // A regenerated reply: in the conversation, off the path read.
 messages.push({
   data: { children_ids: [], content: "regenerated-reply-text", conversation_id: "conv-big", create_time: at(40), id: "conv-big:alt-1", node_id: "alt-1", on_current_branch: false, role: "assistant" },
@@ -106,7 +112,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
       if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
-      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan] : messages).find((record) => record.id === id);
+      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan, untitled, untitledEmpty] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
@@ -579,5 +585,28 @@ test("the conversation skips page code, keeps tag-shaped prose, and shows a stan
     code.data.content = originalCode;
     link.data.content = originalLink;
     prose.data.content = originalProse;
+  }
+});
+
+test("an untitled session reads its messages through a child-declared link", async () => {
+  manifestStreams = chatgptStreams().map((stream) => stream.name === "conversations"
+    ? { ...stream, relationships: [{ name: "earlier", stream: "conversations", cardinality: "has_one", foreign_key: "id" }] }
+    : stream);
+  try {
+    const html = await render("conversations", untitled.id);
+    assert.match(html, /Text in an untitled session/);
+    assert.doesNotMatch(html, /This record has no text/);
+
+    await assert.rejects(render("messages", "untitled-first"), (error: { digest?: string }) => {
+      assert.match(String(error.digest), /conversations\/conv-untitled\?around=untitled-first/);
+      return true;
+    });
+    const focused = await render("conversations", untitled.id, { around: "untitled-first" });
+    assert.match(focused, /Text in an untitled session/);
+    assert.match(focused, /data-focus/);
+    const empty = await render("conversations", untitledEmpty.id);
+    assert.doesNotMatch(empty, /Text in an untitled session|rr-g-reading/);
+  } finally {
+    manifestStreams = manifest.streams;
   }
 });

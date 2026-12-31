@@ -19,6 +19,7 @@ import {
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
   hasOwnRecordContent,
+  readableChildRelationships,
   humanizeFieldLabel,
 } from "@pdpp/display";
 import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/stream-page-count.ts";
@@ -161,6 +162,7 @@ export default async function StreamPage({
 
   let page: RecordsPage;
   let streamManifest: StreamManifest | null = null;
+  let mayHaveReadableChildren = false;
   let manifestUnavailable: boolean;
   let streamRecordTotal: number | null;
   let latestSourceRun: RefConnectorRunSummary | null;
@@ -224,6 +226,7 @@ export default async function StreamPage({
     streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
+    mayHaveReadableChildren = readableChildRelationships(streamManifest, connectorManifest?.streams ?? []).length > 0;
     fieldSchemas = {
       ...Object.fromEntries(Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
       ...(streamManifest?.schema as { properties?: Record<string, unknown> } | undefined)?.properties,
@@ -316,8 +319,9 @@ export default async function StreamPage({
     return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language, fieldSchemas);
   };
 
-  // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
-  const leadOf = (record: StreamRecord) => recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, record.data ?? {}) });
+  // The list does not read each record's children, so it can only call a leaf empty.
+  const leadOf = (record: StreamRecord) => mayHaveReadableChildren ? undefined :
+    recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, record.data ?? {}) });
 
   const partialReadMessage = partialReadSentence(page.warnings);
 

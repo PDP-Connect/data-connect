@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { storedTimeSortKey } from "@pdpp/display/date-words";
-import { attachmentFields, type DeclaredAttachment, isArchivedSource, ownRecordContentFields } from "@pdpp/display";
+import { attachmentFields, type DeclaredAttachment, isArchivedSource, declaredRecordContentFields } from "@pdpp/display";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
@@ -2894,12 +2894,12 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       maps.recordTitleLabels.set(key, streamSingularLabel(stream.name, stream, summary));
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
-      maps.contentFields.set(key, ownRecordContentFields(stream));
+      maps.contentFields.set(key, declaredRecordContentFields(stream, streams));
       maps.attachments.set(key, attachmentFields(stream.schema?.properties));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
-        // The bounded server projection reads only parent-declared has_many edges.
-        // A reverse-only child declaration still needs the exact-connection lookup.
+        // A reverse-only edge can use the exact-connection fallback when the
+        // child's key does not have the prefix the server projection reads.
         const indexed = stream.relationships?.some((relation) =>
           relation.cardinality === "has_many" && relation.stream === childTitle.stream &&
           relation.foreign_key === childTitle.foreignKey);
@@ -2951,8 +2951,8 @@ function titleText(value: unknown): string | undefined {
 /**
  * Name an untitled record from the first record of the child stream its manifest declares
  * (`streamTitleFromChild`). Timeline rows with a parent-declared indexed edge use only the bounded
- * server projection. A reverse-only edge is not eligible for that projection and uses the legacy
- * lookup. The lookup asks the source once per record, only for records whose
+ * server projection. A reverse-only edge can fall back to the exact foreign-key query when that
+ * projection finds no title. The lookup asks the source once per record, only for records whose
  * own title is empty and whose connection is known exactly (a record whose connection is missing or only
  * matched by source type could read another account's parent), and a failed or empty answer leaves
  * the record as it was.

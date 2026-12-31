@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ExploreTimelineRecord } from "../operations/rs-explore-timeline/index.ts";
+import { readableChildRelationships } from "../vendor/display/src/record/contentless-record.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 import type { ChildKeyRow } from "./records-child-key-index.ts";
 
@@ -20,18 +21,21 @@ function roleValue(definition: Record<string, unknown>, data: unknown, role: str
   return typeof text === "string" ? text.trim() || undefined : undefined;
 }
 
-function targets(parent: Record<string, unknown>, streams: readonly Record<string, unknown>[]): ChildTarget[] {
-  const output: ChildTarget[] = [];
-  const relations: unknown[] = Array.isArray(parent.relationships) ? parent.relationships : [];
-  for (const raw of relations) {
-    const rel = asObject(raw);
-    if (rel?.cardinality !== "has_many" || typeof rel.stream !== "string" || typeof rel.foreign_key !== "string") continue;
-    const child = streams.find((stream) => stream.name === rel.stream);
+function targets(parent: Record<string, unknown>, streams: readonly Record<string, unknown>[], parentHasTitle: boolean): ChildTarget[] {
+  return readableChildRelationships(parent, streams).flatMap(({ name, stream, foreignKey }) => {
+    // A reverse link can supply a missing title. Preserve existing named
+    // has_many previews, without treating a parent link as an expansion.
+    const relations: unknown[] = Array.isArray(parent.relationships) ? parent.relationships : [];
+    const isNamedList = relations.some((raw) => {
+      const rel = asObject(raw);
+      return rel?.cardinality === "has_many" && rel.stream === stream && rel.foreign_key === foreignKey;
+    });
+    if (name === null ? parentHasTitle : !isNamedList) return [];
+    const child = streams.find((candidate) => candidate.name === stream);
     const props = asObject(asObject(child?.schema)?.properties);
     const titleField = Object.entries(props ?? {}).find(([, spec]) => asObject(spec)?.x_pdpp_role === "primary-title")?.[0];
-    if (titleField) output.push({ stream: rel.stream, foreignKey: rel.foreign_key, titleField });
-  }
-  return output;
+    return titleField ? [{ stream, foreignKey, titleField }] : [];
+  });
 }
 
 /** Only owner timeline rows reach this stage. Parent and child disclosures use the same active manifest. */
@@ -56,7 +60,7 @@ export async function projectTimelineChildLines(
     const parent = streams.find((stream) => stream.name === entry.stream);
     if (!parent) return entry;
     const title = roleValue(parent, entry.data, "primary-title");
-    for (const target of targets(parent, streams)) {
+    for (const target of targets(parent, streams, title !== undefined)) {
       // biome-ignore lint/performance/noAwaitInLoops: the first relationship bearing content wins in manifest order.
       for (const row of await read(entry, target)) {
         const data = asObject(row.record_json);
