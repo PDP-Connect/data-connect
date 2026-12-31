@@ -503,6 +503,7 @@ import {
   retireReplacedBrowserEnrollmentShellsForOwner,
 } from "./ref-control.ts";
 import {
+  CONSOLE_OWNER_CLIENT_ID,
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
   DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS,
   isReservedClientId,
@@ -726,6 +727,7 @@ import {
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
 import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
+import { markResourceAppRead, withResourceRequest } from "./app-read-scope.ts";
 import { FRESH_CONSENT_MESSAGE } from "./auth-middleware.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
@@ -8490,6 +8492,16 @@ function buildRsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     refusalBeforeRoute: refusalBeforeCoreRoute,
+    withRequestScope(request, reply, run) {
+      const route = request.routeOptions.url;
+      const dataRead = (request.method === "GET" || request.method === "HEAD") && route?.startsWith("/v1/") === true;
+      if (!isPostgresStorageBackend() || !(dataRead || route === "/mcp")) return run();
+      const caller = new AbortController();
+      const disconnect = () => caller.abort();
+      if (reply.raw.destroyed) disconnect();
+      else reply.raw.once("close", disconnect);
+      return withResourceRequest(caller.signal, dataRead, run);
+    },
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "rs" as const } : {}),
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
@@ -8553,7 +8565,13 @@ function buildRsApp(opts: ServerOpts = {}) {
     ...(opts.introspectionFetch ? { fetchImpl: opts.introspectionFetch } : {}),
   });
   const requireToken = (req: ReqLike, res: ResLike, next: () => void) =>
-    requireTokenWithIntrospection(req, res, next, introspectToken);
+    requireTokenWithIntrospection(req, res, () => {
+      const token = req.tokenInfo;
+      if (!(token?.pdpp_token_kind === "owner" && token.client_id === CONSOLE_OWNER_CLIENT_ID)) {
+        markResourceAppRead();
+      }
+      next();
+    }, introspectToken);
   // POST /v1/blobs auth: a live run-scoped upload credential, bound to one
   // connector instance, or else the ordinary owner bearer. The credential is
   // recognised only here; every other route authenticates through

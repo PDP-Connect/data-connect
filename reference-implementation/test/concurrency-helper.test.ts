@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createTurns, mapWithConcurrency } from "../server/concurrency.ts";
-import { withPostgresAppRecordListTurn } from "../server/postgres-record-list-admission.ts";
 
 test("mapWithConcurrency preserves order, bounds concurrency, and accepts undefined values", async () => {
   let peakInFlight = 0;
@@ -71,26 +70,4 @@ test("createTurns runs the work of one line in order, never more than the limit,
   most = 0;
   assert.deepEqual(await Promise.all([5, 6, 7].map(work)), [5, 6, 7]);
   assert.equal(most, 2);
-});
-
-test("one app can use two list turns while other apps share the rest of the four turns", async () => {
-  const started: string[] = [];
-  const release: Array<() => void> = [];
-  const holds = Array.from({ length: 6 }, () => new Promise<void>((resolve) => { release.push(resolve); }));
-  const work = ["a1", "a2", "a3", "b1", "b2", "c1"].map((id, index) =>
-    withPostgresAppRecordListTurn(id[0] ?? null, async () => {
-      started.push(id);
-      await holds[index];
-    }),
-  );
-  try {
-    assert.deepEqual(started, ["a1", "a2", "b1", "b2"]);
-    release[0]?.();
-    await work[0];
-    assert.deepEqual(started, ["a1", "a2", "b1", "b2", "c1"]);
-  } finally {
-    for (const allow of release) allow();
-    await Promise.all(work);
-  }
-  assert.deepEqual(started, ["a1", "a2", "b1", "b2", "c1", "a3"]);
 });

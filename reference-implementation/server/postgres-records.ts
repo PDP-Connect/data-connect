@@ -1544,14 +1544,6 @@ function unindexedListTimeoutMs(): number {
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_UNINDEXED_LIST_TIMEOUT_MS;
 }
 
-/** Each list snapshot uses one database worker. The setting ends with its transaction. */
-function withPostgresRecordListSnapshot<T>(read: (client: PoolClient) => Promise<T>): Promise<T> {
-  return withPostgresSnapshotRead(async (client) => {
-    await client.query("SET LOCAL max_parallel_workers_per_gather = 0");
-    return await read(client);
-  });
-}
-
 /** A client whose statements may take `limitMs` together; the one that passes it is cancelled. */
 function withinTimeLimit(client: PgClient, limitMs: number): PgClient {
   const endsAt = performance.now() + limitMs;
@@ -3421,7 +3413,7 @@ async function queryPostgresRecordPage({
   // The page, its count and its window come from one snapshot. A filtered page
   // takes several batch reads, and a write committed between two of them could
   // otherwise skip or repeat a row, or make the count disagree with the page.
-  const { countOutcome, rows, windowOutcome } = await withPostgresRecordListSnapshot(async (snapshot) => {
+  const { countOutcome, rows, windowOutcome } = await withPostgresSnapshotRead(async (snapshot) => {
     const client = sortsRecords ? withinTimeLimit(snapshot, unindexedListTimeoutMs()) : snapshot;
     const pageRows = await readPageRows(client);
     const counted =
@@ -3745,7 +3737,7 @@ export function postgresOpenFanInChangesWindow(
   start: ChangesStart,
   links: readonly LinkTarget[] | null = null
 ): Promise<{ epoch: string; head: number; heads?: Record<string, number> }> {
-  return withPostgresRecordListSnapshot(async (client) => {
+  return withPostgresSnapshotRead(async (client) => {
     const opened = await validatePostgresChangesWindow(client, connectorInstanceId, stream, { ...start, sessionMax: null });
     if (!links) {
       return opened;
@@ -3910,7 +3902,7 @@ export async function postgresReadFanInChangesWindow(
   // lookup. Separate pool queries let a concurrent ingest prune a baseline and raise the floor between them: the
   // reader would then drop a tombstone yet return a token at the new floor, which stays valid and so never repairs
   // the loss.
-  return await withPostgresRecordListSnapshot(async (client) => {
+  return await withPostgresSnapshotRead(async (client) => {
     const { head } = await validatePostgresChangesWindow(client, connectorInstanceId, stream, {
       ...window,
       sessionMax: window.max,

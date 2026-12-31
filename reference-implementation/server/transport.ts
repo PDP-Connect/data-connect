@@ -160,7 +160,9 @@ interface CreateAppOptions {
   __startupProfileNameForTest?: "as" | "rs";
   logger?: FastifyBaseLogger;
   refusalBeforeRoute?: RefusalBeforeRoute;
+  withRequestScope?: RequestScope;
 }
+type RequestScope = (request: FastifyRequest, reply: FastifyReply, run: () => Promise<FastifyReply>) => Promise<FastifyReply>;
 type RefusalBeforeRoute = (request: {
   requestId: string;
   requestedVersion: unknown;
@@ -1285,6 +1287,7 @@ function buildRouteOptions({
   checksBeforeBody,
   combinedMiddleware,
   rawForm,
+  withRequestScope,
 }: {
   method: HttpMethod;
   path: string;
@@ -1295,6 +1298,7 @@ function buildRouteOptions({
   checksBeforeBody: readonly ExpressHandler[] | null;
   combinedMiddleware: readonly ExpressHandler[];
   rawForm: boolean;
+  withRequestScope: RequestScope | undefined;
 }): Parameters<FastifyInstance["route"]>[0] {
   const wrappedHandler =
     manifest && isResponseCanary(manifest.id)
@@ -1302,7 +1306,9 @@ function buildRouteOptions({
       : wrapHandler(combinedMiddleware, handler);
 
   const routeOptions: Parameters<FastifyInstance["route"]>[0] = {
-    handler: wrappedHandler,
+    handler: withRequestScope
+      ? (request, reply) => withRequestScope(request, reply, () => wrappedHandler(request, reply))
+      : wrappedHandler,
     method,
     url: normalizePath(path),
   };
@@ -1364,6 +1370,7 @@ function buildRouteOptions({
 export function createApp({
   logger,
   refusalBeforeRoute,
+  withRequestScope,
   __requestValidationAllowlistForTest,
   __startupProfileNameForTest,
 }: CreateAppOptions = {}) {
@@ -1448,6 +1455,7 @@ export function createApp({
       method,
       path,
       rawForm,
+      withRequestScope,
     });
 
     if (routeProfile) routeProfile.setupMs += performance.now() - setupStartedAt;

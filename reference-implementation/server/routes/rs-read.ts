@@ -141,8 +141,6 @@ import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerListHandles } from "../owner-connection-read-handles.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { connectionsWithOneSortField } from "../stores/record-derived-repair-store.ts";
-import { withPostgresAppRecordListTurn } from "../postgres-record-list-admission.ts";
-import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import { BLOB_BINDING_PAGE } from "../stores/blob-store.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
@@ -733,7 +731,6 @@ export interface MountRsReadContext {
     manifest: ManifestLike,
     options: {
       connectionHandles: ReadonlyMap<string, string>;
-      concurrency?: number;
       cursorAuthority: unknown;
       extraWarnings: ResolverWarning[];
     }
@@ -2996,7 +2993,6 @@ function buildRecordsListDeps(
     manifest: ManifestLike;
     storageBinding: StorageBindingLike;
     sourceDescriptor: SourceDescriptorLike | null;
-    limitedPostgresRead: boolean;
     rawView: unknown;
     version: unknown;
   }
@@ -3028,7 +3024,6 @@ function buildRecordsListDeps(
           tokenInfo.pdpp_token_kind === "owner"
             ? ownerConnectionReadHandles(tokenInfo)
             : clientListReadMap(tokenInfo, stream).byInternalId,
-        ...(refs.limitedPostgresRead && { concurrency: 1 }),
         cursorAuthority: context.authority,
         extraWarnings: resolverWarnings || [],
         ...(oneSortField && { oneSortField }),
@@ -3052,13 +3047,12 @@ function buildRecordsListDeps(
 async function serveReferences(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
-  scope: { readonly manifest: ManifestLike; readonly storageBinding: StorageBindingLike; readonly concurrency?: number },
+  scope: { readonly manifest: ManifestLike; readonly storageBinding: StorageBindingLike },
   records: readonly unknown[],
   selectedInstanceId: string | null = null
 ): Promise<void> {
   const bindingsOf = new Map<string, Promise<ReadRequestBindingsResult>>();
   await serveRecordReferences(records, {
-    ...(scope.concurrency !== undefined && { concurrency: scope.concurrency }),
     manifest: scope.manifest,
     readRecord: async (grant, stream, storedInstanceId, recordId) => {
       const known = bindingsOf.get(`${stream}\u0000${storedInstanceId}`);
@@ -3200,10 +3194,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         };
 
         const fieldWarnings: unknown[] = [];
-        const consoleRead = tokenInfo.pdpp_token_kind === "owner" && tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID;
-        const limitedPostgresRead = isPostgresStorageBackend() && !consoleRead;
         const dependencies = buildRecordsListDeps(ctx, tokenInfo, fieldWarnings, {
-          limitedPostgresRead,
           manifest,
           sourceDescriptor,
           storageBinding,
@@ -3213,19 +3204,10 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
 
         let result: Awaited<ReturnType<typeof executeRecordsList>>;
         try {
-          const read = async () => {
-            const page = await executeRecordsList(
-              operationInput as unknown as RecordsListInput,
-              dependencies as unknown as RecordsListDependencies
-            );
-            if (!clientReadInvalid) {
-              await serveReferences(ctx, tokenInfo, {
-                manifest, storageBinding, ...(limitedPostgresRead && { concurrency: 1 }),
-              }, page.result.data);
-            }
-            return page;
-          };
-          result = limitedPostgresRead ? await withPostgresAppRecordListTurn(tokenInfo.client_id ?? null, read) : await read();
+          result = await executeRecordsList(
+            operationInput as unknown as RecordsListInput,
+            dependencies as unknown as RecordsListDependencies
+          );
         } catch (err) {
           if (err instanceof RecordsListVisibilityError) {
             const mappedErr = new Error(err.message) as Error & { code?: string };
@@ -3234,6 +3216,10 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           }
           throw err;
         }
+        if (!clientReadInvalid) {
+          await serveReferences(ctx, tokenInfo, { manifest, storageBinding }, result.result.data);
+        }
+
         await emitDisclosureServed(ctx, {
           actorId,
           actorType,

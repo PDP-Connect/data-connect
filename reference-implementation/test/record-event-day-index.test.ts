@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PoolClient, QueryResult } from "pg";
+import type { PoolClient } from "pg";
 import { registerConnector } from "../server/auth.ts";
 import { __setSqlitePrepareObserverForTest, closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
@@ -213,12 +213,6 @@ async function queryWithRecordVisits() {
         const [sql, values] = args;
         if (typeof sql === "string" && Array.isArray(values) && sql.includes("FROM records")) {
           captured.push({ sql, values });
-          const setting = Reflect.apply(query, client, ["SHOW max_parallel_workers_per_gather"]) as
-            Promise<QueryResult<{ max_parallel_workers_per_gather: string }>>;
-          return setting.then((result) => {
-            assert.equal(result.rows[0]?.max_parallel_workers_per_gather, "0");
-            return Reflect.apply(query, client, args);
-          });
         }
         return Reflect.apply(query, client, args);
       };
@@ -244,7 +238,7 @@ async function queryWithRecordVisits() {
   return { app, visits };
 }
 
-test("PostgreSQL ranges fall back with one worker before and after repair", { skip: !configuredPostgresTestUrl }, async (t) => {
+test("PostgreSQL ranges fall back before and after repair", { skip: !configuredPostgresTestUrl }, async (t) => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({
     connectionString: configuredPostgresTestUrl,
