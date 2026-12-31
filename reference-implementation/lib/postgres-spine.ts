@@ -1341,33 +1341,36 @@ export async function postgresOwnerFreshnessRuns(
   const statuses = wantedStatuses(filters);
   if (!statuses?.length) return null;
   const person = postgresPersonConnectionFilter(scope, 5, "run_history.connector_instance_id");
-  // Of each run only its newest time and the events `findRunScope` reads, so a long run costs no more than a short one.
-  // As in the event log's own list, the time is that of the source's last own event (closing a run after a restart is not
-  // one), and a run whose browser never came up is passed over: its row says failed, but it never started.
-  // That is asked with a LIMIT 1 for each run: as EXISTS it became a join that read every event of the source.
+  // Probe for one start or end as we walk the connection's newest-run index. A browser failure
+  // only counts if the run started. Filtering by subqueries before ordering can probe every run.
+  // The scope includes source-less ends (e.g. a restart), but only the source's own events advance
+  // its time and sequence. All three aggregates see the same visible events of this connection.
+  const sourceEvent = "e.source_kind = 'connector' AND e.source_id = $2";
+  const connectionOwner = "(SELECT owner_subject_id FROM connector_instances WHERE connector_instance_id = $1)";
   const selected = await postgresQueryWithoutJit<{ events: string | null; last_at: string | null; last_seq: string | null; run_id: string; status: string }>(
     `SELECT h.run_id, CASE WHEN h.status = ANY($7::text[]) THEN 'failed' ELSE h.status END AS status,
-            (SELECT MAX(e.occurred_at) FROM spine_events e
-              WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}
-                AND e.source_kind = 'connector' AND e.source_id = $2) AS last_at,
-            (SELECT MAX(e.event_seq) FROM spine_events e
-              WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e")}
-                AND e.source_kind = 'connector' AND e.source_id = $2)::text AS last_seq,
-            (SELECT json_agg(json_build_object('event_type', e.event_type, 'data', e.data_json) ORDER BY e.event_seq)::text
-               FROM spine_events e
-              WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[])
-                AND ${spineOwnerPredicate("$5", "e")}) AS events
+            evidence.last_at, evidence.last_seq, evidence.events
      FROM (
        SELECT id, run_id, status, completed_at FROM run_history
+       CROSS JOIN LATERAL (
+         SELECT 1 FROM spine_events e
+         WHERE e.run_id = run_history.run_id AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[])
+           AND (run_history.status <> ALL($7::text[]) OR e.event_type = 'run.started')
+         LIMIT 1
+       ) started_or_ended
        WHERE connector_instance_id = $1 AND connector_id = $2 AND completed_at IS NOT NULL
          AND run_id IS NOT NULL AND status = ANY($3::text[]) AND status <> 'skipped'
          AND ${person.sql}
-         AND (SELECT 1 FROM spine_events e
-           WHERE e.run_id = run_history.run_id AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[]) LIMIT 1) IS NOT NULL
-         AND (status <> ALL($7::text[]) OR (SELECT 1 FROM spine_events e
-           WHERE e.run_id = run_history.run_id AND e.connector_instance_id = $1 AND e.event_type = 'run.started' LIMIT 1) IS NOT NULL)
        ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT $4
      ) h
+     CROSS JOIN LATERAL (
+       SELECT MAX(e.occurred_at) FILTER (WHERE ${sourceEvent}) AS last_at,
+              (MAX(e.event_seq) FILTER (WHERE ${sourceEvent}))::text AS last_seq,
+              json_agg(json_build_object('event_type', e.event_type, 'data', e.data_json) ORDER BY e.event_seq)
+                FILTER (WHERE e.event_type = ANY($6::text[]))::text AS events
+       FROM spine_events e
+       WHERE e.run_id = h.run_id AND e.connector_instance_id = $1 AND ${spineOwnerPredicate("$5", "e", connectionOwner)}
+     ) evidence
      ORDER BY h.completed_at DESC, h.id DESC`,
     [
       filters.connectorInstanceId,
@@ -1446,8 +1449,10 @@ async function scanRecentCorrelationRows(
          LIMIT $1
        ), ids AS (
          SELECT id, MAX(occurred_at) AS last_at FROM batch GROUP BY id
+         ${scope.idFilter ? "ORDER BY last_at DESC" : ""}
        ), newest AS (
-         SELECT id, last_at FROM ids${scope.idSql ? ` WHERE ${scope.idSql("ids.id")}` : ""}
+         SELECT id, last_at FROM ids
+         ${scope.idFilter ? `${scope.idFilter} ORDER BY last_at DESC FETCH FIRST ($2 + 1) ROWS WITH TIES` : ""}
        ), cutoff AS (
          SELECT last_at FROM newest ORDER BY last_at DESC OFFSET $2 LIMIT 1
        ), span AS (
@@ -1521,7 +1526,8 @@ async function recentCorrelationAggregates(
        FROM spine_events
        WHERE ${column} ${after ? "IS NOT NULL" : "= ANY($1::text[])"}${scope.sql}
        GROUP BY ${column}${after ? ` HAVING ${afterCursorPredicate(column, `$${scope.params.length + 3}`, "$1")}` : ""}
-     ) AS ids${scope.idSql ? ` WHERE ${scope.idSql("ids.id")}` : ""}
+       ${scope.idFilter && after ? "ORDER BY last_at DESC, id ASC" : ""}
+     ) AS ids ${scope.idFilter ?? ""}
      ORDER BY last_at DESC, id ASC
      LIMIT $2`,
     [after ? after.id : candidates, limit + 1, ...scope.params, ...(after ? [after.lastAt] : [])]
@@ -1538,7 +1544,7 @@ interface RecentScanScope {
    * A condition on an id, checked once per id after its rows are grouped. In `sql` it would be checked on every event:
    * 1.3 million times, 20 s, on a connection with 66,000 runs.
    */
-  readonly idSql?: (id: string) => string;
+  readonly idFilter?: string;
   readonly sql: string;
   readonly params: QueryParameter[];
   /** The most one statement may take; past it the read throws `PostgresStatementTimeoutError`. Absent: no limit. */
@@ -1567,7 +1573,7 @@ function connectionRunReadTimeoutMs(): number {
  * on a connection with a few hundred thousand events, and the scheduler asks for every scheduled connection on every
  * tick. A connection with no recorded owner keeps the full aggregate, as does a list with any filter that decides
  * which ids come first. A status other than in-progress is still decided after summarizing
- * (postgresListSpineCorrelations); here it only leaves out the runs that cannot have it (endedOtherwisePredicate).
+ * (postgresListSpineCorrelations); here it only leaves out the runs that cannot have it (excludeOtherRunEnds).
  */
 async function connectionScanScope(column: CorrelationColumn, filters: SpineCorrelationFilters): Promise<RecentScanScope | "empty" | null> {
   const connectorInstanceId = filters.connectorInstanceId;
@@ -1612,7 +1618,7 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
   const statuses = wantedStatuses(filters);
   if (column === "run_id" && statuses) {
     const statusesParam = `$${params.push([...statuses]) + 2}::text[]`;
-    return { idSql: (id) => endedOtherwisePredicate(id, "$3", statusesParam), params, sql, timeoutMs };
+    return { idFilter: excludeOtherRunEnds("$3", statusesParam), params, sql, timeoutMs };
   }
   return { params, sql, timeoutMs };
 }
@@ -1625,27 +1631,30 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
  * its summary decides (projectSummaryStatus). A run whose browser never came up has `run.browser_surface_failed` as its
  * only end. It is left out when nothing else in it can decide: no start, no other end, no event with a wanted status.
  */
-function endedOtherwisePredicate(runId: string, instanceParam: string, statusesParam: string): string {
-  // NOT EXISTS, not NOT IN: PostgreSQL reads a NOT IN list too long for its memory again for every run.
-  return `NOT EXISTS (
-    SELECT 1 FROM spine_events ended
-    WHERE ended.run_id = ${runId} AND ended.connector_instance_id = ${instanceParam}
+function excludeOtherRunEnds(instanceParam: string, statusesParam: string): string {
+  // A separate anti-join for browser failures can scan every connection's terminal events even
+  // when none failed that way. Probe each candidate run instead, stopping on either exclusion.
+  return `LEFT JOIN LATERAL (
+    SELECT 1 AS excluded FROM spine_events ended
+    WHERE ended.run_id = ids.id AND ended.connector_instance_id = ${instanceParam}
       AND ended.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])
       AND ended.status NOT IN ('', 'unknown') AND ended.status <> ALL (${statusesParam})
       AND NOT EXISTS (
         SELECT 1 FROM spine_events other
         WHERE other.run_id = ended.run_id AND other.status = ANY (${statusesParam})
-          AND other.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])))
-    AND NOT EXISTS (
+          AND other.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned']))
+    UNION ALL
     SELECT 1 FROM spine_events ended
-    WHERE ended.run_id = ${runId} AND ended.connector_instance_id = ${instanceParam}
+    WHERE ended.run_id = ids.id AND ended.connector_instance_id = ${instanceParam}
       AND ended.event_type = 'run.browser_surface_failed'
       AND ended.status NOT IN ('', 'unknown') AND ended.status <> ALL (${statusesParam})
       AND NOT EXISTS (
         SELECT 1 FROM spine_events other
         WHERE other.run_id = ended.run_id
           AND (other.status = ANY (${statusesParam}) OR other.event_type = ANY (
-            ARRAY['run.started', 'run.completed', 'run.failed', 'run.cancelled', 'run.abandoned']))))`;
+            ARRAY['run.started', 'run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])))
+    LIMIT 1
+  ) other_end ON true WHERE other_end.excluded IS NULL`;
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (

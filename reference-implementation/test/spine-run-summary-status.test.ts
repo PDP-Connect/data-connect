@@ -593,3 +593,39 @@ test("SQLite in-progress filter lists leased runs and agrees with the shown stat
     assert.equal(filtered.hasMore, false);
   });
 });
+
+test("SQLite reads the newest runs for stream freshness without grouping the connection's history", async () => {
+  await withSpine(async () => {
+    const db = getDb();
+    db.prepare(`WITH RECURSIVE runs(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM runs WHERE n < 2000)
+      INSERT INTO spine_events(event_id, event_seq, event_type, occurred_at, recorded_at, scenario_id, trace_id,
+        actor_type, actor_id, subject_id, object_type, object_id, status, run_id, source_kind, source_id,
+        connector_instance_id, data_json, version)
+      SELECT 'event_' || n, n, 'run.completed', printf('%08d', n / 4), 'now', 'scenario', 'trace',
+        'runtime', 'runtime', 'owner_local', 'run', 'r' || n, 'succeeded', 'r' || n, 'connector', 'mail',
+        'inbox', '{"connector_instance_id":"inbox"}', 'v1' FROM runs`).run();
+    // An earlier event of the newest run falls just beyond the first page.
+    db.prepare(`INSERT INTO spine_events(event_id, event_seq, event_type, occurred_at, recorded_at, scenario_id, trace_id,
+        actor_type, actor_id, subject_id, object_type, object_id, status, run_id, source_kind, source_id,
+        connector_instance_id, data_json, version)
+      SELECT 'prior', 0, 'run.started', '00000499', recorded_at, scenario_id, trace_id,
+        actor_type, actor_id, subject_id, object_type, object_id, 'started', run_id, source_kind, source_id,
+        connector_instance_id, data_json, version FROM spine_events WHERE event_id = 'event_2000'`).run();
+    let visits = 0;
+    db.function("visit_event", {}, (_id) => {
+      visits++;
+      return 1;
+    });
+    // Count rows through the real queries, including hydration. The view leaves the indexes available.
+    db.exec("CREATE TEMP VIEW spine_events AS SELECT * FROM main.spine_events WHERE visit_event(event_id)");
+    const filters = { connectorInstanceId: "inbox", limit: 3, sourceId: "mail", sourceKind: "connector", status: "succeeded", subjectId: "owner_local" };
+    const first = await listSpineCorrelations("run", filters);
+    assert.deepEqual(first.summaries.map((run) => run.id), ["r2000", "r1999", "r1998"]);
+    assert.equal(first.summaries[0]?.event_count, 2);
+    assert.equal(first.summaries[0]?.first_at, "00000499");
+    assert.ok(first.nextCursor);
+    const second = await listSpineCorrelations("run", { ...filters, cursor: first.nextCursor });
+    assert.deepEqual(second.summaries.map((run) => run.id), ["r1997", "r1996", "r1995"]);
+    assert.ok(visits > 0 && visits < 200, `visited ${visits} events for two three-run pages`);
+  });
+});

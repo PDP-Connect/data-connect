@@ -1959,7 +1959,32 @@ function buildCorrelationAggregateSql(
     whereBinds.push(filters.subjectId, ...terminalTypes);
   }
 
+  const scoped = `SELECT event_id, ${column}, occurred_at FROM spine_events WHERE ${whereParts.join(" AND ")}`;
   const { lastAt: cursorLastAt, id: cursorId } = parseCursor(decodeCursor(filters.cursor));
+  if (
+    column === "run_id" && filters.connectorInstanceId && filters.sourceKind && filters.sourceId &&
+    !isExactInProgressRunList(column, filters) && havingParts.length === 0
+  ) {
+    // Walk the source time index, keeping only the newest visible event of each run. Apply the cursor
+    // to that event: an older event of a run on an earlier page must not bring the run back. Only
+    // the page and its lookahead need full totals, via the source/run index.
+    const cursor = cursorLastAt && cursorId ? [cursorLastAt, cursorId] : [];
+    const after = cursor.length ? "AND (event.occurred_at, event.run_id) < (?, ?)" : "";
+    return {
+      binds: [...whereBinds, ...cursor, sqlLimit],
+      sql: `WITH scoped AS NOT MATERIALIZED (${scoped}), page AS MATERIALIZED (
+              SELECT event.run_id AS id FROM scoped event
+              WHERE event.event_id = (
+                SELECT e.event_id FROM scoped e WHERE e.run_id = event.run_id ORDER BY e.occurred_at DESC LIMIT 1
+              ) ${after}
+              ORDER BY event.occurred_at DESC, event.run_id DESC LIMIT ?
+            )
+            SELECT page.id, MIN(e.occurred_at) AS first_at, MAX(e.occurred_at) AS last_at, COUNT(*) AS event_count
+            FROM page CROSS JOIN scoped e WHERE e.run_id = page.id
+            GROUP BY page.id ORDER BY last_at DESC, page.id DESC`,
+    };
+  }
+
   if (cursorLastAt && cursorId) {
     havingParts.push(`(MAX(occurred_at) < ? OR (MAX(occurred_at) = ? AND ${column} < ?))`);
     havingBinds.push(cursorLastAt, cursorLastAt, cursorId);
@@ -1972,8 +1997,7 @@ function buildCorrelationAggregateSql(
       MIN(occurred_at) AS first_at,
       MAX(occurred_at) AS last_at,
       COUNT(*) AS event_count
-    FROM spine_events
-    WHERE ${whereParts.join(" AND ")}
+    FROM (${scoped})
     GROUP BY ${column}${havingSql}
     ORDER BY last_at DESC, id DESC
     LIMIT ?
