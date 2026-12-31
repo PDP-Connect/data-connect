@@ -198,6 +198,8 @@ function createPostgresPool(databaseUrl: string, max: number, log: StorageLog): 
   created.on("error", reportLostConnection);
   created.on("connect", (client) => {
     client.on("error", reportLostConnection);
+    // Compiling our short queries often costs more than executing them.
+    client.query("SET jit = off").catch(() => undefined);
     // Best effort: a server older than PostgreSQL 14, or a platform without
     // socket polling, rejects the setting. Those servers keep the old behavior.
     client
