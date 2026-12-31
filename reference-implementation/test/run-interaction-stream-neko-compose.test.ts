@@ -214,7 +214,10 @@ test("n.eko serves and captures the same configured desktop display", async () =
 test("the image installs the n.eko wrapper and Supervisor actually uses it", async () => {
   const source = await readFile(NEKO_DOCKERFILE, "utf8");
   assert.ok(source.includes("COPY docker/neko/start-neko.sh /usr/local/bin/start-neko.sh"));
-  assert.ok(source.includes("#command=/usr/local/bin/start-neko.sh#' /etc/neko/supervisord.conf"));
+  // The build looks for the base image's own command first, and stops when it is not there.
+  const looks = source.indexOf('if ! grep -q "$neko_command" /etc/neko/supervisord.conf; then');
+  const replaces = source.indexOf('sed -i "s#$neko_command#command=/usr/local/bin/start-neko.sh#" /etc/neko/supervisord.conf');
+  assert.ok(looks > 0 && replaces > looks);
 });
 
 test("the n.eko image installs the executable named by the proxy supervisor", async () => {
@@ -230,7 +233,7 @@ test("the n.eko image installs the executable named by the proxy supervisor", as
   const copy = "COPY docker/neko/cdp-proxy.py ";
   const lines = dockerfile.split("\n");
   assert.equal(lines.find((line) => line.startsWith(copy))?.slice(copy.length), command);
-  assert.ok(lines.some((line) => line.startsWith("RUN chmod +x ") && line.split(" ").includes(command)));
+  assert.ok(lines.some((line) => line.trim().startsWith("chmod +x ") && line.split(/[ ;]+/).includes(command)));
 });
 
 test("Patchright installer refuses a missing browser destination before reading packages", async () => {
