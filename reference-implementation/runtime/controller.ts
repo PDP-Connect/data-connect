@@ -328,9 +328,9 @@ export interface RunNowOptions {
    * `deriveCollectionState`.
    */
   fullRefresh?: boolean;
-  /** Read the submitted export independently of the source’s last checkpoint. */
-  manualImport?: boolean;
-  /** The owner selected this stored file set for the sync. */
+  /** Read a standalone export without reading or moving the source's checkpoint. */
+  standaloneImport?: boolean;
+  /** The owner selected files that the source reads as part of its normal sync. */
   sourceFileUploadId?: string;
   /** Atomically clear owner sync state with admission of this full-refresh run. */
   resetState?: boolean;
@@ -4171,7 +4171,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
     const personAskedToRead =
       options.recoveryOnly === undefined &&
-      !options.manualImport &&
+      !options.standaloneImport &&
       (options.triggerKind ?? "manual") === "manual" &&
       runAdmissionFor(options) === "collection" &&
       normalizeRunNowResources(options.resources) === null;
@@ -4998,7 +4998,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     })) as { state?: unknown } | null;
     const { state, collectionMode } = deriveCollectionState(
       options.resetState ? { state: collectionScopeOnly(stored?.state) } : stored,
-      options.fullRefresh === true || options.manualImport === true
+      options.fullRefresh === true || options.standaloneImport === true
     );
     const ownerToken = options.ownerToken || (await issueRuntimeOwnerToken(runOwnerSubjectId));
 
@@ -5215,7 +5215,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           // connector checkpoint when reading a separately submitted export, or
           // only chosen records: the position says nothing about those, and
           // moving it would make the next sync skip the others.
-          ...(options.manualImport || scopedResources ? { persistState: false } : {}),
+          ...(options.standaloneImport || scopedResources ? { persistState: false } : {}),
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
           ...(opts.onAssistanceRequestRecordedForTest

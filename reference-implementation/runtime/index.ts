@@ -4433,6 +4433,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       persist_state: persistState,
       records_emitted: recordsEmitted,
       ...buildIngestAccountingFields(),
+      // The file receipt counts records saved. Ingest also accepts unchanged copies.
+      ...(usesUploadedFiles && recordsApplied !== null ? { records_applied: recordsApplied } : {}),
       source: runSource,
       state_streams_committed: stateStreamsCommitted,
       state_streams_staged: stateStreamsStaged,
