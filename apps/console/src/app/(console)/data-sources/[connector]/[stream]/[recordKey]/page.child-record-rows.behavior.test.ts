@@ -55,17 +55,35 @@ const metadata = {
   },
 };
 
+let children = [transaction];
+let timed = true;
+const requestedExpansions: string[][] = [];
+const childListReads: { stream: string; connectionId?: string; order?: string; limit?: number; filter?: Record<string, string> }[] = [];
+
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_connector: string, stream: string, id: string, options: { expand?: string[] }) => {
       if (stream === "transactions" && id === transaction.id) return transaction;
       assert.equal(stream, "accounts");
       assert.equal(id, account.id);
-      return options.expand?.includes("transactions") ? { ...account, expanded: { transactions: { data: [transaction], has_more: false, object: "list" } } } : account;
+      requestedExpansions.push(options.expand ?? []);
+      return options.expand?.includes("transactions")
+        ? { ...account, expanded: { transactions: { data: children.slice(0, 5), has_more: children.length > 5, total: children.length, object: "list" } } }
+        : account;
     },
-    getStreamMetadata: async (_connector: string, stream: string) => stream === "transactions" ? metadata : { expand_capabilities: [relation], field_capabilities: { name: { role: "primary-title" } } },
+    getStreamMetadata: async (_connector: string, stream: string) => {
+      if (stream !== "transactions") return { expand_capabilities: [relation], field_capabilities: { name: { role: "primary-title" } } };
+      if (timed) return metadata;
+      return { field_capabilities: { account_id: metadata.field_capabilities.account_id, display: metadata.field_capabilities.display } };
+    },
     listConnectorManifests: async () => [{ connector_id: "fixture", display_name: "Synthetic bank", streams }],
-    queryRecords: async () => ({ data: [transaction], has_more: false, object: "list", warnings: [] }),
+    queryRecords: async (_connector: string, stream: string, opts: Omit<(typeof childListReads)[number], "stream">) => {
+      const { connectionId, filter, limit, order } = opts;
+      childListReads.push({ stream, connectionId, filter, limit, order });
+      const rows = children.filter(row => row.data.account_id === filter?.account_id);
+      if (order === "desc") rows.reverse();
+      return { data: rows.slice(0, limit), has_more: rows.length > (limit ?? rows.length), object: "list", warnings: [] };
+    },
   },
 });
 
@@ -89,4 +107,31 @@ test("the account shows a child row linked to its exact transaction, with name, 
   assert.match(row, /Sample Books/);
   assert.match(row, /class="rr-g-record-figure">34\.95</);
   assert.match(row, /Sep\u00a014/);
+});
+
+test("the linked preview shows the newest five timed children and All opens that order", async (t) => {
+  const prior = children;
+  t.after(() => { children = prior; });
+  children = Array.from({ length: 7 }, (_, index) => {
+    const id = `sample-${index + 1}`;
+    return { ...transaction, id, data: { ...transaction.data, id, posted: `2026-09-0${index + 1}` } };
+  });
+  const renderedOrder = (html: string) => [...html.matchAll(/href="\/data-sources\/cin_fixture\/transactions\/(sample-\d)"/g)].map(match => match[1]);
+  requestedExpansions.length = 0;
+  childListReads.length = 0;
+  const html = await render("accounts", account.id);
+  assert.deepEqual(renderedOrder(html), ["sample-7", "sample-6", "sample-5", "sample-4", "sample-3"]);
+  assert.match(html, /href="\/data-sources\/cin_fixture\/transactions\?filter\[account_id\]=account-1&amp;order=desc"[^>]*>[\s\S]*?All/);
+  assert.deepEqual(requestedExpansions, [[]]);
+  assert.deepEqual(childListReads, [{ stream: "transactions", connectionId: "cin_fixture", filter: { account_id: "account-1" }, limit: 5, order: "desc" }]);
+
+  timed = false;
+  t.after(() => { timed = true; });
+  requestedExpansions.length = 0;
+  childListReads.length = 0;
+  const untimed = await render("accounts", account.id);
+  assert.deepEqual(renderedOrder(untimed), ["sample-1", "sample-2", "sample-3", "sample-4", "sample-5"]);
+  assert.match(untimed, /href="\/data-sources\/cin_fixture\/transactions\?filter\[account_id\]=account-1"[^>]*>[\s\S]*?All 7/);
+  assert.deepEqual(requestedExpansions, [["transactions"]]);
+  assert.deepEqual(childListReads, []);
 });
