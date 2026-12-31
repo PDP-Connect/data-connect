@@ -597,7 +597,7 @@ test("SQLite in-progress filter lists leased runs and agrees with the shown stat
 function countEventVisits(): () => number {
   const db = getDb();
   let visits = 0;
-  db.function("visit_event", {}, (_id) => {
+  db.function("visit_event", { varargs: true }, () => {
     visits++;
     return 1;
   });
