@@ -2251,15 +2251,14 @@ test("an optional extra is added or changed on the source's page, never called a
   for (const [saved, words, sourceBindingKind] of [[false, "Add invented backup", null], [false, "Add invented backup", "browser_collector"], [true, "Change invented backup", "browser_collector"], [true, "Change invented backup", null]] as const) {
     const model = { ...base, manifest, sourceBindingKind, optionalExtra: { label: capture.label, reason: "It brings the older invented records.", saved } };
     const dom = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null })));
-    const row = [...dom.window.document.querySelectorAll('a[href*="/connect/static-secret/"]')].find((link) => link.textContent?.includes(words));
-    assert.ok(row, `${words} is offered`);
-    // Not added yet: beside the records, with the reason. Saved: a setting, below "What to keep".
-    assert.match(row.textContent ?? "", saved ? /Stored encrypted on your server\. Used only for this data source\./ : /It brings the older invented records\./);
+    const rows = [...dom.window.document.querySelectorAll('a[href*="/connect/static-secret/"]')].filter((link) => link.textContent?.includes(words));
+    // Always a setting under Manage; not added yet, it stands beside the records too. Each gives the reason until it is saved.
+    assert.equal(rows.length, saved ? 1 : 2, `${words} is offered where people look for it`);
+    for (const row of rows) assert.match(row.textContent ?? "", saved ? /Stored encrypted on your server\. Used only for this data source\./ : /It brings the older invented records\./);
     const manage = [...dom.window.document.querySelectorAll("h2, h3")].find((heading) => heading.textContent === "Manage");
     assert.ok(manage);
-    const after = Boolean(manage.compareDocumentPosition(row) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
-    assert.equal(after, saved);
-    assert.equal(dom.window.document.querySelectorAll('[data-row="add-extra"], [data-row="replace-sign-in"]').length, 1, "offered once");
+    const underManage = rows.map((row) => Boolean(manage.compareDocumentPosition(row) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING));
+    assert.deepEqual(underManage, saved ? [true] : [false, true]);
     assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Enter the key again|Replace the saved/);
     assert.match(dom.window.document.body.textContent ?? "", /Your records and sign-in are kept while it runs\./);
   }

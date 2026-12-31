@@ -25,6 +25,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { declaredRecordIdentityGeneration } from "../record-identity-generation.ts";
 import { crashPoint } from "../crash-point.ts";
+import { withoutAppReadScope } from "../app-read-scope.ts";
 import { currentConnectorInstallId } from "../connector-id-rename-migration.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "../storage-generation.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
@@ -1520,7 +1521,8 @@ export function createConnectorInstallService(options: {
   };
   const refreshCatalog = async (requireFresh = false, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
     const generation = currentStorageGeneration();
-    const refresh = catalogRefresh ?? loadCatalog(requireFresh, bounded, signal).then(
+    // Every reader shares the refresh and the warmup, so an app that leaves must not end them.
+    const refresh = catalogRefresh ?? withoutAppReadScope(() => loadCatalog(requireFresh, bounded, signal)).then(
       (view) => {
         if (view.fresh) {
           verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
@@ -1596,7 +1598,7 @@ export function createConnectorInstallService(options: {
   const displayCatalogView = async (options?: { retainUntilObserved?: boolean; retryToken?: string }): Promise<ConnectorCatalogView> => {
     const generation = currentStorageGeneration();
     if (displayCatalog?.generation !== generation) {
-      displayWarmup ??= (async () => {
+      displayWarmup ??= withoutAppReadScope(async () => {
         const mark = await store.getCatalogHighWater();
         const kept = keptWithinHighWater(readCatalogSnapshotFile(dataDir), mark);
         if (kept && currentStorageGeneration() === generation && displayCatalog?.generation !== generation) {
@@ -1606,7 +1608,7 @@ export function createConnectorInstallService(options: {
             refreshAt: 0,
           };
         }
-      })().finally(() => { displayWarmup = undefined; });
+      }).finally(() => { displayWarmup = undefined; });
       await displayWarmup;
     }
     const cached = displayCatalog;

@@ -18,6 +18,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
@@ -41,7 +42,7 @@ import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunSettings } from "../server/connector-run-config.ts";
-import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
+import { blobUploadMaxBytes, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { subMillisecondDigits } from "../server/record-filters.ts";
 import { encodeKey } from "../server/records.ts";
@@ -747,6 +748,8 @@ export interface RuntimeRunConnectorOptions {
   staticSecretEnv?: Record<string, string> | null;
   /** The run received a stored upload. This does not attest that it read the files. */
   usesUploadedFiles?: boolean;
+  /** This run is reading an upload submitted for acceptance, including a retry. */
+  readsSubmittedFiles?: boolean;
   /**
    * Cross-invocation STREAM_EVIDENCE duplicate-registry store override for
    * tests and integration seams. Defaults to
@@ -3166,6 +3169,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // See add-static-secret-owner-connect-primitive design Decision 5.
     staticSecretEnv = null,
     usesUploadedFiles = false,
+    readsSubmittedFiles = false,
     triggerKind = null,
     automationMode = null,
     // Optional owner-cancel signal. The controller passes one AbortSignal per
@@ -3420,6 +3424,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           // credential from PDPP_OWNER_TOKEN. They get the same run-scoped
           // credential under that name, never the owner bearer.
           ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
+          PDPP_BLOB_UPLOAD_MAX_BYTES: String(blobUploadMaxBytes()),
           PDPP_RS_URL: rsUrl,
           ...streamingRegistrationEnv,
           ...browserSurfaceLaunchEnv,
@@ -3999,6 +4004,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let cancelledBySystem = false;
   const cancelTerminalReason = (): "owner_cancel_forced" | "owner_cancelled" | "system_cancelled" =>
     cancelledBySystem ? "system_cancelled" : ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+  const blobStop = new AbortController();
   const terminalStopRequested = (): boolean => ownerCancelRequested || runTimedOut;
   const knownGaps: Record<string, unknown>[] = [];
   // Streams whose batch ingest was rejected as not_found for a stream the runtime
@@ -4021,7 +4027,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // continuation. The owning checkpoint must stay put for the next run to
   // replay them. `stream: null` is a skip that named no stream.
   const skipOmissions: ReportedOmission[] = [];
-  let namedFileRefusal = false;
+  let uploadedFileRefusal: "named" | "unnamed" | null = null;
   // Streams whose SKIP_RESULT carried a runtime continuation: this run stopped at its limit and more is waiting.
   // `null` is a continuation that named no stream.
   const continuedStreams = new Set<string | null>();
@@ -4430,6 +4436,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       persist_state: persistState,
       records_emitted: recordsEmitted,
       ...buildIngestAccountingFields(),
+      // The file receipt counts records saved. Ingest also accepts unchanged copies.
+      ...(usesUploadedFiles && recordsApplied !== null ? { records_applied: recordsApplied } : {}),
       source: runSource,
       state_streams_committed: stateStreamsCommitted,
       state_streams_staged: stateStreamsStaged,
@@ -4957,7 +4965,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     let requests = 0;
     for (;;) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's status and wait out its backoff before the next.
-      response = await fetchWithNetworkRetry(
+      response = await fetchWithRetry(
         url,
         {
           body: ndjson,
@@ -5117,16 +5125,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     url.searchParams.set("stream", blob.stream);
     url.searchParams.set("record_key", encodeKey(blob.key));
     url.searchParams.set("mime_type", blob.mimeType);
-    const response = await fetchWithNetworkRetry(
+    const response = await fetchWithRetry(
       url.toString(),
       {
         body: blob.bytes,
         headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/octet-stream" },
         method: "POST",
-        signal: cancelSignal ?? null,
+        signal: blobStop.signal,
       },
       blob.stream,
-      "ingest_retry"
+      "blob_upload"
     );
     const bodyText = await response.text().catch(() => "");
     if (!response.ok) {
@@ -5409,50 +5417,48 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     );
   }
 
-  /**
-   * `fetch()` with a bounded retry against a network-level throw only (no
-   * response ever arrived) — the same failure class {@link postIngestBatchWithRetry}
-   * now retries, applied here because {@link commitState}'s PUT had none:
-   * before this existed, a bare `TypeError: fetch failed` on the STATE commit
-   * was uncaught, killing the run with `terminal_reason: runtime_error` after
-   * every record had already been durably accepted, and leaving the
-   * checkpoint `not_staged` for a run whose connector never got a chance to
-   * retry. An HTTP status the response DID carry is left to the caller, same
-   * division of responsibility as the ingest path.
-   */
-  async function fetchWithNetworkRetry(
+  // Network failures share one attempt budget with busy answers for buffered attachments.
+  // Ingest handles its own HTTP policy. State commits pass HTTP errors back to the caller.
+  async function fetchWithRetry(
     url: string,
     init: RequestInit,
     stream: string,
-    progressType: "ingest_retry" | "state_commit_retry"
+    operation: "ingest_retry" | "state_commit_retry" | "blob_upload"
   ): Promise<Response> {
     const maxAttempts = Math.max(1, ingestRetryPolicy.maxAttempts);
+    const isBlob = operation === "blob_upload";
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      let response: Response | undefined;
+      if (isBlob) blobStop.signal.throwIfAborted();
       try {
-        // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's failure before the next.
-        return await fetch(url, init);
+        // biome-ignore lint/performance/noAwaitInLoops: attempts must run in order.
+        response = await fetch(url, init);
       } catch (error) {
         if (attempt >= maxAttempts || !isRetryableFetchError(error) || terminalStopRequested()) {
           throw error;
         }
-        const delayMs = nextIngestRetryDelayMs({
-          attempt,
-          policy: ingestRetryPolicy,
-          random: ingestRetryRandom,
-          retryAfterMs: null,
-        });
-        onProgress({
-          attempt,
-          delay_ms: delayMs,
-          max_attempts: maxAttempts,
-          status: null,
-          stream,
-          type: progressType,
-        });
-        await ingestRetrySleep(delayMs);
       }
+      if (response) {
+        if (!isBlob || response.status !== 503 || attempt >= maxAttempts || terminalStopRequested()) return response;
+        await response.body?.cancel().catch(() => undefined);
+      }
+      const delayMs = nextIngestRetryDelayMs({
+        attempt,
+        policy: ingestRetryPolicy,
+        random: ingestRetryRandom,
+        retryAfterMs: response ? parseIngestRetryAfterMs(response.headers.get("retry-after")) : null,
+      });
+      onProgress({
+        attempt,
+        delay_ms: delayMs,
+        max_attempts: maxAttempts,
+        status: response?.status ?? null,
+        stream,
+        type: isBlob ? "ingest_retry" : operation,
+      });
+      await (isBlob ? wait(delayMs, undefined, { signal: blobStop.signal }) : ingestRetrySleep(delayMs));
     }
-    throw new Error("unreachable: fetchWithNetworkRetry loop exited without returning or throwing");
+    throw new Error("unreachable: fetchWithRetry loop exited without returning or throwing");
   }
 
   // Process a STATE message: persist to RS
@@ -5467,7 +5473,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
     const url = stateUrl.toString();
     try {
-      const resp = await fetchWithNetworkRetry(
+      const resp = await fetchWithRetry(
         url,
         {
           body: JSON.stringify({ state: { [stream]: cursor } }),
@@ -5679,6 +5685,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           return;
         }
         runTimedOut = true;
+        blobStop.abort();
         runtimeTimeoutReason = "assistance_timed_out";
         onProgress({
           assistance_request_id: assistanceRequestId,
@@ -5701,6 +5708,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (terminalEventRecorded || terminalStopRequested()) {
         return;
       }
+      blobStop.abort();
       runTimedOut = cancelSignal?.reason === "run_timed_out";
       if (!runTimedOut && ownerCancelSealed) {
         // The owner record is already being stored, so the run's outcome is
@@ -5763,6 +5771,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return;
       }
       cleanedUp = true;
+      blobStop.abort();
       clearTerminateTimer();
       clearAllAssistanceTimeouts();
       // Unconditional, swallows its own errors: a failed temp-file unlink must
@@ -7065,7 +7074,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         continuedStreams.add(skipStream);
       }
       const fileDetailsRefused = usesUploadedFiles && msg.reason === FILE_DETAILS_INVALID;
-      namedFileRefusal ||= fileDetailsRefused && skipStream !== null;
+      if (fileDetailsRefused && uploadedFileRefusal !== "unnamed") {
+        uploadedFileRefusal = skipStream === null ? "unnamed" : "named";
+      }
       if (!fileDetailsRefused) dailyReadVeto ||= observationVetoesDailyRead(msg);
       const gap = buildKnownGap({
         boundaryClaim: msg.boundary_claim ?? null,
@@ -7090,7 +7101,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // skip without a continuation is an omission.
       if (msg.reason === "stream_collection_failed") {
         skipOmissions.push({ source: "stream_collection_failed", stream: skipStream });
-      } else if (continuation === null && (!fileDetailsRefused || skipStream !== null)) {
+      } else if (continuation === null || fileDetailsRefused) {
         skipOmissions.push({ source: "retryable_skip", stream: skipStream });
       }
       if (!fileDetailsRefused) appendKnownGap(gap);
@@ -7833,13 +7844,21 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const terminalStatus = effectiveDoneStatus(done.status);
       finalStatus = terminalStatus;
       const isCertifiedStreamCollectionFailure =
-        done.status === "failed" &&
+        terminalStatus === "failed" &&
         done.error?.code === "stream_collection_failed" &&
         streamCollectionFailedStreams.size > 0;
-      const isScopedFileFailure = terminalStatus === "failed" && usesUploadedFiles &&
-        done.error?.code === FILE_DETAILS_INVALID && namedFileRefusal;
+      const isScopedFileFailure =
+        terminalStatus === "failed" &&
+        done.error?.code === FILE_DETAILS_INVALID &&
+        uploadedFileRefusal === "named";
+      // A submission advances the source's place only when the run accepts it.
+      // For files already in use, a named refusal withholds its owning checkpoints.
+      const completed = terminalStatus === "succeeded";
+      const mayCommitCheckpoints = readsSubmittedFiles
+        ? completed && uploadedFileRefusal === null
+        : uploadedFileRefusal !== "unnamed" && (completed || isCertifiedStreamCollectionFailure || isScopedFileFailure);
 
-      if (persistState && (terminalStatus === "succeeded" || isCertifiedStreamCollectionFailure || isScopedFileFailure)) {
+      if (persistState && mayCommitCheckpoints) {
         // A failed DONE is normally a global failure: the run's state map is
         // unproven and nothing commits (the outer condition excludes every
         // other failed/cancelled/crashed/protocol-mismatched close). The one
@@ -7849,8 +7868,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         // least one in-scope SKIP_RESULT{reason:"stream_collection_failed"}
         // naming the failed stream(s). A DONE claiming this code with zero
         // matching SKIP_RESULT is not certified and falls through to the
-        // fail-closed default. File refusal uses the same evidence: the run
-        // received an upload, and SKIP_RESULT names the stream that read it.
+        // fail-closed default.
         //
         // Either way, decideCheckpointCommits says which staged cursors may
         // move; this block only applies that decision. Coverage reasons become

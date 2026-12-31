@@ -11,6 +11,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import type { StagedBlob } from "./stores/blob-pieces.ts";
 import { frozenSortField, orderedByGrant, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
@@ -4529,12 +4530,15 @@ export async function postgresListStreams(
 export function postgresDeleteAllRecords(
   scope: SystemScope,
   storageTarget: StorageTarget,
-  stream: string
+  stream: string,
+  deleteFiles?: (client: PoolClient) => Promise<void>
 ): Promise<number> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
   return withPostgresTransaction(
     async (client) => {
+      // The file reclaim takes its turn before this transaction locks any records.
+      await deleteFiles?.(client);
       const countResult = await client.query(
         `SELECT COUNT(*)::int AS count FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE`,
@@ -4604,8 +4608,8 @@ async function advancePostgresRecordResetGenerationForStreams(
  * version_counter, and the lexical/semantic search tables scoped to that
  * stream. Mirrors the SQLite per-stream delete shape, which clears the
  * core record tables and lets the outer caller decide whether to also drop
- * blob_bindings (per-stream owner reset does not; per-connector
- * invalidation does).
+ * blob_bindings (an owner reset does this in the same transaction,
+ * connector invalidation in a separate recovery step).
  *
  * The pg pool's prepared-statement protocol rejects multi-statement
  * parameterized queries, so each DELETE is its own statement. The caller
@@ -4659,7 +4663,7 @@ interface BlobPersistArgs {
   connectorId: string;
   connectorInstanceId?: string | null;
   coordinatorOwnership?: ConnectorInstanceWriteOwnership | null;
-  data: Buffer | Uint8Array;
+  data: Buffer | Uint8Array | StagedBlob;
   jsonPath?: string;
   mimeType: string;
   recordKey: string;
@@ -4733,10 +4737,10 @@ async function postgresPersistContentAddressedBlobWithinFence({
   applyRetainedSize,
 }: Omit<BlobPersistArgs, "coordinatorOwnership">): Promise<BlobPersistResult> {
   const effectiveConnectorInstanceId = connectorInstanceId || resolveStorageConnectorInstanceId(null, connectorId);
-  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const bytes = data instanceof Uint8Array ? data : null;
+  const sha256 = data instanceof Uint8Array ? createHash("sha256").update(data).digest("hex") : data.sha256;
   const blobId = `blob_sha256_${sha256}`;
-  const sizeBytes = bytes.byteLength;
+  const sizeBytes = data instanceof Uint8Array ? data.byteLength : data.sizeBytes;
 
   const row = await withPostgresTransaction(
     async (client) => {
@@ -4772,6 +4776,13 @@ async function postgresPersistContentAddressedBlobWithinFence({
        ON CONFLICT (blob_id) DO NOTHING`,
         [blobId, connectorId, effectiveConnectorInstanceId, stream, recordKey, mimeType, sizeBytes, sha256, bytes]
       );
+      if (blobInsert.rowCount && !(data instanceof Uint8Array)) {
+        const published = await client.query(
+          "UPDATE blob_uploads SET blob_id = $1, writer_until = 0 WHERE upload_id = $2 AND blob_id IS NULL AND writer_until > 0",
+          [blobId, data.uploadId]
+        );
+        if (published.rowCount !== 1) throw new Error("Missing staged file");
+      }
       const stored = await client.query("SELECT blob_id, mime_type, size_bytes, sha256 FROM blobs WHERE blob_id = $1", [
         blobId,
       ]);
@@ -4853,7 +4864,9 @@ async function postgresPersistContentAddressedBlobWithinFence({
 
 export async function postgresLoadContentAddressedBlob(blobId: string): Promise<PgRow | null> {
   const result = await postgresQuery(
-    `SELECT blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data
+    `SELECT blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256,
+            CASE WHEN size_bytes <= 8388608 THEN data END AS data,
+            (SELECT upload_id FROM blob_uploads WHERE blob_id = blobs.blob_id) AS upload_id
      FROM blobs
      WHERE blob_id = $1`,
     [blobId]

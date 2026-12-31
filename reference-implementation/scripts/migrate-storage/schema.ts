@@ -114,6 +114,8 @@ const TABLE_ORDER = [
   "version_counter",
   "connector_deletion_peaks",
   "blobs",
+  "blob_uploads",
+  "blob_pieces",
   "blob_bindings",
   "records",
   "record_changes",

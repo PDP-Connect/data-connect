@@ -46,7 +46,7 @@ test("assistance timeout gaps are owner/session-recoverable, not maintainer-code
 // ─── generic run_failed gap shadowed by a competing owner-interaction gap ──
 //
 // Fixture mirrors the exact production known_gaps shape read live off
-// cin_8997c14400adc5ddba7b36a8 (H-E-B, 2026-08-28): the runtime's generic
+// cin_3c7b220576ad96fff0cd7aab (H-E-B, 2026-08-28): the runtime's generic
 // `run_failed` terminal wrapper (message `heb_login_unexpected_ui`,
 // recovery_hint.action "unknown") shares the run with a specific
 // `interaction_required`/`manual_action_required` gap describing the SAME
@@ -172,7 +172,7 @@ test("control: a non-run_failed kind carrying a generic reason is never shadowed
 // ─── isProvenUnfillableGap / isStreamFullyUnfillableAccounted ─────────────────
 //
 // Fixtures below mirror the exact durable row shapes verified against
-// production `connector_detail_gaps` for cin_12407c1afb78d56848fe0b20 (Gmail):
+// production `connector_detail_gaps` for cin_885a4c5ca22a4afd945711aa (Gmail):
 // 32 terminal `too_large` rows all carry `last_error.message` in the
 // `AttachmentTooLargeError` wire format; the 5 terminal `temporary_unavailable`
 // rows carry NO `last_error` at all (37+/117 attempts, no recorded evidence).

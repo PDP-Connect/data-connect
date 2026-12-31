@@ -8,6 +8,7 @@ import {
 } from "./pairwise-identity.ts";
 import type { ResponseRecord } from "./records.ts";
 import { blobFetchUrl } from "./blob-fetch-url.ts";
+import { APP_READ_BUSY_CODE, appReadBusyError } from "./app-read-scope.ts";
 
 type IdentityError = Error & { code: string; param?: string };
 
@@ -328,9 +329,11 @@ const MANIFEST_INVALID =
 export function safePairwiseDetailError(value: unknown): Error & {
 	code: string;
 	param?: string;
+	retry_after_seconds?: number;
 } {
 	const source = value as { code?: unknown; param?: unknown } | null;
 	const code = typeof source?.code === "string" ? source.code : "";
+	if (code === APP_READ_BUSY_CODE) return appReadBusyError();
 	const param =
 		code === "invalid_request" &&
 		typeof source?.param === "string" &&
@@ -416,6 +419,7 @@ const WINDOW_RULE = /^(?:offset_chars|limit_chars|(?:before|after)_chars|before_
 export function safePairwiseFieldWindowError(value: unknown): Error & {
 	code: string;
 	param?: string;
+	retry_after_seconds?: number;
 } {
 	const source = value as { code?: unknown; param?: unknown } | null;
 	const code = typeof source?.code === "string" ? source.code : "";

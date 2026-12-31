@@ -96,12 +96,12 @@ test("buildCompleteStreamHref preserves server-supported sort order", () => {
 
 test("buildRecordDetailHref builds the record-detail route from clean path segments (no sort query)", () => {
   const href = buildRecordDetailHref("/data-sources", {
-    connectionId: "cin_bc1efca69a1c386d610f0924",
+    connectionId: "cin_924ea7714c406cefb4196058",
     connectorId: "usaa",
     recordId: "d495b98f5bfe6ce1ae10c465aeb607b5",
     stream: "transactions",
   });
-  assert.equal(href, "/data-sources/cin_bc1efca69a1c386d610f0924/transactions/d495b98f5bfe6ce1ae10c465aeb607b5");
+  assert.equal(href, "/data-sources/cin_924ea7714c406cefb4196058/transactions/d495b98f5bfe6ce1ae10c465aeb607b5");
 });
 
 test("buildRecordDetailHref reproduce-the-bug: no query string, record key is the FINAL path segment", () => {

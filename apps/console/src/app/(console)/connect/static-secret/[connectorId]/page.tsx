@@ -78,6 +78,7 @@ export default async function StaticSecretConnectPage({
             setup={setup.file_upload}
             skip={createStaticSecretConnectionAction}
             skipDraft={replaceStaticSecretCredentialAction}
+            sourceName={context.displayName}
           />
         ) : undefined}
         helpUrl={setup.credential_capture.fields.find((field) => field.help_url)?.help_url ?? null}

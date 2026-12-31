@@ -12,6 +12,8 @@ import {
 } from "pdpp-reference-implementation/manual-upload-limits";
 import { useEffect, useRef, useState } from "react";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
+import { continueAfterLostConnection, keepScreenOn } from "./continue-upload.ts";
+import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-copy.ts";
 
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
 
@@ -25,7 +27,7 @@ interface FileProgress {
 
 export interface UploadChoice { readonly file: File; readonly archive?: true }
 
-interface Upload {
+export interface Upload {
   readonly files: readonly FileProgress[];
   readonly folder?: {
     readonly file_count: number;
@@ -72,7 +74,7 @@ function endpoint(connection: string) {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init });
   const value = await response.json().catch(() => null);
-  if (!response.ok || value === null) throw new UploadRequestError(value?.error?.code, value?.error?.message);
+  if (!response.ok || value === null) throw new UploadRequestError(value?.error?.code ?? (response.status >= 502 ? "server_away" : undefined), value?.error?.message);
   return value as T;
 }
 
@@ -125,17 +127,23 @@ export async function identifyFiles(files: readonly UploadChoice[], signal?: Abo
 }
 
 function chunk(url: string, query: string, body: BodyInit, signal: AbortSignal) {
-  return request<Upload>(`${url}/chunk?${query}`, { body, headers: { "content-type": STREAM_TYPE }, method: "POST", signal });
+  return continueAfterLostConnection({
+    send: () => request<Upload>(`${url}/chunk?${query}`, { body, headers: { "content-type": STREAM_TYPE }, method: "POST", signal }),
+    read: () => request<Upload>(url, { signal }),
+    signal,
+  });
 }
 
-export function useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes }: {
+export function useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes, sourceName }: {
   connectionId?: string | undefined;
   connectorId: string;
   displayName?: string | undefined;
   maxFileBytes: number | null;
+  sourceName?: string | undefined;
 }) {
   const [connection, setConnection] = useState(connectionId);
   const [upload, setUpload] = useState<Upload | null>(null);
+  const [otherSync, setOtherSync] = useState(false);
   const [busy, setBusy] = useState(false);
   const [current, setCurrent] = useState<Upload | null>(null);
   const [earlier, setEarlier] = useState<readonly Upload[]>([]);
@@ -180,6 +188,10 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     setLoadAttempt((attempt) => attempt + 1);
   }
 
+  // A phone that goes to sleep stops the upload, and a large folder takes longer than its screen stays on.
+  const working = checking || sending;
+  useEffect(() => (working ? keepScreenOn() : undefined), [working]);
+
   const uploadId = upload?.id;
   const ready = [current, upload].find((receipt) => receipt?.state === "ready");
   const readyId = ready?.id;
@@ -206,6 +218,12 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     setStoredBytes(result.stored_bytes);
     setRunId((result.current?.state === "ready" ? result.current.run_id : null) ?? result.upload?.run_id ?? null);
     setPaused(result.status === "paused");
+  }
+
+  function showStartError(caught: unknown) {
+    const code = caught instanceof UploadRequestError ? caught.code : undefined;
+    setOtherSync(otherSyncInTheWay(code));
+    setError(fileUploadSyncStartError(code, sourceName));
   }
 
   async function startSync(id: string, sourceUploadId: string) {
@@ -372,7 +390,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       if (snapshot) applySnapshot(snapshot);
       if (result.status !== "paused") {
         try { await startSync(id, result.upload.id); }
-        catch { setError("The files were saved. The sync couldn’t start. Try again."); }
+        catch (caught) { showStartError(caught); }
       }
       return true;
     } catch (caught) {
@@ -413,7 +431,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       }
       await startSync(connection, target.id);
     }
-    catch { setError("The files were saved. The sync couldn’t start. Try again."); }
+    catch (caught) { showStartError(caught); }
     finally { setBusy(false); }
   }
 
@@ -450,5 +468,5 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  return { busy: busy || loading || cancelling, sending, showResult, checking, current, earlier, storedBytes, connection, error, loading, loadFailed, paused, ready, runId, retryLoad, submit, syncSaved, updateReceipt, upload };
+  return { busy: busy || loading || cancelling, sending, showResult, checking, current, earlier, storedBytes, connection, error, loading, loadFailed, otherSync, paused, ready, runId, retryLoad, submit, syncSaved, updateReceipt, upload };
 }

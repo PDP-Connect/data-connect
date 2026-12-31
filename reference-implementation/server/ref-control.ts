@@ -3719,7 +3719,7 @@ function hasSucceededWithinStalenessWindow(
  * age the proof against and keep their computed freshness unchanged.
  *
  * THE CRY-WOLF GUARD (live defect 2026-08-26). `apple_contacts`
- * (`cin_d344ba53d6d95c7dd343393d`) ran SUCCEEDED four times on 2026-08-26 and
+ * (`cin_bdec2f6aff86505009582452`) ran SUCCEEDED four times on 2026-08-26 and
  * rendered "Needs refresh · Last refreshed yesterday. Refreshes on schedule."
  * Nothing was wrong with it and the owner had nothing to do.
  *
@@ -7512,7 +7512,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // `retained_size_stream`/`retained_size_connection` rows at all, and summing
   // zero rows yields `0` — indistinguishable, at that layer, from a connection
   // that genuinely holds nothing. Two paused manual file-import connections
-  // (google-maps, whatsapp) held 299,248 and 120,042 records with no
+  // (google-maps, whatsapp) held 250,000 and 120,000 records with no
   // retained-size rows, so the sparse sum reported `0` and the owner was told
   // "Holding 0 records." about data they still had.
   //

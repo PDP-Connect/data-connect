@@ -10,7 +10,7 @@
  * takes: `computeConnectionHealth` (production `Fresh`/`not_applicable`
  * derivation) -> `synthesizeRenderedVerdict` (pill label/tone, annotation
  * text, forward statement) -> `deriveOwnerState` (the console work-group
- * resolver). Google Maps Timeline Import and WhatsApp-brennan — both
+ * resolver). Google Maps Timeline Import and WhatsApp chat import — both
  * `source_kind = 'manual'`, zero rows in `run_history`, zero schedule — are
  * the real production rows this proves resolve honestly instead of getting
  * stuck at "Not measured" forever.

@@ -25,6 +25,7 @@
  */
 
 import { getOne, transaction } from "../lib/db.ts";
+import { withoutAppReadScope } from "./app-read-scope.ts";
 import { ConnectorInstanceAdmissionError, ConnectorInstanceStalledError } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
@@ -627,7 +628,8 @@ export function triggerSearchIndexDirtySelfHeal(): void {
   if (searchIndexDirtySelfHealInFlight || searchIndexDirtyAutoReconcileInCooldown()) {
     return;
   }
-  const attempt = runSelfHealAttempt().finally(() => {
+  // Every later search shares this repair, so the app that asked first must not end it by leaving.
+  const attempt = withoutAppReadScope(runSelfHealAttempt).finally(() => {
     if (searchIndexDirtySelfHealInFlight === attempt) {
       searchIndexDirtySelfHealInFlight = null;
     }

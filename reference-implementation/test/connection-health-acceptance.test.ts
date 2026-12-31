@@ -1274,7 +1274,7 @@ test("§10-C control: source_unavailable login outage does NOT manufacture a cre
 });
 
 test("§10-C control: a login-flow stall with a competing manual_action gap does NOT manufacture a credential prompt", () => {
-  // Live evidence: USAA connection cin_a8ec... run_1783787246728 (2026-07-11,
+  // Live evidence: one connection, one run (2026-07-11,
   // read via docker exec pdpp-postgres-1 psql, metadata only). The credential
   // store shows this connection's credential as `status: active`,
   // `rejected_at`/`rejection_reason` both null — never actually rejected. The
@@ -1904,7 +1904,7 @@ test("proof-age anchor: accepted-policy and non-required streams never anchor th
 
 // ─── unfillableAccounted (§10-A) — production Gmail evidence shape ────────────
 //
-// cin_12407c1afb78d56848fe0b20 collects 349,023 records cleanly every run.
+// cin_885a4c5ca22a4afd945711aa collects 349,023 records cleanly every run.
 // Its `attachments` stream carries 37 terminal `connector_detail_gaps` rows:
 // 32 `too_large` (each with a recorded `observed_size_bytes > configured_
 // limit_bytes` in `last_error_json`) and 5 `temporary_unavailable` (37-117

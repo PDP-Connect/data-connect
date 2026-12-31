@@ -23,7 +23,7 @@
       "kind": "sql_scalar",
       "id": "gmail-blank-envelope-damage-frozen",
       "description": "Gmail blank-envelope damaged records must not increase. Measured live 2026-08-21: 8.",
-      "sql": "select count(*) from records where connector_instance_id='cin_12407c1afb78d56848fe0b20' and stream='messages' and record_json->>'from_email' is null and record_json ? 'subject' and record_json->>'subject' is null",
+      "sql": "select count(*) from records where connector_instance_id='cin_885a4c5ca22a4afd945711aa' and stream='messages' and record_json->>'from_email' is null and record_json ? 'subject' and record_json->>'subject' is null",
       "predicate": "must_not_increase",
       "blocking": true
     },
@@ -31,7 +31,7 @@
       "kind": "sql_timestamp",
       "id": "gmail-blank-envelope-damage-timestamp-frozen",
       "description": "The newest blank-envelope record must not advance. Measured live 2026-08-21: 2026-08-21T15:54:44.503Z. A new damaged record would move this even if an old one were deleted, so it catches damage the count alone can hide.",
-      "sql": "select max(emitted_at) from records where connector_instance_id='cin_12407c1afb78d56848fe0b20' and stream='messages' and record_json->>'from_email' is null and record_json ? 'subject' and record_json->>'subject' is null",
+      "sql": "select max(emitted_at) from records where connector_instance_id='cin_885a4c5ca22a4afd945711aa' and stream='messages' and record_json->>'from_email' is null and record_json ? 'subject' and record_json->>'subject' is null",
       "predicate": "must_not_advance",
       "blocking": true
     },
@@ -97,7 +97,7 @@
       "kind": "connector_run",
       "id": "slack-run-succeeds",
       "description": "A Slack run must reach 'succeeded'. This was structurally impossible before the undici fix while every counter looked healthy, which is why a liveness check that exercises the real path is worth its cost. Slack sends no OTP.",
-      "connectionId": "cin_f565a96cb0a114b0a27e9606",
+      "connectionId": "cin_cf004545ace2b0234652d0c0",
       "connectorSlug": "slack",
       "expectStatus": "succeeded",
       "timeoutSeconds": 900,

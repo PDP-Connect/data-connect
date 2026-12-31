@@ -160,7 +160,9 @@ interface CreateAppOptions {
   __startupProfileNameForTest?: "as" | "rs";
   logger?: FastifyBaseLogger;
   refusalBeforeRoute?: RefusalBeforeRoute;
+  withRequestScope?: RequestScope;
 }
+type RequestScope = (request: FastifyRequest, reply: FastifyReply, run: () => Promise<FastifyReply>) => Promise<FastifyReply>;
 type RefusalBeforeRoute = (request: {
   requestId: string;
   requestedVersion: unknown;
@@ -565,9 +567,9 @@ function buildFastify({
     // Keep-alive can leave pooled client sockets stale after a server restart
     // on the same port (tests exercise this pattern; `closeServer()` +
     // `startServer()` on the same port). We respond with `Connection: close`
-    // on every reply below via an `onSend` hook so clients never pool our
-    // sockets. The `keepAliveTimeout` is also set short as belt-and-braces.
-    keepAliveTimeout: 1,
+    // except while streaming a file. Give a slow reader time to finish
+    // consuming the last bytes buffered by its HTTP client.
+    keepAliveTimeout: 60_000,
     loggerInstance,
     // Router-level options moved out of the top-level constructor in Fastify 5
     // (the deprecated location warns FSTDEP022 and is removed in Fastify 6).
@@ -583,9 +585,7 @@ function buildFastify({
     },
   });
 
-  // Force `Connection: close` on every response. See the note above the
-  // Fastify config block. An `onRequest` hook sets it before handlers run so
-  // there's no race with streaming replies.
+  // Close by default. A streamed file below is the one exception.
   fastify.addHook("onRequest", (request, reply, done) => {
     recordReceivedHead(request.raw);
     reply.header("connection", "close");
@@ -632,6 +632,11 @@ function buildFastify({
   // An answer that comes before the whole body did: the sender gets it before the connection ends.
   fastify.addHook("onSend", (request, reply, payload, done) => {
     const { raw } = request;
+    // Closing immediately after writing the last piece can end a paused
+    // reader before it consumes its buffered data (including owner export).
+    if (request.method === "GET" && request.routeOptions.url === "/v1/blobs/:blob_id" && payload instanceof Readable) {
+      reply.removeHeader("connection");
+    }
     const answer = payload ?? "";
     if (raw.complete !== false || !hasBody(raw) || !(typeof answer === "string" || Buffer.isBuffer(answer))) {
       done(null, payload);
@@ -702,7 +707,7 @@ function buildFastify({
     done(null, payload);
   });
 
-  // Binary upload surfaces (currently `POST /v1/blobs`) need exact bytes.
+  // Routes without their own stream parser still receive exact bytes.
   // The wildcard parser is a fallback: exact parsers above and JSON below
   // still own their content types.
   fastify.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => {
@@ -1285,6 +1290,7 @@ function buildRouteOptions({
   checksBeforeBody,
   combinedMiddleware,
   rawForm,
+  withRequestScope,
 }: {
   method: HttpMethod;
   path: string;
@@ -1295,6 +1301,7 @@ function buildRouteOptions({
   checksBeforeBody: readonly ExpressHandler[] | null;
   combinedMiddleware: readonly ExpressHandler[];
   rawForm: boolean;
+  withRequestScope: RequestScope | undefined;
 }): Parameters<FastifyInstance["route"]>[0] {
   const wrappedHandler =
     manifest && isResponseCanary(manifest.id)
@@ -1302,7 +1309,9 @@ function buildRouteOptions({
       : wrapHandler(combinedMiddleware, handler);
 
   const routeOptions: Parameters<FastifyInstance["route"]>[0] = {
-    handler: wrappedHandler,
+    handler: withRequestScope
+      ? (request, reply) => withRequestScope(request, reply, () => wrappedHandler(request, reply))
+      : wrappedHandler,
     method,
     url: normalizePath(path),
   };
@@ -1364,6 +1373,7 @@ function buildRouteOptions({
 export function createApp({
   logger,
   refusalBeforeRoute,
+  withRequestScope,
   __requestValidationAllowlistForTest,
   __startupProfileNameForTest,
 }: CreateAppOptions = {}) {
@@ -1426,7 +1436,8 @@ export function createApp({
       throw new Error(`No handler for ${method} ${path}`);
     }
     const middleware = fns.slice(0, -1);
-    const acceptsLargeBody = bodyLimit !== null && bodyLimit > ORDINARY_REQUEST_MAX_BYTES;
+    const streamsBlob = contractOpId === "uploadBlob";
+    const acceptsLargeBody = streamsBlob || (bodyLimit !== null && bodyLimit > ORDINARY_REQUEST_MAX_BYTES);
     if (acceptsLargeBody && middleware.length === 0) {
       throw new Error(`${method} ${path} accepts a large body, so it must check who is asking`);
     }
@@ -1436,7 +1447,8 @@ export function createApp({
       enforceRequestValidation,
       globalMiddleware,
       manifest,
-      middleware,
+      // The file handler repeats its sender check after consuming the stream.
+      middleware: streamsBlob ? [] : middleware,
     });
     const routeOptions = buildRouteOptions({
       bodyLimit,
@@ -1448,11 +1460,31 @@ export function createApp({
       method,
       path,
       rawForm,
+      withRequestScope,
     });
 
     if (routeProfile) routeProfile.setupMs += performance.now() - setupStartedAt;
     const fastifyRouteStartedAt = routeProfile ? performance.now() : 0;
-    fastify.route(routeOptions);
+    if (streamsBlob) {
+      // Node normally sends 100 immediately. Let the upload route ask for bytes only
+      // after admission, so a sender can retry a busy queue with its source untouched.
+      fastify.server.on("checkContinue", (request, reply) => {
+        if (request.method !== "POST" || request.url?.split("?", 1)[0] !== path) reply.writeContinue();
+        fastify.server.emit("request", request, reply);
+      });
+      // This route accepts any media type as bytes. Leave the other routes' parsers in place.
+      fastify.register(async (uploads) => {
+        uploads.removeAllContentTypeParsers();
+        uploads.addContentTypeParser("*", (request, payload, done) => {
+          // No total duration limit, but a stalled sender cannot keep a writer indefinitely.
+          request.raw.setTimeout(5 * 60_000, () => request.raw.destroy());
+          done(null, payload);
+        });
+        uploads.route(routeOptions);
+      });
+    } else {
+      fastify.route(routeOptions);
+    }
     if (routeProfile) {
       routeProfile.fastifyRouteMs += performance.now() - fastifyRouteStartedAt;
       routeProfile.routeCount += 1;

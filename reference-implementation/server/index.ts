@@ -1,4 +1,5 @@
 import { bearerToken } from "../lib/bearer-token.ts";
+import { startBlobCleanup, type StagedBlob } from "./stores/blob-pieces.ts";
 import { syntaxRefusal } from "./syntax-before-grant.ts";
 import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { CORE_API_VERSION, refusalBeforeCoreRoute, selectsCoreVersion } from "./core-data-operations.ts";
@@ -503,6 +504,7 @@ import {
   retireReplacedBrowserEnrollmentShellsForOwner,
 } from "./ref-control.ts";
 import {
+  CONSOLE_OWNER_CLIENT_ID,
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
   DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS,
   isReservedClientId,
@@ -726,6 +728,7 @@ import {
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
 import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
+import { markResourceAppRead, withResourceRequest } from "./app-read-scope.ts";
 import { FRESH_CONSENT_MESSAGE } from "./auth-middleware.ts";
 import { introspectOncePerScope } from "./request-introspection-scope.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
@@ -3350,7 +3353,7 @@ export function connectionUploads(importBaseDir: string) {
     async runOutcome(source, runId, epoch): Promise<ConnectionUploadOutcome> {
       const terminal = await getRunTerminalEvent(runId, source.ownerSubjectId, source.connectionId);
       if (!terminal) return { state: await launchedOrStarting(source, runId, epoch) ? "running" : "unclaimed" };
-      const tally = terminal.data as { records_accepted?: unknown; connector_error_code?: unknown } | null;
+      const tally = terminal.data as { records_applied?: unknown; records_accepted?: unknown; connector_error_code?: unknown } | null;
       if (tally?.connector_error_code === FILE_DETAILS_INVALID) return { state: "wrong_key" };
 
       // SKIP_RESULT can report a refused input even when the rest of the sync succeeds.
@@ -3367,8 +3370,9 @@ export function connectionUploads(importBaseDir: string) {
       } while (cursor);
       if (terminal.status !== "completed") return { state: "retry_needed" };
       const completedAt = Date.parse(terminal.occurred_at ?? "");
+      const recordsCopied = tally?.records_applied ?? tally?.records_accepted;
       return { state: "accepted", ...(Number.isFinite(completedAt) && { completedAt }),
-        ...(typeof tally?.records_accepted === "number" && { recordsCopied: tally.records_accepted }) };
+        ...(typeof recordsCopied === "number" && { recordsCopied }) };
     },
   });
 }
@@ -4980,7 +4984,7 @@ async function persistContentAddressedBlob({
   stream: string;
   recordKey: string;
   mimeType: string;
-  data: Buffer;
+  data: Buffer | StagedBlob;
 }) {
   return withConnectorInstanceWrite(connectorInstanceId, (ownership) => {
     // The connector-instance existence/status re-check (closing the
@@ -5019,7 +5023,7 @@ async function persistContentAddressedBlobWithinFence({
   stream: string;
   recordKey: string;
   mimeType: string;
-  data: Buffer;
+  data: Buffer | StagedBlob;
   coordinatorOwnership: ConnectorInstanceWriteOwnership;
 }) {
   if (isPostgresStorageBackend()) {
@@ -5046,9 +5050,9 @@ async function persistContentAddressedBlobWithinFence({
     return stored;
   }
 
-  const sha256 = createHash("sha256").update(data).digest("hex");
+  const sha256 = Buffer.isBuffer(data) ? createHash("sha256").update(data).digest("hex") : data.sha256;
   const blobId = `blob_sha256_${sha256}`;
-  const sizeBytes = data.byteLength;
+  const sizeBytes = Buffer.isBuffer(data) ? data.byteLength : data.sizeBytes;
   const stored = transaction(() => {
     // Only the HTTP blob-write route reaches this function (see the
     // docstrings above and on postgresPersistContentAddressedBlob) — every
@@ -5074,8 +5078,13 @@ async function persistContentAddressedBlobWithinFence({
       mimeType,
       sizeBytes,
       sha256,
-      data,
+      // SQLite accepts an integer here. The previous reader rejects it, but serves NULL as an empty file.
+      Buffer.isBuffer(data) ? data : -1,
     ]);
+    if (blobResult.changes && !Buffer.isBuffer(data)) {
+      const published = exec(referenceQueries.blobsPublishUpload, [blobId, data.uploadId]);
+      if (published.changes !== 1) throw new Error("Missing staged file");
+    }
 
     const rawRow = getOne(referenceQueries.blobsGetStoredById, [blobId]);
     const row = rawRow as Record<string, unknown> | null | undefined;
@@ -7386,11 +7395,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
         const source = { connectionId: options.connectorInstanceId, connectorId, ownerSubjectId: options.ownerSubjectId };
         const uploads = connectionUploads(importBaseDir);
         // The source's own Sync now can read the stored files after the owner resumes it.
-        const sourceFileUploadId = options.sourceFileUploadId ?? (options.manualImport ? null : await uploads.pendingForSource(source));
+        const sourceFileUploadId = options.sourceFileUploadId ?? (options.standaloneImport ? null : await uploads.pendingForSource(source));
         if (sourceFileUploadId) {
           const runId = `run_${randomUUID()}`;
           try {
-            return await controller.runNow(connectorId, { ...options, manualImport: true, runId, sourceFileUploadId });
+            return await controller.runNow(connectorId, { ...options, runId, sourceFileUploadId });
           } catch (err) {
             // As with undoManualImportRun, avoid dropping a durably admitted claim.
             await (async () => {
@@ -8490,6 +8499,17 @@ function buildRsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     refusalBeforeRoute: refusalBeforeCoreRoute,
+    withRequestScope(request, reply, run) {
+      const route = request.routeOptions.url;
+      const dataRead = (request.method === "GET" || request.method === "HEAD") && route?.startsWith("/v1/") === true;
+      if (!isPostgresStorageBackend() || !(dataRead || route === "/mcp")) return run();
+      const caller = new AbortController();
+      // A finished answer closes too. Only a caller that left early ends the reads.
+      const disconnect = () => { if (!reply.raw.writableFinished) caller.abort(); };
+      if (reply.raw.destroyed) disconnect();
+      else reply.raw.once("close", disconnect);
+      return withResourceRequest(caller.signal, dataRead, run);
+    },
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "rs" as const } : {}),
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
@@ -8553,7 +8573,13 @@ function buildRsApp(opts: ServerOpts = {}) {
     ...(opts.introspectionFetch ? { fetchImpl: opts.introspectionFetch } : {}),
   });
   const requireToken = (req: ReqLike, res: ResLike, next: () => void) =>
-    requireTokenWithIntrospection(req, res, next, introspectToken);
+    requireTokenWithIntrospection(req, res, () => {
+      const token = req.tokenInfo;
+      if (!(token?.pdpp_token_kind === "owner" && token.client_id === CONSOLE_OWNER_CLIENT_ID)) {
+        markResourceAppRead();
+      }
+      next();
+    }, introspectToken);
   // POST /v1/blobs auth: a live run-scoped upload credential, bound to one
   // connector instance, or else the ordinary owner bearer. The credential is
   // recognised only here; every other route authenticates through
@@ -8584,6 +8610,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     req.tokenInfo = {
       active: true,
       pdpp_token_kind: "run_blob_upload",
+      run_id: binding.runId,
       subject_id: binding.ownerSubjectId,
     };
     next();
@@ -11758,6 +11785,8 @@ async function startServerOwned(
     }
   }
   const stopApplyingDeletions = startApplyingDeletions(recordUpkeepScope);
+  const stopBlobCleanup = startBlobCleanup((err) => logger.warn(describeErrorForLog(err), "file cleanup failed, will retry"));
+  rsServer.once("close", stopBlobCleanup);
   const manualImportCleanup = setInterval(
     () => {
       Promise.all([

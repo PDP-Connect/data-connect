@@ -28,7 +28,7 @@ export const routeScenes = [
   defineScene({
     id: "source-file-upload-setup",
     title: "Add a file and optional folder to a source",
-    pages: [{ expect: "Extra documents · 2 files · 8 B", also: ["Folder (optional)", "Use a ZIP instead"], name: "file-upload-setup", path: cabinetPath,
+    pages: [{ expect: "Extra documents · 2 files · 8 B", also: ["The folder that goes with this file", "On its own it brings nothing.", "Use a ZIP instead"], name: "file-upload-setup", path: cabinetPath,
       file: { name: "example.cabinet", mimeType: "application/octet-stream", text: "A small scene archive" },
       folder: { name: "Extra documents", files: { "first.txt": "two", "second.txt": "notes" } } }],
     steps: [{ as: "import", draft: "cabinet" }],

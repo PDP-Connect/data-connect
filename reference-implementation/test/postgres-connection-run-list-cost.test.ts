@@ -35,7 +35,13 @@ import {
 import { buildConnectorAwareFreshness, getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
+import {
+  closePostgresStorage,
+  initPostgresStorage,
+  postgresQuery,
+  runPostgresRunHistoryIndexMaintenance,
+  withPostgresTransaction,
+} from "../server/postgres-storage.ts";
 import { readRsFreshness } from "../server/rs-freshness.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { learnRunHistoryMissing } from "../server/stores/run-history-freshness-ready.ts";
@@ -230,6 +236,16 @@ test("one connection's runs are found by status without reading its whole histor
       try {
         await seed();
 
+        await t.test("PostgreSQL rejects a null event id and keeps the run intact", async () => {
+          await assert.rejects(postgresQuery("UPDATE spine_events SET event_id = NULL WHERE event_id = 'busy_06000_2'"), {
+            code: "23502",
+            column: "event_id",
+          });
+          const page = await runs(BUSY, { limit: 1 });
+          assert.equal(page.summaries[0]?.id, "busy_06000");
+          assert.equal(page.summaries[0]?.event_count, 2);
+        });
+
         await t.test("owner freshness selects first ended pair rather than a later event", async () => {
           const a="cin_freshness_a", b="cin_freshness_b";
           await postgresQuery(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
@@ -277,6 +293,47 @@ test("one connection's runs are found by status without reading its whole histor
             [["2026-01-01T03:20:00.000Z",Number(own.rows[0]?.event_seq)]]);
         });
 
+        await t.test("stream freshness reads the events of a page once for its times and scope", async () => {
+          await postgresQuery(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, started_at, completed_at, actor_type)
+            SELECT run_id, connector_instance_id, source_id, '{}'::jsonb, status, occurred_at, occurred_at, 'runtime'
+            FROM spine_events WHERE connector_instance_id = $1 AND event_type = 'run.completed'`, [BUSY]);
+          await runPostgresRunHistoryIndexMaintenance();
+          await postgresQuery("ANALYZE run_history");
+          const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
+          const filters = { connectorInstanceId: BUSY, sourceId: CONNECTOR, sourceKind: "connector", status: "succeeded" };
+          const limit = 50;
+          const [read] = await capture("FROM run_history", async () => {
+            const page = await postgresOwnerFreshnessRuns(person, filters, limit);
+            assert.equal(page?.length, limit);
+            assert.equal(page[0]?.run_id, "busy_06000");
+            assert.deepEqual(page[0]?.run_scope, [{ name: STREAM }]);
+          });
+          assert.ok(read);
+          interface Plan {
+            "Relation Name"?: string;
+            "Actual Rows": number;
+            "Actual Loops": number;
+            "Rows Removed by Filter"?: number;
+            Plans?: Plan[];
+          }
+          const plan = await withPostgresTransaction(async (client) => {
+            await client.query("SET LOCAL jit = off");
+            const result = await client.query<{ "QUERY PLAN": { Plan: Plan }[] }>(
+              `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ${read.text}`, read.params
+            );
+            return result.rows[0]?.["QUERY PLAN"][0]?.Plan;
+          });
+          assert.ok(plan);
+          function rowsRead(node: Plan, table: string): number {
+            const rows = node["Relation Name"] === table ? (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"] : 0;
+            return rows + (node.Plans ?? []).reduce((n, child) => n + rowsRead(child, table), 0);
+          }
+          assert.equal(rowsRead(plan, "run_history"), limit);
+          const visited = rowsRead(plan, "spine_events");
+          // One existence check plus the start and end per run. Separate scans for each timestamp read seven.
+          assert.ok(visited >= 2 * limit && visited <= 3 * limit, `read ${visited} event rows for ${limit} runs`);
+        });
+
         await t.test("a status the connection never had is answered by the first page", async () => {
           const page = await runs(BUSY, { limit: 5, status: "cancelled" });
           assert.deepEqual(page.summaries, []);
@@ -310,7 +367,8 @@ test("one connection's runs are found by status without reading its whole histor
             assert.equal(page.summaries.length, MIXED_ENDS.length);
           });
           assert.equal(sent.length, 1);
-          assert.deepEqual([...(sent[0]?.params[0] as string[])].sort(), ["mixed_015", "mixed_018"]);
+          assert.ok(sent[0]);
+          assert.deepEqual([...(sent[0].params[0] as string[])].sort(), ["mixed_015", "mixed_018"]);
         });
 
         await t.test("a page after a cursor decides the owner once, and only the owner gets it", async () => {

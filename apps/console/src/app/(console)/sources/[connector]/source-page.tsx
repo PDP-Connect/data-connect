@@ -971,7 +971,7 @@ export function ConnectorPageView({
       optionalExtra.unfinishedFile && `Unfinished upload: ${optionalExtra.unfinishedFile}.`,
     ].filter(Boolean).join(" ") || extraCopy.storage,
   } : null;
-  // An extra nobody added yet is offered beside the records it would add to; a saved one is a setting, under Manage.
+  // An extra is a setting, always under Manage. One nobody added yet is offered beside the records it would add to as well.
   const offerExtraEarly = optionalExtra?.saved === false && !neverConnected && !archived && !revoked && !setupFailed;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const primaryActionSurface = connectionPrimaryAction?.surface?.kind ?? null;
@@ -1161,7 +1161,7 @@ export function ConnectorPageView({
               typeName={serviceName}
             /> : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} language={language} /> : null}
-            {offerExtraEarly ? null : <CredentialRepairLinks
+            <CredentialRepairLinks
               revoked={revoked}
               setupFailed={setupFailed || archived}
               storedCredentialUpdateHref={credentialUpdateHref}
@@ -1170,7 +1170,7 @@ export function ConnectorPageView({
               label={sourceStatus.action?.kind === "repair_sign_in" ? sourceStatus.action.label : savedSecretUpdateLabel(manifestCredentialKind(manifest))}
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
               extra={extraLink}
-            />}
+            />
             {!neverConnected && !revoked && !archived ? addAnotherAccountAction : null}
             {!restoring && (hasSynced || (deviceSource && !running)) ? <ConnectionDangerZone
               section="manage"

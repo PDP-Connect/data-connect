@@ -29,6 +29,7 @@
 // the routes touch is injected via `MountRsMutationContext` so the adapter never
 // reaches back into the `buildRsApp` closure or speaks SQL directly.
 
+import { BlobUploadRefusal, type StagedBlob, withBlobUpload } from "../stores/blob-pieces.ts";
 import {
   type BearerActor,
   executeCreateSubscription,
@@ -42,6 +43,9 @@ import {
 import {
   type BlobsUploadDependencies,
   type BlobsUploadInput,
+  type BlobsUploadPersistArgs,
+  type BlobsUploadPersistResult,
+  type BlobsUploadStreamArgs,
   BlobsUploadInvalidRequestError,
   BlobsUploadStreamNotFoundError,
   executeBlobsUpload,
@@ -91,7 +95,7 @@ import {
 } from "../../operations/rs-records-ingest/index.ts";
 import { listReadableConnections } from "../connection-identity.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
-import { HOSTED_INGEST_MAX_LINE_BYTES, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
+import { blobUploadMaxBytes, HOSTED_INGEST_MAX_LINE_BYTES, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import {
   instanceIdRequired,
   type PairwiseReadToken,
@@ -116,6 +120,7 @@ interface RouteRequest {
 }
 
 interface RouteResponse {
+  readonly raw: { writeContinue: () => void };
   end: () => unknown;
   json: (body: unknown) => unknown;
   setHeader: (name: string, value: string) => unknown;
@@ -517,7 +522,7 @@ export interface MountRsMutationContext {
     recordKey: string;
     mimeType: string;
     jsonPath?: string;
-    data: Buffer;
+    data: Buffer | StagedBlob;
   }) => Promise<unknown>;
   readonly putSyncState: (target: StorageTargetLike, map: unknown, args: unknown) => Promise<unknown>;
   readonly recordAcquisitionProvenance?: (record: {
@@ -621,47 +626,72 @@ function insertHostedRejectionReceipt(
 // `persistContentAddressedBlob` capability, which preserves blob+binding
 // atomicity.
 export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): void {
+  const answered = Symbol("upload already answered");
   app.post(
     "/v1/blobs",
-    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "uploadBlob" },
+    { bodyLimit: blobUploadMaxBytes(), contract: "uploadBlob" },
     ctx.requireBlobUploadAuth,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
-        const resolveStorageNamespace = (connectorId: string) =>
-          connectorInstanceId
-            ? ctx.resolveOwnerConnectorNamespace(req, connectorId, {
-                allowStatuses: ["active", "draft"],
-                connectorInstanceId,
-              })
-            : ctx.resolveOwnerConnectorNamespace(req, connectorId);
-        let manifestCache: {
-          streams?: Array<{ name?: string | null }> | null;
-        } | null = null;
-        let storageNamespace: ConnectorNamespaceLike | null = null;
-        const dependencies: BlobsUploadDependencies = {
-          hasManifestStream: async (connectorId: string, streamName: string) => {
-            manifestCache = await ctx.resolveRegisteredConnectorManifest(connectorId);
-            const visible = Boolean((manifestCache.streams || []).find((candidate) => candidate.name === streamName));
-            if (visible) {
-              storageNamespace = await resolveStorageNamespace(connectorId);
+        const sender = req.tokenInfo;
+        const hasManifestStream = async (connectorId: string, streamName: string) => {
+          const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
+          return manifest.streams?.some((candidate) => candidate.name === streamName) ?? false;
+        };
+        const persist = async ({ connectorId, stream, recordKey, jsonPath, mimeType, data }: BlobsUploadPersistArgs | BlobsUploadStreamArgs) => {
+          const statuses = connectorInstanceId ? ["active", "draft"] : ["active"];
+          const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, {
+            allowStatuses: statuses,
+            connectorInstanceId,
+          });
+          const refuse = () => {
+            ctx.pdppError(res, 403, "permission_error", "Upload is no longer authorized");
+            throw answered;
+          };
+          const checkSender = async () => {
+            let allowed = false;
+            await ctx.requireBlobUploadAuth(req, res, () => { allowed = true; });
+            if (!allowed) throw answered;
+            const current = req.tokenInfo;
+            if (
+              !sender || !current || current.subject_id !== sender.subject_id ||
+              current.pdpp_token_kind !== sender.pdpp_token_kind || current.run_id !== sender.run_id ||
+              current.grant_id !== sender.grant_id || current.client_id !== sender.client_id
+            ) refuse();
+          };
+          const beforeRead = async (waited: boolean) => {
+            if (waited) {
+              await checkSender();
+              // Recheck the original selection. A default account must never be chosen again here.
+              if (!namespace.connectorInstanceId || !(await hasManifestStream(connectorId, stream))) refuse();
+              const current = await ctx.resolveOwnerConnectorNamespace(req, namespace.connectorId, {
+                allowDefaultAccount: false,
+                allowStatuses: statuses,
+                connectorInstanceId: namespace.connectorInstanceId,
+              });
+              if (current.connectorId !== namespace.connectorId || current.connectorInstanceId !== namespace.connectorInstanceId) refuse();
             }
-            return visible;
-          },
-          persistBlob: async ({ connectorId, stream, recordKey, jsonPath, mimeType, data }) => {
-            const namespace = storageNamespace ?? (await resolveStorageNamespace(connectorId));
+            if (req.headers.expect?.toString().toLowerCase() === "100-continue") res.raw.writeContinue();
+          };
+          return withBlobUpload(data, req.headers["content-length"], beforeRead, async (file) => {
+            // A run or owner session can end while a large file is arriving.
+            await checkSender();
             return ctx.persistContentAddressedBlob({
               connectorId: namespace.connectorId,
               connectorInstanceId: namespace.connectorInstanceId,
-              // ctx.persistContentAddressedBlob is untyped (.js host); Buffer extends
-              // Uint8Array so the operation's coerced Uint8Array is always passable here.
-              data: data instanceof Buffer ? data : Buffer.from(data),
+              data: file,
               jsonPath,
               mimeType,
               recordKey,
               stream,
-            }) as ReturnType<BlobsUploadDependencies["persistBlob"]>;
-          },
+            }) as Promise<BlobsUploadPersistResult>;
+          });
+        };
+        const dependencies: BlobsUploadDependencies = {
+          hasManifestStream,
+          persistBlob: persist,
+          persistStream: persist,
         };
         const operationInput: BlobsUploadInput = {
           body: req.body,
@@ -692,6 +722,11 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
         }
         return res.json((output as { envelope: unknown }).envelope);
       } catch (err) {
+        if (err === answered) return;
+        if (err instanceof BlobUploadRefusal) {
+          if (err.status === 503) res.setHeader("Retry-After", "1");
+          return ctx.pdppError(res, err.status, err.code, err.message);
+        }
         return ctx.handleError(res, err);
       }
     }

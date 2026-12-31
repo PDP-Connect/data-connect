@@ -65,10 +65,10 @@ test("aggregate: a PARTIALLY measured connection reports a non-authoritative tot
 
 test("aggregate: a fully measured connection reports its real count authoritatively", () => {
   const out = aggregateStreamRecordCounts([
-    streamSummary({ count_state: "known", record_count: 246_559 }),
-    streamSummary({ count_state: "known", record_count: 52_689 }),
+    streamSummary({ count_state: "known", record_count: 200_000 }),
+    streamSummary({ count_state: "known", record_count: 50_000 }),
   ]);
-  assert.strictEqual(out.totalRecords, 299_248);
+  assert.strictEqual(out.totalRecords, 250_000);
   assert.strictEqual(out.totalRecordsState, "known");
   assert.strictEqual(isTotalRecordsAuthoritative(out.totalRecordsState), true);
 });

@@ -290,7 +290,7 @@ export interface MountRefConnectorsContext {
       connectorInstanceId?: string | null;
       force?: boolean;
       fullRefresh?: boolean;
-      manualImport?: boolean;
+      standaloneImport?: boolean;
       sourceFileUploadId?: string;
       runAdmission?: RunAdmission;
       runId?: string;
@@ -1033,8 +1033,8 @@ async function executeRunNow(
       ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),
       ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
       ...(resources ? { resources } : {}),
-      ...(importRun ? { runId: importRun.runId, manualImport: true } : {}),
-      ...(audit.sourceFileUploadId ? { sourceFileUploadId: audit.sourceFileUploadId, manualImport: true } : {}),
+      ...(importRun ? { runId: importRun.runId, standaloneImport: true } : {}),
+      ...(audit.sourceFileUploadId ? { sourceFileUploadId: audit.sourceFileUploadId } : {}),
     });
   } catch (err) {
     if (importRun) await ctx.undoManualImportRun?.(ownPersonScope(req), namespace.connectorInstanceId, importRun.runId);

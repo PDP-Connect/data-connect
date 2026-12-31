@@ -6,7 +6,7 @@
 // a response the RS chose to send (a retryable status code).
 //
 // The defect this covers: live incident on the Google Maps Timeline import
-// (cin_50f5bf4b7ecbc7acd6f4c254, run_1787334764061). 269,000 of 269,500
+// (cin_fae5a9ea6b80fa7a73c58bec, run_1787334764061). 240,000 of 240,500
 // attempted records were durably accepted, then the runtime's last in-flight
 // ingest batch (500 records — the default PDPP_RUNTIME_BATCH_SIZE) hit a raw
 // `fetch()` throw (`TypeError: fetch failed`, no HTTP response at all) that
@@ -15,7 +15,7 @@
 // failure skipped the retry loop entirely and killed the whole run with
 // `terminal_reason: runtime_error`. Because the crash happened mid-ingest,
 // before the connector reached its STATE-emitting phase, the checkpoint read
-// `not_staged` with no denominator despite 269,000 records already being
+// `not_staged` with no denominator despite 240,000 records already being
 // safely stored — reported to the owner as "coverage unknown" for data that
 // was, in fact, present.
 //

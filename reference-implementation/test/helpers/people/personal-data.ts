@@ -246,6 +246,9 @@ const OTHER_KEY_OWNER_PREDICATE: Readonly<Record<string, string>> = {
 	people_oidc_last_groups: `person_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
 	people_oidc_rule_joins: `person_id IN (SELECT person_id FROM people WHERE subject_id = ?)`,
 	presentation_screen_states: `lease_id IN (SELECT lease_id FROM browser_surface_leases WHERE surface_subject_id = ?)`,
+	// A large file's bytes: piece -> upload -> file -> the connection that stored it.
+	blob_uploads: `blob_id IN (SELECT blob_id FROM blobs WHERE connector_instance_id IN (${A_CONNECTIONS}))`,
+	blob_pieces: `upload_id IN (SELECT upload_id FROM blob_uploads WHERE blob_id IN (SELECT blob_id FROM blobs WHERE connector_instance_id IN (${A_CONNECTIONS})))`,
 	// SQLite's full-text index keeps each indexed row's text in a shadow table
 	// keyed by the index row's rowid.
 	lexical_search_index_docsize: `id IN (SELECT rowid FROM lexical_search_index WHERE connector_instance_id IN (${A_CONNECTIONS}))`,

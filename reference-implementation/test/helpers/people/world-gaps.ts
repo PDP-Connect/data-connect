@@ -28,6 +28,8 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	acquisition_batches: "written by a manual import (acquisition-batch-store.ts); the world imports nothing by hand",
 	access_token_aliases: "written when a token is delivered again after a restart (access-token-store.ts); the world's server is not restarted",
 	agent_connect_attempts: "written by POST /agent-connect while a consent is pending (routes/as-agent-connect.ts); the replay sends it only as B",
+	blob_pieces: "a file over 8 MiB sent to POST /v1/blobs writes it; the world's files are small and stay in their blobs row",
+	blob_uploads: "a file over 8 MiB sent to POST /v1/blobs writes it; the world's files are small and stay in their blobs row",
 	browser_surface_leases: BROWSER,
 	browser_surface_replacement_receipts: BROWSER,
 	browser_surface_replacement_selection_override_audit_outbox: BROWSER,

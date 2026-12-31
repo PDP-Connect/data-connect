@@ -365,7 +365,7 @@ test(
   "getSchedule resolves the single active connection's schedule when a second schedule row names a connection that no longer exists (amazon shape)",
   withTmpDb(async () => {
     const connectorId = await registerConnectorWithKey("test-auto-enroll-amazon-shape");
-    const activeInstanceId = "cin_5b8b839dde239f15c325c04d";
+    const activeInstanceId = "cin_6f99879464cdde0c038351ac";
     const orphanedInstanceId = "cin_cd523fe54af1881cc18d7368";
     await seedInstance({ connectorId, connectorInstanceId: activeInstanceId, sourceBindingKey: "live" });
     // No `seedInstance` call for `orphanedInstanceId`: production's "NO
@@ -391,8 +391,8 @@ test(
   "getSchedule still throws ambiguous_connector_instance when two connections are both active (heb shape)",
   withTmpDb(async () => {
     const connectorId = await registerConnectorWithKey("test-auto-enroll-heb-shape");
-    const firstInstanceId = "cin_8997c14400adc5ddba7b36a8";
-    const secondInstanceId = "cin_c875ca3ec8b6ce2c283a4288";
+    const firstInstanceId = "cin_3c7b220576ad96fff0cd7aab";
+    const secondInstanceId = "cin_fc801701d7b9855e9c82edab";
     await seedInstance({ connectorId, connectorInstanceId: firstInstanceId, sourceBindingKey: "account-1" });
     await seedInstance({ connectorId, connectorInstanceId: secondInstanceId, sourceBindingKey: "account-2" });
     await seedSchedule({ connectorId, connectorInstanceId: firstInstanceId });

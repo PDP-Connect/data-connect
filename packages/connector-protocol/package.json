@@ -62,7 +62,7 @@
     "@biomejs/biome": "2.6.12",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
-    "ultracite": "^8.4.1"
+    "ultracite": "8.4.2"
   },
   "engines": {
     "node": ">=22.14.0"

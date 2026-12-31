@@ -104,7 +104,7 @@
     "@pdpp/mcp-server": "*",
     "@pdpp/reference-contract": "file:./vendor/pdpp-reference-contract-0.1.0.tgz",
     "@streamparser/json": "^0.0.26",
-    "@tnunamak/gozar": "0.7.6",
+    "@tnunamak/gozar": "0.9.2",
     "@types/pg": "8.23.1",
     "ajv": "^8.20.0",
     "better-sqlite3": "^13.2.0",
@@ -147,7 +147,7 @@
     "jsdom": "^31.3.0",
     "pino-pretty": "^13.2.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "ultracite": "^8.4.1"
+    "ultracite": "8.4.2"
   },
   "optionalDependencies": {
     "@opendatalabs/remote-surface": "^1.7.0"

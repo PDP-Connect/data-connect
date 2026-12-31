@@ -1,8 +1,9 @@
 # Page speed on a long history
 
 Fills a throwaway PostgreSQL database with a million made-up records, starts the real server and the built console on it,
-and times the owner's pages: Home, Data sources, one source's page, Explore and Messages. Run it before and after a
-change that touches a read those pages do. It is not part of any test suite.
+and times the owner's pages: Home, Data sources, one source's page, Explore and Messages. It also times the two answers
+a program with full access asks for first, `/v1/streams` and `/v1/schema`. Run it before and after a
+change that touches one of those reads. It is not part of any test suite.
 
 ## Run it
 
@@ -42,8 +43,10 @@ From the repository root, with dependencies installed. The console must be built
 
 ## Read the result
 
-- A time ends when the page's own rows are visible, not its frame. **Cold** is the first view after PostgreSQL, the
+- A page's time ends when its own rows are visible, not its frame. An answer's time ends with its last byte. **Cold** is the first view after PostgreSQL, the
   server and the console all restarted. **Warm** is a later view with nothing else running on the server.
+- The table compares each cold and warm median against the proposed limits in `limits.ts`: 3,000 ms cold and 1,000 ms warm. It says `ok` at or below the limit, and `over by N ms` above it. The list of over-limit timings includes the slowest logged statement, if any.
+- Add `--check` to the measure command to give exit code 1 if any measured median is over. Without it, slow timings are reported without changing the exit code.
 - Compare runs only at a similar load. The report prints the machine's load; on a busy machine every time grows.
 - Under the table are the slowest statements that finished while each page was open. `--out` has their plans. The
   server's own background work can be among them.

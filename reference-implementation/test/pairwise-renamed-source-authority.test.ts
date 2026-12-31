@@ -7,7 +7,9 @@
 // backfill recovers once it runs the repair.
 
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { moveSourceIdentityPostgres, moveSourceIdentitySqlite } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -20,6 +22,7 @@ import { createPairwiseBindingProducer, type PairwiseBindingInstance } from "../
 import { systemScope } from "../server/person-scope.ts";
 import {
   closePostgresStorage,
+  getPostgresPool,
   initPostgresStorage,
   postgresQuery,
   withPostgresTransaction,
@@ -416,8 +419,8 @@ test(
   }
 );
 
-/** Attach a client grant naming the gmail instance under the new source id, recording attach errors. */
-async function attachMovedGrant(alignAuthorityVersions: () => Promise<number>) {
+/** Create a producer and a client grant naming the instance under the new source id. */
+async function movedGrantChecks(alignAuthorityVersions: () => Promise<number>) {
   const context = new PairwiseAsIdentityContextSlot();
   await context.initializeFromStorage("https://as.example");
   const errors: string[] = [];
@@ -432,7 +435,7 @@ async function attachMovedGrant(alignAuthorityVersions: () => Promise<number>) {
     },
     { onAttachError: (_info, error) => void errors.push((error as Error).message) }
   );
-  const attached = await producer.attach({
+  const attach = () => producer.attach({
     active: true,
     client_id: "client-a",
     grant: {
@@ -446,8 +449,89 @@ async function attachMovedGrant(alignAuthorityVersions: () => Promise<number>) {
     pdpp_token_kind: "client",
     subject_id: "owner-a",
   });
-  return { attached, errors };
+  return { attach, errors };
 }
+
+async function attachMovedGrant(alignAuthorityVersions: () => Promise<number>) {
+  const { attach, errors } = await movedGrantChecks(alignAuthorityVersions);
+  return { attached: await attach(), errors };
+}
+
+test("PostgreSQL: concurrent token checks share one authority repair connection", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 30_000,
+}, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({
+    closeConnections: closePostgresStorage,
+    connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_repair_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
+  }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      await seedStaleMove(async () => {
+        await postgresQuery("UPDATE pairwise_as_instance_authority SET canonical_source_id = $2 WHERE canonical_source_id = $1", [OLD, NEW]);
+      });
+      let repairCalls = 0;
+      const { attach, errors } = await movedGrantChecks(async () => {
+        repairCalls += 1;
+        return alignPairwiseAuthorityVersionsWithCurrent(SCOPE);
+      });
+      const pool = getPostgresPool();
+      const query = pool.query;
+      const callers = 5;
+      const reads = new EventEmitter();
+      let currentReads = 0;
+      const checks: ReturnType<typeof attach>[] = [];
+      (pool as { query: unknown }).query = function (...args: unknown[]) {
+        const result = Reflect.apply(query, pool, args);
+        const [sql] = args;
+        if (typeof sql !== "string" || !/\bFROM pairwise_as_instance_authority\s+WHERE subject_id=/.test(sql)) return result;
+        return (result as Promise<unknown>).then((reply) => {
+          if (++currentReads === callers) reads.emit("complete");
+          return reply;
+        });
+      };
+      try {
+        await withPostgresTransaction(async (locker) => {
+          // Let all token checks read the old version. Hold the first repair at its first write.
+          await locker.query("LOCK TABLE pairwise_as_instance_authority_versions IN SHARE MODE");
+          const deadline = AbortSignal.timeout(8_000);
+          const ready = once(reads, "complete", { signal: deadline });
+          checks.push(...Array.from({ length: callers }, () => attach()));
+          await ready;
+          const waitingRepairs = async () => (await locker.query<{ count: number }>(`
+            SELECT count(*)::int AS count FROM pg_locks
+            WHERE relation = 'pairwise_as_instance_authority_versions'::regclass AND NOT granted
+          `)).rows[0]?.count;
+          let waiting = await waitingRepairs();
+          while (waiting === 0) {
+            // biome-ignore lint/performance/noAwaitInLoops: The first checkout may still be connecting.
+            await delay(10, undefined, { signal: deadline });
+            // biome-ignore lint/performance/noAwaitInLoops: Sample lock state until the checkout arrives.
+            waiting = await waitingRepairs();
+          }
+          assert.equal(repairCalls, 1);
+          assert.equal(waiting, 1);
+          assert.equal(pool.totalCount - pool.idleCount, 2, "only the locker and the repair still hold connections");
+        });
+      } finally {
+        pool.query = query;
+        await Promise.allSettled(checks);
+      }
+      for (const attached of await Promise.all(checks)) {
+        const bindings = attached.pdpp_instance_bindings as Array<{ source_id: string }> | undefined;
+        assert.equal(bindings?.length, 1);
+        assert.equal(bindings?.[0]?.source_id, NEW);
+      }
+      assert.deepEqual(errors, []);
+      assert.equal(repairCalls, 1);
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+});
 
 test("SQLite: the repair normalizes aliases even when the canonical ids already agree", async () => {
   initDb(":memory:");

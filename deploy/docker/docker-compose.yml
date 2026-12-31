@@ -32,6 +32,7 @@ services:
       # The single public origin this node advertises. Override this when
       # remapping the port or fronting the node with a reverse proxy/TLS.
       PDPP_REFERENCE_MODE: composed
+      PDPP_BLOB_UPLOAD_MAX_BYTES: ${PDPP_BLOB_UPLOAD_MAX_BYTES:-}
       PDPP_REFERENCE_ORIGIN: ${PDPP_REFERENCE_ORIGIN:-http://localhost:7662}
       # Mark this as hosted so an unclaimed instance requires the setup wizard.
       # Only the console port is published below; AS/RS ports stay private.

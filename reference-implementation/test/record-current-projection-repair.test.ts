@@ -141,7 +141,7 @@ test("backupTableName composes a prefixed, hashed, stamped name within 63 bytes"
 });
 
 test("backupTableName stays within 63 bytes and is unique for a long real-world cin", () => {
-  const longCin = "cin_029a67a16d8a252f6e3eb896";
+  const longCin = "cin_2e677d7ae339be88c0cf7ef9";
   const a = backupTableName({ connectorInstanceId: longCin, stamp: "1780528955918", stream: "transactions" });
   const b = backupTableName({ connectorInstanceId: longCin, stamp: "1780528955919", stream: "transactions" });
   assert.ok(a.length <= 63, `got ${a.length}: ${a}`);

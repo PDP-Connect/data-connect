@@ -855,9 +855,11 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" "${artifacts[@]}" --clobber --repo "${{ github.repository }}"
 
+  # Beside the desktop builds: the image takes nothing from them. The version's own tag moves nobody;
+  # core-latest.yml points `latest` at it only when the whole release is Latest.
   publish-core-image:
-    if: inputs.publish_tag != '' || github.event_name == 'release'
-    needs: [build, publish]
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && (inputs.publish_tag != '' || github.event_name == 'release')
     runs-on: ubuntu-22.04
     permissions:
       contents: read

@@ -19,6 +19,7 @@ import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.
 import { enrollPracticeCollector } from "./practice-collector.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
 import { decisionVisibleProblems } from "./approval-decision-visible.ts"
+import { waitForOneDay } from "./day-boundary.ts"
 import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
@@ -1001,6 +1002,8 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
   const worker = async () => {
     for (let job = queue.shift(); job; job = queue.shift()) {
       const { scene: current, options: shotOptions, suffix } = job
+      const untilNextDay = waitForOneDay(current, Date.now())
+      if (untilNextDay) await delay(untilNextDay)
       const started = Date.now()
       try {
         await runOwnedHarness(

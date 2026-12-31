@@ -285,6 +285,16 @@ location / {
   proxy_pass http://127.0.0.1:7662;
 }
 
+# Files attached to records. Match PDPP_BLOB_UPLOAD_MAX_BYTES if you change it.
+location = /v1/blobs {
+  client_max_body_size 2048m;
+  proxy_http_version 1.1;
+  proxy_request_buffering off;
+  proxy_send_timeout 300s;
+  proxy_read_timeout 300s;
+  proxy_pass http://127.0.0.1:7662;
+}
+
 # Uploads of export files
 location ~ ^/_ref/connectors/[^/]+/manual-upload- {
   client_max_body_size 0;
@@ -294,10 +304,11 @@ location ~ ^/_ref/connectors/[^/]+/manual-upload- {
 ```
 
 nginx refuses anything over 1 MB unless you change that. `50m` leaves room for
-the batches a computer sends when it syncs to this server. The upload addresses
-have no limit in nginx, because an export can be many gigabytes. nginx passes
-those on without keeping a copy, and DataConnect checks the sign-in before it
-reads them and applies its own limit.
+the batches a computer sends when it syncs to this server. A file attached to a
+record can be up to 2 GiB through `/v1/blobs`. For a different limit, set
+`PDPP_BLOB_UPLOAD_MAX_BYTES` in Compose and change `2048m` to match. Export
+uploads have no limit in nginx. nginx forwards both kinds of upload as they
+arrive. DataConnect checks the sender before it reads the file.
 
 Caddy also gets the certificate for you. When Caddy runs on the same machine, this is the
 whole `Caddyfile`. Your domain must lead to the machine, and ports 80 and 443 must be open:
@@ -532,8 +543,29 @@ was not finished starts again.
 If the background work disturbs you too much, go back: stop the server,
 restore the backup you made before the upgrade,
 [mark the data as restored](#after-you-restore-a-backup), and start the version you had.
+Without that restore, version 0.25.1 on PostgreSQL can return an empty file for an attachment stored in pieces.
 What was synced after that backup is not in it. Access you ended and data you deleted after
 that backup come back too: end or delete them again.
+
+### Updating the shared browser in a locally built stack
+
+If you use `docker-compose.neko.yml`, save your current checkout and
+`.env.docker` before updating. Older copies of `.env.docker` may still pin the
+browser and video relay to their old versions. Delete the `NEKO_BASE_IMAGE`
+and `TURN_IMAGE` lines unless you deliberately chose different images. Rebuild
+the shared browser and restart the stack with the same Compose project name,
+profiles, and settings file. If you use the `turn` profile, pull the relay
+image before restarting it.
+
+Browsers created on demand keep their saved sign-ins. A browser that is
+already open can keep using the previous version until it stops.
+
+To go back, restore the previous checkout and its saved `.env.docker`
+together so the relay image and its startup options match, then rebuild and
+restart with the same profile storage.
+
+The static shared browser in this development stack stores sign-ins inside
+its container, so recreating that container clears its sign-ins.
 
 ### Moving from PostgreSQL 16 to 18
 

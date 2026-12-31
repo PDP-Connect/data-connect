@@ -6,7 +6,7 @@
  *
  * `allocateNextVersion` must never return a stream version at or below the
  * durable history/current state. The live defect (GitHub current-projection
- * drift, connection cin_b110e71fb14fb61450d2d427): `records.version` and
+ * drift, connection cin_0e7ce20e62f44735341c21ff): `records.version` and
  * `record_changes.version` had already advanced past
  * `version_counter.max_version` (counter lagging by one). The plain
  * `max_version + 1` allocator then re-issued an already-used version, and the

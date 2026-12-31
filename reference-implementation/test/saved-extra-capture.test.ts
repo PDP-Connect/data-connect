@@ -17,7 +17,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { promisify } from "node:util";
 import { crc32, deflateRawSync } from "node:zlib";
-import { emitSpineEvent, getCurrentBootEpoch, getRunTerminalEvent, setCurrentBootEpoch } from "../lib/spine.ts";
+import { emitSpineEvent, getCurrentBootEpoch, getRunTerminalEvent, listSpineEventsPage, setCurrentBootEpoch } from "../lib/spine.ts";
 import { noteSavedKey } from "../runtime/refused-saved-key.ts";
 import { issueOwnerToken, registerConnector } from "../server/auth.ts";
 import { buildControllerStaticSecretRunEnvResolver, connectionUploads, startServer } from "../server/index.ts";
@@ -36,7 +36,7 @@ import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { signInAs } from "./helpers/people/world.ts";
 import { deferred } from "./helpers/scheduler-stop-harness.ts";
-import { manifestOf } from "./helpers/installed-sources.ts";
+import { manifestOf, until } from "./helpers/installed-sources.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -212,16 +212,20 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "fixture-encryption-material";
   const fixture = join(dir, "file-result.mjs");
   const fixtureResponse = join(dir, "messages.json");
+  const fixtureStartState = join(dir, "start-state.json");
   writeFileSync(fixture, `
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const input = createInterface({ input: process.stdin });
 input.on("line", async (line) => {
-  if (JSON.parse(line).type !== "START") return;
+  const start = JSON.parse(line);
+  if (start.type !== "START") return;
+  writeFileSync(${JSON.stringify(fixtureStartState)}, JSON.stringify(start.state ?? null));
   const messages = JSON.parse(readFileSync(${JSON.stringify(fixtureResponse)}, "utf8"));
   const separator = String.fromCharCode(10);
   const output = messages.map((message) => JSON.stringify(message)).join(separator) + separator;
   process.stdout.write(output, () => {
+    if (messages.at(-1)?.type !== "DONE") return;
     input.close();
     process.exit(messages.at(-1).status === "failed" ? 1 : 0);
   });
@@ -464,37 +468,113 @@ input.on("line", async (line) => {
   assert.equal((await chunk(liveFolder, liveSet, 0, 0, "fixture")).status, 200);
   const receipt = `${liveFolder}/${liveSet}`;
   const succeeded = { type: "DONE", status: "succeeded", records_emitted: 0 };
+  const checkpoint = (page: string) => ({ type: "STATE", stream: "items", cursor: { page } });
+  const item = (id: string) => ({ type: "RECORD", stream: "items", key: id, data: { id }, emitted_at: NOW });
+  const firstItem = item("first-from-file");
+  const liveItem = item("live-while-file-refused");
+  const savedPlace = async () => (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
+  const placeRead = () => (JSON.parse(readFileSync(fixtureStartState, "utf8")) as Json | null)?.items;
+  const runSavedFile = async () => {
+    const response = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: liveSet });
+    assert.equal(response.status, 202, JSON.stringify(response.body));
+    return String(response.body.run_id);
+  };
+  const refusal = { type: "SKIP_RESULT", reason: "file_details_invalid", message: "The file details were refused." };
   for (const [messages, runStatus, receiptState] of [
-    [[{ type: "SKIP_RESULT", reason: "file_details_invalid", message: "The file details were refused." }, succeeded], "completed", "wrong_key"],
+    [[liveItem, checkpoint("past-unread-file"), refusal, { ...succeeded, records_emitted: 1 }], "completed", "wrong_key"],
     [[failedDetails], "failed", "wrong_key"],
-    [[succeeded], "completed", "opened"],
   ] as const) {
     writeFileSync(fixtureResponse, JSON.stringify(messages));
     assert.equal((await ownerJson(`${receipt}/submit`, { fields })).status, 200);
-    const launched = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: liveSet });
-    assert.equal(launched.status, 202, JSON.stringify(launched.body));
-    const runId = String(launched.body.run_id);
+    const runId = await runSavedFile();
     await server.controller.awaitRun(runId);
     const terminal = await getRunTerminalEvent(runId, "owner_local", draftId);
     assert.equal(terminal?.status, runStatus, String((terminal?.data as Json | null)?.reason));
     const terminalData = terminal.data as { known_gaps?: Json[] };
     assert.ok(!(terminalData.known_gaps ?? []).some((gap) => gap.reason === "file_details_invalid"));
+    if (runStatus === "completed") assert.equal((terminal.data as Json).records_applied, 1, "the live record was saved");
     if (runStatus === "failed") assert.equal((terminal.data as Json).connector_error_retryable, true);
     assert.equal((await ownerJson(receipt)).body.state, receiptState);
+    assert.equal((await savedPlace()).items, undefined, "an unnamed refusal must not move the source's place");
   }
 
-  // This fixture deliberately emits successful DONE without looking at any
-  // attached file. Even two such replacements cannot retire a used set.
+  writeFileSync(fixtureResponse, JSON.stringify([
+    checkpoint("past-retryable-file"),
+    { type: "SKIP_RESULT", stream: "extras", reason: "stream_collection_failed" },
+    { ...failedDetails, error: { code: "stream_collection_failed", message: "The extra stream failed.", retryable: true } },
+  ]));
+  const correctedFields = { ...fields, phrase: "corrected-fixture-value" };
+  assert.equal((await ownerJson(`${receipt}/submit`, { fields: correctedFields })).status, 200);
+  await server.controller.awaitRun(await runSavedFile());
+  assert.equal((await ownerJson(receipt)).body.state, "retry_needed");
+  assert.equal((await savedPlace()).items, undefined, "a failed upload run cannot move even a sibling place");
+
+  assert.equal((await ownerJson(`${receipt}/retry`, {})).status, 200);
+  writeFileSync(fixtureResponse, JSON.stringify([checkpoint("past-stopped-file")]));
+  const stoppedRun = await runSavedFile();
+  await until("the stopped run's staged checkpoint", async () =>
+    (await listSpineEventsPage("run", stoppedRun, { limit: 20, newest: true, subjectId: "owner_local" })).events
+      .some((event) => event.event_type === "run.state_staged"));
+  assert.equal((await ownerJson(`${base}/_ref/runs/${stoppedRun}/cancel`, {})).status, 202);
+  await server.controller.awaitRun(stoppedRun);
+  assert.equal((await getRunTerminalEvent(stoppedRun, "owner_local", draftId))?.status, "cancelled");
+  assert.equal((await ownerJson(receipt)).body.state, "retry_needed");
+  assert.equal((await savedPlace()).items, undefined);
+
+  assert.equal((await ownerJson(`${receipt}/retry`, {})).status, 200);
+  writeFileSync(fixtureResponse, JSON.stringify([liveItem, firstItem, checkpoint("first-part"), {
+    type: "SKIP_RESULT", stream: "items", reason: "items_deferred",
+    continuation: { boundary: "items", considered: 1, covered: 1, slice_start: 0, slice_end: 1, owner: "runtime", remaining: true },
+  }, { ...succeeded, records_emitted: 2 }]));
+  await server.controller.awaitRun(await runSavedFile());
+  assert.equal(placeRead(), undefined, "retry starts before the unread file records");
+  const retriedUpload = await ownerJson(receipt);
+  assert.equal(retriedUpload.body.state, "opened");
+  assert.equal(retriedUpload.body.records_copied, 1);
+  assert.deepEqual((await savedPlace()).items, { page: "first-part" }, "an uploaded file keeps the place reached by a bounded sync");
+  writeFileSync(fixtureResponse, JSON.stringify([checkpoint("between-uploads"), succeeded]));
+  const continued = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup" });
+  assert.equal(continued.status, 202, JSON.stringify(continued.body));
+  await server.controller.awaitRun(String(continued.body.run_id));
+  assert.deepEqual(placeRead(), { page: "first-part" });
+  assert.deepEqual((await savedPlace()).items, { page: "between-uploads" });
+
+  // Replacements can contain older records alongside a record already stored.
+  // Both ways to start the sync keep the source's place and retain used sets.
   const earlierIds = [liveSet];
-  writeFileSync(fixtureResponse, JSON.stringify([succeeded]));
-  for (const text of ["second fixture", "third fixture"]) {
+  let previousPage = "between-uploads";
+  for (const [text, explicit] of [["second fixture", true], ["third fixture", false]] as const) {
     const { body } = await ownerJson(liveFolder, { files: [fileSpec("backup.db", text)] });
     const replacementId = String(body.id);
+    const replacement = `${liveFolder}/${replacementId}`;
     assert.equal((await chunk(liveFolder, replacementId, 0, 0, text)).status, 200);
-    assert.equal((await ownerJson(`${liveFolder}/${replacementId}/submit`, { fields })).status, 200);
-    const launch = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: replacementId });
+    assert.equal((await ownerJson(`${replacement}/submit`, { fields })).status, 200);
+    if (explicit) {
+      writeFileSync(fixtureResponse, JSON.stringify([
+        checkpoint("would-hide-unread-file"),
+        { type: "SKIP_RESULT", stream: "items", reason: "file_details_invalid" }, failedDetails,
+      ]));
+      const refused = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {
+        run_admission: "setup", source_file_upload_id: replacementId,
+      });
+      assert.equal(refused.status, 202, JSON.stringify(refused.body));
+      await server.controller.awaitRun(String(refused.body.run_id));
+      assert.equal((await ownerJson(replacement)).body.state, "wrong_key");
+      assert.deepEqual((await savedPlace()).items, { page: previousPage });
+      assert.equal((await ownerJson(`${replacement}/submit`, { fields })).status, 200);
+    }
+    writeFileSync(fixtureResponse, JSON.stringify([
+      firstItem, item(text), checkpoint(text), { ...succeeded, records_emitted: 2 },
+    ]));
+    const launch = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {
+      run_admission: "setup", ...(explicit ? { source_file_upload_id: replacementId } : {}),
+    });
     assert.equal(launch.status, 202, JSON.stringify(launch.body));
     await server.controller.awaitRun(String(launch.body.run_id));
+    assert.deepEqual(placeRead(), { page: previousPage });
+    assert.deepEqual((await savedPlace()).items, { page: text });
+    assert.equal((await ownerJson(replacement)).body.records_copied, 1, "only a record actually saved counts on the receipt");
+    previousPage = text;
     earlierIds.push(replacementId);
   }
   const retainedSnapshot = (await ownerJson(liveFolder)).body;
@@ -510,35 +590,34 @@ input.on("line", async (line) => {
   assert.equal((restored.current as Json).id, liveSet);
   assert.deepEqual((restored.earlier as Json[]).map(({ id }) => id), [earlierIds[2]]);
 
-  writeFileSync(fixtureResponse, JSON.stringify([
-    { type: "STATE", stream: "items", cursor: { page: "ordinary" } },
-    { type: "STATE", stream: "extras", cursor: { page: "unread-file" } },
-    { type: "SKIP_RESULT", stream: "extras", reason: "file_details_invalid", message: "The file details were refused." },
-    succeeded,
-  ]));
   await instances.updateStatus(draftId, { status: "active", revokedAt: null, updatedAt: NOW });
-  const ordinary = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {});
-  assert.equal(ordinary.status, 202, JSON.stringify(ordinary.body));
-  await server.controller.awaitRun(String(ordinary.body.run_id));
-  const state = (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
-  assert.deepEqual(state.items, { page: "ordinary" });
-  assert.equal(state.extras, undefined);
-
-  writeFileSync(fixtureResponse, JSON.stringify([
-    { type: "STATE", stream: "items", cursor: { page: "completed-before-refusal" } },
-    { type: "STATE", stream: "extras", cursor: { page: "unread-file" } },
-    { type: "SKIP_RESULT", stream: "extras", reason: "file_details_invalid" },
-    failedDetails,
-  ]));
-  const failed = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {});
-  assert.equal(failed.status, 202, JSON.stringify(failed.body));
-  await server.controller.awaitRun(String(failed.body.run_id));
-  const failedTerminal = await getRunTerminalEvent(String(failed.body.run_id), "owner_local", draftId);
-  assert.equal(failedTerminal?.status, "failed");
-  assert.equal((failedTerminal.data as Json).ordinary_schedule_read, true);
-  const afterRefusal = (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
-  assert.deepEqual(afterRefusal.items, { page: "completed-before-refusal" });
-  assert.equal(afterRefusal.extras, undefined);
+  const namedRefusal = { ...refusal, stream: "extras" };
+  const streamFailure = { code: "stream_collection_failed", message: "The extra stream failed.", retryable: true };
+  for (const [page, skip, done, saved] of [
+    ["live-1", namedRefusal, succeeded, true],
+    ["live-2", namedRefusal, succeeded, true],
+    ["live-3", namedRefusal, succeeded, true],
+    ["live-4", { type: "SKIP_RESULT", stream: "extras", reason: streamFailure.code }, { ...failedDetails, error: streamFailure }, true],
+    ["live-5", namedRefusal, failedDetails, true],
+    ["unscoped-refusal", refusal, succeeded, false],
+  ] as const) {
+    writeFileSync(fixtureResponse, JSON.stringify([
+      item(page), checkpoint(page), { type: "STATE", stream: "extras", cursor: { page: "unread-file" } },
+      skip, { ...done, records_emitted: 1 },
+    ]));
+    const ordinary = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {});
+    assert.equal(ordinary.status, 202, JSON.stringify(ordinary.body));
+    const runId = String(ordinary.body.run_id);
+    await server.controller.awaitRun(runId);
+    assert.deepEqual(placeRead(), { page: previousPage });
+    const terminal = await getRunTerminalEvent(runId, "owner_local", draftId);
+    assert.equal(terminal?.status, done.status === "failed" ? "failed" : "completed");
+    if (page === "live-5") assert.equal((terminal.data as Json).ordinary_schedule_read, true);
+    if (saved) previousPage = page;
+    const state = await savedPlace();
+    assert.deepEqual(state.items, { page: previousPage }, `${page} leaves the expected live checkpoint`);
+    assert.equal(state.extras, undefined);
+  }
 
   const staged = (await ownerJson(liveFolder, { files: [fileSpec("backup.db", "next backup")] })).body;
   assert.equal((await chunk(liveFolder, String(staged.id), 0, 0, "next")).status, 200);
@@ -551,15 +630,20 @@ input.on("line", async (line) => {
 
   const savedCorrection = await ownerJson(`${receipt}/submit`, { fields: { ...fields, phrase: "corrected-fixture-value" } });
   assert.equal((savedCorrection.body.upload as Json).state, "ready");
-  writeFileSync(fixtureResponse, JSON.stringify([succeeded]));
+  writeFileSync(fixtureResponse, JSON.stringify([
+    item(previousPage), item("from-the-corrected-backup"), checkpoint("after-correction"), { ...succeeded, records_emitted: 2 },
+  ]));
   const correction = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: liveSet });
   assert.equal(correction.status, 202, JSON.stringify(correction.body));
   const correctionRun = String(correction.body.run_id);
   await server.controller.awaitRun(correctionRun);
   assert.equal((await getRunTerminalEvent(correctionRun, "owner_local", draftId))?.status, "completed");
+  assert.deepEqual(placeRead(), { page: previousPage });
+  assert.deepEqual((await savedPlace()).items, { page: "after-correction" });
   const correctedSnapshot = (await ownerJson(liveFolder)).body;
   assert.equal((correctedSnapshot.current as Json).id, liveSet);
   assert.equal((correctedSnapshot.current as Json).state, "opened");
+  assert.equal((correctedSnapshot.current as Json).records_copied, 1);
   assert.equal((correctedSnapshot.upload as Json).id, staged.id);
   const correctedEnv = await runEnv({ ...source, connectorInstanceId: draftId });
   assert.equal(correctedEnv?.STAND_IN_PHRASE, "corrected-fixture-value");

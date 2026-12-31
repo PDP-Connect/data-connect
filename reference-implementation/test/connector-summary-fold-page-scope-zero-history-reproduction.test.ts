@@ -218,7 +218,7 @@ if (POSTGRES_URL) {
         // pass (a pre-fairness-fix code version, or a race) left the row
         // durably `terminal_facts_historical` at a NON-ZERO checkpoint —
         // exactly the shape of the two real production rows
-        // (cin_50f5bf4b7ecbc7acd6f4c254 / cin_a6aa0550ed70c8ce6bd73170: both
+        // (cin_fae5a9ea6b80fa7a73c58bec / cin_cbdf13d32a5e2258dcf6a442: both
         // `terminal_facts_state='stale'`,
         // `terminal_facts_reason_code='terminal_facts_historical'`,
         // `stream_facts_event_seq` in the millions, `dirty=0`).

@@ -3,7 +3,7 @@
 
 // A file-import connector authenticates to nobody.
 //
-// Google Maps Timeline Import (299,248 records) and WhatsApp (120,042) both
+// Google Maps Timeline Import (250,000 records) and WhatsApp (120,000) both
 // declare `setup.modality = "manual_or_upload"` with no
 // `setup.credential_capture`: the owner exports the artifact from the provider
 // themselves and uploads it. PDPP parses a local file and never contacts the

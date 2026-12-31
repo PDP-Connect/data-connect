@@ -176,7 +176,7 @@ function requireStreamFact(facts: StreamFactsByStream | null, stream: string): S
   return entry;
 }
 
-// Monotonicity guard (Gmail cin_12407c1afb78d56848fe0b20 runtime_evidence_missing
+// Monotonicity guard (Gmail cin_885a4c5ca22a4afd945711aa runtime_evidence_missing
 // defect, tmp/gmail-recovery-acceptance-diagnosis-0717.md): a stream's own
 // `checkpoint` is the proof (`committed`/`disabled`), independent of the
 // terminal event type that carried it. Once a stream is durably proven, a
@@ -486,7 +486,7 @@ test("acceptance: Amazon-shaped recovery-only run (15 gaps recovered) leaves sto
   });
 });
 
-// Monotonicity guard acceptance tests (Gmail cin_12407c1afb78d56848fe0b20
+// Monotonicity guard acceptance tests (Gmail cin_885a4c5ca22a4afd945711aa
 // runtime_evidence_missing defect, tmp/gmail-recovery-acceptance-diagnosis-0717.md):
 // a stream's own checkpoint decides whether an attempt proves durable
 // coverage — NEVER the terminal event type alone. No Gmail special case
@@ -1101,8 +1101,8 @@ test("fold: a zero-checkpoint historical row recovers when a genuinely new corre
 // path froze the checkpoint at its stale prior value on refusal instead of
 // advancing it) has no such live path back to a nonzero checkpoint: it is
 // seeded here directly in that durable shape, matching production rows
-// observed 2026-08-17 (cin_316b0e196d55bc14a70804fa, cin_a6aa0550ed70c8ce6bd73170,
-// cin_50f5bf4b7ecbc7acd6f4c254), all sitting at `stream_facts_event_seq = 0`
+// observed 2026-08-17 (cin_525b678ca3cf91aae7991ea6, cin_cbdf13d32a5e2258dcf6a442,
+// cin_fae5a9ea6b80fa7a73c58bec), all sitting at `stream_facts_event_seq = 0`
 // with `terminal_facts_reason_code = 'terminal_facts_historical'` roughly
 // 1.46M events behind the fleet high-water.
 //
@@ -1311,7 +1311,7 @@ test("fold: a checkpoint-0 participant does not drag the shared read floor back 
 });
 
 // ---------------------------------------------------------------------------
-// Measured-boundary guard (apple_contacts cin_d344ba53d6d95c7dd343393d,
+// Measured-boundary guard (apple_contacts cin_bdec2f6aff86505009582452,
 // run_1787343668906 proved `contacts covered 1 / considered 1`; the next
 // incremental run erased it).
 //

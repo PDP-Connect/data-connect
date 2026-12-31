@@ -246,8 +246,8 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5
       '@tnunamak/gozar':
-        specifier: 0.7.6
-        version: 0.7.6(@ngrok/ngrok@1.7.0)
+        specifier: 0.9.2
+        version: 0.9.2(@ngrok/ngrok@1.7.0)
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -354,14 +354,14 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5
       '@tanstack/react-query':
-        specifier: ^5.108.9
-        version: 5.108.9(@types/react@19.3.4)(react@19.3.1)
+        specifier: 5.108.10
+        version: 5.108.10(@types/react@19.3.4)(react@19.3.1)
       '@tauri-apps/plugin-shell':
         specifier: ^2.6.0
         version: 2.6.0
       '@tnunamak/gozar':
-        specifier: 0.7.6
-        version: 0.7.6(@ngrok/ngrok@1.7.0)
+        specifier: 0.9.2
+        version: 0.9.2(@ngrok/ngrok@1.7.0)
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -510,8 +510,8 @@ importers:
         specifier: ^4.23.16
         version: 4.23.16
       ultracite:
-        specifier: ^8.4.1
-        version: 8.4.1(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
+        specifier: 8.4.2
+        version: 8.4.2(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
 
   packages/connector-protocol:
     dependencies:
@@ -529,8 +529,8 @@ importers:
         specifier: ^4.23.16
         version: 4.23.16
       ultracite:
-        specifier: ^8.4.1
-        version: 8.4.1(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
+        specifier: 8.4.2
+        version: 8.4.2(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
 
   packages/local-collector:
     dependencies:
@@ -617,8 +617,8 @@ importers:
         specifier: ^0.0.26
         version: 0.0.26
       '@tnunamak/gozar':
-        specifier: 0.7.6
-        version: 0.7.6(@ngrok/ngrok@1.7.0)
+        specifier: 0.9.2
+        version: 0.9.2(@ngrok/ngrok@1.7.0)
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -741,8 +741,8 @@ importers:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
       ultracite:
-        specifier: ^8.4.1
-        version: 8.4.1(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
+        specifier: 8.4.2
+        version: 8.4.2(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
     optionalDependencies:
       '@opendatalabs/remote-surface':
         specifier: ^1.7.0
@@ -828,8 +828,8 @@ importers:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
       ultracite:
-        specifier: 8.4.1
-        version: 8.4.1(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
+        specifier: 8.4.2
+        version: 8.4.2(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
 
   reference-implementation/vendor/cli:
     devDependencies:
@@ -934,8 +934,8 @@ importers:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
       ultracite:
-        specifier: 8.4.1
-        version: 8.4.1(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
+        specifier: 8.4.2
+        version: 8.4.2(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3)
 
   reference-implementation/vendor/read-core: {}
 
@@ -3410,11 +3410,11 @@ packages:
   '@tailwindcss/postcss@4.3.5':
     resolution: {integrity: sha512-FAV37Tlx9wBiT/hkfgVD0Q6CWsP2oUX3lf28nrfjW8+ksILjnpuFulUqWDfNR4/ZiEHHDRBX8DUTzD1Rys687A==}
 
-  '@tanstack/query-core@5.108.9':
-    resolution: {integrity: sha512-ymbA7PTXmWQPAxCnw6FyOzsQuUQih6RbA0SE3hUIVitjIbgR0uni2RBg/hmCs5TiPJlQTidtDfwK6DRUrb7zRw==}
+  '@tanstack/query-core@5.108.10':
+    resolution: {integrity: sha512-/zvNRtTcdAwooC1zwUYbKBGS+/hEb2cBDqYK7fNjVIa4MiNlURN6LL4Eagb3ZQexJoIGcgSq8j2rW4SyFMFGEg==}
 
-  '@tanstack/react-query@5.108.9':
-    resolution: {integrity: sha512-YXyY8FDAJhBCoHvvHjbNCHsjIOgUMNMMmzrV+SMGzkMrLtxFOgPP7C0bvtEOQhYFmNqWVQa07xf93IbaX8aiww==}
+  '@tanstack/react-query@5.108.10':
+    resolution: {integrity: sha512-HkZpBMJxoi8ueAC2Zyz3QjcOIB6I0S6F2fkF07tH4M0SigD84rr+5VrIcavhfXgP9ihm67RE8WOiP53EpgzM6w==}
     peerDependencies:
       '@types/react': ^18 || ^19
       react: ^18 || ^19
@@ -3529,8 +3529,8 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
-  '@tnunamak/gozar@0.7.6':
-    resolution: {integrity: sha512-EknGVr9S9/zPXT2qPxK31diaFmrwBAdcfijOeGY5e0l0ejD7pRu8cUYhu4JlpjkAA+SGLwVsZg+CeZDjkUJb3Q==}
+  '@tnunamak/gozar@0.9.2':
+    resolution: {integrity: sha512-KQ09AfPn+QA71D4aeXAnGar5icVTry6IMinIGb2s1nJLa2CKBhqDdxqeJsex8XPsYqwta7jrWsMdRtaaGKMuOg==}
     engines: {node: '>=22.13'}
     hasBin: true
     peerDependencies:
@@ -5248,8 +5248,8 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
-  magicast@0.5.5:
-    resolution: {integrity: sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA==}
+  magicast@0.6.0:
+    resolution: {integrity: sha512-jykLBkw+79zeD5u2RZX4lNm8JYQ+yiNl9iHd4BYkFLwZp1LQWBebmi9ET4r+O5zxi5ryNorTIjDbLC0oyFw8EQ==}
 
   make-fetch-happen@16.0.2:
     resolution: {integrity: sha512-IUlTXyoHTIWxcy4ZoQEyWzPwyE5GX9At5NcJTWzlW+5JXhvWDjDOj0F0qYIgoREKRR8csah8wNpxRuDeiGlEGQ==}
@@ -6332,6 +6332,10 @@ packages:
     resolution: {integrity: sha512-ZbmZM0JCihQN91dWnxoipT2KOEyHqEyfRXUyjuRhW8b/xnqPDoq4gWEVApTVa9db2wN8mmoikgFBbjh71+cGeQ==}
     engines: {node: '>=20'}
 
+  string-width@9.0.0:
+    resolution: {integrity: sha512-2MOboAIRIszVGZVPA2Zqwj0ujd0o+xAZ5y2ft4OcD4kuVQ4phZxq0Sv7YTY8yaDA2CSMXch1EWTkJw+tTJZTzA==}
+    engines: {node: '>=22'}
+
   stringify-entities@4.0.4:
     resolution: {integrity: sha512-IwfBptatlO+QCJUo19AqvrPNqlVMpW9YEL2LIVY+Rpv2qsjCGxaDLNRgeGsQWJhfItebuJhsGSLjaBbNSQ+ieg==}
 
@@ -6551,9 +6555,9 @@ packages:
   uhyphen@0.2.0:
     resolution: {integrity: sha512-qz3o9CHXmJJPGBdqzab7qAYuW8kQGKNEuoHFYrBwV6hWIMcpAmxDLXojcHfFr9US1Pe6zUswEIJIbLI610fuqA==}
 
-  ultracite@8.4.1:
-    resolution: {integrity: sha512-WpW3pildf7zbAgfwqealzbqLDgzLL0ihspFHfecqThqv50iahMJnBEvQ1TTnb8n1HJ+Cl5Q7u6qHZP9fMHj9Rw==}
-    engines: {node: ^22.22.2 || >=24.15.0}
+  ultracite@8.4.2:
+    resolution: {integrity: sha512-U+5+QdENURpmp+CwNA9cojYDlIdQmnlVvU8wwCtcB1uhfglJ3aC09ohrw2aVd3RmHcm5ekp+vzfJkygOG70H/w==}
+    engines: {node: '>=22.18.0'}
     hasBin: true
     peerDependencies:
       '@biomejs/biome': ^2.6.11
@@ -9366,11 +9370,11 @@ snapshots:
       postcss: 8.5.35
       tailwindcss: 4.3.5
 
-  '@tanstack/query-core@5.108.9': {}
+  '@tanstack/query-core@5.108.10': {}
 
-  '@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1)':
+  '@tanstack/react-query@5.108.10(@types/react@19.3.4)(react@19.3.1)':
     dependencies:
-      '@tanstack/query-core': 5.108.9
+      '@tanstack/query-core': 5.108.10
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.4
@@ -9453,7 +9457,7 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.1
 
-  '@tnunamak/gozar@0.7.6(@ngrok/ngrok@1.7.0)':
+  '@tnunamak/gozar@0.9.2(@ngrok/ngrok@1.7.0)':
     optionalDependencies:
       '@ngrok/ngrok': 1.7.0
 
@@ -11128,7 +11132,7 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  magicast@0.5.5:
+  magicast@0.6.0:
     dependencies:
       '@babel/parser': 7.29.21
       '@babel/types': 7.29.20
@@ -12614,6 +12618,11 @@ snapshots:
       get-east-asian-width: 1.7.0
       strip-ansi: 7.2.0
 
+  string-width@9.0.0:
+    dependencies:
+      get-east-asian-width: 1.7.0
+      strip-ansi: 7.2.0
+
   stringify-entities@4.0.4:
     dependencies:
       character-entities-html4: 2.1.0
@@ -12828,7 +12837,7 @@ snapshots:
 
   uhyphen@0.2.0: {}
 
-  ultracite@8.4.1(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3):
+  ultracite@8.4.2(@biomejs/biome@2.6.12)(eslint@10.17.0(jiti@2.7.0))(prettier@3.10.3):
     dependencies:
       '@clack/prompts': 1.9.0
       cli-truncate: 6.2.1
@@ -12840,12 +12849,12 @@ snapshots:
       find-workspaces: 0.3.1
       jsonc-parser: 3.3.1
       log-update: 8.0.0
-      magicast: 0.5.5
+      magicast: 0.6.0
       npm-run-path: 6.0.0
       nypm: 0.6.12
       resolve.exports: 2.0.4
       semver: 7.8.6
-      string-width: 8.3.0
+      string-width: 9.0.0
       which-command: 0.1.0
       yaml: 2.9.1
       zod: 4.6.7

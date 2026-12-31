@@ -7,10 +7,10 @@
  *
  * Observed live (2026-08-19, prod Postgres): two paused manual file-import
  * connections rendered `headline: "Holding 0 records."` while the canonical
- * `records` table held 299,248 (google-maps, cin_50f5bf4b7ecbc7acd6f4c254) and
- * 120,042 (whatsapp, cin_a6aa0550ed70c8ce6bd73170) rows. Their
+ * `records` table held 250,000 (google-maps, cin_fae5a9ea6b80fa7a73c58bec) and
+ * 120,000 (whatsapp, cin_cbdf13d32a5e2258dcf6a442) rows. Their
  * `connector_summary_evidence` rows carried the CORRECT `total_records`
- * (299,248 / 120,042) with `record_snapshot_state='current'`.
+ * (250,000 / 120,000) with `record_snapshot_state='current'`.
  *
  * Root cause: the rendered verdict was fed `live.totalRecords` — a sum over the
  * SPARSE `retained_size_stream` table. Neither connection had ever been
@@ -66,8 +66,8 @@ test("liveRetainedRecordsOrNull: a PROVEN-clean zero stays an exact 0 (a real me
 });
 
 test("liveRetainedRecordsOrNull: a positive total always stands on its own", () => {
-  assert.strictEqual(liveRetainedRecordsOrNull(projection(299_248, false)), 299_248);
-  assert.strictEqual(liveRetainedRecordsOrNull(projection(120_042, true)), 120_042);
+  assert.strictEqual(liveRetainedRecordsOrNull(projection(250_000, false)), 250_000);
+  assert.strictEqual(liveRetainedRecordsOrNull(projection(120_000, true)), 120_000);
 });
 
 // ─── Renderer: null renders "unavailable", a real count renders the number ───
@@ -144,16 +144,16 @@ test("renderer: a null retained count renders as unavailable, and NEVER as a 0 c
   assert.strictEqual(headline, "Refresh to update.", `got ${JSON.stringify(headline)}`);
 });
 
-test("renderer: a real count renders the real number (google-maps live shape: 299,248)", () => {
-  const v = renderManual(299_248);
-  assert.strictEqual(v.progress.retained_records, 299_248);
-  assert.strictEqual(v.progress.headline, "Holding 299,248 records.");
+test("renderer: a real count renders the real number (google-maps live shape: 250,000)", () => {
+  const v = renderManual(250_000);
+  assert.strictEqual(v.progress.retained_records, 250_000);
+  assert.strictEqual(v.progress.headline, "Holding 250,000 records.");
 });
 
-test("renderer: a real count renders the real number (whatsapp live shape: 120,042)", () => {
-  const v = renderManual(120_042);
-  assert.strictEqual(v.progress.retained_records, 120_042);
-  assert.strictEqual(v.progress.headline, "Holding 120,042 records.");
+test("renderer: a real count renders the real number (whatsapp live shape: 120,000)", () => {
+  const v = renderManual(120_000);
+  assert.strictEqual(v.progress.retained_records, 120_000);
+  assert.strictEqual(v.progress.headline, "Holding 120,000 records.");
 });
 
 test("renderer: a PROVEN zero still renders an honest 0 (0 and null stay distinguishable)", () => {

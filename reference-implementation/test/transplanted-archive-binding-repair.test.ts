@@ -245,13 +245,13 @@ test("parseArgs/validateArgs: --apply is opt-in and paths must be absolute", () 
 });
 
 test("backupTableName: stays within the Postgres identifier limit and is deterministic", () => {
-  const name = backupTableName({ connectorInstanceId: "cin_50f5bf4b7ecbc7acd6f4c254", stamp: "20260821090000" });
+  const name = backupTableName({ connectorInstanceId: "cin_fae5a9ea6b80fa7a73c58bec", stamp: "20260821090000" });
   assert.ok(name.length <= 63);
   assert.match(name, BACKUP_TABLE_PREFIX_PATTERN);
-  assert.equal(name, backupTableName({ connectorInstanceId: "cin_50f5bf4b7ecbc7acd6f4c254", stamp: "20260821090000" }));
+  assert.equal(name, backupTableName({ connectorInstanceId: "cin_fae5a9ea6b80fa7a73c58bec", stamp: "20260821090000" }));
   assert.notEqual(
     name,
-    backupTableName({ connectorInstanceId: "cin_a6aa0550ed70c8ce6bd73170", stamp: "20260821090000" })
+    backupTableName({ connectorInstanceId: "cin_cbdf13d32a5e2258dcf6a442", stamp: "20260821090000" })
   );
 });
 
@@ -269,6 +269,6 @@ test("sanitizeIdentifierToken: folds unsafe characters to underscores", () => {
 });
 
 test("truncateId: elides long identifiers", () => {
-  assert.equal(truncateId("cin_50f5bf4b7ecbc7acd6f4c254"), "cin_50f5...c254");
+  assert.equal(truncateId("cin_fae5a9ea6b80fa7a73c58bec"), "cin_fae5...8bec");
   assert.equal(truncateId("short"), "short");
 });

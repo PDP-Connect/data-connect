@@ -15,7 +15,7 @@ import { POST as postOwner } from "../app/owner/[...path]/route.ts";
 import { POST as postV1 } from "../app/v1/[...path]/route.ts";
 import proxy, { config } from "../proxy.ts";
 import { handleConsoleMcp } from "./ask/mcp/console-mcp-handler.ts";
-import { ORDINARY_BODY_MAX_BYTES } from "./request-body.ts";
+import { maxBodyBytes, ORDINARY_BODY_MAX_BYTES } from "./request-body.ts";
 
 mock.module(new URL("../app/(console)/lib/owner-token.ts", import.meta.url).href, {
   namedExports: { readDashboardOwnerSession: async () => true },
@@ -273,4 +273,26 @@ test("the addresses outside the proxy's matcher check the Host themselves", asyn
   const headers = { host: "elsewhere.example" };
   assert.equal((await postReference(post(UPLOAD, pieces(1).stream, { ...UPLOAD_TYPE, ...headers }), catchAll(UPLOAD, "_ref"))).status, 403);
   assert.equal((await postV1(post("/v1/ingest/x", pieces(1).stream, headers), catchAll("/v1/ingest/x", "v1"))).status, 403);
+});
+
+test("a file kept with a record may be larger than a batch of records", () => {
+  const signedIn = new Headers({ authorization: "Bearer invented" });
+  assert.ok(maxBodyBytes("/v1/blobs", signedIn) > maxBodyBytes("/v1/ingest/files", signedIn));
+  assert.equal(maxBodyBytes("/v1/blobs", new Headers()), ORDINARY_BODY_MAX_BYTES);
+});
+
+test("the console forwards a file's headers while the sender waits for an answer", { timeout: 5000 }, async (t) => {
+  await reference(t, (request, response) => {
+    assert.equal(request.headers["content-length"], "16");
+    response.writeHead(401);
+    response.end("sign in");
+  });
+  let finish = () => {};
+  const pending = new ReadableStream<Uint8Array>({
+    start(controller) { finish = () => controller.close(); },
+  });
+  t.after(() => finish());
+  const answer = await postV1(post("/v1/blobs", pending, { "content-length": "16" }), catchAll("/v1/blobs", "v1"));
+  assert.equal(answer.status, 401);
+  assert.equal(await answer.text(), "sign in");
 });
