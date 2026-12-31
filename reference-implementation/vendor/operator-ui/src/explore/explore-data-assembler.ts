@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { storedTimeSortKey } from "@pdpp/display/date-words";
-import { attachmentFields, type DeclaredAttachment, isArchivedSource, declaredRecordContentFields } from "@pdpp/display";
+import { attachmentFields, type DeclaredAttachment, isArchivedSource, judgedRecordTextFields } from "@pdpp/display";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
@@ -2917,7 +2917,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       maps.recordTitleLabels.set(key, streamSingularLabel(stream.name, stream, summary));
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
-      maps.contentFields.set(key, declaredRecordContentFields(stream, streams));
+      maps.contentFields.set(key, judgedRecordTextFields(stream, streams));
       const field = fieldForRole(maps.declaredFieldRoles.get(key) ?? EMPTY_DECLARED_FIELD_ROLES, "actor");
       const target = actorRelationTarget(stream.relationships, field);
       if (field && target !== undefined) {

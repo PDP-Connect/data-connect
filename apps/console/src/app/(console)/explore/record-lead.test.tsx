@@ -6,6 +6,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { hasOwnRecordContent } from "@pdpp/display";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { RecordRow } from "../components/record-row.tsx";
 import { StreamRecordRow } from "../data-sources/[connector]/[stream]/record-row.tsx";
@@ -46,4 +47,12 @@ test("a row with its own text has no lead, and a stream that declares nothing is
   assert.equal(entry!.hasOwnContent, true);
   assert.equal(recordLead(entry!), undefined);
   assert.equal(recordLead({ hasOwnContent: undefined }), undefined);
+});
+
+test("an untitled session is not called empty, and a message is judged by its own text", () => {
+  const { streams } = manifestOf("codex");
+  const stream = (name: string) => streams.find((candidate: { name: string }) => candidate.name === name);
+  assert.equal(hasOwnRecordContent(stream("sessions"), streams, { title: null }), undefined);
+  assert.equal(hasOwnRecordContent(stream("messages"), streams, { content: "" }), false);
+  assert.equal(hasOwnRecordContent(stream("messages"), streams, { content: "hello" }), true);
 });

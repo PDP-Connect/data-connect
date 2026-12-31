@@ -19,7 +19,6 @@ import {
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
   hasOwnRecordContent,
-  readableChildRelationships,
   humanizeFieldLabel,
 } from "@pdpp/display";
 import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/stream-page-count.ts";
@@ -162,7 +161,7 @@ export default async function StreamPage({
 
   let page: RecordsPage;
   let streamManifest: StreamManifest | null = null;
-  let mayHaveReadableChildren = false;
+  let manifestStreams: readonly unknown[] = [];
   let manifestUnavailable: boolean;
   let streamRecordTotal: number | null;
   let latestSourceRun: RefConnectorRunSummary | null;
@@ -226,7 +225,7 @@ export default async function StreamPage({
     streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
-    mayHaveReadableChildren = readableChildRelationships(streamManifest, connectorManifest?.streams ?? []).length > 0;
+    manifestStreams = connectorManifest?.streams ?? [];
     fieldSchemas = {
       ...Object.fromEntries(Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
       ...(streamManifest?.schema as { properties?: Record<string, unknown> } | undefined)?.properties,
@@ -319,9 +318,9 @@ export default async function StreamPage({
     return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language, fieldSchemas);
   };
 
-  // The list does not read each record's children, so it can only call a leaf empty.
-  const leadOf = (record: StreamRecord) => mayHaveReadableChildren ? undefined :
-    recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, record.data ?? {}) });
+  // A shown message with no text of its own reads "No text"; an untitled session or conversation does not.
+  const leadOf = (record: StreamRecord) =>
+    recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, manifestStreams, record.data ?? {}) });
 
   const partialReadMessage = partialReadSentence(page.warnings);
 

@@ -86,6 +86,21 @@ export function declaredRecordContentFields(stream: unknown, streams: readonly u
   return readableChildRelationships(stream, streams).length > 0 ? [] : ownRecordContentFields(stream);
 }
 
+function hasActor(stream: unknown): boolean {
+  return Object.values(object(object(object(stream).schema).properties)).some((field) => parseFieldRole(object(field).x_pdpp_role) === "actor");
+}
+
+/**
+ * The fields that decide whether a list may say "No text" about a record. A session or conversation has no author
+ * while its children have one: it is a header for them, and a missing title says nothing about its text. A message
+ * stays judged by its own fields even when it can carry files.
+ */
+export function judgedRecordTextFields(stream: unknown, streams: readonly unknown[]): readonly string[] {
+  const header = !hasActor(stream) && readableChildRelationships(stream, streams).some((edge) =>
+    hasActor(streams.find((candidate) => object(candidate).name === edge.stream)));
+  return header ? [] : ownRecordContentFields(stream);
+}
+
 /** Numbers (including zero), true, and nonempty containers convey information. */
 export function hasRecordContentValue(value: unknown): boolean {
   if (typeof value === "string") return value.trim() !== "";
@@ -102,9 +117,9 @@ export function isContentlessRecord(stream: unknown, streams: readonly unknown[]
   });
 }
 
-/** Whether the record has a value in any of its stream's own content fields; undefined when the stream declares none. */
-export function hasOwnRecordContent(stream: unknown, data: Record<string, unknown>): boolean | undefined {
-  const fields = ownRecordContentFields(stream);
+/** Whether the record has a value in any field it is judged by; undefined when its stream has none. */
+export function hasOwnRecordContent(stream: unknown, streams: readonly unknown[], data: Record<string, unknown>): boolean | undefined {
+  const fields = judgedRecordTextFields(stream, streams);
   if (fields.length === 0) return undefined;
   return fields.some((field) => Object.hasOwn(data, field) && hasRecordContentValue(data[field]));
 }
