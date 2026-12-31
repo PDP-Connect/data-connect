@@ -51,7 +51,7 @@ function readKind(sql: string): "list" | "aggregate" | "search" | undefined {
 }
 
 test("slow app lists, counts and search leave sign-in and console reads available", {
-  skip: !configuredPostgresTestUrl, timeout: 90_000,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 90_000,
 }, async (t) => {
   const fixture = await makeFixture(t, {
     ownerAuthPassword: PASSWORD, groupedCounts: true, searchableNames: true, lexicalCrossStreamEnabled: true,

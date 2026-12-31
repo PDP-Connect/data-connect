@@ -458,7 +458,7 @@ async function attachMovedGrant(alignAuthorityVersions: () => Promise<number>) {
 }
 
 test("PostgreSQL: concurrent token checks share one authority repair connection", {
-  skip: !configuredPostgresTestUrl, timeout: 30_000,
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 30_000,
 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({

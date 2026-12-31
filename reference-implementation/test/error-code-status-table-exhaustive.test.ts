@@ -36,6 +36,7 @@ const EXPECTED_CODE_TO_STATUS = {
   ambiguous_connection: 409,
   ambiguous_connector_instance: 400,
   ambiguous_schema_detail: 409,
+  app_read_busy: 503,
   approval_conflict: 409,
   archive_reconnect_resume_failed: 502,
   authentication_error: 401,

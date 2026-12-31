@@ -238,7 +238,7 @@ async function queryWithRecordVisits() {
   return { app, visits };
 }
 
-test("PostgreSQL ranges fall back before and after repair", { skip: !configuredPostgresTestUrl }, async (t) => {
+test("PostgreSQL ranges fall back before and after repair", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async (t) => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({
     connectionString: configuredPostgresTestUrl,
