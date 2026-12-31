@@ -7,8 +7,9 @@ import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
 
 export const fileUploadCopy = {
-  folderHelp: "Choose the folder in the same import as the file. On its own it brings nothing.",
+  folderHelp: "Choose the folder in the same import as the file. On its own it brings nothing. A folder with many files can take a few minutes to appear here.",
   folderLabel: "The folder that goes with this file",
+  folderWithoutPaths: "This browser doesn’t say where the files belong in their folder. Use a ZIP of the folder instead, or open this page in an up-to-date Chrome.",
   importAgainWithFolder: "Import a newer file or add its folder",
   keepOpen: "Keep this page open until the upload ends.",
   withoutFolder: "No folder chosen. This import brings only what is in the file.",

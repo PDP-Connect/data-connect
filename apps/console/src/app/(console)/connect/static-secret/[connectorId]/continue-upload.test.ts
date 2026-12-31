@@ -40,6 +40,19 @@ test("a part whose answer was lost is not written twice", async () => {
   assert.equal(world.written, 1);
 });
 
+test("in the background it waits, and goes on when the page is in front again", async (t) => {
+  const page = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+  Object.assign(globalThis, { document: page });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  const world = server(["lost before"]);
+  const sending = continueAfterLostConnection({ ...world, signal: new AbortController().signal, waits: [0] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(world.written, 0);
+  page.visibilityState = "visible";
+  page.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(await sending, { place: 8 });
+});
+
 test("a refusal, a used-up wait and a cancelled upload end it", async () => {
   const signal = new AbortController().signal;
   const read = async () => ({ place: 0 });

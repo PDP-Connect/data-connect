@@ -72,6 +72,9 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
   const wrongFileName = file !== null && (names.length > 0 || extensions.length > 0) &&
     !names.includes(file.name) && !extensions.some((extension) => file.name.toLowerCase().endsWith(extension));
 
+  // Some phone browsers choose a folder but keep the paths, and others open a chooser for single files.
+  const folderWithoutPaths = folder.some((member) => !member.webkitRelativePath);
+
   function cancelTransfer() {
     void transfer.updateReceipt("discard", undefined, true).then((discarded) => {
       if (!discarded) return;
@@ -85,7 +88,7 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
 
   function handleSubmit(event: FormEvent<HTMLFormElement>, correcting = false) {
     event.preventDefault();
-    if (!correcting && wrongFileName) return;
+    if (!correcting && (wrongFileName || folderWithoutPaths)) return;
     const form = event.currentTarget;
     const values = new FormData(form);
     const choices: UploadChoice[] = !correcting && file ? [{ file }, ...folder.map((member) => ({ file: member }))] : [];
@@ -125,7 +128,12 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
       ) : null}
 
       <div aria-live="polite" className="rr-g-stack">
-        {transfer.checking ? <p>Checking the selected files…</p> : null}
+        {transfer.checking ? (
+          <>
+            <p>Checking the selected files…{transfer.upload?.folder ? ` ${formatCount(transfer.upload.folder.manifest_index, DEFAULT_LANGUAGE)} of ${formatCount(transfer.upload.folder.file_count, DEFAULT_LANGUAGE)}` : ""}</p>
+            <p className="rr-g-second">{fileUploadCopy.keepOpen}</p>
+          </>
+        ) : null}
         {state === "uploading" && size > 0 && !transfer.checking ? (
           <>
             <p>{saving ? "Saving files…" : transfer.busy ? `Uploading · ${formatBytes(progress)} of ${formatBytes(size)}` : `Upload interrupted at ${formatBytes(progress)} of ${formatBytes(size)}. Choose the same files to continue.`}</p>
@@ -184,10 +192,11 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
             </fieldset>
           ) : null}
           {file && fields.length > 0 ? <CredentialFields fields={fields} idPrefix="file-upload" required /> : null}
+          {folderWithoutPaths ? <p role="alert">{fileUploadCopy.folderWithoutPaths}</p> : null}
           {file && setup.folder_selection && folder.length === 0 && !zip ? <p>{fileUploadCopy.withoutFolder}</p> : null}
           {file ? (
             <div>
-              <Button disabled={wrongFileName} size="large" tone="outlined" type="submit">{state === "uploading" ? "Continue import" : "Import"}</Button>
+              <Button disabled={wrongFileName || folderWithoutPaths} size="large" tone="outlined" type="submit">{state === "uploading" ? "Continue import" : "Import"}</Button>
             </div>
           ) : null}
         </fieldset>

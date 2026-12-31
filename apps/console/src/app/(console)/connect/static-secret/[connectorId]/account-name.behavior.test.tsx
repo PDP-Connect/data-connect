@@ -78,6 +78,10 @@ test("a file without its folder says so before the import", async (t) => {
   }
   await choose("#connection-upload-file", [Object.assign(new File(["x"], "backup.db"), { webkitRelativePath: "" })]);
   assert.match(container.textContent, new RegExp(notice));
+  await choose("#connection-upload-folder", [Object.assign(new File(["x"], "a.jpg"), { webkitRelativePath: "" })]);
+  assert.match(container.textContent, /doesn’t say where the files belong/);
+  assert.equal(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
   await choose("#connection-upload-folder", [Object.assign(new File(["x"], "a.jpg"), { webkitRelativePath: "Media/a.jpg" })]);
   assert.doesNotMatch(container.textContent, new RegExp(notice));
+  assert.equal(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, false);
 });

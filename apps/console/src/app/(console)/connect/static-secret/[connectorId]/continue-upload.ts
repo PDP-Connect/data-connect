@@ -19,6 +19,22 @@ function wait(milliseconds: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A phone takes the connection away from a browser in the background. Trying there only uses up the tries. */
+function pageInFront(signal: AbortSignal): Promise<void> {
+  if (typeof document === "undefined" || document.visibilityState !== "hidden") return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const settle = () => {
+      if (!signal.aborted && document.visibilityState === "hidden") return;
+      document.removeEventListener("visibilitychange", settle);
+      signal.removeEventListener("abort", settle);
+      if (signal.aborted) reject(signal.reason);
+      else resolve();
+    };
+    document.addEventListener("visibilitychange", settle);
+    signal.addEventListener("abort", settle);
+  });
+}
+
 /**
  * Send one part, again when the connection is lost. The part can have arrived although its answer did not. Then the
  * server refuses the second one, because it has moved on, and its own progress is the answer.
@@ -38,6 +54,7 @@ export async function continueAfterLostConnection<T>({ send, read, signal, waits
       if (attempt > 0 && code === "upload_offset_mismatch") return read();
       if (!connectionWasLost(error) || attempt >= waits.length) throw error;
       await wait(waits[attempt]!, signal);
+      await pageInFront(signal);
     }
   }
 }
