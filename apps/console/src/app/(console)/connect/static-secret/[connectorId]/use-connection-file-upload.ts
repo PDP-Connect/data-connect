@@ -8,11 +8,15 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { ORDINARY_REQUEST_MAX_BYTES } from "pdpp-reference-implementation/hosted-ingest-limits";
 import {
   CONNECTION_UPLOAD_CHUNK_BYTES as CHUNK_BYTES, CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, CONNECTION_UPLOAD_MANIFEST_FILES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES,
-  connectionUploadFileCountMessage, connectionUploadFileSizeMessage, connectionUploadPathKey,
+  connectionUploadPathKey,
 } from "pdpp-reference-implementation/manual-upload-limits";
 import { useEffect, useRef, useState } from "react";
+import { formatCount } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
+import { formatBytes } from "../../../sources/add/connect-copy.ts";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
 import { continueAfterLostConnection, keepScreenOn } from "./continue-upload.ts";
+import { fileUploadCopy } from "./file-upload-copy.ts";
 import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-copy.ts";
 
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
@@ -25,7 +29,7 @@ interface FileProgress {
   readonly archive?: true;
 }
 
-export interface UploadChoice { readonly file: File; readonly archive?: true }
+export interface UploadChoice { readonly file: File; readonly archive?: true; readonly path?: string }
 
 export interface Upload {
   readonly files: readonly FileProgress[];
@@ -41,6 +45,8 @@ export interface Upload {
   };
   readonly id: string;
   readonly run_id: string | null;
+  readonly waiting_for_sign_in?: true;
+  readonly reused_primary?: true;
   readonly records_copied?: number;
   readonly saved_at: number;
   readonly finished_at?: number;
@@ -55,13 +61,14 @@ interface Snapshot {
   readonly earlier: readonly Upload[];
   readonly stored_bytes: number;
   readonly status: string;
+  readonly folder_reuse?: boolean;
 }
 
 class UploadRequestError extends Error {
   readonly code: string | undefined;
   readonly detail: string | undefined;
   constructor(code: string | undefined, detail?: string) {
-    super(detail ?? "The upload could not continue.");
+    super(detail ?? fileUploadCopy.stopped);
     this.code = code;
     this.detail = detail;
   }
@@ -89,14 +96,15 @@ function filesMatch(files: readonly Omit<FileProgress, "offset">[], progress: re
   });
 }
 
-function uploadPath(file: File) {
-  return file.webkitRelativePath || file.name;
+function uploadPath({ file, path }: UploadChoice) {
+  return path ?? (file.webkitRelativePath || file.name);
 }
 
 const encoder = new TextEncoder();
 
-async function identifyFile(file: File, signal?: AbortSignal) {
-  const path = uploadPath(file);
+async function identifyFile(entry: UploadChoice, signal?: AbortSignal) {
+  const { file } = entry;
+  const path = uploadPath(entry);
   signal?.throwIfAborted();
   let hash: string;
   let bytes: number;
@@ -112,16 +120,16 @@ async function identifyFile(file: File, signal?: AbortSignal) {
 }
 
 export async function identifyFiles(files: readonly UploadChoice[], signal?: AbortSignal): Promise<Omit<FileProgress, "offset">[]> {
-  const entries = files.map(({ file, archive }) => ({
-    path: uploadPath(file), size: file.size, sha256: "0".repeat(64), ...(archive && { archive }),
+  const entries = files.map((entry) => ({
+    path: uploadPath(entry), size: entry.file.size, sha256: "0".repeat(64), ...(entry.archive && { archive: entry.archive }),
   }));
   if (entries.length > LEGACY_CONNECTION_UPLOAD_MAX_FILES || encoder.encode(JSON.stringify({ files: entries })).byteLength > ORDINARY_REQUEST_MAX_BYTES) {
     throw new UploadRequestError("upload_file_list_too_large");
   }
 
   const identified = [];
-  for (const { file, archive } of files) {
-    identified.push({ ...await identifyFile(file, signal), ...(archive && { archive }) });
+  for (const entry of files) {
+    identified.push({ ...await identifyFile(entry, signal), ...(entry.archive && { archive: entry.archive }) });
   }
   return identified;
 }
@@ -149,8 +157,10 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   const [earlier, setEarlier] = useState<readonly Upload[]>([]);
   const [storedBytes, setStoredBytes] = useState(0);
   const [sending, setSending] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [showResult, setShowResult] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [folderReuse, setFolderReuse] = useState(false);
+  const [needsPrimary, setNeedsPrimary] = useState(false);
+  const [checkedFiles, setCheckedFiles] = useState(0);
   const transfer = useRef<AbortController | null>(null);
   const [checking, setChecking] = useState(false);
   const [loading, setLoading] = useState(Boolean(connectionId));
@@ -171,7 +181,6 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         if (abort.signal.aborted) return;
         setLoadFailed(false);
         applySnapshot(result);
-        if ([result.current, result.upload].some((receipt) => receipt?.state === "ready" && receipt.run_id)) setShowResult(true);
       } catch {
         if (!abort.signal.aborted) setLoadFailed(true);
       } finally {
@@ -218,6 +227,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     setStoredBytes(result.stored_bytes);
     setRunId((result.current?.state === "ready" ? result.current.run_id : null) ?? result.upload?.run_id ?? null);
     setPaused(result.status === "paused");
+    setFolderReuse(result.folder_reuse === true);
   }
 
   function showStartError(caught: unknown) {
@@ -229,7 +239,6 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   async function startSync(id: string, sourceUploadId: string) {
     const run = await post<{ run_id: string }>(`/_ref/connections/${encodeURIComponent(id)}/run`, { run_admission: "setup", source_file_upload_id: sourceUploadId });
     setRunId(run.run_id);
-    setShowResult(true);
   }
 
   async function ensureDraft() {
@@ -245,9 +254,10 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     return id;
   }
 
-  async function sendFiles(path: string, files: readonly File[], initial: Upload, signal: AbortSignal) {
+  async function sendFiles(path: string, files: readonly File[], initial: Upload, signal: AbortSignal, firstIndex = 0) {
     let current = initial;
-    for (const [index, file] of files.entries()) {
+    for (const [position, file] of files.entries()) {
+      const index = firstIndex + position;
       let offset = current.files[index]?.offset ?? 0;
       while (offset < file.size) {
         const next = await chunk(`${path}/${encodeURIComponent(current.id)}`, `index=${index}&offset=${offset}`, file.slice(offset, offset + CHUNK_BYTES), signal);
@@ -261,7 +271,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     return current;
   }
 
-  async function sendFolder(path: string, files: readonly File[], initial: Upload, signal: AbortSignal) {
+  async function sendFolder(path: string, files: readonly UploadChoice[], initial: Upload, signal: AbortSignal) {
     let work = initial;
     const progress = initial.folder!;
     const url = `${path}/${encodeURIComponent(initial.id)}`;
@@ -273,10 +283,11 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         const group = files.slice(start, Math.min(end, start + 16));
         page.push(...await Promise.all(group.map((file) => identifyFile(file, signal))));
       }
+      setCheckedFiles(end);
       const body = JSON.stringify(page);
       digest = bytesToHex(sha256(encoder.encode(digest + body)));
       if (end === progress.manifest_index && digest !== progress.manifest_digest) {
-        throw new UploadRequestError("upload_selection_changed", "These files differ from the unfinished upload. Choose the same files or discard that upload and start again.");
+        throw new UploadRequestError("upload_selection_changed", "These aren’t the files you started with. Choose the same ones, or delete the unfinished upload and start again.");
       }
       if (index < progress.manifest_index) continue;
       work = await chunk(url, `part=manifest&index=${index}`, body, signal);
@@ -293,7 +304,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         let offset = place.offset;
         const slices = [];
         for (let index = place.index; index < end && remaining > 0; index++) {
-          const file = files[index]!;
+          const file = files[index]!.file;
           const bytes = Math.min(file.size - offset, remaining);
           if (bytes) slices.push(file.slice(offset, offset + bytes));
           remaining -= bytes;
@@ -309,68 +320,88 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  async function submit(choices: readonly UploadChoice[], fields: FormData, target = upload) {
-    if (busy) return;
+  async function submit(choices: readonly UploadChoice[], fields: FormData | null, target = upload) {
+    if (busy || transfer.current) return;
     setBusy(true);
     const abort = new AbortController();
     transfer.current = abort;
     let receiptConnection = connection;
     setError(null);
+    setCheckedFiles(0);
     try {
-      if (choices.length > CONNECTION_UPLOAD_MAX_FILES + 1) {
-        throw new UploadRequestError("upload_too_many_files", connectionUploadFileCountMessage());
+      const primary = choices.find((entry) => !entry.archive && !uploadPath(entry).includes("/"));
+      const reuse = choices.length > 0 && !primary;
+      const folderCount = choices.length - Number(Boolean(primary));
+      if (folderCount > CONNECTION_UPLOAD_MAX_FILES) {
+        throw new UploadRequestError("upload_too_many_files", "This folder has " + formatCount(folderCount, DEFAULT_LANGUAGE) +
+          " files. The most is 100,000. Choose a smaller folder.");
       }
-      for (const { file, archive } of choices) {
-        if (!archive && maxFileBytes !== null && file.size > maxFileBytes) {
-          throw new UploadRequestError("upload_file_too_large", connectionUploadFileSizeMessage(uploadPath(file)));
-        }
+      const tooLarge = maxFileBytes === null ? [] : choices.filter(({ file, archive }) => !archive && file.size > maxFileBytes);
+      if (tooLarge.length > 0 && maxFileBytes !== null) {
+        const more = tooLarge.length - 1;
+        const first = "“" + uploadPath(tooLarge[0]!) + "”";
+        const limit = "Your server accepts up to " + formatBytes(maxFileBytes) + " for one file.";
+        const message = more ? first + " and " + formatCount(more, DEFAULT_LANGUAGE) + " more are too big. " + limit : first + " is too big. " + limit;
+        throw new UploadRequestError("upload_file_too_large", message);
       }
+
       setChecking(choices.length > 0);
       let work = target;
-      const isFolder = choices.some(({ file }) => file.webkitRelativePath);
-      const legacy = work?.state === "uploading" && !work.folder ? work : null;
+      const isFolder = choices.some((entry) => uploadPath(entry).includes("/"));
+      const staging = work?.state === "uploading" ? work : null;
       const byPath = (left: { key: string }, right: { key: string }) => left.key < right.key ? -1 : Number(left.key > right.key);
-      const sameCount = legacy?.files.length === choices.length;
-      const ordered = (!isFolder || sameCount) ? choices.map((entry) => ({ ...entry, key: uploadPath(entry.file) })).sort(byPath) : [];
-      const legacyMatch = legacy && sameCount && ordered.every(({ file, archive }, index) => {
-        const saved = legacy.files[index];
-        return saved?.path === uploadPath(file) && saved.size === file.size && saved.archive === archive;
+      const legacy = staging && !staging.folder ? staging : null;
+      const firstIndex = reuse ? 1 : 0;
+      const savedFiles = legacy?.files.slice(firstIndex) ?? [];
+      const sameCount = legacy !== null && savedFiles.length === choices.length;
+      const ordered = (!isFolder || sameCount) ? choices.map((entry) => ({ ...entry, key: uploadPath(entry) })).sort(byPath) : [];
+      const legacyMatch = legacy && sameCount && ordered.every((entry, index) => {
+        const saved = savedFiles[index];
+        return saved?.path === uploadPath(entry) && saved.size === entry.file.size && saved.archive === entry.archive;
       });
       const id = await ensureDraft();
+      abort.signal.throwIfAborted();
       receiptConnection = id;
       const path = endpoint(id);
+      const filesChanged = () => new UploadRequestError("upload_selection_changed",
+        "These aren’t the files you started with. Choose the same ones, or delete the unfinished upload and start again.");
+
       if (isFolder && !legacyMatch) {
-        const primary = choices.find(({ file, archive }) => !archive && !file.webkitRelativePath)?.file.name ?? "";
         const total = choices.reduce((sum, { file }) => sum + file.size, 0);
-        if (work?.state === "uploading" && work.folder?.file_count === choices.length &&
-          work.primary_name === primary && work.folder.total_bytes === total) {
-          work = await request<Upload>(`${path}/${encodeURIComponent(work.id)}`, { signal: abort.signal });
+        if (staging) {
+          if (!staging.folder || Boolean(staging.reused_primary) !== reuse || staging.folder.file_count !== choices.length ||
+            staging.folder.total_bytes !== total || (primary && staging.primary_name !== primary.file.name)) throw filesChanged();
+          work = await request<Upload>(path + "/" + encodeURIComponent(staging.id), { signal: abort.signal });
         } else {
-          work = await post<Upload>(path, { layout: "folder", primary_name: primary, file_count: choices.length, total_bytes: total });
+          work = await post<Upload>(path, { layout: "folder", ...(reuse ? { reuse_primary: true } : { primary_name: primary?.file.name }),
+            file_count: choices.length, total_bytes: total });
           setRunId(null);
           setUpload(work);
         }
-        const files = choices.map(({ file }) => ({ file, key: connectionUploadPathKey(uploadPath(file)) })).sort(byPath).map(({ file }) => file);
+        const files = choices.map((entry) => ({ ...entry, key: connectionUploadPathKey(uploadPath(entry)) })).sort(byPath);
         work = await sendFolder(path, files, work, abort.signal);
       } else if (ordered.length) {
         const identified = await identifyFiles(ordered, abort.signal);
         setChecking(false);
-        if (legacy && filesMatch(identified, legacy.files)) {
-          work = await request<Upload>(`${path}/${encodeURIComponent(legacy.id)}`, { signal: abort.signal });
+        if (staging) {
+          if (!legacyMatch || !filesMatch(identified, savedFiles)) throw filesChanged();
+          work = await request<Upload>(path + "/" + encodeURIComponent(staging.id), { signal: abort.signal });
         } else {
-          work = await post<Upload>(path, { files: identified });
+          work = await post<Upload>(path, { files: identified, ...(reuse && { reuse_primary: true }) });
           setRunId(null);
           setUpload(work);
         }
         setSending(true);
-        try { work = await sendFiles(path, ordered.map(({ file }) => file), work, abort.signal); }
+        try { work = await sendFiles(path, ordered.map(({ file }) => file), work, abort.signal, firstIndex); }
         finally { setSending(false); }
       }
       if (!work || (choices.length === 0 && !["complete", "wrong_key", "retry_needed"].includes(work.state))) {
-        setError("Choose the file or folder to continue.");
+        setError(fileUploadCopy.chooseFile);
         return;
       }
-      const textFields = Object.fromEntries([...fields].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      const textFields = fields ? Object.fromEntries([...fields].filter((entry): entry is [string, string] => typeof entry[1] === "string")) : undefined;
+      abort.signal.throwIfAborted();
+      setSaving(true);
       const defer = work.state === "uploading" && (work.folder?.verify_large_files ||
         work.files.some((file) => file.archive || file.size > CONNECTION_UPLOAD_INLINE_DIGEST_BYTES));
       const url = `${path}/${encodeURIComponent(work.id)}/submit${defer ? "?defer=true" : ""}`;
@@ -392,28 +423,38 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         try { await startSync(id, result.upload.id); }
         catch (caught) { showStartError(caught); }
       }
+      setNeedsPrimary(false);
       return true;
     } catch (caught) {
       if (abort.signal.aborted) return false;
       const problem = caught instanceof UploadRequestError ? caught : undefined;
       const code = problem?.code;
+      if (code === "upload_no_reusable_primary") {
+        setNeedsPrimary(true);
+        return false;
+      }
       const snapshot = receiptConnection ? await request<Snapshot>(endpoint(receiptConnection)).catch(() => null) : null;
       if (snapshot) applySnapshot(snapshot);
       const names = (snapshot?.earlier ?? earlier).flatMap((receipt) => receipt.primary_name ? [receipt.primary_name] : []);
       setError(code === "upload_disk_full" ? names.length > 0
-        ? `The server doesn’t have enough free space. You can remove earlier files to make room: ${names.join(", ")}.`
-        : "The server doesn’t have enough free space for these files."
-        : code === "upload_file_list_too_large" ? "This folder has too many file names to send at once. Use a ZIP instead."
-        : code === "upload_fields_invalid" ? "Fill in the required fields for these files."
-        : code === "upload_in_use" ? "Wait for the sync using these files to finish, then try again."
-        : code === "upload_content_mismatch" ? problem?.detail ?? "One of the files changed during upload. Choose it again to start a new transfer."
+        ? "Your server is full. Remove earlier files to make room: " + names.join(", ") + "."
+        : "Your server doesn’t have enough space for these files."
+        : code === "upload_file_list_too_large" ? "This folder has too many files for this page. Choose a ZIP of it instead."
+        : code === "upload_fields_invalid" ? "Enter the required details first."
+        : code === "upload_in_use" ? "These files are being imported. Try again when that is done."
+        : code === "upload_content_mismatch" ? problem?.detail ?? "One of these files changed during the upload. Choose it again."
         : code && (code.startsWith("upload_zip_") || ["upload_files_invalid", "upload_file_too_large", "upload_too_many_files",
           "upload_total_too_large", "upload_path_invalid", "upload_selection_changed"].includes(code)) ? problem?.detail ?? "Choose the files again."
-        : "The transfer or sync couldn’t continue. Try again to pick up where you left off.");
+        : fileUploadCopy.stopped);
       return false;
     } finally {
+      if (receiptConnection && abort.signal.aborted) {
+        const snapshot = await request<Snapshot>(endpoint(receiptConnection)).catch(() => null);
+        if (snapshot) applySnapshot(snapshot);
+      }
       transfer.current = null;
       setChecking(false);
+      setSaving(false);
       setBusy(false);
     }
   }
@@ -435,38 +476,27 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     finally { setBusy(false); }
   }
 
-  async function updateReceipt(action: "activate" | "discard", targetId = uploadId, interrupt = false) {
-    if (!connection || !targetId || (!interrupt && busy)) return false;
+  function stopForNow() {
+    transfer.current?.abort();
+  }
+
+  async function updateReceipt(action: "activate" | "discard", targetId = uploadId) {
+    if (!connection || !targetId || busy) return false;
     setError(null);
-    if (interrupt) {
-      setCancelling(true);
-      transfer.current?.abort();
-    } else {
-      setBusy(true);
-    }
+    setBusy(true);
     try {
-      const url = `${endpoint(connection)}/${encodeURIComponent(targetId)}/${action}`;
-      // Aborting fetch lets the server release the writer. Its close can
-      // arrive just after this request, so retry only lock contention.
-      for (let attempt = 0; ; attempt++) {
-        try { await post(url, {}); break; }
-        catch (error) {
-          if (!interrupt || !(error instanceof UploadRequestError) || error.code !== "upload_busy" || attempt >= 6) throw error;
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 100 * (attempt + 1)));
-        }
-      }
+      await post(endpoint(connection) + "/" + encodeURIComponent(targetId) + "/" + action, {});
       applySnapshot(await request<Snapshot>(endpoint(connection)));
-      setShowResult(false);
       return true;
     } catch (error) {
       const code = error instanceof UploadRequestError ? error.code : undefined;
-      setError(code === "upload_in_use" ? "These files are in use. Try again after the sync ends." : "The saved files couldn’t be updated. Try again.");
+      setError(code === "upload_in_use" ? "These files are being imported. Try again when that is done." : "That didn’t work. Try again.");
       return false;
     } finally {
-      setCancelling(false);
-      if (!interrupt) setBusy(false);
+      setBusy(false);
     }
   }
 
-  return { busy: busy || loading || cancelling, sending, showResult, checking, current, earlier, storedBytes, connection, error, loading, loadFailed, otherSync, paused, ready, runId, retryLoad, submit, syncSaved, updateReceipt, upload };
+  return { busy: busy || loading, sending, saving, checking, checkedFiles, current, earlier, folderReuse, needsPrimary, storedBytes,
+    connection, error, loading, loadFailed, otherSync, paused, ready, runId, retryLoad, stopForNow, submit, syncSaved, updateReceipt, upload };
 }

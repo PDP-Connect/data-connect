@@ -8,6 +8,7 @@ import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { getStaticSecretSetup, RefNotFoundError } from "../../../lib/ref-client.ts";
 import { createStaticSecretConnectionAction, replaceStaticSecretCredentialAction } from "./actions.ts";
 import { ConnectionFileUploadForm } from "./connection-file-upload-form.tsx";
+import { readImportStep } from "./import-journey.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -65,17 +66,20 @@ export default async function StaticSecretConnectPage({
         credentialKind={setup.credential_capture.kind}
         displayNameParam={displayNameParam}
         error={error}
-        extra={setup.credential_capture.sign_in === false ? { description: setup.file_upload?.description ?? setup.credential_capture.description, label: setup.credential_capture.label, submitLabel: setup.credential_capture.submit_label } : undefined}
+        extra={setup.credential_capture.sign_in === false ? { description: setup.file_upload ? null : setup.credential_capture.description, label: setup.credential_capture.label, submitLabel: setup.credential_capture.submit_label } : undefined}
         fields={fields}
-        fileUploadForm={setup.file_upload ? (
+        fileUploadForm={setup.file_upload ? (fallback) => (
           <ConnectionFileUploadForm
+            fallback={fallback}
             allowSkip={!isReplaceMode}
             askNameFor={!connectionId && context.accounts.length > 0 ? context.displayName : undefined}
             connectionId={connectionId}
             connectorId={connectorId}
             displayName={displayNameParam}
             fields={fields.filter((field) => field.name !== setup.file_upload?.directory_field)}
+            initialStep={readImportStep(firstValue(resolvedSearchParams.import_step))}
             setup={setup.file_upload}
+            title={setup.credential_capture.label}
             skip={createStaticSecretConnectionAction}
             skipDraft={replaceStaticSecretCredentialAction}
             sourceName={context.displayName}

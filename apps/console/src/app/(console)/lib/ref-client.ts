@@ -2912,7 +2912,7 @@ export interface StaticSecretSetup {
   file_upload?: {
     accepted_file_extensions: string[];
     accepted_file_names: string[];
-    acquisition_methods: Array<{ label: string; detail: string | null; help_url: string | null }>;
+    acquisition_methods: Array<{ label: string; detail: string | null; help_url: string | null; posture?: string | null }>;
     /** What the file brings; an older server does not send it. */
     description?: string | null;
     directory_field: string;

@@ -1,24 +1,23 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** The words for a file that comes with a folder. What each of them holds is for the source's own text to say. */
-
-import { countWords } from "@pdpp/display/plain-words";
-import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
-
 export const fileUploadCopy = {
-  folderHelp: "Choose the folder in the same import as the file. On its own it brings nothing. A folder with many files can take a few minutes to appear here.",
-  folderLabel: "The folder that goes with this file",
-  folderWithoutPaths: "This browser doesn’t say where the files belong in their folder. Use a ZIP of the folder instead, or open this page in an up-to-date Chrome.",
-  importAgainWithFolder: "Import a newer file or add its folder",
-  keepOpen: "Keep this page open until the upload ends.",
-  withoutFolder: "No folder chosen. This import brings only what is in the file.",
+  chooseFile: "Choose the file first.",
+  uploaded: "Your files are uploaded.",
+  folderLabel: "Add the folder that goes with this file",
+  folderUnavailable: "This browser can’t open a folder for this page. Update it, try another browser, or use a computer.",
+  keepFolderOpen: "Keep this page open and the screen on. If you switch apps or lock the phone, the upload pauses. It goes on when you come back.",
+  keepOpen: "Keep this page open.",
+  stopped: "The upload stopped. What is saved stays saved. Try again.",
 } as const;
 
-/** What came with the file in use, so that a folder left out is seen. */
-export function folderInUse(upload: { readonly files: readonly { readonly archive?: true; readonly path: string }[]; readonly folder?: { readonly file_count: number } }): string {
-  if (upload.files.some((file) => file.archive)) return "with a ZIP";
-  // The file itself is one of them.
-  const count = (upload.folder?.file_count ?? upload.files.length) - 1;
-  return count > 0 ? `with a folder of ${countWords(count, { one: "file", other: "files" }, DEFAULT_LANGUAGE)}` : "without a folder";
+/** Old folder receipts count the primary file. Folder attachments count only the new files. */
+export function numberOfFolderFiles(upload: {
+  readonly files: readonly { readonly path: string; readonly archive?: true }[];
+  readonly folder?: { readonly file_count: number } | undefined;
+  readonly reused_primary?: true | undefined;
+}): number | null {
+  if (upload.folder) return upload.folder.file_count - Number(!upload.reused_primary);
+  if (upload.files.some((entry) => entry.archive)) return null;
+  return upload.files.filter((entry) => entry.path.includes("/")).length;
 }
