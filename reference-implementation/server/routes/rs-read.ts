@@ -141,7 +141,7 @@ import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerListHandles } from "../owner-connection-read-handles.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { connectionsWithOneSortField } from "../stores/record-derived-repair-store.ts";
-import { createTurns } from "../concurrency.ts";
+import { withPostgresAppRecordListTurn } from "../postgres-record-list-admission.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import { BLOB_BINDING_PAGE } from "../stores/blob-store.ts";
@@ -2984,10 +2984,6 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
 }
 
 // GET /v1/streams/:stream/records
-// At most two app lists use the interactive pool at once, including apps using a personal key. Each reads
-// its connections in turn, leaving room for sign-in and other interactive requests.
-const takePostgresAppListTurn = createTurns(2)();
-
 // Records-list dependency object, extracted so the route handler stays under
 // the cognitive-complexity bar. Behaviour-identical to the previous inline
 // object; manifest / storage-binding / source-descriptor are read through
@@ -3056,12 +3052,13 @@ function buildRecordsListDeps(
 async function serveReferences(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
-  scope: { readonly manifest: ManifestLike; readonly storageBinding: StorageBindingLike },
+  scope: { readonly manifest: ManifestLike; readonly storageBinding: StorageBindingLike; readonly concurrency?: number },
   records: readonly unknown[],
   selectedInstanceId: string | null = null
 ): Promise<void> {
   const bindingsOf = new Map<string, Promise<ReadRequestBindingsResult>>();
   await serveRecordReferences(records, {
+    ...(scope.concurrency !== undefined && { concurrency: scope.concurrency }),
     manifest: scope.manifest,
     readRecord: async (grant, stream, storedInstanceId, recordId) => {
       const known = bindingsOf.get(`${stream}\u0000${storedInstanceId}`);
@@ -3216,11 +3213,19 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
 
         let result: Awaited<ReturnType<typeof executeRecordsList>>;
         try {
-          const read = () => executeRecordsList(
-            operationInput as unknown as RecordsListInput,
-            dependencies as unknown as RecordsListDependencies
-          );
-          result = limitedPostgresRead ? await takePostgresAppListTurn(read) : await read();
+          const read = async () => {
+            const page = await executeRecordsList(
+              operationInput as unknown as RecordsListInput,
+              dependencies as unknown as RecordsListDependencies
+            );
+            if (!clientReadInvalid) {
+              await serveReferences(ctx, tokenInfo, {
+                manifest, storageBinding, ...(limitedPostgresRead && { concurrency: 1 }),
+              }, page.result.data);
+            }
+            return page;
+          };
+          result = limitedPostgresRead ? await withPostgresAppRecordListTurn(tokenInfo.client_id ?? null, read) : await read();
         } catch (err) {
           if (err instanceof RecordsListVisibilityError) {
             const mappedErr = new Error(err.message) as Error & { code?: string };
@@ -3229,10 +3234,6 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           }
           throw err;
         }
-        if (!clientReadInvalid) {
-          await serveReferences(ctx, tokenInfo, { manifest, storageBinding }, result.result.data);
-        }
-
         await emitDisclosureServed(ctx, {
           actorId,
           actorType,

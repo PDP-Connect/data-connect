@@ -3,15 +3,17 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResult } from "pg";
 import { registerConnector } from "../server/auth.ts";
 import { __setSqlitePrepareObserverForTest, closeDb, getDb, initDb } from "../server/db.ts";
-import { createRelationKeyIndexSql } from "../server/postgres-relation-key-indexes.ts";
-import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecords } from "../server/records.ts";
-import { declaredRelationKeyIndexes } from "../server/relation-key-index-declarations.ts";
 import { systemScope } from "../server/person-scope.ts";
-import { settleSqliteRelationKeyIndexes } from "../server/sqlite-relation-key-indexes.ts";
+import { runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
+import { postgresInstantExpr } from "../server/postgres-records.ts";
+import { compileRequestFilters, passesRequestFilters } from "../server/record-filters.ts";
+import { recordEventTimeForStorage } from "../server/semantic-time-coercion.ts";
+import { markRecordDerivedRepairPendingPostgres, markRecordDerivedRepairPendingSqlite } from "../server/stores/record-derived-repair-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -23,7 +25,11 @@ const HISTORY = 12_000;
 const FROM = "2031-06-19T00:00:00Z";
 const BEFORE = "2031-06-20T00:00:00Z";
 const SCAN_SQL = /\bSELECT record_key, record_json\s+FROM records\b/iu;
-const manifest = withFixtureSourceDeclaration({
+const OLDER_EVENT = "2030-05-01T11:00:00Z";
+const scope = systemScope("test record event range repair");
+const dateTime = { type: "string", format: "date-time" };
+
+const gardenManifest = (eventField: "noted_at" | "written_at", version: string) => withFixtureSourceDeclaration({
   capabilities: { human_interaction: [] },
   connector_id: SOURCE,
   display_name: "Garden notes",
@@ -32,11 +38,12 @@ const manifest = withFixtureSourceDeclaration({
   streams: [{
     name: STREAM,
     primary_key: ["id"],
-    query: { range_filters: { noted_at: ["gte", "lt"] } },
+    query: { range_filters: { noted_at: ["gte", "lt"], written_at: ["gte", "lt"] } },
     schema: {
       properties: {
         id: { type: "string" },
-        noted_at: { type: "string", format: "date-time", x_pdpp_role: "event-time" },
+        noted_at: { ...dateTime, ...(eventField === "noted_at" && { x_pdpp_role: "event-time" }) },
+        written_at: { ...dateTime, ...(eventField === "written_at" && { x_pdpp_role: "event-time" }) },
       },
       required: ["id"],
       type: "object",
@@ -44,8 +51,9 @@ const manifest = withFixtureSourceDeclaration({
     selection: { fields: true, resources: true },
     semantics: "mutable_state",
   }],
-  version: "1.0.0",
+  version,
 }, { sourceId: `https://sources.example/${SOURCE}` });
+const manifest = gardenManifest("noted_at", "1.0.0");
 const legacyGrant = { streams: [{ name: STREAM }] };
 const appGrant: Parameters<typeof queryRecords>[2] = {
   streams: [{
@@ -64,9 +72,42 @@ const specimens = [
   ["outside", "2031-06-19T23:00:00-02:00", "2031-06-19"],
 ];
 
+const eventForms = [
+  ["2004-01-02", true, true, "2004-01-02", "date"],
+  ["2004-01-02T12:05Z", true, false, "2004-01-02T12:05:00.000Z"],
+  ["2004-01-02T12:05:00.123456Z", true, true, "2004-01-02T12:05:00.123Z"],
+  ["2004-01-02t12:05:00z", true, true, "2004-01-02T12:05:00.000Z"],
+  ["2004-01-02T12:05:00+02:30", true, true, "2004-01-02T09:35:00.000Z"],
+  ["2004-01-02T12:05:00+0230", true, false, "2004-01-02T09:35:00.000Z"],
+  ["2004-01-02T12:05:00+02", true, false, ""],
+  ["2004-01-02T24:00:00Z", false, false, "2004-01-03T00:00:00.000Z"],
+  ["2016-12-31T23:59:60Z", true, true, ""],
+  [" \t2004-01-02T12:05:00Z \r", true, false, "2004-01-02T12:05:00.000Z"],
+  ["0000-06-02T12:05:00Z", false, true, ""],
+  ["0001-01-01T12:05:00Z", true, true, ""],
+  ["1970-01-01T12:05:00Z", true, true, ""],
+] as const;
+
+test("date filters can accept records that have no stored event placement even after repair", () => {
+  for (const [at, legacy, frozen, placement, format = "date-time"] of eventForms) {
+    const stream = {
+      query: { range_filters: { at: ["lt"] } },
+      schema: { properties: { at: { type: "string", format } } },
+    };
+    const query = { at: { lt: format === "date" ? "2099-01-01" : "2099-01-01T00:00:00Z" } };
+    const app: Parameters<typeof compileRequestFilters>[1] = {
+      fields: ["at"],
+      filter_fields: { at: { type: format, range: ["lt"] } },
+    };
+    assert.equal(recordEventTimeForStorage({ at }, "at"), placement, at);
+    assert.equal(passesRequestFilters({ at }, compileRequestFilters(query, {}, stream)), legacy, at);
+    assert.equal(passesRequestFilters({ at }, compileRequestFilters(query, app, stream)), frozen, at);
+  }
+});
+
 async function seed() {
   await registerConnector(manifest);
-  await ingestRecord(SOURCE, { key: "seed", stream: STREAM, data: { id: "seed", noted_at: COPIED } });
+  await ingestRecord(SOURCE, { key: "seed", stream: STREAM, data: { id: "seed", noted_at: COPIED, written_at: FROM } });
 }
 
 async function pages(grant: Parameters<typeof queryRecords>[2]) {
@@ -81,7 +122,17 @@ function checkCounts(legacy: Awaited<ReturnType<typeof pages>>, app: Awaited<Ret
   assert.equal(app[0]?.meta?.count?.value, 3);
 }
 
-test("SQLite event ranges seek to a few payloads even when stored placement is missing or stale", async (t) => {
+async function checkChangedEventField() {
+  const changed = gardenManifest("written_at", "1.1.0");
+  await registerConnector(changed, { skipDerivedRepair: true });
+  const page = await queryRecords(SOURCE, STREAM, legacyGrant, {
+    filter: { written_at: { gte: FROM, lt: BEFORE } }, count: "exact",
+  }, changed);
+  assert.deepEqual(page.data.map((record) => record.id), ["seed"]);
+  assert.equal(page.meta?.count?.value, 1);
+}
+
+test("SQLite ranges retain records while repair is pending, after repair, and after a field change", async (t) => {
   initDb(":memory:");
   t.after(() => {
     __setSqlitePrepareObserverForTest(null);
@@ -99,37 +150,34 @@ test("SQLite event ranges seek to a few payloads even when stored placement is m
     }
     for (let i = 0; i < HISTORY; i++) {
       const id = `older-${i}`;
-      insert.run(id, JSON.stringify({ id, noted_at: "2030-05-01T11:00:00Z" }), "", COPIED, SOURCE);
+      insert.run(id, JSON.stringify({ id, noted_at: OLDER_EVENT }), "2030-05-01T11:00:00.000Z", COPIED, SOURCE);
     }
   })();
-  const scans: string[] = [];
+  const binding = db.prepare("SELECT connector_instance_id AS id FROM records WHERE record_key = 'seed'").get<{ id: string }>();
+  assert.ok(binding);
+  const repair = { connectorId: SOURCE, connectorInstanceId: binding.id, stream: STREAM };
+  markRecordDerivedRepairPendingSqlite(repair, COPIED);
+  let countScan: string | undefined;
   __setSqlitePrepareObserverForTest((sql) => {
-    if (SCAN_SQL.test(sql)) scans.push(sql);
+    if (SCAN_SQL.test(sql)) countScan = sql;
   });
   const legacy = await pages(legacyGrant);
   const app = await pages(appGrant);
   checkCounts(legacy, app);
-  const binding = db.prepare("SELECT connector_instance_id AS id FROM records WHERE record_key = 'seed'").get() as { id: string };
-  const [fullScan] = scans;
-  assert.ok(fullScan);
-  const before = db.prepare(fullScan).all(binding.id, STREAM).length;
+  assert.ok(countScan);
+  const before = db.prepare(countScan).all(binding.id, STREAM).length;
   assert.equal(before, HISTORY + specimens.length + 1);
-  const built = settleSqliteRelationKeyIndexes(db, {
-    scope: systemScope("build test event-day index"), phase: "start", log() {},
-  });
-  assert.equal(built.built.length, 1);
-  scans.length = 0;
+  assert.equal((await runRecordDerivedRepairRound(scope, { connectorId: SOURCE, nowIso: COPIED })).completed, 1);
+  const placement = db.prepare("SELECT semantic_time FROM records WHERE record_key = ?");
+  assert.equal(placement.get<{ semantic_time: string }>("two")?.semantic_time, "2031-06-19T23:20:00.000Z");
+  assert.equal(placement.get<{ semantic_time: string }>("five")?.semantic_time, "");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM record_derived_repair_pending").get<{ n: number }>()?.n, 0);
   assert.deepEqual(await pages(appGrant), app);
   assert.deepEqual(await pages(legacyGrant), legacy);
   __setSqlitePrepareObserverForTest(null);
-  const [countScan] = scans;
-  const binds = countScan ? [binding.id, STREAM, "2031-06-18", "2031-06-22"] : [binding.id, STREAM];
-  const after = db.prepare(countScan ?? fullScan).all(...binds).length;
-  assert.equal(after, specimens.length, `with the index visited ${after} records`);
-  assert.ok(countScan);
-  const plan = db.prepare(`EXPLAIN QUERY PLAN ${countScan}`).all(...binds) as { detail: string }[];
-  assert.ok(plan.some(({ detail }) => detail.includes("<expr>>? AND <expr><?")), JSON.stringify(plan));
-  t.diagnostic(`Count query visited ${before} records without the index and ${after} with it.`);
+  assert.equal(db.prepare(countScan).all(binding.id, STREAM).length, before);
+  await checkChangedEventField();
+  t.diagnostic(`The SQLite count visited ${before} records both before and after repair.`);
 });
 
 interface PgScan {
@@ -165,6 +213,12 @@ async function queryWithRecordVisits() {
         const [sql, values] = args;
         if (typeof sql === "string" && Array.isArray(values) && sql.includes("FROM records")) {
           captured.push({ sql, values });
+          const setting = Reflect.apply(query, client, ["SHOW max_parallel_workers_per_gather"]) as
+            Promise<QueryResult<{ max_parallel_workers_per_gather: string }>>;
+          return setting.then((result) => {
+            assert.equal(result.rows[0]?.max_parallel_workers_per_gather, "0");
+            return Reflect.apply(query, client, args);
+          });
         }
         return Reflect.apply(query, client, args);
       };
@@ -190,7 +244,7 @@ async function queryWithRecordVisits() {
   return { app, visits };
 }
 
-test("PostgreSQL event ranges visit a small fraction of the stream", { skip: !configuredPostgresTestUrl }, async (t) => {
+test("PostgreSQL ranges fall back with one worker before and after repair", { skip: !configuredPostgresTestUrl }, async (t) => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({
     connectionString: configuredPostgresTestUrl,
@@ -200,15 +254,23 @@ test("PostgreSQL event ranges visit a small fraction of the stream", { skip: !co
     initDb(":memory:");
     try {
       await initPostgresStorage({ backend: "postgres", databaseUrl });
+      // The legacy PostgreSQL list rejects leap seconds, unlike both frozen readers and the legacy SQLite list.
+      const storedForms = await postgresQuery<{ accepted: boolean }>(
+        `SELECT ${postgresInstantExpr("value")} IS NOT NULL AS accepted
+           FROM unnest($1::text[]) WITH ORDINALITY AS sample(value, ordinal) ORDER BY ordinal`,
+        [eventForms.map(([value]) => value)],
+      );
+      assert.deepEqual(storedForms.rows.map(({ accepted }) => accepted),
+        eventForms.map(([value, legacy]) => legacy && !value.includes(":60")));
       await seed();
       await postgresQuery(`INSERT INTO records
         (connector_id, connector_instance_id, stream, record_key, record_json, semantic_time, first_copied_at,
          emitted_at, version, primary_key_text)
         SELECT r.connector_id, r.connector_instance_id, r.stream, 'older-' || n,
-               jsonb_build_object('id', 'older-' || n, 'noted_at', '2030-05-01T11:00:00Z'),
-               '', $3, r.emitted_at, 1, 'older-' || n
+               jsonb_build_object('id', 'older-' || n, 'noted_at', $4::text),
+               '2030-05-01T11:00:00.000Z', $3, r.emitted_at, 1, 'older-' || n
           FROM records r CROSS JOIN generate_series(1, $2::int) n
-         WHERE r.connector_id = $1 AND r.record_key = 'seed'`, [SOURCE, HISTORY, COPIED]);
+         WHERE r.connector_id = $1 AND r.record_key = 'seed'`, [SOURCE, HISTORY, COPIED, OLDER_EVENT]);
       await postgresQuery(`INSERT INTO records
         (connector_id, connector_instance_id, stream, record_key, record_json, semantic_time, first_copied_at,
          emitted_at, version, primary_key_text)
@@ -217,19 +279,26 @@ test("PostgreSQL event ranges visit a small fraction of the stream", { skip: !co
           FROM records r CROSS JOIN unnest($2::text[], $3::text[], $4::text[]) s(id, noted_at, placement)
          WHERE r.connector_id = $1 AND r.record_key = 'seed'`, [SOURCE,
         specimens.map((row) => row[0]), specimens.map((row) => row[1]), specimens.map((row) => row[2]), COPIED]);
+      const binding = await postgresQuery<{ id: string }>("SELECT connector_instance_id AS id FROM records WHERE record_key = 'seed'");
+      const connection = binding.rows[0]?.id;
+      assert.ok(connection);
+      await withPostgresTransaction((client) => markRecordDerivedRepairPendingPostgres(client, {
+        connectorId: SOURCE, connectorInstanceId: connection, stream: STREAM,
+      }, COPIED));
       const legacy = await pages(legacyGrant);
       const before = await queryWithRecordVisits();
       checkCounts(legacy, before.app);
-      assert.ok(before.visits >= HISTORY, `without the index visited ${before.visits} rows`);
-      const [index] = declaredRelationKeyIndexes([manifest]);
-      assert.ok(index);
-      await postgresQuery(createRelationKeyIndexSql(index, { concurrently: false }));
-      await postgresQuery("ANALYZE records");
+      assert.ok(before.visits >= HISTORY, `before repair visited ${before.visits} rows`);
+      assert.equal((await runRecordDerivedRepairRound(scope, { connectorId: SOURCE, nowIso: COPIED })).completed, 1);
+      const repaired = await postgresQuery("SELECT semantic_time FROM records WHERE record_key = 'five'");
+      assert.equal(repaired.rows[0]?.semantic_time, "");
+      assert.equal((await postgresQuery("SELECT 1 FROM record_derived_repair_pending WHERE connector_id = $1", [SOURCE])).rowCount, 0);
       const after = await queryWithRecordVisits();
       assert.deepEqual(after.app, before.app);
       assert.deepEqual(await pages(legacyGrant), legacy);
-      assert.ok(after.visits <= 80, `with the index visited ${after.visits} rows`);
-      t.diagnostic(`Two pages and their counts visited ${before.visits} records without the index and ${after.visits} with it.`);
+      assert.ok(after.visits >= HISTORY, `after repair visited ${after.visits} rows`);
+      await checkChangedEventField();
+      t.diagnostic(`Two pages and their counts visited ${before.visits} records before repair and ${after.visits} after it.`);
     } finally {
       closeDb();
     }

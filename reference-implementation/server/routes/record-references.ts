@@ -33,6 +33,7 @@ export interface RecordReferenceAccess {
   readonly manifest: Manifest;
   /** Read one record of a stored instance under a grant; a rejection with code `not_found` means the caller may not read it. */
   readonly readRecord: (grant: Grant, stream: string, storedInstanceId: string, recordId: string) => Promise<unknown>;
+  readonly concurrency?: number;
   readonly tokenInfo: PairwiseReadToken & { pdpp_token_kind?: string };
 }
 
@@ -122,7 +123,7 @@ export async function serveRecordReferences(
     const grant = client
       ? (clientGrantForPairwiseDetail({ streams: [], ...tokenGrant }, stream, storedInstanceId) as Grant)
       : { streams: [{ name: stream }] };
-    const found = await mapWithConcurrency([...recordIds], TARGET_READS_AT_ONCE, async (recordId) => {
+    const found = await mapWithConcurrency([...recordIds], access.concurrency ?? TARGET_READS_AT_ONCE, async (recordId) => {
       try {
         return [recordId, await access.readRecord(grant, stream, storedInstanceId, recordId)] as const;
       } catch (error) {

@@ -53,8 +53,7 @@ import {
   withPostgresSnapshotRead,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
-import { postgresEventDayExpression, postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
-import { recordEventDayRange } from "./record-event-day.ts";
+import { postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -1543,6 +1542,14 @@ const DEFAULT_UNINDEXED_LIST_TIMEOUT_MS = 5000;
 function unindexedListTimeoutMs(): number {
   const configured = Number(process.env.PDPP_UNINDEXED_LIST_TIMEOUT_MS);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_UNINDEXED_LIST_TIMEOUT_MS;
+}
+
+/** Each list snapshot uses one database worker. The setting ends with its transaction. */
+function withPostgresRecordListSnapshot<T>(read: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withPostgresSnapshotRead(async (client) => {
+    await client.query("SET LOCAL max_parallel_workers_per_gather = 0");
+    return await read(client);
+  });
 }
 
 /** A client whose statements may take `limitMs` together; the one that passes it is cancelled. */
@@ -3414,7 +3421,7 @@ async function queryPostgresRecordPage({
   // The page, its count and its window come from one snapshot. A filtered page
   // takes several batch reads, and a write committed between two of them could
   // otherwise skip or repeat a row, or make the count disagree with the page.
-  const { countOutcome, rows, windowOutcome } = await withPostgresSnapshotRead(async (snapshot) => {
+  const { countOutcome, rows, windowOutcome } = await withPostgresRecordListSnapshot(async (snapshot) => {
     const client = sortsRecords ? withinTimeLimit(snapshot, unindexedListTimeoutMs()) : snapshot;
     const pageRows = await readPageRows(client);
     const counted =
@@ -3624,12 +3631,6 @@ async function queryPostgresRecordList(
   appendGrantVisibilityClauses(whereParts, params, effective);
   let where = `WHERE ${whereParts.join(" AND ")}`;
   where += buildFilterClause(compiledFilters, requestParams.filter, params);
-  const eventDays = recordEventDayRange(manifestStream, compiledFilters);
-  if (eventDays) {
-    const day = postgresEventDayExpression(eventDays.field);
-    if (eventDays.from !== null) where += ` AND ${day} >= $${params.push(eventDays.from)}`;
-    if (eventDays.before !== null) where += ` AND ${day} < $${params.push(eventDays.before)}`;
-  }
   // Client filters compare lossless JSON values, so they run in JS on the
   // row's own text rather than in SQL.
   const clientFilter = compiledFilters.some((filter) => filter.kind === "client")
@@ -3744,7 +3745,7 @@ export function postgresOpenFanInChangesWindow(
   start: ChangesStart,
   links: readonly LinkTarget[] | null = null
 ): Promise<{ epoch: string; head: number; heads?: Record<string, number> }> {
-  return withPostgresSnapshotRead(async (client) => {
+  return withPostgresRecordListSnapshot(async (client) => {
     const opened = await validatePostgresChangesWindow(client, connectorInstanceId, stream, { ...start, sessionMax: null });
     if (!links) {
       return opened;
@@ -3909,7 +3910,7 @@ export async function postgresReadFanInChangesWindow(
   // lookup. Separate pool queries let a concurrent ingest prune a baseline and raise the floor between them: the
   // reader would then drop a tombstone yet return a token at the new floor, which stays valid and so never repairs
   // the loss.
-  return await withPostgresSnapshotRead(async (client) => {
+  return await withPostgresRecordListSnapshot(async (client) => {
     const { head } = await validatePostgresChangesWindow(client, connectorInstanceId, stream, {
       ...window,
       sessionMax: window.max,

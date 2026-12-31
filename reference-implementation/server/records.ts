@@ -193,9 +193,7 @@ import {
   parseDateValue as parseInstantValue,
   parseTimeBound,
 } from "./record-filters.ts";
-import { eventDayIndex, sqliteEventDayExpression, sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
-import { recordEventDayRange } from "./record-event-day.ts";
-import { readSqliteRelationKeyIndexStatuses } from "./sqlite-relation-key-indexes.ts";
+import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   applyRetainedSizeDeltaWithin,
   lockConnectionRowPostgres,
@@ -476,7 +474,6 @@ interface FetchVisibleRecordsArgs {
   connectorInstanceId: string;
   cursorPosition: Required<LogicalPosition> | null;
   effective: EffectiveReadScope;
-  eventDays?: SqliteEventDaySelection;
   limit: number;
   keyOrder?: boolean;
   manifestStream: ManifestStream | null | undefined;
@@ -4786,42 +4783,6 @@ interface PaginatedSqlParts {
   whereParts: string[];
 }
 
-interface SqliteEventDaySelection {
-  readonly index: string;
-  readonly clauses: string[];
-  readonly binds: string[];
-}
-
-function sqliteEventDaySelection(
-  manifestStream: ManifestStream | null | undefined, filters: readonly CompiledFilter[]
-): SqliteEventDaySelection | null {
-  const range = recordEventDayRange(manifestStream, filters);
-  if (!range) return null;
-  const index = eventDayIndex(range.field);
-  if (readSqliteRelationKeyIndexStatuses(getDb(), [index])[0]?.state !== "ok") return null;
-  const day = sqliteEventDayExpression(range.field);
-  const clauses = [`${day} IS NOT NULL`];
-  const binds = [];
-  if (range.from !== null) {
-    clauses.push(`${day} >= ?`);
-    binds.push(range.from);
-  }
-  if (range.before !== null) {
-    clauses.push(`${day} < ?`);
-    binds.push(range.before);
-  }
-  return { index: index.name, clauses, binds };
-}
-
-function sqliteEventDayForSmallPage(connectorInstanceId: string, stream: string, eventDays: SqliteEventDaySelection): boolean {
-  const match = getDb().prepare(
-    `SELECT 1 FROM records INDEXED BY ${eventDays.index}
-      WHERE connector_instance_id = ? AND stream = ? AND ${eventDays.clauses.join(" AND ")}
-      LIMIT 1 OFFSET 4096`,
-  ).get(connectorInstanceId, stream, ...eventDays.binds);
-  return match === undefined;
-}
-
 function buildPaginatedSqlParts(
   connectorInstanceId: string,
   stream: string,
@@ -4971,7 +4932,7 @@ function fetchVisibleRecordRowsPaginated(
 ): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
-    manifestStreams, compiledFilters = [], cursorPosition, eventDays, limit, order, keyOrder = false,
+    manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false,
   } = args;
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
@@ -5020,15 +4981,6 @@ function fetchVisibleRecordRowsPaginated(
       : placementPasses(cursorPosition, order);
 
   if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
-  if (eventDays) {
-    whereParts.push(...eventDays.clauses);
-    whereBinds.push(...eventDays.binds);
-  }
-  // A dense range can serve a short page sooner in the existing list order. Inspect only the index keys,
-  // stopping before choosing a sort that would have to collect a large candidate set.
-  const index = eventDays && sqliteEventDayForSmallPage(connectorInstanceId, stream, eventDays)
-    ? eventDays.index
-    : newest?.name;
 
   // --- SQL LIMIT strategy ---
   // Request filters run in JS after SQL, so a fixed SQL window could end
@@ -5043,7 +4995,7 @@ function fetchVisibleRecordRowsPaginated(
   for (const pass of passes) {
     const columns = pass.selectParts.join(", ");
     const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
-    const visible = `SELECT ${columns}${sortAt} FROM records${index ? ` INDEXED BY ${index}` : ""} WHERE ${whereParts.join(" AND ")}`;
+    const visible = `SELECT ${columns}${sortAt} FROM records${newest ? ` INDEXED BY ${newest.name}` : ""} WHERE ${whereParts.join(" AND ")}`;
     // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
     const sql = `
       ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
@@ -5825,7 +5777,6 @@ async function buildPagedRecordsPage({
     else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
   }
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
-  const eventDays = sqliteEventDaySelection(manifestStream, compiledFilters);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordPage({
     browsePlacement,
     browseText: browseTextRequested(requestParams),
@@ -5836,7 +5787,6 @@ async function buildPagedRecordsPage({
       ? { cursor_value: cursorPosition.cursor_value, primary_key: cursorPosition.primary_key ?? [] }
       : null,
     effective,
-    ...(eventDays && { eventDays }),
     limit,
     keyOrder,
     manifestStream,
@@ -5874,15 +5824,10 @@ async function buildPagedRecordsPage({
     response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined, keyOrder);
   }
 
-  // Expansion can yield to index maintenance. Resolve the index again before synchronous metadata reads.
-  const aggregateDays = eventDays && (requestParams.count || requestParams.window)
-    ? sqliteEventDaySelection(manifestStream, compiledFilters)
-    : null;
   const countOutcome = computeGradedRecordCount({
     compiledFilters,
     connectorInstanceId,
     effective,
-    eventDays: aggregateDays,
     requestParams,
     stream,
   });
@@ -5895,7 +5840,6 @@ async function buildPagedRecordsPage({
     connectorInstanceId,
     consentTimeField,
     effective,
-    eventDays: aggregateDays,
     requestParams,
     stream,
   });
@@ -6131,12 +6075,10 @@ function computeGradedRecordCount({
   stream,
   effective,
   compiledFilters,
-  eventDays,
 }: {
   compiledFilters: readonly CompiledFilter[];
   connectorInstanceId: string;
   effective: EffectiveReadScope;
-  eventDays: SqliteEventDaySelection | null;
   requestParams: RequestParams;
   stream: string;
 }): { count: CountMeta } | null {
@@ -6149,7 +6091,6 @@ function computeGradedRecordCount({
     compiledFilters,
     connectorInstanceId,
     effective,
-    eventDays,
     stream,
   });
 
@@ -6170,12 +6111,10 @@ function countVisibleRecordsForStream({
   stream,
   effective,
   compiledFilters,
-  eventDays,
 }: {
   compiledFilters: readonly CompiledFilter[];
   connectorInstanceId: string;
   effective: EffectiveReadScope;
-  eventDays: SqliteEventDaySelection | null;
   stream: string;
 }): number {
   if (isPostgresStorageBackend()) {
@@ -6185,7 +6124,10 @@ function countVisibleRecordsForStream({
     // path runs entirely through postgres-records.js.
     return 0;
   }
-  const rows = iterateListAggregateRows(connectorInstanceId, stream, eventDays);
+  const rows = iterate<AggregateRecordRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
+    connectorInstanceId,
+    stream,
+  ]);
   let visibleCount = 0;
   for (const row of rows) {
     const rawData = parseStoredRecordData(row.record_json);
@@ -6201,19 +6143,6 @@ function countVisibleRecordsForStream({
     visibleCount += 1;
   }
   return visibleCount;
-}
-
-function iterateListAggregateRows(connectorInstanceId: string, stream: string, eventDays: SqliteEventDaySelection | null) {
-  if (!eventDays) {
-    return iterate<AggregateRecordRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
-      connectorInstanceId, stream,
-    ]);
-  }
-  return iterateDynamicSqlAcknowledged<AggregateRecordRow>(
-    `SELECT record_key, record_json FROM records INDEXED BY ${eventDays.index}
-      WHERE connector_instance_id = ? AND stream = ? AND deleted = 0 AND ${eventDays.clauses.join(" AND ")}`,
-    [connectorInstanceId, stream, ...eventDays.binds],
-  );
 }
 
 /**
@@ -6296,14 +6225,12 @@ function computeRecordWindow({
   stream,
   effective,
   compiledFilters,
-  eventDays,
   consentTimeField,
 }: {
   compiledFilters: readonly CompiledFilter[];
   connectorInstanceId: string;
   consentTimeField: string | null | undefined;
   effective: EffectiveReadScope;
-  eventDays: SqliteEventDaySelection | null;
   requestParams: RequestParams;
   stream: string;
 }): WindowMeta | null {
@@ -6319,7 +6246,10 @@ function computeRecordWindow({
     return null;
   }
 
-  const rows = iterateListAggregateRows(connectorInstanceId, stream, eventDays);
+  const rows = iterate<AggregateRecordRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
+    connectorInstanceId,
+    stream,
+  ]);
 
   let total = 0;
   let earliestMs: number | null = null;

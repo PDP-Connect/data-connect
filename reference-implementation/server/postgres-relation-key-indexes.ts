@@ -12,7 +12,6 @@ import {
 	declaredRelationKeyIndexes,
 	declaredRelationKeyIndexesSignature,
 	parseCatalogManifests,
-	postgresEventDayExpression,
 	postgresRecordJsonTextExpression,
 } from "./relation-key-index-declarations.ts";
 
@@ -125,7 +124,7 @@ const childKeyIndex: DeclaredRelationKeyIndex = { name: CHILD_KEY_INDEX_NAME, fi
 function indexSampleExpression(index: DeclaredRelationKeyIndex): string {
 	return index.name === CHILD_KEY_INDEX_NAME
 		? `(${POSTGRES_CHILD_KEY_EXPRESSION})`
-		: index.eventDay ? postgresEventDayExpression(index.field) : postgresRecordJsonTextExpression(index.field);
+		: postgresRecordJsonTextExpression(index.field);
 }
 
 export function createRelationKeyIndexSql(

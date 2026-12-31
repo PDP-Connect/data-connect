@@ -7,7 +7,6 @@ import {
 	declaredRelationKeyIndexes,
 	declaredRelationKeyIndexesSignature,
 	parseCatalogManifests,
-	sqliteEventDayExpression,
 	sqliteRecordJsonTextExpression,
 } from "./relation-key-index-declarations.ts";
 
@@ -80,9 +79,7 @@ export interface SqliteIndexDatabase {
 export function createSqliteRelationKeyIndexSql(
 	index: DeclaredRelationKeyIndex,
 ): string {
-	const expression = index.eventDay ? sqliteEventDayExpression(index.field) : sqliteRecordJsonTextExpression(index.field);
-	const where = index.eventDay ? ` WHERE ${expression} IS NOT NULL` : "";
-	return `CREATE INDEX ${index.name} ON records (connector_instance_id, stream, ${expression})${where}`;
+	return `CREATE INDEX ${index.name} ON records (connector_instance_id, stream, ${sqliteRecordJsonTextExpression(index.field)})`;
 }
 
 /** SQLite keeps the text of the statement that created an index, so an index is judged by that text. */
