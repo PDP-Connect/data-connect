@@ -3,6 +3,7 @@
 
 export const fileUploadCopy = {
   chooseFile: "Choose the file first.",
+  emptyFolder: "There are no unchanged files left to add from this folder.",
   uploaded: "Your files are uploaded.",
   folderLabel: "Add the folder that goes with this file",
   folderUnavailable: "This browser can’t open a folder for this page. Update it, try another browser, or use a computer.",
@@ -14,10 +15,10 @@ export const fileUploadCopy = {
 /** Old folder receipts count the primary file. Folder attachments count only the new files. */
 export function numberOfFolderFiles(upload: {
   readonly files: readonly { readonly path: string; readonly archive?: true }[];
-  readonly folder?: { readonly file_count: number } | undefined;
+  readonly folder?: { readonly file_count: number; readonly omitted?: readonly number[] } | undefined;
   readonly reused_primary?: true | undefined;
 }): number | null {
-  if (upload.folder) return upload.folder.file_count - Number(!upload.reused_primary);
+  if (upload.folder) return upload.folder.file_count - (upload.folder.omitted?.length ?? 0) - Number(!upload.reused_primary);
   if (upload.files.some((entry) => entry.archive)) return null;
   return upload.files.filter((entry) => entry.path.includes("/")).length;
 }

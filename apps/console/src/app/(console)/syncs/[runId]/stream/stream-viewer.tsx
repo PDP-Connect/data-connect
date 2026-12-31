@@ -1639,7 +1639,7 @@ export function OrientationCard({
         </div>
       ) : null}
       {troubleMessage ? null : paragraphs ? (
-        <div className="grid gap-2 text-foreground" id="stream-orientation-title">
+        <div className="rr-g-instruction-paragraphs text-foreground" id="stream-orientation-title">
           {paragraphs.map((sentence, index) => <p key={index}>{sentence}</p>)}
         </div>
       ) : (
@@ -6395,7 +6395,7 @@ function StreamInteractionDock({
           <p className={`pdpp-caption${folded ? " min-w-0 flex-1 truncate" : ""}`}>{stepLabel}</p>
         ) : null}
         {folded || browserLost ? null : instructions
-          ? <div className="pdpp-stream-instructions grid gap-2 text-foreground">
+          ? <div className="pdpp-stream-instructions rr-g-instruction-paragraphs text-foreground">
               {instructions.map((sentence, index) => <p key={index}>{sentence}</p>)}
             </div>
           : <p className="pdpp-caption text-foreground">{instruction}</p>}

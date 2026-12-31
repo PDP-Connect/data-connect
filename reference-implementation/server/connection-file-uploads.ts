@@ -8,11 +8,11 @@ import { setTimeout as pause } from "node:timers/promises";
 import { tryAcquireDirectoryLock } from "./connector-install/directory-lock.ts";
 import { ConnectionFileUploadError } from "./connection-upload-error.ts";
 import { digestUploadFile, measureUploadTree, removeUploadTree, syncUploadDirectory, syncUploadParents, uploadPathMissing } from "./connection-upload-filesystem.ts";
-import { FOLDER_MANIFEST_BYTES, type FolderFile, type FolderProgress, readUploadPart, saveFolderManifestPage, verifyLargeFolderFiles, writeFolderPart } from "./connection-upload-folder.ts";
+import { FOLDER_MANIFEST_BYTES, type FolderFile, type FolderProgress, changedLargeFolderFiles, omitFolderMembers, readManifestPage, readUploadPart, removeOmittedFolderFiles, saveFolderManifestPage, writeFolderPart } from "./connection-upload-folder.ts";
 import { safeConnectionUploadPath, validConnectionUploadTree } from "./connection-upload-path.ts";
 import { unpackConnectionUploadZip } from "./connection-upload-zip.ts";
 import { clearZipPathIndex } from "./connection-upload-zip-index.ts";
-import { CONNECTION_UPLOAD_CHUNK_BYTES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, manualUploadMaxBytes } from "./manual-upload-limits.ts";
+import { CONNECTION_UPLOAD_CHUNK_BYTES, CONNECTION_UPLOAD_MANIFEST_FILES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, manualUploadMaxBytes } from "./manual-upload-limits.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 export { CONNECTION_UPLOAD_CHUNK_BYTES, ConnectionFileUploadError };
@@ -85,6 +85,7 @@ interface UploadSet extends ConnectionUploadOwner {
   readonly finishedAt?: number | undefined;
   readonly runEpoch?: string | undefined;
   readonly expansionBytes?: number | undefined;
+  readonly preparingCopy?: true;
   readonly refusal?: { readonly status: number; readonly code: string; readonly message: string };
   readonly recordsCopied?: number;
   readonly readers?: readonly string[];
@@ -99,15 +100,17 @@ function sameSource(upload: ConnectionUploadOwner, source: ConnectionUploadOwner
 
 function project(upload: UploadSet) {
   const folder = upload.folder;
+  const skipped = (folder?.omitted?.length ?? 0) + (folder?.unreadable_at_selection ?? 0);
   return { id: upload.id, state: upload.state, run_id: upload.runId ?? null, records_copied: upload.recordsCopied, finished_at: upload.finishedAt,
     saved_at: upload.submittedAt ?? upload.updatedAt,
     primary_name: folder?.primary_name ?? upload.files.find((file) => !file.archive && !file.path.includes("/"))?.path,
     ...(upload.backupId && { backup_id: upload.backupId }),
+    ...(skipped > 0 && { skipped_files: skipped }),
     files: upload.files.map((file, index) => ({ ...file, offset: upload.offsets[index] ?? 0 })),
     ...((folder && upload.files.length > 0 || upload.sealed && upload.submittedAt === undefined) && { reused_primary: true }),
     ...(folder && { folder: { file_count: folder.file_count, total_bytes: folder.total_bytes, manifest_index: folder.manifest_index,
       manifest_digest: folder.manifest_digest, index: folder.index, offset: folder.offset, received_bytes: folder.received_bytes,
-      verify_large_files: folder.verify_large_files } }) };
+      verify_large_files: folder.verify_large_files, omitted: folder.omitted, omitted_bytes: folder.omitted_bytes } }) };
 }
 
 export function createConnectionFileUploads(baseDir: string, {
@@ -116,6 +119,7 @@ export function createConnectionFileUploads(baseDir: string, {
   bootEpoch = () => "test",
   headroom = DATABASE_HEADROOM,
   linkUploadFile = link,
+  copyUploadFile = copyFile,
   runOutcome = async (): Promise<ConnectionUploadOutcome> => ({ state: "running" }),
   runIsLive = async (source, id, epoch) => (await runOutcome(source, id, epoch)).state === "running",
   freeBytes = async (path: string) => {
@@ -126,6 +130,7 @@ export function createConnectionFileUploads(baseDir: string, {
   bootEpoch?: () => string; elapsed?: () => number; headroom?: bigint;
   runIsLive?: (source: ConnectionUploadOwner, runId: string, epoch?: string) => Promise<boolean>;
   linkUploadFile?: typeof link;
+  copyUploadFile?: typeof copyFile;
   freeBytes?: (path: string) => Promise<bigint> } = {}) {
   const root = join(baseDir, "_connection_uploads");
   const sequenceFile = join(root, "sequence");
@@ -137,14 +142,16 @@ export function createConnectionFileUploads(baseDir: string, {
   const releasedClaim = (id: string, runId: string) => join(folder(id), `released-${createHash("sha256").update(runId).digest("hex")}`);
   const fileOnDisk = (id: string, file: ConnectionUploadFile) => file.archive ? join(folder(id), "folder.zip") : join(filesDir(id), file.path);
 
-  async function locked<T>(name: string, work: () => Promise<T>): Promise<T> {
+  async function locked<T>(name: string, work: () => Promise<T>, waitForLock = false): Promise<T> {
     await mkdir(root, { recursive: true, mode: 0o700 });
-    const lock = tryAcquireDirectoryLock(root, name);
-    if (!lock) throw new ConnectionFileUploadError(409, "upload_busy", "Another upload is writing. Try again.");
-    try {
-      return await work();
-    } finally {
-      lock.release();
+    for (let attempts = 0; ; attempts++) {
+      const lock = tryAcquireDirectoryLock(root, name);
+      if (lock) {
+        try { return await work(); }
+        finally { lock.release(); }
+      }
+      if (!waitForLock || attempts >= 8) throw new ConnectionFileUploadError(409, "upload_busy", "Another upload is writing. Try again.");
+      await pause(15 * (attempts + 1));
     }
   }
 
@@ -187,13 +194,7 @@ export function createConnectionFileUploads(baseDir: string, {
 
   async function lockUpload<T>(id: string, work: () => Promise<T>, waitForReceipt = false): Promise<T> {
     if (!UPLOAD_ID.test(id)) throw new ConnectionFileUploadError(404, "upload_not_found", "This upload was not found for this source.");
-    for (let attempts = 0; ; attempts++) {
-      try { return await locked(`set-${id}`, work); }
-      catch (error) {
-        if (!waitForReceipt || !busy(error) || attempts >= 8) throw error;
-        await pause(15 * (attempts + 1));
-      }
-    }
+    return locked(`set-${id}`, work, waitForReceipt);
   }
 
   async function lockOwned<T>(source: ConnectionUploadOwner, id: string, work: () => Promise<T>): Promise<T> {
@@ -240,6 +241,11 @@ export function createConnectionFileUploads(baseDir: string, {
     }
   }
 
+  function diskFull(bytes: number) {
+    return new ConnectionFileUploadError(507, "upload_disk_full",
+      "Your server doesn’t have enough free space for these files.", { bytes_needed: bytes });
+  }
+
   async function reserve(bytes: number, except?: string) {
     let reserved = 0n;
     for (const id of await ids()) {
@@ -248,11 +254,11 @@ export function createConnectionFileUploads(baseDir: string, {
       if (!other || other.state !== "uploading") continue;
       reserved += BigInt(other.expansionBytes ?? 0);
       reserved += other.folder
-        ? BigInt(other.folder.total_bytes - other.folder.received_bytes)
+        ? BigInt(other.folder.total_bytes - (other.folder.omitted_bytes ?? 0) - other.folder.received_bytes)
         : other.files.reduce((sum, file, index) => sum + BigInt(file.size - (other.offsets[index] ?? 0)), 0n);
     }
     if (await freeBytes(root) < headroom + reserved + BigInt(bytes)) {
-      throw new ConnectionFileUploadError(507, "upload_disk_full", "There is not enough free space to save these files.");
+      throw diskFull(bytes);
     }
   }
 
@@ -296,6 +302,10 @@ export function createConnectionFileUploads(baseDir: string, {
 
   function wasUsed(upload: UploadSet) {
     return upload.useSequence !== undefined || upload.state === "opened";
+  }
+
+  function unfinishedUpload(uploads: readonly UploadSet[]) {
+    return uploads.find(({ state }) => state === "uploading" || state === "complete" || state === "invalid");
   }
 
   function history(uploads: readonly UploadSet[]) {
@@ -378,15 +388,25 @@ export function createConnectionFileUploads(baseDir: string, {
 
   type ReusedPrimary = { file: ConnectionUploadFile; path: string; seal: (directory: string) => string; baseId: string; backupId: string };
 
-  async function linkOrCopyPrimary(from: string, to: string, copy: () => Promise<void>) {
+  async function tryLink(from: string, to: string): Promise<boolean> {
     try {
       await linkUploadFile(from, to);
+      return true;
     } catch (error) {
-      if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      await copy();
+      if (["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+      throw error;
+    }
+  }
+
+  async function copyAndFlush(from: string, to: string, bytes: number) {
+    try {
+      await copyUploadFile(from, to);
       const handle = await open(to, "r+");
       try { await handle.sync(); }
       finally { await handle.close(); }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw diskFull(bytes);
+      throw error;
     }
   }
 
@@ -396,45 +416,42 @@ export function createConnectionFileUploads(baseDir: string, {
 
   async function create(source: ConnectionUploadOwner, total: number, files: readonly ConnectionUploadFile[], progress?: FolderProgress,
     reused?: ReusedPrimary) {
-    return locked("disk-reservation", async () => {
-      const uploads = await sourceUploads(source);
-      const unfinished = uploads.filter((upload) => ["uploading", "complete", "invalid"].includes(upload.state));
-      if (reused ? history(uploads)[0]?.id !== reused.baseId || unfinished.length > 0
-        : unfinished.some((upload) => upload.backupId !== undefined)) throw selectionConflict();
-      await reserve(total);
-      const selectedSequence = await nextSequence();
-      const id = randomUUID();
-      const upload: UploadSet = { ...source, files, id, offsets: files.map((file) => file === reused?.file ? file.size : 0),
-        selectedSequence, state: "uploading", ...(progress && { folder: progress }),
-        ...(reused && { sealed: reused.seal(publishedDir(id)), backupId: reused.backupId }), ...touch() };
-      return lockUpload(upload.id, async () => {
-        await mkdir(filesDir(upload.id), { recursive: true, mode: 0o700 });
-        try {
+    const id = randomUUID();
+    return lockUpload(id, async () => {
+      const target = reused ? join(filesDir(id), reused.file.path) : undefined;
+      try {
+        const { upload, copy } = await locked("disk-reservation", async () => {
+          const uploads = await sourceUploads(source);
+          if (unfinishedUpload(uploads) || (reused && history(uploads)[0]?.id !== reused.baseId)) throw selectionConflict();
+          await reserve(total);
+          const selectedSequence = await nextSequence();
+          const upload: UploadSet = { ...source, files, id, offsets: files.map((file) => file === reused?.file ? file.size : 0),
+            selectedSequence, state: "uploading", ...(progress && { folder: progress }),
+            ...(reused && { sealed: reused.seal(publishedDir(id)), backupId: reused.backupId }), ...touch() };
+          await mkdir(filesDir(id), { recursive: true, mode: 0o700 });
           if (progress) await mkdir(manifestDir(id), { mode: 0o700 });
-          if (reused) {
-            const target = join(filesDir(id), reused.file.path);
-            await linkOrCopyPrimary(reused.path, target, async () => {
-              try {
-                await reserve(total + reused.file.size);
-                await copyFile(reused.path, target);
-              } catch (error) {
-                if ((error instanceof ConnectionFileUploadError && error.code === "upload_disk_full") ||
-                    (error as NodeJS.ErrnoException).code === "ENOSPC") {
-                  throw noReusablePrimary("The server can’t make another copy of the saved file. Choose the file and folder together.");
-                }
-                throw error;
-              }
-            });
-            await syncUploadDirectory(filesDir(id));
+          const copy = reused && target ? !await tryLink(reused.path, target) : false;
+          if (copy && reused) {
+            await reserve(total + reused.file.size);
+            // The reserved bytes and source selection survive releasing the shared lock.
+            await save({ ...upload, expansionBytes: reused.file.size, preparingCopy: true });
+          } else {
+            if (target) await syncUploadDirectory(filesDir(id));
+            await save(upload);
           }
-          await save(upload);
           await syncUploadDirectory(root);
-          return project(upload);
-        } catch (error) {
-          await removeUploadTree(folder(id));
-          throw error;
+          return { upload, copy };
+        }, true);
+        if (copy && reused && target) {
+          await copyAndFlush(reused.path, target, total + reused.file.size);
+          await syncUploadDirectory(filesDir(id));
+          await save(upload);
         }
-      });
+        return project(upload);
+      } catch (error) {
+        await removeUploadTree(folder(id));
+        throw error;
+      }
     });
   }
 
@@ -457,7 +474,9 @@ export function createConnectionFileUploads(baseDir: string, {
   async function withReusablePrimary<T>(source: ConnectionUploadOwner, directoryField: string,
     accepts: (file: ConnectionUploadFile) => boolean, buildBundle: (fields: unknown, directory: string) => string,
     stillOwned: () => Promise<boolean>, expectedBase: string | undefined, work: (primary: ReusedPrimary) => Promise<T>) {
-    const [candidate] = history(await observeClaims(source));
+    const uploads = await observeClaims(source);
+    if (unfinishedUpload(uploads)) throw selectionConflict();
+    const [candidate] = history(uploads);
     if (!candidate) throw noReusablePrimary();
     if (!expectedBase) throw noReusablePrimary();
     if (expectedBase !== candidate.id) throw selectionConflict();
@@ -499,18 +518,22 @@ export function createConnectionFileUploads(baseDir: string, {
   async function completeFolder(upload: UploadSet, progress: FolderProgress, stillOwned: () => Promise<boolean>) {
     const id = upload.id;
     if (progress.manifest_index !== progress.file_count || progress.index !== progress.file_count ||
-      progress.total_bytes !== progress.received_bytes) {
+      progress.total_bytes - (progress.omitted_bytes ?? 0) !== progress.received_bytes) {
       throw new ConnectionFileUploadError(409, "upload_incomplete", "Finish uploading every file before saving the set.");
     }
     await checkStillOwned(upload, stillOwned);
-    if (progress.verify_large_files) {
-      const stillStaged = await stat(filesDir(id)).then(() => true, (error: unknown) => {
-        if (uploadPathMissing(error)) return false;
-        throw error;
-      });
-      if (stillStaged) {
+    const stillStaged = await stat(filesDir(id)).then(() => true, (error: unknown) => {
+      if (uploadPathMissing(error)) return false;
+      throw error;
+    });
+    if (stillStaged) {
+      if (progress.verify_large_files) {
         try {
-          await verifyLargeFolderFiles(manifestDir(id), filesDir(id), progress.file_count);
+          const changed = await changedLargeFolderFiles(manifestDir(id), filesDir(id), progress);
+          if (changed.length) {
+            progress = omitFolderMembers(progress, changed);
+            await save({ ...upload, folder: progress, ...touch() });
+          }
         } catch (error) {
           if (error instanceof ConnectionFileUploadError && error.code === "upload_content_mismatch") {
             const { status, code, message } = error;
@@ -518,8 +541,12 @@ export function createConnectionFileUploads(baseDir: string, {
           }
           throw error;
         }
-        await checkStillOwned(upload, stillOwned);
       }
+      await removeOmittedFolderFiles(manifestDir(id), filesDir(id), progress.omitted ?? []);
+      await checkStillOwned(upload, stillOwned);
+    }
+    if (progress.file_count - (progress.omitted?.length ?? 0) <= Number(upload.files.length === 0)) {
+      throw new ConnectionFileUploadError(409, "upload_folder_empty", "There are no unchanged files left to add from this folder.");
     }
     // Once all parts are acknowledged no writer can change the tree. If a
     // restart lands between the rename and saving the receipt, publish it again
@@ -530,7 +557,7 @@ export function createConnectionFileUploads(baseDir: string, {
       if (!uploadPathMissing(error) || !(await stat(publishedDir(id))).isDirectory()) throw error;
     }
     const complete: UploadSet = { ...upload, state: "complete",
-      publishedBytes: progress.total_bytes + (upload.files[0]?.size ?? 0), ...touch() };
+      folder: progress, publishedBytes: progress.received_bytes + (upload.files[0]?.size ?? 0), ...touch() };
     await save(complete);
     await clearStaging(id);
     return project(complete);
@@ -551,23 +578,23 @@ export function createConnectionFileUploads(baseDir: string, {
       return create(source, total, files);
     },
 
-    async beginFolder(source: ConnectionUploadOwner, count: number, total: number, primary: string) {
+    async beginFolder(source: ConnectionUploadOwner, count: number, total: number, primary: string, unreadable = 0) {
       // The required primary file is counted separately from the chosen folder.
-      if (count > CONNECTION_UPLOAD_MAX_FILES + 1) {
+      if (count + unreadable > CONNECTION_UPLOAD_MAX_FILES + 1) {
         throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
       }
       if (!Number.isSafeInteger(count) || count < 2 || !safeConnectionUploadPath(primary) || primary.includes("/")) {
         throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file this source needs and its folder.");
       }
       validateTotal(total);
-      return create(source, total, [], folderProgress(count, total, primary));
+      return create(source, total, [], { ...folderProgress(count, total, primary), unreadable_at_selection: unreadable });
     },
 
     async beginWithSavedPrimary(source: ConnectionUploadOwner, selection: { count: number; total: number } | { archive: ConnectionUploadFile },
       directoryField: string, accepts: (file: ConnectionUploadFile) => boolean,
-      buildBundle: (fields: unknown, directory: string) => string, stillOwned: () => Promise<boolean>, expectedBase?: string) {
+      buildBundle: (fields: unknown, directory: string) => string, stillOwned: () => Promise<boolean>, expectedBase?: string, unreadable = 0) {
       if ("count" in selection) {
-        if (selection.count > CONNECTION_UPLOAD_MAX_FILES) {
+        if (selection.count + unreadable > CONNECTION_UPLOAD_MAX_FILES) {
           throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
         }
         if (!Number.isSafeInteger(selection.count) || selection.count < 1) {
@@ -579,7 +606,8 @@ export function createConnectionFileUploads(baseDir: string, {
         validateTotal(total);
         validateTotal(total + primary.file.size);
         if ("count" in selection) {
-          return create(source, total, [primary.file], folderProgress(selection.count, total, primary.file.path), primary);
+          return create(source, total, [primary.file], { ...folderProgress(selection.count, total, primary.file.path),
+            unreadable_at_selection: unreadable }, primary);
         }
         if (!validConnectionUploadTree([primary.file.path, selection.archive.path])) {
           throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose a ZIP with a distinct file name.");
@@ -622,19 +650,82 @@ export function createConnectionFileUploads(baseDir: string, {
         if (index !== progress.index || offset !== progress.offset) {
           throw new ConnectionFileUploadError(409, "upload_offset_mismatch", "The upload has moved on. Read its current progress and continue.");
         }
-        const remaining = Math.min(CONNECTION_UPLOAD_CHUNK_BYTES, progress.total_bytes - progress.received_bytes);
+        const remaining = Math.min(CONNECTION_UPLOAD_CHUNK_BYTES, progress.total_bytes - (progress.omitted_bytes ?? 0) - progress.received_bytes);
         if (await freeBytes(root) < headroom + BigInt(remaining)) {
-          throw new ConnectionFileUploadError(507, "upload_disk_full", "The server has no space left for this upload.");
+          throw diskFull(remaining);
         }
-        const next = await writeFolderPart(folder(id), manifestDir(id), filesDir(id), progress, body).catch(async (error: unknown) => {
-          if (error instanceof ConnectionFileUploadError && error.code === "upload_content_mismatch") {
-            await save({ ...upload, state: "invalid", ...touch() });
-          }
+        const part = await writeFolderPart(folder(id), manifestDir(id), filesDir(id), progress, body).catch(async (error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw diskFull(remaining);
           throw error;
         });
         await checkStillOwned(upload, stillOwned);
+        const next = omitFolderMembers(part.progress, part.changed);
         const updated = { ...upload, folder: next, ...touch() };
         await save(updated);
+        await removeOmittedFolderFiles(manifestDir(id), filesDir(id), part.changed.map(file => file.index));
+        return project(updated);
+      });
+    },
+
+    async relistFolder(source: ConnectionUploadOwner, id: string, count: number, total: number, unreadable: number, stillOwned: () => Promise<boolean>) {
+      return lockOwned(source, id, async () => {
+        const upload = await requireOwned(source, id);
+        const progress = upload.folder;
+        if (upload.state !== "uploading" || !progress || progress.manifest_index === progress.file_count || progress.index !== 0) {
+          throw selectionConflict();
+        }
+        if (count <= Number(upload.files.length === 0)) {
+          throw new ConnectionFileUploadError(409, "upload_folder_empty", "There are no unchanged files left to add from this folder.");
+        }
+        if (count + unreadable > CONNECTION_UPLOAD_MAX_FILES + Number(upload.files.length === 0)) {
+          throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
+        }
+        validateTotal(total);
+        validateTotal(total + (upload.files[0]?.size ?? 0));
+        return locked("disk-reservation", async () => {
+          await reserve(total, id);
+          await checkStillOwned(upload, stillOwned);
+          const updated = { ...upload, folder: { ...folderProgress(count, total, progress.primary_name),
+            unreadable_at_selection: unreadable }, ...touch() };
+          await save(updated);
+          return project(updated);
+        });
+      });
+    },
+
+    async folderManifest(source: ConnectionUploadOwner, id: string, index: number) {
+      return lockOwned(source, id, async () => {
+        const upload = await requireOwned(source, id);
+        if (upload.state !== "uploading" || !upload.folder || index < 0 ||
+            index % CONNECTION_UPLOAD_MANIFEST_FILES !== 0 || index >= upload.folder.manifest_index) {
+          throw new ConnectionFileUploadError(409, "upload_not_writable", "This file list is no longer available.");
+        }
+        return readManifestPage(manifestDir(id), index);
+      });
+    },
+
+    async omitFolderFiles(source: ConnectionUploadOwner, id: string, page: number, indexes: readonly number[], stillOwned: () => Promise<boolean>) {
+      return lockOwned(source, id, async () => {
+        const upload = await requireOwned(source, id);
+        const progress = upload.folder;
+        if (upload.state !== "uploading" || !progress || progress.manifest_index !== progress.file_count ||
+          page < 0 || page % CONNECTION_UPLOAD_MANIFEST_FILES !== 0 || page >= progress.file_count ||
+          !indexes.length || indexes.length > CONNECTION_UPLOAD_MANIFEST_FILES ||
+          indexes.some(index => !Number.isSafeInteger(index) || index < page ||
+            index >= Math.min(page + CONNECTION_UPLOAD_MANIFEST_FILES, progress.file_count))) {
+          throw new ConnectionFileUploadError(409, "upload_not_writable", "These files cannot be left out of this upload.");
+        }
+        if (!await stat(filesDir(id)).then(entry => entry.isDirectory(), (error: unknown) => {
+          if (uploadPathMissing(error)) return false;
+          throw error;
+        })) throw selectionConflict();
+        const files = await readManifestPage(manifestDir(id), page);
+        const next = omitFolderMembers(progress, indexes.map(index => ({ ...files[index - page]!, index })));
+        await checkStillOwned(upload, stillOwned);
+        const updated = { ...upload, folder: next, ...touch() };
+        // Publish the decision before removing data so a retry never treats a deleted member as kept.
+        await save(updated);
+        await removeOmittedFolderFiles(manifestDir(id), filesDir(id), indexes);
         return project(updated);
       });
     },
@@ -661,7 +752,8 @@ export function createConnectionFileUploads(baseDir: string, {
         if (offset !== upload.offsets[index]) {
           throw new ConnectionFileUploadError(409, "upload_offset_mismatch", "The upload has moved on. Read its current progress and continue.");
         }
-        if (await freeBytes(root) < headroom + BigInt(Math.min(CONNECTION_UPLOAD_CHUNK_BYTES, file.size - offset))) throw new ConnectionFileUploadError(507, "upload_disk_full", "The server has no space left for this upload.");
+        const maximum = Math.min(CONNECTION_UPLOAD_CHUNK_BYTES, file.size - offset);
+        if (await freeBytes(root) < headroom + BigInt(maximum)) throw diskFull(maximum);
         const path = fileOnDisk(id, file);
         await mkdir(dirname(path), { recursive: true, mode: 0o700 });
         const handle = await open(path, offset === 0 ? "w" : "r+", 0o600);
@@ -670,7 +762,6 @@ export function createConnectionFileUploads(baseDir: string, {
           const currentSize = (await handle.stat()).size;
           if (currentSize < offset) throw new ConnectionFileUploadError(409, "upload_file_missing", "Part of this upload is missing. Start a new upload.");
           if (currentSize > offset) await handle.truncate(offset);
-          const maximum = Math.min(CONNECTION_UPLOAD_CHUNK_BYTES, file.size - offset);
           for await (const bytes of body) {
             if (!(bytes instanceof Uint8Array) || received + bytes.byteLength > maximum) {
               throw new ConnectionFileUploadError(413, "upload_chunk_too_large", "This part is larger than the remaining file or chunk limit.");
@@ -685,7 +776,7 @@ export function createConnectionFileUploads(baseDir: string, {
           }
           await handle.sync();
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new ConnectionFileUploadError(507, "upload_disk_full", "The server ran out of space while saving the files.");
+          if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw diskFull(maximum);
           // An interrupted part still touched the upload. Leave its offset
           // unchanged so the next request rewrites the unacknowledged bytes.
           if (received > 0) await save({ ...upload, ...touch() });
@@ -723,6 +814,7 @@ export function createConnectionFileUploads(baseDir: string, {
         await mkdir(preparation, { mode: 0o700 });
         let archive: ConnectionUploadFile | undefined;
         let publishedBytes = 0;
+        let expansion = 0;
         for (const [index, file] of upload.files.entries()) {
           if (upload.offsets[index] !== file.size) {
             throw new ConnectionFileUploadError(409, "upload_incomplete", "Finish uploading every file before saving the set.");
@@ -734,16 +826,27 @@ export function createConnectionFileUploads(baseDir: string, {
           }
           if ((await stat(path)).size !== file.size || await digestUploadFile(path) !== file.sha256) {
             await save({ ...upload, state: "invalid", ...touch() });
-            throw new ConnectionFileUploadError(422, "upload_content_mismatch", "The uploaded content does not match the selected file.");
+            throw new ConnectionFileUploadError(422, "upload_content_mismatch", file.archive
+              ? "The ZIP changed during the upload. Choose the same ZIP again, or delete this upload and start again."
+              : `“${file.path}” changed during the upload. Delete this upload before choosing the file again.`);
           }
           if (file.archive) { archive = file; continue; }
           publishedBytes += file.size;
           const target = join(preparation, file.path);
           await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-          await linkOrCopyPrimary(path, target, () => locked("disk-reservation", async () => {
-            await reserve(file.size, id);
-            await copyFile(path, target);
-          }));
+          if (!await tryLink(path, target)) {
+            await locked("disk-reservation", async () => {
+              await reserve(file.size, id);
+              await save({ ...upload, expansionBytes: file.size });
+            }, true);
+            try { await copyAndFlush(path, target, file.size); }
+            catch (error) {
+              await removeUploadTree(preparation);
+              await save({ ...upload, expansionBytes: undefined });
+              throw error;
+            }
+            await save({ ...upload, expansionBytes: undefined });
+          }
         }
         if (archive) {
           try {
@@ -751,10 +854,11 @@ export function createConnectionFileUploads(baseDir: string, {
               reservedName: upload.files.find((file) => !file.archive && !file.path.includes("/"))?.path ?? "",
               maxBytes: manualUploadMaxBytes() - upload.files.filter((file) => !file.archive).reduce((total, file) => total + file.size, 0), maxFileBytes,
               reserve: (bytes) => locked("disk-reservation", async () => {
+                expansion = bytes;
                 await reserve(bytes, id);
                 publishedBytes += bytes;
                 await save({ ...upload, expansionBytes: bytes });
-              }),
+              }, true),
             });
           } catch (error) {
             await removeUploadTree(preparation);
@@ -767,7 +871,7 @@ export function createConnectionFileUploads(baseDir: string, {
               throw error;
             }
             if ((error as NodeJS.ErrnoException).code === "ENOSPC") {
-              throw new ConnectionFileUploadError(507, "upload_disk_full", "The server ran out of space while opening the ZIP.");
+              throw diskFull(expansion || archive.size);
             }
             throw error;
           }
@@ -805,10 +909,11 @@ export function createConnectionFileUploads(baseDir: string, {
     },
 
     async snapshot(source: ConnectionUploadOwner, runId?: string) {
-      const uploads = await observeClaims(source);
+      const uploads = (await observeClaims(source)).filter((upload) => !upload.preparingCopy);
       const [newest] = uploads;
       const [current, ...earlier] = history(uploads);
-      const active = newest && wasUsed(newest) ? current : newest;
+      const unfinished = unfinishedUpload(uploads);
+      const active = unfinished ?? (newest && wasUsed(newest) ? current : newest);
       const [projects, sharedBytes] = await Promise.all([
         Promise.all(uploads.map(async (upload) => ({ ...project(upload), stored_bytes: await storedBytes(upload) }))),
         sharedPrimaryBytes(uploads),
@@ -818,6 +923,7 @@ export function createConnectionFileUploads(baseDir: string, {
       return {
         ...(runId && { run_upload: runUpload ? byId.get(runUpload.id) ?? null : null }),
         upload: active ? byId.get(active.id) ?? null : null,
+        ...(unfinished && { unfinished: byId.get(unfinished.id) }),
         current: current ? byId.get(current.id) ?? null : null,
         earlier: earlier.map((entry) => byId.get(entry.id)!),
         stored_bytes: projects.reduce((total, receipt) => total + receipt.stored_bytes, 0) - sharedBytes,
@@ -835,10 +941,13 @@ export function createConnectionFileUploads(baseDir: string, {
       return lockOwned(source, id, async () => {
         const upload = await requireOwned(source, id);
         if (!wasUsed(upload)) throw new ConnectionFileUploadError(409, "upload_not_earlier", "These files have not been in use.");
-        const useSequence = await nextSequence();
-        const restored: UploadSet = { ...upload, useSequence, selectedSequence: useSequence, ...touch(), finishedAt: undefined };
-        await save(restored);
-        return project(restored);
+        return locked("disk-reservation", async () => {
+          if (unfinishedUpload(await sourceUploads(source))) throw selectionConflict();
+          const useSequence = await nextSequence();
+          const restored: UploadSet = { ...upload, useSequence, selectedSequence: useSequence, ...touch(), finishedAt: undefined };
+          await save(restored);
+          return project(restored);
+        });
       });
     },
 
@@ -916,8 +1025,8 @@ export function createConnectionFileUploads(baseDir: string, {
         try {
           await lockUpload(id, async () => {
             const receipt = await read(id);
-            if (!receipt) {
-              // Creation holds this same lock until it publishes its receipt.
+            if (!receipt || receipt.preparingCopy) {
+              // Creation holds this same lock until it publishes the receipt and its backup.
               await removeUploadTree(folder(id));
               return;
             }
@@ -935,13 +1044,13 @@ export function createConnectionFileUploads(baseDir: string, {
             // The upload lock excludes a live unpacker. Unpublished ZIP work
             // can be rebuilt from the staged archive on the owner's next try.
             const interruptedZip = unfinished && upload.files.some((file) => file.archive);
-            const releaseExpansion = interruptedZip && upload.expansionBytes !== undefined;
+            const releaseExpansion = unfinished && !upload.folder && upload.expansionBytes !== undefined;
             if (resetIdle || releaseExpansion) {
               await save({ ...upload, ...(resetIdle && { idleEpoch: bootEpoch(), touchedTick: elapsed() }),
                 ...(releaseExpansion && { expansionBytes: undefined }) });
             }
-            if (interruptedZip) {
-              await clearZipPathIndex(folder(id));
+            if (interruptedZip) await clearZipPathIndex(folder(id));
+            if (unfinished && !upload.folder) {
               await removeUploadTree(join(folder(id), "publishing"));
               await removeUploadTree(publishedDir(id));
             }

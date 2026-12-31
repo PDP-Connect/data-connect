@@ -987,6 +987,7 @@ type ApiError = Error & {
 
 interface PdppErrorBody {
   active_run_id?: string;
+  bytes_needed?: number;
   available_connections?: unknown[];
   code: unknown;
   connector_id?: string;
@@ -1929,6 +1930,9 @@ function pdppError(
   if (extras && typeof extras === "object") {
     if (typeof extras.active_run_id === "string") {
       body.error.active_run_id = extras.active_run_id;
+    }
+    if (typeof extras.bytes_needed === "number") {
+      body.error.bytes_needed = extras.bytes_needed;
     }
     if (Array.isArray(extras.available_connections)) {
       body.error.available_connections = extras.available_connections;

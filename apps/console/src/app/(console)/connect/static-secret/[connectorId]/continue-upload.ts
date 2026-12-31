@@ -21,6 +21,20 @@ function wait(milliseconds: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** A busy reply means the server refused the begin before it wrote a receipt. */
+export async function retryBusyUpload<T>(begin: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  const waits = [100, 250, 500];
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try { return await begin(); }
+    catch (error) {
+      const delay = waits[attempt];
+      if (delay === undefined || (error as { code?: string }).code !== "upload_busy") throw error;
+      await wait(delay, signal);
+    }
+  }
+}
+
 /** A phone takes the connection away from a browser in the background. Trying there only uses up the tries. */
 function pageInFront(signal: AbortSignal): Promise<void> {
   if (typeof document === "undefined" || document.visibilityState !== "hidden") return Promise.resolve();

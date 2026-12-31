@@ -4,6 +4,15 @@
 import { CONNECTION_UPLOAD_MAX_FILES } from "pdpp-reference-implementation/manual-upload-limits";
 import type { UploadChoice } from "./use-connection-file-upload.ts";
 
+export function unreadableFolderMember(error: unknown): boolean {
+  const name = (error as { name?: string } | null)?.name;
+  return name === "NotFoundError" || name === "NotReadableError";
+}
+
+export const FOLDER_READ_FAILURE_LIMIT = 3;
+export const FOLDER_ACCESS_LOST = "The browser couldn’t read the folder. Choose it again to go on. What is saved stays saved.";
+
+
 interface DirectoryEntry {
   readonly kind: "directory" | "file";
   readonly name: string;
@@ -29,6 +38,8 @@ export function readOnlyDirectoryPicker(): DirectoryPicker | undefined {
 export async function listImportFolder(root: Directory, signal: AbortSignal, onCount: (count: number) => void) {
   const files: UploadChoice[] = [];
   let count = 0;
+  let unreadable = 0;
+  let consecutive = 0;
   let lastUpdate = performance.now();
   async function visit(directory: Directory, prefix: string): Promise<void> {
     for await (const entry of directory.values()) {
@@ -38,7 +49,16 @@ export async function listImportFolder(root: Directory, signal: AbortSignal, onC
         await visit(entry, path);
       } else {
         count++;
-        if (count <= CONNECTION_UPLOAD_MAX_FILES) files.push({ file: await entry.getFile(), path });
+        if (count <= CONNECTION_UPLOAD_MAX_FILES) {
+          try {
+            files.push({ file: await entry.getFile(), path });
+            consecutive = 0;
+          } catch (error) {
+            if (!unreadableFolderMember(error)) throw error;
+            unreadable++;
+            if (++consecutive >= FOLDER_READ_FAILURE_LIMIT) throw new Error(FOLDER_ACCESS_LOST, { cause: error });
+          }
+        }
       }
       if (performance.now() - lastUpdate >= 200) {
         onCount(count);
@@ -47,5 +67,5 @@ export async function listImportFolder(root: Directory, signal: AbortSignal, onC
     }
   }
   await visit(root, root.name);
-  return { files, count };
+  return { files, count, unreadable };
 }

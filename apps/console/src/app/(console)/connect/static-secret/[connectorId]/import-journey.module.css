@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 .heading {
-  font-size: 1.25rem;
+  font-size: var(--text-import-step-title);
   font-weight: var(--weight-title);
   line-height: 1.35;
 }

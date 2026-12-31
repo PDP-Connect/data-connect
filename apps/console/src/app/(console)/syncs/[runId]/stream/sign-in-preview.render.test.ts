@@ -80,6 +80,20 @@ test("a lost page before opening keeps the full-screen frame and Stop", async ()
   await render(null);
 });
 
+test("a lost browser hides both short sign-in instructions and guides", async () => {
+  for (const message of ["Open the source on your phone.", "Open the source on your phone. Then come back here."]) {
+    await render(React.createElement(StreamSurface, { key: message, connector: flowPreview.connector,
+      interactionId: "lost-step", interactionKind: "manual_action", interactionMessage: message,
+      interactionRequiresResponse: true, pollForResolution: false, previewState: "browser-trouble", runId: "practice-run" }));
+    const dialog = dom.window.document.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    assert.match(dialog.textContent ?? "", /Try again/);
+    assert.doesNotMatch(dialog.textContent ?? "", /Open the source on your phone|Then come back here/);
+    assert.equal(dialog.querySelector('form[aria-label="Finish signing in"]'), null);
+  }
+  await render(null);
+});
+
 test("the button that ends a step follows the step’s kind, not the service", async () => {
   const cases = [
     { kind: "manual_action", message: "Finish signing in to Northwind in the page above.", step: /Step 1 of 2: Sign in/, button: "I’ve signed in" },

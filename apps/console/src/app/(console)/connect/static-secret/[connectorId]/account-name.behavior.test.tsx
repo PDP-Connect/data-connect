@@ -4,12 +4,14 @@
 /** The import form: the name of a second account, and a file that comes with a folder. */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import type { CredentialFieldSpec } from "../../../sources/add/credential-fields.tsx";
 import type { StaticSecretSetup } from "../../../lib/ref-client.ts";
 import { readImportStep } from "./import-journey.ts";
+import { listImportFolder } from "./import-folder.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost" });
 Object.assign(globalThis, {
@@ -190,6 +192,7 @@ test("the native folder chooser shows its wait from the tap, changes it at 40 mi
 test("the computer link points to the same source’s folder step after reload", async (t) => {
   t.mock.method(globalThis, "fetch", async () => reply(accepted, accepted));
   const options = { connectionId: "invented-source" };
+  dom.window.history.replaceState(null, "", "/?import_step=folder");
   let mounted = await mount(undefined, inventedMethods, options);
   t.after(async () => { await mounted.close(); dom.window.history.replaceState(null, "", "/"); });
   await click(mounted.container, "Use a computer instead");
@@ -198,8 +201,14 @@ test("the computer link points to the same source’s folder step after reload",
   await mounted.close();
   mounted = await mount(undefined, inventedMethods, options);
   assert.match(mounted.container.textContent, /On the computer, open this address/);
-  await click(mounted.container, "Back");
-  assert.match(dom.window.location.search, /import_step=folder/);
+  const historyLength = dom.window.history.length;
+  await act(async () => {
+    const returned = new Promise<void>(resolve => dom.window.addEventListener("popstate", () => resolve(), { once: true }));
+    button(mounted.container, "Back").click();
+    await returned;
+  });
+  assert.equal(new URL(dom.window.location.href).searchParams.get("import_step"), "folder");
+  assert.equal(dom.window.history.length, historyLength);
 });
 
 test("a waiting sign-in survives reload and the import screen changes once the person signs in", async (t) => {
@@ -473,6 +482,105 @@ test("a new upload has no import or delete controls while its start request is p
   await act(async () => startResult.resolve(Response.json({ error: { code: "run_already_active" } }, { status: 409 })));
   assert.match(container.textContent, /busy with another sync/);
   assert.equal(button(container, "Import now").disabled, false);
+  assert.ok(button(container, "Delete this upload"));
+});
+
+test("a timed-out start checks the upload claim before offering a retry", async (t) => {
+  const saved = { ...accepted, state: "ready", run_id: null };
+  const deadline = new AbortController();
+  const originalTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (duration: number) => duration === 20_000 ? deadline.signal : originalTimeout(duration));
+  let receipt: Omit<typeof saved, "run_id"> & { run_id: string | null } = saved;
+  let starts = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/run")) {
+      starts++;
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    }
+    return reply(receipt);
+  });
+  const { container, close } = await mount(undefined, {}, { connectionId: "invented-source" });
+  t.after(close);
+  await click(container, "Import now");
+  assert.equal(container.textContent, "Starting the import…");
+  receipt = { ...receipt, run_id: "already-started" };
+  await act(async () => deadline.abort(new DOMException("Too long", "TimeoutError")));
+  assert.match(container.textContent, /Adding your data/);
+  assert.equal(starts, 1);
+  assert.equal(container.querySelector("button"), null);
+});
+
+test("each unfinished folder has a delete action and earlier files cannot be activated", async (t) => {
+  const earlier = { ...accepted, id: "earlier", primary_name: "earlier.db" };
+  const folder = { file_count: 2, total_bytes: 5, received_bytes: 1 };
+  let upload: unknown;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/discard") && init?.method === "POST") {
+      upload = null;
+      return Response.json({ discarded: true });
+    }
+    return reply(upload ?? accepted, accepted, { earlier: [earlier] });
+  });
+  for (const state of ["uploading", "complete", "invalid"]) {
+    upload = { ...accepted, id: "unfinished", folder, state, reused_primary: true, run_id: null };
+    const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+    assert.equal(container.querySelector('[aria-label^="Use these again"]'), null, state);
+    assert.ok(button(container, "Delete this upload"), state);
+    await click(container, "Delete this upload");
+    await click(container, "Delete");
+    assert.ok(container.querySelector('[aria-label^="Use these again"]'), state);
+    await close();
+  }
+});
+
+test("reading a folder skips isolated vanished files and stops on a run of unreadable files", async () => {
+  function folder(errors: readonly (string | null)[]) {
+    return { name: "Assets", kind: "directory" as const, async *values() {
+      for (const [index, error] of errors.entries()) yield { name: index + ".txt", kind: "file" as const, async getFile() {
+        if (error) throw new DOMException("File unavailable", error);
+        return new File(["same"], index + ".txt");
+      } };
+    } };
+  }
+  const signal = new AbortController().signal;
+  const listed = await listImportFolder(folder(["NotFoundError", null, "NotReadableError", null]), signal, () => {});
+  assert.deepEqual(listed.files.map(entry => entry.path), ["Assets/1.txt", "Assets/3.txt"]);
+  assert.equal(listed.unreadable, 2);
+  await assert.rejects(listImportFolder(folder(["NotFoundError", "NotReadableError", "NotFoundError"]), signal, () => {}), /couldn’t read the folder/);
+});
+
+test("a browser that loses the remaining folder reads keeps the acknowledged files", async (t) => {
+  Object.defineProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory", { configurable: true, value: true });
+  t.after(() => Reflect.deleteProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory"));
+  const manifest = Array.from({ length: 4 }, (_, index) => ({ path: "Media/" + index + ".txt",
+    size: 4, sha256: createHash("sha256").update("file").digest("hex") }));
+  const receipt = { ...accepted, id: "unfinished", state: "uploading", reused_primary: true,
+    folder: { file_count: 4, manifest_index: 4, total_bytes: 16, received_bytes: 4, index: 1, offset: 0 } };
+  const writes: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") writes.push(url);
+    if (url.includes("manifest_index=0")) return Response.json(manifest);
+    return url.endsWith("/unfinished") ? Response.json(receipt) : reply(receipt, accepted);
+  });
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  const picker = container.querySelector<HTMLInputElement>("#connection-upload-folder")!;
+  await act(async () => picker.click());
+  const files = manifest.map(({ path }, index) => {
+    const file = new File(["file"], index + ".txt");
+    Object.defineProperty(file, "webkitRelativePath", { value: path });
+    if (index > 0) Object.defineProperty(file, "slice", {
+      value: () => ({ async arrayBuffer() { throw new DOMException("Folder access was lost", "NotReadableError"); } }),
+    });
+    return file;
+  });
+  Object.defineProperty(picker, "files", { configurable: true, value: files });
+  await act(async () => picker.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+  assert.match(container.textContent, /The browser couldn’t read the folder. Choose it again to go on/);
+  assert.match(container.textContent, /4 B of 16 B is saved/);
+  assert.deepEqual(writes, []);
   assert.ok(button(container, "Delete this upload"));
 });
 

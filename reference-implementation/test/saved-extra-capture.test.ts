@@ -713,6 +713,33 @@ input.on("line", async (line) => {
     assert.equal((await ownerJson(media + "/" + fileId)).body.state, "opened");
   }
   const previous = importedIds[1]!;
+  for (const state of ["uploading", "complete", "invalid"]) {
+    const start = await ownerJson(media, { files: [file] });
+    assert.equal(start.status, 200, state);
+    const testId = String(start.body.id);
+    const receipt = media + "/" + testId;
+    if (state !== "uploading") {
+      assert.equal((await chunk(media, testId, 0, 0, state === "complete" ? "same backup" : "not a match")).status, 200);
+      const save = await ownerJson(receipt + "/submit", { fields: {} });
+      assert.equal(save.status, state === "complete" ? 400 : 422);
+    }
+    for (const [action, status] of [
+      [() => ownerJson(media), 200],
+      [() => ownerJson(media + "/" + importedIds[0] + "/activate", {}), 409],
+      [() => ownerJson(media, { ...addFolder, reuse_from: previous }), 409],
+      [() => ownerJson(media, { files: [file] }), 409],
+    ] as const) {
+      assert.equal((await action()).status, status, state);
+      const reloaded = await ownerJson(media);
+      assert.equal((reloaded.body.upload as Json).id, testId);
+      assert.equal((reloaded.body.upload as Json).state, state);
+      assert.equal((reloaded.body.current as Json).id, previous);
+    }
+    assert.equal((await ownerJson(receipt + "/discard", {})).status, 200, state);
+    assert.equal((await ownerJson(media + "/" + importedIds[0] + "/activate", {})).status, 200, state);
+    assert.equal((await ownerJson(media + "/" + previous + "/activate", {})).status, 200, state);
+  }
+
   const before = await ownerJson(media + "/" + previous);
   assert.equal((await json(otherFolder, addFolder, otherCookie)).status, 409);
   const stale = await ownerJson(media, { ...addFolder, reuse_from: importedIds[0] });
@@ -728,15 +755,36 @@ input.on("line", async (line) => {
   assert.equal((race.find((response) => response.status === 409)?.body.error as Json).code, "upload_selection_conflict");
   const attached = race.find((response) => response.status === 200)!;
   assert.equal(attached.status, 200, JSON.stringify(attached.body));
-  const folderId = String(attached.body.id);
-  const url = media + "/" + folderId;
+  let folderId = String(attached.body.id);
+  let url = media + "/" + folderId;
   const headers = { cookie: ownerCookie, "content-type": "application/vnd.pdpp.manual-upload" };
-  assert.equal((await fetch(url + "/chunk?part=manifest&index=0", {
-    method: "POST", headers, body: JSON.stringify([member]),
-  })).status, 200);
+  const uploadPage = (path: string, specs: Json[]) => fetch(path + "/chunk?part=manifest&index=0", {
+    method: "POST", headers, body: JSON.stringify(specs),
+  });
+  assert.equal((await ownerJson(url + "/discard", {})).status, 200);
+  const removedMember = fileSpec("Assets/deleted.txt", "no");
+  const changedMember = fileSpec("Assets/changed.txt", "ab");
+  const nextFolder = await ownerJson(media, { ...addFolder, reuse_from: previous, file_count: 3,
+    total_bytes: member.size + removedMember.size + changedMember.size });
+  assert.equal(nextFolder.status, 200);
+  folderId = String(nextFolder.body.id);
+  url = media + "/" + folderId;
+  const page = [changedMember, removedMember, member];
+  assert.equal((await uploadPage(url, page)).status, 200);
+  assert.equal((await ownerJson(url + "?manifest_index=0")).status, 200);
+  // The foreign owner has a real connection as well, but cannot omit this member through it.
+  assert.equal((await json(url + "/omit", { page: 0, indexes: [1] }, otherCookie)).status, 404);
+  assert.equal((await json(otherFolder + "/" + folderId + "/omit", { page: 0, indexes: [1] }, otherCookie)).status, 404);
+  assert.equal((await ownerJson(url + "/omit", { page: 0, indexes: [3] })).status, 409);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const omit = await ownerJson(url + "/omit", { page: 0, indexes: [1] });
+    assert.equal(omit.status, 200);
+    assert.equal(omit.body.skipped_files, 1);
+  }
   const reopened = connectionUploads(join(dir, "imports"));
-  assert.equal((await reopened.status(mediaOwner, folderId)).folder?.manifest_index, 1);
-  await reopened.appendFolderPart(mediaOwner, folderId, 0, 0, Readable.from([Buffer.from("extras")]), async () => true);
+  assert.equal((await reopened.status(mediaOwner, folderId)).folder?.manifest_index, 3);
+  const finishedPart = await reopened.appendFolderPart(mediaOwner, folderId, 0, 0, Readable.from([Buffer.from("XXextras")]), async () => true);
+  assert.equal(finishedPart.skipped_files, 2);
   assert.equal((await ownerJson(url + "/submit", {})).status, 200);
   assert.deepEqual(await ownerJson(media + "/" + previous), before, "adding a folder leaves the previous receipt intact");
   assert.equal((await ownerJson(media)).body.stored_bytes, file.size * 2 + member.size, "the linked backup only takes space once");
@@ -748,6 +796,8 @@ input.on("line", async (line) => {
   const directory = withMedia?.STAND_IN_FOLDER ?? "";
   assert.equal(readFileSync(join(directory, "backup.db"), "utf8"), "same backup");
   assert.equal(readFileSync(join(directory, member.path), "utf8"), "extras");
+  assert.equal(existsSync(join(directory, removedMember.path)), false);
+  assert.equal(existsSync(join(directory, changedMember.path)), false);
   assert.ok(server.controller);
   const pending = t.mock.method(server.controller, "getPendingInteraction", (runId: string) => runId === mediaRun ?
     { connector_id: EXTRA, interaction_id: "fixture-sign-in", kind: "manual_action", run_id: mediaRun, stream: null } : null);
@@ -984,22 +1034,7 @@ test("publication survives restart and preserves files read by another run", asy
   const uploads = createConnectionFileUploads(dir, config);
   const source = { connectionId: "cin_publish", connectorId: "document-sample", ownerSubjectId: "person_a" };
   const first = await uploads.begin(source, [fileSpec("records.export", "first")]);
-  const second = await uploads.begin(source, [fileSpec("records.export", "second")]);
-  const writing = deferred<void>();
-  const finish = deferred<void>();
-  async function* firstBody() {
-    writing.resolve();
-    await finish.promise;
-    yield Buffer.from("first");
-  }
-  const write = uploads.append(source, first.id, 0, 0, firstBody());
-  await writing.promise;
-  try {
-    assert.equal((await uploads.append(source, second.id, 0, 0, Readable.from([Buffer.from("second")]))).files[0]?.offset, 6);
-  } finally {
-    finish.resolve();
-    await write;
-  }
+  await uploads.append(source, first.id, 0, 0, Readable.from([Buffer.from("first")]));
 
   // The process quit between publishing the directory and replacing the receipt.
   const premature = join(dir, "_connection_uploads", first.id, "published");
@@ -1007,6 +1042,12 @@ test("publication survives restart and preserves files read by another run", asy
   writeFileSync(join(premature, "unused"), "left behind");
   const reopened = createConnectionFileUploads(dir, config);
   assert.equal(await reopened.bundleForRun(source, "premature"), null);
+  const interrupted = join(dir, "_connection_uploads", first.id, "publishing");
+  mkdirSync(interrupted);
+  writeFileSync(join(interrupted, "partial-copy"), "part");
+  await reopened.sweep(async () => true);
+  assert.equal(existsSync(interrupted), false);
+  assert.equal((await reopened.status(source, first.id)).files[0]?.offset, 5);
   await reopened.complete(source, first.id);
   assert.equal(existsSync(join(premature, "unused")), false);
   await reopened.submit(source, first.id, (path) => path);
@@ -1034,11 +1075,13 @@ test("publication survives restart and preserves files read by another run", asy
   results.set("active_reader", { state: "accepted" });
   assert.equal(await reopened.bundleForRun(source, "old_reader"), premature);
 
+  const second = await reopened.begin(source, [fileSpec("records.export", "second")]);
+  await reopened.append(source, second.id, 0, 0, Readable.from([Buffer.from("second")]));
   await reopened.complete(source, second.id);
+  await reopened.submit(source, second.id, (path) => path);
   const competing = await reopened.begin(source, [fileSpec("records.export", "another")]);
   await reopened.append(source, competing.id, 0, 0, Readable.from([Buffer.from("another")]));
   await reopened.complete(source, competing.id);
-  await reopened.submit(source, second.id, (path) => path);
   await reopened.submit(source, competing.id, (path) => path);
   const selected = await reopened.bundleForRun(source, "silent_reader", second.id);
   assert.equal(readFileSync(join(selected ?? "", "records.export"), "utf8"), "second");
@@ -1148,6 +1191,33 @@ test("a folder resumes at its durable part and publishes the same tree after a r
   assert.equal(existsSync(set), false);
 });
 
+test("leaving out the current folder member drops its partial bytes and preserves the next member", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-folder-omit-part-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const source = { connectionId: "cin_folder_omit", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  const uploads = createConnectionFileUploads(dir, { headroom: 0n, freeBytes: async () => 1024n ** 3n });
+  const big = Buffer.alloc(CONNECTION_UPLOAD_CHUNK_BYTES, 65);
+  const files = [fileSpec("archive.export", "key"), fileSpec("Extras/a", big), fileSpec("Extras/z", "keep")];
+  const set = await uploads.beginFolder(source, files.length, big.length + 7, "archive.export");
+  const body = (value: string | Buffer) => Readable.from([Buffer.from(value)]);
+  const owner = async () => true;
+  await uploads.appendFolderManifest(source, set.id, 0, body(JSON.stringify(files)), (value) => value as FolderFile, owner);
+  await assert.rejects(uploads.omitFolderFiles(source, set.id, 0, [0], owner), { code: "upload_primary_required" });
+  await uploads.appendFolderPart(source, set.id, 0, 0, body(Buffer.concat([Buffer.from("key"), big.subarray(3)])), owner);
+  const resumed = createConnectionFileUploads(dir, { headroom: 0n, freeBytes: async () => 1024n ** 3n });
+  const after = await resumed.omitFolderFiles(source, set.id, 0, [1], owner);
+  assert.equal(after.folder?.index, 2);
+  assert.equal(after.folder?.offset, 0);
+  assert.equal(after.folder?.received_bytes, 3);
+  const directory = join(dir, "_connection_uploads", set.id);
+  assert.equal(existsSync(join(directory, "files", "Extras", "a")), false);
+  await resumed.appendFolderPart(source, set.id, 2, 0, body("keep"), owner);
+  const receipt = await resumed.complete(source, set.id);
+  assert.equal(receipt.skipped_files, 1);
+  assert.equal(readFileSync(join(directory, "published", "Extras", "z"), "utf8"), "keep");
+  assert.equal(existsSync(join(directory, "published", "Extras", "a")), false);
+});
+
 test("a large folder file is verified before publication instead of in its last part", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-folder-large-file-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
@@ -1195,6 +1265,7 @@ test("changed content, unsafe archives, source removal, and disk exhaustion leav
   await uploads.append(source, set.id, 0, 2, bytes("xy"));
   await assert.rejects(uploads.complete(source, set.id), { code: "upload_content_mismatch" });
   assert.equal(await uploads.bundleForRun(source, "corrupt"), null);
+  await uploads.discard(source, set.id);
   const noFolder = Buffer.from(ZIP_WITH_FILE);
   const memberName = Buffer.from("Extras/example.txt");
   const rootName = Buffer.from("example-nofold.txt");
@@ -1212,11 +1283,13 @@ test("changed content, unsafe archives, source removal, and disk exhaustion leav
     await uploads.append(source, candidate.id, 0, 0, bytes("abcd"));
     await uploads.append(source, candidate.id, 1, 0, bytes(archive));
     await assert.rejects(uploads.complete(source, candidate.id), { code });
+    await uploads.discard(source, candidate.id);
   }
   const oversizedMember = await uploads.begin(source, [sameName, fileSpec("extras.zip", ZIP_WITH_FILE, true)]);
   await uploads.append(source, oversizedMember.id, 0, 0, bytes("abcd"));
   await uploads.append(source, oversizedMember.id, 1, 0, bytes(ZIP_WITH_FILE));
   await assert.rejects(uploads.complete(source, oversizedMember.id, undefined, 4), { code: "upload_file_too_large", message: /Extras\/example.txt/ });
+  await uploads.discard(source, oversizedMember.id);
   for (const path of ["CON.txt", "Extras//bad", `Extras/${"a".repeat(256)}`, "Extras/\u202efile"]) {
     await assert.rejects(uploads.begin(source, [fileSpec(path, "x")]), { code: "upload_files_invalid" });
   }
@@ -1336,10 +1409,10 @@ test("a deep ZIP saves, retries and cleans up under a low open-file limit", { sk
     const primary = Buffer.from("a");
     const file = (path, data) => ({ path, size: data.length, sha256: createHash("sha256").update(data).digest("hex") });
     const root = join(dir, "_connection_uploads");
-    async function stage() {
-      const set = await uploads.begin(source, [file("primary.txt", primary), { ...file("files.zip", archive), archive: true }]);
-      await uploads.append(source, set.id, 0, 0, Readable.from([primary]));
-      await uploads.append(source, set.id, 1, 0, Readable.from([archive]));
+    async function stage(owner = source) {
+      const set = await uploads.begin(owner, [file("primary.txt", primary), { ...file("files.zip", archive), archive: true }]);
+      await uploads.append(owner, set.id, 0, 0, Readable.from([primary]));
+      await uploads.append(owner, set.id, 1, 0, Readable.from([archive]));
       return set.id;
     }
     const id = await stage();
@@ -1369,7 +1442,7 @@ test("a deep ZIP saves, retries and cleans up under a low open-file limit", { sk
     await uploads.complete(source, retired);
     // A second saved set with an unreadable receipt exercises startup's
     // independent cleanup and the retry used by the periodic sweep.
-    const blocked = await stage();
+    const blocked = await stage({ ...source, connectionId: "blocked-source" });
     const metadata = join(root, blocked, "upload.json");
     renameSync(metadata, metadata + ".saved");
     mkdirSync(metadata);
@@ -1398,17 +1471,20 @@ test("restart releases an interrupted ZIP reservation and keeps the upload retry
   const dir = mkdtempSync(join(tmpdir(), "pdpp-zip-interrupted-"));
   const dbPath = join(dir, "db.sqlite");
   const source = { connectionId: "still-owned", connectorId: FILE_ONLY, ownerSubjectId: "owner_local" };
+  const savedSource = { ...source, connectionId: "earlier-source" };
   const serverOptions = { asPort: 0, rsPort: 0, dbPath, importBaseDir: dir, storageBackend: "sqlite" as const,
     autoEnrollEligibleSchedules: false, quiet: true };
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const first = await startServer(serverOptions);
   try {
     await registerConnector(fileOnlyManifest());
-    await createRequestConnectorInstanceStore().upsert({
-      connectorId: source.connectorId, connectorInstanceId: source.connectionId, ownerSubjectId: source.ownerSubjectId,
-      displayName: source.connectionId, sourceBinding: { kind: "browser_collector" }, sourceBindingKey: source.connectionId,
-      sourceKind: "account", status: "paused", createdAt: NOW, updatedAt: NOW,
-    });
+    for (const owner of [source, savedSource]) {
+      await createRequestConnectorInstanceStore().upsert({
+        connectorId: owner.connectorId, connectorInstanceId: owner.connectionId, ownerSubjectId: owner.ownerSubjectId,
+        displayName: owner.connectionId, sourceBinding: { kind: "browser_collector" }, sourceBindingKey: owner.connectionId,
+        sourceKind: "account", status: "paused", createdAt: NOW, updatedAt: NOW,
+      });
+    }
   } finally {
     await closeTestServer(first);
   }
@@ -1417,9 +1493,9 @@ test("restart releases an interrupted ZIP reservation and keeps the upload retry
   const limits = { headroom: 0n, freeBytes: async () => 10n * 1024n ** 2n };
   const uploads = createConnectionFileUploads(dir, limits);
   const body = (value: string | Buffer) => Readable.from([Buffer.from(value)]);
-  const existing = await uploads.begin(source, [fileSpec("local.snapshot", "already saved")]);
-  await uploads.append(source, existing.id, 0, 0, body("already saved"));
-  await uploads.complete(source, existing.id);
+  const existing = await uploads.begin(savedSource, [fileSpec("local.snapshot", "already saved")]);
+  await uploads.append(savedSource, existing.id, 0, 0, body("already saved"));
+  await uploads.complete(savedSource, existing.id);
   const set = await uploads.begin(source, [fileSpec("local.snapshot", "p"), fileSpec("files.zip", archive, true)]);
   await uploads.append(source, set.id, 0, 0, body("p"));
   await uploads.append(source, set.id, 1, 0, body(archive));
@@ -1466,6 +1542,32 @@ test("the upload sweeper passes only the redacted error fields to its logger", (
   assert.match(server, /logger\.warn\(describeErrorForLog\(err\), "manual upload cleanup failed"\)/);
 });
 
+test("two different sources can begin while the first briefly holds the reservation lock", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-concurrent-begins-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  let checks = 0;
+  const uploads = createConnectionFileUploads(dir, { headroom: 0n, freeBytes: async () => {
+    if (++checks === 1) { entered.resolve(); await release.promise; }
+    return 1024n ** 3n;
+  } });
+  const first = { connectorId: "archive", connectionId: "first", ownerSubjectId: "owner" };
+  const second = { ...first, connectionId: "second" };
+  const files = [fileSpec("backup.db", "backup")];
+  const starting = uploads.begin(first, files);
+  await entered.promise;
+  const following = uploads.begin(second, files);
+  const timer = setTimeout(() => release.resolve(), 40);
+  try {
+    const results = await Promise.all([starting, following]);
+    assert.notEqual(results[0].id, results[1].id);
+  } finally {
+    clearTimeout(timer);
+    release.resolve();
+  }
+});
+
 test("a folder and a ZIP can reuse a backup when the filesystem refuses hard links", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-link-refused-"));
   const priorKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
@@ -1493,15 +1595,37 @@ test("a folder and a ZIP can reuse a backup when the filesystem refuses hard lin
   assert.equal((await staging.status(source, saved.id)).state, "opened");
 
   let refusedLinks = 0;
-  const uploads = createConnectionFileUploads(dir, { ...config, linkUploadFile: async () => {
+  const copying = deferred<void>();
+  const finishCopy = deferred<void>();
+  let holdCopy = true;
+  const uploads = createConnectionFileUploads(dir, { ...config, copyUploadFile: async (from, to) => {
+    if (holdCopy) {
+      holdCopy = false;
+      copying.resolve();
+      await finishCopy.promise;
+    }
+    const { copyFile } = await import("node:fs/promises");
+    await copyFile(from, to);
+  }, linkUploadFile: async () => {
     refusedLinks++;
     throw Object.assign(new Error("filesystem does not support links"), { code: "EOPNOTSUPP" });
   } });
   const authorize = async () => true;
   available = BigInt(member.size);
   await assert.rejects(uploads.beginWithSavedPrimary(source, { count: 1, total: member.size }, "folder",
-    () => true, bundle, authorize, saved.id), { code: "upload_no_reusable_primary" });
+    () => true, bundle, authorize, saved.id), { code: "upload_disk_full", details: { bytes_needed: member.size + primary.size } });
   available = 1_000_000n;
+  const pendingReuse = uploads.beginWithSavedPrimary(source, { count: 1, total: member.size }, "folder", () => true, bundle, authorize, saved.id);
+  await copying.promise;
+  try {
+    const different = { ...source, connectionId: "other" };
+    await uploads.begin(different, [primary]);
+    await assert.rejects(uploads.begin(source, [primary]), { code: "upload_selection_conflict" });
+    assert.equal((await uploads.snapshot(source)).upload?.id, saved.id);
+  } finally {
+    finishCopy.resolve();
+    await uploads.discard(source, (await pendingReuse).id);
+  }
   for (const selection of [{ count: 1, total: member.size }, { archive: zip }]) {
     const receipt = await uploads.beginWithSavedPrimary(source, selection, "folder", () => true, bundle, authorize, saved.id);
     if ("archive" in selection) {

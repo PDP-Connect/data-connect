@@ -3,7 +3,7 @@
 
 import { ConnectionFileUploadError, CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadFile, type ConnectionUploadOwner, type createConnectionFileUploads } from "../connection-file-uploads.ts";
 import { safeConnectionUploadPath } from "../connection-upload-path.ts";
-import { CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, connectionUploadFileSizeMessage } from "../manual-upload-limits.ts";
+import { CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileSizeMessage } from "../manual-upload-limits.ts";
 import type { ConnectorManifestLike } from "../connection-setup-plan.ts";
 import { staticSecretFileUploadFromManifest } from "../connection-file-upload-setup.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
@@ -126,7 +126,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
         if (!setup) throw new ConnectionFileUploadError(409, "upload_source_unsupported", "This source does not accept file uploads.");
         res.status(200).json(await action(req, { connectionId, connectorId: target.connectorId, ownerSubjectId }, setup, target.status));
       } catch (error) {
-        if (error instanceof ConnectionFileUploadError) ctx.pdppError(res, error.status, error.code, error.message);
+        if (error instanceof ConnectionFileUploadError) ctx.pdppError(res, error.status, error.code, error.message, null, error.details);
         else if ((error as NodeJS.ErrnoException).code === "ENOSPC") ctx.pdppError(res, 507, "upload_disk_full", "The server ran out of space while saving the files.");
         else ctx.handleError(res, error);
       }
@@ -151,6 +151,10 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
   }));
   app.post(prefix, ...guards, withOwner((req, owner, setup) => {
     const body = record(req.body);
+    const unreadable = body.unreadable_count ?? 0;
+    if (typeof unreadable !== "number" || !Number.isSafeInteger(unreadable) || unreadable < 0 || unreadable > CONNECTION_UPLOAD_MAX_FILES) {
+      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder again.");
+    }
     if (body.reuse_primary === true) {
       if (!setup.folderSelection) throw new ConnectionFileUploadError(400, "upload_files_invalid", "This source does not accept folders.");
       let selection: { count: number; total: number } | { archive: ConnectionUploadFile };
@@ -166,7 +170,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       return ctx.uploads.beginWithSavedPrimary(owner, selection, setup.directoryField.name,
         (file) => acceptedPrimary(file.path, setup) && file.size <= (setup.validation?.maxFileBytes ?? Infinity),
         (fields, directory) => bundle({ fields }, setup, directory), stillOwned(owner),
-        typeof body.reuse_from === "string" ? body.reuse_from : undefined);
+        typeof body.reuse_from === "string" ? body.reuse_from : undefined, unreadable);
     }
     if (body.layout !== "folder") return ctx.uploads.begin(owner, parseFiles(body, setup));
     const { file_count: count, total_bytes: total, primary_name: primary } = body;
@@ -174,9 +178,31 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       !acceptedPrimary(primary, setup)) {
       throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file in the format this source asks for and select its folder separately.");
     }
-    return ctx.uploads.beginFolder(owner, count, total, primary);
+    return ctx.uploads.beginFolder(owner, count, total, primary, unreadable);
   }));
-  app.get(`${prefix}/:uploadId`, ...guards, withOwner(async (req, owner) => withSignIn(owner, await ctx.uploads.status(owner, req.params.uploadId ?? ""))));
+  app.get(`${prefix}/:uploadId`, ...guards, withOwner(async (req, owner) => {
+    const id = req.params.uploadId ?? "";
+    const manifestIndex = req.query?.manifest_index;
+    if (typeof manifestIndex === "string" && /^\d+$/.test(manifestIndex)) {
+      return ctx.uploads.folderManifest(owner, id, Number(manifestIndex));
+    }
+    return withSignIn(owner, await ctx.uploads.status(owner, id));
+  }));
+  app.post(`${prefix}/:uploadId/relist`, ...guards, withOwner((req, owner) => {
+    const { file_count: count, total_bytes: total, unreadable_count: unreadable } = record(req.body);
+    if (typeof count !== "number" || typeof total !== "number" || typeof unreadable !== "number" ||
+      !Number.isSafeInteger(count) || !Number.isSafeInteger(unreadable) || unreadable < 0) {
+      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder again.");
+    }
+    return ctx.uploads.relistFolder(owner, req.params.uploadId ?? "", count, total, unreadable, stillOwned(owner));
+  }));
+  app.post(`${prefix}/:uploadId/omit`, ...guards, withOwner((req, owner) => {
+    const { page, indexes } = record(req.body);
+    if (typeof page !== "number" || !Number.isSafeInteger(page) || !Array.isArray(indexes)) {
+      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select which files to leave out.");
+    }
+    return ctx.uploads.omitFolderFiles(owner, req.params.uploadId ?? "", page, indexes, stillOwned(owner));
+  }));
   app.post(`${prefix}/:uploadId/chunk`, { bodyLimit: CONNECTION_UPLOAD_CHUNK_BYTES }, ...guards,
     withOwner((req, owner, setup) => {
       const { index, offset, part } = req.query ?? {};

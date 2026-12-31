@@ -2939,7 +2939,7 @@ interface ConnectionUploadRead {
   state: string;
   primary_name?: string;
   files?: readonly { path: string; archive?: true; offset: number; size: number }[];
-  folder?: { received_bytes: number; total_bytes: number };
+  folder?: { received_bytes: number; total_bytes: number; omitted_bytes?: number };
   reused_primary?: true;
 }
 
@@ -2961,7 +2961,7 @@ export async function getConnectionUploadSummary(connectionId: string) {
     upload: ConnectionUploadRead | null;
   };
   const pending = result.upload;
-  const pendingFolder = pending?.state === "uploading" && receiptHasFolder(pending) ? pending : null;
+  const pendingFolder = pending && ["uploading", "complete", "invalid"].includes(pending.state) && receiptHasFolder(pending) ? pending : null;
   const pendingFiles = pendingFolder?.files?.slice(pendingFolder.reused_primary ? 1 : 0) ?? [];
   return {
     saved: Boolean(result.current || (pending && ["ready", "opened", "wrong_key", "retry_needed"].includes(pending.state))),
@@ -2970,7 +2970,7 @@ export async function getConnectionUploadSummary(connectionId: string) {
     canAddFolder: result.current?.state === "opened" && !receiptHasFolder(result.current),
     unfinishedFolder: pendingFolder ? {
       received: pendingFolder.folder?.received_bytes ?? pendingFiles.reduce((sum, file) => sum + file.offset, 0),
-      total: pendingFolder.folder?.total_bytes ?? pendingFiles.reduce((sum, file) => sum + file.size, 0),
+      total: pendingFolder.folder ? pendingFolder.folder.total_bytes - (pendingFolder.folder.omitted_bytes ?? 0) : pendingFiles.reduce((sum, file) => sum + file.size, 0),
     } : null,
   };
 }

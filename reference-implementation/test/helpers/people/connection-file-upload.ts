@@ -15,7 +15,7 @@ import type { PeopleWorld, PersonId } from "./world.ts";
 
 const root = "/_ref/connections/:connectionId/file-upload";
 const connectorId = "people-file-upload";
-const worldIds = new WeakMap<PeopleWorld, string>();
+const registeredWorlds = new WeakSet<PeopleWorld>();
 const fields = { passphrase: "fixture-only", code: "fixture-only" };
 
 export function isConnectionFileUploadRoute(template: string): boolean {
@@ -35,17 +35,15 @@ export async function withUploadTestKey<T>(run: () => Promise<T>): Promise<T> {
 
 export async function seedConnectionFileUpload(world: PeopleWorld, personId: PersonId, template: string, method: string) {
   const directory = world.server.importBaseDir;
-  let worldId = worldIds.get(world);
-  if (worldId === undefined) {
+  if (!registeredWorlds.has(world)) {
     await registerConnector({ ...cabinet, connector_id: connectorId, connector_key: connectorId,
       manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
       source: { ...cabinet.source, id: `https://registry.pdpp.dev/sources/${connectorId}` } });
-    worldId = randomUUID();
-    worldIds.set(world, worldId);
+    registeredWorlds.add(world);
   }
   const tag = personId.toLowerCase();
   const source = {
-    connectionId: `cin_people_cabinet_${tag}_${worldId}`,
+    connectionId: `cin_people_cabinet_${tag}_${randomUUID()}`,
     connectorId,
     ownerSubjectId: world.people[personId].subject,
   };
@@ -74,8 +72,14 @@ export async function seedConnectionFileUpload(world: PeopleWorld, personId: Per
     path: `private-${tag}.cabinet`, size: Buffer.byteLength(bytes),
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
-  const set = await uploads.begin(source, [file]);
-  if (!template.endsWith("/chunk")) {
+  const omit = template.endsWith("/omit");
+  const relist = template.endsWith("/relist");
+  const member = { path: "Folder/item.txt", size: 0, sha256: createHash("sha256").digest("hex") };
+  const set = omit || relist ? await uploads.beginFolder(source, 2, file.size, file.path) : await uploads.begin(source, [file]);
+  if (omit) {
+    await uploads.appendFolderManifest(source, set.id, 0, Readable.from([Buffer.from(JSON.stringify([member, file]))]),
+      (entry) => entry as typeof file, async () => true);
+  } else if (!relist && !template.endsWith("/chunk")) {
     await uploads.append(source, set.id, 0, 0, Readable.from([Buffer.from(bytes)]));
   }
   async function settle(id: string, outcome: ConnectionUploadOutcome) {
@@ -88,6 +92,7 @@ export async function seedConnectionFileUpload(world: PeopleWorld, personId: Per
       await uploads.status(source, id);
     });
   }
+  if (template === root && method === "POST") await settle(set.id, { state: "accepted" });
   if (template.endsWith("/retry")) await settle(set.id, { state: "retry_needed" });
   if (template.endsWith("/activate")) {
     await settle(set.id, { state: "accepted" });
@@ -100,7 +105,8 @@ export async function seedConnectionFileUpload(world: PeopleWorld, personId: Per
   const init = (template.endsWith("/chunk")
     ? { method, headers: { "Content-Type": PDPP_MANUAL_UPLOAD_STREAM_CONTENT_TYPE }, body: bytes }
     : method === "GET" ? { method }
-    : { method, body: template === root ? { files: [file] } : template.endsWith("/submit") ? { fields } : {} }) satisfies ActorRequest;
+    : { method, body: template === root ? { files: [file] } : template.endsWith("/submit") ? { fields }
+      : omit ? { page: 0, indexes: [0] } : relist ? { file_count: 2, total_bytes: file.size, unreadable_count: 0 } : {} }) satisfies ActorRequest;
 
   return {
     connectionId: source.connectionId,
@@ -127,6 +133,8 @@ export async function seedConnectionFileUpload(world: PeopleWorld, personId: Per
       }
       assert.equal(body.id ?? body.upload?.id, set.id, "the control returned the seeded file set");
       if (template.endsWith("/chunk")) assert.equal(body.files?.[0]?.offset, file.size);
+      if (omit) assert.equal((await uploads.status(source, set.id)).skipped_files, 1);
+      if (relist) assert.equal((await uploads.status(source, set.id)).folder?.manifest_index, 0);
       if (template.endsWith("/activate")) assert.equal((await uploads.snapshot(source)).current?.id, set.id);
       if (template.endsWith("/submit") || template.endsWith("/retry")) {
         assert.equal((await uploads.status(source, set.id)).state, "ready");
