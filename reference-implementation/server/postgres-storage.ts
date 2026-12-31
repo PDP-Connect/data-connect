@@ -5369,15 +5369,16 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- A published file owns its pieces through one small row. Publishing never rewrites the bytes.
       CREATE TABLE IF NOT EXISTS blob_uploads (
         upload_id TEXT PRIMARY KEY NOT NULL,
-        blob_id TEXT UNIQUE REFERENCES blobs(blob_id) ON DELETE CASCADE,
-        writer_pid INTEGER NOT NULL
+        blob_id TEXT UNIQUE REFERENCES blobs(blob_id) ON DELETE SET NULL,
+        writer_until BIGINT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS blob_pieces (
-        upload_id TEXT NOT NULL REFERENCES blob_uploads(upload_id) ON DELETE CASCADE,
+        upload_id TEXT NOT NULL REFERENCES blob_uploads(upload_id),
         position INTEGER NOT NULL,
         data BYTEA NOT NULL,
         PRIMARY KEY (upload_id, position)
       );
+      CREATE INDEX IF NOT EXISTS pending_blob_uploads ON blob_uploads(writer_until, upload_id) WHERE blob_id IS NULL;
 
       -- blob_bindings.json_path: either an RFC 6901 JSON Pointer naming the
       -- record_json leaf the blob replaces (e.g. '/output_preview') or the

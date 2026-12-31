@@ -295,6 +295,9 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly blobsBeginUpload: MutationQuery;
   readonly blobsPutPiece: MutationQuery;
   readonly blobsPublishUpload: MutationQuery;
+  readonly blobsRetireUpload: MutationQuery;
+  readonly blobsRenewUpload: MutationQuery;
+  readonly blobsClearPieces: MutationQuery;
   readonly blobsDiscardUpload: MutationQuery;
   readonly blobsPendingUpload: ReadOneQuery;
   readonly blobsReadPiece: ReadOneQuery;
@@ -987,6 +990,9 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "blobsBeginUpload",
     "blobsPutPiece",
     "blobsPublishUpload",
+    "blobsRetireUpload",
+    "blobsRenewUpload",
+    "blobsClearPieces",
     "blobsDiscardUpload",
     "blobsPendingUpload",
     "blobsReadPiece",

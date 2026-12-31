@@ -541,12 +541,19 @@ that migration is a separate, larger, not-yet-scoped change. There is no
 `PDPP_BIND_HOST` env var in this server today — `bindHost` is an in-process
 start option, not a config-store or bootstrap candidate.
 
-A file attached to a record can be up to 2 GiB (2,147,483,648 bytes). To change
-this limit, set `PDPP_BLOB_UPLOAD_MAX_BYTES` to a positive whole number of bytes
+A file sent to `POST /v1/blobs` can be up to 2 GiB (2,147,483,648 bytes).
+The separate runtime spool for `host_blob_write` still takes at most 32 MiB. To change
+the HTTP limit, set `PDPP_BLOB_UPLOAD_MAX_BYTES` to a positive whole number of bytes
 on the server and console. The server passes the limit to connector runs. The
 50 MiB limit for a batch of records stays the same. Files larger than 8 MiB
 are stored in pieces. Back up the whole database. A server from before this
 change can still start, but cannot return the contents of those files.
+Deleting the last reference makes the file unreadable immediately. The server
+checks for work every second and frees up to 16 MiB per transaction, with a
+short pause between groups. It resumes after a restart and retries failed
+cleanup after five seconds. If an upload process dies, its unfinished file
+becomes eligible after at most a minute. The database can reuse the space
+without reducing its file size.
 For PostgreSQL on a separate volume, set `PDPP_PG_DISK_PATH` to its mount
 point on the server so the free-space check measures the right volume.
 

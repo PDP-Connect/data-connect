@@ -50,6 +50,7 @@ services:
       AS_PORT: "7662"
       RS_PORT: "7663"
       PDPP_REFERENCE_MODE: composed
+      PDPP_BLOB_UPLOAD_MAX_BYTES: ${PDPP_BLOB_UPLOAD_MAX_BYTES:-}
       PDPP_REFERENCE_ORIGIN: ${PDPP_REFERENCE_ORIGIN:-http://localhost:3002}
       PDPP_CONNECTOR_ENVIRONMENT_POLICY: ${PDPP_CONNECTOR_ENVIRONMENT_POLICY:-}
       # Which connector may read which variable below, while the policy above is
@@ -313,6 +314,7 @@ services:
         condition: service_healthy
     environment:
       PDPP_REFERENCE_MODE: composed
+      PDPP_BLOB_UPLOAD_MAX_BYTES: ${PDPP_BLOB_UPLOAD_MAX_BYTES:-}
       PDPP_REFERENCE_ORIGIN: ${PDPP_REFERENCE_ORIGIN:-http://localhost:3002}
       PDPP_WEB_BASE_URL: ${PDPP_WEB_BASE_URL:-}
       PDPP_AS_URL: http://reference:7662

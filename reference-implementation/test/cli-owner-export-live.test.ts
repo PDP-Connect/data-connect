@@ -15,9 +15,9 @@ import { makeReferenceBlobUploader } from "../../packages/polyfill-connectors/sr
 import { exec, referenceQueries } from "../lib/db.ts";
 import { postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
 import { getDb } from "../server/db.ts";
-import { discardAbandonedBlobUploads } from "../server/stores/blob-pieces.ts";
+import { clearBlobPieceBatch, startBlobCleanup } from "../server/stores/blob-pieces.ts";
 import { deleteAllRecords, deleteConnectionRecordRowsPostgres, deleteConnectionRecordRowsSqlite, deleteRecord } from "../server/records.ts";
-import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { isPostgresStorageBackend, postgresBulkQuery, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import type { ExportContents } from "../vendor/cli/src/owner-agent/export.ts";
 import { runOwnerAgent } from "../vendor/cli/src/owner-agent/command.ts";
 import { CONNECTOR_ID, type Fixture, INTERNAL_A, INTERNAL_B, ingestRecord, makeFixture, OWNER_SUBJECT, OWNER_TOKEN } from "./helpers/pairwise-rs-read-fixture.ts";
@@ -299,6 +299,20 @@ async function fileCounts() {
   return Object.fromEntries(Object.entries(counts as Record<string, unknown>).map(([key, n]) => [key, Number(n)]));
 }
 
+async function waitForPieces(count: number) {
+  const deadline = Date.now() + 10_000;
+  while ((await fileCounts()).pieces !== count) {
+    assert.ok(Date.now() < deadline, `waiting for ${count} pieces`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function assertReclaimed() {
+  assert.equal((await fileCounts()).files, 0);
+  await waitForPieces(0);
+  assert.deepEqual(await fileCounts(), { files: 0, pieces: 0, uploads: 0 });
+}
+
 function fileUpload(fx: Fixture, bytes: number, key: string) {
   const upload = makeReferenceBlobUploader({ connectorInstanceId: INTERNAL_A, rsUrl: fx.rsUrl, uploadToken: OWNER_TOKEN });
   function* data() {
@@ -349,11 +363,12 @@ test("a large file round trips, exports and survives until its last record is de
   await put(INTERNAL_A, "attachments", "second", { blob_ref: file });
   const target = { connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A };
   const once = { files: 1, pieces: 60, uploads: 1 };
+  await waitForPieces(60);
   assert.deepEqual(await fileCounts(), once);
   await deleteRecord(target, "attachments", "large");
   assert.deepEqual(await fileCounts(), once);
   await deleteRecord(target, "attachments", "second");
-  assert.deepEqual(await fileCounts(), { files: 0, pieces: 0, uploads: 0 });
+  await assertReclaimed();
 });
 
 test("stream and connection deletion reclaim every piece, including the short last one", async (t) => {
@@ -369,7 +384,7 @@ test("stream and connection deletion reclaim every piece, including the short la
     } else {
       getDb().transaction(() => deleteConnectionRecordRowsSqlite(INTERNAL_A))();
     }
-    assert.deepEqual(await fileCounts(), { files: 0, pieces: 0, uploads: 0 });
+    await assertReclaimed();
   }
 });
 
@@ -380,24 +395,16 @@ test("a sender can retry a broken upload, and a file still arriving respects del
     connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A, record_key: "retry", stream: "attachments",
   }).toString();
   const headers = { Authorization: `Bearer ${OWNER_TOKEN}`, "Content-Type": "application/octet-stream" };
-  async function waitForPieces(count: number) {
-    const deadline = Date.now() + 10_000;
-    while ((await fileCounts()).pieces !== count) {
-      assert.ok(Date.now() < deadline, `waiting for ${count} pieces`);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
   const request = httpRequest(address, { headers, method: "POST" });
   request.on("error", () => undefined);
   t.after(() => { request.destroy(); });
   request.write(Buffer.alloc(9 * MIB));
-  await waitForPieces(9);
-  assert.deepEqual(await fileCounts(), { files: 0, pieces: 9, uploads: 1 });
-  await discardAbandonedBlobUploads();
-  assert.equal((await fileCounts()).pieces, 9, "a second server leaves the current writer alone");
+  await waitForPieces(8);
+  assert.deepEqual(await fileCounts(), { files: 0, pieces: 8, uploads: 1 });
+  await clearBlobPieceBatch();
+  assert.equal((await fileCounts()).pieces, 8, "a second server leaves the current writer alone");
   request.destroy();
-  await waitForPieces(0);
-  assert.deepEqual(await fileCounts(), { files: 0, pieces: 0, uploads: 0 });
+  await assertReclaimed();
   const file = await fileUpload(fx, 9 * MIB, "retry");
   await put(INTERNAL_A, "attachments", "retry", { blob_ref: file });
 
@@ -410,7 +417,7 @@ test("a sender can retry a broken upload, and a file still arriving respects del
       next.on("error", reject);
     });
     next.write(Buffer.alloc(9 * MIB, 255));
-    await waitForPieces(action === "delete" ? 18 : 9);
+    await waitForPieces(action === "delete" ? 17 : 8);
     if (action === "delete") {
       await deleteRecord({ connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A }, "attachments", "retry");
     } else {
@@ -419,7 +426,7 @@ test("a sender can retry a broken upload, and a file still arriving respects del
     }
     next.end("last bytes");
     assert.equal(await answered, action === "delete" ? 200 : 409);
-    assert.deepEqual(await fileCounts(), { files: 0, pieces: 0, uploads: 0 });
+    await assertReclaimed();
   }
 });
 
@@ -443,4 +450,137 @@ test("a file stored inline by an older server still reads in order", async (t) =
   });
   assert.equal(read.status, 200);
   assert.deepEqual(Buffer.from(await read.arrayBuffer()), data);
+});
+
+async function simulateFullDisk() {
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(`CREATE FUNCTION full_disk() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END; $$`);
+    await postgresQuery("CREATE TRIGGER full_disk BEFORE DELETE ON blob_pieces FOR EACH ROW EXECUTE FUNCTION full_disk()");
+  } else {
+    getDb().exec("CREATE TEMP TRIGGER full_disk BEFORE DELETE ON blob_pieces BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  }
+  return async () => {
+    if (isPostgresStorageBackend()) await postgresQuery("DROP TRIGGER full_disk ON blob_pieces");
+    else getDb().exec("DROP TRIGGER full_disk");
+  };
+}
+
+test("deleting a file unlinks it before cleanup, and uploading the same bytes cannot revive an open read", async (t) => {
+  const fx = await makeFixture(t, { withBlobStream: true });
+  const size = 40 * MIB;
+  const file = await fileUpload(fx, size, "first");
+  await put(INTERNAL_A, "attachments", "first", { blob_ref: file });
+  const address = `${fx.rsUrl}/v1/blobs/${file.blob_id}?instance_id=${INTERNAL_A}&connector_id=${CONNECTOR_ID}`;
+  const headers = { Authorization: `Bearer ${OWNER_TOKEN}` };
+  const reader = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+    httpRequest(address, { headers }, resolve).on("error", reject).end();
+  });
+  reader.on("error", () => undefined);
+  t.after(() => { reader.destroy(); });
+  assert.equal(reader.statusCode, 200);
+  const recover = await simulateFullDisk();
+  await deleteRecord({ connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A }, "attachments", "first");
+  const after = await fileCounts();
+  assert.equal(after.files, 0);
+  assert.equal(after.pieces, 40, "deletion must not erase the bytes in its transaction");
+  assert.equal((await fetch(address, { headers })).status, 404);
+  const second = await fileUpload(fx, size, "second");
+  assert.deepEqual(second, file);
+  assert.deepEqual(await fileCounts(), { files: 1, pieces: 80, uploads: 2 });
+  await recover();
+  await put(INTERNAL_A, "attachments", "second", { blob_ref: second });
+  let received = 0;
+  await assert.rejects(async () => {
+    for await (const chunk of reader) received += chunk.length;
+  });
+  assert.ok(received < size);
+  assert.equal(reader.complete, false);
+  await waitForPieces(40);
+  const saved = await fetch(address, { headers });
+  assert.ok(saved.body);
+  const hash = createHash("sha256");
+  for await (const chunk of saved.body) hash.update(chunk);
+  assert.equal(hash.digest("hex"), file.sha256);
+});
+
+test("a full disk delays cleanup without delaying a delete or exposing a file", { timeout: 15000 }, async (t) => {
+  const fx = await makeFixture(t, { withBlobStream: true });
+  const file = await fileUpload(fx, 20 * MIB, "disk");
+  await put(INTERNAL_A, "attachments", "disk", { blob_ref: file });
+  const recover = await simulateFullDisk();
+  await deleteRecord({ connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A }, "attachments", "disk");
+  const logged = await new Promise<unknown>((resolve) => {
+    t.after(startBlobCleanup(resolve));
+  });
+  assert.match(String(logged), /disk full/);
+  assert.deepEqual(await fileCounts(), { files: 0, pieces: 20, uploads: 1 });
+  await recover();
+  await assertReclaimed();
+});
+
+test("a sender declaring one byte over 2 GiB gets a refusal before it sends the file", { timeout: 15000 }, async (t) => {
+  const fx = await makeFixture(t, { withBlobStream: true });
+  const oversize = new URL("/v1/blobs", fx.rsUrl);
+  oversize.search = new URLSearchParams({
+    connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A, record_key: "oversize", stream: "attachments",
+  }).toString();
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const request = httpRequest(oversize, {
+      headers: {
+        Authorization: `Bearer ${OWNER_TOKEN}`, "Content-Type": "application/octet-stream", "Content-Length": 2048 * MIB + 1,
+      },
+      method: "POST",
+    }, (reply) => { reply.resume(); resolve(reply.statusCode); });
+    request.on("error", reject);
+    t.after(() => { request.destroy(); });
+    request.flushHeaders();
+  });
+  assert.equal(status, 413);
+});
+
+test("four slow uploads leave room for bulk work and a cancelled waiter gives up its place", { timeout: 20000 }, async (t) => {
+  const fx = await makeFixture(t, { withBlobStream: true });
+  const slow = (key: string) => {
+    const url = new URL("/v1/blobs", fx.rsUrl);
+    url.search = new URLSearchParams({
+      connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A, record_key: key, stream: "attachments",
+    }).toString();
+    const request = httpRequest(url, {
+      headers: { Authorization: `Bearer ${OWNER_TOKEN}`, "Content-Type": "application/octet-stream" }, method: "POST",
+    });
+    const answer = new Promise<number | undefined>((resolve) => {
+      request.on("response", (reply) => { reply.resume(); resolve(reply.statusCode); });
+      request.on("error", () => resolve(undefined));
+    });
+    t.after(() => { request.destroy(); });
+    const started = new Promise<void>((resolve, reject) => {
+      request.write(key, (error) => {
+        if (error) return reject(error);
+        request.write(Buffer.alloc(9 * MIB - 1, key.charCodeAt(0)));
+        resolve();
+      });
+    });
+    return { answer, request, started };
+  };
+  const a = slow("a");
+  const b = slow("b");
+  await waitForPieces(16);
+  const c = slow("c");
+  const d = slow("d");
+  await Promise.all([a.started, b.started, c.started, d.started]);
+  if (isPostgresStorageBackend()) {
+    const result = await postgresBulkQuery("SELECT 1 AS still_available");
+    assert.equal(result.rows[0]?.still_available, 1);
+  }
+  assert.deepEqual(await fileCounts(), { files: 0, uploads: 2, pieces: 16 });
+  c.request.destroy();
+  a.request.end();
+  assert.equal(await a.answer, 200);
+  await waitForPieces(25);
+  d.request.end();
+  assert.equal(await d.answer, 200);
+  b.request.end();
+  assert.equal(await b.answer, 200);
+  assert.deepEqual(await fileCounts(), { files: 3, uploads: 3, pieces: 27 });
 });

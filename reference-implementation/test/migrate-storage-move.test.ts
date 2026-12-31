@@ -176,7 +176,7 @@ function fill(path: string, types: { int4: Set<string>; json: Set<string> }): Ma
     const sha = hash.digest("hex");
     db.prepare("INSERT INTO blobs VALUES (?, 'connector_1', 'inst_1', 's', 'r', 'image/png', ?, ?, NULL)")
       .run(`blob_sha256_${sha}`, 9 * piece.length, sha);
-    db.prepare("INSERT INTO blob_uploads VALUES ('moved', ?, 1)").run(`blob_sha256_${sha}`);
+    db.prepare("INSERT INTO blob_uploads VALUES ('moved', ?, 0)").run(`blob_sha256_${sha}`);
     const append = db.prepare("INSERT INTO blob_pieces VALUES ('moved', ?, ?)");
     for (let position = 0; position < 9; position += 1) append.run(position, piece.fill(position));
     db.prepare("INSERT INTO blob_bindings VALUES (?, 'connector_1', 'inst_1', 's', 'r', '@record')").run(`blob_sha256_${sha}`);

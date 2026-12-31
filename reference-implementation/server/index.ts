@@ -1,5 +1,5 @@
 import { bearerToken } from "../lib/bearer-token.ts";
-import { discardAbandonedBlobUploads, type StagedBlob } from "./stores/blob-pieces.ts";
+import { startBlobCleanup, type StagedBlob } from "./stores/blob-pieces.ts";
 import { syntaxRefusal } from "./syntax-before-grant.ts";
 import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { CORE_API_VERSION, refusalBeforeCoreRoute, selectsCoreVersion } from "./core-data-operations.ts";
@@ -10107,7 +10107,6 @@ async function startServerOwned(
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
     log: (msg: string) => logger.info(msg),
   });
-  await discardAbandonedBlobUploads();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
   // Before the connectors are registered and the maintenance sweep runs: both can start a pass over a whole stream.
   const releaseOldWordsPasses = holdOldWordsPasses();
@@ -11764,6 +11763,8 @@ async function startServerOwned(
     }
   }
   const stopApplyingDeletions = startApplyingDeletions(recordUpkeepScope);
+  const stopBlobCleanup = startBlobCleanup((err) => logger.warn(describeErrorForLog(err), "file cleanup failed, will retry"));
+  rsServer.once("close", stopBlobCleanup);
   const manualImportCleanup = setInterval(
     () => {
       Promise.all([

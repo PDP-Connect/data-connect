@@ -1,6 +1,5 @@
 -- @terminator: one
--- Larger legacy rows use bounded slices. New large files have separate pieces.
-SELECT blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256,
-       CASE WHEN size_bytes <= 8388608 THEN data END AS data
-FROM blobs
-WHERE blob_id = ?
+-- Read an older inline value once. A new large file has only a pointer to the exact upload we may read.
+SELECT b.blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256, data, u.upload_id
+FROM blobs b LEFT JOIN blob_uploads u ON u.blob_id = b.blob_id
+WHERE b.blob_id = ?

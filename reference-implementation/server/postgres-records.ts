@@ -4778,7 +4778,7 @@ async function postgresPersistContentAddressedBlobWithinFence({
       );
       if (blobInsert.rowCount && !(data instanceof Uint8Array)) {
         const published = await client.query(
-          "UPDATE blob_uploads SET blob_id = $1 WHERE upload_id = $2 AND blob_id IS NULL",
+          "UPDATE blob_uploads SET blob_id = $1, writer_until = 0 WHERE upload_id = $2 AND blob_id IS NULL AND writer_until > 0",
           [blobId, data.uploadId]
         );
         if (published.rowCount !== 1) throw new Error("Missing staged file");
@@ -4865,7 +4865,8 @@ async function postgresPersistContentAddressedBlobWithinFence({
 export async function postgresLoadContentAddressedBlob(blobId: string): Promise<PgRow | null> {
   const result = await postgresQuery(
     `SELECT blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256,
-            CASE WHEN size_bytes <= 8388608 THEN data END AS data
+            CASE WHEN size_bytes <= 8388608 THEN data END AS data,
+            (SELECT upload_id FROM blob_uploads WHERE blob_id = blobs.blob_id) AS upload_id
      FROM blobs
      WHERE blob_id = $1`,
     [blobId]

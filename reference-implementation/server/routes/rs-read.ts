@@ -4073,7 +4073,8 @@ async function serveResolvedBlob(
     // The matched instance may differ from the one that first stored these bytes.
     const instance = resolvedMatch.binding.connector_instance_id;
     if (!instance) throw blobNotFound();
-    res.send(streamBlob(blobId, Number(blob.size_bytes), instance, person));
+    const uploadId = typeof blobRow.upload_id === "string" ? blobRow.upload_id : null;
+    res.send(streamBlob(blobId, uploadId, Number(blob.size_bytes), instance, person));
   } else {
     res.send(Buffer.isBuffer(blob.data) ? blob.data : Buffer.from(blob.data || ""));
   }
