@@ -313,9 +313,10 @@ test("source-list byline prefers a declared person name, then a declared email, 
 test("Home, Explore and the source page's Newest records name from a child through the one lookup", () => {
   const assembler = readFileSync(new URL("../../../../../../reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts", import.meta.url), "utf8");
   const calls = assembler.match(/nameEntriesFromFirstChild\(/g) ?? [];
-  assert.equal(calls.length, 3, "one definition and the two entry points, presentTimelineRecords and assembleExplorerData");
-  assert.match(assembler, /export async function presentTimelineRecords[\s\S]*?return nameEntriesFromFirstChild\(/);
-  assert.match(assembler, /feed: await nameEntriesFromFirstChild\(/);
+  assert.equal(calls.length, 2, "one definition and one call shared by the page presenters");
+  assert.match(assembler, /async function presentFeedEntries[\s\S]*?nameEntriesFromFirstChild\(/);
+  assert.match(assembler, /export async function presentTimelineRecords[\s\S]*?return \(await presentFeedEntries\(/);
+  assert.match(assembler, /const presented = await presentFeedEntries\(/);
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   assert.match(read("../page.tsx"), /presentTimelineRecords\(/, "Home");
   assert.match(read("./page.tsx"), /assembleExplorerData\(/, "Explore");

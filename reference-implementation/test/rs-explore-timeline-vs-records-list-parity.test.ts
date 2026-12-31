@@ -576,6 +576,26 @@ test("newest-first browse pages follow the published event-time role across a ti
     assert.equal(bucketPage.body.extent.count, 5);
   });
 
+  await t.test("the console reads only the requested keys on one connection", async () => {
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, "threads");
+    const url = sourceUrl("threads", connectionId);
+    url.searchParams.set("fields", "subject");
+    const recordKeys = encodeURIComponent(JSON.stringify(["a", "missing", "c", "a"]));
+    const keyed = { "x-dc-record-list-keys": recordKeys };
+    const result = await fetchJson<{ data: { id: string; data: { subject?: string } }[]; has_more: boolean }>(url.toString(), {
+      headers: { Authorization: sourceHeaders.Authorization, ...keyed },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(result.body.data.map(({ id, data }) => [id, data.subject]).sort(), [["a", "a"], ["c", "c"]]);
+    assert.equal(result.body.has_more, false);
+
+    const ordinary = await fetchJson<{ data: { id: string }[] }>(url.toString(), { headers: { ...authHeaders, ...keyed } });
+    assert.equal(ordinary.status, 200);
+    assert.ok(ordinary.body.data.some(({ id }) => id === "b"), "an ordinary owner token uses the public list");
+    url.searchParams.delete("connection_id");
+    assert.equal((await fetchJson(url.toString(), { headers: { Authorization: sourceHeaders.Authorization, ...keyed } })).status, 400);
+  });
+
   await t.test("source records order by the declared event when the stream has no cursor", async () => {
     const stream = manifest.streams.find(({ name }) => name === "message_bodies");
     assert.ok(stream);

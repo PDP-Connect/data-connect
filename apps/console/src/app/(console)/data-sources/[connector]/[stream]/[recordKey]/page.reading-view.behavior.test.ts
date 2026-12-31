@@ -98,6 +98,15 @@ for (let n = 1; n <= 80; n++) {
     emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [],
   });
 }
+const people = [
+  { ...conversation, stream: "participants", id: "xy", data: { id: "xy", name: "Ada Sender" } },
+  { ...conversation, stream: "participants", id: "nt", data: { id: "nt", name: " " } },
+  { ...conversation, stream: "participants", id: "user", data: { id: "user", name: "Wrong Sender" } },
+];
+const peopleReads: string[][] = [];
+let peoplePolicy: "allow" | "hidden" | "denied" = "allow";
+let peopleReadFails = false;
+let holdPeopleRead: ((signal?: AbortSignal) => void) | null = null;
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
 class OwnerRecordHandleUnavailableError extends Error {}
 class OwnerRecordConnectionEndedError extends Error {}
@@ -118,7 +127,12 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     },
     OwnerRecordConnectionEndedError,
     OwnerRecordHandleUnavailableError,
-    getStreamMetadata: async (_c: string, stream: string) => stream === "conversations"
+    getStreamMetadata: async (_c: string, stream: string) => {
+      if (stream === "participants") {
+        if (peoplePolicy === "denied") throw new Error("not allowed");
+        return { field_capabilities: { name: { role: "primary-title", granted: peoplePolicy === "allow" } } };
+      }
+      return stream === "conversations"
       ? { expand_capabilities: [], field_capabilities: { title: { granted: true, role: "primary-title", type: "text" } } }
       : {
           cursor_field: cursorPolicy.orderField ?? "create_time",
@@ -129,9 +143,19 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
             create_time: { granted: cursorPolicy.allowOrder !== false },
           },
           primary_key: cursorPolicy.primaryKey ?? ["id"],
-        },
+        };
+    },
     listConnectorManifests: async () => [{ connector_id: "c", streams: manifestStreams }],
-    queryRecords: async (_c: string, _s: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }> }) => {
+    queryRecords: async (_c: string, stream: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }>; recordKeys?: readonly string[]; signal?: AbortSignal }) => {
+      if (stream === "participants") {
+        peopleReads.push([...(options.recordKeys ?? [])]);
+        if (peopleReadFails) throw new Error("source offline");
+        if (holdPeopleRead) {
+          holdPeopleRead(options.signal);
+          return new Promise<never>(() => {});
+        }
+        return { data: people.filter(person => options.recordKeys?.includes(person.id)), has_more: false, object: "list", warnings: [] };
+      }
       queries.push({ filter: options.filter, limit: options.limit, range: options.range });
       let rows = messages.filter((m) => m.data.conversation_id === options.filter?.conversation_id && typeof m.data.create_time === "string");
       rows = rows.filter((m) => !hiddenFromQueries.has(m.id));
@@ -609,4 +633,85 @@ test("an untitled session reads its messages through a child-declared link", asy
   } finally {
     manifestStreams = manifest.streams;
   }
+});
+
+test("a chat reads each visible sender once and leaves unknown or unreadable senders blank", async (t) => {
+  const initialLength = messages.length;
+  t.after(() => {
+    messages.splice(initialLength);
+    manifestStreams = manifest.streams;
+    peoplePolicy = "allow";
+    peopleReadFails = false;
+    holdPeopleRead = null;
+  });
+  const first = messages.find(row => row.id === "untitled-first")!;
+  const oldRole = first.data.role;
+  first.data.role = "xy";
+  t.after(() => { first.data.role = oldRole; });
+  for (const [index, role] of ["xy", "zz", "nt", "user"].entries()) {
+    const id = `sender-test-${index}`;
+    messages.push({ ...first, id, data: { ...first.data, id, role, content: `A message ${index}`, create_time: at(index + 300) } });
+  }
+  const linkedStreams = (actorValues: boolean) => [
+    ...chatgptStreams({ actorValues }).map(stream => stream.name === "messages" ? {
+      ...stream,
+      relationships: [{ name: "participant", cardinality: "has_one", foreign_key: "role", stream: "participants" }, ...(stream.relationships as unknown[])],
+    } : stream),
+    { name: "participants", schema: { properties: { name: { x_pdpp_role: "primary-title" } } } },
+  ];
+  manifestStreams = linkedStreams(true);
+  peopleReads.length = 0;
+  const html = await render("conversations", untitled.id);
+  assert.equal((html.match(/Ada Sender/g) ?? []).length, 2);
+  assert.deepEqual(peopleReads, [["xy", "zz", "nt"]]);
+  assert.match(html, />You · /);
+  assert.doesNotMatch(html, /Wrong Sender|>(?:Xy|Zz|Nt)(?: · |<)/);
+  assert.match(html, /A message 1/);
+
+  const { assembleExplorerData } = await import("@pdpp/operator-ui/explore/explore-data-assembler");
+  const { exploreRecordSecond } = await import("../../../../explore/explore-presentation.ts");
+  const { getStreamMetadata, queryRecords } = await import("../../../../lib/rs-client.ts");
+  const timeline = [first, ...messages.slice(initialLength)].map(message => ({
+    ...message, connector_id: "c", connector_instance_id: "cin_1", record_key: message.id, object: "timeline_record",
+  }));
+  const source = { connection_id: "cin_1", connector_id: "c", connector_instance_id: "cin_1", streams: ["messages"] };
+  peopleReads.length = 0;
+  const { feed } = await assembleExplorerData({}, {
+    getStreamMetadata,
+    queryRecords,
+    listConnectorManifests: async () => [{ connector_id: "c", streams: manifestStreams }],
+    listConnectorSummaries: async () => ({ data: [source], has_more: false, object: "list" }),
+    listExploreTimeline: async () => ({ data: timeline, has_more: false, snapshot_at: at(TOTAL), object: "list" }),
+  } as never, "https://rs.test");
+  assert.deepEqual(peopleReads, [["xy", "zz", "nt"]]);
+  const rows = feed.map(entry => exploreRecordSecond(entry));
+  assert.equal(rows.filter(row => row?.includes("Ada Sender")).length, 2);
+  assert.ok(rows.some(row => row?.includes("You")));
+  assert.doesNotMatch(rows.join(" "), /\b(?:xy|zz|nt)\b|Wrong Sender/i);
+
+  for (const policy of ["hidden", "denied", "failed"] as const) {
+    peopleReads.length = 0;
+    peoplePolicy = policy === "failed" ? "allow" : policy;
+    peopleReadFails = policy === "failed";
+    const fallback = await render("conversations", untitled.id);
+    assert.doesNotMatch(fallback, /Ada Sender|>(?:Xy|Zz|Nt)(?: · |<)/, policy);
+    assert.match(fallback, /A message 1/, policy);
+    assert.equal(peopleReads.length, policy === "failed" ? 1 : 0);
+  }
+
+  manifestStreams = linkedStreams(false);
+  peopleReadFails = false;
+  const withoutClasses = await render("conversations", untitled.id);
+  assert.match(withoutClasses, /Ada Sender/);
+  assert.doesNotMatch(withoutClasses, />(?:Xy|Zz|Nt)(?: · |<)/);
+  const started = Promise.withResolvers<AbortSignal | undefined>();
+  holdPeopleRead = started.resolve;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = render("conversations", untitled.id);
+  const signal = await Promise.race([started.promise, slow.then(() => assert.fail("the sender read never started"))]);
+  t.mock.timers.tick(1_000);
+  const fallback = await slow;
+  assert.equal(signal?.aborted, true);
+  assert.doesNotMatch(fallback, /Ada Sender|>(?:Xy|Zz|Nt)(?: · |<)/);
+  assert.match(fallback, /A message 1/);
 });

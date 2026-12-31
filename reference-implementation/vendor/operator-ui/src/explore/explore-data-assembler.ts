@@ -7,12 +7,15 @@ import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { type ChildTitleSource, streamBelongsTo, streamFeedRole, streamTitleFromChild, type FeedRole } from "@pdpp/connector-protocol";
 
 import {
+  actorRelationTarget,
   buildRecordPreview,
   classifyRecordKind,
+  declaredActorValues,
   type DeclaredFieldRoles,
   type DeclaredFieldTypes,
   EMPTY_DECLARED_FIELD_ROLES,
   type FieldRole,
+  fieldForRole,
   connectionPresentationNames,
   sourceAccountLabels,
   sourceConnectionDisplayName,
@@ -56,6 +59,7 @@ import {
 } from "../components/views/records-explorer-view.tsx";
 import { type ExplorerWordSearch, hasFieldCapabilities, isFieldGranted, omitWithheldFields } from "../components/views/explorer-utils.ts";
 import type { DashboardDataSource } from "../lib/data-source.ts";
+import { readRelatedActorNames } from "../lib/related-actor-names.ts";
 import type { ExploreTimelinePage, RefConnectorIdentitySummary } from "../lib/ref-client.ts";
 import type {
   RecordsPage,
@@ -840,6 +844,15 @@ function timelinePreviewWithChildLine(
   };
 }
 
+// The exact actor value is used only for a server-side lookup. It is removed before returning feed rows.
+const ACTOR_VALUE = Symbol("actor value");
+
+function actorValue(data: Record<string, unknown>, roles: DeclaredFieldRoles | undefined): { [ACTOR_VALUE]?: string } {
+  const field = fieldForRole(roles ?? EMPTY_DECLARED_FIELD_ROLES, "actor");
+  const value = field && Object.hasOwn(data, field) ? data[field] : undefined;
+  return typeof value === "string" ? { [ACTOR_VALUE]: value } : {};
+}
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
   filteredSummaries: readonly TimelineSource[],
@@ -922,6 +935,7 @@ function timelineRecordToEntry(
       : rec.placement?.kind === "event",
     eventAt: eventAt === displayValue ? undefined : eventAt,
     ...listPresentation,
+    ...actorValue(data, droles),
     ...(rec.placement !== undefined && { placement: rec.placement }),
     emittedAt: rec.emitted_at,
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
@@ -1543,6 +1557,7 @@ function toTimeRangeEntry({
     emittedAt,
     // No `summary`: this body-backed row renders from declared-role `preview` slots.
     kind,
+    ...actorValue(data, declaredFieldRoles),
     preview: buildRecordPreview(kind, data, declaredFieldTypes, declaredFieldRoles, [], undefined, fieldSchema) ?? undefined,
     recordId,
     stream: streamName,
@@ -2512,7 +2527,14 @@ async function dispatchFeed(args: {
   return { feed: mergedFeed, lens: "recent" };
 }
 
+interface RelatedActorField {
+  field: string;
+  target: string | null;
+  values: ReturnType<typeof declaredActorValues>;
+}
+
 interface ManifestMetadata {
+  actorFields: Map<string, RelatedActorField>;
   unreadableConnectorIds: ReadonlySet<string>;
   serviceNames: Map<string, string>;
   /** The fields of a stream whose value names a parent record (from relationships; see `streamBelongsTo`). */
@@ -2872,6 +2894,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
     recordTitleLabels: new Map<string, string>(),
+    actorFields: new Map<string, RelatedActorField>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),
     manifestFieldNames: new Map<string, readonly string[]>(),
@@ -2895,6 +2918,12 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
       maps.feedRoles.set(key, streamFeedRole(stream, streams));
       maps.parentKeys.set(key, streamBelongsTo(stream, streams).map((parent) => parent.foreignKey));
       maps.contentFields.set(key, declaredRecordContentFields(stream, streams));
+      const field = fieldForRole(maps.declaredFieldRoles.get(key) ?? EMPTY_DECLARED_FIELD_ROLES, "actor");
+      const target = actorRelationTarget(stream.relationships, field);
+      if (field && target !== undefined) {
+        const schema = stream.schema?.properties?.[field] as { x_pdpp_actor_values?: unknown } | undefined;
+        maps.actorFields.set(key, { field, target, values: declaredActorValues(schema?.x_pdpp_actor_values) });
+      }
       maps.attachments.set(key, attachmentFields(stream.schema?.properties));
       const childTitle = streamTitleFromChild(stream, streams);
       if (childTitle) {
@@ -3016,6 +3045,58 @@ async function nameEntriesFromFirstChild(
   }
 }
 
+/** Enrich the records already on the page, sharing one sender budget across the feed and Upcoming. */
+async function presentFeedEntries(
+  feed: ExplorerFeedEntry[],
+  upcoming: ExplorerFeedEntry[],
+  meta: ManifestMetadata,
+  dataSource: Partial<Pick<DashboardDataSource, "getStreamMetadata" | "queryRecords">>,
+): Promise<{ feed: ExplorerFeedEntry[]; upcoming: ExplorerFeedEntry[] }> {
+  const entries = [...feed, ...upcoming];
+  const sender = (entry: ExplorerFeedEntry) => meta.actorFields.get(searchTimestampMetadataKey(entry.connectorId, entry.stream));
+  const lookups = entries.flatMap((entry, key) => {
+    const relation = sender(entry);
+    const actorId = (entry as ExplorerFeedEntry & { [ACTOR_VALUE]?: string })[ACTOR_VALUE];
+    const connectionIsExact = !entry.connectionInferred &&
+      (!Object.hasOwn(entry, "timelineInstanceId") || !!entry.timelineInstanceId);
+    if (!(relation?.target && connectionIsExact && entry.connectionId && actorId)) return [];
+    const actorClass = relation.values?.[actorId];
+    if (actorClass === "self" || actorClass === "service" || actorClass === "step") return [];
+    return [{ key, actorId, connectionId: entry.connectionId, connectorId: entry.connectorId, stream: relation.target }];
+  });
+  const [namedFeed, names] = await Promise.all([
+    nameEntriesFromFirstChild(feed, meta, dataSource),
+    readRelatedActorNames(lookups, dataSource),
+  ]);
+  const presented = [...namedFeed, ...upcoming].map((entry, key): ExplorerFeedEntry => {
+    const { [ACTOR_VALUE]: actorId, ...shown } = entry as ExplorerFeedEntry & { [ACTOR_VALUE]?: string };
+    const relation = sender(entry);
+    if (!relation) return shown;
+    const name = names.get(key);
+    const actorClass = actorId ? relation.values?.[actorId] : undefined;
+    const by = actorClass === "self" || actorClass === "service" ? { who: actorClass } as const
+      : name ? { who: "other" as const, name } : null;
+    if (!shown.preview && !by) return { ...shown, declaredListSender: undefined };
+    const { actorFilterValue, author, titleFallback, ...preview } = shown.preview ?? { kind: "titled" as const };
+    const fallback = titleFallback && {
+      titleRoleDeclared: titleFallback.titleRoleDeclared,
+      ...(titleFallback.bodyFirstLine !== undefined && { bodyFirstLine: titleFallback.bodyFirstLine }),
+    };
+    return {
+      ...shown,
+      declaredListSender: by?.who === "other" ? by.name : undefined,
+      preview: {
+        ...preview,
+        fields: preview.fields?.filter(field => field.name !== relation.field),
+        declaredAuthor: by,
+        ...(by?.who === "other" && { author: by.name }),
+        ...(fallback && { titleFallback: fallback }),
+      },
+    };
+  });
+  return { feed: presented.slice(0, feed.length), upcoming: presented.slice(feed.length) };
+}
+
 /**
  * The one place a feed entry's source and account are named, from its exact connection (matched by its own id, never
  * by service). Every lens builds its entries its own way (the timeline, a date range, keyword and hybrid search); this
@@ -3073,14 +3154,14 @@ async function withShownConnectionFacts<S extends TimelineSource>(
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
-  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & ExactConnectionReader & Partial<Pick<DashboardDataSource, "queryRecords">>,
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests"> & ExactConnectionReader & Partial<Pick<DashboardDataSource, "getStreamMetadata" | "queryRecords">>,
   formatSourceDate?: (date: string) => string,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
   const identities = await withShownConnectionFacts(sources, entries, dataSource);
-  return nameEntriesFromFirstChild(withConnectionIdentity(entries, identities, formatSourceDate), meta, dataSource);
+  return (await presentFeedEntries(withConnectionIdentity(entries, identities, formatSourceDate), [], meta, dataSource)).feed;
 }
 
 function resolvePeekConnection(
@@ -3692,6 +3773,7 @@ export async function assembleExplorerData(
           const data = recordData(record.data);
           const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
           entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key), [], undefined, manifestMetadata.fieldSchemas.get(key)) ?? undefined;
+          Object.assign(entry, actorValue(data, declaredFieldRoles.get(key)));
           const display = pickSearchDisplayTimestamp({ data, emittedAt: entry.emittedAt, metadata: timestampMetadata.get(key) });
           if (display.isSemantic) {
             entry.eventAt = recordEventTime(display.value, data, declaredFieldRoles.get(key));
@@ -3767,6 +3849,12 @@ export async function assembleExplorerData(
   // Fan-out: use URL anchor or synthesise current time (first page only).
   const keepsTrail = lens === "recent" || Boolean(feedResult.wordSearch);
   const resolvedSnapshotAnchor = feedResult.fromSearch ? null : (feedResult.snapshotAnchor ?? snapshotAnchorFallback);
+  const presented = await presentFeedEntries(
+    withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities, formatSourceDate),
+    withConnectionIdentity(feedResult.upcoming ?? [], identities, formatSourceDate),
+    manifestMetadata,
+    dataSource,
+  );
 
   return {
     activitySummary: activitySummaryForFeed(feedResult),
@@ -3793,11 +3881,7 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: await nameEntriesFromFirstChild(
-      withConnectionIdentity(feedResult.entries.map(entry => withManifestFacts(entry, manifestMetadata)), identities, formatSourceDate),
-      manifestMetadata,
-      dataSource,
-    ),
+    feed: presented.feed,
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,
@@ -3824,7 +3908,7 @@ export async function assembleExplorerData(
     // Server's separate Upcoming (future-dated) projection + true count. Empty for
     // non-recent lenses. The canvas renders the collapsed "Upcoming" section from
     // this; it does NOT re-derive the past/future boundary.
-    upcoming: withConnectionIdentity(feedResult.upcoming ?? [], identities, formatSourceDate),
+    upcoming: presented.upcoming,
     upcomingHasMore: feedResult.upcomingHasMore ?? false,
     upcomingNextCursor: feedResult.upcomingNextCursor ?? null,
     upcomingTotal: feedResult.upcomingTotal === undefined ? 0 : feedResult.upcomingTotal,

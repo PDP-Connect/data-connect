@@ -3,6 +3,7 @@
 import { unstable_rethrow } from "next/navigation";
 import { fieldPolicyOf, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { getRecord, getStreamMetadata, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
+import { readRelatedActorNames } from "@pdpp/operator-ui/lib/related-actor-names";
 import { optionalServerData } from "../../lib/server-read.ts";
 import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, type ReadingQuery, readingEntries, validReadingBound } from "./reading-view.ts";
 
@@ -128,12 +129,21 @@ export async function readReadingPage(args: {
       },
     });
     const farIn = Boolean(focus && !window.found && window.far);
-    const items = readingEntries(farIn && focus ? [focus] : window.records, edge);
+    const displayed = farIn && focus ? [focus] : window.records;
+    const items = readingEntries(displayed, edge);
     // A blank first page can stay a plain record. A continuation can land on a
     // whole window of blank rows: offer the full list, never that window's cursor.
     if (!items.length && !(focus && !window.found && !window.far)) {
       return cursor ? "open_full_list" : null;
     }
+    const unnamed = new Set(items.flatMap(item => item.kind === "message" && !item.by ? [item.id] : []));
+    const actorStream = edge.actorTarget;
+    const actorNames = actorStream && unnamed.size ? readRelatedActorNames(displayed.flatMap(({ id, data }) => {
+      const actorId = data[edge.actorField];
+      return unnamed.has(id) && typeof actorId === "string"
+        ? [{ key: id, actorId, connectionId, connectorId, stream: actorStream }]
+        : [];
+    }), { getStreamMetadata, queryRecords }) : null;
     const shownIds = new Set(items.flatMap(item => item.kind === "steps" ? item.steps.map(step => step.id) : [item.id]));
     // Use the row actually shown, not a same-id row from an overlapping read.
     const shown = new Set(window.records.filter(row => shownIds.has(row.id)));
@@ -143,6 +153,11 @@ export async function readReadingPage(args: {
     const focusIndex = focus ? window.records.findIndex(row => row.id === focus.id) : -1;
     const earlier = window.earlierId ? window.records.find((row, index) =>
       (focusIndex === -1 || index < focusIndex) && shown.has(row) && isVisiblePosition(row)) : undefined;
+    const names = await actorNames;
+    for (const item of items) {
+      const name = names?.get(item.id);
+      if (item.kind === "message" && name) item.by = { who: "other", name };
+    }
     return {
       bound: nextCursor ? window.bound : null,
       continuationUnavailable: Boolean((window.nextCursor && !nextCursor) || (window.earlierId && !earlier)),

@@ -225,6 +225,9 @@ export interface DashboardDataSource {
       count?: "estimated" | "exact" | "none";
       /** Deadline for an optional read, including time spent in the resource server. */
       deadlineAt?: number;
+      fields?: readonly string[];
+      /** Read only these stored record keys within the selected connection. */
+      recordKeys?: readonly string[];
       /** Exact-match field filters, sent as `filter[field]=value`. */
       filter?: Record<string, string>;
       limit?: number;
@@ -289,7 +292,7 @@ export const liveDashboardDataSource: DashboardDataSource = {
   listRuns,
   listStreams,
   listTraces,
-  queryRecords: (connectorId, stream, opts) => queryRecords(connectorId, stream, { ...opts, browseText: true }),
+  queryRecords: (connectorId, stream, opts) => queryRecords(connectorId, stream, { ...opts, browseText: !opts?.recordKeys }),
   refSearch,
   searchRecordsHybrid,
   searchRecordsLexical,

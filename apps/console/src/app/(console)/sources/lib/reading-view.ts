@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue } from "@pdpp/display";
 // #1245 owns the display package's index; the role-name type is read from its file until that lands.
-import { declaredActorValues, declaredReadingAuthor, type ActorClass, type ReadingAuthor } from "@pdpp/display";
+import { actorRelationTarget, declaredActorValues, declaredReadingAuthor, type ActorClass, type ReadingAuthor } from "@pdpp/display";
 import { undeclaredActorPresentation } from "../../explore/explore-presentation.ts";
 import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
@@ -48,6 +48,8 @@ export interface ReadingEdge {
   eventTimeField?: string;
   /** The child field declaring who wrote it. */
   actorField: string;
+  /** When the field holds a record key, which kind to read for a name. Null means no unique target. */
+  actorTarget?: string | null;
   /** The child field holding the text. */
   bodyField: string;
   /** The text encoding the manifest declares for the body, when it declares one. */
@@ -67,13 +69,13 @@ function fieldWithRole(stream: ReadingStream, role: DeclaredFieldRoleName): stri
 }
 
 function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null {
+  const actorField = fieldWithRole(child, "actor");
   const relation = (child.relationships ?? []).find(
-    (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
+    (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key && item.foreign_key !== actorField,
   );
   // A child with an explicit amount is a record row, not prose, even when it
   // also declares an actor and a primary title.
   if (fieldWithRole(child, "amount")) return null;
-  const actorField = fieldWithRole(child, "actor");
   const bodyField = fieldWithRole(child, "primary-title");
   // A window around one child needs to bound the order field, so the manifest must declare that it can be.
   const bounds = child.cursor_field ? child.query?.range_filters?.[child.cursor_field] : undefined;
@@ -83,6 +85,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const pathField = fieldWithRole(child, "reading-path");
   const actorProperty = child.schema?.properties?.[actorField];
   const actorValues = declaredActorValues(actorProperty?.x_pdpp_actor_values);
+  const actorTarget = actorRelationTarget(child.relationships, actorField);
   const properties = child.schema?.properties ?? {};
   const attachments = attachmentFields(properties);
   const isEventTime = (field: string) => properties[field]?.x_pdpp_role === "event-time" && properties[field]?.format === "date-time";
@@ -92,6 +95,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
   return {
     actorField,
+    ...(actorTarget !== undefined ? { actorTarget } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(actorValues ? { actorValues } : actorProperty && Object.hasOwn(actorProperty, "x_pdpp_actor_values") ? { actorValuesDeclared: true as const } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
@@ -133,9 +137,10 @@ export function readingParentOf(
   data: Record<string, unknown>,
 ): { parentStream: string; parentKey: string; /** False when the reading view cannot draw this record (see `isReadableChild`). */ readable: boolean } | null {
   const child = streams.find((stream) => stream.name === childStream);
+  const actorField = child ? fieldWithRole(child, "actor") : undefined;
   for (const relation of child?.relationships ?? []) {
     // A stream related to itself has no parent to read inside, and following it could loop.
-    if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key || relation.stream === childStream) {
+    if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key || relation.foreign_key === actorField || relation.stream === childStream) {
       continue;
     }
     const key = data[relation.foreign_key];
@@ -212,7 +217,10 @@ export function readingEntries(
         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
       }
     } else {
-      const by = typeof actor === "string" ? readingActorDecision(edge.actorValues, actor, edge.actorValuesDeclared).by : null;
+      const declared: ReadingAuthor | null = actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
+      const by = typeof actor === "string" && edge.actorTarget === undefined
+        ? readingActorDecision(edge.actorValues, actor, edge.actorValuesDeclared).by
+        : declared;
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
       items.push({ by, id: record.id, kind: "message", text, ...(time && time.kind !== "calendar-date" ? { eventAt: time.dateTime } : {}), ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}) });

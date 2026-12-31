@@ -41,3 +41,15 @@ export function declaredReadingAuthor(actorValues: Record<string, ActorClass> | 
 export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): string {
   return by.who === "self" ? "You" : by.who === "service" ? sourceName : by.name;
 }
+
+/** An actor is a record key when that field links to one record. Null means the target is ambiguous. */
+export function actorRelationTarget(
+  relationships: readonly { cardinality?: unknown; foreign_key?: unknown; stream?: string }[] | undefined,
+  actorField: string | undefined,
+): string | null | undefined {
+  if (!actorField) return undefined;
+  const targets = new Set(relationships?.flatMap(relation =>
+    relation.cardinality === "has_one" && relation.foreign_key === actorField && relation.stream ? [relation.stream] : [],
+  ));
+  return targets.size > 1 ? null : targets.values().next().value;
+}

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Shared dashboard/sandbox feature components, views, and the DashboardDataSource type seam consumed by both the public site (apps/site, mock-backed) and the operator console (apps/console, live AS/RS). Contains no owner-token, session, BFF, or live-fetch code — the live and mock data-source implementations live in the apps.",
   "exports": {
+    "./lib/related-actor-names": "./src/lib/related-actor-names.ts",
     "./lib/data-source": "./src/lib/data-source.ts",
     "./lib/ref-client": "./src/lib/ref-client.ts",
     "./lib/rs-client": "./src/lib/rs-client.ts",
