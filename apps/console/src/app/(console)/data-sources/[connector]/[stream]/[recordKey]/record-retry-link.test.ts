@@ -59,3 +59,8 @@ test("a retry link ignores unknown keys", () => {
     `${PATH}?technical=1&around=abc`
   );
 });
+
+test("the retry keeps either end-to-start reading link", () => {
+  assert.equal(recordRetryHref(PATH, { start: "1" }), `${PATH}?start=1`);
+  assert.equal(recordRetryHref(PATH, { before: "older/page" }), `${PATH}?before=older%2Fpage`);
+});

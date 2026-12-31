@@ -98,6 +98,20 @@ for (let n = 1; n <= 80; n++) {
     emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [],
   });
 }
+const newestConversation = { ...conversation, id: "conv-newest", data: { ...conversation.data, id: "conv-newest" } };
+const newestBlank = { ...conversation, id: "conv-newest-blank", data: { ...conversation.data, id: "conv-newest-blank" } };
+for (const session of [newestConversation, newestBlank]) {
+  for (let index = 0; index < 82; index += 1) {
+    const id = `${session.id}-${String(index).padStart(2, "0")}`;
+    messages.push({
+      ...messages[1]!, id,
+      data: {
+        ...messages[1]!.data, id, conversation_id: session.id, create_time: at(1), role: "user",
+        content: session === newestBlank && index >= 42 ? "" : `ordered-${id}`,
+      },
+    });
+  }
+}
 const people = [
   { ...conversation, stream: "participants", id: "xy", data: { id: "xy", name: "Ada Sender" } },
   { ...conversation, stream: "participants", id: "nt", data: { id: "nt", name: " " } },
@@ -107,7 +121,7 @@ const peopleReads: string[][] = [];
 let peoplePolicy: "allow" | "hidden" | "denied" = "allow";
 let peopleReadFails = false;
 let holdPeopleRead: ((signal?: AbortSignal) => void) | null = null;
-const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
+const queries: { filter?: Record<string, string>; limit?: number; range?: unknown; order?: string }[] = [];
 class OwnerRecordHandleUnavailableError extends Error {}
 class OwnerRecordConnectionEndedError extends Error {}
 
@@ -121,7 +135,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
       if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
-      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan, untitled, untitledEmpty] : messages).find((record) => record.id === id);
+      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan, untitled, untitledEmpty, newestConversation, newestBlank] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
@@ -156,7 +170,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
         }
         return { data: people.filter(person => options.recordKeys?.includes(person.id)), has_more: false, object: "list", warnings: [] };
       }
-      queries.push({ filter: options.filter, limit: options.limit, range: options.range });
+      queries.push({ filter: options.filter, limit: options.limit, range: options.range, order: options.order });
       let rows = messages.filter((m) => m.data.conversation_id === options.filter?.conversation_id && typeof m.data.create_time === "string");
       rows = rows.filter((m) => !hiddenFromQueries.has(m.id));
       if (options.filter?.on_current_branch) rows = rows.filter((m) => String(m.data.on_current_branch) === options.filter?.on_current_branch);
@@ -166,12 +180,12 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
       rows = [...rows].sort(order);
       if (options.order === "desc") rows = [...rows].reverse();
       // A keyset cursor, as the server issues: the last record's order value and id, and the query it belongs to.
-      const query = JSON.stringify([options.filter, options.range ?? null]);
+      const query = JSON.stringify([options.filter, options.range ?? null, options.order]);
       let start = 0;
       if (options.cursor) {
         const [time, id, issuedFor] = JSON.parse(Buffer.from(options.cursor, "base64url").toString()) as [string, string, string];
         if (issuedFor !== query) throw Object.assign(new Error("cursor does not match this query"), { name: "ResourceServerHttpError", status: 400 });
-        const after = rows.findIndex((m) => order(m, { data: { create_time: time }, id }) > 0);
+        const after = rows.findIndex((m) => (options.order === "desc" ? -1 : 1) * order(m, { data: { create_time: time }, id }) > 0);
         start = after < 0 ? rows.length : after;
       }
       const limit = options.limit ?? 50;
@@ -256,7 +270,7 @@ test("an off-path message renders its formatted text on its own record page", as
 
 test("a conversation page reads the conversation, with the fields nobody named folded under Details", async () => {
   queries.length = 0;
-  const html = await render("conversations", "conv-big");
+  const html = await render("conversations", "conv-big", { start: "1" });
   assert.ok(html.includes("Whey isolate deals"));
   assert.ok(html.includes("message-number-0<") && html.includes("message-number-37<"));
   assert.ok(!html.includes("message-number-60<"));
@@ -285,7 +299,7 @@ test("the conversation renders strong formatting while an explicit plain body st
   const original = row.data.content;
   row.data.content = "# Workshop notes\nUse **this** first.";
   try {
-    let html = await render("conversations", "conv-big");
+    let html = await render("conversations", "conv-big", { start: "1" });
     assert.match(html, /<h2>Workshop notes<\/h2>/);
     assert.match(html, /Use <strong>this<\/strong> first/);
     const streams = chatgptStreams();
@@ -293,7 +307,7 @@ test("the conversation renders strong formatting while an explicit plain body st
     assert.ok(content);
     Object.assign(content, { contentMediaType: "text/plain" });
     manifestStreams = streams;
-    html = await render("conversations", "conv-big");
+    html = await render("conversations", "conv-big", { start: "1" });
     assert.match(html, /# Workshop notes\s+Use \*\*this\*\* first/);
   } finally {
     row.data.content = original;
@@ -307,7 +321,7 @@ test("a manifest with no actor classes tidies readable senders and leaves steps 
   const actor = row.data.role;
   row.data.role = "\uFEFFada";
   try {
-    const html = await render("conversations", "conv-big");
+    const html = await render("conversations", "conv-big", { start: "1" });
     assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
     // The rejected sender keeps its date alone. Other rows show the tidied sender before the date.
     assert.ok(!html.includes("reading__who\">You") && !html.includes("reading__who\">ChatGPT") && !html.includes("steps not shown"));
@@ -339,7 +353,7 @@ test("a manifest that declares no author on its children leaves both pages as th
   manifestStreams = withoutAuthor;
   try {
     queries.length = 0;
-    const parent = await render("conversations", "conv-big");
+    const parent = await render("conversations", "conv-big", { start: "1" });
     assert.ok(!parent.includes("message-number-0"));
     assert.ok(!parent.includes("<details") && !parent.includes("Later messages"));
     assert.ok(parent.includes("Current node"));
@@ -356,7 +370,7 @@ test("a manifest with no reading-path field still reads the conversation, withou
   manifestStreams = chatgptStreams({ readingPath: false });
   try {
     queries.length = 0;
-    const html = await render("conversations", "conv-big");
+    const html = await render("conversations", "conv-big", { start: "1" });
     assert.ok(html.includes("message-number-0"));
     assert.deepEqual(queries[0]?.filter, { conversation_id: "conv-big" });
   } finally {
@@ -371,9 +385,53 @@ const laterParams = (html: string) => {
   return Object.fromEntries(new URL(href, "http://x").searchParams);
 };
 
+function readingLink(html: string, label: string) {
+  const anchors = [...html.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  const link = anchors.find(([, , contents]) => contents?.includes(label))?.[1];
+  assert.ok(link, label);
+  return Object.fromEntries(new URL(link.replaceAll("&amp;", "&"), "http://x").searchParams);
+}
+
+const orderedIds = (html: string, conversationId: string) =>
+  [...html.matchAll(/ordered-(conv-newest(?:-blank)?-\d+)</g)].map(([, id]) => id!).filter(id => id.startsWith(`${conversationId}-`));
+const expectedIds = (conversationId: string, start: number, end: number) =>
+  Array.from({ length: end - start }, (_, index) => `${conversationId}-${String(start + index).padStart(2, "0")}`);
+
+test("a long chat opens at its newest page and both directions page through tied times exactly once", async () => {
+  queries.length = 0;
+  const id = newestConversation.id;
+  const latest = await render("conversations", id);
+  assert.deepEqual(orderedIds(latest, id), expectedIds(id, 42, 82));
+  assert.deepEqual(queries.map(query => query.order), ["desc"]);
+  assert.doesNotMatch(latest, /far into/);
+  const previous = await render("conversations", id, readingLink(latest, "Earlier messages"));
+  const oldest = await render("conversations", id, readingLink(previous, "Earlier messages"));
+  assert.deepEqual([...orderedIds(oldest, id), ...orderedIds(previous, id), ...orderedIds(latest, id)], expectedIds(id, 0, 82));
+
+  const first = await render("conversations", id, readingLink(latest, "Read the conversation from the start"));
+  const second = await render("conversations", id, readingLink(first, "Later messages"));
+  const last = await render("conversations", id, readingLink(second, "Later messages"));
+  assert.deepEqual([...orderedIds(first, id), ...orderedIds(second, id), ...orderedIds(last, id)], expectedIds(id, 0, 82));
+});
+
+test("a short chat still starts with its first message", async () => {
+  const html = await render("conversations", untitled.id);
+  assert.match(html, /Text in an untitled session/);
+  assert.doesNotMatch(html, /Earlier messages|Later messages|from the start/);
+});
+
+test("a blank latest page reads one earlier page and keeps the start reachable", async () => {
+  queries.length = 0;
+  const id = newestBlank.id;
+  const html = await render("conversations", id);
+  assert.deepEqual(orderedIds(html, id), expectedIds(id, 2, 42));
+  assert.deepEqual(queries.map(query => query.order), ["desc", "desc"]);
+  assert.deepEqual(readingLink(html, "Read the conversation from the start"), { start: "1" });
+});
+
 test("a blank terminal row uses a cursor for the last drawn row, without skipping the next message", async () => {
   queries.length = 0;
-  const html = await render("conversations", "conv-big");
+  const html = await render("conversations", "conv-big", { start: "1" });
   const params = laterParams(html);
   assert.deepEqual(queries.map(query => query.limit), [READING_PAGE_SIZE, READING_PAGE_SIZE - 1]);
   assert.match(html, />message-number-38</);
@@ -384,7 +442,7 @@ test("a blank terminal row uses a cursor for the last drawn row, without skippin
 });
 
 test("Later offers the plain child list when a whole window is blank before more readable text", async () => {
-  const first = await render("conversations", "conv-blank-span");
+  const first = await render("conversations", "conv-blank-span", { start: "1" });
   assert.match(first, />opening-message-39</);
   assert.doesNotMatch(first, /Readable after the blanks/);
   const continued = await render("conversations", "conv-blank-span", laterParams(first));
@@ -399,7 +457,7 @@ test("a stale prefix retains the messages but offers the full list rather than a
   moveDuringPrefixRead = true;
   queries.length = 0;
   try {
-    const html = await render("conversations", "conv-big");
+    const html = await render("conversations", "conv-big", { start: "1" });
     assert.match(html, />message-number-38</);
     assert.match(html, /href="\/data-sources\/cin_1\/messages"/);
     assert.match(html, /Open the full list of messages/);
@@ -421,7 +479,7 @@ test("a withheld or unproven reading position is not sent as a browser continuat
     cursorPolicy = settings;
     queries.length = 0;
     try {
-      const html = await render("conversations", "conv-big");
+      const html = await render("conversations", "conv-big", { start: "1" });
       assert.match(html, /message-number-38/);
       assert.match(html, /Open the full list of messages/);
       assert.doesNotMatch(html, /cursor=|Later messages/);
@@ -441,7 +499,7 @@ test("a message past the scan is shown first and marked, then one line and a lin
   assert.ok(html.indexOf("far into a long conversation") < html.indexOf("Read the conversation from the start"));
   // Nothing else is offered: no cursor was issued for this query, so there is no earlier or later page.
   assert.ok(!html.includes("Earlier messages") && !html.includes("Later messages"));
-  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-tie"[^>]*>[\s\S]*?Read the conversation from the start/);
+  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-tie\?start=1"[^>]*>[\s\S]*?Read the conversation from the start/);
 });
 
 test("the reading notice and the link back to the parent use authored singulars", async () => {
@@ -462,7 +520,7 @@ test("the reading notice and the link back to the parent use authored singulars"
       /Open the [^<]+/.exec(step)?.[0],
     ], ["This entry is far into a long exchange.", "Read the exchange from the start", "Open the exchange", "Open the exchange"]);
     assert.ok(step.includes("This is a behind-the-scenes step in this exchange. It has no text."));
-    const first = await render("conversations", "conv-big");
+    const first = await render("conversations", "conv-big", { start: "1" });
     assert.match(first, /Later messages/);
   } finally {
     manifestStreams = manifest.streams;
@@ -471,9 +529,9 @@ test("the reading notice and the link back to the parent use authored singulars"
 
 test("the link to read from the start is a plain first page, and its next page carries on from it with no gap", async () => {
   const far = await render("conversations", "conv-tie", { around: "conv-tie:b-399" });
-  const href = /href="([^"]*)"[^>]*>[\s\S]*?Read the conversation from the start/.exec(far)?.[1] ?? "";
-  assert.equal(new URL(href, "http://x").search, "");
-  const first = await render("conversations", "conv-tie");
+  const start = readingLink(far, "Read the conversation from the start");
+  assert.deepEqual(start, { start: "1" });
+  const first = await render("conversations", "conv-tie", start);
   assert.equal(texts(first)[0], "conv-tie:a-000");
   assert.ok(!first.includes("far into"));
   const params = laterParams(first);
@@ -601,7 +659,7 @@ test("the conversation skips page code, keeps tag-shaped prose, and shows a stan
     code.data.content = "// Page loader\nwindow.pageData={ready:true};";
     link.data.content = "https://workshops.example.test/guide#message";
     prose.data.content = "<Alice> hi there";
-    const html = await render("conversations", conversation.id);
+    const html = await render("conversations", conversation.id, { start: "1" });
     assert.doesNotMatch(html, /Page loader|window\.pageData/);
     assert.match(html, /&lt;Alice&gt; hi there/);
     assert.match(html, /<a href="https:\/\/workshops\.example\.test\/guide#message">workshops\.example\.test<\/a>/);

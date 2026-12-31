@@ -257,7 +257,7 @@ const READING_LEAD = 12;
 
 export interface ReadingWindow<T> {
   records: T[];
-  /** The server cursor for the next page, when there is one. */
+  /** The server cursor in the order the page was read, when there is one. */
   nextCursor: string | null;
 
   /** The record to read around to go further back, when there is anything earlier. */
@@ -271,6 +271,8 @@ export interface ReadingWindow<T> {
   bound: string | null;
   /** With `found` false: true when the scan stopped at its limit with records left, which proves the record is further in. */
   far: boolean;
+  /** A page read backwards is displayed in reading order, and its cursor goes to earlier records. */
+  backwards?: { hasEarlier: boolean; skippedBlankPage: boolean };
 }
 
 // A timestamp can hold more records than a page. Reads past the first stop here, so a pathological
@@ -279,8 +281,8 @@ const READING_SCAN_PAGES = 8;
 
 /**
  * One page of a parent's children, oldest first. Never the whole conversation: a page from the
- * start, a page after a server cursor, or a page around one child (a few before it, the rest from
- * it on). `size` caps every read.
+ * start or end, a page after a server cursor, or a page around one child (a few before it, the
+ * rest from it on). `size` caps every read.
  *
  * The server orders by the order field and then by record id, and a range filter can only bound the
  * order field, so a window around one child starts at the first record with its order value and
@@ -293,6 +295,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   query: (options: Parameters<ReadingQuery>[0]) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
   size?: number;
   cursor?: string;
+  backwards?: boolean;
   /** With `cursor`: the bound the cursor was issued under (the `bound` of the window before it). */
   bound?: string;
   around?: { id: string; orderValue: string | null };
@@ -300,6 +303,26 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   const { edge, parentKey, query } = args;
   const size = args.size ?? READING_PAGE_SIZE;
   const filter = { [edge.foreignKey]: parentKey, ...(edge.pathField ? { [edge.pathField]: "true" } : {}) };
+  if (args.backwards) {
+    const options = { filter, limit: size, order: "desc" as const };
+    const latest = await query({ ...options, ...(args.cursor && { cursor: args.cursor }) });
+    // A short conversation uses its original forward order, including any undated rows.
+    if (args.cursor || latest.has_more) {
+      const pastBlank = latest.has_more && latest.next_cursor && !readingEntries(latest.data, edge).length
+        ? await query({ ...options, cursor: latest.next_cursor })
+        : null;
+      const page = pastBlank ?? latest;
+      return {
+        backwards: { hasEarlier: page.has_more === true, skippedBlankPage: pastBlank !== null },
+        bound: null,
+        earlierId: null,
+        far: false,
+        found: true,
+        nextCursor: page.has_more ? (page.next_cursor ?? null) : null,
+        records: [...page.data].reverse(),
+      };
+    }
+  }
   const orderValue = args.around?.orderValue ?? null;
 
   if (args.around && orderValue && !args.cursor) {

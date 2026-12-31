@@ -28,7 +28,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kind
   language?: string | undefined;
   /** The page's one clock, so every date on it drops the year by the same rule. */
   now: number;
-  /** Set when the opened message is past what the page could reach: it is shown alone, and this reads from the start. */
+  /** An address for the first page when reading from the end or opening a message beyond the scan. */
   fromStartHref?: string | undefined;
   /** What the record read in order is called, in the singular ("conversation"). */
   parentKind?: string | undefined;
@@ -65,7 +65,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kind
       </ol>
       {fromStartHref ? (
         <>
-          <p className="rr-g-reading__notice">{`This ${kindSingular} is far into a long ${parentKind ?? "record"}.`}</p>
+          {focusId ? <p className="rr-g-reading__notice">{`This ${kindSingular} is far into a long ${parentKind ?? "record"}.`}</p> : null}
           <RowGroup><Row href={fromStartHref} name={`Read the ${parentKind ?? "record"} from the start`} /></RowGroup>
         </>
       ) : null}

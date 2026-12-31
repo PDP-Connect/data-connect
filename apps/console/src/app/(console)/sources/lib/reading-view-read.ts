@@ -12,13 +12,13 @@ export interface ReadingPage {
   /** The message the person opened, when it belongs to this record. */
   focusId?: string;
   earlierId: string | null;
+  earlierCursor: string | null;
+  fromStart: boolean;
   nextCursor: string | null;
   /** More records exist, but no verified reading-order link may be sent to the browser. */
   continuationUnavailable: boolean;
   /** The window's lower bound, to carry in the link to the next page. */
   bound: string | null;
-  /** The opened message is proven to be past what the page could scan to: it is shown alone, with a way to the start. */
-  farIn: boolean;
   /** The opened message could be drawn but was not found in the order: the person is sent to its own page. */
   unplaced: boolean;
 }
@@ -38,6 +38,8 @@ export async function readReadingPage(args: {
   parentKey: string;
   around?: string | undefined;
   cursor?: string | undefined;
+  before?: string | undefined;
+  start?: boolean | undefined;
   /** With `cursor`: the bound the cursor was issued under. */
   from?: string | undefined;
 }): Promise<ReadingPageResult> {
@@ -72,12 +74,13 @@ export async function readReadingPage(args: {
       const page = await queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options });
       return { ...page, data: page.data.map(visible) };
     };
-    async function cursorForShownRecords(token: string | null, shown: ReadonlySet<StreamRecord>): Promise<string | null> {
+    async function cursorForShownRecords(token: string | null, shown: ReadonlySet<StreamRecord>, canRefine: boolean): Promise<string | null> {
       if (!(token && canSendPosition && positionFields)) return null;
       const observed = pagesByCursor.get(token);
       const terminal = observed?.data.at(-1);
       if (!(observed && terminal)) return null;
       if (shown.has(terminal)) return isVisiblePosition(terminal) ? token : null;
+      if (!canRefine) return null;
 
       // A cursor for an undrawn tail cannot leave the server. Only in this case,
       // ask the same bounded query for a cursor ending on its last drawn row.
@@ -107,6 +110,7 @@ export async function readReadingPage(args: {
     const bound = validReadingBound(edge, args.from) ? args.from : undefined;
     const restart = Boolean(args.cursor && (args.from !== undefined ? !bound : args.around));
     const cursor = args.cursor && !restart ? args.cursor : undefined;
+    const atPlainAddress = !args.around && !args.cursor && !args.from && !args.start;
     const openedRaw = args.around && !cursor
       ? await optionalServerData(getRecord(connectorId, edge.childStream, args.around, scope))
       : null;
@@ -114,8 +118,10 @@ export async function readReadingPage(args: {
     // Only a child of this record that the reading view can draw can be opened inside it.
     const focus = opened && opened.data[edge.foreignKey] === parentKey && isReadableChild(edge, opened) ? opened : null;
     const orderValue = focus?.data[edge.orderField];
+    const pageCursor = cursor ?? (atPlainAddress ? args.before : undefined);
     const window = await loadReadingWindow<StreamRecord>({
-      ...(cursor ? { cursor } : {}),
+      ...(pageCursor ? { cursor: pageCursor } : {}),
+      ...(atPlainAddress && { backwards: true }),
       ...(cursor && bound ? { bound } : {}),
       ...(focus ? { around: { id: focus.id, orderValue: typeof orderValue === "string" ? orderValue : null } } : {}),
       edge,
@@ -133,7 +139,7 @@ export async function readReadingPage(args: {
     const items = readingEntries(displayed, edge);
     // A blank first page can stay a plain record. A continuation can land on a
     // whole window of blank rows: offer the full list, never that window's cursor.
-    if (!items.length && !(focus && !window.found && !window.far)) {
+    if (!items.length && !window.backwards && !(focus && !window.found && !window.far)) {
       return cursor ? "open_full_list" : null;
     }
     const unnamed = new Set(items.flatMap(item => item.kind === "message" && !item.by ? [item.id] : []));
@@ -147,7 +153,8 @@ export async function readReadingPage(args: {
     const shownIds = new Set(items.flatMap(item => item.kind === "steps" ? item.steps.map(step => step.id) : [item.id]));
     // Use the row actually shown, not a same-id row from an overlapping read.
     const shown = new Set(window.records.filter(row => shownIds.has(row.id)));
-    const nextCursor = await cursorForShownRecords(window.nextCursor, shown);
+    const continuation = await cursorForShownRecords(window.nextCursor, shown, !window.backwards?.skippedBlankPage);
+    const nextCursor = window.backwards ? null : continuation;
     // The first raw row can be blank. An Earlier link can instead open at the
     // first drawn, authorized row before the focus, but must not open itself.
     const focusIndex = focus ? window.records.findIndex(row => row.id === focus.id) : -1;
@@ -160,9 +167,10 @@ export async function readReadingPage(args: {
     }
     return {
       bound: nextCursor ? window.bound : null,
-      continuationUnavailable: Boolean((window.nextCursor && !nextCursor) || (window.earlierId && !earlier)),
+      continuationUnavailable: Boolean(((window.nextCursor || window.backwards?.hasEarlier) && !continuation) || (window.earlierId && !earlier)),
       earlierId: earlier?.id ?? null,
-      farIn,
+      earlierCursor: window.backwards ? continuation : null,
+      fromStart: Boolean(window.backwards) || farIn,
       unplaced: Boolean(focus && !window.found && !window.far),
       items,
       ...(focus ? { focusId: focus.id } : {}),

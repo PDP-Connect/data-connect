@@ -284,7 +284,10 @@ export default async function RecordDetailPage({
   }
   const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
   const readingResult = readingEdge
-    ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, from: query?.from, parentKey: record.id })
+    ? await readReadingPage({
+      around: query?.around, before: query?.before, connectionId, connectorId, connectorInstanceId: readInstanceId,
+      cursor: query?.cursor, edge: readingEdge, from: query?.from, parentKey: record.id, start: query?.start === "1",
+    })
     : null;
   const reading = readingResult === "open_full_list" ? null : readingResult;
   if (reading?.unplaced && readingEdge && query?.around) {
@@ -490,11 +493,13 @@ export default async function RecordDetailPage({
     <ReadingView
       items={reading.items}
       sourceName={serviceName}
-      earlierHref={reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
+      earlierHref={reading.earlierCursor
+        ? `${recordPath}?before=${encodeURIComponent(reading.earlierCursor)}`
+        : reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
       focusId={reading.focusId}
       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
       kindSingular={singularKindInSentence(readingEdge.childStream)}
-      fromStartHref={reading.farIn ? recordPath : undefined}
+      fromStartHref={reading.fromStart ? `${recordPath}?start=1` : undefined}
       parentKind={singularKindInSentence(streamName)}
       laterHref={reading.nextCursor ? `${recordPath}?${reading.bound ? `from=${encodeURIComponent(reading.bound)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
       language={language}
