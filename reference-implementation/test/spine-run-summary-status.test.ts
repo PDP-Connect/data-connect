@@ -597,9 +597,9 @@ test("SQLite in-progress filter lists leased runs and agrees with the shown stat
 function countEventVisits(): () => number {
   const db = getDb();
   let visits = 0;
-  db.function("visit_event", { varargs: true }, () => {
+  db.function("visit_event", {}, (id) => {
     visits++;
-    return 1;
+    return id === undefined ? 0 : 1;
   });
   // Count rows through the real queries, including hydration. The view leaves the indexes available.
   db.exec("CREATE TEMP VIEW spine_events AS SELECT * FROM main.spine_events WHERE visit_event(event_id)");
