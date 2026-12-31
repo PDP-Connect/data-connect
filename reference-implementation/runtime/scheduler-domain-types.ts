@@ -473,6 +473,8 @@ export type RunManagedConnectorViaController = (
 ) => ManagedConnectorRun | null | Promise<ManagedConnectorRun | null>;
 
 export interface SchedulerOptions {
+  /** Observe the duration of an active scheduled run without its identity or payload. */
+  beginRunObservation?: () => () => void;
   /** Test clock hooks for periodic dispatch; production defaults to Node timers. */
   setInterval?: typeof globalThis.setInterval;
   clearInterval?: typeof globalThis.clearInterval;

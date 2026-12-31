@@ -58,7 +58,7 @@ export async function applyApprovedDeletions(
 }
 
 /** Looks at the start, after each decision, and every minute. Returns the function that stops it. */
-export function startApplyingDeletions(scope: SystemScope): () => Promise<void> {
+export function startApplyingDeletions(scope: SystemScope, beginRound?: () => () => void): () => Promise<void> {
   let stopped = false;
   let running: Promise<unknown> | null = null;
   let again = false;
@@ -71,9 +71,11 @@ export function startApplyingDeletions(scope: SystemScope): () => Promise<void> 
       again = true;
       return;
     }
+    const done = beginRound?.();
     running = applyApprovedDeletions(scope, () => stopped)
       .catch((err) => console.warn("[records] the look for approved deletions failed", err))
       .finally(() => {
+        done?.();
         running = null;
         if (again) {
           again = false;

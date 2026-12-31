@@ -910,6 +910,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       return null;
     }
     runtime.activeRuns.add(key);
+    const endRunObservation = opts.beginRunObservation?.();
 
     try {
       const manifest = isManual || !opts.readRegisteredManifest ? schedule.manifest : await currentScheduledManifest(schedule);
@@ -949,6 +950,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       }
       return record;
     } finally {
+      endRunObservation?.();
       runtime.activeRuns.delete(key);
       if (runtime.markedRun === key) {
         runtime.markedRun = null;

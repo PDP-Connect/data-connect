@@ -629,6 +629,8 @@ export interface RunTargetNonceHooks {
 export type RunBlobUploadCredentialHooks = import("../server/run-blob-upload-credentials.ts").RunBlobUploadCredentialHooks;
 
 export interface ControllerOptions {
+  /** Observe the duration of a live connector run without its identity or payload. */
+  beginRunObservation?: () => () => void;
   webPush?: {
     config: import("../server/web-push-notifications.ts").WebPushConfig;
     store: import("../server/web-push-notifications.ts").WebPushSubscriptionStore;
@@ -5335,6 +5337,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       runId,
       traceContext,
     });
+    const endRunObservation = opts.beginRunObservation?.();
     let runResult: Awaited<ReturnType<RunConnectorFn>> | undefined;
     const runPromise = Promise.resolve()
       .then(() =>
@@ -5596,6 +5599,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
         }
       });
     activeRunPromises.set(runId, runPromise);
+    if (endRunObservation) {
+      const timedOut = runWatchdogSettlements.get(runId)?.promise;
+      const settled = timedOut ? Promise.race([runPromise, timedOut]) : runPromise;
+      void settled.then(endRunObservation, endRunObservation);
+    }
 
     return { run_id: runId, status: "started", trace_id: traceContext.trace_id, ...automationMetadata };
   }
