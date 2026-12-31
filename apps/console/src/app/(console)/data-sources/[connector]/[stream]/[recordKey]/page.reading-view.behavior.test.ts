@@ -112,7 +112,9 @@ for (const session of [newestConversation, newestBlank]) {
     });
   }
 }
-let onReadingQuery: ((options: { cursor?: string; signal?: AbortSignal }) => Promise<void> | undefined) | undefined;
+let onMessageMetadata: (() => Promise<void>) | undefined;
+let onMessageRecord: ((id: string) => Promise<void> | undefined) | undefined;
+let onReadingQuery: ((options: { cursor?: string; order?: "asc" | "desc"; signal?: AbortSignal }) => Promise<void> | undefined) | undefined;
 const opaquePages = new Map<string, [string, string, string]>();
 const blankWalks = ["blank-within-budget", "blank-beyond-budget"].map(id => ({
   ...conversation, id, data: { ...conversation.data, id },
@@ -161,6 +163,7 @@ mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
+      if (stream === "messages") await onMessageRecord?.(id);
       if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
       const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan, untitled, untitledEmpty, newestConversation, newestBlank, ...blankWalks] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
@@ -169,6 +172,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     OwnerRecordConnectionEndedError,
     OwnerRecordHandleUnavailableError,
     getStreamMetadata: async (_c: string, stream: string) => {
+      if (stream === "messages") await onMessageMetadata?.();
       if (stream === "files") {
         if (filePolicy === "denied") throw new Error("not allowed");
         return { field_capabilities: {
@@ -533,6 +537,86 @@ test("both directions cross blank pages with a bounded scan and an opaque contin
       assert.deepEqual((backwards ? seen.reverse() : seen).flat(), expected);
     }
   }
+});
+
+for (const phase of ["permissions", "opened message", "first page", "short forward page", "focused window"] as const) {
+  test(`a late required ${phase} keeps the conversation visible`, async (t) => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const hold = () => {
+      started.resolve();
+      return release.promise;
+    };
+    t.after(() => {
+      onMessageMetadata = undefined;
+      onMessageRecord = undefined;
+      onReadingQuery = undefined;
+    });
+    const focus = "conv-big:node-4322";
+    switch (phase) {
+      case "permissions":
+        onMessageMetadata = hold;
+        break;
+      case "opened message":
+        onMessageRecord = id => id === focus ? hold() : undefined;
+        break;
+      case "short forward page":
+        onReadingQuery = ({ order }) => order === "asc" ? hold() : undefined;
+        break;
+      default:
+        onReadingQuery = hold;
+    }
+    const focused = phase === "opened message" || phase === "focused window";
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const rendering = focused ? render("conversations", conversation.id, { around: focus }) : render("conversations", untitled.id);
+    await Promise.race([started.promise, rendering.then(() => assert.fail("the required read did not start"))]);
+    t.mock.timers.tick(1_100);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    release.resolve();
+    const html = await rendering;
+    assert.match(html, focused ? /id="record-conv-big:node-4322"[^>]+data-focus/ : /Text in an untitled session/);
+  });
+}
+
+test("names and files still load after a late first page", async (t) => {
+  const original = manifestStreams;
+  const message = messages.find(row => row.id === "conv-blank:node-0")!;
+  const previousRole = message.data.role;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => {
+    message.data.role = previousRole;
+    manifestStreams = original;
+    onReadingQuery = undefined;
+  });
+  message.data.role = "xy";
+  manifestStreams = [
+    ...original.map(stream => stream.name === "messages" ? {
+      ...stream,
+      relationships: [...(stream.relationships as unknown[]), {
+        name: "participant", cardinality: "has_one", foreign_key: "role", stream: "participants",
+      }],
+    } : stream),
+    { name: "participants", schema: { properties: { name: { x_pdpp_role: "primary-title" } } } },
+    {
+      name: "files",
+      relationships: [{ stream: "messages", foreign_key: "message_key", cardinality: "has_one" }],
+      schema: { properties: { message_key: { type: "string" }, label: { x_pdpp_role: "primary-title" } } },
+    },
+  ];
+  onReadingQuery = () => {
+    started.resolve();
+    return release.promise;
+  };
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const rendering = render("conversations", "conv-blank");
+  await Promise.race([started.promise, rendering.then(() => assert.fail("the first page did not start"))]);
+  t.mock.timers.tick(1_100);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  release.resolve();
+  const html = await rendering;
+  assert.match(html, /Ada Sender/);
+  assert.match(html, /sunset\.jpg/);
 });
 
 test("a slow page leaves a link from the last completed blank page", async (t) => {

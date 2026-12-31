@@ -311,7 +311,10 @@ const READING_SCAN_PAGES = 8;
 export async function loadReadingWindow<T extends { id: string; data: Record<string, unknown> }>(args: {
   edge: ReadingEdge;
   parentKey: string;
-  query: (options: Parameters<ReadingQuery>[0]) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
+  query: (
+    options: Parameters<ReadingQuery>[0],
+    phase?: "past_blank",
+  ) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
   size?: number;
   isBlankPage?: (rows: readonly T[]) => boolean;
   isReadDeadline?: (error: unknown) => boolean;
@@ -412,7 +415,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     if (!cursor || !args.isBlankPage?.(page.data)) break;
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Each page supplies the next cursor.
-      const next = await query({ ...options, cursor });
+      const next = await query({ ...options, cursor }, "past_blank");
       if (next.next_cursor === cursor) break;
       page = next;
     } catch (error) {

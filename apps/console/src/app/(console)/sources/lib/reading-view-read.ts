@@ -48,22 +48,30 @@ export async function readReadingPage(args: {
   const scope = { connectionId, connectorInstanceId };
   const controller = new AbortController();
   const { signal } = controller;
-  const relatedReadDeadline = Date.now() + RELATED_RECORD_READ_LIMIT_MS;
+  let deadlineAt: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // A slow required read does not consume the time for finding more messages or naming the ones we have.
+  function startOptionalReads(): number {
+    if (deadlineAt === undefined) {
+      deadlineAt = Date.now() + RELATED_RECORD_READ_LIMIT_MS;
+      timer = setTimeout(() => controller.abort(), RELATED_RECORD_READ_LIMIT_MS);
+    }
+    return deadlineAt;
+  }
   const timeout = new DOMException("The conversation read took too long", "TimeoutError");
   function withinDeadline<T>(read: () => Promise<T>): Promise<T> {
-    if (signal.aborted || Date.now() >= relatedReadDeadline) return Promise.reject(timeout);
+    if (signal.aborted || Date.now() >= startOptionalReads()) return Promise.reject(timeout);
     return new Promise((resolve, reject) => {
       const expired = () => reject(timeout);
       signal.addEventListener("abort", expired, { once: true });
       read().then(resolve, reject).finally(() => signal.removeEventListener("abort", expired));
     });
   }
-  const timer = setTimeout(() => controller.abort(), RELATED_RECORD_READ_LIMIT_MS);
   // The resource server keeps the position behind this random, query-bound token.
   const opaqueCursor = (token: string | null): token is string => typeof token === "string" && /^pdc_[A-Za-z0-9_-]{32}$/.test(token);
   try {
     // Each message is drawn from its own stream's permissions; when they cannot be read, nothing is read in order.
-    const metadata = await withinDeadline(() => optionalServerData(getStreamMetadata(connectorId, edge.childStream, { ...scope, signal })));
+    const metadata = await optionalServerData(getStreamMetadata(connectorId, edge.childStream, scope));
     const policy = fieldPolicyOf(metadata);
     if (!policy) {
       return null;
@@ -86,8 +94,11 @@ export async function readReadingPage(args: {
       }) === true;
     type PageQuery = Parameters<ReadingQuery>[0];
     const pagesByCursor = new Map<string, { options: PageQuery; data: StreamRecord[] }>();
-    const readPage = async (options: PageQuery) => {
-      const page = await withinDeadline(() => queryRecords(connectorId, edge.childStream, { ...scope, signal, count: "none", ...options }));
+    const readPage = async (options: PageQuery, optional = false) => {
+      const read = () => queryRecords(connectorId, edge.childStream, {
+        ...scope, ...(optional && { signal }), count: "none", ...options,
+      });
+      const page = await (optional ? withinDeadline(read) : read());
       return { ...page, data: page.data.map(visible) };
     };
     async function cursorForShownRecords(token: string | null, shown: ReadonlySet<StreamRecord>): Promise<string | null> {
@@ -106,7 +117,7 @@ export async function readReadingPage(args: {
       if (!(last && isVisiblePosition(last)) || observed.data.slice(lastShown + 1).some(row => isReadableChild(edge, row))) return null;
       const prefix = observed.data.slice(0, lastShown + 1);
       try {
-        const candidate = await readPage({ ...observed.options, limit: prefix.length });
+        const candidate = await readPage({ ...observed.options, limit: prefix.length }, true);
         if (!candidate.has_more || typeof candidate.next_cursor !== "string" || !candidate.next_cursor ||
           candidate.data.length !== prefix.length) return null;
         const stable = prefix.every((row, index) => {
@@ -128,7 +139,7 @@ export async function readReadingPage(args: {
     const cursor = args.cursor && !restart ? args.cursor : undefined;
     const atPlainAddress = !args.around && !args.cursor && !args.from && !args.start;
     const openedRaw = around && !cursor
-      ? await withinDeadline(() => optionalServerData(getRecord(connectorId, edge.childStream, around, { ...scope, signal })))
+      ? await optionalServerData(getRecord(connectorId, edge.childStream, around, scope))
       : null;
     const opened = openedRaw ? visible(openedRaw) : null;
     // Only a child of this record that the reading view can draw can be opened inside it.
@@ -144,8 +155,8 @@ export async function readReadingPage(args: {
       parentKey,
       isBlankPage: rows => readingEntries(rows, edge).length === 0,
       isReadDeadline: error => error === timeout,
-      query: async (options) => {
-        const page = await readPage(options);
+      query: async (options, phase) => {
+        const page = await readPage(options, phase === "past_blank");
         if (canSendPosition && typeof page.next_cursor === "string") {
           pagesByCursor.set(page.next_cursor, { options, data: page.data });
         }
@@ -159,6 +170,7 @@ export async function readReadingPage(args: {
     if (!items.length && !opaqueCursor(window.nextCursor) && !window.backwards && !(focus && !window.found && !window.far)) {
       return cursor ? "open_full_list" : null;
     }
+    const relatedReadDeadline = startOptionalReads();
     const unnamed = new Set(items.flatMap(item => item.kind === "message" && !item.by ? [item.id] : []));
     const fileKeys = items.flatMap(item => item.kind === "message" && item.needsFileSummary ? [item.id] : []);
     const canReadRelated = !signal.aborted && Date.now() < relatedReadDeadline;

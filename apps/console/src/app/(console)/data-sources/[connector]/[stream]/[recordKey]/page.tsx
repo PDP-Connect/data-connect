@@ -405,7 +405,7 @@ export default async function RecordDetailPage({
     .filter(link => !(readingResult && link.stream === readingEdge?.childStream))
     .map(link => {
       if (permittedPartHrefs.has(link.href)) {
-        return link.relation && orderedParts.has(link.relation) ? { ...link, href: `${link.href}&order=desc` } : link;
+        return link;
       }
       const full = fullChildList(link.stream);
       return { ...link, href: full.href, fullListLabel: full.name };
@@ -413,7 +413,7 @@ export default async function RecordDetailPage({
 
   // A preview is optional even if finding its newest rows takes a long scan on the source.
   const previewDeadline = orderedParts.size ? readPreviewDeadline() : {};
-  const newestParts = await Promise.all(partLinks.map(async ({ relation, stream }) => {
+  const newestParts = new Map((await Promise.all(partLinks.map(async ({ relation, stream }) => {
     const ordered = relation ? orderedParts.get(relation) : undefined;
     if (!(relation && ordered && ordered.stream === stream)) return [];
     const page = await readServerData(queryRecords(connectorId, stream, {
@@ -428,10 +428,20 @@ export default async function RecordDetailPage({
       ...previewDeadline,
     }), () => true);
     return [[relation, page.available ? page.data : null] as const];
-  }));
-  const parts = presentRecordParts(partLinks, expandCapabilities, {
+  }))).flat());
+  const failedPreviews = [...newestParts].flatMap(([relation, page]) => page === null ? [relation] : []);
+  const fallback = failedPreviews.length
+    ? await readLinkedRecordPolicy(() => getRecord(connectorId, streamName, record.id, {
+        connectionId, connectorInstanceId: readInstanceId, expand: failedPreviews,
+      }))
+    : null;
+  const shownPartLinks = partLinks.map(link => link.relation && newestParts.get(link.relation) && permittedPartHrefs.has(link.href)
+    ? { ...link, href: `${link.href}&order=desc` }
+    : link);
+  const parts = presentRecordParts(shownPartLinks, expandCapabilities, {
     ...record.expanded,
-    ...Object.fromEntries(newestParts.flat()),
+    ...fallback?.expanded,
+    ...Object.fromEntries([...newestParts].filter(([, page]) => page !== null)),
   }, partMetadata, readingStreams);
   const textPartCount = parts.filter(part => part.texts.length).length;
   const fullListFallbacks = new Set([...childLinkStreams].filter(stream =>

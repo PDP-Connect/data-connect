@@ -45,7 +45,7 @@ import { getDb } from "../server/db.ts";
 import { relationKeyIndexName } from "../server/relation-key-index-declarations.ts";
 import { createSqliteRelationKeyIndexSql } from "../server/sqlite-relation-key-indexes.ts";
 import { RECORD_LIST_DEADLINE } from "../server/record-query-helpers.ts";
-import { queryRecords } from "../server/records.ts";
+import { queryRecords, queryRecordsAcrossBindings } from "../server/records.ts";
 import { startServer } from "../server/index.ts";
 import { forgetPostgresReadIndexValidity, isPostgresReadIndexValid, PLACEMENT_TIME_INDEX_NAME, postgresQuery, runPostgresRunHistoryIndexMaintenance } from "../server/postgres-storage.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
@@ -639,7 +639,13 @@ test("newest-first browse pages follow the published event-time role across a ti
     getDb().exec(`DROP INDEX IF EXISTS ${index.name}`);
     try {
       assert.deepEqual((await read(headers)).body.data.map(({ id }) => id), ["a"]);
-      assert.deepEqual((await read(budgeted)).body.data, []);
+      const skipped = await read(budgeted);
+      assert.equal(skipped.status, 503, JSON.stringify(skipped.body));
+      assert.match(JSON.stringify(skipped.body), /record_list_timeout/);
+      await assert.rejects(queryRecordsAcrossBindings(
+        [connectionId, "other-binding"].map(connectorInstanceId => ({ connectorId: manifest.connector_id, connectorInstanceId })),
+        stream, { streams: [{ name: stream }] }, { [RECORD_LIST_DEADLINE]: performance.now() + 1_000 }, manifest,
+      ), { code: "record_list_timeout" });
       getDb().exec(createSqliteRelationKeyIndexSql(index));
       assert.deepEqual((await read(budgeted)).body.data.map(({ id }) => id), ["a"]);
       await assert.rejects(queryRecords(

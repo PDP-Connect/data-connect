@@ -4919,17 +4919,23 @@ function checkRecordListDeadline(deadline?: number): void {
   }
 }
 
+function unboundedOptionalList(): Error {
+  return codedError("This optional record list could not be read within its budget", "record_list_timeout");
+}
+
 function sqliteOptionalRead(
   deadline: number, effective: EffectiveReadScope, filters: readonly CompiledFilter[], stream: ManifestStream,
-): SqliteOptionalRead | null {
+): SqliteOptionalRead {
   checkRecordListDeadline(deadline);
   // The connection, stream and stored key form a unique SQLite index.
   if (effective.resources?.length && effective.resources.length <= 40) return { deadline };
   const filter = filters.find(candidate => candidate.kind === "exact" && stream.schema?.properties?.[candidate.field]?.type === "string");
-  if (filter?.kind !== "exact") return null;
-  const index = relationKeyIndexName(filter.field);
-  const [found] = readSqliteRelationKeyIndexStatuses(getDb(), [{ field: filter.field, name: index }]);
-  return found?.state === "ok" ? { deadline, exact: { field: filter.field, index, value: filter.value } } : null;
+  if (filter?.kind === "exact") {
+    const index = relationKeyIndexName(filter.field);
+    const [found] = readSqliteRelationKeyIndexStatuses(getDb(), [{ field: filter.field, name: index }]);
+    if (found?.state === "ok") return { deadline, exact: { field: filter.field, index, value: filter.value } };
+  }
+  throw unboundedOptionalList();
 }
 
 function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
@@ -4972,7 +4978,7 @@ function fetchVisibleRecordRowsPaginated(
   // sort by the cursor field, so it never needs the fallback.
   const sqlSupport = classifyCursorFieldSqlSupport(manifestStream);
   if (!(keyOrder || browsePlacement || sqlSupport.supported)) {
-    if (optionalRead) return { hasMore: false, rows: [], scanned: 0 };
+    if (optionalRead) throw unboundedOptionalList();
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
       browseText: browseText === true,
@@ -5817,7 +5823,6 @@ async function buildPagedRecordsPage({
   }
   const deadline = recordListDeadline(requestParams);
   const optionalRead = deadline === undefined ? undefined : sqliteOptionalRead(deadline, effective, compiledFilters, manifestStream);
-  if (optionalRead === null) return { positions: [], response: { data: [], has_more: false, object: "list" } };
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordPage({
     ...(optionalRead && { optionalRead }),
@@ -9166,7 +9171,7 @@ export async function queryRecordsAcrossBindings(
 
   const deadline = recordListDeadline(requestParams);
   checkRecordListDeadline(deadline);
-  if (deadline !== undefined && !isPostgresStorageBackend()) return { data: [], has_more: false, object: "list" };
+  if (deadline !== undefined && !isPostgresStorageBackend()) throw unboundedOptionalList();
 
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);
