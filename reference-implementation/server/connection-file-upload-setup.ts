@@ -18,8 +18,9 @@ export function staticSecretFileUploadFromManifest(manifest: ConnectorManifestLi
   const directoryField = directoryFields[0];
   if (!upload.importDirEnvVar || !directoryField || directoryFields.length !== 1) return null;
 
-  const inputs = normalizeBindingDeclarations(manifest.runtime_requirements?.bindings ?? undefined)
-    .filter((binding) => binding.kind === "filesystem")
+  const bindings = manifest.runtime_requirements?.bindings;
+  const declarations = normalizeBindingDeclarations(bindings ?? undefined);
+  const inputs = declarations.filter((binding) => binding.kind === "filesystem")
     .map(({ declaration }) => normalizeFilesystemInputs(declaration as Parameters<typeof normalizeFilesystemInputs>[0]))
     .filter((list) => list !== undefined);
   // Collection Profile §3.3.5: “A runtime that finds `import_dir_env_var` and no `inputs`
@@ -28,5 +29,6 @@ export function staticSecretFileUploadFromManifest(manifest: ConnectorManifestLi
     const slot = input as { access?: unknown; env_var?: unknown; kind?: unknown };
     return slot.kind === "dir" && slot.access === "read" && slot.env_var === upload.importDirEnvVar;
   }));
-  return { ...upload, directoryField, capture, folderSelection };
+  return { ...upload, directoryField, capture, folderSelection,
+    browserBinding: bindings ? declarations.some(({ kind }) => kind === "browser") : null };
 }

@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { instructionParagraphs } from "../../../lib/instruction-paragraphs.ts";
+
 const CODE_PROMPT = /\bcode\b/i;
 // One sentence that only asks the person to sign in ("Sign in to Example in the browser."), with nothing else to do.
 const PLAIN_SIGN_IN = /^(?:please\s+)?(?:sign|log)\s?in\b(?![^.!?]*\b(?:then|and)\b)[^.!?,;]*[.!?]?$/i;
@@ -10,7 +12,14 @@ const PLAIN_SIGN_IN = /^(?:please\s+)?(?:sign|log)\s?in\b(?![^.!?]*\b(?:then|and
  * A connector that has the person type the code into the service's own page sends a browser step
  * (`manual_action`), not an `otp` field, so its message is the only place that says it is a code.
  */
-export function interactionStepLabel(kind: string | undefined | null, message?: string | null): string {
+export function guidedBrowserInstructions(kind: string | undefined | null, message?: string | null): string[] | null {
+  if (kind !== "manual_action" || !message) return null;
+  const paragraphs = instructionParagraphs(message);
+  return paragraphs.length > 1 ? paragraphs : null;
+}
+
+export function interactionStepLabel(kind: string | undefined | null, message?: string | null): string | false {
+  if (guidedBrowserInstructions(kind, message)) return false;
   return isCodeStep(kind, message) ? "Step 2 of 2: Enter the security code" : "Step 1 of 2: Sign in";
 }
 
@@ -26,6 +35,7 @@ export function isCodeStep(kind: string | undefined | null, message?: string | n
  */
 export function interactionDoneLabel(kind: string | undefined | null, message?: string | null): string {
   if (kind === "otp") return "Continue";
+  if (guidedBrowserInstructions(kind, message)) return "I’ve done this";
   return isCodeStep(kind, message) ? "I’ve entered the code" : "I’ve signed in";
 }
 

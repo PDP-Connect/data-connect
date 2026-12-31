@@ -43,12 +43,8 @@ test("the helper says what a lost browser means, offers Try again and hides Done
 });
 
 // Closing judge, round 6 (F8, F10).
-test("a lost browser's card keeps no sign-in instruction, and the round buttons say what they do in words", async () => {
+test("the round buttons say what they do in words", async () => {
   const src = await readFile(VIEWER, "utf8");
-  const dock = src.slice(src.indexOf("Finish signing in"));
-  // Unfolded, a lost browser's heading is the service's name, not a step; its instruction line is gone.
-  assert.match(dock, /\{browserLost \? connectorName : stepLabel\}<\/h1>/);
-  assert.match(dock, /\{folded \|\| browserLost \? null : <p className="pdpp-caption text-foreground">\{instruction\}<\/p>\}/);
   assert.match(src, /pdpp-stream-control-label">More</);
   assert.match(src, /pdpp-stream-control-label">Stop</);
 });

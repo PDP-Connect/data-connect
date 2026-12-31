@@ -23,11 +23,17 @@ export async function loadOptionalExtra(
     getConnectionSetupStatus(connectionId).catch(() => null),
     read?.file_upload ? getConnectionUploadSummary(connectionId).catch(() => null) : null,
   ]);
+  const upload = read?.file_upload;
+  const folderMethod = upload?.folder_selection ? upload.acquisition_methods.find((method) => method.posture === "secondary") : undefined;
+  const folder = folderMethod && (uploaded?.canAddFolder || uploaded?.unfinishedFolder)
+    ? { label: folderMethod.label.replace(/^\d+\.\s+/u, ""), unfinished: uploaded?.unfinishedFolder ?? null }
+    : undefined;
   const reason = extraReason(read?.file_upload?.description ?? capture.description);
   return {
     label: capture.label,
     ...(reason && { reason }),
     saved: uploaded?.saved === true || status?.credential.present === true,
+    ...(folder && { folder }),
     ...(uploaded?.currentFile && { currentFile: uploaded.currentFile }),
     ...(uploaded?.unfinishedFile && { unfinishedFile: uploaded.unfinishedFile }),
   };

@@ -69,7 +69,8 @@ import {
   type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
-import { openPersonWait, RUN_WAIT_EVENT_WINDOW } from "../lib/run-person-wait.ts";
+import { openPersonWait } from "../lib/run-person-wait.ts";
+import { readRunWaitEvents } from "./stores/run-wait-store.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload, newEventId } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
@@ -987,6 +988,7 @@ type ApiError = Error & {
 
 interface PdppErrorBody {
   active_run_id?: string;
+  bytes_needed?: number;
   available_connections?: unknown[];
   code: unknown;
   connector_id?: string;
@@ -1929,6 +1931,9 @@ function pdppError(
   if (extras && typeof extras === "object") {
     if (typeof extras.active_run_id === "string") {
       body.error.active_run_id = extras.active_run_id;
+    }
+    if (typeof extras.bytes_needed === "number") {
+      body.error.bytes_needed = extras.bytes_needed;
     }
     if (Array.isArray(extras.available_connections)) {
       body.error.available_connections = extras.available_connections;
@@ -5367,7 +5372,7 @@ function runStatusSources(controller: Controller | null | undefined, canAccessRu
     getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
       getLatestRunEvent(runId, connectionId, scope),
     getPersonWait: async (runId: string, scope: PersonScope) =>
-      openPersonWait((await listSpineEventsPage("run", runId, { limit: RUN_WAIT_EVENT_WINDOW, newest: true, subjectId: scope.personId })).events),
+      openPersonWait(await readRunWaitEvents(runId, scope)),
     getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
     getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
       getRunStartedEvent(runId, scope.personId, connectionId),
@@ -7718,10 +7723,28 @@ export function buildAsApp(opts: ServerOpts = {}) {
       getConnection: async (id: string, subject: string) => createRequestConnectorInstanceStore().getForOwner(id, subject),
       getManifest: (id: string) => findRegisteredConnectorManifest(id),
       handleError,
+      ownerPersonScope,
       pdppError,
       requireOwnerSession: ownerAuth.requireOwnerSession,
       requireReadAuthority,
       uploads: connectionUploads(importBaseDir),
+      async fileImportSignIn(owner: ConnectionUploadOwner, runId: string, scope: PersonScope, browserBinding: boolean | null) {
+        const connector = canonicalConnectorKey(owner.connectorId) ?? owner.connectorId;
+        const activeOnSource = () => {
+          const active = controller?.getActiveRun(connector, { connectorInstanceId: owner.connectionId });
+          return active?.run_id === runId && active.connector_id === connector && active.connector_instance_id === owner.connectionId &&
+            controller?.getActiveRunOwnerSubjectId(runId) === scope.personId ? active : null;
+        };
+        const active = activeOnSource();
+        if (!active || scope.personId !== owner.ownerSubjectId) return "clear";
+        const events = await readRunWaitEvents(runId, scope);
+        if (!activeOnSource() || await getRunTerminalEvent(runId, scope.personId, owner.connectionId)) return "clear";
+        if (openPersonWait(events)) return "waiting";
+        if (browserBinding === false || events.some((event) =>
+          event.event_type === "run.assistance_resolved" &&
+          (event.data as { owner_action?: unknown } | null)?.owner_action === "operate_attachment")) return "clear";
+        return Date.now() - Date.parse(active.started_at) < 60_000 ? "checking" : "clear";
+      },
     } as unknown as Parameters<typeof mountRefConnectionFileUpload>[1]);
     mountRefManualUploadDraftConnection(app, {
       canonicalConnectorKey,

@@ -39,6 +39,13 @@ test("a message that asks for nothing is no wait", () => {
   assert.equal(openPersonWait([asked("a", { owner_action: "none" })]), null);
 });
 
+test("a notice does not hide or revive a request that needs the person", () => {
+  const request = asked("a");
+  const notice = asked("notice", { owner_action: "none" });
+  assert.equal(openPersonWait([request, notice])?.since, request.occurred_at);
+  assert.equal(openPersonWait([request, event("run.assistance_resolved", { assistance_request_id: "a" }), notice]), null);
+});
+
 test("a kind that is not a plain word does not go out", () => {
   assert.equal(openPersonWait([asked("a", { kind: "code for ada@example.test", owner_action: undefined })])?.kind, "other");
   assert.equal(openPersonWait([asked("a", { kind: undefined, owner_action: "act_elsewhere" })])?.kind, "act_elsewhere");

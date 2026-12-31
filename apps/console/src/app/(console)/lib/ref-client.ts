@@ -2912,7 +2912,7 @@ export interface StaticSecretSetup {
   file_upload?: {
     accepted_file_extensions: string[];
     accepted_file_names: string[];
-    acquisition_methods: Array<{ label: string; detail: string | null; help_url: string | null }>;
+    acquisition_methods: Array<{ label: string; detail: string | null; help_url: string | null; posture?: string | null }>;
     /** What the file brings; an older server does not send it. */
     description?: string | null;
     directory_field: string;
@@ -2935,15 +2935,43 @@ export async function getStaticSecretSetup(connectorId: string): Promise<StaticS
   )) as StaticSecretSetup;
 }
 
+interface ConnectionUploadRead {
+  state: string;
+  primary_name?: string;
+  files?: readonly { path: string; archive?: true; offset: number; size: number }[];
+  folder?: { received_bytes: number; total_bytes: number; omitted_bytes?: number };
+  reused_primary?: true;
+}
+
+export async function getConnectionUploadForRun(connectionId: string, runId: string): Promise<boolean> {
+  const query = new URLSearchParams({ run_id: runId });
+  const result = await refFetch(
+    `/_ref/connections/${encodeURIComponent(connectionId)}/file-upload?${query}`
+  ) as { run_upload?: ConnectionUploadRead | null };
+  return Boolean(result.run_upload);
+}
+
+function receiptHasFolder(receipt: ConnectionUploadRead | null) {
+  return Boolean(receipt?.folder || receipt?.files?.some(({ path, archive }) => archive || path.includes("/")));
+}
+
 export async function getConnectionUploadSummary(connectionId: string) {
   const result = await refFetch(`/_ref/connections/${encodeURIComponent(connectionId)}/file-upload`) as {
-    current: { primary_name?: string } | null;
-    upload: { state: string; primary_name?: string } | null;
+    current: ConnectionUploadRead | null;
+    upload: ConnectionUploadRead | null;
   };
+  const pending = result.upload;
+  const pendingFolder = pending && ["uploading", "complete", "invalid"].includes(pending.state) && receiptHasFolder(pending) ? pending : null;
+  const pendingFiles = pendingFolder?.files?.slice(pendingFolder.reused_primary ? 1 : 0) ?? [];
   return {
-    saved: Boolean(result.current || (result.upload && ["ready", "opened", "wrong_key", "retry_needed"].includes(result.upload.state))),
+    saved: Boolean(result.current || (pending && ["ready", "opened", "wrong_key", "retry_needed"].includes(pending.state))),
     currentFile: result.current?.primary_name,
-    unfinishedFile: result.upload?.state === "uploading" ? result.upload.primary_name : undefined,
+    unfinishedFile: pending?.state === "uploading" ? pending.primary_name : undefined,
+    canAddFolder: result.current?.state === "opened" && !receiptHasFolder(result.current),
+    unfinishedFolder: pendingFolder ? {
+      received: pendingFolder.folder?.received_bytes ?? pendingFiles.reduce((sum, file) => sum + file.offset, 0),
+      total: pendingFolder.folder ? pendingFolder.folder.total_bytes - (pendingFolder.folder.omitted_bytes ?? 0) : pendingFiles.reduce((sum, file) => sum + file.size, 0),
+    } : null,
   };
 }
 

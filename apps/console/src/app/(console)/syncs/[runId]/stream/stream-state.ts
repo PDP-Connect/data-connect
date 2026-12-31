@@ -49,10 +49,10 @@ export function resolveNoAssistanceEndedTerminalStatus({
 }
 
 /**
- * The browser step the page may still offer. A connector that stops in the middle of a step leaves that step open on
- * the timeline for good, so a sync that is over offers none: its outcome is shown instead of a browser that is gone.
+ * A connector that stops mid-step can leave it open on the timeline. Once
+ * the run is over, the page shows its outcome and withdraws the step.
  */
-export function browserStepWhileRunning<Step>(
+export function assistanceWhileRunning<Step>(
   step: Step | null,
   run: Parameters<typeof selectNoAssistanceStreamState>[0]
 ): Step | null {

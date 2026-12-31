@@ -22,15 +22,16 @@ export interface RunWaitEvent {
   readonly occurred_at: string | null;
 }
 
-/** How many of a run's newest events are read to find an open request. */
-export const RUN_WAIT_EVENT_WINDOW = 200;
-
+const REQUEST_OPENED = new Set(["run.assistance_requested", "run.interaction_required"]);
 const REQUEST_CLOSED = new Set([
   "run.assistance_cancelled",
   "run.assistance_escalated",
   "run.assistance_resolved",
   "run.assistance_timed_out",
+  "run.interaction_completed",
 ]);
+export const RUN_WAIT_EVENT_TYPES: readonly string[] = [...REQUEST_OPENED, ...REQUEST_CLOSED];
+
 /** The only form of a connector's own word that goes out. */
 const SAFE_KIND = /^[a-z0-9_]{1,40}$/;
 
@@ -46,18 +47,18 @@ function requestId(event: RunWaitEvent): string | null {
   return null;
 }
 
-/** `events` are one run's newest events, oldest first. */
+/** `events` are one run's request lifecycle events, oldest first. */
 export function openPersonWait(events: readonly RunWaitEvent[]): RunPersonWait | null {
   const closed = new Set<string>();
   let closedWithoutId = 0;
   for (const event of [...events].reverse()) {
     const id = requestId(event);
-    if (REQUEST_CLOSED.has(event.event_type) || event.event_type === "run.interaction_completed") {
+    if (REQUEST_CLOSED.has(event.event_type)) {
       if (id) closed.add(id);
       else if (event.event_type !== "run.interaction_completed") closedWithoutId += 1;
       continue;
     }
-    if (event.event_type !== "run.assistance_requested" && event.event_type !== "run.interaction_required") continue;
+    if (!REQUEST_OPENED.has(event.event_type)) continue;
     if (!id || closed.has(id)) continue;
     if (event.event_type === "run.assistance_requested") {
       if (closedWithoutId > 0) {
@@ -66,7 +67,10 @@ export function openPersonWait(events: readonly RunWaitEvent[]): RunPersonWait |
         closed.add(id);
         continue;
       }
-      if (dataOf(event).owner_action === "none") return null;
+      if (dataOf(event).owner_action === "none") {
+        closed.add(id);
+        continue;
+      }
     }
     const { kind, owner_action: step } = dataOf(event);
     const word = [kind, step].find((value): value is string => typeof value === "string" && SAFE_KIND.test(value));

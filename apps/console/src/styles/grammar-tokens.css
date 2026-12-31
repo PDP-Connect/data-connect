@@ -108,6 +108,7 @@
   --weight-copy-small: var(--text-small--font-weight);
   --text-crumb: var(--approval-meta-size);
   --text-intro: var(--approval-row-size);
+  --text-import-step-title: var(--scale-20);
   --text-state: var(--type-16);
   --leading-second: var(--approval-meta-leading);
   --leading-row: var(--approval-row-leading);

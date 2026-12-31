@@ -435,6 +435,8 @@ export function filledButtons(source: string): number {
 
 type FilledButtonReplacement = Readonly<{ file: string; component: string; reason: string }>;
 export const FILLED_BUTTON_REPLACEMENTS: readonly FilledButtonReplacement[] = [
+  { file: "(console)/connect/static-secret/[connectorId]/connection-file-upload-form.tsx", component: "ConnectionFileUploadForm",
+    reason: "A file import uses the task’s action slot in place of the credential form." },
   { file: "(console)/syncs/[runId]/pending-run-code.tsx", component: "PendingRunCode",
     reason: "Shows the run’s code form or the ordinary header action, never both." },
 ];
