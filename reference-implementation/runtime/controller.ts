@@ -4495,6 +4495,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
         try {
           if (!(await permitted())) return chain.abort.abort();
           if (Date.now() < notBefore) return arm();
+          if (step.kind === "details" && !(await detailsAreDue(connectorId, id))) return chain.abort.abort();
+          if (!current()) return;
           chain.waitingRunId = `run_${randomUUID()}`;
           const run = await runNow(connectorId, {
             connectorInstanceId: id, historyStep: step, ownerSubjectId: chain.ownerSubjectId, priorityClass: "background",
@@ -5130,7 +5132,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       (options.scenarioId ? createTraceContext({ scenarioId: options.scenarioId }) : createTraceContext());
     const runId = options.runId || `run_${randomUUID()}`;
     const startedAt = nowIso();
-    if (step && ((recoveryOnly && !(await detailsAreDue(admittedConnectorId, connectorInstanceId))) || !(await step.mayStart(manifest)))) {
+    if (step && !(await step.mayStart(manifest))) {
       return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
     }
 

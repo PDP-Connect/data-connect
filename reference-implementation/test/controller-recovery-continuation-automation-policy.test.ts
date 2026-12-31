@@ -468,6 +468,55 @@ for (const change of ["shutdown", "stop", "pause", "disconnect", "source update"
   });
 }
 
+test("Stop lets Sync now start while a waiting detail step is checking for gaps", { timeout: 7_000 }, async (t) => {
+  const timers = await startHistoryFixture(t);
+  const calls: RuntimeRunConnectorOptions[] = [];
+  const lookup = deferred();
+  const gaps = deferred<readonly PendingDetailGapRowFixture[]>();
+  let lookups = 0;
+  const controller = makeController(calls, {
+    detailGapStore: {
+      listPendingGapsForConnector: () => [],
+      listPendingGapsForConnectorInstance: () => {
+        lookups++;
+        if (lookups === 1) return [pendingRecoveryGap()];
+        if (lookups === 2) {
+          lookup.resolve();
+          return gaps.promise;
+        }
+        return [];
+      },
+    },
+    runConnectorImpl: async options => {
+      calls.push(options);
+      return successfulPart;
+    },
+  });
+  t.after(() => { gaps.resolve([]); controller.stopHistoryContinuations(); });
+  const root = await controller.runNow(CONNECTOR, {
+    connectorInstanceId: CONNECTION, continueHistory: true, ownerToken: "owner-token",
+  });
+  await waitUntil(() => timers.mock.calls.some(call => call.arguments[1] === 60_000), () => "details were not armed");
+  t.mock.timers.tick(60_000);
+  await lookup.promise;
+  assert.equal((await controller.cancelRun(root.run_id, "owner_1")).status, "cancel_requested");
+
+  const replacement = controller.runNow(CONNECTOR, { connectorInstanceId: CONNECTION, ownerToken: "owner-token" });
+  void replacement.catch(() => undefined);
+  try {
+    await waitUntil(() => calls.length === 2, () => "Sync now did not start while the detail lookup was held");
+  } finally {
+    gaps.resolve([pendingRecoveryGap()]);
+  }
+  const next = await replacement;
+  assert.equal(next.status, "started");
+  await controller.awaitRun(next.run_id);
+  t.mock.timers.tick(120_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.map(call => [call.runId, call.recoveryOnly]), [[root.run_id, false], [next.run_id, false]]);
+  assert.equal(controller.isContinuingHistory(CONNECTION), false);
+});
+
 test("a detail step promoted from a shared browser wait keeps its recovery permission and mode", { timeout: 7_000 }, async (t) => {
   const timers = await startHistoryFixture(t);
   const profileKey = `${CONNECTOR}:${CONNECTION}`;

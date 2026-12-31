@@ -268,6 +268,7 @@ function historyClock(t: TestContext) {
   }) as typeof clearTimeout);
   return {
     queued: () => pending.size,
+    waitForStep: () => until("the next history step is armed", () => pending.size > 0),
     advance() {
       t.mock.timers.tick(PAUSE);
       for (const [handle, fire] of pending) {
@@ -285,6 +286,7 @@ async function manualHistory(t: TestContext, databaseUrl = "", connector = "manu
   const clock = historyClock(t);
   const { run_id } = await source.sync();
   assert.equal(await source.waitForRun(run_id), "succeeded");
+  await clock.waitForStep();
   assert.equal(clock.queued(), 1, "the first part queues one follow-up");
   assert.equal(await source.promisesNextPart(), true);
   assert.deepEqual(source.reads(), [part(0)], "the next part waits for the pause");
@@ -321,6 +323,7 @@ for (const action of ["stop", "pause", "restart", "schedule"] as const) {
     const clock = historyClock(t);
     const { run_id } = await source.sync();
     await source.waitForRun(run_id);
+    await clock.waitForStep();
     assert.equal(clock.queued(), 1);
     if (action === "stop") await source.stopRun(run_id);
     if (action === "pause") await source.pauseSource();
@@ -415,6 +418,7 @@ test("a managed browser's first sync finishes a history after the person signs i
   assert.equal(source.skipEvents()[0]?.known_gap?.continuation?.owner, "runtime");
   assert.equal(source.gapsColumn(), "[]");
   assert.deepEqual(source.told()[0], { applied: PER_RUN, moved: true, slowedDown: false, streams: ["items"] });
+  await clock.waitForStep();
   assert.equal(clock.queued(), 1, "the successful first sync queues more history");
 
   for (let n = 1; n < TOTAL / PER_RUN; n++) {
@@ -434,6 +438,7 @@ test("a source's first setup sync continues after its saved records activate it"
   const root = await source.sync();
   assert.equal(await source.waitForRun(root.run_id), "succeeded");
   assert.equal(await source.status(), "active");
+  await clock.waitForStep();
   assert.equal(clock.queued(), 1);
   clock.advance();
   await until("the rest is saved", () => source.settledRuns() === 2);
@@ -448,6 +453,7 @@ test("a managed browser follow-up stops before opening a new sign-in question", 
   const clock = historyClock(t);
   const root = await source.sync();
   assert.equal(await source.waitForRun(root.run_id), "succeeded");
+  await clock.waitForStep();
   assert.equal(clock.queued(), 1);
   clock.advance();
   await until("the follow-up ends", () => source.settledRuns() === 2);
@@ -463,6 +469,7 @@ test("Sync now with the owner's key finishes a source's history", async (t) => {
   const clock = historyClock(t);
   const root = await source.syncWithOwnerKey();
   assert.equal(await source.waitForRun(root.run_id), "succeeded");
+  await clock.waitForStep();
   assert.equal(clock.queued(), 1);
   clock.advance();
   await until("the rest is saved", () => source.settledRuns() === 2);
