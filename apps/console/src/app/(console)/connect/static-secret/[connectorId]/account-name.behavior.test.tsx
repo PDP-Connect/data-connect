@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** A second account that starts with a file keeps the name its owner gives it. */
+/** The import form: the name of a second account, and a file that comes with a folder. */
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -24,14 +24,14 @@ const setup = {
   folder_selection: false, help_text: null, label: "Backup file", max_file_bytes: null,
 };
 
-async function mount(askNameFor?: string) {
+async function mount(askNameFor?: string, own: Partial<typeof setup> = {}) {
   const { createRoot } = await import("react-dom/client");
   const { ConnectionFileUploadForm } = await import("./connection-file-upload-form.tsx");
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
   const root = createRoot(container);
   await act(async () => root.render(
-    <ConnectionFileUploadForm allowSkip askNameFor={askNameFor} connectorId="invented" fields={[]} setup={setup} skip={() => undefined} skipDraft={() => undefined} />,
+    <ConnectionFileUploadForm allowSkip askNameFor={askNameFor} connectorId="invented" fields={[]} setup={{ ...setup, ...own }} skip={() => undefined} skipDraft={() => undefined} />,
   ));
   return { container, close: () => act(async () => { root.unmount(); container.remove(); }) };
 }
@@ -63,4 +63,21 @@ test("a first account is not asked for a name", async (t) => {
   const { container, close } = await mount();
   t.after(close);
   assert.equal(container.querySelector("#connection-upload-name"), null);
+});
+
+test("a file without its folder says so before the import", async (t) => {
+  const { container, close } = await mount(undefined, { folder_selection: true });
+  t.after(close);
+  const notice = "No folder chosen. This import brings only what is in the file.";
+  assert.match(container.textContent, /The folder that goes with this file/);
+  assert.doesNotMatch(container.textContent, new RegExp(notice));
+  async function choose(id: string, files: File[]) {
+    const input = container.querySelector<HTMLInputElement>(id)!;
+    Object.defineProperty(input, "files", { configurable: true, value: files });
+    await act(async () => { input.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+  }
+  await choose("#connection-upload-file", [Object.assign(new File(["x"], "backup.db"), { webkitRelativePath: "" })]);
+  assert.match(container.textContent, new RegExp(notice));
+  await choose("#connection-upload-folder", [Object.assign(new File(["x"], "a.jpg"), { webkitRelativePath: "Media/a.jpg" })]);
+  assert.doesNotMatch(container.textContent, new RegExp(notice));
 });

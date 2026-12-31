@@ -17,6 +17,7 @@ import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
 import type { StaticSecretSetup } from "../../../lib/ref-client.ts";
 import { CredentialFields, type CredentialFieldSpec } from "../../../sources/add/credential-fields.tsx";
 import { acceptedFilesLine, accountCopy, formatBytes, notThisKindOfFile } from "../../../sources/add/connect-copy.ts";
+import { fileUploadCopy, folderInUse } from "./file-upload-copy.ts";
 import { type UploadChoice, useConnectionFileUpload } from "./use-connection-file-upload.ts";
 
 function selectionSummary(files: readonly File[]): string {
@@ -130,12 +131,13 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
             <p>{saving ? "Saving files…" : transfer.busy ? `Uploading · ${formatBytes(progress)} of ${formatBytes(size)}` : `Upload interrupted at ${formatBytes(progress)} of ${formatBytes(size)}. Choose the same files to continue.`}</p>
             {!transfer.busy && savedFile ? <p className="[overflow-wrap:anywhere]">Unfinished upload: {savedFile}</p> : null}
             {transfer.upload?.folder ? <p className="rr-g-second">{formatCount(transfer.upload.folder.index, DEFAULT_LANGUAGE)} of {countWords(transfer.upload.folder.file_count, { one: "file", other: "files" }, DEFAULT_LANGUAGE)} uploaded.</p> : null}
+            {transfer.busy && !saving ? <p className="rr-g-second">{fileUploadCopy.keepOpen}</p> : null}
             <div className="max-w-md"><ProgressBar label="Upload progress" percent={progress / size * 100} /></div>
           </>
         ) : null}
         {transfer.ready && !otherSync ? <p>{transfer.paused ? "Files saved. Resume this source, then start a sync to read them." : transfer.runId ? "Waiting for the sync to read the files…" : "Files saved. Start a sync to read them."}</p> : null}
         {finished ? <p>{copyCount === undefined ? "Sync finished." : `Sync finished. It saved ${countWords(copyCount, { one: "record", other: "records" }, DEFAULT_LANGUAGE)}.`}</p> : null}
-        {currentFile && transfer.current ? <p className="break-words">In use: {currentFile}, <Timestamp value={transfer.current.saved_at} mode="absolute" precision="date" /></p> : null}
+        {currentFile && transfer.current ? <p className="break-words">In use: {currentFile}{setup.folder_selection ? ` ${folderInUse(transfer.current)}` : ""}, <Timestamp value={transfer.current.saved_at} mode="absolute" precision="date" /></p> : null}
         {state === "wrong_key" ? <p>The saved details couldn’t open <strong className="break-words">{savedFile}</strong>.</p> : null}
         {currentRefused ? <p>The saved details couldn’t open <strong className="break-words">{currentFile}</strong>.</p> : null}
         {retryUpload ? <p>The sync stopped before it finished. Your files are saved.</p> : null}
@@ -167,13 +169,14 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
           {wrongFileName ? <p role="alert">{notThisKindOfFile(setup.label)}</p> : null}
           {setup.folder_selection ? (
             <fieldset className="rr-g-stack">
-              <legend>Folder (optional)</legend>
-              <FilePicker buttonLabel="Choose a folder" directory id="connection-upload-folder" key={`folder-${selectionVersion}-${folderVersion}`}
+              <legend className="pdpp-field__label">{fileUploadCopy.folderLabel}</legend>
+              <p className="pdpp-field__hint" id={fieldHelpId("connection-upload-folder")}>{fileUploadCopy.folderHelp}</p>
+              <FilePicker buttonLabel="Choose a folder" describedBy={fieldHelpId("connection-upload-folder")} directory id="connection-upload-folder" key={`folder-${selectionVersion}-${folderVersion}`}
                 onFilesChange={(files) => {
                   setFolder(files);
                   if (zip) { setZip(null); setZipVersion((version) => version + 1); }
                 }} showNames={folder.length > 0} summarize={selectionSummary} />
-              <FilePicker accept=".zip" buttonLabel="Use a ZIP instead" id="connection-upload-zip" key={`zip-${selectionVersion}-${zipVersion}`}
+              <FilePicker accept=".zip" buttonLabel="Use a ZIP instead" describedBy={fieldHelpId("connection-upload-folder")} id="connection-upload-zip" key={`zip-${selectionVersion}-${zipVersion}`}
                 onFilesChange={(files) => {
                   setZip(files[0] ?? null);
                   if (folder.length > 0) { setFolder([]); setFolderVersion((version) => version + 1); }
@@ -181,6 +184,7 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
             </fieldset>
           ) : null}
           {file && fields.length > 0 ? <CredentialFields fields={fields} idPrefix="file-upload" required /> : null}
+          {file && setup.folder_selection && folder.length === 0 && !zip ? <p>{fileUploadCopy.withoutFolder}</p> : null}
           {file ? (
             <div>
               <Button disabled={wrongFileName} size="large" tone="outlined" type="submit">{state === "uploading" ? "Continue import" : "Import"}</Button>
@@ -201,7 +205,7 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
       {viewRunId ? (
         <div><a className={buttonClass({ tone: "quiet" })} href={`/syncs/${encodeURIComponent(viewRunId)}`}>View sync</a></div>
       ) : null}
-      {(state === "opened" || (state === "wrong_key" && !separateCurrent)) && !showFiles ? <div><Button tone="quiet" onClick={() => setEditing("file")}>Import a newer file</Button></div> : null}
+      {(state === "opened" || (state === "wrong_key" && !separateCurrent)) && !showFiles ? <div><Button tone="quiet" onClick={() => setEditing("file")}>{setup.folder_selection ? fileUploadCopy.importAgainWithFolder : "Import a newer file"}</Button></div> : null}
       {retryUpload && !transfer.paused ? (
         <div><Button tone="outlined" onClick={() => { void transfer.syncSaved(retryUpload); }} disabled={transfer.busy}>Try again</Button></div>
       ) : null}

@@ -12,6 +12,7 @@ import {
 } from "pdpp-reference-implementation/manual-upload-limits";
 import { useEffect, useRef, useState } from "react";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
+import { continueAfterLostConnection, keepScreenOn } from "./continue-upload.ts";
 import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-copy.ts";
 
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
@@ -26,7 +27,7 @@ interface FileProgress {
 
 export interface UploadChoice { readonly file: File; readonly archive?: true }
 
-interface Upload {
+export interface Upload {
   readonly files: readonly FileProgress[];
   readonly folder?: {
     readonly file_count: number;
@@ -73,7 +74,7 @@ function endpoint(connection: string) {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init });
   const value = await response.json().catch(() => null);
-  if (!response.ok || value === null) throw new UploadRequestError(value?.error?.code, value?.error?.message);
+  if (!response.ok || value === null) throw new UploadRequestError(value?.error?.code ?? (response.status >= 502 ? "server_away" : undefined), value?.error?.message);
   return value as T;
 }
 
@@ -126,7 +127,11 @@ export async function identifyFiles(files: readonly UploadChoice[], signal?: Abo
 }
 
 function chunk(url: string, query: string, body: BodyInit, signal: AbortSignal) {
-  return request<Upload>(`${url}/chunk?${query}`, { body, headers: { "content-type": STREAM_TYPE }, method: "POST", signal });
+  return continueAfterLostConnection({
+    send: () => request<Upload>(`${url}/chunk?${query}`, { body, headers: { "content-type": STREAM_TYPE }, method: "POST", signal }),
+    read: () => request<Upload>(url, { signal }),
+    signal,
+  });
 }
 
 export function useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes, sourceName }: {
@@ -182,6 +187,10 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     setLoading(true);
     setLoadAttempt((attempt) => attempt + 1);
   }
+
+  // A phone that goes to sleep stops the upload, and a large folder takes longer than its screen stays on.
+  const working = checking || sending;
+  useEffect(() => (working ? keepScreenOn() : undefined), [working]);
 
   const uploadId = upload?.id;
   const ready = [current, upload].find((receipt) => receipt?.state === "ready");

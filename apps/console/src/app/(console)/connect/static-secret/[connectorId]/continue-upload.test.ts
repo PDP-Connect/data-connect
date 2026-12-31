@@ -1,0 +1,54 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** A long upload survives a lost connection, sends no part twice, and still stops when it should. */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { continueAfterLostConnection } from "./continue-upload.ts";
+
+const refused = (code: string) => Object.assign(new Error(code), { code });
+
+/** A server that holds one place and refuses a part that does not start there. */
+function server(answers: ("lost before" | "lost after" | "ok")[]) {
+  let place = 0;
+  let written = 0;
+  return {
+    get written() { return written; },
+    read: async () => ({ place }),
+    send: async () => {
+      const answer = answers.shift() ?? "ok";
+      if (answer === "lost before") throw new TypeError("Failed to fetch");
+      if (place !== 0) throw refused("upload_offset_mismatch");
+      place = 8;
+      written++;
+      if (answer === "lost after") throw new TypeError("Failed to fetch");
+      return { place };
+    },
+  };
+}
+
+test("a part that never arrived is sent again", async () => {
+  const world = server(["lost before", "lost before"]);
+  assert.deepEqual(await continueAfterLostConnection({ ...world, signal: new AbortController().signal, waits: [0, 0] }), { place: 8 });
+  assert.equal(world.written, 1);
+});
+
+test("a part whose answer was lost is not written twice", async () => {
+  const world = server(["lost after"]);
+  assert.deepEqual(await continueAfterLostConnection({ ...world, signal: new AbortController().signal, waits: [0] }), { place: 8 });
+  assert.equal(world.written, 1);
+});
+
+test("a refusal, a used-up wait and a cancelled upload end it", async () => {
+  const signal = new AbortController().signal;
+  const read = async () => ({ place: 0 });
+  await assert.rejects(continueAfterLostConnection({ read, send: async () => { throw refused("upload_offset_mismatch"); }, signal, waits: [0] }), /offset_mismatch/);
+  await assert.rejects(continueAfterLostConnection({ read, send: async () => { throw refused("upload_disk_full"); }, signal, waits: [0] }), /disk_full/);
+  await assert.rejects(continueAfterLostConnection({ read, send: async () => { throw refused("server_away"); }, signal, waits: [0] }), /server_away/);
+  const cancelled = new AbortController();
+  let sends = 0;
+  const waiting = continueAfterLostConnection({ read, send: async () => { sends++; queueMicrotask(() => cancelled.abort()); throw new TypeError("Failed to fetch"); }, signal: cancelled.signal, waits: [60_000] });
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.equal(sends, 1);
+});
