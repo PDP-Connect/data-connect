@@ -1670,6 +1670,7 @@
 			"RS POST /v1/owner/connector-install/update"
 		],
 		"console page /sync-history/:runId/stream": [
+			"AS GET /_ref/connections/:connectionId/file-upload",
 			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
@@ -1679,6 +1680,7 @@
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS POST /_ref/connections/:connectionId/file-upload",
 			"AS POST /_ref/runs/:runId/interaction",
 			"AS POST /_ref/runs/:runId/run-interaction-stream",
 			"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure",
@@ -2367,7 +2369,6 @@
 		"console page /connect/static-secret/:connectorId": [
 			"/run",
 			"/sources",
-			"/syncs/:x",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",

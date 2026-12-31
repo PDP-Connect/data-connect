@@ -329,6 +329,17 @@ html:has(.pdpp-stream-dialog) {
   overscroll-behavior: contain;
 }
 
+/* Keep Done and the fold control visible while a longer guide scrolls. */
+.pdpp-stream-toast-bubble[data-guided] {
+  overflow: hidden;
+}
+
+.pdpp-stream-instructions {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /*
  * Moved to the top, the panel stays in flow and the surface is ordered
  * below it, so the page fits in the space under the panel instead. The

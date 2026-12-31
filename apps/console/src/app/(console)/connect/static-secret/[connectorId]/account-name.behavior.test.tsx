@@ -174,7 +174,11 @@ test("the native folder chooser shows its wait from the tap, changes it at 40 mi
   t.after(close);
   const folder = container.querySelector<HTMLInputElement>("#connection-upload-folder")!;
   await act(async () => folder.click());
-  assert.match(container.textContent, /0 min so far/);
+  assert.match(container.textContent, /0:00 so far/);
+  now = 7_000;
+  await act(async () => tick());
+  assert.equal(container.querySelector('[role="timer"]')?.textContent, "0:07 so far");
+  assert.equal(container.querySelector('[role="timer"]')?.getAttribute("aria-live"), "off");
   now = 40 * 60_000;
   await act(async () => tick());
   assert.match(container.textContent, /This is taking longer than usual/);
@@ -207,7 +211,8 @@ test("a waiting sign-in survives reload and the import screen changes once the p
   const options = { connectionId: "invented-source", fields: [field] };
   let mounted = await mount(undefined, inventedMethods, options);
   t.after(() => mounted.close());
-  assert.match(mounted.container.textContent, /Sign in to Invented/);
+  assert.match(mounted.container.textContent, /Step 4Sign in to Invented/);
+  assert.doesNotMatch(mounted.container.textContent, /Step 4 of 4/);
   assert.equal(mounted.container.querySelector("a[href*='fixture-sign-in']")?.getAttribute("href"), "/sync-history/fixture-sign-in/stream");
   await mounted.close();
   mounted = await mount(undefined, inventedMethods, options);
@@ -296,7 +301,7 @@ test("stopping keeps the acknowledged bytes and deleting requires a separate con
     await sending;
   });
   await click(container, "Stop for now");
-  assert.match(container.textContent, /The upload stopped. 3 B of 8 B is saved/);
+  assert.match(container.textContent, /The upload of backup\.db stopped. 3 B of 8 B is saved/);
   assert.ok(requests.every((url) => !url.endsWith("/discard")));
   await click(container, "Delete this upload");
   assert.match(container.textContent, /Delete the 3 B you uploaded/);
@@ -344,4 +349,202 @@ test("an older setup with one folder method omits the computer action", async (t
   assert.ok(![...container.querySelectorAll("button")].some((entry) => entry.textContent === "Use a computer instead"));
   await click(container, "Need help?");
   assert.match(container.textContent, /Find the file in Downloads/);
+});
+
+test("Back and Forward move among the import steps while keeping the recovery value in memory only", async (t) => {
+  dom.window.history.replaceState(null, "", "/");
+  const { container, close } = await mount(undefined, inventedMethods, { fields: [field] });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  await input(container, "upload-detail-recovery", "private-recovery-value");
+  await click(container, "Next");
+  await click(container, "Next");
+  async function navigate(direction: "back" | "forward") {
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        dom.window.addEventListener("popstate", () => resolve(), { once: true });
+        dom.window.history[direction]();
+      });
+    });
+  }
+  await navigate("back");
+  assert.match(container.textContent, /Prepare the archive/);
+  await navigate("back");
+  assert.equal(container.querySelector<HTMLInputElement>("#upload-detail-recovery")?.value, "private-recovery-value");
+  await navigate("forward");
+  assert.match(container.textContent, /Prepare the archive/);
+  assert.doesNotMatch(dom.window.location.href + JSON.stringify(dom.window.history.state) + JSON.stringify(dom.window.sessionStorage),
+    /private-recovery-value/);
+});
+
+test("the file picker is primary until a file is selected, then the title and file name stand on their own", async (t) => {
+  const { container, close } = await mount();
+  t.after(close);
+  const label = container.querySelector('label[for="connection-upload-file"]');
+  assert.equal(label?.getAttribute("data-tone"), "filled");
+  assert.equal(button(container, "Import").disabled, true);
+  await chooseFile(container, new File(["file"], "backup.db"));
+  assert.equal(label?.getAttribute("data-tone"), "link");
+  assert.equal(button(container, "Import").getAttribute("data-tone"), "filled");
+  assert.equal(container.querySelector("h2")?.textContent, "Backup file");
+  assert.equal(container.querySelector("strong")?.textContent, "backup.db");
+  assert.doesNotMatch(container.querySelector("strong")?.textContent ?? "", /saved|B ·/);
+});
+
+test("a returned folder sign-in uses the saved receipt and reports its failed import", async (t) => {
+  const folder = { file_count: 1, total_bytes: 9, index: 1, received_bytes: 9 };
+  const receipt = { ...accepted, folder, reused_primary: true, state: "ready", run_id: "folder-run", waiting_for_sign_in: true };
+  dom.window.history.replaceState(null, "", "/?import_run=folder-run");
+  let selected = receipt;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.match(url, /run_id=folder-run/);
+    return reply(accepted, accepted, { run_upload: selected });
+  });
+  let mounted = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(async () => { await mounted.close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.match(mounted.container.textContent, /Your files are uploaded. Invented now needs your sign-in/);
+  assert.doesNotMatch(mounted.container.textContent, /Step 4/);
+  await mounted.close();
+  selected = { ...receipt, state: "retry_needed", waiting_for_sign_in: false };
+  mounted = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  assert.match(mounted.container.textContent, /The import stopped before it finished/);
+  assert.ok(button(mounted.container, "Try again"));
+});
+
+test("a finished folder shows its count and hides only earlier receipts that reused its primary file", async (t) => {
+  const copied = { ...accepted, id: "copy", backup_id: accepted.id, reused_primary: true,
+    folder: { file_count: 10_000, total_bytes: 100, index: 10_000, received_bytes: 100 } };
+  const other = { ...accepted, id: "other", primary_name: "different.db" };
+  t.mock.method(globalThis, "fetch", async () => reply(copied, copied, { earlier: [accepted, other] }));
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(close);
+  assert.match(container.textContent, /Import finished. 10,000 files added/);
+  assert.match(container.textContent, /Your original files haven’t changed/);
+  assert.ok(container.querySelector('[data-tone="filled"][href="/data-sources/invented-source"]'));
+  assert.equal(container.querySelector('[aria-label="Remove · backup.db"]'), null);
+  assert.ok(container.querySelector('[aria-label="Remove · different.db"]'));
+});
+
+test("a reused folder interrupted after publication imports with the saved details", async (t) => {
+  const complete = { ...accepted, id: "with-folder", backup_id: accepted.id, reused_primary: true, state: "complete", run_id: null };
+  const posted: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posted.push(JSON.parse(String(init.body)));
+      return Response.json({ upload: { ...complete, state: "ready" }, status: "paused" });
+    }
+    return reply(complete, accepted, { status: "paused" });
+  });
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source", fields: [field] });
+  t.after(close);
+  assert.equal(container.querySelector("#upload-detail-recovery"), null);
+  await click(container, "Import now");
+  assert.deepEqual(posted, [{}]);
+});
+
+test("a new upload has no import or delete controls while its start request is pending", async (t) => {
+  const saved = { ...accepted, state: "ready", run_id: null, finished_at: undefined };
+  const staging = { ...saved, state: "uploading", files: [
+    { path: "backup.db", size: 4, offset: 4, sha256: "fixture" },
+  ] };
+  const starting = Promise.withResolvers<void>();
+  const startResult = Promise.withResolvers<Response>();
+  let upload: unknown = null;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/run")) {
+      starting.resolve();
+      return startResult.promise;
+    }
+    if (url.endsWith("/submit")) {
+      upload = saved;
+      return Response.json({ upload, status: "active" });
+    }
+    if (init?.method === "POST") return Response.json(staging);
+    return reply(upload);
+  });
+  const { container, close } = await mount(undefined, {}, { connectionId: "invented-source" });
+  t.after(close);
+  await chooseFile(container, new File(["file"], "backup.db"));
+  await act(async () => {
+    button(container, "Import").click();
+    await starting.promise;
+  });
+  assert.equal(container.textContent, "Starting the import…");
+  assert.equal(container.querySelector("button"), null);
+  await act(async () => startResult.resolve(Response.json({ error: { code: "run_already_active" } }, { status: 409 })));
+  assert.match(container.textContent, /busy with another sync/);
+  assert.equal(button(container, "Import now").disabled, false);
+  assert.ok(button(container, "Delete this upload"));
+});
+
+test("reloading a saved upload with a run claim follows that run without starting one", async (t) => {
+  const saved = { ...accepted, state: "ready", run_id: "claimed", finished_at: undefined };
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    requests.push(init?.method ?? "GET");
+    return reply(saved);
+  });
+  const { container, close } = await mount(undefined, {}, { connectionId: "invented-source" });
+  t.after(close);
+  assert.match(container.textContent, /Adding your data/);
+  assert.equal(container.querySelector("button"), null);
+  assert.deepEqual(requests, ["GET"]);
+});
+
+test("Import now remains available after a different sync held the source", async (t) => {
+  const ready = { ...accepted, state: "ready", run_id: null };
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/run") && init?.method === "POST") {
+      attempts++;
+      if (attempts === 1) return Response.json({ error: { code: "run_already_active" } }, { status: 409 });
+      return Response.json({ run_id: "fresh-run" });
+    }
+    return reply(ready);
+  });
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(close);
+  await click(container, "Import now");
+  assert.match(container.textContent, /busy with another sync/);
+  await click(container, "Import now");
+  assert.equal(attempts, 2);
+});
+
+test("a folder pick sends the backup shown at the tap and refreshes an overlapping import", async (t) => {
+  Object.defineProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory", { configurable: true, value: true });
+  t.after(() => Reflect.deleteProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory"));
+  const newer = { ...accepted, id: "published-in-other-tab", primary_name: "new.db" };
+  const seen: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      seen.push(JSON.parse(String(init.body)));
+      return Response.json({ error: { code: "upload_selection_conflict" } }, { status: 409 });
+    }
+    return reply(seen.length ? newer : accepted, seen.length ? newer : accepted);
+  });
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  await act(async () => container.querySelector<HTMLInputElement>("#connection-upload-folder")!.click());
+  const file = new File(["media"], "item.txt");
+  Object.defineProperty(file, "webkitRelativePath", { value: "Media/item.txt" });
+  await chooseFile(container, file, "connection-upload-folder");
+  assert.deepEqual(seen, [{ layout: "folder", reuse_primary: true, reuse_from: accepted.id, file_count: 1, total_bytes: 5 }]);
+  assert.match(container.textContent, /The import changed/);
+  assert.match(container.textContent, /Imported: new.db/);
+});
+
+test("a long native folder wait offers a computer only when the source has those instructions", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => reply(accepted, accepted));
+  Object.defineProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory", { configurable: true, value: true });
+  t.after(() => Reflect.deleteProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory"));
+  let tick = () => undefined;
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(dom.window, "setInterval", (callback: () => void) => { tick = callback as typeof tick; return 1; });
+  const { container, close } = await mount(undefined, { folder_selection: true }, { connectionId: "invented-source" });
+  t.after(close);
+  await act(async () => container.querySelector<HTMLInputElement>("#connection-upload-folder")!.click());
+  now = 40 * 60_000;
+  await act(async () => tick());
+  assert.match(container.textContent, /40:00 so far/);
+  assert.doesNotMatch(container.textContent, /use a computer/i);
 });

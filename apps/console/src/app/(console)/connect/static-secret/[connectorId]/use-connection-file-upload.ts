@@ -47,6 +47,7 @@ export interface Upload {
   readonly run_id: string | null;
   readonly waiting_for_sign_in?: true;
   readonly reused_primary?: true;
+  readonly backup_id?: string;
   readonly records_copied?: number;
   readonly saved_at: number;
   readonly finished_at?: number;
@@ -58,6 +59,7 @@ export interface Upload {
 interface Snapshot {
   readonly upload: Upload | null;
   readonly current: Upload | null;
+  readonly run_upload?: Upload | null;
   readonly earlier: readonly Upload[];
   readonly stored_bytes: number;
   readonly status: string;
@@ -76,6 +78,11 @@ class UploadRequestError extends Error {
 
 function endpoint(connection: string) {
   return `/_ref/connections/${encodeURIComponent(connection)}/file-upload`;
+}
+
+function snapshotEndpoint(connection: string) {
+  const run = new URL(window.location.href).searchParams.get("import_run");
+  return run ? endpoint(connection) + "?" + new URLSearchParams({ run_id: run }) : endpoint(connection);
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -158,6 +165,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   const [storedBytes, setStoredBytes] = useState(0);
   const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [folderReuse, setFolderReuse] = useState(false);
   const [needsPrimary, setNeedsPrimary] = useState(false);
   const [checkedFiles, setCheckedFiles] = useState(0);
@@ -168,7 +176,6 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [runId, setRunId] = useState<string | null>(null);
 
   useEffect(() => () => transfer.current?.abort(), []);
 
@@ -177,7 +184,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     const abort = new AbortController();
     async function restore(id: string) {
       try {
-        const result = await request<Snapshot>(endpoint(id), { signal: abort.signal });
+        const result = await request<Snapshot>(snapshotEndpoint(id), { signal: abort.signal });
         if (abort.signal.aborted) return;
         setLoadFailed(false);
         applySnapshot(result);
@@ -202,8 +209,9 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   useEffect(() => (working ? keepScreenOn() : undefined), [working]);
 
   const uploadId = upload?.id;
-  const ready = [current, upload].find((receipt) => receipt?.state === "ready");
+  const ready = [upload, current].find((receipt) => receipt?.state === "ready");
   const readyId = ready?.id;
+  const runId = ready?.run_id;
   useEffect(() => {
     if (!connection || !readyId || !runId || paused) return;
     const abort = new AbortController();
@@ -215,17 +223,17 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         // Leave the current receipt visible while the sync is still reachable through its link.
       }
     }
-    const url = endpoint(connection);
+    const url = snapshotEndpoint(connection);
     const timer = window.setInterval(() => { void refresh(url); }, 2000);
     return () => { abort.abort(); window.clearInterval(timer); };
   }, [connection, paused, runId, readyId]);
 
   function applySnapshot(result: Snapshot) {
-    setUpload(result.upload);
+    const selected = result.run_upload ?? result.upload;
+    setUpload(selected);
     setCurrent(result.current);
     setEarlier(result.earlier);
     setStoredBytes(result.stored_bytes);
-    setRunId((result.current?.state === "ready" ? result.current.run_id : null) ?? result.upload?.run_id ?? null);
     setPaused(result.status === "paused");
     setFolderReuse(result.folder_reuse === true);
   }
@@ -237,8 +245,27 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   }
 
   async function startSync(id: string, sourceUploadId: string) {
-    const run = await post<{ run_id: string }>(`/_ref/connections/${encodeURIComponent(id)}/run`, { run_admission: "setup", source_file_upload_id: sourceUploadId });
-    setRunId(run.run_id);
+    setStarting(true);
+    try {
+      const run = await post<{ run_id: string }>(`/_ref/connections/${encodeURIComponent(id)}/run`, {
+        run_admission: "setup", source_file_upload_id: sourceUploadId,
+      });
+      function markClaimed(receipt: Upload | null) {
+        return receipt?.id === sourceUploadId && receipt.state === "ready" && !receipt.run_id
+          ? { ...receipt, run_id: run.run_id } : receipt;
+      }
+      setUpload(markClaimed);
+      setCurrent(markClaimed);
+    } catch (caught) {
+      const snapshot = await request<Snapshot>(snapshotEndpoint(id)).catch(() => null);
+      if (snapshot) applySnapshot(snapshot);
+      const claimed = [snapshot?.run_upload, snapshot?.upload, snapshot?.current].some(
+        (receipt) => receipt?.id === sourceUploadId && receipt.run_id,
+      );
+      if (!claimed) showStartError(caught);
+    } finally {
+      setStarting(false);
+    }
   }
 
   async function ensureDraft() {
@@ -320,7 +347,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  async function submit(choices: readonly UploadChoice[], fields: FormData | null, target = upload) {
+  async function submit(choices: readonly UploadChoice[], fields: FormData | null, target = upload, reuseFrom?: string) {
     if (busy || transfer.current) return;
     setBusy(true);
     const abort = new AbortController();
@@ -373,9 +400,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
             staging.folder.total_bytes !== total || (primary && staging.primary_name !== primary.file.name)) throw filesChanged();
           work = await request<Upload>(path + "/" + encodeURIComponent(staging.id), { signal: abort.signal });
         } else {
-          work = await post<Upload>(path, { layout: "folder", ...(reuse ? { reuse_primary: true } : { primary_name: primary?.file.name }),
+          work = await post<Upload>(path, { layout: "folder", ...(reuse ? { reuse_primary: true, reuse_from: reuseFrom } : { primary_name: primary?.file.name }),
             file_count: choices.length, total_bytes: total });
-          setRunId(null);
           setUpload(work);
         }
         const files = choices.map((entry) => ({ ...entry, key: connectionUploadPathKey(uploadPath(entry)) })).sort(byPath);
@@ -387,8 +413,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
           if (!legacyMatch || !filesMatch(identified, savedFiles)) throw filesChanged();
           work = await request<Upload>(path + "/" + encodeURIComponent(staging.id), { signal: abort.signal });
         } else {
-          work = await post<Upload>(path, { files: identified, ...(reuse && { reuse_primary: true }) });
-          setRunId(null);
+          work = await post<Upload>(path, { files: identified, ...(reuse && { reuse_primary: true, reuse_from: reuseFrom }) });
           setUpload(work);
         }
         setSending(true);
@@ -416,12 +441,10 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       if (work.id === current?.id) setCurrent(result.upload);
       if (work.id !== current?.id || work.id === upload?.id) setUpload(result.upload);
       setPaused(result.status === "paused");
-      setRunId(result.upload.run_id);
       const snapshot = await request<Snapshot>(path).catch(() => null);
       if (snapshot) applySnapshot(snapshot);
       if (result.status !== "paused") {
-        try { await startSync(id, result.upload.id); }
-        catch (caught) { showStartError(caught); }
+        await startSync(id, result.upload.id);
       }
       setNeedsPrimary(false);
       return true;
@@ -431,6 +454,13 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       const code = problem?.code;
       if (code === "upload_no_reusable_primary") {
         setNeedsPrimary(true);
+        if (problem?.detail) setError(problem.detail);
+        return false;
+      }
+      if (code === "upload_selection_conflict" && receiptConnection) {
+        const latest = await request<Snapshot>(endpoint(receiptConnection)).catch(() => null);
+        if (latest) applySnapshot(latest);
+        setError("The import changed. Check the saved files before continuing.");
         return false;
       }
       const snapshot = receiptConnection ? await request<Snapshot>(endpoint(receiptConnection)).catch(() => null) : null;
@@ -462,13 +492,13 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   async function syncSaved(target = upload) {
     if (!connection || !target || busy) return;
     setError(null);
+    setOtherSync(false);
     setBusy(true);
     try {
       if (target.state === "retry_needed") {
         const updated = await post<Upload>(`${endpoint(connection)}/${encodeURIComponent(target.id)}/retry`, {});
         if (target.id === current?.id) setCurrent(updated);
         if (target.id === upload?.id) setUpload(updated);
-        setRunId(null);
       }
       await startSync(connection, target.id);
     }
@@ -497,6 +527,6 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  return { busy: busy || loading, sending, saving, checking, checkedFiles, current, earlier, folderReuse, needsPrimary, storedBytes,
-    connection, error, loading, loadFailed, otherSync, paused, ready, runId, retryLoad, stopForNow, submit, syncSaved, updateReceipt, upload };
+  return { busy: busy || loading, sending, saving, starting, checking, checkedFiles, current, earlier, folderReuse, needsPrimary, storedBytes,
+    connection, error, loading, loadFailed, otherSync, paused, ready, retryLoad, stopForNow, submit, syncSaved, updateReceipt, upload };
 }

@@ -10,7 +10,14 @@ const PLAIN_SIGN_IN = /^(?:please\s+)?(?:sign|log)\s?in\b(?![^.!?]*\b(?:then|and
  * A connector that has the person type the code into the service's own page sends a browser step
  * (`manual_action`), not an `otp` field, so its message is the only place that says it is a code.
  */
-export function interactionStepLabel(kind: string | undefined | null, message?: string | null): string {
+export function guidedBrowserInstructions(kind: string | undefined | null, message?: string | null): string[] | null {
+  if (kind !== "manual_action" || !message) return null;
+  const sentences = message.trim().split(/(?<=[.!?])\s+(?=[\p{L}\p{N}])/u).filter(Boolean);
+  return sentences.length > 1 ? sentences : null;
+}
+
+export function interactionStepLabel(kind: string | undefined | null, message?: string | null): string | false {
+  if (guidedBrowserInstructions(kind, message)) return false;
   return isCodeStep(kind, message) ? "Step 2 of 2: Enter the security code" : "Step 1 of 2: Sign in";
 }
 
@@ -26,6 +33,7 @@ export function isCodeStep(kind: string | undefined | null, message?: string | n
  */
 export function interactionDoneLabel(kind: string | undefined | null, message?: string | null): string {
   if (kind === "otp") return "Continue";
+  if (guidedBrowserInstructions(kind, message)) return "I’ve done this";
   return isCodeStep(kind, message) ? "I’ve entered the code" : "I’ve signed in";
 }
 

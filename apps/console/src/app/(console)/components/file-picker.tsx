@@ -11,11 +11,12 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { buttonClass } from "./button.tsx";
+import { buttonClass, type ButtonTone } from "./button.tsx";
 
 export function FilePicker({
 	accept,
 	buttonLabel = "Choose a file",
+	buttonTone,
 	clearOnOpen,
 	describedBy,
 	disabled,
@@ -34,6 +35,7 @@ export function FilePicker({
 }: {
 	accept?: string | undefined;
 	buttonLabel?: string;
+	buttonTone?: ButtonTone | undefined;
 	/** The id of the visible guidance beside the picker, such as accepted files and size, read with the input's name. */
 	describedBy?: string | undefined;
 	clearOnOpen?: boolean;
@@ -60,7 +62,7 @@ export function FilePicker({
 		element.addEventListener("cancel", onCancel);
 		return () => element.removeEventListener("cancel", onCancel);
 	}, [onCancel]);
-	const tone = replacementLabel ? "filled" : "outlined";
+	const tone = buttonTone ?? (replacementLabel ? "filled" : "outlined");
 	return (
 		<div className="rr-g-stack relative">
 			<input

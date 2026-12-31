@@ -141,9 +141,11 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
     ...receipt,
     ...(receipt.state === "ready" && receipt.run_id && ctx.waitingForSignIn(owner, receipt.run_id) && { waiting_for_sign_in: true }),
   });
-  app.get(prefix, ...guards, withOwner(async (_req, owner, setup, status) => {
-    const snapshot = await ctx.uploads.snapshot(owner);
+  app.get(prefix, ...guards, withOwner(async (req, owner, setup, status) => {
+    const runId = typeof req.query?.run_id === "string" ? req.query.run_id : undefined;
+    const snapshot = await ctx.uploads.snapshot(owner, runId);
     return { ...snapshot, status, folder_reuse: setup.folderSelection,
+      ...(snapshot.run_upload && { run_upload: withSignIn(owner, snapshot.run_upload) }),
       upload: snapshot.upload ? withSignIn(owner, snapshot.upload) : null,
       current: snapshot.current ? withSignIn(owner, snapshot.current) : null };
   }));
@@ -163,7 +165,8 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       }
       return ctx.uploads.beginWithSavedPrimary(owner, selection, setup.directoryField.name,
         (file) => acceptedPrimary(file.path, setup) && file.size <= (setup.validation?.maxFileBytes ?? Infinity),
-        (fields, directory) => bundle({ fields }, setup, directory), stillOwned(owner));
+        (fields, directory) => bundle({ fields }, setup, directory), stillOwned(owner),
+        typeof body.reuse_from === "string" ? body.reuse_from : undefined);
     }
     if (body.layout !== "folder") return ctx.uploads.begin(owner, parseFiles(body, setup));
     const { file_count: count, total_bytes: total, primary_name: primary } = body;

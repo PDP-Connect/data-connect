@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { tryAcquireDirectoryLock } from "./connector-install/directory-lock.ts";
@@ -78,6 +78,7 @@ interface UploadSet extends ConnectionUploadOwner {
   readonly touchedTick?: number;
   readonly state: UploadState;
   readonly sealed?: string;
+  readonly backupId?: string;
   readonly runId?: string | undefined;
   readonly submittedAt?: number;
   readonly publishedBytes?: number;
@@ -101,6 +102,7 @@ function project(upload: UploadSet) {
   return { id: upload.id, state: upload.state, run_id: upload.runId ?? null, records_copied: upload.recordsCopied, finished_at: upload.finishedAt,
     saved_at: upload.submittedAt ?? upload.updatedAt,
     primary_name: folder?.primary_name ?? upload.files.find((file) => !file.archive && !file.path.includes("/"))?.path,
+    ...(upload.backupId && { backup_id: upload.backupId }),
     files: upload.files.map((file, index) => ({ ...file, offset: upload.offsets[index] ?? 0 })),
     ...((folder && upload.files.length > 0 || upload.sealed && upload.submittedAt === undefined) && { reused_primary: true }),
     ...(folder && { folder: { file_count: folder.file_count, total_bytes: folder.total_bytes, manifest_index: folder.manifest_index,
@@ -113,6 +115,7 @@ export function createConnectionFileUploads(baseDir: string, {
   elapsed = () => Number(process.hrtime.bigint() / 1_000_000n),
   bootEpoch = () => "test",
   headroom = DATABASE_HEADROOM,
+  linkUploadFile = link,
   runOutcome = async (): Promise<ConnectionUploadOutcome> => ({ state: "running" }),
   runIsLive = async (source, id, epoch) => (await runOutcome(source, id, epoch)).state === "running",
   freeBytes = async (path: string) => {
@@ -122,6 +125,7 @@ export function createConnectionFileUploads(baseDir: string, {
 }: { now?: () => number; runOutcome?: (source: ConnectionUploadOwner, runId: string, epoch?: string) => Promise<ConnectionUploadOutcome>;
   bootEpoch?: () => string; elapsed?: () => number; headroom?: bigint;
   runIsLive?: (source: ConnectionUploadOwner, runId: string, epoch?: string) => Promise<boolean>;
+  linkUploadFile?: typeof link;
   freeBytes?: (path: string) => Promise<bigint> } = {}) {
   const root = join(baseDir, "_connection_uploads");
   const sequenceFile = join(root, "sequence");
@@ -372,23 +376,55 @@ export function createConnectionFileUploads(baseDir: string, {
       ...(refused && { state: "wrong_key" as const, useSequence: upload.useSequence ?? 0, finishedAt: undefined }) };
   }
 
-  type ReusedPrimary = { file: ConnectionUploadFile; path: string; seal: (directory: string) => string };
+  type ReusedPrimary = { file: ConnectionUploadFile; path: string; seal: (directory: string) => string; baseId: string; backupId: string };
+
+  async function linkOrCopyPrimary(from: string, to: string, copy: () => Promise<void>) {
+    try {
+      await linkUploadFile(from, to);
+    } catch (error) {
+      if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await copy();
+      const handle = await open(to, "r+");
+      try { await handle.sync(); }
+      finally { await handle.close(); }
+    }
+  }
+
+  function selectionConflict() {
+    return new ConnectionFileUploadError(409, "upload_selection_conflict", "The import changed. Check the saved files before continuing.");
+  }
 
   async function create(source: ConnectionUploadOwner, total: number, files: readonly ConnectionUploadFile[], progress?: FolderProgress,
     reused?: ReusedPrimary) {
     return locked("disk-reservation", async () => {
+      const uploads = await sourceUploads(source);
+      const unfinished = uploads.filter((upload) => ["uploading", "complete", "invalid"].includes(upload.state));
+      if (reused ? history(uploads)[0]?.id !== reused.baseId || unfinished.length > 0
+        : unfinished.some((upload) => upload.backupId !== undefined)) throw selectionConflict();
       await reserve(total);
       const selectedSequence = await nextSequence();
       const id = randomUUID();
       const upload: UploadSet = { ...source, files, id, offsets: files.map((file) => file === reused?.file ? file.size : 0),
         selectedSequence, state: "uploading", ...(progress && { folder: progress }),
-        ...(reused && { sealed: reused.seal(publishedDir(id)) }), ...touch() };
+        ...(reused && { sealed: reused.seal(publishedDir(id)), backupId: reused.backupId }), ...touch() };
       return lockUpload(upload.id, async () => {
         await mkdir(filesDir(upload.id), { recursive: true, mode: 0o700 });
         try {
           if (progress) await mkdir(manifestDir(id), { mode: 0o700 });
           if (reused) {
-            await link(reused.path, join(filesDir(id), reused.file.path));
+            const target = join(filesDir(id), reused.file.path);
+            await linkOrCopyPrimary(reused.path, target, async () => {
+              try {
+                await reserve(total + reused.file.size);
+                await copyFile(reused.path, target);
+              } catch (error) {
+                if ((error instanceof ConnectionFileUploadError && error.code === "upload_disk_full") ||
+                    (error as NodeJS.ErrnoException).code === "ENOSPC") {
+                  throw noReusablePrimary("The server can’t make another copy of the saved file. Choose the file and folder together.");
+                }
+                throw error;
+              }
+            });
             await syncUploadDirectory(filesDir(id));
           }
           await save(upload);
@@ -414,18 +450,21 @@ export function createConnectionFileUploads(baseDir: string, {
       index: 0, offset: 0, received_bytes: 0 };
   }
 
-  function noReusablePrimary() {
-    return new ConnectionFileUploadError(409, "upload_no_reusable_primary", "Choose the file again before adding its folder.");
+  function noReusablePrimary(message = "Choose the file again before adding its folder.") {
+    return new ConnectionFileUploadError(409, "upload_no_reusable_primary", message);
   }
 
   async function withReusablePrimary<T>(source: ConnectionUploadOwner, directoryField: string,
     accepts: (file: ConnectionUploadFile) => boolean, buildBundle: (fields: unknown, directory: string) => string,
-    stillOwned: () => Promise<boolean>, work: (primary: ReusedPrimary) => Promise<T>) {
+    stillOwned: () => Promise<boolean>, expectedBase: string | undefined, work: (primary: ReusedPrimary) => Promise<T>) {
     const [candidate] = history(await observeClaims(source));
     if (!candidate) throw noReusablePrimary();
+    if (!expectedBase) throw noReusablePrimary();
+    if (expectedBase !== candidate.id) throw selectionConflict();
     return lockUpload(candidate.id, async () => {
       const [latest] = history(await sourceUploads(source));
-      if (!latest || latest.id !== candidate.id || latest.state !== "opened" || !latest.sealed) throw noReusablePrimary();
+      if (!latest || latest.id !== candidate.id) throw selectionConflict();
+      if (latest.state !== "opened" || !latest.sealed) throw noReusablePrimary();
       const name = project(latest).primary_name;
       if (!name || !safeConnectionUploadPath(name) || name.includes("/")) throw noReusablePrimary();
       const path = join(publishedDir(latest.id), name);
@@ -453,7 +492,7 @@ export function createConnectionFileUploads(baseDir: string, {
         }
       };
       if (!await stillOwned()) throw new ConnectionFileUploadError(404, "upload_source_not_found", "This source is unavailable for uploads.");
-      return work({ file, path, seal });
+      return work({ file, path, seal, baseId: latest.id, backupId: latest.backupId ?? latest.id });
     }, true);
   }
 
@@ -526,7 +565,7 @@ export function createConnectionFileUploads(baseDir: string, {
 
     async beginWithSavedPrimary(source: ConnectionUploadOwner, selection: { count: number; total: number } | { archive: ConnectionUploadFile },
       directoryField: string, accepts: (file: ConnectionUploadFile) => boolean,
-      buildBundle: (fields: unknown, directory: string) => string, stillOwned: () => Promise<boolean>) {
+      buildBundle: (fields: unknown, directory: string) => string, stillOwned: () => Promise<boolean>, expectedBase?: string) {
       if ("count" in selection) {
         if (selection.count > CONNECTION_UPLOAD_MAX_FILES) {
           throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
@@ -535,7 +574,7 @@ export function createConnectionFileUploads(baseDir: string, {
           throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the folder that goes with this file.");
         }
       }
-      return withReusablePrimary(source, directoryField, accepts, buildBundle, stillOwned, (primary) => {
+      return withReusablePrimary(source, directoryField, accepts, buildBundle, stillOwned, expectedBase, (primary) => {
         const total = "count" in selection ? selection.total : selection.archive.size;
         validateTotal(total);
         validateTotal(total + primary.file.size);
@@ -701,7 +740,10 @@ export function createConnectionFileUploads(baseDir: string, {
           publishedBytes += file.size;
           const target = join(preparation, file.path);
           await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-          await link(path, target);
+          await linkOrCopyPrimary(path, target, () => locked("disk-reservation", async () => {
+            await reserve(file.size, id);
+            await copyFile(path, target);
+          }));
         }
         if (archive) {
           try {
@@ -762,7 +804,7 @@ export function createConnectionFileUploads(baseDir: string, {
       });
     },
 
-    async snapshot(source: ConnectionUploadOwner) {
+    async snapshot(source: ConnectionUploadOwner, runId?: string) {
       const uploads = await observeClaims(source);
       const [newest] = uploads;
       const [current, ...earlier] = history(uploads);
@@ -772,7 +814,9 @@ export function createConnectionFileUploads(baseDir: string, {
         sharedPrimaryBytes(uploads),
       ]);
       const byId = new Map(projects.map((receipt) => [receipt.id, receipt]));
+      const runUpload = runId ? uploads.find((upload) => upload.runId === runId) : undefined;
       return {
+        ...(runId && { run_upload: runUpload ? byId.get(runUpload.id) ?? null : null }),
         upload: active ? byId.get(active.id) ?? null : null,
         current: current ? byId.get(current.id) ?? null : null,
         earlier: earlier.map((entry) => byId.get(entry.id)!),

@@ -28,16 +28,21 @@ export const routeScenes = [
   defineScene({
     id: "source-file-upload-setup",
     title: "Choose the file for an import",
-    pages: [{ expect: "example.cabinet", also: ["Cabinet archive file", "Import"], absent: ["Choose the folder", "No file chosen"],
-      name: "file-upload-setup", path: cabinetPath + "&import_step=file",
-      file: { name: "example.cabinet", mimeType: "application/octet-stream", text: "A small scene archive" } }],
+    pages: [
+      { name: "keys", path: cabinetPath, expect: "Archive passphrase", also: ["Step 1", "Next"] },
+      { name: "instructions", path: cabinetPath + "&import_step=instructions-0", expect: "Export an archive from Cabinet", also: ["Step 2", "Back"] },
+      { name: "before-file", path: cabinetPath + "&import_step=file", expect: "Choose the file first.", also: ["Choose a file"] },
+      { expect: "example.cabinet", also: ["Cabinet archive file", "Choose another file", "Import"], absent: ["Choose the folder", "No file chosen"],
+        name: "file-upload-setup", path: cabinetPath + "&import_step=file",
+        file: { name: "example.cabinet", mimeType: "application/octet-stream", text: "A small scene archive" } },
+    ],
     steps: [{ as: "import", draft: "cabinet" }],
   }),
   defineScene({
     id: "source-file-upload-transfer",
     title: "Resume a file transfer with its saved progress",
     pages: [
-      { name: "interrupted", path: cabinetPath, expect: "The upload stopped", file: cabinetFile },
+      { name: "interrupted", path: cabinetPath, expect: "The upload of example.cabinet stopped", file: cabinetFile },
       { name: "uploading", path: cabinetPath, expect: "Uploading", also: ["Stop for now"], file: cabinetFile, press: "Go on",
         holdFileChunk: { "upload-detail-passphrase": cabinetDetails.passphrase, "upload-detail-code": cabinetDetails.code } },
     ],
@@ -46,24 +51,26 @@ export const routeScenes = [
   defineScene({
     id: "source-file-upload-reading",
     title: "Wait for a sync to read a saved file",
-    pages: [{ name: "reading", path: cabinetPath, expect: "Adding your data", absent: ["No file chosen", "Choose a folder"] }],
+    pages: [{ name: "reading", path: cabinetPath, expect: "Adding your data", absent: ["No file chosen", "Choose the folder"] }],
     steps: [cabinetDraft, cabinetSaved, { run: "import", via: "setup", script: { messages: [{ type: "_hold" }] } }],
   }),
   defineScene({
     id: "source-file-upload-correct-details",
     title: "Correct the details for a file without uploading again",
-    pages: [{ name: "wrong-details", path: cabinetPath, expect: "Try again", also: ["example.cabinet"], absent: ["No file chosen", "Choose a folder"] }],
+    pages: [{ name: "wrong-details", path: cabinetPath, expect: "Try again", also: ["example.cabinet"], absent: ["No file chosen", "Choose the folder"] }],
     steps: [cabinetDraft, cabinetSaved, { run: "import", via: "owner", script: { messages: [{ type: "SKIP_RESULT", reason: "file_details_invalid", stream: "documents", message: "The saved file details were refused." }, done(0)] } }],
   }),
   defineScene({
     id: "source-file-upload-result",
     title: "See what was copied and choose a newer file",
     pages: [
-      { name: "copied", path: cabinetPath, expect: "Import finished. 1 record saved.", also: ["See your Cabinet data"] },
+      { name: "copied", path: cabinetPath, expect: "Import finished. 1 record saved.", also: ["See your Cabinet data", "Add extra documents"] },
+      { name: "folder-row", path: "/data-sources/{conn:import}", expect: "Add extra documents" },
       { name: "replacement", path: cabinetSourcePath, expect: "january.cabinet", actions: [
         { role: "button", name: "Import a newer file" },
         { fill: "Archive passphrase", text: cabinetDetails.passphrase },
         { fill: "Recovery code", text: cabinetDetails.code },
+        { role: "button", name: "Next" },
         { role: "button", name: "Next" },
       ], file: { ...cabinetFile, name: "january.cabinet" } },
     ],
@@ -72,14 +79,14 @@ export const routeScenes = [
   defineScene({
     id: "source-file-upload-paused",
     title: "Save a file while its source is paused",
-    pages: [{ name: "paused", path: cabinetSourcePath, expect: "Your files are uploaded. Cabinet is paused", also: ["Open Cabinet", "Delete this upload"], absent: ["No file chosen", "Choose a folder"] }],
+    pages: [{ name: "paused", path: cabinetSourcePath, expect: "Your files are uploaded. Cabinet is paused", also: ["Open Cabinet", "Delete this upload"], absent: ["No file chosen", "Choose the folder"] }],
     steps: [cabinetDraft, cabinetSaved, openedCabinet, { owner: "pause", on: "import" }, cabinetSaved],
   }),
   defineScene({
     id: "source-file-upload-history",
     title: "See, restore, and remove earlier files",
     pages: [
-      { name: "earlier", path: cabinetSourcePath, expect: "Imported: latest.cabinet", also: ["Earlier files", "example.cabinet", "update.cabinet", "The uploaded files take"], absent: ["Choose a folder"] },
+      { name: "earlier", path: cabinetSourcePath, expect: "Imported: latest.cabinet", also: ["Earlier files", "example.cabinet", "update.cabinet", "The uploaded files take", "Add extra documents"] },
       { name: "restored", path: cabinetSourcePath, expect: "Imported: example.cabinet", also: ["Earlier files", "latest.cabinet", "The uploaded files take 68 B on your server."],
         changesWorld: true, actions: [{ role: "button", name: "Use these again · example.cabinet" }, { role: "button", name: "Remove · update.cabinet" }] },
     ],
@@ -90,7 +97,7 @@ export const routeScenes = [
   defineScene({
     id: "source-file-upload-retry",
     title: "Try a stopped sync again with the saved files",
-    pages: [{ name: "retry", path: cabinetSourcePath, expect: "The import stopped before it finished. Your files are saved.", also: ["Try again"], absent: ["Choose a folder"] }],
+    pages: [{ name: "retry", path: cabinetSourcePath, expect: "The import stopped before it finished. Your files are saved.", also: ["Try again"], absent: ["Choose the folder"] }],
     steps: [cabinetDraft, cabinetSaved, { run: "import", via: "owner", script: { messages: [failedDone("upstream_unavailable", "The source was temporarily unavailable.", 0, true)] } }],
   }),
   defineScene({

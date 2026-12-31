@@ -25,13 +25,14 @@ import { accountCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
 import { useCopyAddress } from "../../use-copy-address.ts";
 import { fileUploadCopy, numberOfFolderFiles } from "./file-upload-copy.ts";
 import { listImportFolder, readOnlyDirectoryPicker } from "./import-folder.ts";
-import { type ImportStep, importMethods, importStepParam, savedFileDate } from "./import-journey.ts";
+import { type ImportStep, importMethods, importStepParam, readImportStep, savedFileDate } from "./import-journey.ts";
+import styles from "./import-journey.module.css";
 import { type Upload, type UploadChoice, useConnectionFileUpload } from "./use-connection-file-upload.ts";
 
 type Setup = NonNullable<StaticSecretSetup["file_upload"]>;
 type Method = Setup["acquisition_methods"][number];
 type FolderChoice = { phase: "waiting" | "counting"; count: number };
-const ONE_MINUTE = 60_000;
+const SECONDS_PER_MINUTE = 60;
 const subscribeToBrowserCapabilities = () => () => undefined;
 const supportsDirectoryPicker = () => Boolean(readOnlyDirectoryPicker());
 const supportsFolderInput = () => "webkitdirectory" in document.createElement("input");
@@ -75,24 +76,38 @@ function containsFolder(upload: Upload | null) {
   return Boolean(upload?.folder || upload?.files.some(({ archive, path }) => archive || path.includes("/")));
 }
 
-function UploadResult({ receipt, source, sourceHref }: { receipt: Upload; source: string; sourceHref: string }) {
+function UploadResult({ receipt, source, sourceHref, primaryAction }: {
+  receipt: Upload; source: string; sourceHref: string; primaryAction: boolean;
+}) {
+  const files = numberOfFolderFiles(receipt);
   const folder = containsFolder(receipt);
+  const details = folder && files !== null
+    ? countWords(files, { one: "file", other: "files" }, DEFAULT_LANGUAGE) + " added."
+    : !folder && receipt.records_copied !== undefined
+      ? countWords(receipt.records_copied, { one: "record", other: "records" }, DEFAULT_LANGUAGE) + " saved."
+      : null;
+  const tone = primaryAction && folder ? "filled" : "outlined";
   return (
     <section className="rr-g-stack" aria-label="Import result">
-      <p><strong>{!folder && receipt.records_copied !== undefined
-        ? "Import finished. " + countWords(receipt.records_copied, { one: "record", other: "records" }, DEFAULT_LANGUAGE) + " saved."
-        : "Import finished."}</strong></p>
-      <p>{folder ? "The files on your phone haven’t changed." : "The backup on your phone hasn’t changed."}</p>
-      <div><a className={buttonClass()} href={sourceHref}>See your {source} data</a></div>
+      <p><strong>Import finished.{details ? " " + details : ""}</strong></p>
+      <p>Your original files haven’t changed.</p>
+      <div><a className={buttonClass({ tone })} data-tone={tone} href={sourceHref}>See your {source} data</a></div>
     </section>
   );
+}
+
+function StepHeading({ label, number }: { label: string; number?: number }) {
+  return <div>
+    {number !== undefined ? <p className="rr-g-second">Step {number}</p> : null}
+    <h2 className={styles.heading}>{label}</h2>
+  </div>;
 }
 
 function ComputerInstructions({ method, address, share, back }: { method: Method; address: string; share: boolean; back: () => void }) {
   const copy = useCopyAddress(address);
   return (
     <section className="rr-g-stack">
-      <h2 className="font-medium">Use a computer</h2>
+      <StepHeading label="Use a computer" />
       <Paragraphs text={method.detail} />
       <MethodLink method={method} />
       <p>On the computer, open this address, sign in and choose the copied folder.</p>
@@ -139,7 +154,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const [file, setFile] = useState<File | null>(null);
   const [filePickerKey, setFilePickerKey] = useState(0);
   const [folderChoice, setFolderChoice] = useState<FolderChoice | null>(null);
-  const [minutes, setMinutes] = useState(0);
+  const [waitSeconds, setWaitSeconds] = useState(0);
   const [directoryPickerRefused, setDirectoryPickerRefused] = useState(false);
   const hasDirectoryPicker = useSyncExternalStore(subscribeToBrowserCapabilities, supportsDirectoryPicker, assumeNoDirectoryPickerOnServer);
   const canPickFolder = useSyncExternalStore(subscribeToBrowserCapabilities, supportsFolderInput, assumeFileInputOnServer);
@@ -150,6 +165,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const [correctCurrent, setCorrectCurrent] = useState(false);
   const [confirmedKey, setConfirmedKey] = useState(false);
   const chooser = useRef<AbortController | null>(null);
+  const folderBase = useRef<string | undefined>(undefined);
   const folderInput = "connection-upload-folder";
 
   useEffect(() => () => chooser.current?.abort(), []);
@@ -158,9 +174,26 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   useEffect(() => {
     if (!waitingOnBrowser) return;
     const start = Date.now();
-    const timer = window.setInterval(() => setMinutes(Math.floor((Date.now() - start) / ONE_MINUTE)), ONE_MINUTE);
+    const timer = window.setInterval(() => setWaitSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, [waitingOnBrowser]);
+
+  useEffect(() => {
+    function followHistory() {
+      const address = new URL(window.location.href);
+      if (transfer.connection && !address.searchParams.has("connection_id")) {
+        address.searchParams.set("connection_id", transfer.connection);
+        address.searchParams.set("draft_retry", "1");
+        window.history.replaceState(window.history.state, "", address);
+      }
+      setStep(readImportStep(address.searchParams.get("import_step") ?? undefined));
+    }
+    window.addEventListener("popstate", followHistory);
+    return () => window.removeEventListener("popstate", followHistory);
+  }, [transfer.connection]);
+
+  const minutes = Math.floor(waitSeconds / SECONDS_PER_MINUTE);
+  const waitClock = minutes + ":" + String(waitSeconds % SECONDS_PER_MINUTE).padStart(2, "0");
 
   const methods = importMethods(setup.acquisition_methods);
   const folderLabel = methods.folder?.label ?? fileUploadCopy.folderLabel;
@@ -202,12 +235,15 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const receiptSize = upload?.folder?.total_bytes ??
     upload?.files.slice(upload.reused_primary ? 1 : 0).reduce((sum, entry) => sum + entry.size, 0) ?? 0;
 
-  function goTo(next: ImportStep | null) {
+  function goTo(next: ImportStep | null, replace = false) {
     setStep(next);
     const address = new URL(window.location.href);
     if (next === null) address.searchParams.delete("import_step");
     else address.searchParams.set("import_step", importStepParam(next));
-    window.history.replaceState(window.history.state, "", address);
+    address.searchParams.delete("import_run");
+    if (address.href === window.location.href) return;
+    if (replace) window.history.replaceState(window.history.state, "", address);
+    else window.history.pushState(window.history.state, "", address);
   }
 
   function valueChange(name: string, value: string) {
@@ -259,9 +295,9 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     if (!useSavedPrimary && (!file || !fileAllowed || !haveDetails)) return;
     const choices = useSavedPrimary || !file ? files : [{ file }, ...files];
     if (step !== "folder") goTo("folder");
-    void transfer.submit(choices, useSavedPrimary ? null : fieldValues(), upload).then((saved) => {
+    void transfer.submit(choices, useSavedPrimary ? null : fieldValues(), upload, folderBase.current).then((saved) => {
       clearAfterSaving(saved);
-      if (saved) goTo(null);
+      if (saved) goTo(null, true);
     });
   }
 
@@ -283,6 +319,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   async function chooseDirectory() {
     const pick = readOnlyDirectoryPicker();
     if (!pick) return;
+    folderBase.current = current?.id;
     const abort = new AbortController();
     chooser.current?.abort();
     chooser.current = abort;
@@ -326,7 +363,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             </section>
           ))}
           {showZip ? <FilePicker accept=".zip" buttonLabel="Choose a ZIP" clearOnOpen disabled={!useSavedPrimary && (!fileAllowed || !haveDetails)}
-            id="connection-upload-zip" onFilesChange={(files) => {
+            id="connection-upload-zip" onOpen={() => { folderBase.current = current?.id; }} onFilesChange={(files) => {
               const zip = files[0];
               if (zip) startFolder([{ file: zip, archive: true }]);
             }} showNames={false} /> : null}
@@ -335,15 +372,18 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     );
   }
 
-  function fileChooser() {
+  function fileChooser(inFolder = false) {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const date = file && savedFileDate(file.lastModified, Date.now(), zone);
     const extensions = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(", ");
     return (
       <>
-        {file && fileAllowed ? <p className="[overflow-wrap:anywhere]">✓ {file.name} · {formatBytes(file.size)}
-          {date ? " · saved " + date.summary : ""}</p> : null}
-        <FilePicker buttonLabel={file ? "Choose another file" : "Choose a file"} clearOnOpen id="connection-upload-file"
+        {file && fileAllowed ? <div>
+          <p className="[overflow-wrap:anywhere]"><strong>{file.name}</strong></p>
+          <p className="rr-g-second">{formatBytes(file.size)}{date ? " · saved " + date.summary : ""}</p>
+        </div> : null}
+        <FilePicker buttonLabel={file && fileAllowed ? "Choose another file" : "Choose a file"}
+          buttonTone={file && fileAllowed ? "link" : inFolder ? "outlined" : "filled"} clearOnOpen id="connection-upload-file"
           key={filePickerKey} onFilesChange={(files) => setFile(files[0] ?? null)} showNames={false} />
         {date?.older && fileAllowed ? <p>This file was saved on {date.older}. Choose a newer one if there is one.</p> : null}
         {file && !fileAllowed ? <p role="alert">This isn’t the {setup.label}.{extensions ? " Choose a file named or ending in " + extensions + "." : ""}</p> : null}
@@ -366,6 +406,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
 
   const showFinished = !replacing && !staged && !folderChoice && current?.finished_at !== undefined;
   const currentFolderCount = current ? numberOfFolderFiles(current) : null;
+  const earlier = transfer.earlier.filter((entry) => !current?.backup_id || (entry.backup_id ?? entry.id) !== current.backup_id);
 
   const correctionLink = earlierRefused && !folderChoice ? (
     <div><Button onClick={() => setCorrectCurrent(true)} tone="outlined">Correct details for {current.primary_name}</Button></div>
@@ -384,11 +425,11 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
         </section>
       ) : null}
       {!transfer.busy && !folderChoice && transfer.storedBytes > 0 ? <p className="rr-g-second">The uploaded files take {formatBytes(transfer.storedBytes)} on your server.</p> : null}
-      {!transfer.busy && !folderChoice && transfer.earlier.length > 0 ? (
+      {!transfer.busy && !folderChoice && earlier.length > 0 ? (
         <section className="rr-g-stack" aria-labelledby="earlier-source-files">
           <h2 className="font-medium" id="earlier-source-files">Earlier files</h2>
           <ul className="rr-g-stack">
-            {transfer.earlier.map((entry) => (
+            {earlier.map((entry) => (
               <li key={entry.id}>
                 <Row name={entry.primary_name} second={<><Timestamp mode="absolute" precision="date" value={entry.saved_at} /> · {formatBytes(entry.stored_bytes ?? 0)}</>}>
                   <div className="rr-g-form__submit">
@@ -409,6 +450,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       <div><Button onClick={transfer.retryLoad} tone="outlined">Try again</Button></div></section>;
   } else if (transfer.loading) {
     return <p role="status">Checking for an unfinished upload…</p>;
+  } else if (transfer.starting) {
+    return <p role="status">Starting the import…</p>;
   } else if (confirmDelete) {
     return (
       <section aria-label="Delete this upload" className="rr-g-stack">
@@ -423,7 +466,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   } else if (inProgress || transfer.saving) {
     return (
       <section aria-live="polite" className="rr-g-stack">
-        {folderIntent || folderUpload ? <h2 className="font-medium">{folderLabel}</h2> : null}
+        {folderIntent || folderUpload ? <StepHeading label={folderLabel} /> : null}
         {transfer.checking ? <p>Checking the files…{upload?.folder ? " " + formatCount(transfer.checkedFiles, DEFAULT_LANGUAGE) + " of " +
           formatCount(upload.folder.file_count, DEFAULT_LANGUAGE) : ""}</p> : null}
         {transfer.sending ? (
@@ -443,10 +486,9 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       <section aria-live="polite" className="rr-g-stack">
         {ready.waiting_for_sign_in && ready.run_id ? (
           <>
-            <p className="rr-g-second">Step {fileStepNumber + 1} of {fileStepNumber + 1}</p>
-            <h2 className="font-medium">Sign in to {source}</h2>
-            <p>Your file is uploaded. {source} now needs your sign-in.</p>
-            <div><a className={buttonClass({ size: "large", tone: "filled" })} href={"/sync-history/" + encodeURIComponent(ready.run_id) + "/stream"}>Continue</a></div>
+            <StepHeading label={"Sign in to " + source} {...(!containsFolder(ready) && { number: fileStepNumber + 1 })} />
+            <p>{containsFolder(ready) ? fileUploadCopy.uploaded : "Your file is uploaded."} {source} now needs your sign-in.</p>
+            <div><a className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(ready.run_id)}/stream`}>Continue</a></div>
           </>
         ) : ready.run_id ? (
           <>
@@ -456,7 +498,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
         ) : (
           <>
             <p>{transfer.paused ? fileUploadCopy.uploaded + " " + source + " is paused. Resume it to import them." : fileUploadCopy.uploaded}</p>
-            {transfer.paused || transfer.otherSync ? <div><a className={buttonClass()} href={sourceHref}>Open {source}</a></div>
+            {transfer.paused ? <div><a className={buttonClass()} href={sourceHref}>Open {source}</a></div>
               : <div><Button disabled={transfer.busy} onClick={() => void transfer.syncSaved(ready)} size="large">Import now</Button></div>}
             {transfer.error ? <p role="alert">{transfer.error}</p> : null}
             {!transfer.paused && ready.id !== current?.id ? <div><Button onClick={() => setConfirmDelete(true)} tone="link">Delete this upload</Button></div> : null}
@@ -465,12 +507,12 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       </section>
     );
   } else if (computerStep && transfer.connection) {
-    const sharePath = "/connect/static-secret/" + encodeURIComponent(connectorId) +
-      "?connection_id=" + encodeURIComponent(transfer.connection) + "&import_step=folder";
+    const sharePath = `/connect/static-secret/${encodeURIComponent(connectorId)}?connection_id=${encodeURIComponent(transfer.connection)}&import_step=folder`;
     const address = typeof window === "undefined" ? sharePath : new URL(sharePath, window.location.origin).href;
     return <ComputerInstructions address={address} back={() => goTo("folder")} method={computerStep}
       share={typeof navigator !== "undefined" && typeof navigator.share === "function"} />;
   } else if ((wrongDetails || state === "complete") && !replacing) {
+    const savedDetails = !wrongDetails && Boolean(correction?.reused_primary || correction?.backup_id);
     const label = primary?.label;
     return (
       <section className="rr-g-stack">
@@ -480,8 +522,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             <p>The file is uploaded already. {singleField ? "Check your " + label?.toLowerCase() + " and try again." : "Check them and try again."}</p>
           </>
         ) : <p>{fileUploadCopy.uploaded}</p>}
-        <UploadFields fields={fields} values={values} change={valueChange} />
-        <div><Button disabled={!haveDetails || transfer.busy} onClick={() => void transfer.submit([], fieldValues(), correction).then((saved) => {
+        {savedDetails ? null : <UploadFields fields={fields} values={values} change={valueChange} />}
+        <div><Button disabled={(!savedDetails && !haveDetails) || transfer.busy} onClick={() => void transfer.submit([], savedDetails ? null : fieldValues(), correction).then((saved) => {
           clearAfterSaving(saved);
           if (saved) setCorrectCurrent(false);
         })}
@@ -511,12 +553,12 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       <div className="rr-g-stack">
         {transfer.error ? <p role="alert" className="[overflow-wrap:anywhere]">{transfer.error}</p> : null}
         {state === "invalid" ? <p>These files couldn’t be saved. Choose them again.</p> : null}
-        {showFinished && current ? <UploadResult receipt={current} source={source} sourceHref={sourceHref} /> : null}
+        {showFinished && current ? <UploadResult primaryAction={false} receipt={current} source={source} sourceHref={sourceHref} /> : null}
         {correctionLink}
         <section className="rr-g-stack" aria-label={folderLabel}>
           <div hidden={Boolean(folderChoice)}>
             <div className="rr-g-stack">
-              <h2 className="font-medium">{folderLabel}</h2>
+              <StepHeading label={folderLabel} />
               {stopped ? (
                 <>
                   <p>The upload stopped. {formatBytes(receiptProgress)} of {formatBytes(receiptSize)} is saved.</p>
@@ -534,7 +576,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
               {!useSavedPrimary ? (
                 <>
                   <p>Choose {fallbackPrimary} again, then the folder. Your earlier import stays available.</p>
-                  {fileChooser()}
+                  {fileChooser(true)}
                   <UploadFields fields={fields} values={values} change={valueChange} />
                 </>
               ) : null}
@@ -544,11 +586,12 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
               ) : canCount ? (
                 <div><Button disabled={checking} onClick={() => void chooseDirectory()} size="large">Choose the folder</Button></div>
               ) : canPickFolder ? (
-                <FilePicker buttonLabel="Choose the folder" clearOnOpen directory disabled={checking} id={folderInput}
+                <FilePicker buttonLabel="Choose the folder" buttonTone="filled" clearOnOpen directory disabled={checking} id={folderInput}
                   onCancel={() => setFolderChoice(null)} onFilesChange={nativeFolder}
                   onOpen={() => {
+                    folderBase.current = current?.id;
                     setFolderError(null);
-                    setMinutes(0);
+                    setWaitSeconds(0);
                     setFolderChoice({ phase: "waiting", count: 0 });
                   }} showNames={false} />
               ) : null}
@@ -567,18 +610,20 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
           </div>
           {folderChoice ? (
             <div className="rr-g-stack" aria-live="polite">
-              <h2 className="font-medium">{folderLabel}</h2>
+              <StepHeading label={folderLabel} />
               {folderChoice.phase === "counting" ? (
                 <>
-                  <p>Looking through the folder… {countWords(folderChoice.count, { one: "file", other: "files" }, DEFAULT_LANGUAGE)} found so far</p>
+                  <p>Looking through the folder…{folderChoice.count > 0
+                    ? " " + countWords(folderChoice.count, { one: "file", other: "files" }, DEFAULT_LANGUAGE) + " found so far" : null}</p>
                   <p>{fileUploadCopy.keepFolderOpen}</p>
                   <div><Button onClick={stopCounting} tone="outlined">Stop for now</Button></div>
                 </>
               ) : (
                 <>
-                  <p>{canCount ? "Waiting for your browser to open the folder…" : "Waiting for your browser to open the folder… " + minutes + " min so far"}</p>
+                  <p>Waiting for your browser to open the folder…</p>
+                  {!canCount ? <p aria-live="off" role="timer">{waitClock} so far</p> : null}
                   {!canCount ? <p>{minutes >= 40
-                    ? "This is taking longer than usual. You can keep waiting, or use a computer. Your first import is already saved."
+                    ? "This is taking longer than usual. " + (computer ? "You can keep waiting, or use a computer. " : "You can keep waiting. ") + "Your first import is already saved."
                     : "Half an hour is normal for thousands of files. Keep this page open and the screen on. Your first import is already saved."}</p> : null}
                   {minutes >= 40 && computer ? <div><Button onClick={() => { stopCounting(); goTo("computer"); }} tone="outlined">{computer.label}</Button></div> : null}
                   <div><Button onClick={stopCounting} tone="outlined">Do this later</Button></div>
@@ -595,7 +640,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       <div className="rr-g-stack">
         {transfer.error ? <p role="alert" className="[overflow-wrap:anywhere]">{transfer.error}</p> : null}
         {state === "invalid" ? <p>These files couldn’t be saved. Choose them again.</p> : null}
-        {showFinished && current ? <UploadResult receipt={current} source={source} sourceHref={sourceHref} /> : null}
+        {showFinished && current ? <UploadResult primaryAction receipt={current} source={source} sourceHref={sourceHref} /> : null}
         {correctionLink}
         {showCapture || (staged && !folderUpload) ? (
           <>
@@ -608,8 +653,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             ) : null}
             {keyStep && primary ? (
               <section className="rr-g-stack">
-                <p className="rr-g-second">Step 1</p>
-                <h2 className="font-medium">{primary.label}</h2>
+                <StepHeading label={primary.label} number={1} />
                 {fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />)}
                 <UploadFields fields={fields} values={values} change={valueChange} />
                 <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>
@@ -619,8 +663,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
               </section>
             ) : selectedMethod && typeof formStep === "number" ? (
               <section className="rr-g-stack">
-                <p className="rr-g-second">Step {formStep + Number(Boolean(primary)) + 1}</p>
-                <h2 className="font-medium">{selectedMethod.label}</h2>
+                <StepHeading label={selectedMethod.label} number={formStep + Number(Boolean(primary)) + 1} />
                 <Paragraphs text={selectedMethod.detail} />
                 <MethodLink method={selectedMethod} />
                 <div className="rr-g-form__submit">
@@ -635,13 +678,11 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                 <form className="rr-g-form" onSubmit={submitFile}>
                   {state === "uploading" ? (
                     <>
-                      <p>The upload stopped. {formatBytes(receiptProgress)} of {formatBytes(receiptSize)} is saved. Choose the same file again to go on.</p>
-                      {upload?.primary_name ? <p className="[overflow-wrap:anywhere]">Unfinished upload: {upload.primary_name}, {formatBytes(receiptProgress)} of {formatBytes(receiptSize)} saved</p> : null}
+                      <p className="[overflow-wrap:anywhere]">The upload of {upload?.primary_name ?? "this file"} stopped. {formatBytes(receiptProgress)} of {formatBytes(receiptSize)} is saved. Choose the same file again to go on.</p>
                     </>
                   ) : (
                     <>
-                      <p className="rr-g-second">Step {fileStepNumber}</p>
-                      <h2 className="font-medium">{setup.label}</h2>
+                      <StepHeading label={setup.label} number={fileStepNumber} />
                       <Paragraphs text={setup.help_text} />
                     </>
                   )}
@@ -652,7 +693,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                       <UploadFields fields={fields} values={values} change={valueChange} />
                     </>
                   ) : null}
-                  <div><Button disabled={!fileAllowed || !haveDetails || transfer.busy} size="large" type="submit">{state === "uploading" && fileAllowed ? "Go on" : "Import"}</Button></div>
+                  <div><Button disabled={!fileAllowed || !haveDetails || transfer.busy} size="large" tone={fileAllowed ? "filled" : "outlined"} type="submit">{state === "uploading" && fileAllowed ? "Go on" : "Import"}</Button></div>
                   {!file ? <p className="rr-g-second">{fileUploadCopy.chooseFile}</p> : null}
                 </form>
                 {staged ? <div><Button onClick={() => setConfirmDelete(true)} tone="link">Delete this upload</Button></div> : null}

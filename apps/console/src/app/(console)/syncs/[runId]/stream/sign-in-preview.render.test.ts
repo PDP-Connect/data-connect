@@ -97,6 +97,22 @@ test("the button that ends a step follows the step’s kind, not the service", a
   await render(null);
 });
 
+test("a browser guide renders separate paragraphs and leaves the done button available when folded", async () => {
+  const instructions = ["Open the source on your phone.", "Type the code from the page.", "Come back here."];
+  await render(React.createElement(StreamSurface, { connector: flowPreview.connector, interactionId: "guide-step",
+    interactionKind: "manual_action", interactionMessage: instructions.join(" "), interactionRequiresResponse: true,
+    pollForResolution: false, previewState: "browser-step", runId: "practice-run" }));
+  const panel = dom.window.document.querySelector('form[aria-label="Finish signing in"]');
+  assert.ok(panel);
+  assert.deepEqual([...panel.querySelectorAll("p")].map((paragraph) => paragraph.textContent), instructions);
+  assert.doesNotMatch(panel.textContent ?? "", /Enter the security code/);
+  await React.act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="Hide steps"]')?.click());
+  assert.ok(panel.querySelector('button[aria-label="Show steps"]'));
+  assert.equal(panel.querySelector('button[type="submit"]')?.textContent, "I’ve done this");
+  assert.doesNotMatch(panel.textContent ?? "", /Type the code from the page/);
+  await render(null);
+});
+
 test("the shared heading counts sign-in steps only before confirmation and copying", async () => {
   const views = [
     React.createElement(LaunchPresentation, { connectorId: "northwind", displayName: "Northwind", onRetry() {}, state: { starting: true, networkLost: false, error: null } }),

@@ -2264,3 +2264,22 @@ test("an optional extra is added or changed on the source's page, never called a
     assert.match(dom.window.document.body.textContent ?? "", /Your records and sign-in are kept while it runs\./);
   }
 });
+
+test("an unfinished import folder has a link beside the records", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const capture = { fields: [{ name: "key", label: "Key", type: "password", secret: true, required: true, env: ["INVENTED_KEY"] }],
+    kind: "secret_bundle", label: "Archive", required: false };
+  const manifest = { ...base.manifest, setup: { credential_capture: capture } } as typeof base.manifest;
+  for (const folder of [undefined, { label: "Add attachments", unfinished: { received: 3, total: 8 } }]) {
+    const model = { ...base, manifest, optionalExtra: { label: capture.label, saved: true, ...(folder && { folder }) } };
+    const dom = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null })));
+    const row = dom.window.document.querySelector('a[href*="import_step=folder"]');
+    assert.equal(Boolean(row), Boolean(folder));
+    if (row) {
+      assert.match(row.textContent ?? "", /Add attachments.*Unfinished upload: 3 B of 8 B saved/);
+      const manage = [...dom.window.document.querySelectorAll("h2, h3")].find((heading) => heading.textContent === "Manage");
+      assert.ok(manage && (row.compareDocumentPosition(manage) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING));
+    }
+  }
+});

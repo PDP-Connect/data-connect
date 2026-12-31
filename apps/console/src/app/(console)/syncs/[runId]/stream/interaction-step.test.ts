@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { interactionDoneLabel, interactionInstruction, interactionStepLabel } from "./interaction-step.ts";
+import { guidedBrowserInstructions, interactionDoneLabel, interactionInstruction, interactionStepLabel } from "./interaction-step.ts";
 
 test("the step comes from what the run is asking for", () => {
   assert.equal(interactionStepLabel("otp"), "Step 2 of 2: Enter the security code");
@@ -40,4 +40,15 @@ test("a plain sign-in step points at the page; any other browser step keeps the 
   assert.equal(interactionInstruction("manual_action", "Sign in, then pick the account to sync.", pointer), "Sign in, then pick the account to sync.");
   assert.equal(interactionInstruction("manual_action", "Enter the code Venmo sent to your phone, in the browser", pointer), "Enter the code Venmo sent to your phone, in the browser");
   assert.equal(interactionInstruction("otp", "Enter the code we sent", pointer), "Enter the code we sent");
+});
+
+test("multiple browser instructions keep the service title even when a sentence mentions a code", () => {
+  const message = "Open the app on your phone. Enter the code shown on the page. Return here.";
+  assert.deepEqual(guidedBrowserInstructions("manual_action", message), [
+    "Open the app on your phone.", "Enter the code shown on the page.", "Return here.",
+  ]);
+  assert.equal(interactionStepLabel("manual_action", message), false);
+  assert.equal(interactionDoneLabel("manual_action", message), "I’ve done this");
+  assert.equal(interactionStepLabel("otp", message), "Step 2 of 2: Enter the security code");
+  assert.equal(interactionStepLabel("manual_action", "Enter the code shown on the page."), "Step 2 of 2: Enter the security code");
 });

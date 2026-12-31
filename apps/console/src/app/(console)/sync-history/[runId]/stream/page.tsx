@@ -12,6 +12,7 @@ import {
   getStaticSecretSetupIfAny,
   getRunStatus,
   getRunTimeline,
+  getConnectionUploadForRun,
   listConnectorSummaries,
   type RunStatusEnvelope,
   type SpineEvent,
@@ -125,6 +126,7 @@ async function renderNoAssistanceSurface({
   runId,
   runStatus,
   credentialFields,
+  statusHref,
 }: {
   credentialFields: ReturnType<typeof projectCredentialInteraction>["fields"];
   connector: ConnectorContext | null;
@@ -133,8 +135,8 @@ async function renderNoAssistanceSurface({
   envelope: TimelineEnvelope;
   runId: string;
   runStatus: RunStatusEnvelope | null;
+  statusHref: string;
 }) {
-  const statusHref = setupStatusHref(connectorInstanceId, runId);
   const state = selectNoAssistanceStreamState({ runHandleStatus: runStatus?.status ?? null, terminalStatus: envelope.terminal_status });
   if (state === "ended") redirect(statusHref);
   if (currentAssistance?.ownerAction === "act_elsewhere" && currentAssistance.responseContract === "none") return <ExternalApprovalSurface connector={connector} message={currentAssistance.message} runId={runId} />;
@@ -208,7 +210,11 @@ export default async function RunInteractionStreamPage({
   });
   const connectorId = getConnectorIdFromTimeline(envelope.events);
   const connectorInstanceId = runStatus?.connector_instance_id ?? getConnectorInstanceIdFromTimeline(envelope.events);
-  const connector = await resolveConnectorContext(connectorId, connectorInstanceId);
+  const [connector, isFileImport] = await Promise.all([
+    resolveConnectorContext(connectorId, connectorInstanceId),
+    connectorId && connectorInstanceId ? getConnectionUploadForRun(connectorInstanceId, runId).catch(() => false) : false,
+  ]);
+  const statusHref = setupStatusHref(connectorInstanceId, runId, isFileImport ? connectorId ?? undefined : undefined);
   const connectorWithIcon = connector
     ? {
         ...connector,
@@ -237,6 +243,7 @@ export default async function RunInteractionStreamPage({
       envelope,
       runId,
       runStatus,
+      statusHref,
     });
   }
 
@@ -253,7 +260,7 @@ export default async function RunInteractionStreamPage({
       )}
       interactionRequiresResponse={streamableAssistance.responseContract === "response_required"}
       runId={runId}
-      statusHref={setupStatusHref(connectorInstanceId, runId)}
+      statusHref={statusHref}
     />
   );
 }
