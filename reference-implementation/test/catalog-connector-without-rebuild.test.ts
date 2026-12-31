@@ -141,6 +141,8 @@ rl.on('line', (line) => {
  */
 function assertOnlyDeclaredKnob(seen: Record<string, string>): void {
   assert.deepEqual(seen, {
+    // The server's file limit, so that a connector can name a larger file instead of sending it.
+    PDPP_BLOB_UPLOAD_MAX_BYTES: "2147483648",
     PDPP_CONNECTOR_ID: KEY,
     PDPP_CONNECTOR_INSTANCE_ID: "cin_catalog",
     PDPP_RS_URL: RS_URL,
