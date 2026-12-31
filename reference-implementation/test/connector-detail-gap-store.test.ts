@@ -2924,7 +2924,7 @@ test(
 
 // ─── `--reason=` extension: explicit named terminal-reason requeue ──────────
 //
-// Reproduces the Gmail cin_12407c1afb78d56848fe0b20 shape: a terminal
+// Reproduces the Gmail cin_885a4c5ca22a4afd945711aa shape: a terminal
 // `temporary_unavailable` attachments row with NO recorded last_error (37-117
 // silent retries), scoped alongside a `too_large` row that DOES carry a
 // durable size-vs-cap proof, on the SAME connector instance and stream. The
@@ -3506,7 +3506,7 @@ test(
 
 // ─── listTerminalGapsForConnector (§10-A unfillableAccounted read path) ───────
 //
-// Reproduces production `connector_detail_gaps` for cin_12407c1afb78d56848fe0b20
+// Reproduces production `connector_detail_gaps` for cin_885a4c5ca22a4afd945711aa
 // (Gmail): a `too_large` terminal row carrying a durable
 // `AttachmentTooLargeError`-shaped `last_error_json`, and a
 // `temporary_unavailable` terminal row with NO recorded error at all (37-117

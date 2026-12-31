@@ -67,7 +67,7 @@
  * connector-summary-read-model.ts), that throw propagates out of the WHOLE
  * `runBoundedSummaryEvidenceSweep` call -- `runAccelerationTranche` (the
  * ONLY path that reads the dirty-priority backlog) never runs AT ALL that
- * tick. Production, 2026-08-18: connection `cin_992b0c94cebeb3066ba42a6e`
+ * tick. Production, 2026-08-18: connection `cin_c9b1e2acd660e332ac5cb22f`
  * (Signal, 6,448 records, created 19:22:40, ZERO `spine_events` rows) had no
  * `connector_summary_evidence` row at all, so every walk page reaching it
  * threw `"Cannot publish connector list summary without canonical evidence"`
@@ -81,7 +81,7 @@
  * NO event_type filter, NO GROUP BY) -- hits the exact same unindexed
  * column. Proven directly against production (READ-ONLY): even with ZERO
  * matching rows, `EXPLAIN (ANALYZE, BUFFERS)` against this query for
- * `cin_992b0c94cebeb3066ba42a6e` still timed out at a 10-SECOND budget --
+ * `cin_c9b1e2acd660e332ac5cb22f` still timed out at a 10-SECOND budget --
  * an unindexed predicate cannot be pruned by absence of matches, so a
  * connection with NO spine history pays the SAME full-scan cost as one
  * with millions. The general index this file's other tests prove covers
@@ -367,7 +367,7 @@ test(
 test(
   "PER-CONNECTION REPAIR (Signal production shape): a connection with ZERO spine_events rows and no evidence row yet still creates its evidence within a tight deadline",
   withPostgres(async () => {
-    // Reproduces cin_992b0c94cebeb3066ba42a6e exactly: an active
+    // Reproduces cin_c9b1e2acd660e332ac5cb22f exactly: an active
     // connector_instances row, NO connector_summary_evidence row at all
     // (never observed), and NO spine_events rows whatsoever -- unlike
     // seedHealthyConnection, deliberately does NOT call emitSpineEvent.

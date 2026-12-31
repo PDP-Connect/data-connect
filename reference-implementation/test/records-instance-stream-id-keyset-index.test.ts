@@ -22,7 +22,7 @@
  *
  * So the planner fell back to `records_pkey`: already `id`-ordered (free
  * sort), then filtered every non-matching row away one at a time. Measured
- * READ-ONLY against production for `cin_12407c1afb78d56848fe0b20`/`messages`
+ * READ-ONLY against production for `cin_885a4c5ca22a4afd945711aa`/`messages`
  * (140,689 live rows in a 5.61M-row table): 27.4 SECONDS for 50 rows,
  * `Rows Removed by Filter: 3,031,420`.
  *

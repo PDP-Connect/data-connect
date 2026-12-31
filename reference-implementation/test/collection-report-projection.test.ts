@@ -196,7 +196,7 @@ test("declared checkpoint-window strategy with a measured boundary and committed
 // A connector that emits NO coverage fact for a manifest-declared required
 // stream must leave that stream `unknown`, never `complete`. This is the
 // runtime half of the apple_contacts fix (production connection
-// cin_d344ba53d6d95c7dd343393d): the connector withholds its DETAIL_COVERAGE on
+// cin_bdec2f6aff86505009582452): the connector withholds its DETAIL_COVERAGE on
 // an incremental run that enumerated nothing, and the projection must carry
 // that silence through as unproven rather than as "not owed".
 
@@ -1556,7 +1556,7 @@ test("carry-forward: an attempted-but-unresolved classifying fact cannot shadow 
 });
 
 test("carry-forward: a classifying fact with a committed checkpoint but NO measured boundary cannot shadow a stored fact that measured one (B7)", () => {
-  // Production shape (owner ledger 2026-08-22, cin_d344ba53d6d95c7dd343393d):
+  // Production shape (owner ledger 2026-08-22, cin_bdec2f6aff86505009582452):
   // an OLDER run measured `contacts` (considered: 1, covered: 1, checkpoint:
   // committed) via full_inventory. A LATER run re-attempted `contacts`,
   // committed the same checkpoint, but emitted no DETAIL_COVERAGE at all —

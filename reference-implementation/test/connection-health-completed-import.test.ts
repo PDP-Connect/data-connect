@@ -3,8 +3,8 @@
 
 // Proof-of-concept for `design-notes/source-state-truth-2026-08-18.md`.
 //
-// A finished one-time import (Google Maps Timeline Import: 299,248 records;
-// WhatsApp-brennan: 120,042 records) will never refresh again. Both are
+// A finished one-time import (Google Maps Timeline Import: 250,000 records;
+// WhatsApp chat import: 120,000 records) will never refresh again. Both are
 // `source_kind = 'manual'` with zero rows in `run_history`. Under the shipped
 // model they render "Not measured · Freshness has not been measured yet"
 // forever, because `isHealthyConditionSet` demands `Fresh === "true"` and a

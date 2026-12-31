@@ -4,7 +4,7 @@
 /**
  * Real-PostgreSQL counterpart to `connector-summary-stream-facts.test.js`'s
  * monotonic-guard and existing-row self-heal tests (Gmail
- * cin_12407c1afb78d56848fe0b20 runtime_evidence_missing defect,
+ * cin_885a4c5ca22a4afd945711aa runtime_evidence_missing defect,
  * tmp/gmail-recovery-acceptance-diagnosis-0717.md). Proves the SAME
  * behaviors the SQLite-host tests prove, but against the real Postgres
  * fold path (`createStreamFactsFoldStore()`'s Postgres branch in
@@ -320,7 +320,7 @@ test("real PostgreSQL: recovery-only interaction — genuine success -> recovery
 // corrupting event) would never be re-read by an ordinary incremental fold.
 // This seeds the row directly in that exact pre-fix shape on real Postgres
 // (bypassing the fold, writing the columns the way the live corrupted
-// cin_12407c1afb78d56848fe0b20 row was found in) and proves an ORDINARY
+// cin_885a4c5ca22a4afd945711aa row was found in) and proves an ORDINARY
 // reconcile call heals it via the `stream_facts_fold_version` invalidation
 // lever — no Gmail-specific code path.
 test("real PostgreSQL: existing-row self-heal — a row pre-seeded in the exact pre-fix corrupted shape heals via an ordinary reconcile call", {

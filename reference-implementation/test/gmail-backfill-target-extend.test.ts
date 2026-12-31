@@ -93,11 +93,11 @@ test("sanitizeIdentifierToken lowercases and strips unsafe chars", () => {
 
 test("truncateId elides long identifiers but preserves short ones", () => {
   assert.equal(truncateId("issues"), "issues");
-  assert.equal(truncateId("cin_b110e71fb14fb61450d2d427"), "cin_b110...d427");
+  assert.equal(truncateId("cin_0e7ce20e62f44735341c21ff"), "cin_0e7c...21ff");
 });
 
 test("backupTableName is prefixed and within 63 bytes", () => {
-  const name = backupTableName({ connectorInstanceId: "cin_b110e71fb14fb61450d2d427", stamp: "20260604120000" });
+  const name = backupTableName({ connectorInstanceId: "cin_0e7ce20e62f44735341c21ff", stamp: "20260604120000" });
   assert.ok(name.startsWith(`${BACKUP_TABLE_PREFIX}_`));
   assert.ok(name.length <= 63, `name within 63 bytes: ${name} (${name.length})`);
 });
@@ -168,7 +168,7 @@ test("formatSummary labels dry-run vs apply and never prints raw record content"
   const dry = formatSummary({
     applied: false,
     backupTable: null,
-    connectorInstanceId: "cin_b110e71fb14fb61450d2d427",
+    connectorInstanceId: "cin_0e7ce20e62f44735341c21ff",
     error: null,
     failed: false,
     plan: {
@@ -185,7 +185,7 @@ test("formatSummary labels dry-run vs apply and never prints raw record content"
   const applied = formatSummary({
     applied: true,
     backupTable: "gbte_backup_deadbeef__cin_b110__2026",
-    connectorInstanceId: "cin_b110e71fb14fb61450d2d427",
+    connectorInstanceId: "cin_0e7ce20e62f44735341c21ff",
     error: null,
     failed: false,
     plan: {

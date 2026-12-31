@@ -218,10 +218,10 @@ test("short connection connector key resolves child-declared relationship manife
   const links = childHasOneBackLinksFromManifest(
     stream,
     { account_id: "1212486749", id: "1212486749|2026042024323046109400600036029" },
-    { connectionId: "cin_029a67a16d8a252f6e3eb896" }
+    { connectionId: "cin_2e677d7ae339be88c0cf7ef9" }
   );
 
-  assert.equal(links[0]?.href, "/data-sources/cin_029a67a16d8a252f6e3eb896/accounts/1212486749");
+  assert.equal(links[0]?.href, "/data-sources/cin_2e677d7ae339be88c0cf7ef9/accounts/1212486749");
 });
 
 test("parentRelationsForChild derives linkable relations from live expand_capabilities metadata", () => {
@@ -283,14 +283,14 @@ test("child-declared has_one links to the parent record detail page", () => {
   const links = childHasOneBackLinksFromManifest(
     CHASE_TRANSACTIONS_MANIFEST_STREAM,
     { account_id: "1212486749", amount: -1234, id: "1212486749|2026042024323046109400600036029" },
-    { connectionId: "cin_029a67a16d8a252f6e3eb896" }
+    { connectionId: "cin_2e677d7ae339be88c0cf7ef9" }
   );
   assert.equal(links.length, 1);
   const [link] = links;
   assert.ok(link);
   assert.equal(link.parentStream, "accounts");
   assert.equal(link.childParentKeyField, "account_id");
-  assert.equal(link.href, "/data-sources/cin_029a67a16d8a252f6e3eb896/accounts/1212486749");
+  assert.equal(link.href, "/data-sources/cin_2e677d7ae339be88c0cf7ef9/accounts/1212486749");
 });
 
 test("child-declared has_one percent-encodes connection, stream, and key value", () => {
@@ -461,7 +461,7 @@ const CHASE_STREAMS = [
 
 test("Chase accounts parent yields a transactions filtered-list link, never a detail URL", () => {
   const links = reverseChildListLinksFromManifest(CHASE_STREAMS, {
-    connectionId: "cin_029a67a16d8a252f6e3eb896",
+    connectionId: "cin_2e677d7ae339be88c0cf7ef9",
     parentRecordKey: "1212486749",
     parentStream: "accounts",
   });
@@ -471,7 +471,7 @@ test("Chase accounts parent yields a transactions filtered-list link, never a de
   assert.equal(link.childStream, "transactions");
   assert.equal(link.foreignKey, "account_id");
   // Filtered child LIST, keyed by the parent key as the filter value.
-  assert.equal(link.href, "/data-sources/cin_029a67a16d8a252f6e3eb896/transactions?filter[account_id]=1212486749");
+  assert.equal(link.href, "/data-sources/cin_2e677d7ae339be88c0cf7ef9/transactions?filter[account_id]=1212486749");
   // Must NOT build a `.../transactions/<accountKey>` child record-detail URL.
   assert.ok(!link.href.includes("/transactions/1212486749"), "must not build a child detail URL from the parent key");
 });

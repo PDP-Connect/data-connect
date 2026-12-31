@@ -25,7 +25,7 @@
  * spot in the status pipeline:
  *   - `8c85a2261` — the freshness sentence printed twice on 22 of 28 owner-visible rows.
  *   - `1231479d7` — archived sources rendered a green "Healthy" line.
- *   - the 2026-08-19 live defect — 299,248 retained records displayed as "Holding 0 records".
+ *   - the 2026-08-19 live defect — 250,000 retained records displayed as "Holding 0 records".
  *
  * WHAT THIS IS NOT. This is a boundary-specific ban, not a style rule about
  * casts. `as unknown as` stays legitimate everywhere else in this tree (wire

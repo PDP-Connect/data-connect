@@ -942,7 +942,7 @@ test("distinguishes active work, owner interaction, provider/config blocked, fai
   }
 });
 
-test("a stream with its own committed-complete report is not provider_config_blocked merely because a sibling stream degraded the connection (production GroupMe shape: cin_5804a2ff36cd303e22762745)", () => {
+test("a stream with its own committed-complete report is not provider_config_blocked merely because a sibling stream degraded the connection (production GroupMe shape: cin_7f3906a98330d3bbea4d1d70)", () => {
   const groupMeManifest = manifest({
     connector_id: "groupme",
     version: "0.1.0",
@@ -1035,7 +1035,7 @@ test("a stream with its own committed-complete report is not provider_config_blo
   );
 });
 
-test("a hard block (blocked_maintainer) still covers every sibling, even one with its own committed-complete report (production Gmail shape: cin_5804a2ff36cd303e22762745-style maintainer defect)", () => {
+test("a hard block (blocked_maintainer) still covers every sibling, even one with its own committed-complete report (production Gmail shape: cin_7f3906a98330d3bbea4d1d70-style maintainer defect)", () => {
   const gmailManifest = manifest({
     connector_id: "gmail",
     version: "manifest-1",

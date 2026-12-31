@@ -2628,7 +2628,7 @@ function testOnlySlowRepairRead(sql: string): string {
   // `MIN_LIMIT` seam above which keys off the page size and so cannot
   // discriminate an early page from a later one when the size is constant
   // across an admission. Needed to reproduce the exact production shape
-  // (2026-08-28, `cin_ece4bfe5096b8bf67a1468c2`): page 1 commits a durable
+  // (2026-08-28, `cin_0c7641a2feec908a6bd0640b`): page 1 commits a durable
   // boundary, then page 2 of the SAME admission is cancelled by Postgres —
   // proving a timeout after banked progress is possible, not only a timeout
   // on a call's first page.
@@ -3071,7 +3071,7 @@ async function scanPostgresCanonicalStreamsPage(
  * always here. What was missing is an exit: this loop ran until `complete` or
  * until Postgres cancelled it, which for a whale is always the latter.
  *
- * Measured in production 2026-08-28, connection cin_2de5ede05c8cc8d45935c414:
+ * Measured in production 2026-08-28, connection cin_2be5dfb2b022e9a722296240:
  *
  *     one 10,000-row page          16.96 ms   (index-only scan, 2065 heap fetches)
  *     rows ahead of its prefix     1,891,516
@@ -3104,7 +3104,7 @@ async function scanPostgresCanonicalStreamsPage(
  * page starting with headroom between the 100 ms admission threshold and the
  * 500 ms floor is granted the full 500 ms and can still run past the caller's
  * true remaining time. Measured in production 2026-08-28,
- * `cin_ece4bfe5096b8bf67a1468c2`: a page committed `resume_after_id=21022443`
+ * `cin_0c7641a2feec908a6bd0640b`: a page committed `resume_after_id=21022443`
  * at 09:39:56.135Z, then the NEXT page in that same admission was cancelled by
  * statement_timeout 96 ms later — a genuine `PostgresStatementTimeoutError`,
  * thrown from a call this loop does not wrap, so it propagated past this

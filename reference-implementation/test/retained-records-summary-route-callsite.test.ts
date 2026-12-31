@@ -18,7 +18,7 @@
  *     whose `record_snapshot_state` is `current`
  *   - NO `retained_size_stream` / `retained_size_connection` rows at all
  *
- * google-maps (cin_50f5bf4b7ecbc7acd6f4c254) held 299,248 records this way and
+ * google-maps (cin_fae5a9ea6b80fa7a73c58bec) held 250,000 records this way and
  * was told it held 0.
  */
 
@@ -32,7 +32,7 @@ import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 const CONNECTOR_ID = "test_retained_manual_import";
 const INSTANCE_ID = "cin_retained_manual_import";
 const NOW = "2026-08-19T00:00:00.000Z";
-const RETAINED_RECORDS = 299_248;
+const RETAINED_RECORDS = 250_000;
 
 /** The exact false statement this file exists to prevent. */
 const HOLDING_ZERO_RECORDS = /Holding\s+0\s+records/;
@@ -158,7 +158,7 @@ test("route: a paused manual import with a correct evidence row and NO retained-
     const progress = summary.rendered_verdict?.progress;
     const headline = progress?.headline ?? "";
 
-    // The defect, stated as an assertion: this connection holds 299,248
+    // The defect, stated as an assertion: this connection holds 250,000
     // records, so it must never be told it holds zero.
     assert.ok(
       !HOLDING_ZERO_RECORDS.test(headline),
@@ -168,7 +168,7 @@ test("route: a paused manual import with a correct evidence row and NO retained-
 
     // And it must state the truth, from the authoritative evidence count.
     assert.strictEqual(progress?.retained_records, RETAINED_RECORDS);
-    assert.strictEqual(headline, "Holding 299,248 records.");
+    assert.strictEqual(headline, "Holding 250,000 records.");
   } finally {
     invalidateConnectorSummariesCache();
     closeDb();

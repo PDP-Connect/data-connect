@@ -1186,7 +1186,7 @@ for (const details of [false, true, "display"] as const) {
 
 // ── T3d: deferred → SKIP not failure (the live bug this closes) ────────────
 //
-// Live production evidence (2026-08-28, connection cin_11deac1e728b244aaeb56765,
+// Live production evidence (2026-08-28, connection cin_ee3b1bc29c164cf87b5a96d5,
 // connector chatgpt): a scheduler-managed run settled with
 // status: "failed", 66ms duration, event_count: 0, records_emitted: 0,
 // terminal_reason: null, failure_reason: null, connector_error: null --

@@ -902,7 +902,7 @@ test(
 //
 // The proof shape is `AttachmentTooLargeError`'s wire message
 // (`"... exceeds max size: <observed> > <limit> bytes"`), reproduced from the
-// live rows on cin_12407c1afb78d56848fe0b20.
+// live rows on cin_885a4c5ca22a4afd945711aa.
 
 const OVERSIZED_ATTACHMENT_ERROR = {
   class: "too_large",

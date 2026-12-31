@@ -270,7 +270,7 @@ test("(c) COUNTERWEIGHT: a genuinely proven zero keeps reading known_zero", () =
  * allocates a version, so it is persisted `unobserved` even though the SAME
  * run's own facts (`collection_facts`) already carry positive proof of a
  * completed zero-result enumeration. This reproduces the live GroupMe UAT
- * connection (cin_5804a2ff36cd303e22762745): direct_messages/
+ * connection (cin_7f3906a98330d3bbea4d1d70): direct_messages/
  * direct_chat_messages committed a checkpoint and collected 0 records in a
  * successful run, yet `stream_records[].count_state` read `unobserved`
  * indistinguishable from a stream that was never requested at all.

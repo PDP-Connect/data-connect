@@ -3,7 +3,7 @@
 
 /**
  * Production incident, 2026-08-21: the owner's source-detail page took 44.5s
- * while a Google Maps re-ingest of 299,248 records ran concurrently.
+ * while a Google Maps re-ingest of 250,000 records ran concurrently.
  *
  * Two independent causes. The dominant one -- a missing keyset index on
  * `records`, which made BOTH the page's query and the backfill's own

@@ -131,7 +131,7 @@ test("parseArgs/validateArgs: apply defaults off and the instance id is required
 
 test("backupTableName: stays within Postgres' 63-byte identifier limit", () => {
   const name = backupTableName({
-    connectorInstanceId: "cin_12407c1afb78d56848fe0b20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    connectorInstanceId: "cin_885a4c5ca22a4afd945711aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     stamp: "20260821035110",
   });
   assert.ok(name.length <= 63, `identifier fits: ${name.length}`);
@@ -155,5 +155,5 @@ test("sanitizeIdentifierToken: rejects what it cannot make safe to interpolate",
 
 test("truncateId: elides a long identifier for payload-free output", () => {
   assert.equal(truncateId("short"), "short");
-  assert.equal(truncateId("cin_12407c1afb78d56848fe0b20"), "cin_1240...0b20");
+  assert.equal(truncateId("cin_885a4c5ca22a4afd945711aa"), "cin_885a...11aa");
 });

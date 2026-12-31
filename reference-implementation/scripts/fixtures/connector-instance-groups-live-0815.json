@@ -72,14 +72,14 @@
     "evidence": { "recordCount": 50, "overlapKeys": 50, "connector": "amazon" }
   },
   {
-    "connectorInstanceId": "cin_c8587b1ec6c0f1ceb891d8cb",
+    "connectorInstanceId": "cin_affc1159f13c2ebe05503b72",
     "canonicalConnectorInstanceId": null,
     "reason": "unresolved_identity",
     "evidence": {
       "connector": "github",
-      "fragmentProviderUserId": "101915388",
+      "fragmentProviderUserId": "100000001",
       "canonicalProviderUserId": "1095217",
-      "note": "Different GitHub user id than the active canonical instance cin_b110e71fb14fb61450d2d427. Zero record-key overlap. Must NOT be auto-grouped. Requires owner confirmation of whether 101915388 is a real second GitHub account before any decision."
+      "note": "Different GitHub user id than the active canonical instance cin_0e7ce20e62f44735341c21ff. Zero record-key overlap. Must NOT be auto-grouped. Requires owner confirmation of whether 100000001 is a real second GitHub account before any decision."
     }
   }
 ]

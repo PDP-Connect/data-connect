@@ -521,7 +521,7 @@ test("source actionability: revoked outranks draft — a revoked connection neve
 // both surfaces.
 test("source actionability excludes a hidden_from_sources pure recovered fragment from every work group", () => {
   const fragment = connector({
-    connection_id: "cin_e4ab231c7d49b8f59e4c80ed",
+    connection_id: "cin_326eed8e24161db6323695f6",
     connector_id: "chatgpt",
     display_name: "ChatGPT (historical archive 2 of 2)",
     rendered_verdict: verdict({

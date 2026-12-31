@@ -93,7 +93,7 @@ test("validateArgs passes for a scoped request", () => {
 
 test("truncateId elides long identifiers but preserves short ones", () => {
   assert.equal(truncateId("issues"), "issues");
-  assert.equal(truncateId("cin_b110e71fb14fb61450d2d427"), "cin_b110...d427");
+  assert.equal(truncateId("cin_0e7ce20e62f44735341c21ff"), "cin_0e7c...21ff");
 });
 
 test("sanitizeIdentifierToken lowercases and strips unsafe chars", () => {
@@ -103,13 +103,13 @@ test("sanitizeIdentifierToken lowercases and strips unsafe chars", () => {
 
 test("backupTableName is prefixed, stable for the same scope, and within 63 bytes", () => {
   const a = backupTableName({
-    connectorInstanceId: "cin_b110e71fb14fb61450d2d427",
+    connectorInstanceId: "cin_0e7ce20e62f44735341c21ff",
     stamp: "20260604120000",
     streams: ["issues", "pull_requests", "repositories"],
   });
   // Stream order must not change the name (sorted internally).
   const b = backupTableName({
-    connectorInstanceId: "cin_b110e71fb14fb61450d2d427",
+    connectorInstanceId: "cin_0e7ce20e62f44735341c21ff",
     stamp: "20260604120000",
     streams: ["repositories", "issues", "pull_requests"],
   });
@@ -129,7 +129,7 @@ test("formatSummary labels dry-run vs apply and never prints cursor values", () 
     absent: ["gists"],
     applied: false,
     backupTable: null,
-    connectorInstanceId: "cin_b110e71fb14fb61450d2d427",
+    connectorInstanceId: "cin_0e7ce20e62f44735341c21ff",
     failed: false,
     present: ["issues"],
     resetCount: 0,
@@ -144,7 +144,7 @@ test("formatSummary labels dry-run vs apply and never prints cursor values", () 
     absent: [],
     applied: true,
     backupTable: "ccr_backup_deadbeef__cin_b110__2026",
-    connectorInstanceId: "cin_b110e71fb14fb61450d2d427",
+    connectorInstanceId: "cin_0e7ce20e62f44735341c21ff",
     failed: false,
     present: ["issues"],
     resetCount: 1,

@@ -10832,7 +10832,7 @@ async function ensurePostgresClientReadTimeIndex(client: PoolClient, log: Storag
  * `INCLUDE (emitted_at)` lets the MAX() aggregate read directly from the
  * index without a further heap lookup for that column. Verified directly
  * (production-representative selectivity: one connection at ~4.4% of a
- * 5.46M-row table, matching the real `cin_2de5ede05c8cc8d45935c414`/total
+ * 5.46M-row table, matching the real `cin_2be5dfb2b022e9a722296240`/total
  * ratio, seeded and measured in a throwaway scratch database, never
  * production DDL): the SAME query plans a `Bitmap Heap Scan` off this
  * index post-VACUUM at 83.7ms, versus the 4.07s unindexed `Parallel Seq
@@ -10913,7 +10913,7 @@ async function ensurePostgresRecordsCanonicalCountIndex(
  * non-matching row away one at a time.
  *
  * Measured directly against production (READ-ONLY, `EXPLAIN (ANALYZE,
- * BUFFERS)`) for `cin_12407c1afb78d56848fe0b20`/`messages` — 140,689 live
+ * BUFFERS)`) for `cin_885a4c5ca22a4afd945711aa`/`messages` — 140,689 live
  * rows in a 5.61M-row table: 27.4 SECONDS to return 50 rows, `Index Scan
  * using records_pkey`, `Rows Removed by Filter: 3,031,420`, reading 514,958
  * buffers from disk (~4 GB against a 512 MB `shared_buffers`). The row count

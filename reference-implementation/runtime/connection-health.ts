@@ -1180,7 +1180,7 @@ export interface ConnectionFreshnessEvidence {
  *
  * A one-time import (`source_kind = 'manual'`) ingests a file the owner
  * supplied and then never collects again. Google Maps Timeline Import holds
- * 299,248 records and WhatsApp-brennan holds 120,042; both have zero rows in
+ * 250,000 records and WhatsApp chat import holds 120,000; both have zero rows in
  * `run_history` and no schedule, because there is nothing left to run. Their
  * data is not stale — it is *final*. Asking "is it current?" of a completed
  * import is a category error, and the shipped model answers it `unknown`

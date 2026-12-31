@@ -4,12 +4,12 @@
     "collection_report": [
       {
         "checkpoint": "committed",
-        "collected": 296,
-        "considered": 328,
+        "collected": 198,
+        "considered": 212,
         "coverage_condition": "terminal_gap",
         "coverage_strategy": "parent_detail_accounting",
         "coverage_unfillable_accounted": false,
-        "covered": 328,
+        "covered": 212,
         "evidence_as_of": "2026-08-25T21:15:27.617Z",
         "forward_disposition": "terminal",
         "freshness_strategy": "manual_as_of",
@@ -24,12 +24,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 202,
-        "considered": 328,
+        "collected": 177,
+        "considered": 212,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 328,
+        "covered": 212,
         "evidence_as_of": "2026-08-25T09:12:41.448Z",
         "forward_disposition": "complete",
         "freshness_strategy": "manual_as_of",
@@ -294,7 +294,7 @@
     "connection_id": "cin_d6432210d0099659b3f4573c",
     "connector_display_name": "Amazon",
     "connector_id": "amazon",
-    "connector_instance_id": "cin_5b8b839dde239f15c325c04d",
+    "connector_instance_id": "cin_6f99879464cdde0c038351ac",
     "display_name": "Amazon",
     "freshness": {
       "status": "current",
@@ -608,11 +608,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 2,721 records; source coverage has known gaps.",
+        "headline": "Holding 569 records; source coverage has known gaps.",
         "last_refreshed_at": "2026-08-25T21:15:27.639Z",
         "mode": "scheduled",
         "records_committed_last_run": null,
-        "retained_records": 2721
+        "retained_records": 569
       },
       "required_actions": [
         {
@@ -635,8 +635,8 @@
       "streams": [
         {
           "action_ref": 0,
-          "collected": 296,
-          "considered": 328,
+          "collected": 198,
+          "considered": 212,
           "coverage": "terminal_gap",
           "disposition": "terminal",
           "statement": "Can't be collected by a future run.",
@@ -644,8 +644,8 @@
         },
         {
           "action_ref": null,
-          "collected": 202,
-          "considered": 328,
+          "collected": 177,
+          "considered": 212,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -700,9 +700,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 3130164,
-      "record_json_bytes": 1275963,
-      "record_changes_json_bytes": 1854201
+      "total_bytes": 1570,
+      "record_json_bytes": 1241,
+      "record_changes_json_bytes": 1521
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:23.528Z",
@@ -715,7 +715,7 @@
       "automation_mode": "unattended",
       "automation_summary": "Can refresh in the background without expected owner action.",
       "connector_id": "amazon",
-      "connector_instance_id": "cin_5b8b839dde239f15c325c04d",
+      "connector_instance_id": "cin_6f99879464cdde0c038351ac",
       "created_at": "2026-08-18T15:09:52.387Z",
       "enabled": true,
       "interval_seconds": 43200,
@@ -765,16 +765,16 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1614,
-        "retained_record_count": 1614,
+        "record_count": 429,
+        "retained_record_count": 429,
         "stream": "order_items"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1107,
-        "retained_record_count": 1107,
+        "record_count": 359,
+        "retained_record_count": 359,
         "stream": "orders"
       }
     ],
@@ -784,14 +784,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:23.528Z",
-      "event_seq": 1589013,
+      "event_seq": 1479,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 2721,
+    "total_records": 569,
     "total_records_state": "known",
-    "total_retained_bytes": 3130164
+    "total_retained_bytes": 1570
   },
   {
     "acquisition_coverage": null,
@@ -1099,7 +1099,7 @@
     "connection_id": "cin_b7979ff5a9cb6feb0b8f7d2c",
     "connector_display_name": "Amazon",
     "connector_id": "amazon",
-    "connector_instance_id": "cin_197df4f72559bdc791e1db0e",
+    "connector_instance_id": "cin_626a307a1d3e99377b44e12b",
     "display_name": "Amazon",
     "freshness": {
       "status": "unknown"
@@ -1497,7 +1497,7 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.787Z",
-      "event_seq": 1454104,
+      "event_seq": 1304,
       "reason_code": "terminal_facts_historical",
       "state": "stale"
     },
@@ -1816,7 +1816,7 @@
     "connection_id": "cin_c5018c8a0ab3a046f8e4a278",
     "connector_display_name": "Apple Contacts",
     "connector_id": "apple_contacts",
-    "connector_instance_id": "cin_d344ba53d6d95c7dd343393d",
+    "connector_instance_id": "cin_bdec2f6aff86505009582452",
     "display_name": "Apple Contacts - scrubbed@example.com",
     "freshness": {
       "status": "current",
@@ -2269,9 +2269,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 2244,
-      "record_json_bytes": 1013,
-      "record_changes_json_bytes": 1231
+      "total_bytes": 555,
+      "record_json_bytes": 345,
+      "record_changes_json_bytes": 387
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:21.451Z",
@@ -2320,14 +2320,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:21.451Z",
-      "event_seq": 1566552,
+      "event_seq": 1430,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
     "total_records": 2,
     "total_records_state": "known",
-    "total_retained_bytes": 2244
+    "total_retained_bytes": 555
   },
   {
     "acquisition_coverage": null,
@@ -2672,7 +2672,7 @@
     "connection_id": "cin_baa28ea7fe0f00731a878817",
     "connector_display_name": "Chase",
     "connector_id": "chase",
-    "connector_instance_id": "cin_029a67a16d8a252f6e3eb896",
+    "connector_instance_id": "cin_2e677d7ae339be88c0cf7ef9",
     "display_name": "Chase",
     "freshness": {
       "status": "stale",
@@ -3080,11 +3080,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 1,454 records; refresh to update.",
+        "headline": "Holding 401 records; refresh to update.",
         "last_refreshed_at": "2026-08-21T20:26:20.010Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 1454
+        "retained_records": 401
       },
       "required_actions": [
         {
@@ -3197,9 +3197,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 1086184,
-      "record_json_bytes": 528013,
-      "record_changes_json_bytes": 558171
+      "total_bytes": 1227,
+      "record_json_bytes": 1164,
+      "record_changes_json_bytes": 1178
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:25.589Z",
@@ -3212,7 +3212,7 @@
       "automation_mode": "manual_only",
       "automation_summary": "Starts only from an owner gesture.",
       "connector_id": "chase",
-      "connector_instance_id": "cin_029a67a16d8a252f6e3eb896",
+      "connector_instance_id": "cin_2e677d7ae339be88c0cf7ef9",
       "created_at": "2026-08-18T15:09:52.387Z",
       "enabled": true,
       "interval_seconds": 43200,
@@ -3286,8 +3286,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1341,
-        "retained_record_count": 1161,
+        "record_count": 394,
+        "retained_record_count": 373,
         "stream": "transactions"
       }
     ],
@@ -3300,14 +3300,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.589Z",
-      "event_seq": 1526273,
+      "event_seq": 1339,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 1454,
+    "total_records": 401,
     "total_records_state": "known",
-    "total_retained_bytes": 1086184
+    "total_retained_bytes": 1227
   },
   {
     "acquisition_coverage": null,
@@ -3382,7 +3382,7 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 4048,
+        "collected": 611,
         "considered": 11,
         "coverage_condition": "complete",
         "coverage_strategy": "parent_detail_accounting",
@@ -3651,7 +3651,7 @@
         "pending_is_floor": false,
         "pending_other": 0,
         "pending_other_is_floor": false,
-        "recovered": 414,
+        "recovered": 261,
         "terminal": 0
       },
       "dominant_condition_id": "Fresh:stale_assisted_refresh",
@@ -3683,7 +3683,7 @@
     "connection_id": "cin_74eee0ab39b91ff559afd9e6",
     "connector_display_name": "ChatGPT",
     "connector_id": "chatgpt",
-    "connector_instance_id": "cin_11deac1e728b244aaeb56765",
+    "connector_instance_id": "cin_ee3b1bc29c164cf87b5a96d5",
     "display_name": "ChatGPT - scrubbed@example.com",
     "freshness": {
       "status": "stale",
@@ -3704,7 +3704,7 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 4048,
+            "collected": 611,
             "considered": 11,
             "covered": 11,
             "pending_detail_gaps": 0,
@@ -3755,7 +3755,7 @@
       "first_at": "2026-08-22T20:03:30.413Z",
       "known_gaps": [],
       "last_at": "2026-08-22T20:04:45.739Z",
-      "records_emitted": 4078,
+      "records_emitted": 618,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787429010312",
@@ -3778,7 +3778,7 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 4048,
+            "collected": 611,
             "considered": 11,
             "covered": 11,
             "pending_detail_gaps": 0,
@@ -3829,7 +3829,7 @@
       "first_at": "2026-08-22T20:03:30.413Z",
       "known_gaps": [],
       "last_at": "2026-08-22T20:04:45.739Z",
-      "records_emitted": 4078,
+      "records_emitted": 618,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787429010312",
@@ -4104,7 +4104,7 @@
           "pending_is_floor": false,
           "pending_other": 0,
           "pending_other_is_floor": false,
-          "recovered": 414,
+          "recovered": 261,
           "terminal": 0
         },
         "dominant_condition_id": "Fresh:stale_assisted_refresh",
@@ -4127,11 +4127,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 169,512 records; refresh to update.",
+        "headline": "Holding 1,094 records; refresh to update.",
         "last_refreshed_at": "2026-08-22T20:04:45.739Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 169512
+        "retained_records": 1094
       },
       "required_actions": [
         {
@@ -4253,9 +4253,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 582668389,
-      "record_json_bytes": 224015168,
-      "record_changes_json_bytes": 358653221
+      "total_bytes": 1801,
+      "record_json_bytes": 1766,
+      "record_changes_json_bytes": 1787
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:22.969Z",
@@ -4276,8 +4276,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 3318,
-        "retained_record_count": 2818,
+        "record_count": 583,
+        "retained_record_count": 576,
         "stream": "conversations"
       },
       {
@@ -4308,8 +4308,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 166039,
-        "retained_record_count": 154395,
+        "record_count": 1087,
+        "retained_record_count": 1080,
         "stream": "messages"
       },
       {
@@ -4331,14 +4331,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:22.969Z",
-      "event_seq": 1545735,
+      "event_seq": 1374,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 169512,
+    "total_records": 1094,
     "total_records_state": "known",
-    "total_retained_bytes": 582668389
+    "total_retained_bytes": 1801
   },
   {
     "acquisition_coverage": null,
@@ -4722,7 +4722,7 @@
     "connection_id": "cin_0e3effdd0efced8f837b08b9",
     "connector_display_name": "ChatGPT",
     "connector_id": "chatgpt",
-    "connector_instance_id": "cin_e4ab231c7d49b8f59e4c80ed",
+    "connector_instance_id": "cin_326eed8e24161db6323695f6",
     "display_name": "ChatGPT (historical archive 2 of 2)",
     "freshness": {
       "status": "unknown"
@@ -5024,7 +5024,7 @@
         "last_refreshed_at": null,
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 65413
+        "retained_records": 968
       },
       "required_actions": [],
       "streams": [
@@ -5131,9 +5131,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 277768476,
-      "record_json_bytes": 138844047,
-      "record_changes_json_bytes": 138924429
+      "total_bytes": 1780,
+      "record_json_bytes": 1745,
+      "record_changes_json_bytes": 1752
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:22.636Z",
@@ -5154,8 +5154,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1920,
-        "retained_record_count": 1920,
+        "record_count": 485,
+        "retained_record_count": 485,
         "stream": "conversations"
       },
       {
@@ -5186,8 +5186,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 63387,
-        "retained_record_count": 63387,
+        "record_count": 961,
+        "retained_record_count": 961,
         "stream": "messages"
       },
       {
@@ -5209,14 +5209,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:22.636Z",
-      "event_seq": 1352300,
+      "event_seq": 1276,
       "reason_code": "terminal_facts_historical",
       "state": "stale"
     },
     "terminal_setup_disposition": null,
-    "total_records": 65413,
+    "total_records": 968,
     "total_records_state": "known",
-    "total_retained_bytes": 277768476
+    "total_retained_bytes": 1780
   },
   {
     "acquisition_coverage": null,
@@ -5592,7 +5592,7 @@
     "connection_id": "cin_15381fc00547f3aee0ff6cac",
     "connector_display_name": "ChatGPT",
     "connector_id": "chatgpt",
-    "connector_instance_id": "cin_484604984db7c091bd08b259",
+    "connector_instance_id": "cin_466c2b238660c7a4e7979f31",
     "display_name": "ChatGPT - scrubbed@example.com",
     "freshness": {
       "status": "stale",
@@ -6071,11 +6071,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 50,085 records; some of this source's data can't be collected.",
+        "headline": "Holding 912 records; some of this source's data can't be collected.",
         "last_refreshed_at": "2026-08-23T18:25:23.016Z",
         "mode": "scheduled",
         "records_committed_last_run": null,
-        "retained_records": 50085
+        "retained_records": 912
       },
       "required_actions": [
         {
@@ -6203,9 +6203,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 226702744,
-      "record_json_bytes": 113350631,
-      "record_changes_json_bytes": 113352113
+      "total_bytes": 1773,
+      "record_json_bytes": 1731,
+      "record_changes_json_bytes": 1738
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:23.013Z",
@@ -6218,7 +6218,7 @@
       "automation_mode": "unattended",
       "automation_summary": "Can refresh in the background without expected owner action.",
       "connector_id": "chatgpt",
-      "connector_instance_id": "cin_484604984db7c091bd08b259",
+      "connector_instance_id": "cin_466c2b238660c7a4e7979f31",
       "created_at": "2026-08-17T20:25:57.497Z",
       "enabled": true,
       "interval_seconds": 3600,
@@ -6270,8 +6270,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1500,
-        "retained_record_count": 1500,
+        "record_count": 408,
+        "retained_record_count": 408,
         "stream": "conversations"
       },
       {
@@ -6302,8 +6302,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 48478,
-        "retained_record_count": 48478,
+        "record_count": 898,
+        "retained_record_count": 898,
         "stream": "messages"
       },
       {
@@ -6325,14 +6325,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:23.013Z",
-      "event_seq": 1588843,
+      "event_seq": 1472,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 50085,
+    "total_records": 912,
     "total_records_state": "known",
-    "total_retained_bytes": 226702744
+    "total_retained_bytes": 1773
   },
   {
     "acquisition_coverage": null,
@@ -6768,7 +6768,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10001
+        "total": 737
       },
       "next_action": null,
       "next_attempt_at": null,
@@ -6790,7 +6790,7 @@
     "connection_id": "cin_382341b1a0f25179b17ccb60",
     "connector_display_name": "Claude Code",
     "connector_id": "claude-code",
-    "connector_instance_id": "cin_2de5ede05c8cc8d45935c414",
+    "connector_instance_id": "cin_2be5dfb2b022e9a722296240",
     "display_name": "device-a Claude Code",
     "freshness": {
       "status": "unknown"
@@ -6810,7 +6810,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10001
+        "total": 737
       },
       "records_pending": 0,
       "source_count": 1
@@ -7102,18 +7102,18 @@
           }
         ]
       },
-      "forward_statement": "1 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step.",
+      "forward_statement": "1 of 737 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step.",
       "pill": {
         "label": "Some records stuck",
         "tone": "amber"
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 2,511,513 records from your device.",
+        "headline": "Holding 1,549 records from your device.",
         "last_refreshed_at": null,
         "mode": "local_device",
         "records_committed_last_run": null,
-        "retained_records": 2511513
+        "retained_records": 1549
       },
       "required_actions": [
         {
@@ -7137,7 +7137,7 @@
             ],
             "kind": "local_collector_recovery",
             "label": "Upload records stuck on your computer",
-            "summary": "1 of 10,001 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step.",
+            "summary": "1 of 737 records on the local collector's host failed to upload and will not retry on their own. Recovering them is a manual step.",
             "target": {
               "identity_source": "source_instance_bindings",
               "kind": "local_device"
@@ -7292,10 +7292,10 @@
       }
     },
     "retained_bytes": {
-      "blob_bytes": 77059,
-      "total_bytes": 2606538494,
-      "record_json_bytes": 1133029210,
-      "record_changes_json_bytes": 1473432225
+      "blob_bytes": 975,
+      "total_bytes": 1892,
+      "record_json_bytes": 1815,
+      "record_changes_json_bytes": 1850
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:25.518Z",
@@ -7316,8 +7316,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 273451,
-        "retained_record_count": 273451,
+        "record_count": 1129,
+        "retained_record_count": 1129,
         "stream": "attachments"
       },
       {
@@ -7372,32 +7372,32 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 2015,
-        "retained_record_count": 2015,
+        "record_count": 527,
+        "retained_record_count": 527,
         "stream": "file_history"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 698,
-        "retained_record_count": 698,
+        "record_count": 303,
+        "retained_record_count": 303,
         "stream": "memory_notes"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 2230903,
-        "retained_record_count": 2230902,
+        "record_count": 1542,
+        "retained_record_count": 1535,
         "stream": "messages"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 4336,
-        "retained_record_count": 4336,
+        "record_count": 625,
+        "retained_record_count": 625,
         "stream": "sessions"
       },
       {
@@ -7431,14 +7431,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.518Z",
-      "event_seq": 1509319,
+      "event_seq": 1311,
       "reason_code": "terminal_facts_historical",
       "state": "stale"
     },
     "terminal_setup_disposition": null,
-    "total_records": 2511513,
+    "total_records": 1549,
     "total_records_state": "known",
-    "total_retained_bytes": 2606538494
+    "total_retained_bytes": 1892
   },
   {
     "acquisition_coverage": null,
@@ -7854,7 +7854,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10000
+        "total": 730
       },
       "next_action": null,
       "next_attempt_at": null,
@@ -7869,7 +7869,7 @@
     "connection_id": "cin_26e76bf5a2628261cfb313f4",
     "connector_display_name": "Claude Code",
     "connector_id": "claude-code",
-    "connector_instance_id": "cin_316b0e196d55bc14a70804fa",
+    "connector_instance_id": "cin_525b678ca3cf91aae7991ea6",
     "display_name": "device-b Claude Code",
     "freshness": {
       "status": "current",
@@ -7890,7 +7890,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10000
+        "total": 730
       },
       "records_pending": 0,
       "source_count": 1
@@ -8169,11 +8169,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 20,846 records from your device.",
+        "headline": "Holding 821 records from your device.",
         "last_refreshed_at": "2026-08-25T21:30:03.134Z",
         "mode": "local_device",
         "records_committed_last_run": null,
-        "retained_records": 20846
+        "retained_records": 821
       },
       "required_actions": [],
       "streams": [
@@ -8314,9 +8314,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 24368483,
-      "record_json_bytes": 10367651,
-      "record_changes_json_bytes": 14000832
+      "total_bytes": 1682,
+      "record_json_bytes": 1605,
+      "record_changes_json_bytes": 1626
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:30:20.995Z",
@@ -8337,8 +8337,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 214,
-        "retained_record_count": 214,
+        "record_count": 184,
+        "retained_record_count": 184,
         "stream": "attachments"
       },
       {
@@ -8401,8 +8401,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 20560,
-        "retained_record_count": 20560,
+        "record_count": 814,
+        "retained_record_count": 814,
         "stream": "messages"
       },
       {
@@ -8444,14 +8444,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:30:20.995Z",
-      "event_seq": 1589131,
+      "event_seq": 1493,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 20846,
+    "total_records": 821,
     "total_records_state": "known",
-    "total_retained_bytes": 24368483
+    "total_retained_bytes": 1682
   },
   {
     "acquisition_coverage": null,
@@ -8867,7 +8867,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10000
+        "total": 730
       },
       "next_action": null,
       "next_attempt_at": null,
@@ -8882,7 +8882,7 @@
     "connection_id": "cin_2ed29bad71efa919d3ad6417",
     "connector_display_name": "Claude Code",
     "connector_id": "claude-code",
-    "connector_instance_id": "cin_11c6ac125e425934d3a1205c",
+    "connector_instance_id": "cin_7e0a9d6ff87bed5026055cb7",
     "display_name": "device-c Claude Code",
     "freshness": {
       "status": "current",
@@ -8903,7 +8903,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10000
+        "total": 730
       },
       "records_pending": 0,
       "source_count": 1
@@ -9182,11 +9182,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 38,159 records from your device.",
+        "headline": "Holding 884 records from your device.",
         "last_refreshed_at": "2026-08-25T21:30:03.682Z",
         "mode": "local_device",
         "records_committed_last_run": null,
-        "retained_records": 38159
+        "retained_records": 884
       },
       "required_actions": [],
       "streams": [
@@ -9327,9 +9327,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 35357293,
-      "record_json_bytes": 16934903,
-      "record_changes_json_bytes": 18422390
+      "total_bytes": 1703,
+      "record_json_bytes": 1647,
+      "record_changes_json_bytes": 1661
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:31:21.329Z",
@@ -9350,8 +9350,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1170,
-        "retained_record_count": 1170,
+        "record_count": 380,
+        "retained_record_count": 380,
         "stream": "attachments"
       },
       {
@@ -9414,8 +9414,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 36921,
-        "retained_record_count": 36921,
+        "record_count": 877,
+        "retained_record_count": 877,
         "stream": "messages"
       },
       {
@@ -9457,14 +9457,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:31:21.329Z",
-      "event_seq": 1589132,
+      "event_seq": 1500,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 38159,
+    "total_records": 884,
     "total_records_state": "known",
-    "total_retained_bytes": 35357293
+    "total_retained_bytes": 1703
   },
   {
     "acquisition_coverage": null,
@@ -9897,7 +9897,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10000
+        "total": 730
       },
       "next_action": null,
       "next_attempt_at": null,
@@ -9915,7 +9915,7 @@
     "connection_id": "cin_0701c796cf45e86300fbd861",
     "connector_display_name": "OpenAI Codex CLI",
     "connector_id": "codex",
-    "connector_instance_id": "cin_ece4bfe5096b8bf67a1468c2",
+    "connector_instance_id": "cin_0c7641a2feec908a6bd0640b",
     "display_name": "device-a Codex OpenAI Codex CLI",
     "freshness": {
       "status": "unknown"
@@ -9935,7 +9935,7 @@
         "retrying": 0,
         "stale_leases": 0,
         "succeeded": 10000,
-        "total": 10000
+        "total": 730
       },
       "records_pending": 0,
       "source_count": 1
@@ -10214,11 +10214,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 1,310,792 records from your device.",
+        "headline": "Holding 1,269 records from your device.",
         "last_refreshed_at": null,
         "mode": "local_device",
         "records_committed_last_run": null,
-        "retained_records": 1310792
+        "retained_records": 1269
       },
       "required_actions": [],
       "streams": [
@@ -10367,10 +10367,10 @@
       }
     },
     "retained_bytes": {
-      "blob_bytes": 13716,
-      "total_bytes": 4094193831,
-      "record_json_bytes": 1710979651,
-      "record_changes_json_bytes": 2383200464
+      "blob_bytes": 793,
+      "total_bytes": 1913,
+      "record_json_bytes": 1878,
+      "record_changes_json_bytes": 1885
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:21.411Z",
@@ -10415,8 +10415,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 542604,
-        "retained_record_count": 542604,
+        "record_count": 1171,
+        "retained_record_count": 1171,
         "stream": "function_calls"
       },
       {
@@ -10439,8 +10439,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 760957,
-        "retained_record_count": 760956,
+        "record_count": 1206,
+        "retained_record_count": 1199,
         "stream": "messages"
       },
       {
@@ -10471,8 +10471,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 7125,
-        "retained_record_count": 7125,
+        "record_count": 681,
+        "retained_record_count": 681,
         "stream": "sessions"
       },
       {
@@ -10507,14 +10507,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:21.411Z",
-      "event_seq": 1563488,
+      "event_seq": 1416,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 1310792,
+    "total_records": 1269,
     "total_records_state": "known",
-    "total_retained_bytes": 4094193831
+    "total_retained_bytes": 1913
   },
   {
     "acquisition_coverage": null,
@@ -10915,7 +10915,7 @@
     "connection_id": "cin_3825a84c88a5b4e1fc7fc3cc",
     "connector_display_name": "GitHub",
     "connector_id": "github",
-    "connector_instance_id": "cin_c8587b1ec6c0f1ceb891d8cb",
+    "connector_instance_id": "cin_affc1159f13c2ebe05503b72",
     "display_name": "GitHub (historical archive 1 of 2)",
     "freshness": {
       "status": "unknown"
@@ -11330,9 +11330,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 14758,
-      "record_json_bytes": 7379,
-      "record_changes_json_bytes": 7379
+      "total_bytes": 800,
+      "record_json_bytes": 688,
+      "record_changes_json_bytes": 688
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:22.602Z",
@@ -11417,14 +11417,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:22.602Z",
-      "event_seq": 1409316,
+      "event_seq": 1283,
       "reason_code": "terminal_facts_historical",
       "state": "stale"
     },
     "terminal_setup_disposition": null,
     "total_records": 43,
     "total_records_state": "known",
-    "total_retained_bytes": 14758
+    "total_retained_bytes": 800
   },
   {
     "acquisition_coverage": null,
@@ -11802,7 +11802,7 @@
     "connection_id": "cin_ff13691171d0dc8b4a0bbce7",
     "connector_display_name": "GitHub",
     "connector_id": "github",
-    "connector_instance_id": "cin_b110e71fb14fb61450d2d427",
+    "connector_instance_id": "cin_0e7ce20e62f44735341c21ff",
     "display_name": "GitHub",
     "freshness": {
       "status": "current",
@@ -12252,7 +12252,7 @@
         "last_refreshed_at": "2026-08-25T21:35:30.505Z",
         "mode": "scheduled",
         "records_committed_last_run": null,
-        "retained_records": 12662
+        "retained_records": 779
       },
       "required_actions": [],
       "streams": [
@@ -12366,9 +12366,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 24844861,
-      "record_json_bytes": 6686666,
-      "record_changes_json_bytes": 18158195
+      "total_bytes": 1689,
+      "record_json_bytes": 1598,
+      "record_changes_json_bytes": 1654
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:36:19.601Z",
@@ -12381,7 +12381,7 @@
       "automation_mode": "unattended",
       "automation_summary": "Can refresh in the background without expected owner action.",
       "connector_id": "github",
-      "connector_instance_id": "cin_b110e71fb14fb61450d2d427",
+      "connector_instance_id": "cin_0e7ce20e62f44735341c21ff",
       "created_at": "2026-04-26T18:55:08.298Z",
       "enabled": true,
       "interval_seconds": 3600,
@@ -12438,23 +12438,23 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 9743,
-        "retained_record_count": 1539,
+        "record_count": 716,
+        "retained_record_count": 415,
         "stream": "issues"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 2193,
-        "retained_record_count": 830,
+        "record_count": 541,
+        "retained_record_count": 324,
         "stream": "pull_requests"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 577,
+        "record_count": 282,
         "retained_record_count": 95,
         "stream": "repositories"
       },
@@ -12494,14 +12494,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:36:19.601Z",
-      "event_seq": 1589292,
+      "event_seq": 1507,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 12662,
+    "total_records": 779,
     "total_records_state": "known",
-    "total_retained_bytes": 24844861
+    "total_retained_bytes": 1689
   },
   {
     "acquisition_coverage": null,
@@ -12868,7 +12868,7 @@
     "connection_id": "cin_b8b11d623ffee12b6da16280",
     "connector_display_name": "Gmail",
     "connector_id": "gmail",
-    "connector_instance_id": "cin_1339c17079364a8ed2eefdd7",
+    "connector_instance_id": "cin_cf3402fa8e65a9c9c6a70f25",
     "display_name": "Gmail (historical archive 1 of 2)",
     "freshness": {
       "status": "unknown"
@@ -13167,7 +13167,7 @@
         "last_refreshed_at": null,
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 98510
+        "retained_records": 1031
       },
       "required_actions": [],
       "streams": [
@@ -13264,10 +13264,10 @@
       }
     },
     "retained_bytes": {
-      "blob_bytes": 194817122,
-      "total_bytes": 1384076598,
-      "record_json_bytes": 380532308,
-      "record_changes_json_bytes": 808727168
+      "blob_bytes": 1759,
+      "total_bytes": 1829,
+      "record_json_bytes": 1794,
+      "record_changes_json_bytes": 1808
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:26.349Z",
@@ -13288,8 +13288,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 4951,
-        "retained_record_count": 4951,
+        "record_count": 646,
+        "retained_record_count": 646,
         "stream": "attachments"
       },
       {
@@ -13304,24 +13304,24 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 34746,
-        "retained_record_count": 34746,
+        "record_count": 863,
+        "retained_record_count": 863,
         "stream": "message_bodies"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 34778,
-        "retained_record_count": 34778,
+        "record_count": 870,
+        "retained_record_count": 870,
         "stream": "messages"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 24026,
-        "retained_record_count": 24026,
+        "record_count": 828,
+        "retained_record_count": 828,
         "stream": "threads"
       }
     ],
@@ -13334,14 +13334,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:26.349Z",
-      "event_seq": 1409652,
+      "event_seq": 1290,
       "reason_code": "terminal_facts_historical",
       "state": "stale"
     },
     "terminal_setup_disposition": null,
-    "total_records": 98510,
+    "total_records": 1031,
     "total_records_state": "known",
-    "total_retained_bytes": 1384076598
+    "total_retained_bytes": 1829
   },
   {
     "acquisition_coverage": null,
@@ -13686,7 +13686,7 @@
     "connection_id": "cin_6e472fe85d7ef097fa20f5fd",
     "connector_display_name": "Gmail",
     "connector_id": "gmail",
-    "connector_instance_id": "cin_12407c1afb78d56848fe0b20",
+    "connector_instance_id": "cin_885a4c5ca22a4afd945711aa",
     "display_name": "Gmail - scrubbed@example.com",
     "freshness": {
       "status": "current",
@@ -14095,11 +14095,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 350,045 records; source coverage has known gaps.",
+        "headline": "Holding 1,157 records; source coverage has known gaps.",
         "last_refreshed_at": "2026-08-25T21:29:33.492Z",
         "mode": "scheduled",
         "records_committed_last_run": null,
-        "retained_records": 350045
+        "retained_records": 1157
       },
       "required_actions": [
         {
@@ -14213,10 +14213,10 @@
       }
     },
     "retained_bytes": {
-      "blob_bytes": 3055175076,
-      "total_bytes": 6110896382,
-      "record_json_bytes": 1361358340,
-      "record_changes_json_bytes": 1694362966
+      "blob_bytes": 1899,
+      "total_bytes": 1934,
+      "record_json_bytes": 1822,
+      "record_changes_json_bytes": 1871
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:31:21.293Z",
@@ -14229,7 +14229,7 @@
       "automation_mode": "assisted",
       "automation_summary": "Can start in the background and may ask for bounded owner assistance.",
       "connector_id": "gmail",
-      "connector_instance_id": "cin_12407c1afb78d56848fe0b20",
+      "connector_instance_id": "cin_885a4c5ca22a4afd945711aa",
       "created_at": "2026-07-14T02:46:23.369Z",
       "enabled": true,
       "interval_seconds": 900,
@@ -14278,8 +14278,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 11129,
-        "retained_record_count": 11126,
+        "record_count": 751,
+        "retained_record_count": 744,
         "stream": "attachments"
       },
       {
@@ -14294,24 +14294,24 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 140814,
-        "retained_record_count": 140569,
+        "record_count": 1066,
+        "retained_record_count": 1052,
         "stream": "message_bodies"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 140814,
-        "retained_record_count": 140572,
+        "record_count": 1066,
+        "retained_record_count": 1059,
         "stream": "messages"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 57265,
-        "retained_record_count": 56957,
+        "record_count": 947,
+        "retained_record_count": 940,
         "stream": "threads"
       }
     ],
@@ -14324,26 +14324,26 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:31:21.293Z",
-      "event_seq": 1589116,
+      "event_seq": 1486,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 350045,
+    "total_records": 1157,
     "total_records_state": "known",
-    "total_retained_bytes": 6110896382
+    "total_retained_bytes": 1934
   },
   {
     "acquisition_coverage": null,
     "collection_report": [
       {
         "checkpoint": "committed",
-        "collected": 246559,
-        "considered": 246559,
+        "collected": 1122,
+        "considered": 1122,
         "coverage_condition": "complete",
         "coverage_strategy": "snapshot_import_receipt",
         "coverage_unfillable_accounted": false,
-        "covered": 246559,
+        "covered": 1122,
         "evidence_as_of": "2026-08-22T15:26:37.435Z",
         "forward_disposition": "complete",
         "freshness_strategy": "manual_as_of",
@@ -14355,12 +14355,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 52689,
-        "considered": 52689,
+        "collected": 919,
+        "considered": 919,
         "coverage_condition": "complete",
         "coverage_strategy": "snapshot_import_receipt",
         "coverage_unfillable_accounted": false,
-        "covered": 52689,
+        "covered": 919,
         "evidence_as_of": "2026-08-22T15:26:37.435Z",
         "forward_disposition": "complete",
         "freshness_strategy": "manual_as_of",
@@ -14626,7 +14626,7 @@
     "connection_id": "cin_c4a945b3dcf3dc325e7cce22",
     "connector_display_name": "Google Maps Timeline Import",
     "connector_id": "google-maps",
-    "connector_instance_id": "cin_50f5bf4b7ecbc7acd6f4c254",
+    "connector_instance_id": "cin_fae5a9ea6b80fa7a73c58bec",
     "display_name": "Google Maps Timeline Import",
     "freshness": {
       "status": "current",
@@ -14638,18 +14638,18 @@
         "streams": [
           {
             "checkpoint": "committed",
-            "collected": 246559,
-            "considered": 246559,
-            "covered": 246559,
+            "collected": 1122,
+            "considered": 1122,
+            "covered": 1122,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "timeline_points"
           },
           {
             "checkpoint": "committed",
-            "collected": 52689,
-            "considered": 52689,
-            "covered": 52689,
+            "collected": 919,
+            "considered": 919,
+            "covered": 919,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "timeline_segments"
@@ -14662,7 +14662,7 @@
       "first_at": "2026-08-22T14:46:27.103Z",
       "known_gaps": [],
       "last_at": "2026-08-22T15:26:37.435Z",
-      "records_emitted": 299248,
+      "records_emitted": 1136,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787409987017",
@@ -14676,18 +14676,18 @@
         "streams": [
           {
             "checkpoint": "committed",
-            "collected": 246559,
-            "considered": 246559,
-            "covered": 246559,
+            "collected": 1122,
+            "considered": 1122,
+            "covered": 1122,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "timeline_points"
           },
           {
             "checkpoint": "committed",
-            "collected": 52689,
-            "considered": 52689,
-            "covered": 52689,
+            "collected": 919,
+            "considered": 919,
+            "covered": 919,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "timeline_segments"
@@ -14700,7 +14700,7 @@
       "first_at": "2026-08-22T14:46:27.103Z",
       "known_gaps": [],
       "last_at": "2026-08-22T15:26:37.435Z",
-      "records_emitted": 299248,
+      "records_emitted": 1136,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787409987017",
@@ -14976,18 +14976,18 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 299,336 records; refresh to update.",
+        "headline": "Holding 1,143 records; refresh to update.",
         "last_refreshed_at": "2026-08-22T15:26:37.435Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 299336
+        "retained_records": 1143
       },
       "required_actions": [],
       "streams": [
         {
           "action_ref": null,
-          "collected": 246559,
-          "considered": 246559,
+          "collected": 1122,
+          "considered": 1122,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -14995,8 +14995,8 @@
         },
         {
           "action_ref": null,
-          "collected": 52689,
-          "considered": 52689,
+          "collected": 919,
+          "considered": 919,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -15049,9 +15049,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 100420798,
-      "record_json_bytes": 1450760,
-      "record_changes_json_bytes": 98970038
+      "total_bytes": 1724,
+      "record_json_bytes": 1297,
+      "record_changes_json_bytes": 1717
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:26.264Z",
@@ -15072,7 +15072,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 246559,
+        "record_count": 1122,
         "retained_record_count": 0,
         "stream": "timeline_points"
       },
@@ -15080,7 +15080,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 52777,
+        "record_count": 926,
         "retained_record_count": 88,
         "stream": "timeline_segments"
       }
@@ -15091,14 +15091,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:26.264Z",
-      "event_seq": 1538887,
+      "event_seq": 1360,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 299336,
+    "total_records": 1143,
     "total_records_state": "known",
-    "total_retained_bytes": 100420798
+    "total_retained_bytes": 1724
   },
   {
     "acquisition_coverage": null,
@@ -15123,11 +15123,11 @@
       {
         "checkpoint": "committed",
         "collected": 0,
-        "considered": 1822,
+        "considered": 457,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 1822,
+        "covered": 457,
         "evidence_as_of": "2026-08-22T20:07:06.445Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -15177,11 +15177,11 @@
       {
         "checkpoint": "committed",
         "collected": 0,
-        "considered": 156,
+        "considered": 149,
         "coverage_condition": "complete",
         "coverage_strategy": "full_inventory",
         "coverage_unfillable_accounted": false,
-        "covered": 156,
+        "covered": 149,
         "evidence_as_of": "2026-08-22T20:07:06.445Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -15460,7 +15460,7 @@
     "connection_id": "cin_d9cf1d65a8e69dc3911952d0",
     "connector_display_name": "GroupMe",
     "connector_id": "groupme",
-    "connector_instance_id": "cin_5804a2ff36cd303e22762745",
+    "connector_instance_id": "cin_7f3906a98330d3bbea4d1d70",
     "display_name": "GroupMe",
     "freshness": {
       "status": "stale",
@@ -15473,8 +15473,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 156,
-            "covered": 156,
+            "considered": 149,
+            "covered": 149,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "groups"
@@ -15503,8 +15503,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 1822,
-            "covered": 1822,
+            "considered": 457,
+            "covered": 457,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "direct_chat_messages"
@@ -15571,7 +15571,7 @@
               {
                 "walked": 0,
                 "group_id": "1818253",
-                "provider_count": 138
+                "provider_count": 135
               },
               {
                 "walked": 0,
@@ -15621,7 +15621,7 @@
               {
                 "walked": 0,
                 "group_id": "2276914",
-                "provider_count": 105
+                "provider_count": 107
               },
               {
                 "walked": 0,
@@ -15701,7 +15701,7 @@
             ],
             "truncated": false,
             "unexplained_group_count": 42,
-            "unexplained_message_total": 1601
+            "unexplained_message_total": 422
           },
           "recovery_hint": {
             "action": "retry_by_runtime",
@@ -15725,8 +15725,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 156,
-            "covered": 156,
+            "considered": 149,
+            "covered": 149,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "groups"
@@ -15755,8 +15755,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 1822,
-            "covered": 1822,
+            "considered": 457,
+            "covered": 457,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "direct_chat_messages"
@@ -15823,7 +15823,7 @@
               {
                 "walked": 0,
                 "group_id": "1818253",
-                "provider_count": 138
+                "provider_count": 135
               },
               {
                 "walked": 0,
@@ -15873,7 +15873,7 @@
               {
                 "walked": 0,
                 "group_id": "2276914",
-                "provider_count": 105
+                "provider_count": 107
               },
               {
                 "walked": 0,
@@ -15953,7 +15953,7 @@
             ],
             "truncated": false,
             "unexplained_group_count": 42,
-            "unexplained_message_total": 1601
+            "unexplained_message_total": 422
           },
           "recovery_hint": {
             "action": "retry_by_runtime",
@@ -16256,11 +16256,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 97,339 records; retry to continue.",
+        "headline": "Holding 1,017 records; retry to continue.",
         "last_refreshed_at": "2026-08-22T20:07:06.445Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 97339
+        "retained_records": 1017
       },
       "required_actions": [
         {
@@ -16293,7 +16293,7 @@
         {
           "action_ref": null,
           "collected": 0,
-          "considered": 1822,
+          "considered": 457,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -16320,7 +16320,7 @@
         {
           "action_ref": null,
           "collected": 0,
-          "considered": 156,
+          "considered": 149,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -16374,10 +16374,10 @@
       }
     },
     "retained_bytes": {
-      "blob_bytes": 4537424035,
-      "total_bytes": 4571230965,
-      "record_json_bytes": 77548,
-      "record_changes_json_bytes": 33729382
+      "blob_bytes": 1920,
+      "total_bytes": 1927,
+      "record_json_bytes": 982,
+      "record_changes_json_bytes": 1696
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:25.561Z",
@@ -16398,7 +16398,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 6577,
+        "record_count": 674,
         "retained_record_count": 0,
         "stream": "attachments"
       },
@@ -16406,7 +16406,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1822,
+        "record_count": 457,
         "retained_record_count": 0,
         "stream": "direct_chat_messages"
       },
@@ -16422,7 +16422,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 88743,
+        "record_count": 989,
         "retained_record_count": 0,
         "stream": "group_messages"
       },
@@ -16430,7 +16430,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 156,
+        "record_count": 149,
         "retained_record_count": 0,
         "stream": "groups"
       }
@@ -16444,14 +16444,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.561Z",
-      "event_seq": 1546159,
+      "event_seq": 1395,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 97339,
+    "total_records": 1017,
     "total_records_state": "known",
-    "total_retained_bytes": 4571230965
+    "total_retained_bytes": 1927
   },
   {
     "acquisition_coverage": null,
@@ -16759,7 +16759,7 @@
     "connection_id": "cin_6dd7775c79bf4d9ac47e34d6",
     "connector_display_name": "H-E-B",
     "connector_id": "heb",
-    "connector_instance_id": "cin_c875ca3ec8b6ce2c283a4288",
+    "connector_instance_id": "cin_fc801701d7b9855e9c82edab",
     "display_name": "HEB - scrubbed@example.com",
     "freshness": {
       "status": "stale",
@@ -17277,9 +17277,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 1306017,
-      "record_json_bytes": 45159,
-      "record_changes_json_bytes": 1260858
+      "total_bytes": 1262,
+      "record_json_bytes": 891,
+      "record_changes_json_bytes": 1234
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:21.439Z",
@@ -17292,7 +17292,7 @@
       "automation_mode": "unattended",
       "automation_summary": "Can refresh in the background without expected owner action.",
       "connector_id": "heb",
-      "connector_instance_id": "cin_c875ca3ec8b6ce2c283a4288",
+      "connector_instance_id": "cin_fc801701d7b9855e9c82edab",
       "created_at": "2026-08-18T15:09:52.387Z",
       "enabled": true,
       "interval_seconds": 43200,
@@ -17361,14 +17361,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:21.439Z",
-      "event_seq": 1586858,
+      "event_seq": 1451,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
     "total_records": 91,
     "total_records_state": "known",
-    "total_retained_bytes": 1306017
+    "total_retained_bytes": 1262
   },
   {
     "acquisition_coverage": null,
@@ -17676,7 +17676,7 @@
     "connection_id": "cin_3fec2faf1ea32dc9a4385aae",
     "connector_display_name": "H-E-B",
     "connector_id": "heb",
-    "connector_instance_id": "cin_8997c14400adc5ddba7b36a8",
+    "connector_instance_id": "cin_3c7b220576ad96fff0cd7aab",
     "display_name": "HEB - scrubbed@example.com",
     "freshness": {
       "status": "stale",
@@ -17769,7 +17769,7 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 1793,
+            "collected": 450,
             "considered": 41,
             "covered": 41,
             "pending_detail_gaps": 0,
@@ -17784,7 +17784,7 @@
       "first_at": "2026-08-17T20:52:03.585Z",
       "known_gaps": [],
       "last_at": "2026-08-17T20:55:49.316Z",
-      "records_emitted": 1834,
+      "records_emitted": 464,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1786999923472",
@@ -18076,11 +18076,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 1,834 records; some of this source's data can't be collected.",
+        "headline": "Holding 464 records; some of this source's data can't be collected.",
         "last_refreshed_at": "2026-08-17T20:55:49.316Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 1834
+        "retained_records": 464
       },
       "required_actions": [
         {
@@ -18166,9 +18166,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 1824040,
-      "record_json_bytes": 912020,
-      "record_changes_json_bytes": 912020
+      "total_bytes": 1514,
+      "record_json_bytes": 1213,
+      "record_changes_json_bytes": 1213
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:25.795Z",
@@ -18181,7 +18181,7 @@
       "automation_mode": "unattended",
       "automation_summary": "Can refresh in the background without expected owner action.",
       "connector_id": "heb",
-      "connector_instance_id": "cin_8997c14400adc5ddba7b36a8",
+      "connector_instance_id": "cin_3c7b220576ad96fff0cd7aab",
       "created_at": "2026-08-18T15:09:52.387Z",
       "enabled": false,
       "interval_seconds": 43200,
@@ -18225,8 +18225,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1793,
-        "retained_record_count": 1793,
+        "record_count": 450,
+        "retained_record_count": 450,
         "stream": "order_items"
       },
       {
@@ -18244,26 +18244,26 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.795Z",
-      "event_seq": 1530050,
+      "event_seq": 1353,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 1834,
+    "total_records": 464,
     "total_records_state": "known",
-    "total_retained_bytes": 1824040
+    "total_retained_bytes": 1514
   },
   {
     "acquisition_coverage": null,
     "collection_report": [
       {
         "checkpoint": "committed",
-        "collected": 1969,
-        "considered": 1969,
+        "collected": 506,
+        "considered": 506,
         "coverage_condition": "complete",
         "coverage_strategy": "full_inventory",
         "coverage_unfillable_accounted": false,
-        "covered": 1969,
+        "covered": 506,
         "evidence_as_of": "2026-08-22T20:06:30.843Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -18553,7 +18553,7 @@
     "connection_id": "cin_23f4bd94e00df22aad1365a7",
     "connector_display_name": "Jellyfin",
     "connector_id": "jellyfin",
-    "connector_instance_id": "cin_33d3e28215abb40b7f5cafac",
+    "connector_instance_id": "cin_d93ba07e69a7d2bbfa6af5d3",
     "display_name": "Jellyfin",
     "freshness": {
       "status": "stale",
@@ -18574,9 +18574,9 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 1969,
-            "considered": 1969,
-            "covered": 1969,
+            "collected": 506,
+            "considered": 506,
+            "covered": 506,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "items"
@@ -18589,7 +18589,7 @@
       "first_at": "2026-08-22T20:03:29.346Z",
       "known_gaps": [],
       "last_at": "2026-08-22T20:06:30.843Z",
-      "records_emitted": 1969,
+      "records_emitted": 506,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787429009269",
@@ -18612,9 +18612,9 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 1969,
-            "considered": 1969,
-            "covered": 1969,
+            "collected": 506,
+            "considered": 506,
+            "covered": 506,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "items"
@@ -18627,7 +18627,7 @@
       "first_at": "2026-08-22T20:03:29.346Z",
       "known_gaps": [],
       "last_at": "2026-08-22T20:06:30.843Z",
-      "records_emitted": 1969,
+      "records_emitted": 506,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787429009269",
@@ -18916,18 +18916,18 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 1,985 records; refresh to update.",
+        "headline": "Holding 520 records; refresh to update.",
         "last_refreshed_at": "2026-08-22T20:06:30.843Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 1985
+        "retained_records": 520
       },
       "required_actions": [],
       "streams": [
         {
           "action_ref": null,
-          "collected": 1969,
-          "considered": 1969,
+          "collected": 506,
+          "considered": 506,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -18989,9 +18989,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 610429,
-      "record_json_bytes": 2461,
-      "record_changes_json_bytes": 607968
+      "total_bytes": 1192,
+      "record_json_bytes": 562,
+      "record_changes_json_bytes": 1185
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:25.804Z",
@@ -19012,7 +19012,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1981,
+        "record_count": 513,
         "retained_record_count": 8,
         "stream": "items"
       },
@@ -19031,14 +19031,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.804Z",
-      "event_seq": 1546030,
+      "event_seq": 1388,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 1985,
+    "total_records": 520,
     "total_records_state": "known",
-    "total_retained_bytes": 610429
+    "total_retained_bytes": 1192
   },
   {
     "acquisition_coverage": null,
@@ -19046,11 +19046,11 @@
       {
         "checkpoint": "committed",
         "collected": 0,
-        "considered": 162,
+        "considered": 156,
         "coverage_condition": "complete",
         "coverage_strategy": "full_inventory",
         "coverage_unfillable_accounted": false,
-        "covered": 162,
+        "covered": 156,
         "evidence_as_of": "2026-08-22T20:05:00.233Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -19063,11 +19063,11 @@
       {
         "checkpoint": "committed",
         "collected": 0,
-        "considered": 6389,
+        "considered": 660,
         "coverage_condition": "complete",
         "coverage_strategy": "full_inventory",
         "coverage_unfillable_accounted": false,
-        "covered": 6389,
+        "covered": 660,
         "evidence_as_of": "2026-08-22T20:05:00.233Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -19340,7 +19340,7 @@
     "connection_id": "cin_9d2c8433499dc6768f849b29",
     "connector_display_name": "Notion",
     "connector_id": "notion",
-    "connector_instance_id": "cin_9897ca6d35687352f1e6fa4c",
+    "connector_instance_id": "cin_73bd14e8f33147ec366b170b",
     "display_name": "Notion - Vana",
     "freshness": {
       "status": "stale",
@@ -19353,8 +19353,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 6389,
-            "covered": 6389,
+            "considered": 660,
+            "covered": 660,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "pages"
@@ -19362,8 +19362,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 162,
-            "covered": 162,
+            "considered": 156,
+            "covered": 156,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "databases"
@@ -19391,8 +19391,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 6389,
-            "covered": 6389,
+            "considered": 660,
+            "covered": 660,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "pages"
@@ -19400,8 +19400,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 162,
-            "covered": 162,
+            "considered": 156,
+            "covered": 156,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "databases"
@@ -19703,18 +19703,18 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 6,551 records; refresh to update.",
+        "headline": "Holding 667 records; refresh to update.",
         "last_refreshed_at": "2026-08-22T20:05:00.233Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 6551
+        "retained_records": 667
       },
       "required_actions": [],
       "streams": [
         {
           "action_ref": null,
           "collected": 0,
-          "considered": 162,
+          "considered": 156,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -19723,7 +19723,7 @@
         {
           "action_ref": null,
           "collected": 0,
-          "considered": 6389,
+          "considered": 660,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -19776,9 +19776,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 3292392,
+      "total_bytes": 1577,
       "record_json_bytes": 0,
-      "record_changes_json_bytes": 3292392
+      "record_changes_json_bytes": 1577
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:23.022Z",
@@ -19799,7 +19799,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 162,
+        "record_count": 156,
         "retained_record_count": 0,
         "stream": "databases"
       },
@@ -19807,7 +19807,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 6389,
+        "record_count": 660,
         "retained_record_count": 0,
         "stream": "pages"
       }
@@ -19818,14 +19818,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:23.022Z",
-      "event_seq": 1545803,
+      "event_seq": 1381,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 6551,
+    "total_records": 667,
     "total_records_state": "known",
-    "total_retained_bytes": 3292392
+    "total_retained_bytes": 1577
   },
   {
     "acquisition_coverage": null,
@@ -19883,12 +19883,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 341,
-        "considered": 341,
+        "collected": 226,
+        "considered": 226,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 341,
+        "covered": 226,
         "evidence_as_of": "2026-08-23T09:31:43.129Z",
         "forward_disposition": "owner_refresh_due",
         "freshness_strategy": "manual_as_of",
@@ -19917,12 +19917,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 503,
-        "considered": 503,
+        "collected": 268,
+        "considered": 268,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 503,
+        "covered": 268,
         "evidence_as_of": "2026-08-23T09:31:43.129Z",
         "forward_disposition": "owner_refresh_due",
         "freshness_strategy": "manual_as_of",
@@ -20195,7 +20195,7 @@
     "connection_id": "cin_03b6a76c92e6b94363936fda",
     "connector_display_name": "Reddit",
     "connector_id": "reddit",
-    "connector_instance_id": "cin_0a20c407b399742b08575c64",
+    "connector_instance_id": "cin_74b96d618ae12ff9203d70f3",
     "display_name": "Reddit",
     "freshness": {
       "status": "stale",
@@ -20225,18 +20225,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 341,
-            "considered": 341,
-            "covered": 341,
+            "collected": 226,
+            "considered": 226,
+            "covered": 226,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "saved"
           },
           {
             "checkpoint": "committed",
-            "collected": 503,
-            "considered": 503,
-            "covered": 503,
+            "collected": 268,
+            "considered": 268,
+            "covered": 268,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "upvoted"
@@ -20267,7 +20267,7 @@
       "first_at": "2026-08-23T09:31:12.334Z",
       "known_gaps": [],
       "last_at": "2026-08-23T09:31:43.129Z",
-      "records_emitted": 883,
+      "records_emitted": 331,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787477472204",
@@ -20299,18 +20299,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 341,
-            "considered": 341,
-            "covered": 341,
+            "collected": 226,
+            "considered": 226,
+            "covered": 226,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "saved"
           },
           {
             "checkpoint": "committed",
-            "collected": 503,
-            "considered": 503,
-            "covered": 503,
+            "collected": 268,
+            "considered": 268,
+            "covered": 268,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "upvoted"
@@ -20341,7 +20341,7 @@
       "first_at": "2026-08-23T09:31:12.334Z",
       "known_gaps": [],
       "last_at": "2026-08-23T09:31:43.129Z",
-      "records_emitted": 883,
+      "records_emitted": 331,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787477472204",
@@ -20631,11 +20631,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 1,770 records; refresh to update.",
+        "headline": "Holding 443 records; refresh to update.",
         "last_refreshed_at": "2026-08-23T09:31:43.129Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 1770
+        "retained_records": 443
       },
       "required_actions": [
         {
@@ -20683,8 +20683,8 @@
         },
         {
           "action_ref": 0,
-          "collected": 341,
-          "considered": 341,
+          "collected": 226,
+          "considered": 226,
           "coverage": "complete",
           "disposition": "owner_refresh_due",
           "statement": "Up to date once you refresh.",
@@ -20701,8 +20701,8 @@
         },
         {
           "action_ref": 0,
-          "collected": 503,
-          "considered": 503,
+          "collected": 268,
+          "considered": 268,
           "coverage": "complete",
           "disposition": "owner_refresh_due",
           "statement": "Up to date once you refresh.",
@@ -20757,9 +20757,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 12686131,
-      "record_json_bytes": 2158326,
-      "record_changes_json_bytes": 10527805
+      "total_bytes": 1619,
+      "record_json_bytes": 1528,
+      "record_changes_json_bytes": 1612
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:23.056Z",
@@ -20780,8 +20780,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 789,
-        "retained_record_count": 789,
+        "record_count": 317,
+        "retained_record_count": 317,
         "stream": "comments"
       },
       {
@@ -20804,8 +20804,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 348,
-        "retained_record_count": 348,
+        "record_count": 233,
+        "retained_record_count": 233,
         "stream": "saved"
       },
       {
@@ -20820,8 +20820,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 506,
-        "retained_record_count": 506,
+        "record_count": 275,
+        "retained_record_count": 275,
         "stream": "upvoted"
       }
     ],
@@ -20835,14 +20835,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:23.056Z",
-      "event_seq": 1560430,
+      "event_seq": 1409,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 1770,
+    "total_records": 443,
     "total_records_state": "known",
-    "total_retained_bytes": 12686131
+    "total_retained_bytes": 1619
   },
   {
     "acquisition_coverage": null,
@@ -21191,7 +21191,7 @@
     "connection_id": "cin_1b8ee4f4ba452da1674b6b44",
     "connector_display_name": "Signal Desktop",
     "connector_id": "signal",
-    "connector_instance_id": "cin_992b0c94cebeb3066ba42a6e",
+    "connector_instance_id": "cin_c9b1e2acd660e332ac5cb22f",
     "display_name": "device-a Signal Desktop",
     "freshness": {
       "status": "unknown"
@@ -21505,11 +21505,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 7,780 records from your device.",
+        "headline": "Holding 695 records from your device.",
         "last_refreshed_at": null,
         "mode": "local_device",
         "records_committed_last_run": null,
-        "retained_records": 7780
+        "retained_records": 695
       },
       "required_actions": [
         {
@@ -21630,9 +21630,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 5580996,
-      "record_json_bytes": 2790498,
-      "record_changes_json_bytes": 2790498
+      "total_bytes": 1591,
+      "record_json_bytes": 1556,
+      "record_changes_json_bytes": 1556
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:23.543Z",
@@ -21653,8 +21653,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 2220,
-        "retained_record_count": 2220,
+        "record_count": 548,
+        "retained_record_count": 548,
         "stream": "attachments"
       },
       {
@@ -21669,16 +21669,16 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 4739,
-        "retained_record_count": 4739,
+        "record_count": 639,
+        "retained_record_count": 639,
         "stream": "messages"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 737,
-        "retained_record_count": 737,
+        "record_count": 310,
+        "retained_record_count": 310,
         "stream": "reactions"
       }
     ],
@@ -21690,14 +21690,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:23.543Z",
-      "event_seq": 1589132,
+      "event_seq": 1500,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 7780,
+    "total_records": 695,
     "total_records_state": "known",
-    "total_retained_bytes": 5580996
+    "total_retained_bytes": 1591
   },
   {
     "acquisition_coverage": null,
@@ -21738,12 +21738,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 239,
-        "considered": 239,
+        "collected": 191,
+        "considered": 191,
         "coverage_condition": "complete",
         "coverage_strategy": "singleton_presence",
         "coverage_unfillable_accounted": false,
-        "covered": 239,
+        "covered": 191,
         "evidence_as_of": "2026-08-25T21:05:27.563Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -21756,11 +21756,11 @@
       {
         "checkpoint": "committed",
         "collected": 0,
-        "considered": 239,
+        "considered": 191,
         "coverage_condition": "complete",
         "coverage_strategy": "full_inventory",
         "coverage_unfillable_accounted": false,
-        "covered": 239,
+        "covered": 191,
         "evidence_as_of": "2026-08-25T21:05:27.563Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -21790,11 +21790,11 @@
       {
         "checkpoint": "committed",
         "collected": 0,
-        "considered": 9945,
+        "considered": 723,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 9945,
+        "covered": 723,
         "evidence_as_of": "2026-08-25T21:05:27.563Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -21909,11 +21909,11 @@
       {
         "checkpoint": "committed",
         "collected": 3,
-        "considered": 297,
+        "considered": 205,
         "coverage_condition": "complete",
         "coverage_strategy": "full_inventory",
         "coverage_unfillable_accounted": false,
-        "covered": 297,
+        "covered": 205,
         "evidence_as_of": "2026-08-25T21:05:27.563Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -22188,7 +22188,7 @@
     "connection_id": "cin_38ba6094bcdcb5634eafb42c",
     "connector_display_name": "Slack",
     "connector_id": "slack",
-    "connector_instance_id": "cin_f565a96cb0a114b0a27e9606",
+    "connector_instance_id": "cin_cf004545ace2b0234652d0c0",
     "display_name": "Slack - example-org",
     "freshness": {
       "status": "current",
@@ -22210,17 +22210,17 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 239,
-            "covered": 239,
+            "considered": 191,
+            "covered": 191,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "channels"
           },
           {
             "checkpoint": "committed",
-            "collected": 239,
-            "considered": 239,
-            "covered": 239,
+            "collected": 191,
+            "considered": 191,
+            "covered": 191,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "channel_stats"
@@ -22237,8 +22237,8 @@
           {
             "checkpoint": "committed",
             "collected": 3,
-            "considered": 297,
-            "covered": 297,
+            "considered": 205,
+            "covered": 205,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "users"
@@ -22273,8 +22273,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 9945,
-            "covered": 9945,
+            "considered": 723,
+            "covered": 723,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "files"
@@ -22332,7 +22332,7 @@
       "first_at": "2026-08-25T20:57:10.339Z",
       "known_gaps": [],
       "last_at": "2026-08-25T21:05:27.563Z",
-      "records_emitted": 364,
+      "records_emitted": 240,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787691430205_1",
@@ -22356,17 +22356,17 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 239,
-            "covered": 239,
+            "considered": 191,
+            "covered": 191,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "channels"
           },
           {
             "checkpoint": "committed",
-            "collected": 239,
-            "considered": 239,
-            "covered": 239,
+            "collected": 191,
+            "considered": 191,
+            "covered": 191,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "channel_stats"
@@ -22383,8 +22383,8 @@
           {
             "checkpoint": "committed",
             "collected": 3,
-            "considered": 297,
-            "covered": 297,
+            "considered": 205,
+            "covered": 205,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "users"
@@ -22419,8 +22419,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 9945,
-            "covered": 9945,
+            "considered": 723,
+            "covered": 723,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "files"
@@ -22478,7 +22478,7 @@
       "first_at": "2026-08-25T20:57:10.339Z",
       "known_gaps": [],
       "last_at": "2026-08-25T21:05:27.563Z",
-      "records_emitted": 364,
+      "records_emitted": 240,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787691430205_1",
@@ -22758,7 +22758,7 @@
         "last_refreshed_at": "2026-08-25T21:05:27.563Z",
         "mode": "scheduled",
         "records_committed_last_run": null,
-        "retained_records": 1573483
+        "retained_records": 1444
       },
       "required_actions": [],
       "streams": [
@@ -22782,8 +22782,8 @@
         },
         {
           "action_ref": null,
-          "collected": 239,
-          "considered": 239,
+          "collected": 191,
+          "considered": 191,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -22792,7 +22792,7 @@
         {
           "action_ref": null,
           "collected": 0,
-          "considered": 239,
+          "considered": 191,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -22810,7 +22810,7 @@
         {
           "action_ref": null,
           "collected": 0,
-          "considered": 9945,
+          "considered": 723,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -22873,7 +22873,7 @@
         {
           "action_ref": null,
           "collected": 3,
-          "considered": 297,
+          "considered": 205,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -22935,9 +22935,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 3138725598,
-      "record_json_bytes": 1564738995,
-      "record_changes_json_bytes": 1573986603
+      "total_bytes": 1906,
+      "record_json_bytes": 1857,
+      "record_changes_json_bytes": 1864
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:22.577Z",
@@ -22950,7 +22950,7 @@
       "automation_mode": "assisted",
       "automation_summary": "Can start in the background and may ask for bounded owner assistance.",
       "connector_id": "slack",
-      "connector_instance_id": "cin_f565a96cb0a114b0a27e9606",
+      "connector_instance_id": "cin_cf004545ace2b0234652d0c0",
       "created_at": "2026-04-26T18:53:24.106Z",
       "enabled": true,
       "interval_seconds": 5400,
@@ -23007,64 +23007,64 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 3509,
-        "retained_record_count": 3493,
+        "record_count": 597,
+        "retained_record_count": 590,
         "stream": "channel_memberships"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 12797,
-        "retained_record_count": 12261,
+        "record_count": 786,
+        "retained_record_count": 772,
         "stream": "channel_stats"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1047,
-        "retained_record_count": 1047,
+        "record_count": 352,
+        "retained_record_count": 352,
         "stream": "channels"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 660,
-        "retained_record_count": 651,
+        "record_count": 296,
+        "retained_record_count": 289,
         "stream": "dm_read_states"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 29698,
-        "retained_record_count": 29230,
+        "record_count": 849,
+        "retained_record_count": 842,
         "stream": "files"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 94176,
-        "retained_record_count": 93454,
+        "record_count": 1003,
+        "retained_record_count": 996,
         "stream": "message_attachments"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1292351,
-        "retained_record_count": 1289299,
+        "record_count": 1255,
+        "retained_record_count": 1248,
         "stream": "messages"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 138813,
-        "retained_record_count": 137721,
+        "record_count": 1045,
+        "retained_record_count": 1038,
         "stream": "reactions"
       },
       {
@@ -23095,8 +23095,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 297,
-        "retained_record_count": 297,
+        "record_count": 205,
+        "retained_record_count": 205,
         "stream": "users"
       },
       {
@@ -23126,14 +23126,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:22.577Z",
-      "event_seq": 1588837,
+      "event_seq": 1465,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 1573483,
+    "total_records": 1444,
     "total_records_state": "known",
-    "total_retained_bytes": 3138725598
+    "total_retained_bytes": 1906
   },
   {
     "acquisition_coverage": null,
@@ -23161,11 +23161,11 @@
       {
         "checkpoint": "committed",
         "collected": 0,
-        "considered": 366,
+        "considered": 247,
         "coverage_condition": "complete",
         "coverage_strategy": "full_inventory",
         "coverage_unfillable_accounted": false,
-        "covered": 366,
+        "covered": 247,
         "evidence_as_of": "2026-08-22T20:03:35.006Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -23489,7 +23489,7 @@
     "connection_id": "cin_762dc7969836a29fbe5a082c",
     "connector_display_name": "Steam",
     "connector_id": "steam",
-    "connector_instance_id": "cin_1f446755642eec0161a7c55f",
+    "connector_instance_id": "cin_efffbf71e0242644c9f3266c",
     "display_name": "Steam",
     "freshness": {
       "status": "stale",
@@ -23511,8 +23511,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 366,
-            "covered": 366,
+            "considered": 247,
+            "covered": 247,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "owned_games"
@@ -23591,8 +23591,8 @@
           {
             "checkpoint": "committed",
             "collected": 0,
-            "considered": 366,
-            "covered": 366,
+            "considered": 247,
+            "covered": 247,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "owned_games"
@@ -23940,7 +23940,7 @@
         "last_refreshed_at": "2026-08-22T20:03:35.006Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 369
+        "retained_records": 254
       },
       "required_actions": [],
       "streams": [
@@ -23956,7 +23956,7 @@
         {
           "action_ref": null,
           "collected": 0,
-          "considered": 366,
+          "considered": 247,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -24036,9 +24036,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 142893,
+      "total_bytes": 1073,
       "record_json_bytes": 0,
-      "record_changes_json_bytes": 142893
+      "record_changes_json_bytes": 1073
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:25.570Z",
@@ -24067,7 +24067,7 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 366,
+        "record_count": 247,
         "retained_record_count": 0,
         "stream": "owned_games"
       },
@@ -24105,14 +24105,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.570Z",
-      "event_seq": 1545364,
+      "event_seq": 1367,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 369,
+    "total_records": 254,
     "total_records_state": "known",
-    "total_retained_bytes": 142893
+    "total_retained_bytes": 1073
   },
   {
     "acquisition_coverage": null,
@@ -24500,7 +24500,7 @@
     "connection_id": "cin_98c601d5f5546e9334f7629f",
     "connector_display_name": "USAA",
     "connector_id": "usaa",
-    "connector_instance_id": "cin_bc1efca69a1c386d610f0924",
+    "connector_instance_id": "cin_924ea7714c406cefb4196058",
     "display_name": "USAA",
     "freshness": {
       "status": "stale",
@@ -24651,8 +24651,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "d92ae773bf0623a210ae4f274f64d0d6",
-            "difference_cents": 5000,
-            "expected_delta_cents": 5000,
+            "difference_cents": 653,
+            "expected_delta_cents": 653,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -24684,8 +24684,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "08c6bb70f073210bd858d5ae0c61a0be",
-            "difference_cents": -213365,
-            "expected_delta_cents": -213365,
+            "difference_cents": -1115,
+            "expected_delta_cents": -1115,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -24717,8 +24717,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "f4f0387e46bd77c720475474813bed77",
-            "difference_cents": -16994,
-            "expected_delta_cents": -16994,
+            "difference_cents": -807,
+            "expected_delta_cents": -807,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -24750,8 +24750,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "5a5b097f95c9e202478874cb486cf737",
-            "difference_cents": -341907,
-            "expected_delta_cents": -341907,
+            "difference_cents": -1150,
+            "expected_delta_cents": -1150,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -24783,8 +24783,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "38384e3206c4794a3f6423be1ffdd2a7",
-            "difference_cents": -33622,
-            "expected_delta_cents": -33622,
+            "difference_cents": -856,
+            "expected_delta_cents": -856,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -24816,8 +24816,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "939c76031f472348e1d39be9c7aa76dd",
-            "difference_cents": 50034,
-            "expected_delta_cents": 50034,
+            "difference_cents": 905,
+            "expected_delta_cents": 905,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -24849,8 +24849,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "4c7ceb35b895313e74ab57b8747b82c5",
-            "difference_cents": 59135,
-            "expected_delta_cents": 59135,
+            "difference_cents": 954,
+            "expected_delta_cents": 954,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25056,8 +25056,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "d92ae773bf0623a210ae4f274f64d0d6",
-            "difference_cents": 5000,
-            "expected_delta_cents": 5000,
+            "difference_cents": 653,
+            "expected_delta_cents": 653,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25089,8 +25089,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "08c6bb70f073210bd858d5ae0c61a0be",
-            "difference_cents": -213365,
-            "expected_delta_cents": -213365,
+            "difference_cents": -1115,
+            "expected_delta_cents": -1115,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25122,8 +25122,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "f4f0387e46bd77c720475474813bed77",
-            "difference_cents": -16994,
-            "expected_delta_cents": -16994,
+            "difference_cents": -807,
+            "expected_delta_cents": -807,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25155,8 +25155,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "5a5b097f95c9e202478874cb486cf737",
-            "difference_cents": -341907,
-            "expected_delta_cents": -341907,
+            "difference_cents": -1150,
+            "expected_delta_cents": -1150,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25188,8 +25188,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "38384e3206c4794a3f6423be1ffdd2a7",
-            "difference_cents": -33622,
-            "expected_delta_cents": -33622,
+            "difference_cents": -856,
+            "expected_delta_cents": -856,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25221,8 +25221,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "939c76031f472348e1d39be9c7aa76dd",
-            "difference_cents": 50034,
-            "expected_delta_cents": 50034,
+            "difference_cents": 905,
+            "expected_delta_cents": 905,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25254,8 +25254,8 @@
           "severity": "actionable",
           "diagnostics": {
             "statement_id": "4c7ceb35b895313e74ab57b8747b82c5",
-            "difference_cents": 59135,
-            "expected_delta_cents": 59135,
+            "difference_cents": 954,
+            "expected_delta_cents": 954,
             "observed_delta_cents": 0
           },
           "recovery_hint": {
@@ -25593,11 +25593,11 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 2,155 records; source coverage has known gaps.",
+        "headline": "Holding 534 records; source coverage has known gaps.",
         "last_refreshed_at": "2026-08-21T20:25:04.126Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 2155
+        "retained_records": 534
       },
       "required_actions": [
         {
@@ -25730,9 +25730,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 3857197,
-      "record_json_bytes": 998987,
-      "record_changes_json_bytes": 2858210
+      "total_bytes": 1584,
+      "record_json_bytes": 1220,
+      "record_changes_json_bytes": 1563
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:22.591Z",
@@ -25745,7 +25745,7 @@
       "automation_mode": "manual_only",
       "automation_summary": "Starts only from an owner gesture.",
       "connector_id": "usaa",
-      "connector_instance_id": "cin_bc1efca69a1c386d610f0924",
+      "connector_instance_id": "cin_924ea7714c406cefb4196058",
       "created_at": "2026-08-18T15:09:52.387Z",
       "enabled": true,
       "interval_seconds": 43200,
@@ -25787,8 +25787,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 116,
-        "retained_record_count": 111,
+        "record_count": 121,
+        "retained_record_count": 114,
         "stream": "account_stats"
       },
       {
@@ -25835,8 +25835,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1934,
-        "retained_record_count": 1925,
+        "record_count": 499,
+        "retained_record_count": 492,
         "stream": "transactions"
       }
     ],
@@ -25851,14 +25851,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:22.591Z",
-      "event_seq": 1526153,
+      "event_seq": 1332,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 2155,
+    "total_records": 534,
     "total_records_state": "known",
-    "total_retained_bytes": 3857197
+    "total_retained_bytes": 1584
   },
   {
     "acquisition_coverage": null,
@@ -26183,7 +26183,7 @@
     "connection_id": "cin_8e2295f34007e6fa6ac0aba8",
     "connector_display_name": "Venmo",
     "connector_id": "venmo",
-    "connector_instance_id": "cin_2db976b65e79ed2b1150b487",
+    "connector_instance_id": "cin_64ae7beb438e20b8360f7d18",
     "display_name": "Venmo",
     "freshness": {
       "status": "unknown"
@@ -26598,7 +26598,7 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:22.871Z",
-      "event_seq": 1515273,
+      "event_seq": 1318,
       "reason_code": "terminal_facts_historical",
       "state": "stale"
     },
@@ -26922,7 +26922,7 @@
     "connection_id": "cin_7eff85d969cb2d0c20f5f0ef",
     "connector_display_name": "Venmo",
     "connector_id": "venmo",
-    "connector_instance_id": "cin_6197346fc8215ffffdb373ad",
+    "connector_instance_id": "cin_2f299c1521d68b7f48770c53",
     "display_name": "Venmo",
     "freshness": {
       "status": "unknown"
@@ -27332,7 +27332,7 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.580Z",
-      "event_seq": 1526774,
+      "event_seq": 1346,
       "reason_code": null,
       "state": "current"
     },
@@ -27656,7 +27656,7 @@
     "connection_id": "cin_5a66a09de3de42dc38b04ad2",
     "connector_display_name": "Venmo",
     "connector_id": "venmo",
-    "connector_instance_id": "cin_1439d2b0a05ed04f2a484bbc",
+    "connector_instance_id": "cin_fe5f6b82d901cea31323aac9",
     "display_name": "Venmo",
     "freshness": {
       "status": "unknown"
@@ -28066,7 +28066,7 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.598Z",
-      "event_seq": 1589132,
+      "event_seq": 1500,
       "reason_code": null,
       "state": "current"
     },
@@ -28390,7 +28390,7 @@
     "connection_id": "cin_3a0301072d0fc63d060d8224",
     "connector_display_name": "Venmo",
     "connector_id": "venmo",
-    "connector_instance_id": "cin_9bd979b323495f78f48b9a4e",
+    "connector_instance_id": "cin_4e0a4f47c783bc1407a28a97",
     "display_name": "Venmo",
     "freshness": {
       "status": "unknown"
@@ -28800,7 +28800,7 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:23.030Z",
-      "event_seq": 1549843,
+      "event_seq": 1402,
       "reason_code": null,
       "state": "current"
     },
@@ -29124,7 +29124,7 @@
     "connection_id": "cin_3764cf7feb4cd97513160ac4",
     "connector_display_name": "Venmo",
     "connector_id": "venmo",
-    "connector_instance_id": "cin_c4e714a34e8c317bfe072542",
+    "connector_instance_id": "cin_34216cb2cba11b6f49aae931",
     "display_name": "Venmo",
     "freshness": {
       "status": "unknown"
@@ -29534,7 +29534,7 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:20.291Z",
-      "event_seq": 1566400,
+      "event_seq": 1423,
       "reason_code": null,
       "state": "current"
     },
@@ -29858,7 +29858,7 @@
     "connection_id": "cin_2db67ba6984a9b4fec204bbc",
     "connector_display_name": "Venmo",
     "connector_id": "venmo",
-    "connector_instance_id": "cin_9a8ecb5d4b9b2b0ccd424684",
+    "connector_instance_id": "cin_20d73060d2b421c8b348b43e",
     "display_name": "Venmo",
     "freshness": {
       "status": "unknown"
@@ -30268,7 +30268,7 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:22.879Z",
-      "event_seq": 1568870,
+      "event_seq": 1437,
       "reason_code": null,
       "state": "current"
     },
@@ -30282,12 +30282,12 @@
     "collection_report": [
       {
         "checkpoint": "committed",
-        "collected": 3629,
-        "considered": 3629,
+        "collected": 604,
+        "considered": 604,
         "coverage_condition": "complete",
         "coverage_strategy": "parent_detail_accounting",
         "coverage_unfillable_accounted": false,
-        "covered": 3629,
+        "covered": 604,
         "evidence_as_of": "2026-08-21T18:45:14.179Z",
         "forward_disposition": "complete",
         "freshness_strategy": "manual_as_of",
@@ -30316,12 +30316,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 94546,
-        "considered": 94546,
+        "collected": 1010,
+        "considered": 1010,
         "coverage_condition": "complete",
         "coverage_strategy": "snapshot_import_receipt",
         "coverage_unfillable_accounted": false,
-        "covered": 94546,
+        "covered": 1010,
         "evidence_as_of": "2026-08-21T18:45:14.179Z",
         "forward_disposition": "complete",
         "freshness_strategy": "manual_as_of",
@@ -30587,7 +30587,7 @@
     "connection_id": "cin_3ac88ee38f849b49185b54f1",
     "connector_display_name": "WhatsApp (chat export)",
     "connector_id": "whatsapp",
-    "connector_instance_id": "cin_a6aa0550ed70c8ce6bd73170",
+    "connector_instance_id": "cin_cbdf13d32a5e2258dcf6a442",
     "display_name": "WhatsApp - friend-one",
     "freshness": {
       "status": "current",
@@ -30608,18 +30608,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 94546,
-            "considered": 94546,
-            "covered": 94546,
+            "collected": 1010,
+            "considered": 1010,
+            "covered": 1010,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "messages"
           },
           {
             "checkpoint": "committed",
-            "collected": 3629,
-            "considered": 3629,
-            "covered": 3629,
+            "collected": 604,
+            "considered": 604,
+            "covered": 604,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "attachments"
@@ -30632,7 +30632,7 @@
       "first_at": "2026-08-21T17:52:47.216Z",
       "known_gaps": [],
       "last_at": "2026-08-21T18:45:14.179Z",
-      "records_emitted": 98182,
+      "records_emitted": 1024,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787334767146",
@@ -30655,18 +30655,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 94546,
-            "considered": 94546,
-            "covered": 94546,
+            "collected": 1010,
+            "considered": 1010,
+            "covered": 1010,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "messages"
           },
           {
             "checkpoint": "committed",
-            "collected": 3629,
-            "considered": 3629,
-            "covered": 3629,
+            "collected": 604,
+            "considered": 604,
+            "covered": 604,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "attachments"
@@ -30679,7 +30679,7 @@
       "first_at": "2026-08-21T17:52:47.216Z",
       "known_gaps": [],
       "last_at": "2026-08-21T18:45:14.179Z",
-      "records_emitted": 98182,
+      "records_emitted": 1024,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787334767146",
@@ -30955,18 +30955,18 @@
       },
       "progress": {
         "gaps_drained_last_run": null,
-        "headline": "Holding 180,472 records; refresh to update.",
+        "headline": "Holding 1,108 records; refresh to update.",
         "last_refreshed_at": "2026-08-21T18:45:14.179Z",
         "mode": "manual",
         "records_committed_last_run": null,
-        "retained_records": 180472
+        "retained_records": 1108
       },
       "required_actions": [],
       "streams": [
         {
           "action_ref": null,
-          "collected": 3629,
-          "considered": 3629,
+          "collected": 604,
+          "considered": 604,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -30983,8 +30983,8 @@
         },
         {
           "action_ref": null,
-          "collected": 94546,
-          "considered": 94546,
+          "collected": 1010,
+          "considered": 1010,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -31036,10 +31036,10 @@
       }
     },
     "retained_bytes": {
-      "blob_bytes": 1396726198,
-      "total_bytes": 1435985853,
-      "record_json_bytes": 15206675,
-      "record_changes_json_bytes": 24052980
+      "blob_bytes": 1836,
+      "total_bytes": 1843,
+      "record_json_bytes": 1633,
+      "record_changes_json_bytes": 1675
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:25.779Z",
@@ -31060,8 +31060,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 3629,
-        "retained_record_count": 3629,
+        "record_count": 604,
+        "retained_record_count": 604,
         "stream": "attachments"
       },
       {
@@ -31076,8 +31076,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 176834,
-        "retained_record_count": 56795,
+        "record_count": 1101,
+        "retained_record_count": 933,
         "stream": "messages"
       }
     ],
@@ -31088,14 +31088,14 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:25.779Z",
-      "event_seq": 1524248,
+      "event_seq": 1325,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 180472,
+    "total_records": 1108,
     "total_records_state": "known",
-    "total_retained_bytes": 1435985853
+    "total_retained_bytes": 1843
   },
   {
     "acquisition_coverage": null,
@@ -31153,12 +31153,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 130,
-        "considered": 130,
+        "collected": 128,
+        "considered": 128,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 130,
+        "covered": 128,
         "evidence_as_of": "2026-08-25T20:45:31.185Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -31187,12 +31187,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 338,
-        "considered": 338,
+        "collected": 219,
+        "considered": 219,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 338,
+        "covered": 219,
         "evidence_as_of": "2026-08-25T20:45:31.185Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -31204,12 +31204,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 194,
-        "considered": 194,
+        "collected": 163,
+        "considered": 163,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 194,
+        "covered": 163,
         "evidence_as_of": "2026-08-25T20:45:31.185Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -31238,12 +31238,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 1907,
-        "considered": 1907,
+        "collected": 478,
+        "considered": 478,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 1907,
+        "covered": 478,
         "evidence_as_of": "2026-08-25T20:45:31.185Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -31272,12 +31272,12 @@
       },
       {
         "checkpoint": "committed",
-        "collected": 1747,
-        "considered": 1747,
+        "collected": 436,
+        "considered": 436,
         "coverage_condition": "complete",
         "coverage_strategy": "checkpoint_window",
         "coverage_unfillable_accounted": false,
-        "covered": 1747,
+        "covered": 436,
         "evidence_as_of": "2026-08-25T20:45:31.185Z",
         "forward_disposition": "complete",
         "freshness_strategy": "scheduled_window",
@@ -31535,7 +31535,7 @@
     "connection_id": "cin_241980fb6316c71920bd6a2e",
     "connector_display_name": "YNAB",
     "connector_id": "ynab",
-    "connector_instance_id": "cin_aa46edbff5df4be1acc4bb06",
+    "connector_instance_id": "cin_1362d0c6ce8205132ef35063",
     "display_name": "YNAB",
     "freshness": {
       "status": "current",
@@ -31583,18 +31583,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 130,
-            "considered": 130,
-            "covered": 130,
+            "collected": 128,
+            "considered": 128,
+            "covered": 128,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "categories"
           },
           {
             "checkpoint": "committed",
-            "collected": 1907,
-            "considered": 1907,
-            "covered": 1907,
+            "collected": 478,
+            "considered": 478,
+            "covered": 478,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "payees"
@@ -31610,9 +31610,9 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 1747,
-            "considered": 1747,
-            "covered": 1747,
+            "collected": 436,
+            "considered": 436,
+            "covered": 436,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "transactions"
@@ -31628,18 +31628,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 194,
-            "considered": 194,
-            "covered": 194,
+            "collected": 163,
+            "considered": 163,
+            "covered": 163,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "months"
           },
           {
             "checkpoint": "committed",
-            "collected": 338,
-            "considered": 338,
-            "covered": 338,
+            "collected": 219,
+            "considered": 219,
+            "covered": 219,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "month_categories"
@@ -31652,7 +31652,7 @@
       "first_at": "2026-08-25T20:25:09.109Z",
       "known_gaps": [],
       "last_at": "2026-08-25T20:45:31.185Z",
-      "records_emitted": 4387,
+      "records_emitted": 632,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787689509058_1",
@@ -31702,18 +31702,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 130,
-            "considered": 130,
-            "covered": 130,
+            "collected": 128,
+            "considered": 128,
+            "covered": 128,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "categories"
           },
           {
             "checkpoint": "committed",
-            "collected": 1907,
-            "considered": 1907,
-            "covered": 1907,
+            "collected": 478,
+            "considered": 478,
+            "covered": 478,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "payees"
@@ -31729,9 +31729,9 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 1747,
-            "considered": 1747,
-            "covered": 1747,
+            "collected": 436,
+            "considered": 436,
+            "covered": 436,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "transactions"
@@ -31747,18 +31747,18 @@
           },
           {
             "checkpoint": "committed",
-            "collected": 194,
-            "considered": 194,
-            "covered": 194,
+            "collected": 163,
+            "considered": 163,
+            "covered": 163,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "months"
           },
           {
             "checkpoint": "committed",
-            "collected": 338,
-            "considered": 338,
-            "covered": 338,
+            "collected": 219,
+            "considered": 219,
+            "covered": 219,
             "pending_detail_gaps": 0,
             "skipped": null,
             "stream": "month_categories"
@@ -31771,7 +31771,7 @@
       "first_at": "2026-08-25T20:25:09.109Z",
       "known_gaps": [],
       "last_at": "2026-08-25T20:45:31.185Z",
-      "records_emitted": 4387,
+      "records_emitted": 632,
       "recovery_only": false,
       "reported_records_emitted": null,
       "run_id": "run_1787689509058_1",
@@ -32051,7 +32051,7 @@
         "last_refreshed_at": "2026-08-25T20:45:31.185Z",
         "mode": "scheduled",
         "records_committed_last_run": null,
-        "retained_records": 24186
+        "retained_records": 835
       },
       "required_actions": [],
       "streams": [
@@ -32084,8 +32084,8 @@
         },
         {
           "action_ref": null,
-          "collected": 130,
-          "considered": 130,
+          "collected": 128,
+          "considered": 128,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -32102,8 +32102,8 @@
         },
         {
           "action_ref": null,
-          "collected": 338,
-          "considered": 338,
+          "collected": 219,
+          "considered": 219,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -32111,8 +32111,8 @@
         },
         {
           "action_ref": null,
-          "collected": 194,
-          "considered": 194,
+          "collected": 163,
+          "considered": 163,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -32129,8 +32129,8 @@
         },
         {
           "action_ref": null,
-          "collected": 1907,
-          "considered": 1907,
+          "collected": 478,
+          "considered": 478,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -32147,8 +32147,8 @@
         },
         {
           "action_ref": null,
-          "collected": 1747,
-          "considered": 1747,
+          "collected": 436,
+          "considered": 436,
           "coverage": "complete",
           "disposition": "complete",
           "statement": "Complete.",
@@ -32201,9 +32201,9 @@
     },
     "retained_bytes": {
       "blob_bytes": 0,
-      "total_bytes": 35467039,
-      "record_json_bytes": 16258621,
-      "record_changes_json_bytes": 19208418
+      "total_bytes": 1710,
+      "record_json_bytes": 1640,
+      "record_changes_json_bytes": 1668
     },
     "retained_bytes_evidence": {
       "as_of": "2026-08-25T21:28:23.077Z",
@@ -32216,7 +32216,7 @@
       "automation_mode": "unattended",
       "automation_summary": "Can refresh in the background without expected owner action.",
       "connector_id": "ynab",
-      "connector_instance_id": "cin_aa46edbff5df4be1acc4bb06",
+      "connector_instance_id": "cin_1362d0c6ce8205132ef35063",
       "created_at": "2026-04-26T18:53:10.471Z",
       "enabled": true,
       "interval_seconds": 3600,
@@ -32265,8 +32265,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1152,
-        "retained_record_count": 1012,
+        "record_count": 366,
+        "retained_record_count": 338,
         "stream": "account_stats"
       },
       {
@@ -32289,8 +32289,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 150,
-        "retained_record_count": 150,
+        "record_count": 142,
+        "retained_record_count": 142,
         "stream": "categories"
       },
       {
@@ -32305,16 +32305,16 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 12002,
-        "retained_record_count": 11927,
+        "record_count": 765,
+        "retained_record_count": 758,
         "stream": "month_categories"
       },
       {
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 195,
-        "retained_record_count": 194,
+        "record_count": 170,
+        "retained_record_count": 163,
         "stream": "months"
       },
       {
@@ -32329,8 +32329,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 1907,
-        "retained_record_count": 1903,
+        "record_count": 478,
+        "retained_record_count": 471,
         "stream": "payees"
       },
       {
@@ -32345,8 +32345,8 @@
         "count_state": "known",
         "declaration_state": "declared",
         "last_updated": null,
-        "record_count": 8628,
-        "retained_record_count": 8607,
+        "record_count": 709,
+        "retained_record_count": 702,
         "stream": "transactions"
       }
     ],
@@ -32365,13 +32365,13 @@
     ],
     "terminal_facts": {
       "as_of": "2026-08-25T21:28:23.077Z",
-      "event_seq": 1588698,
+      "event_seq": 1458,
       "reason_code": null,
       "state": "current"
     },
     "terminal_setup_disposition": null,
-    "total_records": 24186,
+    "total_records": 835,
     "total_records_state": "known",
-    "total_retained_bytes": 35467039
+    "total_retained_bytes": 1710
   }
 ]

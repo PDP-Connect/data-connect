@@ -9,7 +9,7 @@ const STATIC_SECRET_HREF_WITH_QUERY = /^\/connect\/static-secret\/apple%20contac
 
 function status(overrides: Partial<Parameters<typeof setupHref>[0]> = {}) {
   return {
-    connection_id: "cin_1f446755642eec0161a7c55f",
+    connection_id: "cin_efffbf71e0242644c9f3266c",
     connector_id: "steam",
     setup_kind: "static_secret",
     status: "draft",
@@ -31,7 +31,7 @@ test("setupHref for a static-secret connection carries connection_id so retry ta
   assert.equal(url.pathname, "/connect/static-secret/steam");
   assert.equal(
     url.searchParams.get("connection_id"),
-    "cin_1f446755642eec0161a7c55f",
+    "cin_efffbf71e0242644c9f3266c",
     "static-secret setupHref must include connection_id — without it the static-secret page falls back to " +
       "createStaticSecretConnectionAction, minting a second, unrelated draft instead of repairing the stuck one"
   );
@@ -53,19 +53,19 @@ for (const connectorId of ["gmail", "steam", "jellyfin", "apple_contacts"]) {
     const href = setupHref(status({ connector_id: connectorId }));
     const url = new URL(href, "https://example.test");
     assert.equal(url.pathname, `/connect/static-secret/${connectorId}`);
-    assert.equal(url.searchParams.get("connection_id"), "cin_1f446755642eec0161a7c55f");
+    assert.equal(url.searchParams.get("connection_id"), "cin_efffbf71e0242644c9f3266c");
   });
 }
 
 test("sourceDetailHref and sourceRecordsHref still carry the connection identity", () => {
-  assert.equal(sourceDetailHref(status()), "/data-sources/steam?connection_id=cin_1f446755642eec0161a7c55f");
-  assert.equal(sourceRecordsHref(status()), "/explore?connection=cin_1f446755642eec0161a7c55f");
+  assert.equal(sourceDetailHref(status()), "/data-sources/steam?connection_id=cin_efffbf71e0242644c9f3266c");
+  assert.equal(sourceRecordsHref(status()), "/explore?connection=cin_efffbf71e0242644c9f3266c");
 });
 
 
 test("browser repair keeps the active account, draft continuation launches that draft, and fresh setup drops the old account", () => {
-  assert.equal(setupHref(status({ setup_kind: "browser_session", status: "active" }), { repair: true }), "/connect/browser-session/steam?connection_id=cin_1f446755642eec0161a7c55f");
-  assert.equal(setupHref(status({ setup_kind: "browser_session" }), { repair: true }), "/connect/browser-session/steam/launch?connection_id=cin_1f446755642eec0161a7c55f&draft=1");
+  assert.equal(setupHref(status({ setup_kind: "browser_session", status: "active" }), { repair: true }), "/connect/browser-session/steam?connection_id=cin_efffbf71e0242644c9f3266c");
+  assert.equal(setupHref(status({ setup_kind: "browser_session" }), { repair: true }), "/connect/browser-session/steam/launch?connection_id=cin_efffbf71e0242644c9f3266c&draft=1");
   for (const setup_kind of ["browser_session", "manual_upload", "static_secret"]) {
     assert.equal(setupHref(status({ setup_kind, status: "revoked" })), "/data-sources/add/steam");
   }

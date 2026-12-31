@@ -602,7 +602,7 @@ test("tone: unknown coverage renders Not measured and no retry action", () => {
 
 test("tone: unknown coverage on a finished one-time import never says 'not measured YET' (B10)", () => {
   // Production shape (owner ledger 2026-08-22, Google Maps Timeline Import
-  // cin_50f5bf4b7ecbc7acd6f4c254): a one-time import whose only run died
+  // cin_fae5a9ea6b80fa7a73c58bec): a one-time import whose only run died
   // before it could emit DETAIL_COVERAGE. `freshnessNotApplicable` is true
   // (a completed one-time import has no future capture to age — see
   // `connection-health-completed-import.test.ts`), so there is no future run

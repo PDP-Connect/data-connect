@@ -68,7 +68,7 @@ test("aggregate: a fully measured connection reports its real count authoritativ
     streamSummary({ count_state: "known", record_count: 246_559 }),
     streamSummary({ count_state: "known", record_count: 52_689 }),
   ]);
-  assert.strictEqual(out.totalRecords, 299_248);
+  assert.strictEqual(out.totalRecords, 250_000);
   assert.strictEqual(out.totalRecordsState, "known");
   assert.strictEqual(isTotalRecordsAuthoritative(out.totalRecordsState), true);
 });

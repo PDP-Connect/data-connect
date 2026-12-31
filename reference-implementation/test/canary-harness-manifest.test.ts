@@ -234,7 +234,7 @@ test("parseManifest allows a connector_run for a non-denylisted connector", () =
   const manifest = manifestWithChecks([
     {
       blocking: true,
-      connectionId: "cin_f565a96cb0a114b0a27e9606",
+      connectionId: "cin_cf004545ace2b0234652d0c0",
       connectorSlug: "slack",
       description: "slack liveness",
       expectStatus: "succeeded",
