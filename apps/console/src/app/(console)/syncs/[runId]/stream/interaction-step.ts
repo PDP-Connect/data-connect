@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { instructionParagraphs } from "../../../lib/instruction-paragraphs.ts";
+
 const CODE_PROMPT = /\bcode\b/i;
 // One sentence that only asks the person to sign in ("Sign in to Example in the browser."), with nothing else to do.
 const PLAIN_SIGN_IN = /^(?:please\s+)?(?:sign|log)\s?in\b(?![^.!?]*\b(?:then|and)\b)[^.!?,;]*[.!?]?$/i;
@@ -12,8 +14,8 @@ const PLAIN_SIGN_IN = /^(?:please\s+)?(?:sign|log)\s?in\b(?![^.!?]*\b(?:then|and
  */
 export function guidedBrowserInstructions(kind: string | undefined | null, message?: string | null): string[] | null {
   if (kind !== "manual_action" || !message) return null;
-  const sentences = message.trim().split(/(?<=[.!?])\s+(?=[\p{L}\p{N}])/u).filter(Boolean);
-  return sentences.length > 1 ? sentences : null;
+  const paragraphs = instructionParagraphs(message);
+  return paragraphs.length > 1 ? paragraphs : null;
 }
 
 export function interactionStepLabel(kind: string | undefined | null, message?: string | null): string | false {

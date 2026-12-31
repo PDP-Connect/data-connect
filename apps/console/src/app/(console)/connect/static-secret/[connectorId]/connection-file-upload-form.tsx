@@ -17,6 +17,7 @@ import { PasswordField } from "../../../components/new-password-field.tsx";
 import { OpenExternalLink } from "../../../components/open-external-link.tsx";
 import { Row } from "../../../components/row.tsx";
 import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
+import { instructionParagraphs } from "../../../lib/instruction-paragraphs.ts";
 import type { StaticSecretSetup } from "../../../lib/ref-client.ts";
 import { copyFailureLine } from "../../../settings/copy-text.ts";
 import type { CredentialFieldSpec } from "../../../sources/add/credential-fields.tsx";
@@ -40,10 +41,8 @@ const assumeFileInputOnServer = () => true;
 const assumeNoDirectoryPickerOnServer = () => false;
 
 function Paragraphs({ text }: { text?: string | null | undefined }) {
-  if (!text) return null;
-  return text.trim().split(/\n+|(?<=[.!?])\s+(?=[A-Z])/u).filter(Boolean).map((sentence, index) => (
-    <p key={index}>{sentence}</p>
-  ));
+  const paragraphs = instructionParagraphs(text);
+  return paragraphs.length > 0 ? <div className="grid gap-2">{paragraphs.map((words, index) => <p key={index}>{words}</p>)}</div> : null;
 }
 
 function MethodLink({ method }: { method: Method }) {
@@ -152,6 +151,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const [step, setStep] = useState<ImportStep | null>(initialStep ?? null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [file, setFile] = useState<File | null>(null);
+  const [chosenAt, setChosenAt] = useState(0);
   const [filePickerKey, setFilePickerKey] = useState(0);
   const [folderChoice, setFolderChoice] = useState<FolderChoice | null>(null);
   const [waitSeconds, setWaitSeconds] = useState(0);
@@ -374,7 +374,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
 
   function fileChooser(inFolder = false) {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const date = file && savedFileDate(file.lastModified, Date.now(), zone);
+    const date = file && savedFileDate(file.lastModified, chosenAt, zone);
     const extensions = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(", ");
     return (
       <>
@@ -384,7 +384,10 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
         </div> : null}
         <FilePicker buttonLabel={file && fileAllowed ? "Choose another file" : "Choose a file"}
           buttonTone={file && fileAllowed ? "link" : inFolder ? "outlined" : "filled"} clearOnOpen id="connection-upload-file"
-          key={filePickerKey} onFilesChange={(files) => setFile(files[0] ?? null)} showNames={false} />
+          key={filePickerKey} onFilesChange={(files) => {
+            setChosenAt(Date.now());
+            setFile(files[0] ?? null);
+          }} showNames={false} />
         {date?.older && fileAllowed ? <p>This file was saved on {date.older}. Choose a newer one if there is one.</p> : null}
         {file && !fileAllowed ? <p role="alert">This isn’t the {setup.label}.{extensions ? " Choose a file named or ending in " + extensions + "." : ""}</p> : null}
       </>

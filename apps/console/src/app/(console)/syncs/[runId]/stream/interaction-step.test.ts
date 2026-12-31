@@ -49,6 +49,9 @@ test("multiple browser instructions keep the service title even when a sentence 
   ]);
   assert.equal(interactionStepLabel("manual_action", message), false);
   assert.equal(interactionDoneLabel("manual_action", message), "I’ve done this");
+  assert.deepEqual(guidedBrowserInstructions("manual_action", "Open the app. Tap Link.\nEnter the code shown here. Return."), [
+    "Open the app. Tap Link.", "Enter the code shown here. Return.",
+  ]);
   assert.equal(interactionStepLabel("otp", message), "Step 2 of 2: Enter the security code");
   assert.equal(interactionStepLabel("manual_action", "Enter the code shown on the page."), "Step 2 of 2: Enter the security code");
 });
