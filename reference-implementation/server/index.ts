@@ -7722,6 +7722,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
       requireOwnerSession: ownerAuth.requireOwnerSession,
       requireReadAuthority,
       uploads: connectionUploads(importBaseDir),
+      waitingForSignIn(owner: ConnectionUploadOwner, runId: string) {
+        const pending = controller?.getPendingInteraction(runId);
+        return pending?.connector_id === owner.connectorId && controller?.getActiveRunOwnerSubjectId(runId) === owner.ownerSubjectId;
+      },
     } as unknown as Parameters<typeof mountRefConnectionFileUpload>[1]);
     mountRefManualUploadDraftConnection(app, {
       canonicalConnectorKey,

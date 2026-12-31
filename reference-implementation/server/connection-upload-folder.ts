@@ -50,7 +50,7 @@ function manifestPage(directory: string, index: number) {
 }
 
 export async function saveFolderManifestPage(directory: string, progress: FolderProgress, index: number, raw: unknown,
-  validate: (value: unknown) => FolderFile): Promise<FolderProgress> {
+  validate: (value: unknown) => FolderFile, hasSavedPrimary = false): Promise<FolderProgress> {
   if (index !== progress.manifest_index || index >= progress.file_count) {
     throw new ConnectionFileUploadError(409, "upload_offset_mismatch", "The upload has moved on. Read its current progress and continue.");
   }
@@ -66,8 +66,11 @@ export async function saveFolderManifestPage(directory: string, progress: Folder
       !sameConnectionUploadParents(lastPath, path, false)))) {
       throw new ConnectionFileUploadError(400, "upload_path_invalid", "The folder has conflicting or unsupported file names. Rename those files and select the folder again.");
     }
+    if (hasSavedPrimary && connectionUploadPathKey(path.split("/", 1)[0]!) === connectionUploadPathKey(progress.primary_name)) {
+      throw new ConnectionFileUploadError(400, "upload_path_invalid", "The folder name conflicts with the saved file.");
+    }
     if (!path.includes("/")) {
-      if (hasPrimary || path !== progress.primary_name || size === 0) {
+      if (hasSavedPrimary || hasPrimary || path !== progress.primary_name || size === 0) {
         throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file in the format this source asks for and select its folder separately.");
       }
       hasPrimary = true;
@@ -78,7 +81,7 @@ export async function saveFolderManifestPage(directory: string, progress: Folder
     files.push({ path, size, sha256 });
   }
   const next = index + files.length;
-  if (total > progress.total_bytes || (next === progress.file_count && (total !== progress.total_bytes || !hasPrimary))) {
+  if (total > progress.total_bytes || (next === progress.file_count && (total !== progress.total_bytes || (!hasPrimary && !hasSavedPrimary)))) {
     throw new ConnectionFileUploadError(400, "upload_files_invalid", "The file list changed. Select the files again.");
   }
   const page = JSON.stringify(files);

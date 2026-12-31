@@ -90,7 +90,8 @@ function fileOnlyManifest() {
     setup: {
       modality: "static_secret",
       credential_capture: { fields: [{ ...field("folder", true, true), type: "text" }], kind: "secret_bundle", label: "Import snapshot", required: false },
-      manual_or_upload: { accepted_file_extensions: [".snapshot"], import_dir_env_var: "STAND_IN_FOLDER", label: "Snapshot file" },
+      manual_or_upload: { accepted_file_extensions: [".snapshot"], import_dir_env_var: "STAND_IN_FOLDER", label: "Snapshot file",
+        acquisition_methods: [{ label: "Prepare a snapshot", posture: "primary" }] },
     },
   };
 }
@@ -331,6 +332,9 @@ input.on("line", async (line) => {
   assert.ok(!JSON.stringify(saved.body).includes(fields.phrase));
   const otherSetup = await ownerJson(`${base}/_ref/connectors/${FILE_ONLY}/static-secret-setup`);
   assert.equal((otherSetup.body.file_upload as Json).folder_selection, true);
+  assert.deepEqual((otherSetup.body.file_upload as Json).acquisition_methods, [
+    { label: "Prepare a snapshot", detail: null, help_url: null, posture: "primary" },
+  ]);
   assert.equal((await ownerJson(plain, { files: [fileSpec("backup.db", "x")] })).status, 400);
   const snapshot = await ownerJson(plain, { files: [fileSpec("local.snapshot", "x")] });
   assert.equal(snapshot.status, 200, JSON.stringify(snapshot.body));
@@ -675,6 +679,91 @@ input.on("line", async (line) => {
   assert.equal((refusedZip.body.error as Json).code, "upload_zip_special_entry");
   const repeatedRefusal = await ownerJson(`${folder}/${refusedId}/submit?defer=true`, { fields });
   assert.equal((repeatedRefusal.body.error as Json).code, "upload_zip_special_entry");
+  const mediaConnection = "cin_add_folder_later";
+  await pauseSource(EXTRA, mediaConnection);
+  const mediaSource = { ...source, connectorInstanceId: mediaConnection };
+  const mediaOwner = { ...claimOwner, connectionId: mediaConnection };
+  const media = base + "/_ref/connections/" + mediaConnection + "/file-upload";
+  const file = fileSpec("backup.db", "same backup");
+  const member = fileSpec("Assets/later.txt", "extras");
+  const addFolder = { layout: "folder", reuse_primary: true, file_count: 1, total_bytes: member.size };
+
+  const missing = await ownerJson(media, addFolder);
+  assert.equal(missing.status, 409);
+  assert.equal((missing.body.error as Json).code, "upload_no_reusable_primary");
+  assert.equal((await json(media, addFolder, otherCookie)).status, 404);
+
+  const importedIds: string[] = [];
+  for (const runId of ["run_same_backup_first", "run_same_backup_second"]) {
+    const started = await ownerJson(media, { files: [file] });
+    assert.equal(started.status, 200);
+    const fileId = String(started.body.id);
+    importedIds.push(fileId);
+    assert.equal((await chunk(media, fileId, 0, 0, "same backup")).status, 200);
+    assert.equal((await ownerJson(media + "/" + fileId + "/submit", { fields })).status, 200);
+    assert.ok(await runEnv({ ...mediaSource, runId, sourceFileUploadId: fileId }));
+    await recordRead(runId, "opened", mediaConnection);
+    assert.equal((await ownerJson(media + "/" + fileId)).body.state, "opened");
+  }
+  const previous = importedIds[1]!;
+  const before = await ownerJson(media + "/" + previous);
+  assert.equal((await json(otherFolder, addFolder, otherCookie)).status, 409);
+  const attached = await ownerJson(media, addFolder);
+  assert.equal(attached.status, 200, JSON.stringify(attached.body));
+  const folderId = String(attached.body.id);
+  const url = media + "/" + folderId;
+  const headers = { cookie: ownerCookie, "content-type": "application/vnd.pdpp.manual-upload" };
+  assert.equal((await fetch(url + "/chunk?part=manifest&index=0", {
+    method: "POST", headers, body: JSON.stringify([member]),
+  })).status, 200);
+  const reopened = connectionUploads(join(dir, "imports"));
+  assert.equal((await reopened.status(mediaOwner, folderId)).folder?.manifest_index, 1);
+  await reopened.appendFolderPart(mediaOwner, folderId, 0, 0, Readable.from([Buffer.from("extras")]), async () => true);
+  assert.equal((await ownerJson(url + "/submit", {})).status, 200);
+  assert.deepEqual(await ownerJson(media + "/" + previous), before, "adding a folder leaves the previous receipt intact");
+  assert.equal((await ownerJson(media)).body.stored_bytes, file.size * 2 + member.size, "the linked backup only takes space once");
+
+  const mediaRun = "run_folder_later";
+  const withMedia = await runEnv({ ...mediaSource, runId: mediaRun, sourceFileUploadId: folderId });
+  assert.equal(withMedia?.STAND_IN_PHRASE, fields.phrase);
+  assert.equal(withMedia?.STAND_IN_CREDENTIAL, fields.credential);
+  const directory = withMedia?.STAND_IN_FOLDER ?? "";
+  assert.equal(readFileSync(join(directory, "backup.db"), "utf8"), "same backup");
+  assert.equal(readFileSync(join(directory, member.path), "utf8"), "extras");
+  assert.ok(server.controller);
+  const pending = t.mock.method(server.controller, "getPendingInteraction", (runId: string) => runId === mediaRun ?
+    { connector_id: EXTRA, interaction_id: "fixture-sign-in", kind: "manual_action", run_id: mediaRun, stream: null } : null);
+  const active = t.mock.method(server.controller, "getActiveRunOwnerSubjectId", (runId: string) => runId === mediaRun ? "owner_local" : null);
+  try {
+    assert.equal((await ownerJson(url)).body.waiting_for_sign_in, true);
+    assert.equal(((await ownerJson(media)).body.upload as Json).waiting_for_sign_in, true);
+    assert.equal((await json(url, undefined, otherCookie)).status, 404);
+  } finally {
+    pending.mock.restore();
+    active.mock.restore();
+  }
+  assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
+  await recordRead(mediaRun, "opened", mediaConnection);
+  assert.equal((await ownerJson(url)).body.state, "opened");
+  assert.equal((await ownerJson(media + "/" + previous + "/discard", {})).status, 200);
+  assert.equal((await ownerJson(media + "/" + previous)).status, 404);
+  assert.equal(readFileSync(join(directory, "backup.db"), "utf8"), "same backup");
+
+  const zip = fileSpec("extras.zip", ZIP_WITH_FILE, true);
+  const zipStarted = await ownerJson(media, { files: [zip], reuse_primary: true });
+  assert.equal(zipStarted.status, 200);
+  const copiedZipId = String(zipStarted.body.id);
+  assert.equal((await chunk(media, copiedZipId, 0, file.size, "unexpected")).status, 409, "the retained primary cannot be written");
+  assert.equal((await chunk(media, copiedZipId, 1, 0, ZIP_WITH_FILE)).status, 200);
+  assert.equal((await ownerJson(media + "/" + copiedZipId + "/submit", {})).status, 200);
+  const zipDirectory = join(dir, "imports", "_connection_uploads", copiedZipId, "published");
+  assert.equal(readFileSync(join(zipDirectory, "backup.db"), "utf8"), "same backup");
+  assert.equal(readFileSync(join(zipDirectory, "Extras", "example.txt"), "utf8"), "extra");
+
+  rmSync(join(directory, "backup.db"));
+  const removed = await ownerJson(media, addFolder);
+  assert.equal(removed.status, 409);
+  assert.equal((removed.body.error as Json).code, "upload_no_reusable_primary");
 }
 
 test("an owner resumes a set and retries a stored file (SQLite)", async (t) => fileUploadStory(t));

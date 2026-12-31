@@ -31,6 +31,7 @@ interface App {
 
 interface Context {
   readonly uploads: ReturnType<typeof createConnectionFileUploads>;
+  readonly waitingForSignIn: (owner: ConnectionUploadOwner, runId: string) => boolean;
   readonly requireOwnerSession: MiddlewareHandler;
   readonly requireReadAuthority: MiddlewareHandler;
   readonly getConnection: (id: string, subject: string) => Promise<{ connectorId: string; status: string; sourceBinding?: unknown } | null>;
@@ -136,9 +137,34 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
     return current?.connectorId === owner.connectorId && ["draft", "active", "paused"].includes(current.status);
   };
 
-  app.get(prefix, ...guards, withOwner(async (_req, owner, _setup, status) => ({ ...await ctx.uploads.snapshot(owner), status })));
+  const withSignIn = <T extends { state: string; run_id: string | null }>(owner: ConnectionUploadOwner, receipt: T) => ({
+    ...receipt,
+    ...(receipt.state === "ready" && receipt.run_id && ctx.waitingForSignIn(owner, receipt.run_id) && { waiting_for_sign_in: true }),
+  });
+  app.get(prefix, ...guards, withOwner(async (_req, owner, setup, status) => {
+    const snapshot = await ctx.uploads.snapshot(owner);
+    return { ...snapshot, status, folder_reuse: setup.folderSelection,
+      upload: snapshot.upload ? withSignIn(owner, snapshot.upload) : null,
+      current: snapshot.current ? withSignIn(owner, snapshot.current) : null };
+  }));
   app.post(prefix, ...guards, withOwner((req, owner, setup) => {
     const body = record(req.body);
+    if (body.reuse_primary === true) {
+      if (!setup.folderSelection) throw new ConnectionFileUploadError(400, "upload_files_invalid", "This source does not accept folders.");
+      let selection: { count: number; total: number } | { archive: ConnectionUploadFile };
+      if (body.layout === "folder" && typeof body.file_count === "number" && typeof body.total_bytes === "number") {
+        selection = { count: body.file_count, total: body.total_bytes };
+      } else {
+        const candidate = Array.isArray(body.files) && body.files.length === 1 ? parseFile(body.files[0], setup) : null;
+        if (!candidate?.archive || candidate.path.includes("/") || !candidate.path.toLowerCase().endsWith(".zip")) {
+          throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the folder or its ZIP.");
+        }
+        selection = { archive: candidate };
+      }
+      return ctx.uploads.beginWithSavedPrimary(owner, selection, setup.directoryField.name,
+        (file) => acceptedPrimary(file.path, setup) && file.size <= (setup.validation?.maxFileBytes ?? Infinity),
+        (fields, directory) => bundle({ fields }, setup, directory), stillOwned(owner));
+    }
     if (body.layout !== "folder") return ctx.uploads.begin(owner, parseFiles(body, setup));
     const { file_count: count, total_bytes: total, primary_name: primary } = body;
     if (!setup.folderSelection || typeof count !== "number" || typeof total !== "number" || typeof primary !== "string" ||
@@ -147,7 +173,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
     }
     return ctx.uploads.beginFolder(owner, count, total, primary);
   }));
-  app.get(`${prefix}/:uploadId`, ...guards, withOwner((req, owner) => ctx.uploads.status(owner, req.params.uploadId ?? "")));
+  app.get(`${prefix}/:uploadId`, ...guards, withOwner(async (req, owner) => withSignIn(owner, await ctx.uploads.status(owner, req.params.uploadId ?? ""))));
   app.post(`${prefix}/:uploadId/chunk`, { bodyLimit: CONNECTION_UPLOAD_CHUNK_BYTES }, ...guards,
     withOwner((req, owner, setup) => {
       const { index, offset, part } = req.query ?? {};
@@ -204,6 +230,6 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       }
     }
     await ctx.uploads.complete(owner, id, authorized, maxFileBytes);
-    return { upload: await ctx.uploads.submit(owner, id, (directory) => bundle(req.body, setup, directory), authorized), status };
+    return { upload: await ctx.uploads.submit(owner, id, (directory) => bundle(req.body, setup, directory), authorized, record(req.body).fields === undefined), status };
   }));
 }
