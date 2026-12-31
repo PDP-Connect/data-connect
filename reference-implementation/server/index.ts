@@ -11563,7 +11563,6 @@ async function startServerOwned(
   }
 
   schedulerManager = createReferenceSchedulerManager({
-    beginRunObservation: () => stallMonitor.beginJob("connector sync"),
     connectionScopedRunEnvResolver,
     connectorEnvironmentPolicy,
     connectorPathResolver: opts.connectorPathResolver || resolveActiveInstallFirstConnectorPath,
@@ -11575,7 +11574,7 @@ async function startServerOwned(
     schedulerSetInterval: opts.schedulerSetInterval,
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
-  }, buildControllerStaticSecretRunEnvResolver(connectionUploads(importBaseDir), true));
+  }, buildControllerStaticSecretRunEnvResolver(connectionUploads(importBaseDir), true), () => stallMonitor.beginJob("connector sync"));
   const startingScheduler = schedulerManager;
   owner.own("scheduler", () => startingScheduler.stop());
   await startingScheduler.start();
@@ -12278,7 +12277,6 @@ function logScheduleRefreshSkip(
 }
 
 export function createReferenceSchedulerManager({
-  beginRunObservation,
   connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver(DB_PATH),
   controller,
   connectorEnvironmentPolicy,
@@ -12292,7 +12290,6 @@ export function createReferenceSchedulerManager({
   webPushConfig = resolveWebPushConfig(),
   webPushSubscriptionStore = createWebPushSubscriptionStore(),
 }: {
-  beginRunObservation?: () => () => void;
   connectionScopedRunEnvResolver?: ServerOpts["connectionScopedRunEnvResolver"];
   controller: Controller;
   connectorEnvironmentPolicy?: ConnectorEnvironmentPolicy;
@@ -12314,7 +12311,8 @@ export function createReferenceSchedulerManager({
   schedulerSetInterval?: ServerOpts["schedulerSetInterval"];
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
-}, resolveRunFileEnv?: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv) {
+}, resolveRunFileEnv?: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv,
+  beginRunObservation?: () => () => void) {
 
   type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
   const directRunCancellations = new Map<string, ScheduledRun>();

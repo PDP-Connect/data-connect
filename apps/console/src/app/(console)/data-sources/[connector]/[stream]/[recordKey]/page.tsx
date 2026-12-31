@@ -412,7 +412,7 @@ export default async function RecordDetailPage({
     });
 
   // A preview is optional even if finding its newest rows takes a long scan on the source.
-  const previewDeadline = orderedParts.size ? { deadlineAt: Date.now() + 1_000, signal: AbortSignal.timeout(1_000) } : {};
+  const previewDeadline = orderedParts.size ? readPreviewDeadline() : {};
   const newestParts = await Promise.all(partLinks.map(async ({ relation, stream }) => {
     const ordered = relation ? orderedParts.get(relation) : undefined;
     if (!(relation && ordered && ordered.stream === stream)) return [];
@@ -578,6 +578,11 @@ export default async function RecordDetailPage({
 
     </RecordroomShellWithPalette>
   );
+}
+
+/** One second for the optional previews of a page, counted from now. */
+function readPreviewDeadline() {
+  return { deadlineAt: Date.now() + 1_000, signal: AbortSignal.timeout(1_000) };
 }
 
 /** Supply one request clock to all of the record's date labels and related rows. */

@@ -3077,7 +3077,10 @@ async function presentFeedEntries(
     const by = actorClass === "self" || actorClass === "service" ? { who: actorClass } as const
       : name ? { who: "other" as const, name } : null;
     if (!shown.preview && !by) return { ...shown, declaredListSender: undefined };
-    const { actorFilterValue, author, titleFallback, ...preview } = shown.preview ?? { kind: "titled" as const };
+    const { titleFallback, ...preview } = shown.preview ?? { kind: "titled" as const };
+    // The stored sender is a key of the linked record: only the name found for it may be shown.
+    delete preview.actorFilterValue;
+    delete preview.author;
     const fallback = titleFallback && {
       titleRoleDeclared: titleFallback.titleRoleDeclared,
       ...(titleFallback.bodyFirstLine !== undefined && { bodyFirstLine: titleFallback.bodyFirstLine }),

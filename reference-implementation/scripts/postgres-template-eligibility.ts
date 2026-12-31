@@ -27,6 +27,8 @@
  * here (or missing from both) fails the inventory test.
  */
 export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
+  // How a long history goes on over several runs, on an installed source; the schema is only a fixture.
+  "test/history-import-end-to-end.test.ts",
   // What a search by date finds on seeded SQLite/Postgres, not schema bootstrap.
   "test/explore-word-search.test.ts",
   // Same process-wire and durable diagnostic journeys on seeded SQLite/Postgres, not schema bootstrap.
