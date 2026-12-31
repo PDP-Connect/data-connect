@@ -5,6 +5,7 @@ import { fieldPolicyOf, omitWithheldFields } from "@pdpp/operator-ui/components/
 import { RELATED_RECORD_READ_LIMIT_MS, readRelatedActorNames } from "@pdpp/operator-ui/lib/related-actor-names";
 import { getRecord, getStreamMetadata, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
 import { optionalServerData } from "../../lib/server-read.ts";
+import { isStaleExploreCursorError } from "../../explore/explore-cursor-restart.ts";
 import { readReadingFileSummaries } from "./reading-view-files.ts";
 import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, type ReadingQuery, readingEntries, validReadingBound } from "./reading-view.ts";
 
@@ -146,15 +147,15 @@ export async function readReadingPage(args: {
     const focus = opened && opened.data[edge.foreignKey] === parentKey && isReadableChild(edge, opened) ? opened : null;
     const orderValue = focus?.data[edge.orderField];
     const pageCursor = cursor ?? (atPlainAddress ? args.before : undefined);
-    const window = await loadReadingWindow<StreamRecord>({
-      ...(pageCursor ? { cursor: pageCursor } : {}),
+    const readWindow = (position?: string) => loadReadingWindow<StreamRecord>({
+      ...(position ? { cursor: position } : {}),
       ...(atPlainAddress && { backwards: true }),
-      ...(cursor && bound ? { bound } : {}),
-      ...(focus ? { around: { id: focus.id, orderValue: typeof orderValue === "string" ? orderValue : null } } : {}),
+      ...(position && cursor && bound ? { bound } : {}),
+      ...(!pageCursor && focus ? { around: { id: focus.id, orderValue: typeof orderValue === "string" ? orderValue : null } } : {}),
       edge,
       parentKey,
       isBlankPage: rows => readingEntries(rows, edge).length === 0,
-      isReadDeadline: error => error === timeout,
+      onOptionalReadFailure: unstable_rethrow,
       query: async (options, phase) => {
         const page = await readPage(options, phase === "past_blank");
         if (canSendPosition && typeof page.next_cursor === "string") {
@@ -163,6 +164,13 @@ export async function readReadingPage(args: {
         return page;
       },
     });
+    let window;
+    try {
+      window = await readWindow(pageCursor);
+    } catch (error) {
+      if (!pageCursor || !isStaleExploreCursorError(error)) throw error;
+      window = await readWindow();
+    }
     const farIn = Boolean(focus && !window.found && window.far);
     const displayed = farIn && focus ? [focus] : window.records;
     const items = readingEntries(displayed, edge);

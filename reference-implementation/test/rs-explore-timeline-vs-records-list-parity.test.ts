@@ -625,7 +625,7 @@ test("newest-first browse pages follow the published event-time role across a ti
     );
   });
 
-  await t.test("SQLite optional reads require a live deadline and an indexed key", { skip: Boolean(configuredPostgresTestUrl) }, async () => {
+  await t.test("SQLite optional reads require a live deadline and an indexed key", { skip: configuredPostgresTestUrl ? "the PostgreSQL profile runs the PostgreSQL case" : false }, async () => {
     const stream = "message_bodies";
     const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream);
     const url = sourceUrl(stream, connectionId);
@@ -648,6 +648,19 @@ test("newest-first browse pages follow the published event-time role across a ti
       ), { code: "record_list_timeout" });
       getDb().exec(createSqliteRelationKeyIndexSql(index));
       assert.deepEqual((await read(budgeted)).body.data.map(({ id }) => id), ["a"]);
+      const insert = getDb().prepare(`INSERT INTO records
+        (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
+        VALUES (?, ?, ?, ?, ?, ?)`);
+      for (let i = 0; i < 96; i++) {
+        const id = `same-parent-${i}`;
+        insert.run(manifest.connector_id, connectionId, stream, id, JSON.stringify({
+          id, message_id: "a", message_received_at: iso(10), body_source: "text_plain", body_text: id,
+        }), iso(10));
+      }
+      const overBudget = await read(budgeted);
+      assert.equal(overBudget.status, 503, JSON.stringify(overBudget.body));
+      assert.match(JSON.stringify(overBudget.body), /record_list_timeout/);
+      assert.equal((await read(headers)).status, 200);
       await assert.rejects(queryRecords(
         { connectorId: manifest.connector_id, connectorInstanceId: connectionId },
         stream, { streams: [{ name: stream }] }, { [RECORD_LIST_DEADLINE]: performance.now() - 1 }, manifest,

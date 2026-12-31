@@ -973,7 +973,7 @@
     "server/records.ts#fetchExpansionChildrenGroupedByForeignKey": 1,
     "server/records.ts#fetchExpansionChildrenGroupedByForeignKeyInMemory": 1,
     "server/records.ts#fetchVisibleRecordRowsInMemory": 1,
-    "server/records.ts#fetchVisibleRecordRowsPaginated": 1,
+    "server/records.ts#fetchVisibleRecordRowsPaginated.selectRecordRows": 1,
     "server/records.ts#getPrunedRecordChangeCount": 1,
     "server/records.ts#getPrunedRecordChangeJsonBytes": 1,
     "server/records.ts#postgresDeleteAllRecordsForConnector": 2,

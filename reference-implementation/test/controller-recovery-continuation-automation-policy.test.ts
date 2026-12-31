@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { BrowserSurfaceLeaseManager, DEFAULT_NEKO_PRIORITY_RANKS } from "@opendatalabs/remote-surface/leases";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import {
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { seedPreRegisteredClients } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createSqliteBrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
 import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 
 // The recovery continuation must honor the connector manifest's automation
@@ -114,11 +116,11 @@ interface PendingDetailGapRowFixture {
 }
 
 interface DetailGapReadStoreFixture {
-  listPendingGapsForConnector: (connectorId: string) => readonly PendingDetailGapRowFixture[];
+  listPendingGapsForConnector: (connectorId: string) => readonly PendingDetailGapRowFixture[] | Promise<readonly PendingDetailGapRowFixture[]>;
   listPendingGapsForConnectorInstance?: (
     connectorId: string,
     connectorInstanceId: string
-  ) => readonly PendingDetailGapRowFixture[];
+  ) => readonly PendingDetailGapRowFixture[] | Promise<readonly PendingDetailGapRowFixture[]>;
 }
 
 function fakeAdmitRunConnection(): (input: {
@@ -137,11 +139,13 @@ function makeController(
   calls: RuntimeRunConnectorOptions[],
   overrides: {
     detailGapStore?: DetailGapReadStoreFixture;
+    options?: Partial<ControllerOptions>;
     runConnectorImpl?: ControllerOptions["runConnectorImpl"];
     warnings?: string[];
   } = {}
 ) {
   return createController({
+    ...overrides.options,
     admitRunConnection: fakeAdmitRunConnection(),
     connectorPathResolver: () => "/tmp/connector.ts",
     ...(overrides.detailGapStore ? { detailGapStore: overrides.detailGapStore } : {}),
@@ -308,54 +312,211 @@ test("recommended_mode manual with an explicit background_safe opt-in still self
   assert.equal(calls.length, 2, "an explicit background_safe:true opt-in must be honored");
 });
 
-test("a history tail obeys an updated interval and hands off to one non-interactive detail recovery", async (t) => {
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function waitUntil(ready: () => boolean, message: () => string) {
+  const until = performance.now() + 2_000;
+  while (!ready()) {
+    assert.ok(performance.now() < until, message());
+    // biome-ignore lint/performance/noAwaitInLoops: The admitted run completes on a later turn.
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
+const successfulPart = { records_emitted: 1, status: "succeeded" as const };
+const moreHistory = { ...successfulPart, history_continuation: { applied: 1, moved: true, slowedDown: false, streams: [] } };
+
+async function startHistoryFixture(t: TestContext, interval = 60) {
   freshDb(t);
-  const manifest = manifestWithRefreshPolicy({ ...AUTOMATIC_REFRESH_POLICY, minimum_interval_seconds: 60 });
+  const manifest = manifestWithRefreshPolicy({ ...AUTOMATIC_REFRESH_POLICY, minimum_interval_seconds: interval });
   seedRecoveryConnection(manifest);
   await seedPreRegisteredClients(DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS.map(client => ({ ...client, metadata: { ...client.metadata } })));
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  return t.mock.method(globalThis, "setTimeout");
+}
+
+test("a history tail obeys an updated interval and hands off once after a late cleanup", { timeout: 7_000 }, async (t) => {
+  const timers = await startHistoryFixture(t);
+  const spaced = (ms: number) => timers.mock.calls.filter(call => call.arguments[1] === ms).length;
   const calls: RuntimeRunConnectorOptions[] = [];
   const warnings: string[] = [];
+  const tailStarted = deferred<string>();
+  const finishTail = deferred();
+  const cleanupEntered = deferred();
+  const finishCleanup = deferred();
+  const detailLookup = deferred();
   const controller = makeController(calls, {
     warnings,
-    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()]]),
+    options: {
+      beforeRunCleanup: async ({ runId }) => {
+        if (runId !== calls[1]?.runId) return;
+        cleanupEntered.resolve();
+        await finishCleanup.promise;
+      },
+    },
+    detailGapStore: {
+      listPendingGapsForConnector: () => [],
+      listPendingGapsForConnectorInstance: () => {
+        detailLookup.resolve();
+        return [pendingRecoveryGap()];
+      },
+    },
     runConnectorImpl: async options => {
       calls.push(options);
-      return {
-        records_emitted: 1,
-        status: "succeeded",
-        ...(calls.length === 1 && {
-          history_continuation: { applied: 1, moved: true, slowedDown: false, streams: [] },
-        }),
-      };
+      if (calls.length === 1) return moreHistory;
+      if (calls.length === 2) {
+        assert.ok(options.runId);
+        tailStarted.resolve(options.runId);
+        await finishTail.promise;
+      }
+      return successfulPart;
     },
   });
-  t.after(() => controller.stopHistoryContinuations());
+  t.after(() => { finishTail.resolve(); finishCleanup.resolve(); controller.stopHistoryContinuations(); });
   const root = await controller.runNow(CONNECTOR, {
     connectorInstanceId: CONNECTION, continueHistory: true, ownerToken: "owner-token",
   });
   await controller.awaitRun(root.run_id);
   assert.equal(controller.isContinuingHistory(CONNECTION), true);
+  await waitUntil(() => spaced(60_000) === 1, () => "first follow-up was not armed");
   const updated = manifestWithRefreshPolicy({ ...AUTOMATIC_REFRESH_POLICY, minimum_interval_seconds: 120 });
   getDb().prepare("UPDATE connectors SET manifest = ? WHERE connector_id = ?").run(JSON.stringify(updated), CONNECTOR);
 
   t.mock.timers.tick(60_000);
-  await new Promise<void>(resolve => setImmediate(resolve));
+  await waitUntil(() => spaced(60_000) === 2, () => warnings.join("\n") || "new interval did not rearm the timer");
   assert.equal(calls.length, 1, "the old timer must not launch under the new policy");
-  assert.equal(controller.isContinuingHistory(CONNECTION), true);
-
   t.mock.timers.tick(60_000);
-  const until = performance.now() + 1_000;
-  const handingOff = () => calls.length === 2;
-  while (controller.isContinuingHistory(CONNECTION) || handingOff()) {
-    assert.ok(performance.now() < until, warnings.join("\n"));
-    // biome-ignore lint/performance/noAwaitInLoops: Let admission and cleanup finish without advancing the clock.
-    await new Promise<void>(resolve => setImmediate(resolve));
-  }
-  await drainUntilIdle(controller);
+  const terminal = controller.awaitRun(await tailStarted.promise);
+  finishTail.resolve();
+  await cleanupEntered.promise;
+  await terminal;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(controller.isContinuingHistory(CONNECTION), true);
+  assert.equal(calls.length, 2, "the other task observed settlement while cleanup was held");
+  finishCleanup.resolve();
+  await detailLookup.promise;
+  await waitUntil(() => spaced(120_000) === 1, () => warnings.join("\n") || "details were not armed");
+  t.mock.timers.tick(120_000);
+  await waitUntil(() => calls.length >= 3 && !controller.isContinuingHistory(CONNECTION), () => warnings.join("\n"));
   assert.deepEqual(calls.map(({ recoveryOnly, stopBeforeAskingPerson }) => [recoveryOnly, stopBeforeAskingPerson]), [
     [false, false], [false, true], [true, true],
-  ], warnings.join("\n"));
+  ]);
+  assert.equal(new Set(calls.map(call => call.cancelSignal)).size, 1);
+});
+
+for (const change of ["shutdown", "stop", "pause", "disconnect", "source update", "enabled schedule", "Sync now"] as const) {
+  test(`history gives way to ${change} during detail lookup`, { timeout: 7_000 }, async (t) => {
+    await startHistoryFixture(t);
+    const calls: RuntimeRunConnectorOptions[] = [];
+    const lookup = deferred();
+    const gaps = deferred<readonly PendingDetailGapRowFixture[]>();
+    let holdFirstLookup = true;
+    const controller = makeController(calls, {
+      detailGapStore: {
+        listPendingGapsForConnector: () => [],
+        listPendingGapsForConnectorInstance: () => {
+          if (!holdFirstLookup) return [];
+          holdFirstLookup = false;
+          lookup.resolve();
+          return gaps.promise;
+        },
+      },
+      runConnectorImpl: async options => {
+        calls.push(options);
+        return successfulPart;
+      },
+    });
+    t.after(() => { gaps.resolve([]); controller.stopHistoryContinuations(); });
+    const root = await controller.runNow(CONNECTOR, {
+      connectorInstanceId: CONNECTION, continueHistory: true, ownerToken: "owner-token",
+    });
+    await lookup.promise;
+    switch (change) {
+      case "shutdown":
+        controller.stopHistoryContinuations();
+        break;
+      case "stop":
+        assert.equal((await controller.cancelRun(root.run_id, "owner_1")).status, "cancel_requested");
+        break;
+      case "pause":
+      case "disconnect":
+        getDb().prepare("UPDATE connector_instances SET status = ? WHERE connector_instance_id = ?")
+          .run(change === "pause" ? "paused" : "revoked", CONNECTION);
+        break;
+      case "source update":
+        getDb().prepare("UPDATE connector_instances SET updated_at = ? WHERE connector_instance_id = ?")
+          .run(new Date(Date.now() + 1).toISOString(), CONNECTION);
+        break;
+      case "enabled schedule":
+        await controller.upsertSchedule(CONNECTOR, { enabled: true, interval_seconds: 120, jitter_seconds: 0 }, { connectorInstanceId: CONNECTION });
+        break;
+      case "Sync now": {
+        const next = await controller.runNow(CONNECTOR, { connectorInstanceId: CONNECTION, ownerToken: "owner-token" });
+        await controller.awaitRun(next.run_id);
+        break;
+      }
+    }
+    gaps.resolve([pendingRecoveryGap()]);
+    await waitUntil(() => !controller.isContinuingHistory(CONNECTION), () => `history still owns the source after ${change}`);
+    t.mock.timers.tick(120_000);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.map(call => call.recoveryOnly), change === "Sync now" ? [false, false] : [false]);
+  });
+}
+
+test("a detail step promoted from a shared browser wait keeps its recovery permission and mode", { timeout: 7_000 }, async (t) => {
+  const timers = await startHistoryFixture(t);
+  const profileKey = `${CONNECTOR}:${CONNECTION}`;
+  const manager = new BrowserSurfaceLeaseManager({
+    config: {
+      managedConnectors: new Set([CONNECTOR, "busy-source"]),
+      surfaceCap: 1, staticProfileKey: profileKey, defaultPriorityClass: "background",
+      idleTtlMs: 600_000, leaseWaitTimeoutMs: 300_000, priorityRanks: DEFAULT_NEKO_PRIORITY_RANKS,
+      staticCdpHttpUrl: "http://127.0.0.1:9222/json/version", staticStreamBaseUrl: "http://127.0.0.1:8080", surfaceMode: "static",
+    },
+    now: () => new Date(),
+  });
+  const store = createSqliteBrowserSurfaceLeaseStore();
+  const calls: RuntimeRunConnectorOptions[] = [];
+  const warnings: string[] = [];
+  const lookup = deferred();
+  const controller = makeController(calls, {
+    warnings, options: { browserSurfaceLeaseManager: manager, browserSurfaceLeaseStore: store },
+    detailGapStore: {
+      listPendingGapsForConnector: () => [],
+      listPendingGapsForConnectorInstance: () => {
+        lookup.resolve();
+        return [pendingRecoveryGap()];
+      },
+    },
+    runConnectorImpl: async options => {
+      calls.push(options);
+      return successfulPart;
+    },
+  });
+  t.after(() => controller.stopHistoryContinuations());
+  const root = await controller.runNow(CONNECTOR, { connectorInstanceId: CONNECTION, continueHistory: true, ownerToken: "owner-token" });
+  assert.equal(root.status, "started", JSON.stringify(root));
+  await lookup.promise;
+  await waitUntil(() => timers.mock.calls.some(call => call.arguments[1] === 60_000), () => "details were not armed");
+  const busy = manager.acquire({
+    connectorId: "busy-source", runId: "busy-run", profileKey, surfaceSubjectId: CONNECTION, priorityClass: "interactive",
+  });
+  assert.equal(busy.lease.status, "leased");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(60_000);
+  const queued = () => manager.listLeases().find(lease => lease.status === "waiting_for_browser_surface");
+  await waitUntil(() => Boolean(queued()) && controller.getActiveRun(CONNECTOR, { connectorInstanceId: CONNECTION }) === null, () => warnings.join("\n"));
+  assert.equal(calls.length, 1);
+  assert.equal(await store.getLease(queued()!.lease_id), null, "the wait cannot survive a process restart without its authority");
+  await controller.cancelBrowserSurfaceRun("busy-run");
+  await waitUntil(() => calls.length === 2 && !controller.isContinuingHistory(CONNECTION), () => warnings.join("\n"));
+  assert.equal(calls[1]?.recoveryOnly, true);
+  assert.equal(calls[1]?.stopBeforeAskingPerson, true);
 });
 
 test("a history interval above Node's timer limit stays pending at the first wakeup", async (t) => {

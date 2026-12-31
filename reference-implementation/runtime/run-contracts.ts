@@ -22,9 +22,27 @@ import type { RunAutomationMode, RunTriggerKind } from "./run-automation-policy.
 export type ConnectorManifest = Record<string, unknown>;
 export type RunAdmission = "collection" | "setup" | "browser_enrollment";
 
+export interface HistoryChain {
+  readonly abort: AbortController;
+  readonly ownerSubjectId: string;
+  runId: string;
+  waitingRunId: string | null;
+  generation: number;
+  revision: string;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export interface HistoryStep {
+  readonly kind: "history" | "details";
+  readonly depth: number;
+  readonly chain: HistoryChain;
+  readonly mayStart: (manifest: ConnectorManifest) => Promise<boolean>;
+}
+
 export interface RunNowOptions {
   connectorInstanceId?: string;
   continueHistory?: boolean;
+  historyStep?: HistoryStep;
   runAdmission?: RunAdmission;
   /**
    * Explicit force-override: bypass provider-pressure cooldown for this run.

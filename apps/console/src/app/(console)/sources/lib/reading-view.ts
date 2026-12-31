@@ -317,7 +317,7 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   ) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
   size?: number;
   isBlankPage?: (rows: readonly T[]) => boolean;
-  isReadDeadline?: (error: unknown) => boolean;
+  onOptionalReadFailure?: (error: unknown) => void;
   cursor?: string;
   backwards?: boolean;
   /** With `cursor`: the bound the cursor was issued under (the `bound` of the window before it). */
@@ -419,7 +419,8 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
       if (next.next_cursor === cursor) break;
       page = next;
     } catch (error) {
-      if (!args.isReadDeadline?.(error)) throw error;
+      if (!args.onOptionalReadFailure) throw error;
+      args.onOptionalReadFailure(error);
       // The last completed page still gives a place to resume the search.
       break;
     }

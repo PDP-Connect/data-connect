@@ -639,6 +639,34 @@ test("a slow page leaves a link from the last completed blank page", async (t) =
   assert.match(await render("conversations", session.id, resumed), />walk-message-/);
 });
 
+for (const code of ["invalid_cursor", "record_list_timeout"]) {
+  test(`an optional page refusal (${code}) keeps the last completed page and its link`, async (t) => {
+    t.after(() => { onReadingQuery = undefined; });
+    onReadingQuery = async ({ cursor }) => {
+      if (cursor) throw Object.assign(new Error("page was refused"), { code });
+    };
+    const session = blankWalks[0]!;
+    const html = await render("conversations", session.id);
+    const link = readingLink(html, "Earlier messages");
+    assert.match(link.before ?? "", /^pdc_[A-Za-z0-9_-]{32}$/);
+    onReadingQuery = undefined;
+    assert.match(await render("conversations", session.id, link), />walk-message-/);
+  });
+}
+
+test("an expired link restarts a conversation in its original direction", async (t) => {
+  t.after(() => { onReadingQuery = undefined; });
+  const expired = "pdc_" + "x".repeat(32);
+  onReadingQuery = async ({ cursor }) => {
+    if (cursor === expired) throw Object.assign(new Error("cursor expired"), {
+      status: 400, body: JSON.stringify({ error: { code: "invalid_cursor" } }),
+    });
+  };
+  const { id } = newestConversation;
+  assert.deepEqual(orderedIds(await render("conversations", id, { before: expired }), id), expectedIds(id, 42, 82));
+  assert.deepEqual(orderedIds(await render("conversations", id, { cursor: expired, from: at(1) }), id), expectedIds(id, 0, 40));
+});
+
 test("a stale prefix retains the messages but offers the full list rather than a cursor", async () => {
   moveDuringPrefixRead = true;
   queries.length = 0;

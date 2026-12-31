@@ -31,7 +31,7 @@ import {
   projectBrowserSurfaceLease,
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
-import type { RunAdmission } from "./run-contracts.ts";
+import type { HistoryChain, HistoryStep, RunAdmission } from "./run-contracts.ts";
 import { historyPauseMs } from "../lib/history-import.ts";
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
@@ -316,15 +316,7 @@ export interface RunNowOptions {
   /** Set by the owner-facing start routes, never from the request body. */
   continueHistory?: boolean;
   /** An in-process continuation of an owner-session sync. */
-  historyFollowUp?: {
-    readonly depth: number;
-    readonly generation: number;
-    readonly signal: AbortSignal;
-    readonly mayStart: (manifest: ConnectorManifest) => Promise<boolean>;
-    readonly stillAllowed: () => Promise<boolean>;
-  };
-  /** A history handoff must leave a newly required sign-in to the owner. */
-  recoveryWithoutInteraction?: true;
+  historyStep?: HistoryStep;
   /**
    * Explicit force-override: bypass provider-pressure cooldown for this run.
    * Ordinary `Sync now` must NOT set this flag. It is reserved for a separate,
@@ -2864,11 +2856,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // A restart keeps the saved cursor, but forgets permission to start another
   // part on a person's behalf. The schedule, if any, has its own permission.
   let historyContinuationsStopped = false;
-  const pendingHistory = new Map<string, {
-    readonly runId: string;
-    readonly ownerSubjectId: string;
-    readonly abort: AbortController;
-  }>();
+  const pendingHistory = new Map<string, HistoryChain>();
   const pendingBrowserSurfaceLaunches = new Map<string, RunNowOptions>();
   const activeRunTraceContexts = new Map<string, SpineTraceContext>();
   // Per-run owner-cancel controllers, keyed by run_id. `runNow` creates one
@@ -3149,7 +3137,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
     resolveOwnerSubjectIdForConnectorInstance: async (connectorInstanceId) =>
       (await opts.resolveOwnerSubjectIdForConnectorInstance?.(connectorInstanceId)) ?? null,
     scheduleRun(connectorId, options, onFailure) {
-      detachControllerTask(runNow(connectorId, options).catch(onFailure));
+      detachControllerTask(runNow(connectorId, options).then(
+        result => {
+          if (result.status !== "started" && result.status !== "waiting_for_browser_surface") options.historyStep?.chain.abort.abort();
+        },
+        async error => {
+          options.historyStep?.chain.abort.abort();
+          await onFailure(error);
+        },
+      ));
     },
     startupControllerRunReconciliation,
   });
@@ -4376,7 +4372,6 @@ export function createController(opts: ControllerOptions = {}): Controller {
         ownerToken: input.ownerToken,
         recoveryContinuationDepth: depth + 1,
         recoveryOnly: true,
-        ...(input.options.recoveryWithoutInteraction && { recoveryWithoutInteraction: true as const }),
         triggerKind: "manual",
         ...(input.options.priorityClass ? { priorityClass: input.options.priorityClass } : {}),
         ...(input.rsUrl ? { rsUrl: input.rsUrl } : {}),
@@ -4411,7 +4406,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function historySyncStart(
     options: RunNowOptions, id: string, manifest: ConnectorManifest
   ): Promise<{ readonly draft: boolean; readonly revision: string } | null> {
-    if (!(options.continueHistory || options.historyFollowUp) ||
+    if (!options.continueHistory ||
       options.standaloneImport || options.sourceFileUploadId || options.recoveryOnly || options.resources ||
       (options.triggerKind ?? "manual") !== "manual" || !mayReadMoreHistory(manifest)) {
       return null;
@@ -4427,18 +4422,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
       : null;
   }
 
-  type HistorySync = {
-    readonly connectorId: string;
-    readonly connectorInstanceId: string;
-    readonly key: string;
-    readonly generation: number;
-    readonly start: NonNullable<Awaited<ReturnType<typeof historySyncStart>>>;
-    readonly runId: string;
-    readonly ownerSubjectId: string;
-    readonly abort: AbortController;
-    readonly manifest: ConnectorManifest;
-    readonly options: RunNowOptions;
-  };
+  function ownHistory(id: string, chain: HistoryChain): HistoryChain {
+    pendingHistory.set(id, chain);
+    chain.abort.signal.addEventListener("abort", () => {
+      clearTimeout(chain.timer);
+      if (pendingHistory.get(id) === chain) pendingHistory.delete(id);
+      if (chain.waitingRunId) detachControllerTask(browserSurface.cancelBrowserSurfaceRun(chain.waitingRunId));
+    }, { once: true });
+    return chain;
+  }
 
   function historyNeedsPerson(result: NonNullable<Awaited<ReturnType<RunConnectorFn>>>, wasDraft: boolean): boolean {
     return Boolean((result.asked_person && !wasDraft) || result.asked_unanswered || result.known_gaps?.some(gap => {
@@ -4448,91 +4440,89 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }));
   }
 
-  async function queueHistoryFollowUp(
-    input: HistorySync,
-    result: Awaited<ReturnType<RunConnectorFn>> | undefined
-  ): Promise<boolean> {
-    const history = result?.history_continuation;
-    const depth = input.options.historyFollowUp?.depth ?? 0;
-    if (historyContinuationsStopped || input.abort.signal.aborted || depth >= MAX_HISTORY_FOLLOW_UPS || result?.status !== "succeeded" ||
-      historyNeedsPerson(result, input.start.draft) || !history || history.slowedDown || !history.moved || (history.applied ?? 0) <= 0) {
-      return false;
-    }
-
-    const id = input.connectorInstanceId;
-    const endedAt = Date.now();
-    // Successful ingestion activates a draft and changes its revision. Use
-    // that active revision for the following part. The initial sign-in can
-    // have been answered during setup, but an unanswered request ends it.
-    let revision = input.start.revision;
-    if (input.start.draft) {
-      try {
-        if (await getScheduleRecord(id)) return false;
-        const activated = await readHistoryConnection(id);
-        if (activated?.status !== "active" || !activated.updatedAt || input.abort.signal.aborted || historyContinuationsStopped) return false;
-        const promotedAt = (activated.sourceBinding as { promoted_at?: unknown } | null)?.promoted_at;
-        if (typeof promotedAt === "string" && promotedAt !== activated.updatedAt) return false;
-        revision = activated.updatedAt;
-      } catch (err) {
-        log.warn?.(`[controller] could not check activation for history continuation on ${id}: ${String(err)}`);
-        return false;
-      }
-    }
-    const stillAllowed = async () => {
-      if (input.abort.signal.aborted || pendingHistory.get(id) !== input || await getScheduleRecord(id)) return false;
+  async function advanceHistory(
+    id: string, key: string, connectorId: string, chain: HistoryChain, manifest: ConnectorManifest,
+    options: RunNowOptions, result: Awaited<ReturnType<RunConnectorFn>> | undefined, endedAt: number, startedAt: string,
+    wasDraft: boolean,
+  ): Promise<void> {
+    const current = () => pendingHistory.get(id) === chain && !chain.abort.signal.aborted &&
+      runGenerations.get(key) === chain.generation;
+    const permitted = async () => {
+      if (!current() || await getScheduleRecord(id)) return false;
       const connection = await readHistoryConnection(id);
-      return connection?.status === "active" && connection.updatedAt === revision && !input.abort.signal.aborted;
+      return current() && connection?.status === "active" && connection.updatedAt === chain.revision;
     };
-    let notBefore = endedAt + historyPauseMs(readManifestRefreshPolicy(input.manifest));
-    const mayStart = async (manifest: ConnectorManifest) => {
-      if (!(await stillAllowed()) || !mayReadMoreHistory(manifest)) return false;
-      notBefore = endedAt + historyPauseMs(readManifestRefreshPolicy(manifest));
-      return Date.now() >= notBefore;
-    };
-    let timer: ReturnType<typeof setTimeout>;
-    function arm() {
-      // Node cannot represent a longer delay. A capped timer is a wakeup to check again, not permission to launch.
-      timer = setTimeout(check, Math.min(Math.max(1, notBefore - Date.now()), 2 ** 31 - 1));
-      timer.unref?.();
-    }
-    function check() {
-      detachControllerTask((async () => {
-        let mayWait = false;
+    let queued = false;
+    try {
+      if (!current() || result?.status !== "succeeded" || historyNeedsPerson(result, wasDraft)) return;
+      if (options.historyStep?.kind === "details") {
+        noteRecoveryTurn(id, startedAt, result);
+        return;
+      }
+      if (wasDraft) {
+        const activated = await readHistoryConnection(id);
+        const promotedAt = (activated?.sourceBinding as { promoted_at?: unknown } | null)?.promoted_at;
+        if (activated?.status !== "active" || !activated.updatedAt ||
+          (typeof promotedAt === "string" && promotedAt !== activated.updatedAt)) return;
+        chain.revision = activated.updatedAt;
+      }
+      if (!(await permitted())) return;
+      const depth = (options.historyStep?.depth ?? 0) + 1;
+      const progress = result.history_continuation;
+      const moreHistory = depth <= MAX_HISTORY_FOLLOW_UPS && progress?.moved &&
+        !progress.slowedDown && (progress.applied ?? 0) > 0;
+      if (!moreHistory && (automaticIneligibilityReason(readManifestRefreshPolicy(manifest)) ||
+        !(await detailsAreDue(connectorId, id)))) return;
+      if (!(await permitted())) return;
+
+      let notBefore = endedAt + historyPauseMs(readManifestRefreshPolicy(manifest));
+      const step: HistoryStep = {
+        chain, depth, kind: moreHistory ? "history" : "details",
+        async mayStart(latest) {
+          const policy = readManifestRefreshPolicy(latest);
+          if (!mayReadMoreHistory(latest) || (step.kind === "details" && (automaticIneligibilityReason(policy) || !isDeepStrictEqual(latest, manifest))) ||
+            !(await permitted())) return false;
+          notBefore = endedAt + historyPauseMs(policy);
+          return Date.now() >= notBefore;
+        },
+      };
+      function arm() {
+        // A timer at Node's maximum is a wakeup to check again, not permission to start.
+        chain.timer = setTimeout(() => detachControllerTask(start()), Math.min(Math.max(1, notBefore - Date.now()), 2 ** 31 - 1));
+        chain.timer.unref?.();
+      }
+      async function start() {
         try {
-          if (runGenerations.get(input.key) !== input.generation || !(await stillAllowed())) return;
-          mayWait = true;
-          if (Date.now() >= notBefore) {
-            const next = await runNow(input.connectorId, {
-              connectorInstanceId: id,
-              historyFollowUp: { depth: depth + 1, generation: input.generation, mayStart, stillAllowed, signal: input.abort.signal },
-              ownerSubjectId: input.ownerSubjectId,
-              priorityClass: "background",
-              ...(input.options.rsUrl ? { rsUrl: input.options.rsUrl } : {}),
-            });
-            if (next.status === "started") await awaitRun(next.run_id);
-          }
-        } catch (err) {
-          if (controllerErrorCode(err) !== "run_already_active") {
-            log.warn?.(`[controller] history continuation did not start for ${id}: ${String(err)}`);
-          }
-        } finally {
-          if (pendingHistory.get(id) === input) {
-            if (mayWait && Date.now() < notBefore && runGenerations.get(input.key) === input.generation && !input.abort.signal.aborted) {
-              arm();
-            } else {
-              pendingHistory.delete(id);
+          if (!(await permitted())) return chain.abort.abort();
+          if (Date.now() < notBefore) return arm();
+          chain.waitingRunId = `run_${randomUUID()}`;
+          const run = await runNow(connectorId, {
+            connectorInstanceId: id, historyStep: step, ownerSubjectId: chain.ownerSubjectId, priorityClass: "background",
+            runId: chain.waitingRunId, ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
+          });
+          if (run.status === "started") return;
+          if (run.status === "waiting_for_browser_surface" && run.browser_surface) {
+            // The lease manager can also expire a wait while promoting another run.
+            const lease = browserSurfaceLeaseManager?.getLease(run.browser_surface.browser_surface_lease_id);
+            if (lease && chain.waitingRunId === run.run_id && !chain.abort.signal.aborted) {
+              chain.timer = setTimeout(() => chain.abort.abort(), Math.max(1, Date.parse(lease.expires_at) - Date.now()));
+              chain.timer.unref?.();
             }
+            return;
           }
+          if (current() && Date.now() < notBefore) return arm();
+        } catch (err) {
+          log.warn?.(`[controller] history step did not start for ${id}: ${String(err)}`);
         }
-      })());
+        chain.abort.abort();
+      }
+      arm();
+      queued = true;
+    } catch (err) {
+      log.warn?.(`[controller] could not continue history for ${id}: ${String(err)}`);
+    } finally {
+      if (!queued) chain.abort.abort();
     }
-    pendingHistory.set(id, input);
-    arm();
-    input.abort.signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      if (pendingHistory.get(id) === input) pendingHistory.delete(id);
-    }, { once: true });
-    return true;
   }
 
   // Provider-pressure cooldown gate. Ordinary manual runs respect the same
@@ -4897,7 +4887,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             }
             // Last read before the synchronous spawn: a cancel that landed during
             // the wait or the re-read above must not start the child.
-            if (options.historyFollowUp && !(await options.historyFollowUp.mayStart(current.manifest ?? admitted.manifest))) {
+            if (options.historyStep && !(await options.historyStep.mayStart(current.manifest ?? admitted.manifest))) {
               throw new ControllerError("History continuation permission ended before launch.", "history_follow_up_not_started");
             }
             if (signal?.aborted) {
@@ -5085,10 +5075,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
   async function runNow(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
     const lifecycleId = canonicalConnectorKey(connectorId) ?? connectorId;
     const dataDir = connectorLifecycleDataDir();
-    return withConnectorLifecycleLock(dataDir, lifecycleId, () => {
+    const step = options.historyStep;
+    const lock = step ? withConnectorLifecycleLockAfterRelease : withConnectorLifecycleLock;
+    return lock(dataDir, lifecycleId, () => {
       assertConnectorLifecycleAvailable(dataDir, lifecycleId);
       return runNowUnlocked(connectorId, options);
-    });
+    }, step ? { signal: step.chain.abort.signal } : {});
   }
 
   async function runNowUnlocked(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
@@ -5114,6 +5106,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       key
     );
 
+    const step = options.historyStep;
     const historyStart = await historySyncStart(options, connectorInstanceId, manifest)
       .catch((err: unknown) => {
         log.warn?.(`[controller] could not check history continuation for ${connectorInstanceId}: ${String(err)}`);
@@ -5122,8 +5115,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
     const scopedResources = normalizeRunNowResources(options.resources);
     // Every run reads the source unless the caller asked for left-over details alone. They are offered to it either way,
     // and get runs of their own between the schedule's slots, or after this one (`maybeContinueRecoveryAfterProgress`).
-    const recoveryOnly = options.recoveryOnly === true;
-    if (recoveryOnly) {
+    const recoveryOnly = step?.kind === "details" || options.recoveryOnly === true;
+    if (recoveryOnly && !step) {
       await assertRecoveryOnlyHasRecoverableWork(admittedConnectorId, connectorInstanceId);
     }
 
@@ -5137,8 +5130,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       (options.scenarioId ? createTraceContext({ scenarioId: options.scenarioId }) : createTraceContext());
     const runId = options.runId || `run_${randomUUID()}`;
     const startedAt = nowIso();
-    if (options.historyFollowUp && (historyStart === null ||
-      runGenerations.get(key) !== options.historyFollowUp.generation || !(await options.historyFollowUp.mayStart(manifest)))) {
+    if (step && ((recoveryOnly && !(await detailsAreDue(admittedConnectorId, connectorInstanceId))) || !(await step.mayStart(manifest)))) {
       return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
     }
 
@@ -5185,6 +5177,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     );
     const ownerToken = options.ownerToken || (await issueRuntimeOwnerToken(runOwnerSubjectId));
 
+    if (!step) pendingHistory.get(connectorInstanceId)?.abort.abort();
     const bookkeeping = await registerActiveRunBookkeeping({
       automationMetadata,
       connectorId: admittedConnectorId,
@@ -5201,6 +5194,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
       return sourceWebhookReceiptRunHandle(bookkeeping.receipt);
     }
     const { blobUploadToken, streamingNonce } = bookkeeping;
+    const myRunGeneration = runGenerations.get(key) ?? 1;
+    if (step) step.chain.generation = myRunGeneration;
     let browserSurfaceLease: BrowserSurfaceLease | null = null;
     let browserSurfaceEnv: Record<string, string> | null = null;
     try {
@@ -5211,8 +5206,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             connectorInstanceId,
             manifest,
             options,
-            skipQueue: options.historyFollowUp !== undefined,
-            ...(historyStart && !options.historyFollowUp ? { historyAdmission: runAdmissionFor(options) } : {}),
+            ...(historyStart && !options.historyStep ? { historyAdmission: runAdmissionFor(options) } : {}),
             runId,
             traceContext,
           })
@@ -5262,21 +5256,13 @@ export function createController(opts: ControllerOptions = {}): Controller {
       });
       throw err;
     }
-    if (!options.historyFollowUp) pendingHistory.get(connectorInstanceId)?.abort.abort();
-    // Capture this run's fencing token at admission time. The .catch() path
-    // below uses it to refuse terminal writes when a newer generation has
-    // already been admitted (zombie double-write guard).
-    const myRunGeneration = runGenerations.get(key) ?? 1;
-
-    // Per-run owner-cancel controller. Aborting this signal requests
-    // cancellation of only this run; the runtime cooperatively terminates the
-    // connector child. Cleared in finalizeRunCleanup when the run settles.
-    const cancellation = new AbortController();
+    const cancellation = step?.chain.abort ?? new AbortController();
+    if (step) {
+      clearTimeout(step.chain.timer);
+      step.chain.waitingRunId = null;
+      step.chain.runId = runId;
+    }
     activeRunCancellations.set(runId, { abort: cancellation, ownerSubjectId: runOwnerSubjectId });
-    const priorPart = options.historyFollowUp?.signal;
-    const stopFollowing = () => cancellation.abort(priorPart?.reason);
-    if (priorPart?.aborted) stopFollowing();
-    else priorPart?.addEventListener("abort", stopFollowing, { once: true });
     try {
       if (await isPersonDisabled(runOwnerSubjectId)) cancellation.abort();
     } catch (err) {
@@ -5423,7 +5409,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           // only chosen records: the position says nothing about those, and
           // moving it would make the next sync skip the others.
           ...(options.standaloneImport || scopedResources ? { persistState: false } : {}),
-          stopBeforeAskingPerson: options.historyFollowUp !== undefined || options.recoveryWithoutInteraction === true,
+          stopBeforeAskingPerson: step !== undefined,
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
           ...(opts.onAssistanceRequestRecordedForTest
@@ -5597,11 +5583,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
         }
       })
       .finally(async () => {
-        priorPart?.removeEventListener("abort", stopFollowing);
-        const historyQueued = historyStart !== null && await queueHistoryFollowUp({
-          connectorId, connectorInstanceId, key, generation: myRunGeneration, start: historyStart,
-          runId, ownerSubjectId: runOwnerSubjectId, abort: cancellation, manifest, options,
-        }, runResult);
+        const endedAt = Date.now();
+        const chain = step?.chain ?? (historyStart && !historyContinuationsStopped && !cancellation.signal.aborted &&
+          runGenerations.get(key) === myRunGeneration
+          ? ownHistory(connectorInstanceId, {
+              abort: cancellation, generation: myRunGeneration, ownerSubjectId: runOwnerSubjectId,
+              revision: historyStart.revision, runId, waitingRunId: null,
+            })
+          : null);
         await finalizeRunCleanup({
           browserSurfaceLease,
           connectorId,
@@ -5610,38 +5599,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
           runId,
           traceContext,
         });
-        const continuationInput: {
-          connectorId: string;
-          connectorInstanceId: string;
-          options: RunNowOptions;
-          ownerSubjectId: string;
-          ownerToken: string;
-          result: Awaited<ReturnType<RunConnectorFn>> | undefined;
-          rsUrl?: string;
-          startedAt: string;
-        } = {
-          connectorId,
-          connectorInstanceId,
-          options,
-          ownerSubjectId: runOwnerSubjectId,
-          ownerToken,
-          result: runResult,
-          startedAt,
-          ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
-        };
-        if (historyQueued) return;
-        if (!historyStart && !options.historyFollowUp) {
-          await maybeContinueRecoveryAfterProgress(continuationInput);
-          return;
+        if (chain) {
+          await advanceHistory(connectorInstanceId, key, connectorId, chain, manifest, options, runResult, endedAt, startedAt, historyStart?.draft === true);
+        } else if (!historyStart && !step) {
+          await maybeContinueRecoveryAfterProgress({
+            connectorId, connectorInstanceId, options, ownerSubjectId: runOwnerSubjectId, ownerToken, result: runResult,
+            startedAt, ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
+          });
         }
-        if (runResult?.status !== "succeeded" || historyNeedsPerson(runResult, historyStart?.draft === true) ||
-          historyContinuationsStopped || cancellation.signal.aborted || runGenerations.get(key) !== myRunGeneration) return;
-        if (options.historyFollowUp && !(await options.historyFollowUp.stillAllowed().catch(() => false))) return;
-
-        await maybeContinueRecoveryAfterProgress({
-          ...continuationInput,
-          options: { ...options, recoveryWithoutInteraction: true },
-        });
       });
     activeRunPromises.set(runId, runPromise);
     if (endRunObservation) {
@@ -5836,7 +5801,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   function cancellableRun(runId: string) {
-    return activeRunCancellations.get(runId) ?? [...pendingHistory.values()].find((run) => run.runId === runId);
+    return activeRunCancellations.get(runId) ?? [...pendingHistory.values()].find((run) => run.runId === runId || run.waitingRunId === runId);
   }
 
   async function cancelRun(

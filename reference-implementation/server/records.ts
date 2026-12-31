@@ -4923,6 +4923,8 @@ function unboundedOptionalList(): Error {
   return codedError("This optional record list could not be read within its budget", "record_list_timeout");
 }
 
+const SQLITE_OPTIONAL_MATCH_LIMIT = 64;
+
 function sqliteOptionalRead(
   deadline: number, effective: EffectiveReadScope, filters: readonly CompiledFilter[], stream: ManifestStream,
 ): SqliteOptionalRead {
@@ -5000,11 +5002,22 @@ function fetchVisibleRecordRowsPaginated(
     : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order, keyOrder);
   const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective, newest?.list);
   const exact = optionalRead?.exact;
+  const index = exact?.index ?? newest?.name;
+  // The route has already resolved the authorized connection. Both reads use the same indexed table and connection key.
+  const selectRecordRows = (columns: string, predicates: string) =>
+    `SELECT ${columns} FROM records${index ? ` INDEXED BY ${index}` : ""} WHERE ${predicates}`;
   if (exact) {
-    whereParts.push(`${sqliteRecordJsonTextExpression(exact.field)} = ?`);
+    const match = `${sqliteRecordJsonTextExpression(exact.field)} = ?`;
+    // Count a bounded index prefix before sorting, including deleted rows to bound the work of the probe itself.
+    checkRecordListDeadline(optionalRead.deadline);
+    const probe = selectRecordRows("1", `connector_instance_id = ? AND stream = ? AND ${match}`);
+    const row = getDb().prepare(`SELECT count(*) AS n FROM (${probe} LIMIT ?)`)
+      .get(connectorInstanceId, stream, exact.value, SQLITE_OPTIONAL_MATCH_LIMIT + 1) as { n: number };
+    checkRecordListDeadline(optionalRead.deadline);
+    if (row.n > SQLITE_OPTIONAL_MATCH_LIMIT) throw unboundedOptionalList();
+    whereParts.push(match);
     whereBinds.push(exact.value);
   }
-  const index = exact?.index ?? newest?.name;
   const passes: SqlitePagePass[] = paginated
     ? [{
         orderByParts: paginated.orderByParts,
@@ -5039,7 +5052,7 @@ function fetchVisibleRecordRowsPaginated(
     const columns = pass.selectParts.join(", ");
     const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
     checkRecordListDeadline(optionalRead?.deadline);
-    const visible = `SELECT ${columns}${sortAt} FROM records${index ? ` INDEXED BY ${index}` : ""} WHERE ${whereParts.join(" AND ")}`;
+    const visible = selectRecordRows(`${columns}${sortAt}`, whereParts.join(" AND "));
     // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
     const sql = `
       ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
