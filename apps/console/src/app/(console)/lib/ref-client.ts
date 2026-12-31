@@ -852,7 +852,7 @@ export interface RefConnectorSummary {
    * An older history is still coming in, in parts. `continuing`: more is waiting, and DataConnect starts the next part
    * itself while the schedule is on. `stopped`: recent syncs said so but got no further. Absent: none is under way.
    */
-  history_import?: { readonly state: "continuing" | "stopped" };
+  history_import?: { readonly state: "continuing" | "stopped"; readonly continuing_after_sync_now?: true };
   /** Which automatic try the newest run was (0: a person or the schedule started it), while it stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
   saving_resume_tries?: number | null;
   /** The newest run ended a chain of saving stops (the last automatic try failed or was cut short): nothing resumes it again. */

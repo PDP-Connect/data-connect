@@ -333,7 +333,7 @@ export function unfinishedHistorySentence(sourceInstances: readonly DeviceSource
  * nothing new was saved, so its words claim neither.
  */
 export function historyImportSentence(
-  history: { readonly state: "continuing" | "stopped" } | null | undefined,
+  history: { readonly state: "continuing" | "stopped"; readonly continuing_after_sync_now?: true } | null | undefined,
   automatic: boolean,
   canStart: boolean
 ): string | null {
@@ -342,7 +342,7 @@ export function historyImportSentence(
     const next = automatic ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : canStart ? " To try again, choose Sync now." : "";
     return `There may be more history to copy, but the last syncs made too little progress.${next} The records copied so far are kept.`;
   }
-  return automatic
+  return automatic || history.continuing_after_sync_now
     ? "DataConnect is still importing your older history. It copies one part at a time and starts the next part on its own."
     : "Your older history comes in parts. Each sync copies the next part.";
 }
