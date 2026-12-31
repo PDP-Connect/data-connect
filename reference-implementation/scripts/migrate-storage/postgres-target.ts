@@ -52,6 +52,8 @@ const ALL_TABLE_NAMES = [
   "record_changes",
   "version_counter",
   "blobs",
+  "blob_uploads",
+  "blob_pieces",
   "blob_bindings",
   "spine_events",
   "lexical_search_index",

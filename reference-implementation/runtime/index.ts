@@ -41,7 +41,7 @@ import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunSettings } from "../server/connector-run-config.ts";
-import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
+import { blobUploadMaxBytes, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { subMillisecondDigits } from "../server/record-filters.ts";
 import { encodeKey } from "../server/records.ts";
@@ -3420,6 +3420,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           // credential from PDPP_OWNER_TOKEN. They get the same run-scoped
           // credential under that name, never the owner bearer.
           ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
+          PDPP_BLOB_UPLOAD_MAX_BYTES: String(blobUploadMaxBytes()),
           PDPP_RS_URL: rsUrl,
           ...streamingRegistrationEnv,
           ...browserSurfaceLaunchEnv,

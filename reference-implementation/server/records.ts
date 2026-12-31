@@ -7185,11 +7185,25 @@ function advanceSqliteRecordResetGenerationForStreams(connectorInstanceId: strin
   exec(referenceQueries.recordsDeleteAdvanceRecordResetGeneration, [touchedCount, connectorInstanceId]);
 }
 
+/**
+ * Stream reset and connector teardown share the same scoped binding delete.
+ * Reclaim only the files it unbound, and only after the last reference goes.
+ */
+async function deleteStreamFilesPostgres(client: PostgresClient, connectorInstanceId: string, stream: string) {
+  await takeEraseTurnPostgres(client, { connectorInstanceId, stream });
+  const unbound = await client.query<{ blob_id: string }>(
+    "DELETE FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2 RETURNING blob_id",
+    [connectorInstanceId, stream]
+  );
+  await reclaimUnboundBlobsPostgres(client, unbound.rows.map((row) => row.blob_id));
+}
+
 async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTarget, stream: string) {
   if (isPostgresStorageBackend()) {
-    const deletedRecordCount = await postgresDeleteAllRecords(DERIVED_DELETE_SCOPE, storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
     const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+    const deletedRecordCount = await postgresDeleteAllRecords(DERIVED_DELETE_SCOPE, storageTarget, stream,
+      (client) => deleteStreamFilesPostgres(client, connectorInstanceId, stream));
     // Not only when a live record was removed: history goes too, also for a stream left with none.
     await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
     // Colocated with the retained-size delta: a bulk stream delete moved this
@@ -7215,12 +7229,14 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     forgetAllDeletionsSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId, stream);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+    deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
     forgetSearchIndexWordsCheckedSqlite(DERIVED_DELETE_SCOPE, { connectorInstanceId, stream });
   });
   // The rows of records the owner deleted stay.
   const deletedRecordCount = rowsBefore - rowCount();
+  // An upload may already be bound even if its record has not arrived.
+  await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
   if (rowsBefore > 0) {
-    await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
     // Colocated with the retained-size delta: a bulk stream delete moved this
     // connection's count/stream evidence, so its maintained connector-summary
     // read model is now stale. Scoped marker (instance id known); best-effort.
@@ -7378,33 +7394,7 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
         await postgresDeleteAllRecords(DERIVED_DELETE_SCOPE, storageTarget, stream);
         crashPoint("connector-teardown:after-durable-delete");
         await withPostgresTransaction(
-          async (client) => {
-            await takeEraseTurnPostgres(client, { connectorInstanceId, stream });
-            const unbound = await client.query<{ blob_id: string }>(
-              "DELETE FROM blob_bindings WHERE connector_instance_id = $1 AND stream = $2 RETURNING blob_id",
-              [connectorInstanceId, stream]
-            );
-            // Reclaim blobs this delete just unbound, mirroring
-            // `deleteConnectionRecordRowsPostgres` (and SQLite's
-            // `delete-blobs-by-instance.sql`). Dropping the bindings above without
-            // this left the `blobs` rows behind permanently — nothing else in the
-            // codebase collects orphans, so those bytes were junk forever.
-            //
-            // Refcount-gated, NOT supersede-and-delete. `blobs` is globally
-            // content-addressed (the insert conflicts on `blob_id` alone, with no
-            // connector or instance in the conflict target), so identical bytes
-            // from a sibling connection share ONE row; and the FK from
-            // `blob_bindings` is ON DELETE CASCADE, so an ungated delete here
-            // would silently destroy a live sibling's binding. `NOT EXISTS`
-            // deletes only rows no binding still references. Scoped to the rows
-            // THIS delete unbound (above), not to rows this instance uploaded:
-            // content addressing means the last connection to release a shared
-            // row is often not the one that created it.
-            await reclaimUnboundBlobsPostgres(
-              client,
-              unbound.rows.map((row) => row.blob_id)
-            );
-          },
+          (client) => deleteStreamFilesPostgres(client, connectorInstanceId, stream),
           { lockConnectorInstanceId: connectorInstanceId }
         );
         crashPoint("connector-teardown:after-blob-delete");

@@ -61,7 +61,7 @@
     },
     "provider-actions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-mutation.ts#text={ bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: \"uploadBlob\" },"
+      "source": "repo:reference-implementation/server/routes/rs-mutation.ts#text={ bodyLimit: blobUploadMaxBytes(), contract: \"uploadBlob\" },"
     },
     "live-passthrough": {
       "answer": false,

@@ -292,6 +292,15 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authTokensRevokeByPackage: MutationQuery;
   readonly authTokensRevokeByRefreshFamily: MutationQuery;
   readonly authTokensRevokeByTokenId: MutationQuery;
+  readonly blobsBeginUpload: MutationQuery;
+  readonly blobsPutPiece: MutationQuery;
+  readonly blobsPublishUpload: MutationQuery;
+  readonly blobsRetireUpload: MutationQuery;
+  readonly blobsRenewUpload: MutationQuery;
+  readonly blobsClearPieces: MutationQuery;
+  readonly blobsDiscardUpload: MutationQuery;
+  readonly blobsPendingUpload: ReadOneQuery;
+  readonly blobsReadPiece: ReadOneQuery;
   readonly blobsGetRowById: ReadOneQuery;
   readonly blobsGetSizeById: ReadOneQuery;
   readonly blobsGetStoredById: ReadOneQuery;
@@ -978,6 +987,15 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "blobsInsertBlob",
     "blobsGetStoredById",
     "blobsInsertBinding",
+    "blobsBeginUpload",
+    "blobsPutPiece",
+    "blobsPublishUpload",
+    "blobsRetireUpload",
+    "blobsRenewUpload",
+    "blobsClearPieces",
+    "blobsDiscardUpload",
+    "blobsPendingUpload",
+    "blobsReadPiece",
     "blobsGetRowById",
     "blobsGetSizeById",
     "blobsListBindingsById",

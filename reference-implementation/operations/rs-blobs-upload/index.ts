@@ -32,7 +32,7 @@ export interface BlobsUploadRequestParams {
 }
 
 export interface BlobsUploadInput {
-  /** Raw request body as received by the host (Buffer / string / typed array). */
+  /** A byte stream from the HTTP server, or bytes already in memory. */
   readonly body: unknown;
   /** Raw `Content-Type` header value as received by the host. */
   readonly contentType: unknown;
@@ -56,7 +56,10 @@ export interface BlobsUploadPersistResult {
   readonly size_bytes: number;
 }
 
+export type BlobsUploadStreamArgs = Omit<BlobsUploadPersistArgs, "data"> & { data: AsyncIterable<Uint8Array> };
+
 export interface BlobsUploadDependencies {
+  persistStream?: (args: BlobsUploadStreamArgs) => Promise<BlobsUploadPersistResult>;
   /**
    * Manifest visibility check. Returns true when the connector manifest
    * declares the named stream. Hosts wire the existing
@@ -193,16 +196,11 @@ export async function executeBlobsUpload(
     throw new BlobsUploadStreamNotFoundError(`Stream '${stream}' not found for connector ${connectorId}`);
   }
 
-  const data = coerceBodyToBytes(input.body);
-
-  const result = await dependencies.persistBlob({
-    connectorId,
-    data,
-    jsonPath,
-    mimeType,
-    recordKey,
-    stream,
-  });
+  const args = { connectorId, jsonPath, mimeType, recordKey, stream };
+  const { body } = input;
+  const result = dependencies.persistStream && body && typeof body === "object" && Symbol.asyncIterator in body
+    ? await dependencies.persistStream({ ...args, data: body as AsyncIterable<Uint8Array> })
+    : await dependencies.persistBlob({ ...args, data: coerceBodyToBytes(body) });
 
   return {
     envelope: {

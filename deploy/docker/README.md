@@ -285,6 +285,16 @@ location / {
   proxy_pass http://127.0.0.1:7662;
 }
 
+# Files attached to records. Match PDPP_BLOB_UPLOAD_MAX_BYTES if you change it.
+location = /v1/blobs {
+  client_max_body_size 2048m;
+  proxy_http_version 1.1;
+  proxy_request_buffering off;
+  proxy_send_timeout 300s;
+  proxy_read_timeout 300s;
+  proxy_pass http://127.0.0.1:7662;
+}
+
 # Uploads of export files
 location ~ ^/_ref/connectors/[^/]+/manual-upload- {
   client_max_body_size 0;
@@ -294,10 +304,11 @@ location ~ ^/_ref/connectors/[^/]+/manual-upload- {
 ```
 
 nginx refuses anything over 1 MB unless you change that. `50m` leaves room for
-the batches a computer sends when it syncs to this server. The upload addresses
-have no limit in nginx, because an export can be many gigabytes. nginx passes
-those on without keeping a copy, and DataConnect checks the sign-in before it
-reads them and applies its own limit.
+the batches a computer sends when it syncs to this server. A file attached to a
+record can be up to 2 GiB through `/v1/blobs`. For a different limit, set
+`PDPP_BLOB_UPLOAD_MAX_BYTES` in Compose and change `2048m` to match. Export
+uploads have no limit in nginx. nginx forwards both kinds of upload as they
+arrive. DataConnect checks the sender before it reads the file.
 
 Caddy also gets the certificate for you. When Caddy runs on the same machine, this is the
 whole `Caddyfile`. Your domain must lead to the machine, and ports 80 and 443 must be open:

@@ -28,7 +28,7 @@ import { isPostgresStorageBackend } from "../postgres-storage.ts";
 
 /**
  * Row shape returned by `loadContentAddressedBlob`. The `data` field carries
- * the raw bytes; the route writes them inline in the response. All other
+ * the bytes of a small file. Larger files stream after the visibility check. Other
  * fields are denormalized from the originating ingest path.
  */
 export interface BlobRow extends Record<string, unknown> {
@@ -73,7 +73,7 @@ export interface BlobStore {
   /**
    * Single indexed point lookup for just `size_bytes`, keyed by `blob_id`
    * (primary key). Distinct from `loadContentAddressedBlob`, which also
-   * pulls the raw bytes — this is the lean read used to decorate a record's
+   * loads the bytes of a small file — this is the lean read used to decorate a record's
    * `blob_ref.size_bytes` without loading the blob's data into memory.
    * `null` when the blob row does not exist.
    */

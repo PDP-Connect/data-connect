@@ -28,6 +28,8 @@ export const TABLE_TREATMENTS: Readonly<Record<string, TableTreatment>> = {
   as_issuance_cutover: "NOT YET",
   blob_bindings: "converted",
   blobs: "copied",
+  blob_uploads: "copied",
+  blob_pieces: "copied",
   browser_surface_leases: "copied",
   browser_surface_replacement_receipts: "copied",
   browser_surface_replacement_selection_override_audit_outbox: "copied",

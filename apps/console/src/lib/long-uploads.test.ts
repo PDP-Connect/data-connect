@@ -60,13 +60,15 @@ function slowly(path: string, everyMs: number, method = "POST"): Promise<string>
 }
 
 test("an upload that makes progress may take longer than the limit, and no other request may", async () => {
-  const [upload, silent, ordinary, answer] = await Promise.all([
+  const [upload, blob, silent, ordinary, answer] = await Promise.all([
     slowly(UPLOAD, MAX_MS / 10),
+    slowly("/v1/blobs?stream=attachments", MAX_MS / 10),
     slowly(UPLOAD, 10 * MAX_MS),
     slowly("/owner/login", MAX_MS / 10),
     slowly("/events", 0, "GET"),
   ]);
   assert.equal(upload, "whole");
+  assert.equal(blob, "whole");
   assert.equal(silent, "ended", "an upload that stops is ended");
   assert.equal(ordinary, "ended");
   assert.equal(answer, "late", "a slow answer is not a slow request");

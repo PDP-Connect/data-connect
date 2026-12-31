@@ -76,14 +76,14 @@ export function buildProxyHeaders(request: Request, url: URL): Headers {
   return headers;
 }
 
-function buildResponseHeaders(headers: Headers): Headers {
+function buildResponseHeaders(headers: Headers, file: boolean): Headers {
   const nextHeaders = new Headers(headers);
   for (const header of HOP_BY_HOP_HEADERS) {
     nextHeaders.delete(header);
   }
   // Undici may transparently decode upstream bodies. Avoid stale length/encoding
   // metadata on proxied responses.
-  nextHeaders.delete("content-length");
+  if (!file || headers.has("content-encoding")) nextHeaders.delete("content-length");
   nextHeaders.delete("content-encoding");
   return nextHeaders;
 }
@@ -181,7 +181,8 @@ export async function proxyReferenceRequest(
     }
     const maxBytes = maxBodyBytes(upstreamUrl.pathname, request.headers);
     const stated = statedBodyBytes(request.headers) ?? 0;
-    if (request.body && maxBytes > ORDINARY_BODY_MAX_BYTES && stated <= maxBytes) {
+    const stream = upstreamUrl.pathname === "/v1/blobs" || maxBytes > ORDINARY_BODY_MAX_BYTES;
+    if (request.body && stream && stated <= maxBytes) {
       return streamToReference(request, request.body.getReader(), target, upstreamUrl, maxBytes);
     }
     const read = await readBodyWithin(request, maxBytes);
@@ -199,7 +200,7 @@ export async function proxyReferenceRequest(
       redirect: "manual",
     });
     return new Response(upstream.body, {
-      headers: buildResponseHeaders(upstream.headers),
+      headers: buildResponseHeaders(upstream.headers, upstreamUrl.pathname.startsWith("/v1/blobs/")),
       status: upstream.status,
       statusText: upstream.statusText,
     });
@@ -249,6 +250,7 @@ function streamToReference(
     });
     // After an answer these change nothing: the promise is settled.
     upstream.on("error", (error) => resolve(unavailableResponse(request, target, error)));
+    if (upstreamUrl.pathname === "/v1/blobs") upstream.flushHeaders();
     streamBodyWithin(body, upstream, maxBytes).then(
       (end) => {
         complete = end === "complete";

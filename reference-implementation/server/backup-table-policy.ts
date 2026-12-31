@@ -49,6 +49,14 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "The completed issuance cutover marker prevents a restore from repeating or skipping enrollment.",
   },
+  blob_pieces: {
+    classification: "backup_required",
+    reason: "The ordered bytes of large record attachments must restore with their records.",
+  },
+  blob_uploads: {
+    classification: "backup_required",
+    reason: "Links a published attachment to its pieces. Unfinished uploads are discarded at startup.",
+  },
   blob_bindings: {
     classification: "backup_required",
     reason: "Binds durable blob bytes to records and JSON paths.",

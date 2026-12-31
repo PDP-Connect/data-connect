@@ -10,6 +10,15 @@ export const ORDINARY_REQUEST_MAX_BYTES = 1024 * 1024;
 /** Current hosted NDJSON request ceiling, shared by transport and durable rejection storage. */
 export const HOSTED_INGEST_MAX_REQUEST_BYTES = 50 * 1024 * 1024;
 
+/** The file limit is independent of the limit on a batch of records. */
+const DEFAULT_BLOB_UPLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** Connectors get the same number as PDPP_BLOB_UPLOAD_MAX_BYTES, to name a larger file instead of sending it. */
+export function blobUploadMaxBytes(): number {
+  const given = Number(process.env.PDPP_BLOB_UPLOAD_MAX_BYTES);
+  return Number.isSafeInteger(given) && given > 0 ? given : DEFAULT_BLOB_UPLOAD_MAX_BYTES;
+}
+
 /** A single NDJSON line cannot exceed the request that carries it. */
 export const HOSTED_INGEST_MAX_LINE_BYTES = HOSTED_INGEST_MAX_REQUEST_BYTES;
 
