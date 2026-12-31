@@ -6,9 +6,11 @@
 /** About two minutes in all: a phone that changes networks, or a server that restarts. */
 const WAITS_MS = [500, 1000, 2000, 5000, 10_000, 20_000, 30_000, 30_000, 30_000];
 
-/** No answer, an answer of a proxy without its server, or a server that still holds the part it was receiving. */
+/** No server behind the page or a proxy, or a server that still holds the part it was receiving. */
+const COMES_BACK = ["server_away", "reference_starting", "reference_unreachable", "upload_busy"];
+
 function connectionWasLost(error: unknown): boolean {
-  return error instanceof TypeError || ["server_away", "upload_busy"].includes((error as { code?: string }).code ?? "");
+  return error instanceof TypeError || COMES_BACK.includes((error as { code?: string }).code ?? "");
 }
 
 function wait(milliseconds: number, signal: AbortSignal): Promise<void> {

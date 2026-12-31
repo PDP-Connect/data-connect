@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import test, { type TestContext } from "node:test";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { makeReferenceBlobUploader } from "../../packages/polyfill-connectors/src/reference-blob-uploader.ts";
@@ -811,9 +812,9 @@ test("a refusal ends the upload while its source still waits for more", { timeou
     yield BYTES;
     await more;
   }
-  await assert.rejects(upload({
-    connectorId: CONNECTOR_ID, content: slow(), mimeType: "text/plain", recordKey: "slow", stream: "attachments",
-  }), /401/);
+  await Promise.all([slow(), Readable.from(slow())].map((content) => assert.rejects(upload({
+    connectorId: CONNECTOR_ID, content, mimeType: "text/plain", recordKey: "slow", stream: "attachments",
+  }), /401/)));
 });
 
 test("a server can close immediately after the declared last byte", async () => {

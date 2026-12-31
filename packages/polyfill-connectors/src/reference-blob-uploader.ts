@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { ReadStream } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable, Writable } from "node:stream";
@@ -190,7 +191,8 @@ function createHashingUploadBody(source: UploadSource, expectedSize: number | un
     // An async iterator's return() alone does not close a ReadStream before the first next().
     if (content instanceof Readable) {
       content.destroy();
-      await closed;
+      // A file closes by itself. A stream around a generator closes only after the generator's open read.
+      if (content instanceof ReadStream || !reading) await closed;
       return;
     }
     try {

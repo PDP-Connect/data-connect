@@ -34,6 +34,18 @@ test("a part that never arrived is sent again", async () => {
   assert.equal(world.written, 1);
 });
 
+test("a server that restarts gets the part when it is back", async () => {
+  const world = server([]);
+  const away = ["reference_unreachable", "reference_starting"];
+  const send = async () => {
+    const code = away.shift();
+    if (code) throw refused(code);
+    return world.send();
+  };
+  assert.deepEqual(await continueAfterLostConnection({ read: world.read, send, signal: new AbortController().signal, waits: [0, 0] }), { place: 8 });
+  assert.equal(world.written, 1);
+});
+
 test("a part whose answer was lost is not written twice", async () => {
   const world = server(["lost after"]);
   assert.deepEqual(await continueAfterLostConnection({ ...world, signal: new AbortController().signal, waits: [0] }), { place: 8 });
