@@ -12,6 +12,7 @@ import {
 } from "pdpp-reference-implementation/manual-upload-limits";
 import { useEffect, useRef, useState } from "react";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
+import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-copy.ts";
 
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
 
@@ -128,14 +129,16 @@ function chunk(url: string, query: string, body: BodyInit, signal: AbortSignal) 
   return request<Upload>(`${url}/chunk?${query}`, { body, headers: { "content-type": STREAM_TYPE }, method: "POST", signal });
 }
 
-export function useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes }: {
+export function useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes, sourceName }: {
   connectionId?: string | undefined;
   connectorId: string;
   displayName?: string | undefined;
   maxFileBytes: number | null;
+  sourceName?: string | undefined;
 }) {
   const [connection, setConnection] = useState(connectionId);
   const [upload, setUpload] = useState<Upload | null>(null);
+  const [otherSync, setOtherSync] = useState(false);
   const [busy, setBusy] = useState(false);
   const [current, setCurrent] = useState<Upload | null>(null);
   const [earlier, setEarlier] = useState<readonly Upload[]>([]);
@@ -206,6 +209,12 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     setStoredBytes(result.stored_bytes);
     setRunId((result.current?.state === "ready" ? result.current.run_id : null) ?? result.upload?.run_id ?? null);
     setPaused(result.status === "paused");
+  }
+
+  function showStartError(caught: unknown) {
+    const code = caught instanceof UploadRequestError ? caught.code : undefined;
+    setOtherSync(otherSyncInTheWay(code));
+    setError(fileUploadSyncStartError(code, sourceName));
   }
 
   async function startSync(id: string, sourceUploadId: string) {
@@ -372,7 +381,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       if (snapshot) applySnapshot(snapshot);
       if (result.status !== "paused") {
         try { await startSync(id, result.upload.id); }
-        catch { setError("The files were saved. The sync couldn’t start. Try again."); }
+        catch (caught) { showStartError(caught); }
       }
       return true;
     } catch (caught) {
@@ -413,7 +422,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       }
       await startSync(connection, target.id);
     }
-    catch { setError("The files were saved. The sync couldn’t start. Try again."); }
+    catch (caught) { showStartError(caught); }
     finally { setBusy(false); }
   }
 
@@ -450,5 +459,5 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  return { busy: busy || loading || cancelling, sending, showResult, checking, current, earlier, storedBytes, connection, error, loading, loadFailed, paused, ready, runId, retryLoad, submit, syncSaved, updateReceipt, upload };
+  return { busy: busy || loading || cancelling, sending, showResult, checking, current, earlier, storedBytes, connection, error, loading, loadFailed, otherSync, paused, ready, runId, retryLoad, submit, syncSaved, updateReceipt, upload };
 }

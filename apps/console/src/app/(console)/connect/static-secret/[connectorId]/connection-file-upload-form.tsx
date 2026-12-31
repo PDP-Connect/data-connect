@@ -25,7 +25,7 @@ function selectionSummary(files: readonly File[]): string {
   return `${name} · ${countWords(files.length, { one: "file", other: "files" }, DEFAULT_LANGUAGE)} · ${formatBytes(size)}`;
 }
 
-export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, connectorId, displayName: givenName, fields, setup, skip, skipDraft }: {
+export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, connectorId, displayName: givenName, fields, setup, skip, skipDraft, sourceName }: {
   readonly allowSkip: boolean;
   /** The service whose new account needs a name of its own, because another account of it exists. */
   readonly askNameFor?: string | undefined;
@@ -34,11 +34,12 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
   readonly displayName?: string | undefined;
   readonly fields: readonly CredentialFieldSpec[];
   readonly setup: NonNullable<StaticSecretSetup["file_upload"]>;
+  readonly sourceName?: string | undefined;
   readonly skip: (form: FormData) => void | Promise<void>;
   readonly skipDraft: (form: FormData) => void | Promise<void>;
 }) {
   const [displayName, setDisplayName] = useState(givenName ?? "");
-  const transfer = useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes: setup.max_file_bytes });
+  const transfer = useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes: setup.max_file_bytes, sourceName });
   const [file, setFile] = useState<File | null>(null);
   const [folder, setFolder] = useState<readonly File[]>([]);
   const [zip, setZip] = useState<File | null>(null);
@@ -62,6 +63,7 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
   const finished = transfer.current?.state === "opened" && transfer.current.finished_at !== undefined &&
     (transfer.showResult || (allowSkip && state === "opened")) ? transfer.current : null;
   const copyCount = finished?.records_copied;
+  const otherSync = transfer.otherSync && transfer.error !== null;
   const viewRunId = finished?.run_id ?? (transfer.ready && !transfer.paused ? transfer.runId : null);
   const retryUpload = [transfer.upload, transfer.current].find((receipt) => receipt?.state === "retry_needed");
   const showDiscard = !transfer.busy && separateCurrent && (["uploading", "complete", "wrong_key", "retry_needed", "invalid"].includes(state ?? "") || (state === "ready" && !transfer.upload?.run_id));
@@ -131,7 +133,7 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
             <div className="max-w-md"><ProgressBar label="Upload progress" percent={progress / size * 100} /></div>
           </>
         ) : null}
-        {transfer.ready ? <p>{transfer.paused ? "Files saved. Resume this source, then start a sync to read them." : transfer.runId ? "Waiting for the sync to read the files…" : "Files saved. Start a sync to read them."}</p> : null}
+        {transfer.ready && !otherSync ? <p>{transfer.paused ? "Files saved. Resume this source, then start a sync to read them." : transfer.runId ? "Waiting for the sync to read the files…" : "Files saved. Start a sync to read them."}</p> : null}
         {finished ? <p>{copyCount === undefined ? "Sync finished." : `Sync finished. It saved ${countWords(copyCount, { one: "record", other: "records" }, DEFAULT_LANGUAGE)}.`}</p> : null}
         {currentFile && transfer.current ? <p className="break-words">In use: {currentFile}, <Timestamp value={transfer.current.saved_at} mode="absolute" precision="date" /></p> : null}
         {state === "wrong_key" ? <p>The saved details couldn’t open <strong className="break-words">{savedFile}</strong>.</p> : null}
@@ -189,6 +191,9 @@ export function ConnectionFileUploadForm({ allowSkip, askNameFor, connectionId, 
 
       {transfer.ready && !transfer.paused && !transfer.runId ? (
         <div><Button disabled={transfer.busy} tone="outlined" onClick={() => { void transfer.syncSaved(transfer.ready); }}>Sync now</Button></div>
+      ) : null}
+      {otherSync && transfer.connection ? (
+        <div><a className={buttonClass({ tone: "quiet" })} href={`/data-sources/${encodeURIComponent(transfer.connection)}`}>Open source</a></div>
       ) : null}
       {transfer.ready && transfer.paused && transfer.connection ? (
         <div><a className={buttonClass({ tone: "quiet" })} href={`/data-sources/${encodeURIComponent(transfer.connection)}`}>Open source to resume</a></div>
