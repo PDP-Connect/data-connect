@@ -52,7 +52,7 @@
     "react-dom": "^19.3.1",
     "tsx": "^4.23.16",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "ultracite": "8.4.1"
+    "ultracite": "8.4.2"
   },
   "peerDependencies": {
     "next": "^16.4.6",
