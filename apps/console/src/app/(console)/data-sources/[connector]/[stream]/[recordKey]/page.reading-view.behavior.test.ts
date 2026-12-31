@@ -121,6 +121,16 @@ const peopleReads: string[][] = [];
 let peoplePolicy: "allow" | "hidden" | "denied" = "allow";
 let peopleReadFails = false;
 let holdPeopleRead: ((signal?: AbortSignal) => void) | null = null;
+const fileChildren = [
+  { ...conversation, stream: "files", id: "file-a", data: { message_key: "conv-blank:node-0", label: "sunset.jpg", stored: { blob_id: "private-blob-a" } } },
+  ...Array.from({ length: 3 }, (_, i) => ({
+    ...conversation, stream: "files", id: `file-b-${i}`, data: { message_key: "conv-blank:node-1", label: null, stored: { blob_id: `private-blob-b-${i}` } },
+  })),
+  { ...conversation, stream: "files", id: "file-c", data: { message_key: "conv-blank:node-2", label: "pending.jpg", stored: null } },
+];
+const fileReads: string[] = [];
+let filePolicy: "all" | "no-name" | "no-blob" | "no-link" | "denied" = "all";
+let holdFileRead: ((signal?: AbortSignal) => void) | null = null;
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown; order?: string }[] = [];
 class OwnerRecordHandleUnavailableError extends Error {}
 class OwnerRecordConnectionEndedError extends Error {}
@@ -142,6 +152,14 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     OwnerRecordConnectionEndedError,
     OwnerRecordHandleUnavailableError,
     getStreamMetadata: async (_c: string, stream: string) => {
+      if (stream === "files") {
+        if (filePolicy === "denied") throw new Error("not allowed");
+        return { field_capabilities: {
+          label: { role: "primary-title", granted: filePolicy !== "no-name" },
+          message_key: { granted: filePolicy !== "no-link" },
+          stored: { schema: { properties: { blob_id: { type: "string" } } }, granted: filePolicy !== "no-blob" },
+        } };
+      }
       if (stream === "participants") {
         if (peoplePolicy === "denied") throw new Error("not allowed");
         return { field_capabilities: { name: { role: "primary-title", granted: peoplePolicy === "allow" } } };
@@ -161,6 +179,16 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     },
     listConnectorManifests: async () => [{ connector_id: "c", streams: manifestStreams }],
     queryRecords: async (_c: string, stream: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }>; recordKeys?: readonly string[]; signal?: AbortSignal }) => {
+      if (stream === "files") {
+        const key = options.filter?.message_key;
+        assert.ok(key);
+        fileReads.push(key);
+        if (holdFileRead) {
+          holdFileRead(options.signal);
+          return new Promise<never>(() => {});
+        }
+        return { data: fileChildren.filter(file => file.data.message_key === key), has_more: false, object: "list", warnings: [] };
+      }
       if (stream === "participants") {
         peopleReads.push([...(options.recordKeys ?? [])]);
         if (peopleReadFails) throw new Error("source offline");
@@ -599,6 +627,86 @@ test("a conversation whose messages have nothing to read draws no reading view, 
   assert.ok(html.includes("Technical details"));
 });
 
+test("blank messages with readable children show stored files or No text, including in a focused window", async (t) => {
+  const original = manifestStreams;
+  t.after(() => {
+    manifestStreams = original;
+    filePolicy = "all";
+    holdFileRead = null;
+  });
+  const child = {
+    name: "files",
+    relationships: [{ stream: "messages", foreign_key: "message_key", cardinality: "has_one" }],
+    schema: { properties: { message_key: { type: "string" }, label: { x_pdpp_role: "primary-title" } } },
+  };
+  manifestStreams = [...original, child];
+
+  const ids = ["conv-blank:node-0", "conv-blank:node-1", "conv-blank:node-2"];
+  fileReads.length = 0;
+  const html = await render("conversations", "conv-blank");
+  assert.match(html, /sunset\.jpg/);
+  assert.match(html, />3 files</);
+  assert.match(html, />No text</);
+  assert.match(html, />You · <time/);
+  assert.doesNotMatch(html, /pending\.jpg|private-blob/);
+  assert.deepEqual([...fileReads].sort(), ids);
+
+  // The parent can also declare the relationship without a reverse link.
+  manifestStreams = [...original.map(stream => stream.name === "messages" ? {
+    ...stream,
+    relationships: [...(stream.relationships as unknown[]), {
+      name: "files", stream: "files", foreign_key: "message_key", cardinality: "has_many",
+    }],
+  } : stream), { name: child.name, schema: child.schema }];
+  const focused = await render("conversations", "conv-blank", { around: ids[0]! });
+  assert.match(focused, /id="record-conv-blank:node-0"[^>]+data-focus/);
+  assert.match(focused, /sunset\.jpg/);
+
+  for (const policy of ["no-name", "no-blob", "no-link", "denied"] as const) {
+    filePolicy = policy;
+    fileReads.length = 0;
+    const withheld = await render("conversations", "conv-blank");
+    assert.doesNotMatch(withheld, /sunset\.jpg|pending\.jpg|private-blob/);
+    assert.match(withheld, />No text</);
+    if (policy === "no-name") {
+      assert.match(withheld, />1 file</);
+      assert.match(withheld, />3 files</);
+    } else {
+      assert.doesNotMatch(withheld, />[13] files?</);
+      assert.deepEqual(fileReads, []);
+    }
+  }
+
+  filePolicy = "no-blob";
+  const newest = await render("conversations", newestBlank.id);
+  assert.equal((newest.match(/>No text</g) ?? []).length, READING_PAGE_SIZE);
+  assert.match(newest, /id="record-conv-newest-blank-42"/);
+  assert.match(newest, /id="record-conv-newest-blank-81"/);
+  assert.doesNotMatch(newest, /id="record-conv-newest-blank-41"/);
+  const earlier = await render("conversations", newestBlank.id, readingLink(newest, "Earlier messages"));
+  assert.deepEqual(orderedIds(earlier, newestBlank.id), expectedIds(newestBlank.id, 2, 42));
+  const first = await render("conversations", newestBlank.id, { start: "1" });
+  const later = await render("conversations", newestBlank.id, laterParams(first));
+  assert.deepEqual(orderedIds(later, newestBlank.id), expectedIds(newestBlank.id, 40, 42));
+  assert.equal((later.match(/>No text</g) ?? []).length, READING_PAGE_SIZE - 2);
+  const last = await render("conversations", newestBlank.id, laterParams(later));
+  assert.match(last, /id="record-conv-newest-blank-80"/);
+  assert.match(last, /id="record-conv-newest-blank-81"/);
+  assert.doesNotMatch(last, /id="record-conv-newest-blank-79"/);
+
+  filePolicy = "all";
+  const started = Promise.withResolvers<AbortSignal | undefined>();
+  holdFileRead = started.resolve;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = render("conversations", "conv-blank");
+  const signal = await Promise.race([started.promise, slow.then(() => assert.fail("the file read never started"))]);
+  t.mock.timers.tick(1_000);
+  const fallback = await slow;
+  assert.equal(signal?.aborted, true);
+  assert.match(fallback, />No text</);
+  assert.doesNotMatch(fallback, /sunset\.jpg|pending\.jpg|private-blob/);
+});
+
 test("a page reached by a redirect from a child is not sent on again", async () => {
   // A message page carrying `around` came from a parent redirect: it renders, it does not redirect back or on.
   const html = await render("messages", "conv-big:node-4322", { around: "conv-big:node-4322" });
@@ -633,7 +741,7 @@ test("an old link with a cursor and the opened message but no bound restarts at 
   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
 });
 
-test("a Gmail message with a subject opens inside its thread, at that message; one without a subject does not", async () => {
+test("a Gmail message opens inside its thread even without a subject when the message can have readable children", async () => {
   manifestStreams = gmailStreams;
   try {
     await assert.rejects(render("messages", "gm-1"), (error: { digest?: string }) => {
@@ -641,8 +749,11 @@ test("a Gmail message with a subject opens inside its thread, at that message; o
       assert.ok(String(error.digest).includes("/data-sources/cin_1/threads/gt-1?around=gm-1"));
       return true;
     });
-    // The reading view cannot draw a message with no subject (nothing to read), so it is not sent into the thread.
-    await render("messages", "gm-2");
+    await assert.rejects(render("messages", "gm-2"), (error: { digest?: string }) => {
+      assert.match(String(error.digest), /NEXT_REDIRECT/);
+      assert.ok(String(error.digest).includes("/data-sources/cin_1/threads/gt-1?around=gm-2"));
+      return true;
+    });
   } finally {
     manifestStreams = manifest.streams;
   }

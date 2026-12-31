@@ -7,7 +7,7 @@ import type { DashboardDataSource } from "./data-source.ts";
 
 const MAX_ACTOR_KEYS = 40;
 const ACTOR_READ_CONCURRENCY = 4;
-const ACTOR_DEADLINE_MS = 1_000;
+export const RELATED_RECORD_READ_LIMIT_MS = 1_000;
 
 export interface RelatedActorLookup<Key> {
   key: Key;
@@ -28,6 +28,7 @@ interface ActorLookupGroup<Key> {
 export async function readRelatedActorNames<Key>(
   lookups: readonly RelatedActorLookup<Key>[],
   dataSource: Partial<Pick<DashboardDataSource, "getStreamMetadata" | "queryRecords">>,
+  deadlineAt = Date.now() + RELATED_RECORD_READ_LIMIT_MS,
 ): Promise<ReadonlyMap<Key, string>> {
   const names = new Map<Key, string>();
   const { getStreamMetadata, queryRecords } = dataSource;
@@ -54,13 +55,12 @@ export async function readRelatedActorNames<Key>(
 
   const controller = new AbortController();
   const { signal } = controller;
-  const deadlineAt = Date.now() + ACTOR_DEADLINE_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>(resolve => {
     timer = setTimeout(() => {
       controller.abort();
       resolve();
-    }, ACTOR_DEADLINE_MS);
+    }, Math.max(0, deadlineAt - Date.now()));
   });
   const read = async ({ connectorId, connectionId, stream, byActorId }: ActorLookupGroup<Key>) => {
     try {

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { unstable_rethrow } from "next/navigation";
 import { fieldPolicyOf, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { RELATED_RECORD_READ_LIMIT_MS, readRelatedActorNames } from "@pdpp/operator-ui/lib/related-actor-names";
 import { getRecord, getStreamMetadata, queryRecords, type StreamRecord } from "../../lib/rs-client.ts";
-import { readRelatedActorNames } from "@pdpp/operator-ui/lib/related-actor-names";
 import { optionalServerData } from "../../lib/server-read.ts";
+import { readReadingFileSummaries } from "./reading-view-files.ts";
 import { isReadableChild, loadReadingWindow, type ReadingEdge, type ReadingItem, type ReadingQuery, readingEntries, validReadingBound } from "./reading-view.ts";
 
 export interface ReadingPage {
@@ -143,13 +144,18 @@ export async function readReadingPage(args: {
       return cursor ? "open_full_list" : null;
     }
     const unnamed = new Set(items.flatMap(item => item.kind === "message" && !item.by ? [item.id] : []));
+    const relatedReadDeadline = Date.now() + RELATED_RECORD_READ_LIMIT_MS;
+    const fileKeys = items.flatMap(item => item.kind === "message" && item.needsFileSummary ? [item.id] : []);
+    const fileSummaries = edge.readableChildren?.length && fileKeys.length
+      ? readReadingFileSummaries(connectorId, scope, edge.readableChildren, fileKeys, relatedReadDeadline)
+      : null;
     const actorStream = edge.actorTarget;
     const actorNames = actorStream && unnamed.size ? readRelatedActorNames(displayed.flatMap(({ id, data }) => {
       const actorId = data[edge.actorField];
       return unnamed.has(id) && typeof actorId === "string"
         ? [{ key: id, actorId, connectionId, connectorId, stream: actorStream }]
         : [];
-    }), { getStreamMetadata, queryRecords }) : null;
+    }), { getStreamMetadata, queryRecords }, relatedReadDeadline) : null;
     const shownIds = new Set(items.flatMap(item => item.kind === "steps" ? item.steps.map(step => step.id) : [item.id]));
     // Use the row actually shown, not a same-id row from an overlapping read.
     const shown = new Set(window.records.filter(row => shownIds.has(row.id)));
@@ -160,10 +166,13 @@ export async function readReadingPage(args: {
     const focusIndex = focus ? window.records.findIndex(row => row.id === focus.id) : -1;
     const earlier = window.earlierId ? window.records.find((row, index) =>
       (focusIndex === -1 || index < focusIndex) && shown.has(row) && isVisiblePosition(row)) : undefined;
-    const names = await actorNames;
+    const [names, files] = await Promise.all([actorNames, fileSummaries]);
     for (const item of items) {
+      if (item.kind !== "message") continue;
       const name = names?.get(item.id);
-      if (item.kind === "message" && name) item.by = { who: "other", name };
+      if (name) item.by = { who: "other", name };
+      const summary = files?.get(item.id);
+      if (summary) item.text = summary;
     }
     return {
       bound: nextCursor ? window.bound : null,

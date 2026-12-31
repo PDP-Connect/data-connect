@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue } from "@pdpp/display";
+import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue, readableChildRelationships } from "@pdpp/display";
 // #1245 owns the display package's index; the role-name type is read from its file until that lands.
 import { actorRelationTarget, declaredActorValues, declaredReadingAuthor, type ActorClass, type ReadingAuthor } from "@pdpp/display";
 import { undeclaredActorPresentation } from "../../explore/explore-presentation.ts";
@@ -60,6 +60,8 @@ export interface ReadingEdge {
   actorValues?: Record<string, ActorClass>;
   actorValuesDeclared?: true;
   attachments?: readonly DeclaredAttachment[];
+  /** A textless message can be a header for these child kinds, as in the record lists. */
+  readableChildren?: ReturnType<typeof readableChildRelationships>;
   /** The boolean child field that is true on the path to read, when the manifest declares one. */
   pathField?: string;
 }
@@ -68,7 +70,7 @@ function fieldWithRole(stream: ReadingStream, role: DeclaredFieldRoleName): stri
   return Object.entries(stream.schema?.properties ?? {}).find(([, property]) => property?.x_pdpp_role === role)?.[0];
 }
 
-function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null {
+function edgeFor(child: ReadingStream, parentStream: string, streams: readonly ReadingStream[]): ReadingEdge | null {
   const actorField = fieldWithRole(child, "actor");
   const relation = (child.relationships ?? []).find(
     (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key && item.foreign_key !== actorField,
@@ -88,6 +90,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const actorTarget = actorRelationTarget(child.relationships, actorField);
   const properties = child.schema?.properties ?? {};
   const attachments = attachmentFields(properties);
+  const readableChildren = readableChildRelationships(child, streams);
   const isEventTime = (field: string) => properties[field]?.x_pdpp_role === "event-time" && properties[field]?.format === "date-time";
   const eventTimeField = isEventTime(child.cursor_field) ? child.cursor_field : Object.keys(properties).find(isEventTime);
   const body = child.schema?.properties?.[bodyField];
@@ -107,13 +110,14 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     orderField: child.cursor_field,
     ...(typeof orderFormat === "string" ? { orderFormat } : {}),
     ...(pathField ? { pathField } : {}),
+    ...(readableChildren.length ? { readableChildren } : {}),
   };
 }
 
 /** The child stream read in order on a `parentStream` record's page, or null when there is none. */
 export function readingViewEdge(streams: readonly ReadingStream[], parentStream: string): ReadingEdge | null {
   for (const child of streams) {
-    const edge = child.name === parentStream ? null : edgeFor(child, parentStream);
+    const edge = child.name === parentStream ? null : edgeFor(child, parentStream, streams);
     if (edge) {
       return edge;
     }
@@ -126,8 +130,12 @@ export function readingViewEdge(streams: readonly ReadingStream[], parentStream:
  * something to read. A child it cannot draw stays on its own record page, so a person who opens it sees it.
  */
 export function isReadableChild(edge: ReadingEdge, record: { id: string; data: Record<string, unknown> }): boolean {
-  const order = record.data[edge.orderField];
-  return (!edge.pathField || record.data[edge.pathField] === true) && typeof order === "string" && order !== "" && readingEntries([record], edge).length > 0;
+  return hasReadingPosition(edge, record.data) && readingEntries([record], edge).length > 0;
+}
+
+function hasReadingPosition(edge: ReadingEdge, data: Record<string, unknown>): boolean {
+  const order = data[edge.orderField];
+  return (!edge.pathField || data[edge.pathField] === true) && typeof order === "string" && order !== "";
 }
 
 /** The parent a child record is read inside, from the declared foreign key. Null when it has none. */
@@ -144,7 +152,7 @@ export function readingParentOf(
       continue;
     }
     const key = data[relation.foreign_key];
-    const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream) : null;
+    const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream, streams) : null;
     if (typeof key === "string" && edge) {
       // The reading query keeps only records where the path field is true, so only those are found in it.
       return { parentKey: key, parentStream: relation.stream, readable: isReadableChild(edge, { data, id: key }) };
@@ -186,12 +194,12 @@ export function readingActorDecision(actorValues: Record<string, ActorClass> | u
 
 /** A message to read, or a run of steps between messages that is not read unless opened. */
 export type ReadingItem =
-  | { kind: "message"; id: string; /** The display author, when one can be named. */ by: ReadingAuthor | null; text: string; markdown?: true; eventAt?: string }
+  | { kind: "message"; id: string; /** The display author, when one can be named. */ by: ReadingAuthor | null; text: string; needsFileSummary?: true; markdown?: true; eventAt?: string }
   | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
 
 /**
- * The records with something to read. A record with no text is not a row. A record whose actor the
- * manifest declares a `step` joins the run of steps around it; undeclared sender values do not form steps.
+ * A message with readable children can be shown before its files have arrived. A record whose actor the
+ * manifest declares a `step` joins the run of steps around it when there is something to read.
  */
 export function readingEntries(
   records: readonly { id: string; data: Record<string, unknown> }[],
@@ -203,12 +211,15 @@ export function readingEntries(
     const raw = record.data[edge.bodyField];
     const body = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
     const hasBody = Boolean(body.trim()) && !isPageCode(body, bodySchema);
-    const text = hasBody ? body : attachmentsText(record.data, edge.attachments ?? []) ?? "";
-    if (!text) {
-      continue;
-    }
+    const ownText = hasBody ? body : attachmentsText(record.data, edge.attachments ?? []);
     const actor = record.data[edge.actorField];
     const actorClass = typeof actor === "string" ? edge.actorValues?.[actor] : undefined;
+    const needsFileSummary = !ownText && actorClass !== "step" &&
+      Boolean(edge.readableChildren?.length) && hasReadingPosition(edge, record.data);
+    if (!ownText && !needsFileSummary) {
+      continue;
+    }
+    const text = ownText ?? "No text";
     const last = items.at(-1);
     if (actorClass === "step") {
       if (last?.kind === "steps") {
@@ -223,7 +234,15 @@ export function readingEntries(
         : declared;
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time && time.kind !== "calendar-date" ? { eventAt: time.dateTime } : {}), ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}) });
+      items.push({
+        by,
+        id: record.id,
+        kind: "message",
+        text,
+        ...(needsFileSummary ? { needsFileSummary: true as const } : {}),
+        ...(time && time.kind !== "calendar-date" ? { eventAt: time.dateTime } : {}),
+        ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}),
+      });
     }
   }
   return items;

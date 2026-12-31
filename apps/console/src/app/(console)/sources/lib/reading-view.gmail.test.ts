@@ -47,11 +47,11 @@ test("the proposed Gmail thread relation reads the shipped message kind in recei
   assert.equal(readingEntries([older], edge).length, 1);
 });
 
-test("a Gmail message without a subject stays on its own page and the body stream is not a reading edge", () => {
+test("a Gmail message without a subject can open in its thread and its body stream has no reading edge", () => {
   const blank = message("blank", "2026-12-01T11:00:00.000Z", "");
   const shown = { ...blank.data, subject: "One subject" };
   const parent = { parentKey: "fixture-thread", parentStream: "threads" };
-  assert.deepEqual(readingParentOf(streams, "messages", blank.data), { ...parent, readable: false });
+  assert.deepEqual(readingParentOf(streams, "messages", blank.data), { ...parent, readable: true });
   assert.deepEqual(readingParentOf(streams, "messages", shown), { ...parent, readable: true });
   assert.equal(readingViewEdge(streams, "messages"), null, "message_bodies has no reading cursor or actor role");
 });
