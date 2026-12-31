@@ -4,6 +4,7 @@
 import assert from "node:assert/strict"
 import { setImmediate } from "node:timers/promises"
 import { test } from "node:test"
+import { appReadSignal, markResourceAppRead, withResourceRequest } from "../server/app-read-scope.ts"
 import { createLiveRevisions } from "../server/live-revisions.ts"
 
 const topic = "desktop.app-config"
@@ -54,4 +55,20 @@ test("last unsubscribe leaves no baseline from a previous subscriber epoch", asy
   t.mock.timers.tick(5)
   await setImmediate()
   assert.deepEqual(seen, ["current"])
+})
+
+test("an app that leaves during its read does not end what its owner's page does next", () => {
+  const live = createLiveRevisions()
+  const seen: (AbortSignal | undefined)[] = []
+  const stop = live.subscribe(() => { seen.push(appReadSignal()) }, "owner")
+  try {
+    withResourceRequest(AbortSignal.abort(), true, () => {
+      markResourceAppRead()
+      assert.ok(appReadSignal(), "the app's own read still knows that the app left")
+      live.bumpAppReads("owner")
+    })
+  } finally {
+    stop()
+  }
+  assert.deepEqual(seen, [undefined])
 })

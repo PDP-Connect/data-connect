@@ -8503,7 +8503,8 @@ function buildRsApp(opts: ServerOpts = {}) {
       const dataRead = (request.method === "GET" || request.method === "HEAD") && route?.startsWith("/v1/") === true;
       if (!isPostgresStorageBackend() || !(dataRead || route === "/mcp")) return run();
       const caller = new AbortController();
-      const disconnect = () => caller.abort();
+      // A finished answer closes too. Only a caller that left early ends the reads.
+      const disconnect = () => { if (!reply.raw.writableFinished) caller.abort(); };
       if (reply.raw.destroyed) disconnect();
       else reply.raw.once("close", disconnect);
       return withResourceRequest(caller.signal, dataRead, run);

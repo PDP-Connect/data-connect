@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { appReadSignal, markResourceAppRead, withResourceRequest } from "../server/app-read-scope.ts";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -185,13 +186,17 @@ test("G4: read-time self-heal returns synchronously, deduplicates and can run ag
     await registerConnector(manifest(connectorId));
     await seed(connectorId, instance);
     __setSearchIndexDirtySelfHealRoundForTest(async () => {
+      assert.equal(appReadSignal(), undefined, "the app that asked first may leave");
       rounds += 1;
       entered.release();
       await release.promise;
       firstRoundSettled.release();
       return { attempted: 0, failed: 0, incomplete: false, recontended: 0, succeeded: 0 };
     });
-    assert.equal(triggerSearchIndexDirtySelfHeal(), undefined, "must return void, never a repair Promise");
+    withResourceRequest(AbortSignal.abort(), true, () => {
+      markResourceAppRead();
+      assert.equal(triggerSearchIndexDirtySelfHeal(), undefined, "must return void, never a repair Promise");
+    });
     await entered.promise;
     for (let i = 0; i < 20; i += 1) {
       assert.equal(triggerSearchIndexDirtySelfHeal(), undefined);

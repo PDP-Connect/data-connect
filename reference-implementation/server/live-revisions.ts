@@ -18,6 +18,7 @@
 
 import { createHash, randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
+import { withoutAppReadScope } from "./app-read-scope.ts"
 import type { LiveTopic } from "./live-topics.ts"
 
 export type LiveListener = (topic: LiveTopic, revision: string) => void
@@ -93,7 +94,8 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
     for (const [listener, subscriberSubjectId] of listeners) {
       if (ownerSubjectId !== undefined && subscriberSubjectId !== ownerSubjectId) continue
       try {
-        listener(topic, revision)
+        // An app's read can cause this. What the subscriber does next is not part of that read.
+        withoutAppReadScope(() => listener(topic, revision))
       } catch {
         /* one broken subscriber must not starve the others */
       }

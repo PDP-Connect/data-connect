@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { appReadSignal, markResourceAppRead, withResourceRequest } from "../server/app-read-scope.ts";
 import {
   ConnectorUpdateReleaseChangedError, createConnectorInstallService, createFileConnectorInstallStore, type ConnectorCatalogEntry,
 } from "../server/connector-install/index.ts";
@@ -66,6 +67,24 @@ test("source catalog waits on first read and serves last verified copy while one
   } finally {
     first.resolve([entry]);
     refresh.resolve([entry]);
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("an app that leaves does not end the catalog refresh that other readers share", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-app-left-"));
+  const file = createFileConnectorInstallStore(dataDir);
+  const seen: (AbortSignal | undefined)[] = [];
+  const service = createConnectorInstallService({
+    catalogLoader: async () => { seen.push(appReadSignal()); return [entry]; },
+    dataDir, registerManifest: async () => undefined,
+    store: { ...file, getCatalogHighWater: () => { seen.push(appReadSignal()); return file.getCatalogHighWater(); } },
+  });
+  try {
+    await withResourceRequest(AbortSignal.abort(), true, () => { markResourceAppRead(); return service.displayCatalogView!(); });
+    assert.ok(seen.length >= 2);
+    assert.ok(seen.every((signal) => signal === undefined));
+  } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
