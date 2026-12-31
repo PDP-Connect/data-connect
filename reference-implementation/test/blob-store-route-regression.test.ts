@@ -20,6 +20,7 @@ const TOP_LEVEL_REGEX_1 = /^blob_sha256_/;
  */
 
 import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
 import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
@@ -378,5 +379,48 @@ test("GET /v1/blobs/:blob_id returns 200 with bytes when a visible record refere
     assert.equal(headResp.headers.get("content-length"), String(bytes.byteLength));
     assert.equal(headResp.headers.get("cache-control"), "private, no-store");
     assert.equal(await headResp.text(), "");
+  });
+});
+
+test("POST /v1/blobs checks the sender before reading the file and applies the file limit", async (t) => {
+  const previous = process.env.PDPP_BLOB_UPLOAD_MAX_BYTES;
+  process.env.PDPP_BLOB_UPLOAD_MAX_BYTES = "16";
+  t.after(() => {
+    if (previous === undefined) delete process.env.PDPP_BLOB_UPLOAD_MAX_BYTES;
+    else process.env.PDPP_BLOB_UPLOAD_MAX_BYTES = previous;
+  });
+  await withHarness(async ({ asUrl, rsUrl }) => {
+    const manifest = loadGmailManifest();
+    await registerConnector(asUrl, manifest);
+    await seedActiveInstance(manifest);
+    const url = `${rsUrl}/v1/blobs?${new URLSearchParams({ connector_id: manifest.connector_id, record_key: "a", stream: "attachments" })}`;
+    const send = (size: number, token?: string) =>
+      fetch(url, { body: Buffer.alloc(size), headers: { "Content-Type": "application/octet-stream", ...(token && { Authorization: `Bearer ${token}` }) }, method: "POST" });
+    const owner = await issueOwnerToken(asUrl);
+    assert.equal((await send(16, owner)).status, 200);
+    assert.equal((await send(17, owner)).status, 413);
+    const tooMuch = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Buffer.alloc(8));
+        controller.enqueue(Buffer.alloc(9));
+        controller.close();
+      },
+    });
+    assert.equal((await fetch(url, {
+      body: tooMuch, duplex: "half",
+      headers: { Authorization: `Bearer ${owner}`, "Content-Type": "application/octet-stream" }, method: "POST",
+    } as RequestInit)).status, 413);
+    assert.equal((await send(16)).status, 401);
+
+    // The sender is checked before the file is read.
+    const { hostname, port, pathname, search } = new URL(url);
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const request = httpRequest({ headers: { "Content-Length": "16", "Content-Type": "application/octet-stream" }, host: hostname, method: "POST", path: pathname + search, port },
+        (response) => { resolve(response.statusCode); request.destroy(); });
+      request.on("error", reject);
+      request.setTimeout(5000, () => request.destroy(new Error("No answer to upload headers")));
+      request.flushHeaders();
+    });
+    assert.equal(status, 401);
   });
 });

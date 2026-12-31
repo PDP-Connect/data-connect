@@ -5366,6 +5366,19 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         data BYTEA
       );
 
+      -- A published file owns its pieces through one small row. Publishing never rewrites the bytes.
+      CREATE TABLE IF NOT EXISTS blob_uploads (
+        upload_id TEXT PRIMARY KEY NOT NULL,
+        blob_id TEXT UNIQUE REFERENCES blobs(blob_id) ON DELETE CASCADE,
+        writer_pid INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS blob_pieces (
+        upload_id TEXT NOT NULL REFERENCES blob_uploads(upload_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        data BYTEA NOT NULL,
+        PRIMARY KEY (upload_id, position)
+      );
+
       -- blob_bindings.json_path: either an RFC 6901 JSON Pointer naming the
       -- record_json leaf the blob replaces (e.g. '/output_preview') or the
       -- reserved pseudo-path '@record' for record-level bindings that
@@ -7566,7 +7579,7 @@ export function semanticHnswDiskRoomDecision({
  * when the server shows it and the path is visible here (the relation-key
  * builder measures the same way). Null when it cannot be told.
  */
-async function semanticHnswFreeDiskBytes(client: PoolClient): Promise<number | null> {
+export async function postgresFreeDiskBytes(client: Pick<PoolClient, "query"> = getPostgresPool()): Promise<number | null> {
   let dataDir = process.env.PDPP_PG_DISK_PATH ?? null;
   if (!dataDir) {
     const shown = await client
@@ -7827,7 +7840,7 @@ async function ensureSemanticHotHnswIndex(
   await setSemanticHnswStatementTimeout(client, deadline);
   const disk = semanticHnswDiskRoomDecision({
     estimatedRows: estimated,
-    freeBytes: await semanticHnswFreeDiskBytes(client),
+    freeBytes: await postgresFreeDiskBytes(client),
   });
   if (disk.action === "unknown") {
     log(

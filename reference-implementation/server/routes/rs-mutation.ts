@@ -29,6 +29,7 @@
 // the routes touch is injected via `MountRsMutationContext` so the adapter never
 // reaches back into the `buildRsApp` closure or speaks SQL directly.
 
+import { BlobUploadRefusal, type StagedBlob, withBlobUpload } from "../stores/blob-pieces.ts";
 import {
   type BearerActor,
   executeCreateSubscription,
@@ -42,6 +43,9 @@ import {
 import {
   type BlobsUploadDependencies,
   type BlobsUploadInput,
+  type BlobsUploadPersistArgs,
+  type BlobsUploadPersistResult,
+  type BlobsUploadStreamArgs,
   BlobsUploadInvalidRequestError,
   BlobsUploadStreamNotFoundError,
   executeBlobsUpload,
@@ -91,7 +95,7 @@ import {
 } from "../../operations/rs-records-ingest/index.ts";
 import { listReadableConnections } from "../connection-identity.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
-import { HOSTED_INGEST_MAX_LINE_BYTES, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
+import { blobUploadMaxBytes, HOSTED_INGEST_MAX_LINE_BYTES, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import {
   instanceIdRequired,
   type PairwiseReadToken,
@@ -517,7 +521,7 @@ export interface MountRsMutationContext {
     recordKey: string;
     mimeType: string;
     jsonPath?: string;
-    data: Buffer;
+    data: Buffer | StagedBlob;
   }) => Promise<unknown>;
   readonly putSyncState: (target: StorageTargetLike, map: unknown, args: unknown) => Promise<unknown>;
   readonly recordAcquisitionProvenance?: (record: {
@@ -621,9 +625,10 @@ function insertHostedRejectionReceipt(
 // `persistContentAddressedBlob` capability, which preserves blob+binding
 // atomicity.
 export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): void {
+  const answered = Symbol("upload already answered");
   app.post(
     "/v1/blobs",
-    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "uploadBlob" },
+    { bodyLimit: blobUploadMaxBytes(), contract: "uploadBlob" },
     ctx.requireBlobUploadAuth,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
@@ -639,6 +644,24 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
           streams?: Array<{ name?: string | null }> | null;
         } | null = null;
         let storageNamespace: ConnectorNamespaceLike | null = null;
+        const persist = async ({ connectorId, stream, recordKey, jsonPath, mimeType, data }: BlobsUploadPersistArgs | BlobsUploadStreamArgs) => {
+          const namespace = storageNamespace ?? (await resolveStorageNamespace(connectorId));
+          return withBlobUpload(data, req.headers["content-length"], async (file) => {
+            // A run or owner session can end while a large file is arriving.
+            let allowed = false;
+            await ctx.requireBlobUploadAuth(req, res, () => { allowed = true; });
+            if (!allowed) throw answered;
+            return ctx.persistContentAddressedBlob({
+              connectorId: namespace.connectorId,
+              connectorInstanceId: namespace.connectorInstanceId,
+              data: file,
+              jsonPath,
+              mimeType,
+              recordKey,
+              stream,
+            }) as Promise<BlobsUploadPersistResult>;
+          });
+        };
         const dependencies: BlobsUploadDependencies = {
           hasManifestStream: async (connectorId: string, streamName: string) => {
             manifestCache = await ctx.resolveRegisteredConnectorManifest(connectorId);
@@ -648,20 +671,8 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
             }
             return visible;
           },
-          persistBlob: async ({ connectorId, stream, recordKey, jsonPath, mimeType, data }) => {
-            const namespace = storageNamespace ?? (await resolveStorageNamespace(connectorId));
-            return ctx.persistContentAddressedBlob({
-              connectorId: namespace.connectorId,
-              connectorInstanceId: namespace.connectorInstanceId,
-              // ctx.persistContentAddressedBlob is untyped (.js host); Buffer extends
-              // Uint8Array so the operation's coerced Uint8Array is always passable here.
-              data: data instanceof Buffer ? data : Buffer.from(data),
-              jsonPath,
-              mimeType,
-              recordKey,
-              stream,
-            }) as ReturnType<BlobsUploadDependencies["persistBlob"]>;
-          },
+          persistBlob: persist,
+          persistStream: persist,
         };
         const operationInput: BlobsUploadInput = {
           body: req.body,
@@ -692,6 +703,10 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
         }
         return res.json((output as { envelope: unknown }).envelope);
       } catch (err) {
+        if (err === answered) return;
+        if (err instanceof BlobUploadRefusal) {
+          return ctx.pdppError(res, err.status, err.code, err.message);
+        }
         return ctx.handleError(res, err);
       }
     }

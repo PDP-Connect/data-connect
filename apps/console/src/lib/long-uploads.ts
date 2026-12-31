@@ -33,7 +33,8 @@ export function allowLongUploads(maxMs: number = REQUEST_MAX_MS): void {
 }
 
 function limitArrival(request: IncomingMessage, response: ServerResponse, socket: Socket, maxMs: number): void {
-  const isUpload = request.method === "POST" && isUploadPath(request.url?.split("?")[0] ?? "");
+  const path = request.url?.split("?")[0] ?? "";
+  const isUpload = request.method === "POST" && (path === "/v1/blobs" || isUploadPath(path));
   let arrived = socket.bytesRead;
   const timer = setInterval(() => {
     if (request.complete || socket.destroyed) {

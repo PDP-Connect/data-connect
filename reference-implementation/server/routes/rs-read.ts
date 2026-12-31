@@ -27,6 +27,8 @@
 // configured, evaluated against `ctx.getSemanticBackend()` and the `opts`
 // feature flags at mount time, identical to the inline behaviour.
 
+import { Readable } from "node:stream";
+import { streamBlob } from "../stores/blob-pieces.ts";
 import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL, SKIP_FRESHNESS_HEADER } from "../browse-content.ts";
 import { bearerToken } from "../../lib/bearer-token.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
@@ -459,6 +461,7 @@ async function readBoundRecordsPage(
 // `server/routes/ref-dataset.ts` / `ref-connectors.ts`.
 
 interface RouteRequest {
+  readonly method?: string;
   _pdpp_resolver_warnings?: ResolverWarning[] | undefined;
   readonly headers: Readonly<Record<string, unknown>>;
   readonly params: Readonly<Record<string, string>>;
@@ -4017,9 +4020,11 @@ const INLINE_BLOB_MEDIA_TYPES = new Set([
 
 async function serveResolvedBlob(
   res: RouteResponse,
+  person: PersonScope,
   args: {
     blobId: string;
     blobRow: BlobRow;
+    head: boolean;
     actorConnectorId: string | null;
     resolvedMatch: { binding: BlobBindingRow; record: unknown };
     resolverWarnings: ResolverWarning[] | undefined;
@@ -4061,7 +4066,17 @@ async function serveResolvedBlob(
   if (Array.isArray(resolverWarnings) && resolverWarnings.some((w) => w?.code === "deprecated_alias_used")) {
     res.setHeader("PDPP-Warning", "deprecated_alias_used: connector_instance_id");
   }
-  res.send(Buffer.isBuffer(blob.data) ? blob.data : Buffer.from(blob.data || ""));
+  if (args.head) {
+    // The HEAD hook drains a stream but replaces the length for an undefined body.
+    res.send(Readable.from([]));
+  } else if (blob.data === null) {
+    // The matched instance may differ from the one that first stored these bytes.
+    const instance = resolvedMatch.binding.connector_instance_id;
+    if (!instance) throw blobNotFound();
+    res.send(streamBlob(blobId, Number(blob.size_bytes), instance, person));
+  } else {
+    res.send(Buffer.isBuffer(blob.data) ? blob.data : Buffer.from(blob.data || ""));
+  }
 }
 
 /** What a blob request says when the instance it names is not one the caller may read: the answer for an unknown blob. */
@@ -4135,6 +4150,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         const { tokenInfo } = incoming;
         if (tokenInfo.pdpp_token_kind === "client") storedIds = storedIdsOf(tokenInfo as never);
         const req = resolveBlobInstanceSelector(incoming, res);
+        const person = personScopeFromBearer(tokenInfo);
         const { storageBinding, manifest } = await resolveBlobActorScope(ctx, req, tokenInfo);
 
         // The request names one instance (`resolveBlobInstanceSelector`), so
@@ -4148,7 +4164,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         } = await ctx.resolveReadRequestBindings({
           grant: tokenInfo.grant || { streams: [] },
           ownerRead: tokenInfo.pdpp_token_kind === "owner",
-          person: personScopeFromBearer(tokenInfo),
+          person,
           requestParams: (req.query as Record<string, unknown>) || {},
           storageBinding,
           streamName: null,
@@ -4208,10 +4224,11 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
           record: unknown;
         }>;
         const resolvedMatch = selectedMatch as { binding: BlobBindingRow; record: unknown };
-        await serveResolvedBlob(res, {
+        await serveResolvedBlob(res, person, {
           actorConnectorId,
           blobId,
           blobRow,
+          head: incoming.method === "HEAD",
           resolvedMatch,
           resolverWarnings,
         });

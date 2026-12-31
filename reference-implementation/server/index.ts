@@ -1,4 +1,5 @@
 import { bearerToken } from "../lib/bearer-token.ts";
+import { discardAbandonedBlobUploads, type StagedBlob } from "./stores/blob-pieces.ts";
 import { syntaxRefusal } from "./syntax-before-grant.ts";
 import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { CORE_API_VERSION, refusalBeforeCoreRoute, selectsCoreVersion } from "./core-data-operations.ts";
@@ -4980,7 +4981,7 @@ async function persistContentAddressedBlob({
   stream: string;
   recordKey: string;
   mimeType: string;
-  data: Buffer;
+  data: Buffer | StagedBlob;
 }) {
   return withConnectorInstanceWrite(connectorInstanceId, (ownership) => {
     // The connector-instance existence/status re-check (closing the
@@ -5019,7 +5020,7 @@ async function persistContentAddressedBlobWithinFence({
   stream: string;
   recordKey: string;
   mimeType: string;
-  data: Buffer;
+  data: Buffer | StagedBlob;
   coordinatorOwnership: ConnectorInstanceWriteOwnership;
 }) {
   if (isPostgresStorageBackend()) {
@@ -5046,9 +5047,9 @@ async function persistContentAddressedBlobWithinFence({
     return stored;
   }
 
-  const sha256 = createHash("sha256").update(data).digest("hex");
+  const sha256 = Buffer.isBuffer(data) ? createHash("sha256").update(data).digest("hex") : data.sha256;
   const blobId = `blob_sha256_${sha256}`;
-  const sizeBytes = data.byteLength;
+  const sizeBytes = Buffer.isBuffer(data) ? data.byteLength : data.sizeBytes;
   const stored = transaction(() => {
     // Only the HTTP blob-write route reaches this function (see the
     // docstrings above and on postgresPersistContentAddressedBlob) — every
@@ -5074,8 +5075,12 @@ async function persistContentAddressedBlobWithinFence({
       mimeType,
       sizeBytes,
       sha256,
-      data,
+      Buffer.isBuffer(data) ? data : null,
     ]);
+    if (blobResult.changes && !Buffer.isBuffer(data)) {
+      const published = exec(referenceQueries.blobsPublishUpload, [blobId, data.uploadId]);
+      if (published.changes !== 1) throw new Error("Missing staged file");
+    }
 
     const rawRow = getOne(referenceQueries.blobsGetStoredById, [blobId]);
     const row = rawRow as Record<string, unknown> | null | undefined;
@@ -10102,6 +10107,7 @@ async function startServerOwned(
       : { testOnlyAlreadyAdmittedChildAttachment: opts.testOnlyAlreadyAdmittedPostgresChildAttachment }),
     log: (msg: string) => logger.info(msg),
   });
+  await discardAbandonedBlobUploads();
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
   // Before the connectors are registered and the maintenance sweep runs: both can start a pass over a whole stream.
   const releaseOldWordsPasses = holdOldWordsPasses();

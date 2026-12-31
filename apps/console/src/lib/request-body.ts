@@ -12,6 +12,7 @@
 
 import type { ClientRequest } from "node:http";
 import {
+  blobUploadMaxBytes,
   HOSTED_INGEST_MAX_REQUEST_BYTES,
   ORDINARY_REQUEST_MAX_BYTES,
 } from "pdpp-reference-implementation/hosted-ingest-limits";
@@ -49,7 +50,9 @@ export function maxBodyBytes(pathname: string, headers: Headers): number {
   }
   const identified =
     headers.has("authorization") || Boolean(headers.get("cookie")?.includes(`${OWNER_AUTH_COOKIE_NAME}=`));
-  return BATCH_PATH.test(pathname) && identified ? HOSTED_INGEST_MAX_REQUEST_BYTES : ORDINARY_BODY_MAX_BYTES;
+  if (!identified) return ORDINARY_BODY_MAX_BYTES;
+  if (pathname === "/v1/blobs") return blobUploadMaxBytes();
+  return BATCH_PATH.test(pathname) ? HOSTED_INGEST_MAX_REQUEST_BYTES : ORDINARY_BODY_MAX_BYTES;
 }
 
 export function statedBodyBytes(headers: Headers): number | null {

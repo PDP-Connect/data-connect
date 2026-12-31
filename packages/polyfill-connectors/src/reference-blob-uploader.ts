@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { Readable, Writable } from "node:stream";
 
 export interface ReferenceBlobRef {
   blob_id: string;
@@ -18,6 +21,7 @@ export type ReferenceBlobUploadFn = (args: {
   connectorId: string;
   connectorInstanceId?: string | null;
   content: ReferenceBlobUploadContent;
+  sizeBytes?: number;
   jsonPath?: string;
   mimeType: string;
   recordKey: string;
@@ -123,7 +127,7 @@ function getUploadIterator(content: ReferenceBlobUploadContent): AsyncIterator<B
   };
 }
 
-function createHashingUploadBody(content: ReferenceBlobUploadContent): HashingUploadBody {
+function createHashingUploadBody(content: ReferenceBlobUploadContent, expectedSize?: number): HashingUploadBody {
   const hash = createHash("sha256");
   const iterator = getUploadIterator(content);
   let sizeBytes = 0;
@@ -164,6 +168,7 @@ function createHashingUploadBody(content: ReferenceBlobUploadContent): HashingUp
       try {
         const next = await iterator.next();
         if (next.done) {
+          if (expectedSize !== undefined && sizeBytes !== expectedSize) throw new Error("File size changed during upload");
           settleDigest();
           controller.close();
           return;
@@ -171,6 +176,7 @@ function createHashingUploadBody(content: ReferenceBlobUploadContent): HashingUp
         const chunk = toUploadChunk(next.value);
         hash.update(chunk);
         sizeBytes += chunk.byteLength;
+        if (expectedSize !== undefined && sizeBytes > expectedSize) throw new Error("File size changed during upload");
         controller.enqueue(chunk);
       } catch (err) {
         failSourceDigest(err);
@@ -208,12 +214,13 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function uploadRequestInit(uploadToken: string, upload: HashingUploadBody): StreamingRequestInit {
+function uploadRequestInit(uploadToken: string, upload: HashingUploadBody, sizeBytes?: number): StreamingRequestInit {
   return {
     body: upload.body,
     duplex: "half",
     headers: {
       Authorization: `Bearer ${uploadToken}`,
+      ...(sizeBytes === undefined ? {} : { "Content-Length": String(sizeBytes) }),
       // The logical blob MIME type travels separately in `mime_type`. A
       // binary payload labelled text/plain would otherwise pass through the
       // host's text parser and lose byte fidelity before blob hashing.
@@ -233,8 +240,33 @@ function httpFailureKind(status: number): ReferenceBlobUploadFailureKind {
   return "transport";
 }
 
+// A slow file can still be arriving when fetch would stop waiting for response headers.
+// Use an idle timeout on this request only. The source advances as the socket drains.
+function sendFile(url: URL, init: StreamingRequestInit): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+    const outgoing = request(url, {
+      headers: Object.fromEntries(new Headers(init.headers)),
+      method: "POST",
+    });
+    outgoing.setTimeout(5 * 60_000, () => outgoing.destroy(new Error("Upload stopped making progress")));
+    outgoing.once("error", reject);
+    outgoing.once("response", (reply) => {
+      const status = reply.statusCode ?? 502;
+      const empty = status === 204 || status === 205 || status === 304;
+      if (empty) reply.resume();
+      resolve(new Response(empty ? null : Readable.toWeb(reply) as ReadableStream<Uint8Array>, { status }));
+    });
+    outgoing.flushHeaders();
+    init.body.pipeTo(Writable.toWeb(outgoing)).catch((error: unknown) => {
+      outgoing.destroy();
+      reject(error);
+    });
+  });
+}
+
 async function fetchUploadResponse(args: {
-  fetchFn: typeof fetch;
+  fetchFn: (url: URL, init: StreamingRequestInit) => Promise<Response>;
   requestInit: StreamingRequestInit;
   upload: HashingUploadBody;
   url: URL;
@@ -302,11 +334,11 @@ export function makeReferenceBlobUploader(args: {
   rsUrl: string;
   uploadToken: string;
 }): ReferenceBlobUploadFn {
-  return async ({ connectorId, connectorInstanceId, content, jsonPath, mimeType, recordKey, stream }) => {
-    const upload = createHashingUploadBody(content);
+  return async ({ connectorId, connectorInstanceId, content, sizeBytes, jsonPath, mimeType, recordKey, stream }) => {
+    const upload = createHashingUploadBody(content, sizeBytes);
     const response = await fetchUploadResponse({
-      fetchFn: args.fetchFn ?? fetch,
-      requestInit: uploadRequestInit(args.uploadToken, upload),
+      fetchFn: args.fetchFn ?? sendFile,
+      requestInit: uploadRequestInit(args.uploadToken, upload, sizeBytes),
       upload,
       url: makeBlobUploadUrl({
         connectorId,
