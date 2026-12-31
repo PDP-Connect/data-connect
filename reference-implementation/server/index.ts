@@ -3353,7 +3353,7 @@ export function connectionUploads(importBaseDir: string) {
     async runOutcome(source, runId, epoch): Promise<ConnectionUploadOutcome> {
       const terminal = await getRunTerminalEvent(runId, source.ownerSubjectId, source.connectionId);
       if (!terminal) return { state: await launchedOrStarting(source, runId, epoch) ? "running" : "unclaimed" };
-      const tally = terminal.data as { records_accepted?: unknown; connector_error_code?: unknown } | null;
+      const tally = terminal.data as { records_applied?: unknown; records_accepted?: unknown; connector_error_code?: unknown } | null;
       if (tally?.connector_error_code === FILE_DETAILS_INVALID) return { state: "wrong_key" };
 
       // SKIP_RESULT can report a refused input even when the rest of the sync succeeds.
@@ -3370,8 +3370,9 @@ export function connectionUploads(importBaseDir: string) {
       } while (cursor);
       if (terminal.status !== "completed") return { state: "retry_needed" };
       const completedAt = Date.parse(terminal.occurred_at ?? "");
+      const recordsCopied = tally?.records_applied ?? tally?.records_accepted;
       return { state: "accepted", ...(Number.isFinite(completedAt) && { completedAt }),
-        ...(typeof tally?.records_accepted === "number" && { recordsCopied: tally.records_accepted }) };
+        ...(typeof recordsCopied === "number" && { recordsCopied }) };
     },
   });
 }
@@ -7394,11 +7395,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
         const source = { connectionId: options.connectorInstanceId, connectorId, ownerSubjectId: options.ownerSubjectId };
         const uploads = connectionUploads(importBaseDir);
         // The source's own Sync now can read the stored files after the owner resumes it.
-        const sourceFileUploadId = options.sourceFileUploadId ?? (options.manualImport ? null : await uploads.pendingForSource(source));
+        const sourceFileUploadId = options.sourceFileUploadId ?? (options.standaloneImport ? null : await uploads.pendingForSource(source));
         if (sourceFileUploadId) {
           const runId = `run_${randomUUID()}`;
           try {
-            return await controller.runNow(connectorId, { ...options, manualImport: true, runId, sourceFileUploadId });
+            return await controller.runNow(connectorId, { ...options, runId, sourceFileUploadId });
           } catch (err) {
             // As with undoManualImportRun, avoid dropping a durably admitted claim.
             await (async () => {

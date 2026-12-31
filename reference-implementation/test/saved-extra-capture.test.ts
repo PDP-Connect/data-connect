@@ -212,12 +212,15 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "fixture-encryption-material";
   const fixture = join(dir, "file-result.mjs");
   const fixtureResponse = join(dir, "messages.json");
+  const fixtureStartState = join(dir, "start-state.json");
   writeFileSync(fixture, `
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const input = createInterface({ input: process.stdin });
 input.on("line", async (line) => {
-  if (JSON.parse(line).type !== "START") return;
+  const start = JSON.parse(line);
+  if (start.type !== "START") return;
+  writeFileSync(${JSON.stringify(fixtureStartState)}, JSON.stringify(start.state ?? null));
   const messages = JSON.parse(readFileSync(${JSON.stringify(fixtureResponse)}, "utf8"));
   const separator = String.fromCharCode(10);
   const output = messages.map((message) => JSON.stringify(message)).join(separator) + separator;
@@ -464,10 +467,18 @@ input.on("line", async (line) => {
   assert.equal((await chunk(liveFolder, liveSet, 0, 0, "fixture")).status, 200);
   const receipt = `${liveFolder}/${liveSet}`;
   const succeeded = { type: "DONE", status: "succeeded", records_emitted: 0 };
+  const checkpoint = (page: string) => ({ type: "STATE", stream: "items", cursor: { page } });
+  const item = (id: string) => ({ type: "RECORD", stream: "items", key: id, data: { id }, emitted_at: NOW });
+  const firstItem = item("first-from-file");
+  const savedPlace = async () => (await getSyncState({ connector_id: EXTRA, connector_instance_id: draftId })).state as Json;
+  const placeRead = () => (JSON.parse(readFileSync(fixtureStartState, "utf8")) as Json | null)?.items;
   for (const [messages, runStatus, receiptState] of [
     [[{ type: "SKIP_RESULT", reason: "file_details_invalid", message: "The file details were refused." }, succeeded], "completed", "wrong_key"],
     [[failedDetails], "failed", "wrong_key"],
-    [[succeeded], "completed", "opened"],
+    [[firstItem, checkpoint("first-part"), {
+      type: "SKIP_RESULT", stream: "items", reason: "items_deferred",
+      continuation: { boundary: "items", considered: 1, covered: 1, slice_start: 0, slice_end: 1, owner: "runtime", remaining: true },
+    }, { ...succeeded, records_emitted: 1 }], "completed", "opened"],
   ] as const) {
     writeFileSync(fixtureResponse, JSON.stringify(messages));
     assert.equal((await ownerJson(`${receipt}/submit`, { fields })).status, 200);
@@ -482,19 +493,50 @@ input.on("line", async (line) => {
     if (runStatus === "failed") assert.equal((terminal.data as Json).connector_error_retryable, true);
     assert.equal((await ownerJson(receipt)).body.state, receiptState);
   }
+  assert.deepEqual((await savedPlace()).items, { page: "first-part" }, "an uploaded file keeps the place reached by a bounded sync");
+  writeFileSync(fixtureResponse, JSON.stringify([checkpoint("between-uploads"), succeeded]));
+  const continued = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup" });
+  assert.equal(continued.status, 202, JSON.stringify(continued.body));
+  await server.controller.awaitRun(String(continued.body.run_id));
+  assert.deepEqual(placeRead(), { page: "first-part" });
+  assert.deepEqual((await savedPlace()).items, { page: "between-uploads" });
 
-  // This fixture deliberately emits successful DONE without looking at any
-  // attached file. Even two such replacements cannot retire a used set.
+  // Replacements can contain older records alongside a record already stored.
+  // Both ways to start the sync keep the source's place and retain used sets.
   const earlierIds = [liveSet];
-  writeFileSync(fixtureResponse, JSON.stringify([succeeded]));
-  for (const text of ["second fixture", "third fixture"]) {
+  let previousPage = "between-uploads";
+  for (const [text, explicit] of [["second fixture", true], ["third fixture", false]] as const) {
     const { body } = await ownerJson(liveFolder, { files: [fileSpec("backup.db", text)] });
     const replacementId = String(body.id);
+    const replacement = `${liveFolder}/${replacementId}`;
     assert.equal((await chunk(liveFolder, replacementId, 0, 0, text)).status, 200);
-    assert.equal((await ownerJson(`${liveFolder}/${replacementId}/submit`, { fields })).status, 200);
-    const launch = await ownerJson(`${base}/_ref/connections/${draftId}/run`, { run_admission: "setup", source_file_upload_id: replacementId });
+    assert.equal((await ownerJson(`${replacement}/submit`, { fields })).status, 200);
+    if (explicit) {
+      writeFileSync(fixtureResponse, JSON.stringify([
+        checkpoint("would-hide-unread-file"),
+        { type: "SKIP_RESULT", stream: "items", reason: "file_details_invalid" }, failedDetails,
+      ]));
+      const refused = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {
+        run_admission: "setup", source_file_upload_id: replacementId,
+      });
+      assert.equal(refused.status, 202, JSON.stringify(refused.body));
+      await server.controller.awaitRun(String(refused.body.run_id));
+      assert.equal((await ownerJson(replacement)).body.state, "wrong_key");
+      assert.deepEqual((await savedPlace()).items, { page: previousPage });
+      assert.equal((await ownerJson(`${replacement}/submit`, { fields })).status, 200);
+    }
+    writeFileSync(fixtureResponse, JSON.stringify([
+      firstItem, item(text), checkpoint(text), { ...succeeded, records_emitted: 2 },
+    ]));
+    const launch = await ownerJson(`${base}/_ref/connections/${draftId}/run`, {
+      run_admission: "setup", ...(explicit ? { source_file_upload_id: replacementId } : {}),
+    });
     assert.equal(launch.status, 202, JSON.stringify(launch.body));
     await server.controller.awaitRun(String(launch.body.run_id));
+    assert.deepEqual(placeRead(), { page: previousPage });
+    assert.deepEqual((await savedPlace()).items, { page: text });
+    assert.equal((await ownerJson(replacement)).body.records_copied, 1, "only a record actually saved counts on the receipt");
+    previousPage = text;
     earlierIds.push(replacementId);
   }
   const retainedSnapshot = (await ownerJson(liveFolder)).body;
