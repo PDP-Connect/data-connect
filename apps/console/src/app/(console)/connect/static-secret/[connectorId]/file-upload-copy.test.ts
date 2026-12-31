@@ -3,12 +3,13 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { folderInUse } from "./file-upload-copy.ts";
+import { numberOfFolderFiles } from "./file-upload-copy.ts";
 
 test("the file in use says what came with it", () => {
   const file = { path: "messages.db" };
-  assert.equal(folderInUse({ files: [file] }), "without a folder");
-  assert.equal(folderInUse({ files: [file, { archive: true, path: "Media.zip" }] }), "with a ZIP");
-  assert.equal(folderInUse({ files: [file, { path: "Media/a.jpg" }] }), "with a folder of 1 file");
-  assert.equal(folderInUse({ files: [], folder: { file_count: 12_346 } }), "with a folder of 12,345 files");
+  assert.equal(numberOfFolderFiles({ files: [file] }), 0);
+  assert.equal(numberOfFolderFiles({ files: [file, { archive: true, path: "Media.zip" }] }), null);
+  assert.equal(numberOfFolderFiles({ files: [file, { path: "Media/a.jpg" }] }), 1);
+  assert.equal(numberOfFolderFiles({ files: [], folder: { file_count: 12_346 } }), 12_345);
+  assert.equal(numberOfFolderFiles({ files: [file], folder: { file_count: 1 }, reused_primary: true }), 1);
 });

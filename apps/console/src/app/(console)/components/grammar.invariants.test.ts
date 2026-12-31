@@ -85,8 +85,8 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		"20:div||alignItems,display,height,justifyContent,width",
 	],
 	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": [
-		'4954:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
-		'5139:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
+		'4959:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
+		'5144:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
 	],
 	"app/(console)/activity/technical-page.tsx": [
 		'296:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',

@@ -12,6 +12,7 @@ import {
   getStaticSecretSetupIfAny,
   getRunStatus,
   getRunTimeline,
+  getConnectionUploadForRun,
   listConnectorSummaries,
   type RunStatusEnvelope,
   type SpineEvent,
@@ -34,7 +35,7 @@ import {
 import { awaitsBrowserLogin } from "../../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { normalizeInteractionPrompt } from "../../../syncs/[runId]/stream/interaction-prompt.ts";
 import {
-  browserStepWhileRunning,
+  assistanceWhileRunning,
   selectNoAssistanceStreamState,
 } from "../../../syncs/[runId]/stream/stream-state.ts";
 import { ResolvedSurface, StreamSurface } from "../../../syncs/[runId]/stream/stream-viewer.tsx";
@@ -125,6 +126,7 @@ async function renderNoAssistanceSurface({
   runId,
   runStatus,
   credentialFields,
+  statusHref,
 }: {
   credentialFields: ReturnType<typeof projectCredentialInteraction>["fields"];
   connector: ConnectorContext | null;
@@ -133,8 +135,8 @@ async function renderNoAssistanceSurface({
   envelope: TimelineEnvelope;
   runId: string;
   runStatus: RunStatusEnvelope | null;
+  statusHref: string;
 }) {
-  const statusHref = setupStatusHref(connectorInstanceId, runId);
   const state = selectNoAssistanceStreamState({ runHandleStatus: runStatus?.status ?? null, terminalStatus: envelope.terminal_status });
   if (state === "ended") redirect(statusHref);
   if (currentAssistance?.ownerAction === "act_elsewhere" && currentAssistance.responseContract === "none") return <ExternalApprovalSurface connector={connector} message={currentAssistance.message} runId={runId} />;
@@ -199,16 +201,21 @@ export default async function RunInteractionStreamPage({
   }
 
   const currentAssistance = getCurrentRunAssistance(envelope.events);
-  if (!envelope.terminal_status && pendingCodeAssistance(currentAssistance)) {
-    redirect(`/sync-history/${encodeURIComponent(runId)}`);
-  }
-  const streamableAssistance = browserStepWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), {
+  const run = {
     runHandleStatus: runStatus?.status ?? null,
     terminalStatus: envelope.terminal_status,
-  });
+  };
+  if (assistanceWhileRunning(pendingCodeAssistance(currentAssistance), run)) {
+    redirect(`/sync-history/${encodeURIComponent(runId)}`);
+  }
+  const streamableAssistance = assistanceWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), run);
   const connectorId = getConnectorIdFromTimeline(envelope.events);
   const connectorInstanceId = runStatus?.connector_instance_id ?? getConnectorInstanceIdFromTimeline(envelope.events);
-  const connector = await resolveConnectorContext(connectorId, connectorInstanceId);
+  const [connector, isFileImport] = await Promise.all([
+    resolveConnectorContext(connectorId, connectorInstanceId),
+    connectorId && connectorInstanceId ? getConnectionUploadForRun(connectorInstanceId, runId).catch(() => false) : false,
+  ]);
+  const statusHref = setupStatusHref(connectorInstanceId, runId, isFileImport ? connectorId ?? undefined : undefined);
   const connectorWithIcon = connector
     ? {
         ...connector,
@@ -237,6 +244,7 @@ export default async function RunInteractionStreamPage({
       envelope,
       runId,
       runStatus,
+      statusHref,
     });
   }
 
@@ -249,11 +257,12 @@ export default async function RunInteractionStreamPage({
       interactionKind={streamableAssistance.kind === "otp" ? "otp" : "manual_action"}
       interactionMessage={normalizeInteractionPrompt(
         streamableAssistance.message,
-        `This is ${connectorWithIcon?.displayName ?? "the data source"}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`
+        `This is ${connectorWithIcon?.displayName ?? "the data source"}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`,
+        streamableAssistance.kind === "otp"
       )}
       interactionRequiresResponse={streamableAssistance.responseContract === "response_required"}
       runId={runId}
-      statusHref={setupStatusHref(connectorInstanceId, runId)}
+      statusHref={statusHref}
     />
   );
 }

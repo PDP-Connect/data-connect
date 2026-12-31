@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { continueAfterLostConnection } from "./continue-upload.ts";
+import { continueAfterLostConnection, retryBusyUpload } from "./continue-upload.ts";
 
 const refused = (code: string) => Object.assign(new Error(code), { code });
 
@@ -76,4 +76,18 @@ test("a refusal, a used-up wait and a cancelled upload end it", async () => {
   const waiting = continueAfterLostConnection({ read, send: async () => { sends++; queueMicrotask(() => cancelled.abort()); throw new TypeError("Failed to fetch"); }, signal: cancelled.signal, waits: [60_000] });
   await assert.rejects(waiting, { name: "AbortError" });
   assert.equal(sends, 1);
+});
+
+test("a busy begin is retried, and an ambiguous network failure is returned without another begin", async () => {
+  const signal = new AbortController().signal;
+  let begins = 0;
+  assert.equal(await retryBusyUpload(async () => {
+    if (++begins === 1) throw refused("upload_busy");
+    return "started";
+  }, signal), "started");
+  await assert.rejects(retryBusyUpload(async () => {
+    begins++;
+    throw new TypeError("Failed to fetch");
+  }, signal), TypeError);
+  assert.equal(begins, 3);
 });

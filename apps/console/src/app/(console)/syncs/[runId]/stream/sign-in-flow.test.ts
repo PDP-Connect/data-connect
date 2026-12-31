@@ -21,3 +21,11 @@ test("signed-in continuation waits two seconds and can be cancelled", (t) => {
   const cancelNext = scheduleSignInContinuation("/never", (href) => visited.push(href));
   cancelNext(); t.mock.timers.tick(2000); assert.equal(visited.length, 1);
 });
+
+test("a browser return for a file sync opens that import after completion or failure", () => {
+  const href = setupStatusHref("account/a", "copy/b", "archive service");
+  assert.equal(href, "/connect/static-secret/archive%20service?connection_id=account%2Fa&import_run=copy%2Fb");
+  assert.equal(signInDestination("ended", href), href);
+  assert.equal(signInDestination("running", href), href);
+  assert.equal(setupStatusHref("account/a", "copy/b"), "/connect/status/account%2Fa?run_id=copy%2Fb");
+});

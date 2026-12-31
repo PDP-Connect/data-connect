@@ -3,10 +3,11 @@
 
 import { ConnectionFileUploadError, CONNECTION_UPLOAD_CHUNK_BYTES, type ConnectionUploadFile, type ConnectionUploadOwner, type createConnectionFileUploads } from "../connection-file-uploads.ts";
 import { safeConnectionUploadPath } from "../connection-upload-path.ts";
-import { CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, connectionUploadFileSizeMessage } from "../manual-upload-limits.ts";
+import { CONNECTION_UPLOAD_INLINE_DIGEST_BYTES, CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileSizeMessage } from "../manual-upload-limits.ts";
 import type { ConnectorManifestLike } from "../connection-setup-plan.ts";
 import { staticSecretFileUploadFromManifest } from "../connection-file-upload-setup.ts";
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import type { ReadAuthority } from "../read-authority.ts";
+import type { PersonScope } from "../person-scope.ts";
 import { isRecoveredFragmentBinding } from "../recovered-fragment.ts";
 import { PDPP_MANUAL_UPLOAD_STREAM_CONTENT_TYPE } from "../transport.ts";
 import { assertRouteGuards, type MiddlewareHandler, type PdppErrorFn, type RouteArg } from "./_route-contract.ts";
@@ -31,6 +32,9 @@ interface App {
 
 interface Context {
   readonly uploads: ReturnType<typeof createConnectionFileUploads>;
+  readonly ownerPersonScope: (req: Request) => PersonScope;
+  readonly fileImportSignIn: (owner: ConnectionUploadOwner, runId: string, scope: PersonScope, browserBinding: boolean | null) =>
+    Promise<"waiting" | "checking" | "clear">;
   readonly requireOwnerSession: MiddlewareHandler;
   readonly requireReadAuthority: MiddlewareHandler;
   readonly getConnection: (id: string, subject: string) => Promise<{ connectorId: string; status: string; sourceBinding?: unknown } | null>;
@@ -108,7 +112,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
   assertRouteGuards("Connection file upload", ctx, ["requireOwnerSession", "requireReadAuthority"]);
   const prefix = "/_ref/connections/:connectionId/file-upload";
   const guards = [ctx.requireOwnerSession, ctx.requireReadAuthority] as const;
-  const withOwner = (action: (req: Request, owner: ConnectionUploadOwner, setup: UploadSetup, status: string) => Promise<unknown>): Handler =>
+  const withOwner = (action: (req: Request, owner: ConnectionUploadOwner, setup: UploadSetup, status: string, scope: PersonScope) => Promise<unknown>): Handler =>
     async (req, res) => {
       try {
         if (req.readAuthority?.access !== "own_data") {
@@ -116,16 +120,17 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
           return;
         }
         const connectionId = req.params.connectionId ?? "";
-        const ownerSubjectId = ownDataOwner(req);
+        const scope = ctx.ownerPersonScope(req);
+        const ownerSubjectId = scope.personId;
         const target = await ctx.getConnection(connectionId, ownerSubjectId);
         if (!target || !["draft", "active", "paused"].includes(target.status) || isRecoveredFragmentBinding(target.sourceBinding) || record(target.sourceBinding).kind === "provider_auth_account") {
           throw new ConnectionFileUploadError(404, "upload_source_not_found", "This source is unavailable for uploads.");
         }
         const setup = staticSecretFileUploadFromManifest(await ctx.getManifest(target.connectorId));
         if (!setup) throw new ConnectionFileUploadError(409, "upload_source_unsupported", "This source does not accept file uploads.");
-        res.status(200).json(await action(req, { connectionId, connectorId: target.connectorId, ownerSubjectId }, setup, target.status));
+        res.status(200).json(await action(req, { connectionId, connectorId: target.connectorId, ownerSubjectId }, setup, target.status, scope));
       } catch (error) {
-        if (error instanceof ConnectionFileUploadError) ctx.pdppError(res, error.status, error.code, error.message);
+        if (error instanceof ConnectionFileUploadError) ctx.pdppError(res, error.status, error.code, error.message, null, error.details);
         else if ((error as NodeJS.ErrnoException).code === "ENOSPC") ctx.pdppError(res, 507, "upload_disk_full", "The server ran out of space while saving the files.");
         else ctx.handleError(res, error);
       }
@@ -136,18 +141,87 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
     return current?.connectorId === owner.connectorId && ["draft", "active", "paused"].includes(current.status);
   };
 
-  app.get(prefix, ...guards, withOwner(async (_req, owner, _setup, status) => ({ ...await ctx.uploads.snapshot(owner), status })));
+  function signInProjection(scope: PersonScope, owner: ConnectionUploadOwner, setup: UploadSetup) {
+    const runs = new Map<string, ReturnType<Context["fileImportSignIn"]>>();
+    return async <T extends { state: string; run_id: string | null }>(receipt: T) => {
+      if (receipt.state !== "ready") return receipt;
+      if (!receipt.run_id) return { ...receipt, checking_for_sign_in: setup.browserBinding !== false };
+      let result = runs.get(receipt.run_id);
+      if (!result) {
+        result = ctx.fileImportSignIn(owner, receipt.run_id, scope, setup.browserBinding);
+        runs.set(receipt.run_id, result);
+      }
+      const state = await result;
+      return { ...receipt, ...(state === "waiting" && { waiting_for_sign_in: true }), checking_for_sign_in: state === "checking" };
+    };
+  }
+
+  app.get(prefix, ...guards, withOwner(async (req, owner, setup, status, scope) => {
+    const runId = typeof req.query?.run_id === "string" ? req.query.run_id : undefined;
+    const snapshot = await ctx.uploads.snapshot(owner, runId);
+    const withSignIn = signInProjection(scope, owner, setup);
+    const [runUpload, upload, current] = await Promise.all([
+      snapshot.run_upload ? withSignIn(snapshot.run_upload) : null,
+      snapshot.upload ? withSignIn(snapshot.upload) : null,
+      snapshot.current ? withSignIn(snapshot.current) : null,
+    ]);
+    return { ...snapshot, status, folder_reuse: setup.folderSelection,
+      ...(runUpload && { run_upload: runUpload }), upload, current };
+  }));
   app.post(prefix, ...guards, withOwner((req, owner, setup) => {
     const body = record(req.body);
+    const unreadable = body.unreadable_count ?? 0;
+    if (typeof unreadable !== "number" || !Number.isSafeInteger(unreadable) || unreadable < 0 || unreadable > CONNECTION_UPLOAD_MAX_FILES) {
+      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder again.");
+    }
+    if (body.reuse_primary === true) {
+      if (!setup.folderSelection) throw new ConnectionFileUploadError(400, "upload_files_invalid", "This source does not accept folders.");
+      let selection: { count: number; total: number } | { archive: ConnectionUploadFile };
+      if (body.layout === "folder" && typeof body.file_count === "number" && typeof body.total_bytes === "number") {
+        selection = { count: body.file_count, total: body.total_bytes };
+      } else {
+        const candidate = Array.isArray(body.files) && body.files.length === 1 ? parseFile(body.files[0], setup) : null;
+        if (!candidate?.archive || candidate.path.includes("/") || !candidate.path.toLowerCase().endsWith(".zip")) {
+          throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the folder or its ZIP.");
+        }
+        selection = { archive: candidate };
+      }
+      return ctx.uploads.beginWithSavedPrimary(owner, selection, setup.directoryField.name,
+        (file) => acceptedPrimary(file.path, setup) && file.size <= (setup.validation?.maxFileBytes ?? Infinity),
+        (fields, directory) => bundle({ fields }, setup, directory), stillOwned(owner),
+        typeof body.reuse_from === "string" ? body.reuse_from : undefined, unreadable);
+    }
     if (body.layout !== "folder") return ctx.uploads.begin(owner, parseFiles(body, setup));
     const { file_count: count, total_bytes: total, primary_name: primary } = body;
     if (!setup.folderSelection || typeof count !== "number" || typeof total !== "number" || typeof primary !== "string" ||
       !acceptedPrimary(primary, setup)) {
       throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file in the format this source asks for and select its folder separately.");
     }
-    return ctx.uploads.beginFolder(owner, count, total, primary);
+    return ctx.uploads.beginFolder(owner, count, total, primary, unreadable);
   }));
-  app.get(`${prefix}/:uploadId`, ...guards, withOwner((req, owner) => ctx.uploads.status(owner, req.params.uploadId ?? "")));
+  app.get(`${prefix}/:uploadId`, ...guards, withOwner(async (req, owner, setup, _status, scope) => {
+    const id = req.params.uploadId ?? "";
+    const manifestIndex = req.query?.manifest_index;
+    if (typeof manifestIndex === "string" && /^\d+$/.test(manifestIndex)) {
+      return ctx.uploads.folderManifest(owner, id, Number(manifestIndex));
+    }
+    return signInProjection(scope, owner, setup)(await ctx.uploads.status(owner, id));
+  }));
+  app.post(`${prefix}/:uploadId/relist`, ...guards, withOwner((req, owner) => {
+    const { file_count: count, total_bytes: total, unreadable_count: unreadable } = record(req.body);
+    if (typeof count !== "number" || typeof total !== "number" || typeof unreadable !== "number" ||
+      !Number.isSafeInteger(count) || !Number.isSafeInteger(unreadable) || unreadable < 0) {
+      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder again.");
+    }
+    return ctx.uploads.relistFolder(owner, req.params.uploadId ?? "", count, total, unreadable, stillOwned(owner));
+  }));
+  app.post(`${prefix}/:uploadId/omit`, ...guards, withOwner((req, owner) => {
+    const { page, indexes } = record(req.body);
+    if (typeof page !== "number" || !Number.isSafeInteger(page) || !Array.isArray(indexes)) {
+      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select which files to leave out.");
+    }
+    return ctx.uploads.omitFolderFiles(owner, req.params.uploadId ?? "", page, indexes, stillOwned(owner));
+  }));
   app.post(`${prefix}/:uploadId/chunk`, { bodyLimit: CONNECTION_UPLOAD_CHUNK_BYTES }, ...guards,
     withOwner((req, owner, setup) => {
       const { index, offset, part } = req.query ?? {};
@@ -174,7 +248,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
   // Verifying a large file or unpacking a ZIP can outlast the console proxy's
   // idle deadline. The owner can poll the same receipt as the server saves it.
   const saving = new Map<string, { state: "working" } | { state: "failed"; error: unknown }>();
-  app.post(`${prefix}/:uploadId/submit`, ...guards, withOwner(async (req, owner, setup, status) => {
+  app.post(`${prefix}/:uploadId/submit`, ...guards, withOwner(async (req, owner, setup, status, scope) => {
     const id = req.params.uploadId ?? "";
     const authorized = stillOwned(owner);
     const maxFileBytes = setup.validation?.maxFileBytes ?? undefined;
@@ -204,6 +278,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       }
     }
     await ctx.uploads.complete(owner, id, authorized, maxFileBytes);
-    return { upload: await ctx.uploads.submit(owner, id, (directory) => bundle(req.body, setup, directory), authorized), status };
+    const upload = await ctx.uploads.submit(owner, id, (directory) => bundle(req.body, setup, directory), authorized, record(req.body).fields === undefined);
+    return { upload: await signInProjection(scope, owner, setup)(upload), status };
   }));
 }

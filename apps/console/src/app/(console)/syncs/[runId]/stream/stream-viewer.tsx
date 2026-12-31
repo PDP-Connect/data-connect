@@ -10,7 +10,7 @@
  * remote media, while the direct-CDP canvas is sized by Remote Surface's assembled session. */
 "use client";
 
-import { interactionDoneLabel, interactionInstruction, interactionStepLabel } from "./interaction-step.ts";
+import { guidedBrowserInstructions, interactionDoneLabel, interactionInstruction, interactionStepLabel } from "./interaction-step.ts";
 import "./stream.css";
 import {
   assessNekoMediaSettle,
@@ -1553,6 +1553,7 @@ function LiveStreamSurface({
         <OrientationCard
           buttonLabel={`Open ${connectorName}`}
           isMinting={isMinting}
+          paragraphs={guidedBrowserInstructions(interactionKind, interactionMessage)}
           message={interactionMessage || `This is ${connectorName}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`}
           onAction={openBrowser}
           troubleMessage={status.display === "trouble" ? status.troubleMessage : null}
@@ -1600,6 +1601,7 @@ interface OrientationCardProps {
   isMinting: boolean;
   message: string;
   onAction: () => void;
+  paragraphs?: readonly string[] | null;
   troubleMessage: string | null;
 }
 
@@ -1608,6 +1610,7 @@ export function OrientationCard({
   isMinting,
   message,
   onAction,
+  paragraphs,
   troubleMessage,
 }: OrientationCardProps) {
   // Label precedence: pending overrides everything (active feedback for the
@@ -1635,10 +1638,12 @@ export function OrientationCard({
           <p className="pdpp-caption text-muted-foreground">{LOST_BROWSER_MEANS}</p>
         </div>
       ) : null}
-      {troubleMessage ? null : (
-        <p className="pdpp-body-lg text-foreground" id="stream-orientation-title">
-          {message}
-        </p>
+      {troubleMessage ? null : paragraphs ? (
+        <div className="rr-g-instruction-paragraphs text-foreground" id="stream-orientation-title">
+          {paragraphs.map((sentence, index) => <p key={index}>{sentence}</p>)}
+        </div>
+      ) : (
+        <p className="pdpp-body-lg text-foreground" id="stream-orientation-title">{message}</p>
       )}
       <Button tone="filled" size="large"
         aria-busy={isMinting || undefined}
@@ -6340,7 +6345,8 @@ function StreamInteractionDock({
   const position = atTop ? "top" : "bottom";
   // The code step has a field to fill, so it is never folded away.
   const canCollapse = interactionKind === "manual_action";
-  const stepLabel = interactionStepLabel(interactionKind, message);
+  const stepLabel = interactionStepLabel(interactionKind, message) || "Sign in to " + connectorName;
+  const instructions = guidedBrowserInstructions(interactionKind, message);
   // A plain sign-in step points at the page; any other message is the connector's instruction and is kept.
   const instruction = interactionInstruction(interactionKind, message, atTop ? "Use the page below." : "Use the page above.");
 
@@ -6376,6 +6382,7 @@ function StreamInteractionDock({
         aria-label="Finish signing in"
         autoComplete="off"
         className={folded ? "pdpp-stream-toast-bubble flex flex-wrap items-center gap-2 p-2" : "pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left"}
+        data-guided={instructions && !folded ? "" : undefined}
         onSubmit={handleSubmit}
       >
         {folded ? null : (
@@ -6387,7 +6394,11 @@ function StreamInteractionDock({
         {folded ? (
           <p className={`pdpp-caption${folded ? " min-w-0 flex-1 truncate" : ""}`}>{stepLabel}</p>
         ) : null}
-        {folded || browserLost ? null : <p className="pdpp-caption text-foreground">{instruction}</p>}
+        {folded || browserLost ? null : instructions
+          ? <div className="pdpp-stream-instructions rr-g-instruction-paragraphs text-foreground">
+              {instructions.map((sentence, index) => <p key={index}>{sentence}</p>)}
+            </div>
+          : <p className="pdpp-caption text-foreground">{instruction}</p>}
         {interactionKind === "otp" && !browserLost ? (
           <label className="grid gap-1" htmlFor={`code-${interactionId}`}><span className="pdpp-caption">Code from {connectorName}</span><IcInput
             id={`code-${interactionId}`}

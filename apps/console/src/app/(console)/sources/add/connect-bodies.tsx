@@ -172,7 +172,7 @@ export function KeyConnectBody({
   /** Set when the capture is an optional extra, not a sign-in: the connector's own words for it. */
   extra?: { readonly label: string; readonly description: string | null; readonly submitLabel: string | null } | undefined;
   fields: readonly CredentialFieldSpec[];
-  fileUploadForm?: ReactNode;
+  fileUploadForm?: ((fallback: ReactNode) => ReactNode) | undefined;
   helpUrl: string | null;
   /** True when the server says a blank submission is valid. */
   keyIsOptional: boolean;
@@ -208,6 +208,51 @@ export function KeyConnectBody({
       {content}
     </form>
   );
+  const credentialForm = form(extra ? (
+  <>
+    {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
+    <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={false} />
+    {helpLink}
+    <p className="rr-g-second">{extraCopy.storage}</p>
+    <div>
+      <SubmitButton gate={{ enforced: false, fields }}>{extra.submitLabel ?? extraCopy.button}</SubmitButton>
+    </div>
+  </>
+) : (
+  <Steps
+    steps={[
+      ...(isKey && helpLink ? [{
+        content: (
+          <>
+            <p className="rr-g-second">{keyCopy.lead(name)}</p>
+            {helpLink}
+          </>
+        ),
+        state: "current" as const,
+        title: keyCopy.getKey,
+      }] : []),
+      {
+        content: (
+          <>
+            {mode === "replace" ? (
+              <p className="text-foreground">{copy.sameAccount}</p>
+            ) : (
+              <AccountNameField accounts={accounts} fieldName="display_name" name={name} />
+            )}
+            <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={!keyIsOptional} />
+            {isKey ? null : helpLink}
+            <p className="pdpp-caption text-muted-foreground">{copy.storage(name, dataHome())}</p>
+            <div>
+              <SubmitButton gate={{ enforced: !keyIsOptional, fields }}>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
+            </div>
+          </>
+        ),
+        state: "current" as const,
+        title: isKey ? keyCopy.pasteKey : addWayWords(credentialKind),
+      },
+    ]}
+  />
+));
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
@@ -235,51 +280,7 @@ export function KeyConnectBody({
         {storageReady ? (
           <>
             <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
-            {fileUploadForm ?? form(extra ? (
-              <>
-                {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
-                <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={false} />
-                {helpLink}
-                <p className="rr-g-second">{extraCopy.storage}</p>
-                <div>
-                  <SubmitButton gate={{ enforced: false, fields }}>{extra.submitLabel ?? extraCopy.button}</SubmitButton>
-                </div>
-              </>
-            ) : (
-              <Steps
-                steps={[
-                  ...(isKey && helpLink ? [{
-                    content: (
-                      <>
-                        <p className="rr-g-second">{keyCopy.lead(name)}</p>
-                        {helpLink}
-                      </>
-                    ),
-                    state: "current" as const,
-                    title: keyCopy.getKey,
-                  }] : []),
-                  {
-                    content: (
-                      <>
-                        {mode === "replace" ? (
-                          <p className="text-foreground">{copy.sameAccount}</p>
-                        ) : (
-                          <AccountNameField accounts={accounts} fieldName="display_name" name={name} />
-                        )}
-                        <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={!keyIsOptional} />
-                        {isKey ? null : helpLink}
-                        <p className="pdpp-caption text-muted-foreground">{copy.storage(name, dataHome())}</p>
-                        <div>
-                          <SubmitButton gate={{ enforced: !keyIsOptional, fields }}>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
-                        </div>
-                      </>
-                    ),
-                    state: "current" as const,
-                    title: isKey ? keyCopy.pasteKey : addWayWords(credentialKind),
-                  },
-                ]}
-              />
-            ))}
+            {fileUploadForm ? fileUploadForm(credentialForm) : credentialForm}
           </>
         ) : (
           <div className="grid gap-2" data-testid="key-storage-not-ready">

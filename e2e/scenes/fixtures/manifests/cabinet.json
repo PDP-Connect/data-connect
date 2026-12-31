@@ -27,7 +27,10 @@
       "label": "Cabinet archive file",
       "accepted_file_extensions": [".cabinet"],
       "import_dir_env_var": "CABINET_ARCHIVE_DIR",
-      "acquisition_methods": [{ "label": "Export an archive from Cabinet", "detail": "Open Cabinet, choose Export, and save the archive and its passphrase." }]
+      "acquisition_methods": [
+        { "posture": "primary", "label": "Export an archive from Cabinet", "detail": "Open Cabinet, choose Export, and save the archive and its passphrase." },
+        { "posture": "secondary", "label": "Add extra documents", "detail": "Choose the folder with your extra documents." }
+      ]
     }
   },
   "streams": [

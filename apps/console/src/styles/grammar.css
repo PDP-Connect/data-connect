@@ -20,6 +20,12 @@
    Unlayered on purpose: it must win over page utilities and the brand sheet.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/* Keep the paragraphs of one instruction together. */
+.rr-g-instruction-paragraphs {
+  display: grid;
+  gap: var(--gap-inline);
+}
+
 /* ─── Page: head, margins, groups, foot ─────────────────────────────── */
 .rr-g-page {
   display: grid;
