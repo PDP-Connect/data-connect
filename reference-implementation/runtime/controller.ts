@@ -5228,6 +5228,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           rsUrl: currentRsUrl(options.rsUrl),
           runId,
           ...(runSource ? { runSource } : {}),
+          ...(options.sourceFileUploadId === undefined ? {} : { readsSubmittedFiles: true }),
           staticSecretEnv,
           usesUploadedFiles,
           // Mode-A streaming registration env. Both fields must be present

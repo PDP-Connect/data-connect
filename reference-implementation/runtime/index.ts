@@ -748,6 +748,8 @@ export interface RuntimeRunConnectorOptions {
   staticSecretEnv?: Record<string, string> | null;
   /** The run received a stored upload. This does not attest that it read the files. */
   usesUploadedFiles?: boolean;
+  /** This run is reading an upload submitted for acceptance, including a retry. */
+  readsSubmittedFiles?: boolean;
   /**
    * Cross-invocation STREAM_EVIDENCE duplicate-registry store override for
    * tests and integration seams. Defaults to
@@ -3167,6 +3169,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // See add-static-secret-owner-connect-primitive design Decision 5.
     staticSecretEnv = null,
     usesUploadedFiles = false,
+    readsSubmittedFiles = false,
     triggerKind = null,
     automationMode = null,
     // Optional owner-cancel signal. The controller passes one AbortSignal per
@@ -4024,7 +4027,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // continuation. The owning checkpoint must stay put for the next run to
   // replay them. `stream: null` is a skip that named no stream.
   const skipOmissions: ReportedOmission[] = [];
-  let uploadedFileRefused = false;
+  let uploadedFileRefusal: "named" | "unnamed" | null = null;
   // Streams whose SKIP_RESULT carried a runtime continuation: this run stopped at its limit and more is waiting.
   // `null` is a continuation that named no stream.
   const continuedStreams = new Set<string | null>();
@@ -7071,7 +7074,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         continuedStreams.add(skipStream);
       }
       const fileDetailsRefused = usesUploadedFiles && msg.reason === FILE_DETAILS_INVALID;
-      uploadedFileRefused ||= fileDetailsRefused;
+      if (fileDetailsRefused && uploadedFileRefusal !== "unnamed") {
+        uploadedFileRefusal = skipStream === null ? "unnamed" : "named";
+      }
       if (!fileDetailsRefused) dailyReadVeto ||= observationVetoesDailyRead(msg);
       const gap = buildKnownGap({
         boundaryClaim: msg.boundary_claim ?? null,
@@ -7096,7 +7101,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // skip without a continuation is an omission.
       if (msg.reason === "stream_collection_failed") {
         skipOmissions.push({ source: "stream_collection_failed", stream: skipStream });
-      } else if (continuation === null && !fileDetailsRefused) {
+      } else if (continuation === null || fileDetailsRefused) {
         skipOmissions.push({ source: "retryable_skip", stream: skipStream });
       }
       if (!fileDetailsRefused) appendKnownGap(gap);
@@ -7842,11 +7847,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         terminalStatus === "failed" &&
         done.error?.code === "stream_collection_failed" &&
         streamCollectionFailedStreams.size > 0;
-      // A refused or failed file reading can be retried from the source's
-      // previous checkpoint. Even a named refusal leaves the full place intact.
-      const mayCommitCheckpoints = usesUploadedFiles
-        ? terminalStatus === "succeeded" && !uploadedFileRefused
-        : terminalStatus === "succeeded" || isCertifiedStreamCollectionFailure;
+      const isScopedFileFailure =
+        terminalStatus === "failed" &&
+        done.error?.code === FILE_DETAILS_INVALID &&
+        uploadedFileRefusal === "named";
+      // A submission advances the source's place only when the run accepts it.
+      // For files already in use, a named refusal withholds its owning checkpoints.
+      const completed = terminalStatus === "succeeded";
+      const mayCommitCheckpoints = readsSubmittedFiles
+        ? completed && uploadedFileRefusal === null
+        : uploadedFileRefusal !== "unnamed" && (completed || isCertifiedStreamCollectionFailure || isScopedFileFailure);
 
       if (persistState && mayCommitCheckpoints) {
         // A failed DONE is normally a global failure: the run's state map is
