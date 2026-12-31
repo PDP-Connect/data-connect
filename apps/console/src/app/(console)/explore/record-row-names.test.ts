@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { personDate } from "@pdpp/display/date-words";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { assembleExplorerData, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { dateFallbackRunLabel, exploreSourceName, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow, oneChosenSourceShown } from "./explore-presentation.ts";
@@ -99,6 +100,46 @@ test("a thread with no subject is named from its first message through the decla
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title), ["Dinner on Friday?", "Already named"]);
   // Asked of the record's own connection, ordered by the child's declared cursor field, earliest first.
   assert.deepEqual(asked, [{ connectionId: "gmail-1", connectorId: "gmail", filter: { thread_id: "t1" }, limit: 1, order: undefined, sort: "received_at", stream: "messages" }]);
+});
+
+test("Home and Explore keep completed names at the shared child lookup deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const untitled = record("gmail", "threads", "fast", { subject: null });
+  const timeline = [untitled, { ...untitled, record_key: "slow" }];
+  for (const surface of ["Home", "Explore"]) {
+    const requested = Promise.withResolvers<void>();
+    const lateRead = Promise.withResolvers<{ data: { data: { subject: string } }[] }>();
+    const reads: { deadlineAt: number; signal: AbortSignal }[] = [];
+    const dataSource = {
+      kind: "sandbox",
+      listConnectorManifests: async () => [gmailWithThreadRelation()],
+      listConnectorSummaries: async () => ({ data: [gmailSource], has_more: false, object: "list" }),
+      listExploreTimeline: async () => ({ data: timeline, has_more: false, new_since_snapshot: 0, next_cursor: null, object: "list", snapshot_at: untitled.emitted_at }),
+      queryRecords: async (_connector: string, _stream: string, opts: { deadlineAt: number; filter: { thread_id: string }; signal: AbortSignal }) => {
+        reads.push(opts);
+        if (opts.filter.thread_id === "fast") return { data: [{ data: { subject: "Found a title" } }] };
+        requested.resolve();
+        return lateRead.promise;
+      },
+    } as never;
+    const presented = surface === "Home"
+      ? presentTimelineRecords(timeline, [gmailSource], dataSource)
+      : assembleExplorerData({}, dataSource, "https://rs.test").then(({ feed }) => feed);
+    await Promise.race([requested.promise, presented.then(() => assert.fail(`${surface} did not ask for the child`))]);
+    assert.equal(reads.length, 2);
+    assert.equal(reads[0]!.signal, reads[1]!.signal);
+    assert.equal(reads[0]!.deadlineAt, reads[1]!.deadlineAt);
+    assert.equal(reads[0]!.signal.aborted, false);
+    t.mock.timers.tick(1_000);
+    const shown = await presented;
+    assert.equal(reads[0]!.signal.aborted, true);
+    const titles = () => shown.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").title);
+    const expected = ["Found a title", "Your conversation from Dec\u00a05"];
+    assert.deepEqual(titles(), expected, surface);
+    lateRead.resolve({ data: [{ data: { subject: "Too late" } }] });
+    await setImmediate();
+    assert.deepEqual(titles(), expected, `${surface} after a late answer`);
+  }
 });
 
 test("without the declared relationship a thread stays unnamed, and a failed lookup never fails the list", async () => {

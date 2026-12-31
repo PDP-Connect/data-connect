@@ -2942,6 +2942,7 @@ function withManifestFacts(entry: ExplorerFeedEntry, meta: ManifestMetadata): Ex
 
 /** Records of a page that may be named from a child at most this many at once; the rest keep the date. */
 const CHILD_NAME_LOOKUPS_PER_PAGE = 12;
+const CHILD_NAME_DEADLINE_MS = 1_000;
 
 /** The text a person reads as a name: not blank, and not a placeholder such as "(no subject)". */
 function titleText(value: unknown): string | undefined {
@@ -2977,29 +2978,42 @@ async function nameEntriesFromFirstChild(
   if (wanted.length === 0) {
     return entries;
   }
-  const named = await Promise.all(wanted.map(async ({ entry, source }) => {
+  const deadlineAt = Date.now() + CHILD_NAME_DEADLINE_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve();
+    }, CHILD_NAME_DEADLINE_MS);
+  });
+  const result = [...entries];
+  const lookups = wanted.map(async ({ entry, index, source }) => {
     try {
       const page = await queryRecords(entry.connectorId, source.stream, {
         connectionId: entry.connectionId,
         count: "none",
+        deadlineAt,
         filter: { [source.foreignKey]: entry.recordId },
         limit: 1,
+        signal: controller.signal,
         // The child's own declared order, earliest first; a child declaring none keeps the source's default order.
         ...(source.orderField ? { sort: source.orderField } : { order: "asc" as const }),
       });
-      return titleText(page.data[0]?.data[source.titleField]);
+      const title = titleText(page.data[0]?.data[source.titleField]);
+      if (title && !controller.signal.aborted) {
+        result[index] = { ...entry, preview: { ...(entry.preview ?? { kind: "titled" }), title } as ExplorerFeedEntry["preview"] };
+      }
     } catch {
-      return undefined;
-    }
-  }));
-  const result = [...entries];
-  wanted.forEach(({ entry, index }, position) => {
-    const title = named[position];
-    if (title) {
-      result[index] = { ...entry, preview: { ...(entry.preview ?? { kind: "titled" }), title } as ExplorerFeedEntry["preview"] };
+      // A name is optional. Keep the original row if its child could not be read.
     }
   });
-  return result;
+  try {
+    await Promise.race([Promise.all(lookups), deadline]);
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

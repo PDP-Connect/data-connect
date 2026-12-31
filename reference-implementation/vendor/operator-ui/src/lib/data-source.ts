@@ -203,6 +203,8 @@ export interface DashboardDataSource {
       connectorInstanceId?: string | null;
       cursor?: string;
       count?: "estimated" | "exact" | "none";
+      /** Deadline for an optional read, including time spent in the resource server. */
+      deadlineAt?: number;
       /** Exact-match field filters, sent as `filter[field]=value`. */
       filter?: Record<string, string>;
       limit?: number;

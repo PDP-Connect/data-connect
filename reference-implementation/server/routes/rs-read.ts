@@ -30,6 +30,7 @@
 import { Readable } from "node:stream";
 import { streamBlob } from "../stores/blob-pieces.ts";
 import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL, SKIP_FRESHNESS_HEADER } from "../browse-content.ts";
+import { RECORD_LIST_DEADLINE } from "../record-query-helpers.ts";
 import { bearerToken } from "../../lib/bearer-token.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
@@ -3133,8 +3134,11 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         ctx.setReferenceTraceId(res, traceId);
 
         const browseText = consoleAsks(req, BROWSE_TEXT_HEADER);
+        const budgetHeader = consoleHeader(req, "x-dc-record-list-budget-ms");
+        const budgetMs = budgetHeader && /^[1-9][0-9]{0,3}$/.test(budgetHeader) ? Number(budgetHeader) : 0;
         const requestParams = {
           ...req.query,
+          ...(budgetMs > 0 && { [RECORD_LIST_DEADLINE]: performance.now() + Math.min(budgetMs, 1_000) }),
           ...(browseText && { [BROWSE_TEXT_INTERNAL]: true }),
           ...(browseText && req.headers[BROWSE_PLACEMENT_HEADER] === "1" && { [BROWSE_PLACEMENT_INTERNAL]: true }),
         } as Record<string, unknown>;
