@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 import { loadBrowserConnectSupport } from "../../../../../lib/load-browser-connect-support.ts";
 import { requireDashboardAccess } from "../../../../../lib/dashboard-access.ts";
 import { runConnectionNow } from "../../../../../lib/operator-runs.ts";
-import { abandonBrowserEnrollmentShell } from "../../../../../lib/ref-client.ts";
+import { abandonBrowserEnrollmentShell, getConnectionSetupStatus } from "../../../../../lib/ref-client.ts";
 import { originMatchesHost } from "../../../../../lib/same-origin-route.ts";
 import { type BrowserSessionRunStartResult, classifyBrowserSessionLaunchResult } from "../launch-result.ts";
 
@@ -27,11 +27,6 @@ function readRequiredStringField(formData: FormData, name: string): string {
     throw new Error(`${name} is required`);
   }
   return value.trim();
-}
-
-function readBooleanField(formData: FormData, name: string): boolean {
-  const value = formData.get(name);
-  return value === "1" || value === "true";
 }
 
 async function startBrowserSessionRun(connectionId: string, draft: boolean): Promise<BrowserSessionRunStartResult> {
@@ -69,13 +64,20 @@ export async function POST(request: Request, { params }: { params: Promise<Route
     const message = err instanceof Error ? err.message : "Invalid browser-session form.";
     return NextResponse.json({ message }, { status: 400 });
   }
-  const draft = readBooleanField(formData, "draft");
-
+  const newShell = formData.get("draft");
+  let abandonOnFailure = false;
   try {
+    const source = await getConnectionSetupStatus(connectionId);
+    if (source.connector_id !== connectorId) {
+      return NextResponse.json({ message: SOURCE_NOT_BROWSER_SETUP }, { status: 400 });
+    }
+    const draft = source.status === "draft";
+    // A reconnect may also be a draft. Keep that source around so the owner can retry it.
+    abandonOnFailure = draft && (newShell === "1" || newShell === "true");
     const runStart = await startBrowserSessionRun(connectionId, draft);
     const result = classifyBrowserSessionLaunchResult(runStart);
     if (!result.ok) {
-      if (draft) {
+      if (abandonOnFailure) {
         try {
           await abandonBrowserEnrollmentShell(connectionId);
         } catch {
@@ -89,7 +91,7 @@ export async function POST(request: Request, { params }: { params: Promise<Route
       run_id: result.run_id,
     });
   } catch (err) {
-    if (draft) {
+    if (abandonOnFailure) {
       try {
         await abandonBrowserEnrollmentShell(connectionId);
       } catch {

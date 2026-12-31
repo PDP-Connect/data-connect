@@ -37,7 +37,7 @@ import {
   createMidWaitSurfaceLossDetector,
 } from "../browser-surface-readiness.ts";
 import type { HostStopBrowserSurfaceRequest } from "../host-browser-surface-allocator.ts";
-import type { ConnectorManifest, RunNowOptions, RunNowResult } from "../run-contracts.ts";
+import type { ConnectorManifest, RunAdmission, RunNowOptions, RunNowResult } from "../run-contracts.ts";
 import { readBrowserSurfaceProfileKey } from "./profile-key.ts";
 import { createReplacementLifecycleHooks } from "./replacement-lifecycle-hooks.ts";
 import { createWindowSettleReconciliation } from "./window-settle-reconciliation.ts";
@@ -132,6 +132,7 @@ export interface ManagedSurfaceContext {
   readonly connectorInstanceId: string;
   readonly manifest: ConnectorManifest;
   readonly options: RunNowOptions;
+  readonly historyAdmission?: RunAdmission;
   readonly runId: string;
   readonly traceContext: SpineTraceContext;
 }
@@ -673,9 +674,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     surface?: BrowserSurface,
     scheduleGeneration?: string
   ): Promise<void> {
-    if (!browserSurfaceLeaseStore) {
-      return;
-    }
+    // Permission to continue a person's sync is held in memory, including while waiting for a browser.
+    if (!browserSurfaceLeaseStore || pendingBrowserSurfaceLaunches.get(lease.run_id)?.historyStep) return;
     const leaseStore = browserSurfaceLeaseStore;
     await serializeSurfacePersistence(() =>
       leaseStore.withLeaseTransaction(async (store) => {
@@ -1053,6 +1053,8 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
   }
 
   async function promoteBrowserSurfaceLease(lease: BrowserSurfaceLease, reason: string): Promise<void> {
+    const current = browserSurfaceLeaseManager?.getLease(lease.lease_id);
+    if (current?.status !== lease.status || current.fencing_token !== lease.fencing_token) return;
     const promotedOptions = pendingBrowserSurfaceLaunches.get(lease.run_id);
     pendingBrowserSurfaceLaunches.delete(lease.run_id);
     // Mirrors the inverse encoding in acquireInitialBrowserSurfaceLease
@@ -1578,6 +1580,10 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       ...(surfaceSubjectId ? { surfaceSubjectId } : {}),
       priorityClass,
     });
+    if (ctx.options.historyStep && leaseResult.lease.run_id === runId &&
+      leaseResult.lease.status === "waiting_for_browser_surface") {
+      queueWaitingBrowserSurfaceLaunch(ctx, priorityClass);
+    }
     await persistBrowserSurfaceLeaseMutation(
       leaseResult.lease,
       leaseResult.surface,
@@ -1630,12 +1636,14 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     priorityClass: NonNullable<RunNowOptions["priorityClass"]>
   ): void {
     const { connectorInstanceId, manifest, runId, traceContext, options } = ctx;
+    const step = options.historyStep;
     pendingBrowserSurfaceLaunches.set(runId, {
       connectorInstanceId,
-      manifest,
+      ...(step ? { historyStep: step } : { manifest }),
       priorityClass,
       runId,
       traceContext,
+      ...(ctx.historyAdmission ? { continueHistory: true, runAdmission: ctx.historyAdmission } : {}),
       ...(options.ownerToken ? { ownerToken: options.ownerToken } : {}),
       ...(options.ownerSubjectId ? { ownerSubjectId: options.ownerSubjectId } : {}),
       ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
@@ -1664,14 +1672,14 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
   ): Promise<ManagedSurfaceAcquireResult> {
     const leaseManager = requireBrowserSurfaceLeaseManager();
     const leaseResult = await acquireInitialBrowserSurfaceLease(ctx, priorityClass);
-    const reclaim = await reclaimWaitingLeaseIfNeeded(ctx, leaseResult.lease);
-    if (reclaim.earlyReturn) {
-      return reclaim.earlyReturn;
-    }
+    // A queued chain step already has a promotion owner. Only that owner may start it after the wait.
+    const queuedStep = ctx.options.historyStep && leaseResult.lease.status === "waiting_for_browser_surface";
+    const reclaim = queuedStep ? { env: null, lease: leaseResult.lease } : await reclaimWaitingLeaseIfNeeded(ctx, leaseResult.lease);
+    if ("earlyReturn" in reclaim && reclaim.earlyReturn) return reclaim.earlyReturn;
 
-    const refreshedLease = leaseManager.getLease(reclaim.lease.lease_id) ?? reclaim.lease;
+    const refreshedLease = queuedStep ? reclaim.lease : leaseManager.getLease(reclaim.lease.lease_id) ?? reclaim.lease;
     if (refreshedLease.status === "waiting_for_browser_surface") {
-      queueWaitingBrowserSurfaceLaunch(ctx, priorityClass);
+      if (!queuedStep) queueWaitingBrowserSurfaceLaunch(ctx, priorityClass);
       await emitBrowserSurfaceLeaseEvent(
         "run.browser_surface_queued",
         ctx.connectorId,
@@ -1689,7 +1697,6 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (dispatchResult.kind === "early_return") {
       return dispatchResult;
     }
-
     // Preflight readiness gate. The allocator + lease manager have agreed the
     // surface is "leased + ready", but that's bookkeeping — it has not proven
     // the CDP target is alive RIGHT NOW. Probe before we hand env to the
@@ -1735,7 +1742,9 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (!cancelResult.lease) {
       return null;
     }
+    const step = pendingBrowserSurfaceLaunches.get(runId)?.historyStep;
     pendingBrowserSurfaceLaunches.delete(runId);
+    step?.chain.abort.abort();
     await emitBrowserSurfaceLeaseEvent(
       "run.browser_surface_cancelled",
       cancelResult.lease.connector_id,
@@ -1780,7 +1789,9 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     }
     const deferred = browserSurfaceLeaseManager.expireWaitingLeases();
     for (const lease of deferred) {
+      const step = pendingBrowserSurfaceLaunches.get(lease.run_id)?.historyStep;
       pendingBrowserSurfaceLaunches.delete(lease.run_id);
+      step?.chain.abort.abort();
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
       await emitBrowserSurfaceLeaseEvent(
         "run.browser_surface_deferred",

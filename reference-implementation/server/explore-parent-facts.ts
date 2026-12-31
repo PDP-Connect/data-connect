@@ -24,11 +24,17 @@ export function parentFactsQuery(dialect: "sqlite" | "postgres", person: PersonS
     ? `(${doc} ->> (${field}))`
     : `(SELECT value FROM json_each(${doc}) WHERE key = ${field} AND type IN ('text','integer','real'))`;
   const param = (i: number) => pg ? `$${i}::bigint` : "?";
+  const foreignKey = scalar("rel.value", "foreign_key");
+  const childFields = json(json("child.value", "schema"), "properties");
+  // An actor points at the sender, so it must not displace the record's container.
+  const keyRole = pg
+    ? scalar(`(${childFields} -> (${foreignKey}))`, "x_pdpp_role")
+    : `(SELECT json_extract(value, '$.x_pdpp_role') FROM json_each(${childFields}) WHERE key = ${foreignKey} AND type = 'object')`;
   const targets = `SELECT DISTINCT ${scalar("req.value", "item")} AS item,
            ${scalar("req.value", "connection")} AS connection,
            ${scalar("req.value", "connector")} AS connector,
            ${scalar("rel.value", "stream")} AS parent_stream,
-           CAST(${lookup(json("req.value", "data"), scalar("rel.value", "foreign_key"))} AS TEXT) AS parent_key,
+           CAST(${lookup(json("req.value", "data"), foreignKey)} AS TEXT) AS parent_key,
            kind.value AS definition
       FROM ${unpack(pg ? "$1::jsonb" : "?", "req")}
       JOIN connectors AS connector ON connector.connector_id = ${scalar("req.value", "connector")}
@@ -37,6 +43,7 @@ export function parentFactsQuery(dialect: "sqlite" | "postgres", person: PersonS
       CROSS JOIN ${unpack(json("connector.manifest", "streams"), "kind")}
      WHERE ${scalar("child.value", "name")} = ${scalar("req.value", "stream")}
        AND ${scalar("rel.value", "cardinality")} = 'has_one'
+       AND COALESCE(${keyRole}, '') <> 'actor'
        AND ${scalar("kind.value", "name")} = ${scalar("rel.value", "stream")}`;
   // Only the parent's title is read, by its indexed key. Counting a parent's children matched a JSON field
   // with no index, which scanned whole child streams on every page (tens of seconds on a large mailbox).

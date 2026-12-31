@@ -108,17 +108,20 @@ export async function clearBlobPieceBatch(): Promise<boolean> {
 }
 
 /** One short turn at a time, including after restart. Never make the listener wait for space to be reclaimed. */
-export function startBlobCleanup(warn: (error: unknown) => void) {
+export function startBlobCleanup(warn: (error: unknown) => void, beginRound?: () => () => void) {
   const generation = currentStorageGeneration();
   let stopped = false;
   let timer: NodeJS.Timeout;
   const tick = async () => {
     if (stopped || !isCurrentStorageGeneration(generation)) return;
     let delay = 5000;
+    const done = beginRound?.();
     try {
       delay = await clearBlobPieceBatch() ? 10 : 1000;
     } catch (error) {
       warn(error);
+    } finally {
+      done?.();
     }
     if (!stopped) timer = setTimeout(tick, delay).unref();
   };

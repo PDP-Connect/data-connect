@@ -37,12 +37,17 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Client } from "pg";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
+import { relationKeyIndexName } from "../server/relation-key-index-declarations.ts";
+import { createSqliteRelationKeyIndexSql } from "../server/sqlite-relation-key-indexes.ts";
+import { RECORD_LIST_DEADLINE } from "../server/record-query-helpers.ts";
+import { queryRecords, queryRecordsAcrossBindings } from "../server/records.ts";
 import { startServer } from "../server/index.ts";
-import { forgetPostgresReadIndexValidity, postgresQuery, runPostgresRunHistoryIndexMaintenance } from "../server/postgres-storage.ts";
+import { forgetPostgresReadIndexValidity, isPostgresReadIndexValid, PLACEMENT_TIME_INDEX_NAME, postgresQuery, runPostgresRunHistoryIndexMaintenance } from "../server/postgres-storage.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
 import type { RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
@@ -69,6 +74,7 @@ interface TestServer {
   schedulerManager?: { stop?: () => void };
   startupBackfillDone?: Promise<unknown>;
   stopPostgresDerivedIndexMaintenance?: () => Promise<void>;
+  postgresRunHistoryIndexMaintenanceDone?: Promise<void>;
 }
 
 async function closeServer(server: TestServer): Promise<void> {
@@ -499,7 +505,7 @@ test("newest-first browse pages follow the published event-time role across a ti
     await afterFirst?.();
     url.searchParams.set("cursor", first.body.next_cursor);
     const next = await fetchJson<{ data: Row[]; has_more: boolean; new_since_snapshot?: number }>(url.toString(), { headers });
-    assert.equal(next.status, 200);
+    assert.equal(next.status, 200, JSON.stringify(next.body));
     assert.equal(next.body.has_more, false);
     assert.deepEqual([first.body.data.map(project), next.body.data.map(project)], expectedPages);
     return { first: first.body, next: next.body };
@@ -531,8 +537,10 @@ test("newest-first browse pages follow the published event-time role across a ti
     // Until a new server knows that its placement index is ready, records are placed by another date, and a cursor from
     // before that moment is refused. Reach that moment here, so that it cannot come between two pages.
     await server.stopPostgresDerivedIndexMaintenance?.();
+    await server.postgresRunHistoryIndexMaintenanceDone;
     await runPostgresRunHistoryIndexMaintenance();
     forgetPostgresReadIndexValidity();
+    assert.equal(await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME), true);
   }
 
   await t.test("Explore orders by the declared event instead of the consent date", async () => {
@@ -574,6 +582,26 @@ test("newest-first browse pages follow the published event-time role across a ti
     assert.equal(bucketPage.body.extent.count, 5);
   });
 
+  await t.test("the console reads only the requested keys on one connection", async () => {
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, "threads");
+    const url = sourceUrl("threads", connectionId);
+    url.searchParams.set("fields", "subject");
+    const recordKeys = encodeURIComponent(JSON.stringify(["a", "missing", "c", "a"]));
+    const keyed = { "x-dc-record-list-keys": recordKeys };
+    const result = await fetchJson<{ data: { id: string; data: { subject?: string } }[]; has_more: boolean }>(url.toString(), {
+      headers: { Authorization: sourceHeaders.Authorization, ...keyed },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(result.body.data.map(({ id, data }) => [id, data.subject]).sort(), [["a", "a"], ["c", "c"]]);
+    assert.equal(result.body.has_more, false);
+
+    const ordinary = await fetchJson<{ data: { id: string }[] }>(url.toString(), { headers: { ...authHeaders, ...keyed } });
+    assert.equal(ordinary.status, 200);
+    assert.ok(ordinary.body.data.some(({ id }) => id === "b"), "an ordinary owner token uses the public list");
+    url.searchParams.delete("connection_id");
+    assert.equal((await fetchJson(url.toString(), { headers: { Authorization: sourceHeaders.Authorization, ...keyed } })).status, 400);
+  });
+
   await t.test("source records order by the declared event when the stream has no cursor", async () => {
     const stream = manifest.streams.find(({ name }) => name === "message_bodies");
     assert.ok(stream);
@@ -595,6 +623,79 @@ test("newest-first browse pages follow the published event-time role across a ti
       [...source.first.data, ...source.next.data].map(({ id, placement }) => [id, placement]),
       [...explore.first.data, ...explore.next.data].map(({ record_key, placement }) => [record_key, placement])
     );
+  });
+
+  await t.test("SQLite optional reads require a live deadline and an indexed key", { skip: configuredPostgresTestUrl ? "the PostgreSQL profile runs the PostgreSQL case" : false }, async () => {
+    const stream = "message_bodies";
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream);
+    const url = sourceUrl(stream, connectionId);
+    url.searchParams.set("filter[message_id]", "a");
+    url.searchParams.set("limit", "1");
+    url.searchParams.set("count", "none");
+    const headers = { Authorization: sourceHeaders.Authorization };
+    const budgeted = { ...headers, "x-dc-record-list-budget-ms": "1000" };
+    const read = (selected: typeof headers) => fetchJson<{ data: { id: string }[] }>(url.toString(), { headers: selected });
+    const index = { field: "message_id", name: relationKeyIndexName("message_id") };
+    getDb().exec(`DROP INDEX IF EXISTS ${index.name}`);
+    try {
+      assert.deepEqual((await read(headers)).body.data.map(({ id }) => id), ["a"]);
+      const skipped = await read(budgeted);
+      assert.equal(skipped.status, 503, JSON.stringify(skipped.body));
+      assert.match(JSON.stringify(skipped.body), /record_list_timeout/);
+      await assert.rejects(queryRecordsAcrossBindings(
+        [connectionId, "other-binding"].map(connectorInstanceId => ({ connectorId: manifest.connector_id, connectorInstanceId })),
+        stream, { streams: [{ name: stream }] }, { [RECORD_LIST_DEADLINE]: performance.now() + 1_000 }, manifest,
+      ), { code: "record_list_timeout" });
+      getDb().exec(createSqliteRelationKeyIndexSql(index));
+      assert.deepEqual((await read(budgeted)).body.data.map(({ id }) => id), ["a"]);
+      const insert = getDb().prepare(`INSERT INTO records
+        (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
+        VALUES (?, ?, ?, ?, ?, ?)`);
+      for (let i = 0; i < 96; i++) {
+        const id = `same-parent-${i}`;
+        insert.run(manifest.connector_id, connectionId, stream, id, JSON.stringify({
+          id, message_id: "a", message_received_at: iso(10), body_source: "text_plain", body_text: id,
+        }), iso(10));
+      }
+      const overBudget = await read(budgeted);
+      assert.equal(overBudget.status, 503, JSON.stringify(overBudget.body));
+      assert.match(JSON.stringify(overBudget.body), /record_list_timeout/);
+      assert.equal((await read(headers)).status, 200);
+      await assert.rejects(queryRecords(
+        { connectorId: manifest.connector_id, connectorInstanceId: connectionId },
+        stream, { streams: [{ name: stream }] }, { [RECORD_LIST_DEADLINE]: performance.now() - 1 }, manifest,
+      ), { code: "record_list_timeout" });
+    } finally {
+      getDb().exec(`DROP INDEX IF EXISTS ${index.name}`);
+    }
+  });
+
+  await t.test("PostgreSQL ends an optional lookup while an exclusive lock is held", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+    const stream = "message_bodies";
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream);
+    const url = sourceUrl(stream, connectionId);
+    url.searchParams.set("filter[message_id]", "a");
+    url.searchParams.set("limit", "1");
+    url.searchParams.set("count", "none");
+    url.searchParams.set("order", "asc");
+    const headers = { Authorization: sourceHeaders.Authorization, "x-dc-record-list-budget-ms": "40" };
+    const beforeLock = await fetchJson<{ data: { id: string }[] }>(url.toString(), { headers: sourceHeaders });
+    assert.equal(beforeLock.status, 200, JSON.stringify(beforeLock.body));
+    assert.deepEqual(beforeLock.body.data.map(({ id }) => id), ["a"]);
+
+    const lock = new Client({ connectionString: configuredPostgresTestUrl! });
+    await lock.connect();
+    try {
+      await lock.query("BEGIN");
+      await lock.query("LOCK TABLE records IN ACCESS EXCLUSIVE MODE");
+      const timed = await fetchJson(url.toString(), { headers });
+      assert.equal(timed.status, 503, JSON.stringify(timed.body));
+      assert.match(JSON.stringify(timed.body), /record_list_timeout/);
+      await lock.query("COMMIT");
+      assert.equal((await fetchJson(url.toString(), { headers: sourceHeaders })).status, 200);
+    } finally {
+      await lock.end();
+    }
   });
 
   await t.test("publishing a manifest re-derives a stale stored date from the declared event, and keeps newly written ones", async () => {

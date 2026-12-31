@@ -19,6 +19,9 @@
 
 import { invalidQueryError } from "./record-expand-helpers.ts";
 
+/** Internal deadline for an optional console list read. */
+export const RECORD_LIST_DEADLINE = Symbol("console record list deadline");
+
 // Canonical graded-count vocabulary.
 // Spec: openspec/changes/canonicalize-public-read-contract design.md ("Counts")
 //       reference-contract `CountKindSchema`

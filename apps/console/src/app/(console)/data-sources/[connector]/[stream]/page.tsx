@@ -161,6 +161,7 @@ export default async function StreamPage({
 
   let page: RecordsPage;
   let streamManifest: StreamManifest | null = null;
+  let manifestStreams: readonly unknown[] = [];
   let manifestUnavailable: boolean;
   let streamRecordTotal: number | null;
   let latestSourceRun: RefConnectorRunSummary | null;
@@ -224,6 +225,7 @@ export default async function StreamPage({
     streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
+    manifestStreams = connectorManifest?.streams ?? [];
     fieldSchemas = {
       ...Object.fromEntries(Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
       ...(streamManifest?.schema as { properties?: Record<string, unknown> } | undefined)?.properties,
@@ -316,8 +318,9 @@ export default async function StreamPage({
     return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language, fieldSchemas);
   };
 
-  // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
-  const leadOf = (record: StreamRecord) => recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, record.data ?? {}) });
+  // A shown message with no text of its own reads "No text"; an untitled session or conversation does not.
+  const leadOf = (record: StreamRecord) =>
+    recordLead({ hasOwnContent: hasOwnRecordContent(streamManifest, manifestStreams, record.data ?? {}) });
 
   const partialReadMessage = partialReadSentence(page.warnings);
 

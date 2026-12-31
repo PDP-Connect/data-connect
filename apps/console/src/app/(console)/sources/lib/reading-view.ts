@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue } from "@pdpp/display";
+import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue, readableChildRelationships } from "@pdpp/display";
 // #1245 owns the display package's index; the role-name type is read from its file until that lands.
-import { declaredActorValues, declaredReadingAuthor, type ActorClass, type ReadingAuthor } from "@pdpp/display";
+import { actorRelationTarget, declaredActorValues, declaredReadingAuthor, type ActorClass, type ReadingAuthor } from "@pdpp/display";
 import { undeclaredActorPresentation } from "../../explore/explore-presentation.ts";
 import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
@@ -48,6 +48,8 @@ export interface ReadingEdge {
   eventTimeField?: string;
   /** The child field declaring who wrote it. */
   actorField: string;
+  /** When the field holds a record key, which kind to read for a name. Null means no unique target. */
+  actorTarget?: string | null;
   /** The child field holding the text. */
   bodyField: string;
   /** The text encoding the manifest declares for the body, when it declares one. */
@@ -58,6 +60,8 @@ export interface ReadingEdge {
   actorValues?: Record<string, ActorClass>;
   actorValuesDeclared?: true;
   attachments?: readonly DeclaredAttachment[];
+  /** A textless message can be a header for these child kinds, as in the record lists. */
+  readableChildren?: ReturnType<typeof readableChildRelationships>;
   /** The boolean child field that is true on the path to read, when the manifest declares one. */
   pathField?: string;
 }
@@ -66,14 +70,14 @@ function fieldWithRole(stream: ReadingStream, role: DeclaredFieldRoleName): stri
   return Object.entries(stream.schema?.properties ?? {}).find(([, property]) => property?.x_pdpp_role === role)?.[0];
 }
 
-function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null {
+function edgeFor(child: ReadingStream, parentStream: string, streams: readonly ReadingStream[]): ReadingEdge | null {
+  const actorField = fieldWithRole(child, "actor");
   const relation = (child.relationships ?? []).find(
-    (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key,
+    (item) => item.cardinality === "has_one" && item.stream === parentStream && item.foreign_key && item.foreign_key !== actorField,
   );
   // A child with an explicit amount is a record row, not prose, even when it
   // also declares an actor and a primary title.
   if (fieldWithRole(child, "amount")) return null;
-  const actorField = fieldWithRole(child, "actor");
   const bodyField = fieldWithRole(child, "primary-title");
   // A window around one child needs to bound the order field, so the manifest must declare that it can be.
   const bounds = child.cursor_field ? child.query?.range_filters?.[child.cursor_field] : undefined;
@@ -83,8 +87,10 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const pathField = fieldWithRole(child, "reading-path");
   const actorProperty = child.schema?.properties?.[actorField];
   const actorValues = declaredActorValues(actorProperty?.x_pdpp_actor_values);
+  const actorTarget = actorRelationTarget(child.relationships, actorField);
   const properties = child.schema?.properties ?? {};
   const attachments = attachmentFields(properties);
+  const readableChildren = readableChildRelationships(child, streams);
   const isEventTime = (field: string) => properties[field]?.x_pdpp_role === "event-time" && properties[field]?.format === "date-time";
   const eventTimeField = isEventTime(child.cursor_field) ? child.cursor_field : Object.keys(properties).find(isEventTime);
   const body = child.schema?.properties?.[bodyField];
@@ -92,6 +98,7 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   const orderFormat = child.schema?.properties?.[child.cursor_field]?.format;
   return {
     actorField,
+    ...(actorTarget !== undefined ? { actorTarget } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(actorValues ? { actorValues } : actorProperty && Object.hasOwn(actorProperty, "x_pdpp_actor_values") ? { actorValuesDeclared: true as const } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
@@ -103,13 +110,14 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     orderField: child.cursor_field,
     ...(typeof orderFormat === "string" ? { orderFormat } : {}),
     ...(pathField ? { pathField } : {}),
+    ...(readableChildren.length ? { readableChildren } : {}),
   };
 }
 
 /** The child stream read in order on a `parentStream` record's page, or null when there is none. */
 export function readingViewEdge(streams: readonly ReadingStream[], parentStream: string): ReadingEdge | null {
   for (const child of streams) {
-    const edge = child.name === parentStream ? null : edgeFor(child, parentStream);
+    const edge = child.name === parentStream ? null : edgeFor(child, parentStream, streams);
     if (edge) {
       return edge;
     }
@@ -122,8 +130,12 @@ export function readingViewEdge(streams: readonly ReadingStream[], parentStream:
  * something to read. A child it cannot draw stays on its own record page, so a person who opens it sees it.
  */
 export function isReadableChild(edge: ReadingEdge, record: { id: string; data: Record<string, unknown> }): boolean {
-  const order = record.data[edge.orderField];
-  return (!edge.pathField || record.data[edge.pathField] === true) && typeof order === "string" && order !== "" && readingEntries([record], edge).length > 0;
+  return hasReadingPosition(edge, record.data) && readingEntries([record], edge).length > 0;
+}
+
+function hasReadingPosition(edge: ReadingEdge, data: Record<string, unknown>): boolean {
+  const order = data[edge.orderField];
+  return (!edge.pathField || data[edge.pathField] === true) && typeof order === "string" && order !== "";
 }
 
 /** The parent a child record is read inside, from the declared foreign key. Null when it has none. */
@@ -133,13 +145,14 @@ export function readingParentOf(
   data: Record<string, unknown>,
 ): { parentStream: string; parentKey: string; /** False when the reading view cannot draw this record (see `isReadableChild`). */ readable: boolean } | null {
   const child = streams.find((stream) => stream.name === childStream);
+  const actorField = child ? fieldWithRole(child, "actor") : undefined;
   for (const relation of child?.relationships ?? []) {
     // A stream related to itself has no parent to read inside, and following it could loop.
-    if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key || relation.stream === childStream) {
+    if (relation.cardinality !== "has_one" || !relation.stream || !relation.foreign_key || relation.foreign_key === actorField || relation.stream === childStream) {
       continue;
     }
     const key = data[relation.foreign_key];
-    const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream) : null;
+    const edge = typeof key === "string" && key ? edgeFor(child as ReadingStream, relation.stream, streams) : null;
     if (typeof key === "string" && edge) {
       // The reading query keeps only records where the path field is true, so only those are found in it.
       return { parentKey: key, parentStream: relation.stream, readable: isReadableChild(edge, { data, id: key }) };
@@ -181,12 +194,12 @@ export function readingActorDecision(actorValues: Record<string, ActorClass> | u
 
 /** A message to read, or a run of steps between messages that is not read unless opened. */
 export type ReadingItem =
-  | { kind: "message"; id: string; /** The display author, when one can be named. */ by: ReadingAuthor | null; text: string; markdown?: true; eventAt?: string }
+  | { kind: "message"; id: string; /** The display author, when one can be named. */ by: ReadingAuthor | null; text: string; needsFileSummary?: true; markdown?: true; eventAt?: string }
   | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
 
 /**
- * The records with something to read. A record with no text is not a row. A record whose actor the
- * manifest declares a `step` joins the run of steps around it; undeclared sender values do not form steps.
+ * A message with readable children can be shown before its files have arrived. A record whose actor the
+ * manifest declares a `step` joins the run of steps around it when there is something to read.
  */
 export function readingEntries(
   records: readonly { id: string; data: Record<string, unknown> }[],
@@ -198,12 +211,15 @@ export function readingEntries(
     const raw = record.data[edge.bodyField];
     const body = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
     const hasBody = Boolean(body.trim()) && !isPageCode(body, bodySchema);
-    const text = hasBody ? body : attachmentsText(record.data, edge.attachments ?? []) ?? "";
-    if (!text) {
-      continue;
-    }
+    const ownText = hasBody ? body : attachmentsText(record.data, edge.attachments ?? []);
     const actor = record.data[edge.actorField];
     const actorClass = typeof actor === "string" ? edge.actorValues?.[actor] : undefined;
+    const needsFileSummary = !ownText && actorClass !== "step" &&
+      Boolean(edge.readableChildren?.length) && hasReadingPosition(edge, record.data);
+    if (!ownText && !needsFileSummary) {
+      continue;
+    }
+    const text = ownText ?? "No text";
     const last = items.at(-1);
     if (actorClass === "step") {
       if (last?.kind === "steps") {
@@ -212,10 +228,21 @@ export function readingEntries(
         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
       }
     } else {
-      const by = typeof actor === "string" ? readingActorDecision(edge.actorValues, actor, edge.actorValuesDeclared).by : null;
+      const declared: ReadingAuthor | null = actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
+      const by = typeof actor === "string" && edge.actorTarget === undefined
+        ? readingActorDecision(edge.actorValues, actor, edge.actorValuesDeclared).by
+        : declared;
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time && time.kind !== "calendar-date" ? { eventAt: time.dateTime } : {}), ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}) });
+      items.push({
+        by,
+        id: record.id,
+        kind: "message",
+        text,
+        ...(needsFileSummary ? { needsFileSummary: true as const } : {}),
+        ...(time && time.kind !== "calendar-date" ? { eventAt: time.dateTime } : {}),
+        ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}),
+      });
     }
   }
   return items;
@@ -249,7 +276,7 @@ const READING_LEAD = 12;
 
 export interface ReadingWindow<T> {
   records: T[];
-  /** The server cursor for the next page, when there is one. */
+  /** The server cursor in the order the page was read, when there is one. */
   nextCursor: string | null;
 
   /** The record to read around to go further back, when there is anything earlier. */
@@ -263,6 +290,8 @@ export interface ReadingWindow<T> {
   bound: string | null;
   /** With `found` false: true when the scan stopped at its limit with records left, which proves the record is further in. */
   far: boolean;
+  /** A page read backwards is displayed in reading order, and its cursor goes to earlier records. */
+  backwards?: { hasEarlier: boolean };
 }
 
 // A timestamp can hold more records than a page. Reads past the first stop here, so a pathological
@@ -271,8 +300,8 @@ const READING_SCAN_PAGES = 8;
 
 /**
  * One page of a parent's children, oldest first. Never the whole conversation: a page from the
- * start, a page after a server cursor, or a page around one child (a few before it, the rest from
- * it on). `size` caps every read.
+ * start or end, a page after a server cursor, or a page around one child (a few before it, the
+ * rest from it on). `size` caps every read.
  *
  * The server orders by the order field and then by record id, and a range filter can only bound the
  * order field, so a window around one child starts at the first record with its order value and
@@ -282,9 +311,15 @@ const READING_SCAN_PAGES = 8;
 export async function loadReadingWindow<T extends { id: string; data: Record<string, unknown> }>(args: {
   edge: ReadingEdge;
   parentKey: string;
-  query: (options: Parameters<ReadingQuery>[0]) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
+  query: (
+    options: Parameters<ReadingQuery>[0],
+    phase?: "past_blank",
+  ) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
   size?: number;
+  isBlankPage?: (rows: readonly T[]) => boolean;
+  onOptionalReadFailure?: (error: unknown) => void;
   cursor?: string;
+  backwards?: boolean;
   /** With `cursor`: the bound the cursor was issued under (the `bound` of the window before it). */
   bound?: string;
   around?: { id: string; orderValue: string | null };
@@ -365,16 +400,38 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     };
   }
 
-  // A cursor belongs to the query that issued it: after a window around one child, the same bound applies,
-  // the one the window carried, not one worked out again from a record that may have changed since.
+  // A continuation keeps its direction and the same bound, even after an empty visible page.
   const range = args.cursor && args.bound ? { [edge.orderField]: { gte: args.bound } } : undefined;
-  const page = await query({ cursor: args.cursor, filter, limit: size, order: "asc", ...(range ? { range } : {}) });
+  const options = { filter, limit: size, order: args.backwards ? "desc" as const : "asc" as const, ...(range ? { range } : {}) };
+  let page = await query({ ...options, cursor: args.cursor });
+  // A short conversation uses its original forward order, including undated rows.
+  const backwards = args.backwards && (args.cursor || page.has_more);
+  if (args.backwards && !backwards) {
+    // The descending read already established that the whole conversation fits.
+    page = await query({ ...options, order: "asc" });
+  }
+  for (let pages = 1; pages < READING_SCAN_PAGES; pages++) {
+    const cursor = page.has_more && page.next_cursor;
+    if (!cursor || !args.isBlankPage?.(page.data)) break;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: Each page supplies the next cursor.
+      const next = await query({ ...options, cursor }, "past_blank");
+      if (next.next_cursor === cursor) break;
+      page = next;
+    } catch (error) {
+      if (!args.onOptionalReadFailure) throw error;
+      args.onOptionalReadFailure(error);
+      // The last completed page still gives a place to resume the search.
+      break;
+    }
+  }
   return {
+    ...(backwards ? { backwards: { hasEarlier: page.has_more === true } } : {}),
     bound: range ? (args.bound ?? null) : null,
-    earlierId: args.cursor ? (page.data[0]?.id ?? null) : null,
+    earlierId: !backwards && args.cursor ? (page.data[0]?.id ?? null) : null,
     far: false,
     found: true,
     nextCursor: page.has_more ? (page.next_cursor ?? null) : null,
-    records: page.data,
+    records: backwards ? [...page.data].reverse() : page.data,
   };
 }

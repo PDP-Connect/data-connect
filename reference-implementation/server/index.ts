@@ -902,6 +902,7 @@ import { registerStreamingRoutes } from "./streaming/routes.ts";
 import { createRunTargetRegistry } from "./streaming/run-target-registry.ts";
 import { createStreamingSessionStore } from "./streaming/sessions.ts";
 import { buildLogger, createApp } from "./transport.ts";
+import { createEventLoopStallMonitor } from "./event-loop-stall-monitor.ts";
 import {
   createWebPushSubscriptionStore,
   fanoutPendingInteractionWebPush,
@@ -7568,6 +7569,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       }
       const started = (await controller.runNow(input.connectorId, {
         connectorInstanceId: input.connectorInstanceId,
+        continueHistory: true,
         ownerSubjectId: input.ownerSubjectId,
       })) as { run_id?: string } | undefined;
       if (typeof started?.run_id !== "string" || started.run_id.length === 0) {
@@ -10042,6 +10044,14 @@ async function startServerOwned(
   };
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = start.logger;
+  const stallMonitor = createEventLoopStallMonitor(details => logger.warn(details, "main thread stalled"));
+  owner.own("event loop stall monitor", stallMonitor.stop);
+  stallMonitor.start();
+  let listenersRemaining = 2;
+  const listenerClosed = () => {
+    listenersRemaining -= 1;
+    if (listenersRemaining === 0) stallMonitor.stop();
+  };
   const requestedAsPort = opts.asPort ?? AS_PORT;
   const requestedRsPort = opts.rsPort ?? RS_PORT;
   const ignoreAmbientPublicUrls =
@@ -10576,6 +10586,7 @@ async function startServerOwned(
   const connectionScopedRunEnvResolver =
     opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(dbPath, importBaseDir);
   const controller = createController({
+    beginRunObservation: () => stallMonitor.beginJob("connector sync"),
     webPush: { config: webPushConfig, store: webPushStore },
     dailySlotScope: SCHEDULER_SCOPE,
     ...(opts.onInteractionPending ? { onInteractionPending: opts.onInteractionPending } : {}),
@@ -10677,7 +10688,7 @@ async function startServerOwned(
   // armBrowserSurfaceLeaseSweepAfterBoot below for why start() is deferred
   // to the very end of this function.
   const browserSurfaceLeaseSweepTimer = createBrowserSurfaceLeaseSweepTimerFor(
-    controller,
+    { sweepBrowserSurfaceLeases: () => stallMonitor.runJob("browser lease sweep", () => controller.sweepBrowserSurfaceLeases()) },
     browserSurfaceControllerOptions,
     logger
   );
@@ -10750,13 +10761,13 @@ async function startServerOwned(
         "connector-maintenance sweep tick failed"
       );
     },
-    sweep: async () => {
+    sweep: () => stallMonitor.runJob("connector maintenance", async () => {
       await connectorMaintenanceSweep.run();
       await sweepExpiredPeople({
         importBaseDir,
         purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
       });
-    },
+    }),
   });
   // On its own timer: it works for most of a minute, and the maintenance sweep must not wait for it.
   const recordDerivedRepairSweep = createRecordDerivedRepairSweep();
@@ -10765,7 +10776,7 @@ async function startServerOwned(
     onSweepError: (err: unknown) => {
       logger.warn?.({ err: err instanceof Error ? err.message : String(err) }, "record column repair tick failed");
     },
-    sweep: recordDerivedRepairSweep.run,
+    sweep: () => stallMonitor.runJob("record order repair", recordDerivedRepairSweep.run),
   });
   function stopConnectorMaintenanceSweep() {
     connectorMaintenanceSweepTimer.stop();
@@ -10795,9 +10806,9 @@ async function startServerOwned(
           }
           postgresDerivedIndexMaintenanceInFlight = true;
           try {
-            const receipt = await runPostgresDerivedIndexMaintenance({
+            const receipt = await stallMonitor.runJob("index maintenance", () => runPostgresDerivedIndexMaintenance({
               window: postgresDerivedIndexMaintenanceWindow,
-            });
+            }));
             logger.info?.({ receipt }, "postgres derived-index maintenance completed");
           } finally {
             postgresDerivedIndexMaintenanceInFlight = false;
@@ -10840,10 +10851,10 @@ async function startServerOwned(
               "relationship-key index manifest check failed"
             );
           },
-          sweep: async () => {
+          sweep: () => stallMonitor.runJob("index maintenance", async () => {
             await postgresRelationKeyIndexMaintainer?.checkManifests();
             await sqliteRelationKeyIndexMaintainer?.checkManifests();
-          },
+          }),
         })
       : null;
   async function stopPostgresDerivedIndexMaintenance() {
@@ -11186,7 +11197,9 @@ async function startServerOwned(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const bindHost = reachabilityContract.bindHost;
 
+  stallMonitor.watchRequests(asApp.fastify);
   const asServer = await owner.openListener("as", () => asApp.listen(requestedAsPort, bindHost));
+  asServer.once("close", listenerClosed);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.asListenerBind);
   if (typeof (asApp as unknown as Record<string, unknown>).__pdppStreamingUpgradeHandler === "function") {
     asServer.on("upgrade", (req, socket, head) => {
@@ -11359,7 +11372,9 @@ async function startServerOwned(
     trustedMetadataHosts,
   } as unknown as ServerOpts);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsRouteRegistration);
+  stallMonitor.watchRequests(rsApp.fastify);
   const rsServer = await owner.openListener("rs", () => rsApp.listen(requestedRsPort, bindHost));
+  rsServer.once("close", listenerClosed);
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.rsListenerBind);
   const rsPort = (rsServer.address() as import("net").AddressInfo).port;
   // A shutdown that arrived during the bind stops the start here, before any further work on a listener that is closing.
@@ -11388,27 +11403,27 @@ async function startServerOwned(
   // chain for a large existing semantic corpus.
   const postgresSemanticHnswMaintenanceDone =
     storageBackend.backend === "postgres"
-      ? (opts.postgresSemanticHnswMaintenanceImpl ?? schedulePostgresSemanticHnswMaintenance)({
+      ? stallMonitor.runJob("index maintenance", () => (opts.postgresSemanticHnswMaintenanceImpl ?? schedulePostgresSemanticHnswMaintenance)({
           log: (message) => logger.info(message),
-        })
+        }))
       : Promise.resolve();
 
   // The run_history read indexes are built CONCURRENTLY after listen, never
   // in schema setup, so a large existing history never blocks writes or start-up.
   const postgresRunHistoryIndexMaintenanceDone =
     storageBackend.backend === "postgres"
-      ? (opts.postgresRunHistoryIndexMaintenanceImpl ?? schedulePostgresRunHistoryIndexMaintenance)({
+      ? stallMonitor.runJob("index maintenance", () => (opts.postgresRunHistoryIndexMaintenanceImpl ?? schedulePostgresRunHistoryIndexMaintenance)({
           log: (message) => logger.info(message),
-        })
+        }))
       : Promise.resolve();
 
   // History that an older version wrote is updated in batches after listen. Tracked with the pairwise work, because that
   // handle is what every way of closing this server waits for before it closes storage.
   const historyUpgradeDone = pairwiseShutdown.track(
-    upgradeHistoryTokenNames({
+    stallMonitor.runJob("history upgrade", () => upgradeHistoryTokenNames({
       log: { info: (message) => logger.info(message), warn: (message) => logger.warn(message) },
       signal: pairwiseShutdown.signal,
-    })
+    }))
   );
 
   // Record-attribution consistency check. Every owner surface enumerates
@@ -11419,9 +11434,9 @@ async function startServerOwned(
   // line, so nothing waits for it.
   const recordUpkeepScope = systemScope("look after every connection's records: find those without one, carry out approved deletions");
   const orphanedRecordCheckDone = pairwiseShutdown.track(
-    checkOrphanedRecords(recordUpkeepScope, logger, {
+    stallMonitor.runJob("record consistency check", () => checkOrphanedRecords(recordUpkeepScope, logger, {
       signal: pairwiseShutdown.signal,
-    })
+    }))
   );
 
   // Manifest reconciliation is optional maintenance, not a listener gate.
@@ -11430,7 +11445,7 @@ async function startServerOwned(
   // the previous declaration.
   // Then date the records an update renamed. This is the one start-up call, and it runs whether or not manifests are
   // reconciled: the desktop app reconciles no installs, and an install there may have stopped before it marked.
-  const manifestReconciliationDone = (
+  const manifestReconciliationDone = stallMonitor.runJob("manifest reconciliation", () => (
     nativeConfig?.nativeManifest
       ? Promise.resolve()
       : schedulePolyfillManifestReconciliation({
@@ -11442,7 +11457,7 @@ async function startServerOwned(
             ? {}
             : { reconcile: opts.reconcilePolyfillManifestsImpl }),
         })
-  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRunConnectorManifest));
+  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRunConnectorManifest)));
 
   // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
   const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone
@@ -11450,7 +11465,8 @@ async function startServerOwned(
     .then(() =>
       relationKeyIndexMaintenanceStopped || pairwiseShutdown.signal.aborted
         ? undefined
-        : Promise.all([postgresRelationKeyIndexMaintainer?.runAfterStart(), sqliteRelationKeyIndexMaintainer?.runAfterStart()])
+        : stallMonitor.runJob("index maintenance", () =>
+            Promise.all([postgresRelationKeyIndexMaintainer?.runAfterStart(), sqliteRelationKeyIndexMaintainer?.runAfterStart()]))
     )
     .then(
       () => undefined,
@@ -11558,7 +11574,7 @@ async function startServerOwned(
     schedulerSetInterval: opts.schedulerSetInterval,
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
-  }, buildControllerStaticSecretRunEnvResolver(connectionUploads(importBaseDir), true));
+  }, buildControllerStaticSecretRunEnvResolver(connectionUploads(importBaseDir), true), () => stallMonitor.beginJob("connector sync"));
   const startingScheduler = schedulerManager;
   owner.own("scheduler", () => startingScheduler.stop());
   await startingScheduler.start();
@@ -11577,13 +11593,13 @@ async function startServerOwned(
       })
     )
     .then((manifests) =>
-      scheduleRetrievalStartupBackfill({
+      stallMonitor.runJob("retrieval backfill", () => scheduleRetrievalStartupBackfill({
         generation: startupBackfillGeneration,
         logger,
         manifests,
         releaseOldWordsPasses,
         signal: startupBackfillAbortController.signal,
-      })
+      }))
     )
     .catch((err: unknown) => {
       // A post-listen maintenance discovery failure must not turn a healthy
@@ -11642,7 +11658,7 @@ async function startServerOwned(
   const startupSummaryEvidenceSweepDone = new Promise<void>((resolve) => {
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupSummaryEvidenceSweepToCompletion({
+      void stallMonitor.runJob("summary evidence sweep", () => runStartupSummaryEvidenceSweepToCompletion({
         maxDurationMs: STARTUP_SUMMARY_EVIDENCE_MAX_DURATION_MS,
         maxRounds: STARTUP_SUMMARY_EVIDENCE_MAX_RESUME_ROUNDS,
         onRound: (summary: SweepSummary, round: number) => {
@@ -11671,7 +11687,7 @@ async function startServerOwned(
               "startup summary-evidence observation stopped after the resume-round cap; the periodic maintenance sweep covers the remainder"
             );
           }
-        })
+        }))
         .catch((err) => {
           logger.warn({ err }, "startup summary-evidence observation failed; the next read will retry");
         })
@@ -11688,7 +11704,7 @@ async function startServerOwned(
   const startupRunHistoryActorBackfillDone = new Promise<void>((resolve) => {
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryActorBackfillToCompletion(systemScope("fill missing run actor types after startup"), {
+      void stallMonitor.runJob("run history backfill", () => runStartupRunHistoryActorBackfillToCompletion(systemScope("fill missing run actor types after startup"), {
         batchSize: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_BATCH_SIZE,
         maxRounds: STARTUP_RUN_HISTORY_ACTOR_BACKFILL_MAX_ROUNDS,
       })
@@ -11696,7 +11712,7 @@ async function startServerOwned(
           if (summary.filled > 0 || !summary.complete) {
             logger.info(summary, "startup run-history actor backfill observation");
           }
-        })
+        }))
         .catch((err) => {
           // Rows left NULL are treated as unknown provenance, which fails closed for
           // coverage; the next boot continues.
@@ -11708,7 +11724,7 @@ async function startServerOwned(
   const startupRunHistoryRowBackfillDone = new Promise<void>((resolve) => {
     setImmediate(() => {
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
-      void runStartupRunHistoryBackfillToCompletion({
+      void stallMonitor.runJob("run history backfill", () => runStartupRunHistoryBackfillToCompletion({
         batchSize: STARTUP_RUN_HISTORY_BACKFILL_BATCH_SIZE,
         maxDurationMs: STARTUP_RUN_HISTORY_BACKFILL_MAX_DURATION_MS,
         maxRounds: STARTUP_RUN_HISTORY_BACKFILL_MAX_ROUNDS,
@@ -11727,7 +11743,7 @@ async function startServerOwned(
               "startup run-history backfill stopped after the resume-round cap; the periodic sweep covers the remainder"
             );
           }
-        })
+        }))
         .catch((err) => {
           logger.warn({ err }, "startup run-history backfill failed; the periodic sweep will retry");
         })
@@ -11769,10 +11785,11 @@ async function startServerOwned(
   postgresDerivedIndexMaintenanceTimer?.start();
   relationKeyIndexManifestTimer?.stopWhenAllClosed([asServer, rsServer]);
   relationKeyIndexManifestTimer?.start();
+  const observeDelivery = () => stallMonitor.beginJob("client event delivery");
   const deliveryWorkerLeases =
     opts.startClientEventDeliveryWorker === false
       ? []
-      : [acquireDefaultDeliveryWorker(), acquireDefaultDeliveryWorker()];
+      : [acquireDefaultDeliveryWorker(observeDelivery), acquireDefaultDeliveryWorker(observeDelivery)];
   const stopClientEventDeliveryWorker = async (): Promise<void> => {
     await Promise.allSettled(clientEventEnqueueTasks);
     await Promise.all(deliveryWorkerLeases.map(({ release }) => release()));
@@ -11784,16 +11801,19 @@ async function startServerOwned(
       void lease.release();
     }
   }
-  const stopApplyingDeletions = startApplyingDeletions(recordUpkeepScope);
-  const stopBlobCleanup = startBlobCleanup((err) => logger.warn(describeErrorForLog(err), "file cleanup failed, will retry"));
+  const stopApplyingDeletions = startApplyingDeletions(recordUpkeepScope, () => stallMonitor.beginJob("approved deletions"));
+  const stopBlobCleanup = startBlobCleanup(
+    (err) => logger.warn(describeErrorForLog(err), "file cleanup failed, will retry"),
+    () => stallMonitor.beginJob("file cleanup"),
+  );
   rsServer.once("close", stopBlobCleanup);
   const manualImportCleanup = setInterval(
     () => {
-      Promise.all([
+      stallMonitor.runJob("file cleanup", () => Promise.all([
         cleanRetryableManualImportSets(systemScope("periodic sweep of retryable import sets"), importBaseDir),
         sweepManualUploadStaging(),
         sweepConnectionUploads(),
-      ]).catch((err) =>
+      ])).catch((err) =>
         logger.warn(describeErrorForLog(err), "manual upload cleanup failed")
       );
     },
@@ -11813,7 +11833,7 @@ async function startServerOwned(
   const reconcileInstalls = connectorInstallService.reconcileMissingInstalls;
   const startupConnectorInstallReconciliationDone = nativeConfig?.nativeManifest || !reconcileInstalls
     ? Promise.resolve()
-    : (async () => {
+    : stallMonitor.runJob("catalog updates", async () => {
         const generation = currentStorageGeneration();
         const stop = new AbortController();
         const abort = () => stop.abort();
@@ -11851,9 +11871,10 @@ async function startServerOwned(
             invalidateConnectorSummariesCache();
           }
         }
-      })();
+      });
   if (!nativeConfig?.nativeManifest) {
     const stopAutoUpdates = startConnectorAutoUpdates(connectorInstallService, {
+      beginRound: () => stallMonitor.beginJob("catalog updates"),
       onChanged: () => {
         invalidateConnectorSummariesCache();
         void schedulerManager?.refresh().catch((err) => {
@@ -11901,6 +11922,7 @@ async function startServerOwned(
   }
   return {
     abortStartupBackfill: (reason: unknown) => {
+      controller.stopHistoryContinuations();
       startupBackfillAbortController.abort(reason);
       pairwiseShutdown.abort(reason);
     },
@@ -12289,7 +12311,8 @@ export function createReferenceSchedulerManager({
   schedulerSetInterval?: ServerOpts["schedulerSetInterval"];
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
-}, resolveRunFileEnv?: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv) {
+}, resolveRunFileEnv?: import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv,
+  beginRunObservation?: () => () => void) {
 
   type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
   const directRunCancellations = new Map<string, ScheduledRun>();
@@ -12530,6 +12553,7 @@ export function createReferenceSchedulerManager({
         }) as RunManagedFn)
       : null;
     scheduler = createProductionScheduler({
+      ...(beginRunObservation && { beginRunObservation }),
       dailySlotScope: SCHEDULER_SCOPE,
       ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
       ...(schedulerSetInterval ? { setInterval: schedulerSetInterval } : {}),

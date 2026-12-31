@@ -12,12 +12,17 @@ const snapshot = 20;
 const relation = (foreign_key: string) => ({ cardinality: "has_one", stream: "topics", foreign_key });
 const manifest = JSON.stringify({ streams: [
   { name: "topics", schema: { properties: { caption: { x_pdpp_role: "primary-title" } } } },
-  { name: "remarks", relationships: [relation("topic_ref"), relation("also_ref")] },
+  { name: "participants", schema: { properties: { name: { x_pdpp_role: "primary-title" } } } },
+  {
+    name: "remarks",
+    schema: { properties: { actor_ref: { x_pdpp_role: "actor" } } },
+    relationships: [relation("topic_ref"), relation("also_ref"), { ...relation("actor_ref"), stream: "participants" }],
+  },
   { name: "comments", relationships: [relation("owner_topic")] },
   { name: "messages" },
 ] });
 const inputs = [
-  ["a", "remarks", "r", { topic_ref: "t", also_ref: "t" }],
+  ["a", "remarks", "r", { topic_ref: "t", also_ref: "t", actor_ref: "xy" }],
   ["a", "comments", "c", { owner_topic: "t" }],
   ["a", "messages", "m", { topic_ref: "t" }],
   ["b", "remarks", "b-r", { topic_ref: "t" }],
@@ -28,6 +33,7 @@ const entries = inputs.map(([connector_instance_id, stream, record_key, data]) =
   object: "timeline_record" as const, emitted_at: "", semantic_time: "",
 }));
 const stored = [
+  [8, "a", "participants", "xy", { name: "Sender is not the parent" }, false],
   [9, "a", "topics", "t", { caption: "Owned topic" }, false],
   [10, ...inputs[0], false],
   [11, ...inputs[1], false],

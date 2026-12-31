@@ -44,6 +44,7 @@ export const ownersOfSources = ownersOfSourceIds;
 export function startConnectorAutoUpdates(
   service: ConnectorInstallService,
   options: {
+    readonly beginRound?: () => () => void;
     readonly onChanged?: () => void;
     readonly onError?: (error: unknown) => void;
     readonly onInstallFailed?: (update: string, error: unknown) => void;
@@ -75,16 +76,19 @@ export function startConnectorAutoUpdates(
   const round = async (): Promise<void> => {
     if (running) return;
     running = true;
+    const done = options.beginRound?.();
     try {
       await updater.runOnce();
     } catch (error) {
       options.onError?.(error);
     } finally {
+      done?.();
       running = false;
     }
   };
   // A swap a stopped process left half done is settled at start, not five minutes later.
-  void reconcile().then(() => options.onChanged?.(), (error) => options.onError?.(error));
+  const doneReconciling = options.beginRound?.();
+  void reconcile().then(() => options.onChanged?.(), (error) => options.onError?.(error)).finally(doneReconciling);
   const first = setTimeout(() => void round(), FIRST_ROUND_DELAY_MS);
   const every = setInterval(() => void round(), ROUND_INTERVAL_MS);
   first.unref();

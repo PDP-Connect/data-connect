@@ -288,6 +288,7 @@ export interface MountRefConnectorsContext {
     connectorId: string,
     options: {
       connectorInstanceId?: string | null;
+      continueHistory?: boolean;
       force?: boolean;
       fullRefresh?: boolean;
       standaloneImport?: boolean;
@@ -1028,6 +1029,7 @@ async function executeRunNow(
   try {
     started = await ctx.runNow(namespace.connectorId, {
       connectorInstanceId: namespace.connectorInstanceId,
+      continueHistory: true,
       force: audit.force,
       fullRefresh,
       ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),

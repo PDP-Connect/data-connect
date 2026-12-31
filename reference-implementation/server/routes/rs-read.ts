@@ -30,6 +30,7 @@
 import { Readable } from "node:stream";
 import { streamBlob } from "../stores/blob-pieces.ts";
 import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL, SKIP_FRESHNESS_HEADER } from "../browse-content.ts";
+import { RECORD_LIST_DEADLINE } from "../record-query-helpers.ts";
 import { bearerToken } from "../../lib/bearer-token.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
@@ -2998,9 +2999,10 @@ function buildRecordsListDeps(
     sourceDescriptor: SourceDescriptorLike | null;
     rawView: unknown;
     version: unknown;
+    recordKeys: readonly string[] | null;
   }
 ): Record<string, unknown> {
-  const { manifest, storageBinding, sourceDescriptor } = refs;
+  const { manifest, storageBinding, sourceDescriptor, recordKeys } = refs;
   return {
     decorateRecord: (record: unknown) => ctx.decorateRecordBlobRefs(record),
     getGrant: () => tokenInfo.grant || { streams: [] },
@@ -3022,7 +3024,14 @@ function buildRecordsListDeps(
         : undefined;
       const context = recordListCursorContext(tokenInfo, grant, stream, params, bindings,
         m.streams?.find((entry) => entry.name === stream), sourceDescriptor, refs.rawView, refs.version);
-      return readBoundRecordsPage(context, params, ctx.clientEventTokenKey, (internal) => ctx.queryRecordsAcrossBindings(bindings, stream, grant, internal, m, {
+      // The console names one connection and a bounded set of exact keys. Reuse the owner list's existing
+      // resource constraint in both storage engines. There is no continuation for this read.
+      const scopedGrant = recordKeys && grant ? {
+        ...grant,
+        streams: grant.streams?.map(entry => entry.name === stream ? { ...entry, resources: recordKeys } : entry) ?? [],
+      } : grant;
+      const listParams = recordKeys ? { ...params, count: "none", limit: String(recordKeys.length) } : params;
+      return readBoundRecordsPage(context, listParams, ctx.clientEventTokenKey, (internal) => ctx.queryRecordsAcrossBindings(bindings, stream, scopedGrant, internal, m, {
         connectionHandles:
           tokenInfo.pdpp_token_kind === "owner"
             ? ownerConnectionReadHandles(tokenInfo)
@@ -3087,6 +3096,26 @@ function consoleHeader(req: RouteRequest, header: string): string | null {
     typeof value === "string" ? value : null;
 }
 
+/** An optional console read can name a small set of stored keys from exactly one connection. */
+function consoleRecordKeys(req: RouteRequest): readonly string[] | null {
+  const header = consoleHeader(req, "x-dc-record-list-keys");
+  if (header === null) return null;
+  const { connection_id, changes_since, cursor, expand, expand_limit, window } = req.query;
+  if (header.length <= 4096 && typeof connection_id === "string" && connection_id.trim() &&
+    changes_since === undefined && cursor === undefined && expand === undefined && expand_limit === undefined && window === undefined) {
+    try {
+      const keys: unknown = JSON.parse(decodeURIComponent(header));
+      if (Array.isArray(keys) && keys.length > 0 && keys.length <= 40 &&
+        keys.every((key): key is string => typeof key === "string" && key.trim().length > 0)) {
+        return [...new Set(keys)];
+      }
+    } catch {
+      // The list refuses malformed keys rather than returning an unfiltered page.
+    }
+  }
+  throw Object.assign(new Error("A record key list requires up to 40 keys and one connection"), { code: "invalid_request" });
+}
+
 export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void {
   app.get(
     "/v1/streams/:stream/records",
@@ -3133,8 +3162,11 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         ctx.setReferenceTraceId(res, traceId);
 
         const browseText = consoleAsks(req, BROWSE_TEXT_HEADER);
+        const budgetHeader = consoleHeader(req, "x-dc-record-list-budget-ms");
+        const budgetMs = budgetHeader && /^[1-9][0-9]{0,3}$/.test(budgetHeader) ? Number(budgetHeader) : 0;
         const requestParams = {
           ...req.query,
+          ...(budgetMs > 0 && { [RECORD_LIST_DEADLINE]: performance.now() + Math.min(budgetMs, 1_000) }),
           ...(browseText && { [BROWSE_TEXT_INTERNAL]: true }),
           ...(browseText && req.headers[BROWSE_PLACEMENT_HEADER] === "1" && { [BROWSE_PLACEMENT_INTERNAL]: true }),
         } as Record<string, unknown>;
@@ -3203,6 +3235,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           storageBinding,
           rawView,
           version: req.headers["pdpp-version"],
+          recordKeys: consoleRecordKeys(req),
         });
 
         let result: Awaited<ReturnType<typeof executeRecordsList>>;

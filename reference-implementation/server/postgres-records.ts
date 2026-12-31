@@ -12,7 +12,7 @@
  */
 
 import type { StagedBlob } from "./stores/blob-pieces.ts";
-import { frozenSortField, orderedByGrant, usesRecordKeyOrder } from "./record-query-helpers.ts";
+import { frozenSortField, orderedByGrant, RECORD_LIST_DEADLINE, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
@@ -295,6 +295,7 @@ interface ResolvedSort {
 }
 
 interface QueryRequestParams extends Record<string, unknown> {
+  [RECORD_LIST_DEADLINE]?: number;
   changes_since?: string;
   connection_id?: string;
   connector_instance_id?: string;
@@ -1546,18 +1547,21 @@ function unindexedListTimeoutMs(): number {
 }
 
 /** A client whose statements may take `limitMs` together; the one that passes it is cancelled. */
-function withinTimeLimit(client: PgClient, limitMs: number): PgClient {
-  const endsAt = performance.now() + limitMs;
+function withinTimeLimit(client: PgClient, endsAt: number, timedOut: (cause?: unknown) => Error): PgClient {
   return {
     query: async (sql: string, params?: unknown[]) => {
       const left = Math.ceil(endsAt - performance.now());
-      if (left <= 0) throw listTookTooLong();
+      if (left <= 0) throw timedOut();
       await client.query(`SET LOCAL statement_timeout = ${left}`);
       return await client.query(sql, params).catch((error: unknown) => {
-        throw asPostgresStatementTimeoutError(error) ? listTookTooLong(error) : error;
+        throw asPostgresStatementTimeoutError(error) ? timedOut(error) : error;
       });
     },
   } as PgClient;
+}
+
+function optionalListTookTooLong(cause?: unknown): Error {
+  return Object.assign(new Error("This record list took too long to read", { cause }), { code: "record_list_timeout" });
 }
 
 function orderChanged(): PgQueryError {
@@ -3415,7 +3419,12 @@ async function queryPostgresRecordPage({
   // takes several batch reads, and a write committed between two of them could
   // otherwise skip or repeat a row, or make the count disagree with the page.
   const { countOutcome, rows, windowOutcome } = await withPostgresSnapshotRead(async (snapshot) => {
-    const client = sortsRecords ? withinTimeLimit(snapshot, unindexedListTimeoutMs()) : snapshot;
+    const consoleDeadline = requestParams[RECORD_LIST_DEADLINE];
+    const sortDeadline = sortsRecords ? performance.now() + unindexedListTimeoutMs() : Infinity;
+    const deadline = Math.min(consoleDeadline ?? Infinity, sortDeadline);
+    const client = Number.isFinite(deadline)
+      ? withinTimeLimit(snapshot, deadline, deadline === consoleDeadline ? optionalListTookTooLong : listTookTooLong)
+      : snapshot;
     const pageRows = await readPageRows(client);
     const counted =
       clientFilter && (wantsCount || wantsWindow)

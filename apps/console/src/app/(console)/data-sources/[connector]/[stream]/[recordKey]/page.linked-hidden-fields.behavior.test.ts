@@ -109,7 +109,9 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
     },
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
     queryRecords: async (_c: string, stream: string, options: { filter?: Record<string, string>; order?: "asc" | "desc" }) => {
-      const rows = stream === "notes" ? notes.filter((note) => note.data.thread_id === options.filter?.thread_id) : [];
+      const rows = stream === "notes"
+        ? notes.filter((note) => note.data.thread_id === options.filter?.thread_id)
+        : stream === "entries" && options.filter?.account_id === account.id ? [entry] : [];
       return { data: options.order === "desc" ? [...rows].reverse() : rows, has_more: false, object: "list", warnings: [] };
     },
   },

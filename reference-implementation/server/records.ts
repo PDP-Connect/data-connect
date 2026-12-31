@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { frozenSortField, orderedByGrant, usesRecordKeyOrder } from "./record-query-helpers.ts";
+import { frozenSortField, orderedByGrant, RECORD_LIST_DEADLINE, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
@@ -193,7 +193,8 @@ import {
   parseDateValue as parseInstantValue,
   parseTimeBound,
 } from "./record-filters.ts";
-import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
+import { relationKeyIndexName, sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
+import { readSqliteRelationKeyIndexStatuses } from "./sqlite-relation-key-indexes.ts";
 import {
   applyRetainedSizeDeltaWithin,
   lockConnectionRowPostgres,
@@ -466,7 +467,12 @@ interface VisibleRecordRow {
   record_key: string;
   sortPosition: Required<LogicalPosition>;
 }
+interface SqliteOptionalRead {
+  deadline: number;
+  exact?: { field: string; index: string; value: string };
+}
 interface FetchVisibleRecordsArgs {
+  optionalRead?: SqliteOptionalRead;
   browsePlacement?: boolean;
   browseText?: boolean;
   compiledFilters?: readonly CompiledFilter[];
@@ -4902,10 +4908,42 @@ function newestPasses(
 
 let loggedUnusableNewestIndex = false;
 
+function recordListDeadline(params: RequestParams): number | undefined {
+  const deadline: unknown = Reflect.get(params, RECORD_LIST_DEADLINE);
+  return typeof deadline === "number" ? deadline : undefined;
+}
+
+function checkRecordListDeadline(deadline?: number): void {
+  if (deadline !== undefined && performance.now() >= deadline) {
+    throw codedError("This record list took too long to read", "record_list_timeout");
+  }
+}
+
+function unboundedOptionalList(): Error {
+  return codedError("This optional record list could not be read within its budget", "record_list_timeout");
+}
+
+const SQLITE_OPTIONAL_MATCH_LIMIT = 64;
+
+function sqliteOptionalRead(
+  deadline: number, effective: EffectiveReadScope, filters: readonly CompiledFilter[], stream: ManifestStream,
+): SqliteOptionalRead {
+  checkRecordListDeadline(deadline);
+  // The connection, stream and stored key form a unique SQLite index.
+  if (effective.resources?.length && effective.resources.length <= 40) return { deadline };
+  const filter = filters.find(candidate => candidate.kind === "exact" && stream.schema?.properties?.[candidate.field]?.type === "string");
+  if (filter?.kind === "exact") {
+    const index = relationKeyIndexName(filter.field);
+    const [found] = readSqliteRelationKeyIndexStatuses(getDb(), [{ field: filter.field, name: index }]);
+    if (found?.state === "ok") return { deadline, exact: { field: filter.field, index, value: filter.value } };
+  }
+  throw unboundedOptionalList();
+}
+
 function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const { browsePlacement, connectorInstanceId, keyOrder, manifestStream, stream } = args;
   const field = manifestStream?.cursor_field;
-  if (field && !(browsePlacement || keyOrder) && cursorFieldIsInstant(manifestStream)) {
+  if (field && !(args.optionalRead || browsePlacement || keyOrder) && cursorFieldIsInstant(manifestStream)) {
     const list = { connectorInstanceId, field, stream };
     const index = findNewestIndex(getDb(), list);
     if (index) {
@@ -4932,7 +4970,7 @@ function fetchVisibleRecordRowsPaginated(
 ): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
-    manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false,
+    manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false, optionalRead,
   } = args;
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
@@ -4942,6 +4980,7 @@ function fetchVisibleRecordRowsPaginated(
   // sort by the cursor field, so it never needs the fallback.
   const sqlSupport = classifyCursorFieldSqlSupport(manifestStream);
   if (!(keyOrder || browsePlacement || sqlSupport.supported)) {
+    if (optionalRead) throw unboundedOptionalList();
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
       browseText: browseText === true,
@@ -4962,6 +5001,23 @@ function fetchVisibleRecordRowsPaginated(
     ? undefined
     : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order, keyOrder);
   const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective, newest?.list);
+  const exact = optionalRead?.exact;
+  const index = exact?.index ?? newest?.name;
+  // The route has already resolved the authorized connection. Both reads use the same indexed table and connection key.
+  const selectRecordRows = (columns: string, predicates: string) =>
+    `SELECT ${columns} FROM records${index ? ` INDEXED BY ${index}` : ""} WHERE ${predicates}`;
+  if (exact) {
+    const match = `${sqliteRecordJsonTextExpression(exact.field)} = ?`;
+    // Count a bounded index prefix before sorting, including deleted rows to bound the work of the probe itself.
+    checkRecordListDeadline(optionalRead.deadline);
+    const probe = selectRecordRows("1", `connector_instance_id = ? AND stream = ? AND ${match}`);
+    const row = getDb().prepare(`SELECT count(*) AS n FROM (${probe} LIMIT ?)`)
+      .get(connectorInstanceId, stream, exact.value, SQLITE_OPTIONAL_MATCH_LIMIT + 1) as { n: number };
+    checkRecordListDeadline(optionalRead.deadline);
+    if (row.n > SQLITE_OPTIONAL_MATCH_LIMIT) throw unboundedOptionalList();
+    whereParts.push(match);
+    whereBinds.push(exact.value);
+  }
   const passes: SqlitePagePass[] = paginated
     ? [{
         orderByParts: paginated.orderByParts,
@@ -4995,7 +5051,8 @@ function fetchVisibleRecordRowsPaginated(
   for (const pass of passes) {
     const columns = pass.selectParts.join(", ");
     const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
-    const visible = `SELECT ${columns}${sortAt} FROM records${newest ? ` INDEXED BY ${newest.name}` : ""} WHERE ${whereParts.join(" AND ")}`;
+    checkRecordListDeadline(optionalRead?.deadline);
+    const visible = selectRecordRows(`${columns}${sortAt}`, whereParts.join(" AND "));
     // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
     const sql = `
       ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
@@ -5010,6 +5067,7 @@ function fetchVisibleRecordRowsPaginated(
     for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow & { has_event_time?: number; placement_at?: string | null }>(
       sql, [...whereBinds, ...pass.seekBinds, sqlLimit]
     )) {
+      checkRecordListDeadline(optionalRead?.deadline);
       scanned += 1;
       const rawData = parseStoredRecordData(row.record_json);
       if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
@@ -5776,8 +5834,11 @@ async function buildPagedRecordsPage({
     if (browsePlacement) requireCursorPlacement(paginationCursor, "placed");
     else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
   }
+  const deadline = recordListDeadline(requestParams);
+  const optionalRead = deadline === undefined ? undefined : sqliteOptionalRead(deadline, effective, compiledFilters, manifestStream);
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordPage({
+    ...(optionalRead && { optionalRead }),
     browsePlacement,
     browseText: browseTextRequested(requestParams),
     compiledFilters,
@@ -5794,6 +5855,7 @@ async function buildPagedRecordsPage({
     order,
     stream,
   });
+  checkRecordListDeadline(deadline);
   const effectivePageRows = pagedRows.map((row) => ({
     ...row,
     responseRecord: buildResponseRecord(stream, row, effective, recordIdentity),
@@ -5824,6 +5886,7 @@ async function buildPagedRecordsPage({
     response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined, keyOrder);
   }
 
+  checkRecordListDeadline(deadline);
   const countOutcome = computeGradedRecordCount({
     compiledFilters,
     connectorInstanceId,
@@ -6009,6 +6072,7 @@ export async function queryRecords(
   manifest: ReadManifest | null = null,
   oneSortField?: ReadonlySet<string>
 ): Promise<ListResponse> {
+  checkRecordListDeadline(recordListDeadline(requestParams));
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   if (isChangesRequest(requestParams)) {
     return queryChangesOfOneConnection(storageTarget, stream, grant, requestParams, manifest);
@@ -9117,6 +9181,10 @@ export async function queryRecordsAcrossBindings(
     applyExtraWarningsToSingleResponse(single, extraWarnings);
     return single;
   }
+
+  const deadline = recordListDeadline(requestParams);
+  checkRecordListDeadline(deadline);
+  if (deadline !== undefined && !isPostgresStorageBackend()) throw unboundedOptionalList();
 
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);

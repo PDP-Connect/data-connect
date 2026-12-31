@@ -5,12 +5,12 @@
  * Builds the "Try again" link on the record page's plain retry surface
  * ("Can't open this right now."). The person pressed Try again to return to the
  * same place they were reading, so the link carries the reading position the
- * page arrived with — `technical`, `around`, `cursor`, `from`, `own` — and
+ * page arrived with — `technical`, `around`, `cursor`, `from`, `own`, `start` and `before` — and
  * nothing else. Keys are kept only when present, URL-encoded, and in this
  * stable order.
  */
 
-const RETRY_QUERY_KEYS = ["technical", "around", "cursor", "from", "own"] as const;
+const RETRY_QUERY_KEYS = ["technical", "around", "cursor", "from", "own", "start", "before"] as const;
 
 type ReadingQueryKey = (typeof RETRY_QUERY_KEYS)[number];
 export type RecordRetryQuery = Partial<Record<ReadingQueryKey, string | string[]>>;

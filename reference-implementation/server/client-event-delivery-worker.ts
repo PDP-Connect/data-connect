@@ -206,6 +206,7 @@ export const defaultHttpTransport = async (
 };
 
 export interface DeliveryWorkerOptions {
+  readonly beginTick?: () => () => void;
   readonly afterClaimForTest?: () => Promise<void>;
   readonly beforeSendForTest?: () => Promise<void>;
   readonly beforeSubscriptionTransitionForTest?: () => Promise<void>;
@@ -367,6 +368,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
     inFlightDone = new Promise<void>((resolve) => {
       finishInFlight = resolve;
     });
+    const done = opts.beginTick?.();
     try {
       const due = await listDueQueue(new Date(nowMs()).toISOString());
       const outcomes: DeliveryOutcome[] = [];
@@ -387,6 +389,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       }
       return { attempted: outcomes.length, outcomes };
     } finally {
+      done?.();
       inFlight = false;
       finishInFlight();
     }
@@ -422,10 +425,16 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
 
 let defaultWorker: DeliveryWorker | null = null;
 let defaultWorkerLeaseCount = 0;
+const defaultTickObservers = new Map<() => () => void, number>();
 
 export function getDefaultDeliveryWorker(): DeliveryWorker {
   if (!defaultWorker) {
-    defaultWorker = createDeliveryWorker();
+    defaultWorker = createDeliveryWorker({
+      beginTick() {
+        const ends = [...defaultTickObservers.keys()].map(begin => begin());
+        return () => ends.forEach(end => end());
+      },
+    });
   }
   return defaultWorker;
 }
@@ -435,8 +444,9 @@ export interface DefaultDeliveryWorkerLease {
   readonly worker: DeliveryWorker;
 }
 
-export function acquireDefaultDeliveryWorker(): DefaultDeliveryWorkerLease {
+export function acquireDefaultDeliveryWorker(beginTick?: () => () => void): DefaultDeliveryWorkerLease {
   const worker = getDefaultDeliveryWorker();
+  if (beginTick) defaultTickObservers.set(beginTick, (defaultTickObservers.get(beginTick) ?? 0) + 1);
   defaultWorkerLeaseCount += 1;
   worker.start();
   let released = false;
@@ -447,6 +457,11 @@ export function acquireDefaultDeliveryWorker(): DefaultDeliveryWorkerLease {
         return releaseDone;
       }
       released = true;
+      if (beginTick) {
+        const leases = defaultTickObservers.get(beginTick) ?? 0;
+        if (leases <= 1) defaultTickObservers.delete(beginTick);
+        else defaultTickObservers.set(beginTick, leases - 1);
+      }
       defaultWorkerLeaseCount -= 1;
       if (defaultWorkerLeaseCount === 0) {
         releaseDone = worker.stop();

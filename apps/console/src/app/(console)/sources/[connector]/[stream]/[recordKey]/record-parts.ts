@@ -11,7 +11,9 @@ import type {
 
 import type { ReadingStream } from "../../../lib/reading-view.ts";
 
-/** Discovery chooses requests; only the server's expansion authority may return child data. */
+export const RECORD_PART_PREVIEW_LIMIT = 5;
+
+/** Discovery selects the declared parts this page may preview. */
 export function partExpansionNames(
 	streams: readonly FeedStream[],
 	capabilities: ExpandCapability[],
@@ -28,6 +30,25 @@ export function partExpansionNames(
 				),
 		)
 		.map((capability) => capability.name);
+}
+
+/** When a child has a time order, the page can read its newest parts using the same filter as its full list. */
+export function orderedRecordParts(
+	capabilities: readonly ExpandCapability[],
+	metadata: Readonly<Record<string, StreamMetadata | null>>,
+) {
+	const ordered = new Map<string, { stream: string; foreignKey: string }>();
+	for (const capability of capabilities) {
+		const stream = capability.target_stream ?? capability.stream;
+		const foreignKey = capability.child_parent_key_field ?? capability.foreign_key;
+		if (!(capability.cardinality === "has_many" && stream && foreignKey)) continue;
+		const child = metadata[stream];
+		if (!child || child.field_capabilities?.[foreignKey]?.granted !== true) continue;
+		const hasTimeOrder = [child.cursor_field, child.consent_time_field].some(field => typeof field === "string" && field.length > 0) ||
+			Object.values(child.field_capabilities).some(field => field.role === "event-time" && isFieldGranted(field));
+		if (hasTimeOrder) ordered.set(capability.name, { stream, foreignKey });
+	}
+	return ordered;
 }
 
 /** An optional expansion must never turn a readable record into an error page. */
@@ -98,10 +119,10 @@ export function presentRecordParts(
 		return {
 			...link,
 			texts,
-			rows: rows.slice(0, 5),
+			rows: rows.slice(0, RECORD_PART_PREVIEW_LIMIT),
 			fallback: !policy || !value || (!records.length && (Boolean(list?.has_more) || total > 0)),
 			allLabel:
-				rows.length > 5 || list?.has_more
+				rows.length > RECORD_PART_PREVIEW_LIMIT || list?.has_more
 					? link.fullListLabel ?? (list?.has_more && list.total === undefined ? "All" : `All ${total}`)
 					: null,
 		};

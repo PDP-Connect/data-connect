@@ -85,14 +85,4 @@ export const LOCAL_COLLECTOR_DEFINITIONS: readonly LocalCollectorDefinition[] = 
     streams: ["photos"],
     time_scopable_streams: ["photos"],
   },
-  {
-    connector_id: "google-messages",
-    entry: "google-messages",
-    bindings: {
-      "filesystem": { required: true },
-    },
-    protocol_capabilities: [],
-    streams: ["messages"],
-    time_scopable_streams: ["messages"],
-  },
 ]);

@@ -1826,6 +1826,7 @@
 			"AS GET /owner/session"
 		],
 		"console route POST /connect/browser-session/:connectorId/launch/start": [
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment",

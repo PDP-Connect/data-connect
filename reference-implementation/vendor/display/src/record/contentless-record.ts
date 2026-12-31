@@ -32,26 +32,48 @@ export function ownRecordContentFields(stream: unknown): readonly string[] {
   return [...content];
 }
 
+/** A child-declared relationship has no expansion name on its parent. */
+interface ReadableChildRelationship {
+  readonly name: string | null;
+  readonly stream: string;
+  readonly foreignKey: string;
+}
+
+function relationships(stream: Record<string, unknown>): readonly Record<string, unknown>[] {
+  return Array.isArray(stream.relationships) ? stream.relationships.map(object) : [];
+}
+
+function readableForeignKey(child: unknown, foreignKey: string): boolean {
+  return Object.hasOwn(object(object(object(child).schema).properties), foreignKey) &&
+    ownRecordContentFields(child).length > 0;
+}
+
 /**
- * The streams whose records are readable children of `stream`. A relationship names children only when its
- * foreign key is a property of the target stream (message_attachments.message_id); a foreign key on the
- * declaring stream is a link up to a parent (messages.conversation_id) and never counts. A target counts
- * when it declares at least one content field. Where both streams carry the key, the target counts: when
- * the app cannot prove a record has nothing to read, it is shown.
+ * A readable child carries the foreign key and has content fields of its own.
+ * Either the parent names a child stream or the child declares a has_one link
+ * to the parent. A self-reference cannot supply children for this rule.
  */
-export function readableChildRelationships(stream: unknown, streams: readonly unknown[]): readonly { name: string; stream: string; foreignKey: string }[] {
-  const declaring = object(stream);
-  const relationships = Array.isArray(declaring.relationships) ? declaring.relationships : [];
-  const found: { name: string; stream: string; foreignKey: string }[] = [];
-  for (const raw of relationships) {
-    const relationship = object(raw);
-    const targetName = relationship.stream;
-    const foreignKey = relationship.foreign_key;
-    if (typeof targetName !== "string" || typeof foreignKey !== "string" || targetName === declaring.name) continue;
+export function readableChildRelationships(stream: unknown, streams: readonly unknown[]): readonly ReadableChildRelationship[] {
+  const parent = object(stream);
+  const parentName = parent.name;
+  const found: ReadableChildRelationship[] = [];
+  for (const relation of relationships(parent)) {
+    const { stream: targetName, foreign_key: foreignKey } = relation;
+    if (typeof targetName !== "string" || typeof foreignKey !== "string" || targetName === parentName) continue;
     const target = streams.find((candidate) => object(candidate).name === targetName);
-    if (!target || !Object.hasOwn(object(object(object(target).schema).properties), foreignKey)) continue;
-    if (ownRecordContentFields(target).length === 0) continue;
-    found.push({ foreignKey, name: typeof relationship.name === "string" ? relationship.name : targetName, stream: targetName });
+    if (!readableForeignKey(target, foreignKey)) continue;
+    found.push({ foreignKey, name: typeof relation.name === "string" ? relation.name : targetName, stream: targetName });
+  }
+  if (typeof parentName !== "string") return found;
+  for (const child of streams.map(object)) {
+    const childName = child.name;
+    if (typeof childName !== "string" || childName === parentName) continue;
+    for (const relation of relationships(child)) {
+      const foreignKey = relation.foreign_key;
+      if (relation.cardinality !== "has_one" || relation.stream !== parentName || typeof foreignKey !== "string") continue;
+      if (!readableForeignKey(child, foreignKey) || found.some((edge) => edge.stream === childName && edge.foreignKey === foreignKey)) continue;
+      found.push({ foreignKey, name: null, stream: childName });
+    }
   }
   return found;
 }
@@ -62,6 +84,21 @@ export function readableChildRelationships(stream: unknown, streams: readonly un
  */
 export function declaredRecordContentFields(stream: unknown, streams: readonly unknown[]): readonly string[] {
   return readableChildRelationships(stream, streams).length > 0 ? [] : ownRecordContentFields(stream);
+}
+
+function hasActor(stream: unknown): boolean {
+  return Object.values(object(object(object(stream).schema).properties)).some((field) => parseFieldRole(object(field).x_pdpp_role) === "actor");
+}
+
+/**
+ * The fields that decide whether a list may say "No text" about a record. A session or conversation has no author
+ * while its children have one: it is a header for them, and a missing title says nothing about its text. A message
+ * stays judged by its own fields even when it can carry files.
+ */
+export function judgedRecordTextFields(stream: unknown, streams: readonly unknown[]): readonly string[] {
+  const header = !hasActor(stream) && readableChildRelationships(stream, streams).some((edge) =>
+    hasActor(streams.find((candidate) => object(candidate).name === edge.stream)));
+  return header ? [] : ownRecordContentFields(stream);
 }
 
 /** Numbers (including zero), true, and nonempty containers convey information. */
@@ -80,9 +117,9 @@ export function isContentlessRecord(stream: unknown, streams: readonly unknown[]
   });
 }
 
-/** Whether the record has a value in any of its stream's own content fields; undefined when the stream declares none. */
-export function hasOwnRecordContent(stream: unknown, data: Record<string, unknown>): boolean | undefined {
-  const fields = ownRecordContentFields(stream);
+/** Whether the record has a value in any field it is judged by; undefined when its stream has none. */
+export function hasOwnRecordContent(stream: unknown, streams: readonly unknown[], data: Record<string, unknown>): boolean | undefined {
+  const fields = judgedRecordTextFields(stream, streams);
   if (fields.length === 0) return undefined;
   return fields.some((field) => Object.hasOwn(data, field) && hasRecordContentValue(data[field]));
 }

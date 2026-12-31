@@ -5,6 +5,9 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import type { ExploreTimelineDependencies } from "../operations/rs-explore-timeline/index.ts";
+import { BROWSE_TEXT_INTERNAL } from "../server/browse-content.ts";
+import { queryRecords } from "../server/records.ts";
 import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
 import { bucketStartMsInZone, orderedBucketStarts } from "../operations/rs-explore-record-buckets/zone.ts";
 import { buildPostgresExploreRecordBucketsDeps, buildPostgresExploreTimelineDeps, buildSqliteExploreRecordBucketsDeps, buildSqliteExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
@@ -12,6 +15,44 @@ import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import Database from "./helpers/sqlite-driver.ts";
+
+const sessionStreams = [
+  { name: "sessions", primary_key: ["id"], schema: { properties: { id: { type: "string" }, title: { x_pdpp_role: "primary-title" } } } },
+  { name: "items", primary_key: ["id"], schema: { properties: { id: { type: "string" }, text: { x_pdpp_role: "primary-title" }, session_id: { type: "string" } } },
+    relationships: [{ name: "session", stream: "sessions", cardinality: "has_one", foreign_key: "session_id" }] },
+];
+const sessionRows = [
+  ["sessions", "untitled", { id: "untitled", title: null }],
+  ["sessions", "empty", { id: "empty", title: null }],
+  ["items", "message", { id: "message", session_id: "untitled", text: "A message" }],
+  ["items", "blank", { id: "blank", session_id: "untitled", text: "  " }],
+] as const;
+
+async function assertChildDeclaredBrowsing(deps: ExploreTimelineDependencies) {
+  await deps.listPartitions({});
+  const anchor = await deps.fetchSnapshotAnchor();
+  assert.ok(anchor);
+  const rows = await deps.fetchPartitionPage({
+    afterPosition: null, connectorId: "owner-connection", limit: 3, snapshotSeq: anchor.snapshotSeq, stream: "sessions",
+  });
+  assert.deepEqual(rows.rows.map(({ recordKey }) => recordKey).sort(), ["empty", "untitled"]);
+  assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0, streams: ["sessions"] }), 2);
+  const wordCandidates = await deps.fetchPartitionPage({
+    afterPosition: null, connectorId: "owner-connection", limit: 3, snapshotSeq: anchor.snapshotSeq, stream: "items",
+    recordKeys: ["blank", "message"],
+  });
+  assert.deepEqual(wordCandidates.rows.map(({ recordKey }) => recordKey), ["message"]);
+
+  const list = await queryRecords(
+    { connector_id: "source", connector_instance_id: "owner-connection" },
+    "sessions",
+    { streams: [{ name: "sessions", fields: ["id", "title"] }] },
+    { count: "exact", [BROWSE_TEXT_INTERNAL]: true },
+    { streams: sessionStreams },
+  );
+  assert.deepEqual(list.data.map(({ id }) => id).sort(), ["empty", "untitled"]);
+  assert.deepEqual(list.meta?.count, { kind: "exact", value: 2 });
+}
 
 test("browse badge batches declarations and counts once across many partitions", async () => {
   initDb(":memory:");
@@ -80,6 +121,11 @@ test("browse badge batches declarations and counts once across many partitions",
     sql.length = 0;
     await unlisted.countNewSinceSnapshot({ snapshotSeq: 0 });
     assert.equal(sql.filter((query) => /WITH recent AS/.test(query)).length, 1);
+
+    db.prepare("UPDATE connectors SET manifest = ? WHERE connector_id = 'source'")
+      .run(makeManifest([...streams, ...sessionStreams]));
+    for (const [stream, key, data] of sessionRows) insert.run("owner-connection", stream, key, JSON.stringify(data), stamp);
+    await assertChildDeclaredBrowsing(buildSqliteExploreTimelineDeps(person, true));
   } finally {
     Database.prototype.prepare = prepare;
     closeDb();
@@ -143,6 +189,10 @@ test("Postgres: listing partitions returns the declarations in one statement and
     await instance("late-connection", "late");
     await record("late-connection", "bucket", "first", '{"total":null}');
     assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0 }), 2, "a connection first seen after the listing is not counted");
+    await postgresQuery("UPDATE connectors SET manifest = $1::jsonb WHERE connector_id = 'source'",
+      [JSON.stringify({ streams: [...JSON.parse(manifest).streams, ...sessionStreams] })]);
+    for (const [stream, key, data] of sessionRows) await record("owner-connection", stream, key, JSON.stringify(data));
+    await assertChildDeclaredBrowsing(buildPostgresExploreTimelineDeps(person, true));
   } finally {
     (pool as unknown as { query: unknown }).query = originalQuery;
     await postgresQuery("DELETE FROM records WHERE connector_id = 'source'");

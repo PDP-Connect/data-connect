@@ -157,6 +157,24 @@ test("owner child line uses the declared edge, owner and snapshot; title is not 
     );
     assert.equal(own?.child_line, "attachment.txt");
     assert.equal(other?.child_line, undefined);
+
+    const reverse = {
+      streams: manifest.streams.map((stream: { name: string; relationships?: unknown[] }) => {
+        if (stream.name === "messages") return { ...stream, relationships: [] };
+        if (stream.name !== "attachments") return stream;
+        return { ...stream, relationships: [{ name: "parent", stream: "messages", cardinality: "has_one", foreign_key: "message_id" }] };
+      }),
+    };
+    const [reverseOwn, reverseOther] = await projectTimelineChildLines(
+      [{ ...parent("gmail"), data: {} }, { ...parent("foreign"), data: {} }],
+      async () => reverse,
+      async (entry, child) => read.all(
+        entry.connector_instance_id, child.stream, entry.record_key, entry.record_key, 4,
+        jsonPathForTopLevelField(child.foreignKey), entry.record_key, "owner",
+      ) as Array<{ record_key: string; record_json: string }>,
+    );
+    assert.equal(reverseOwn?.child_line, "Parent title");
+    assert.equal(reverseOther?.child_line, undefined);
   } finally {
     db.close();
   }

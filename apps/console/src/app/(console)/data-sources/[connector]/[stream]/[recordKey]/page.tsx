@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { navTrail } from "../../../../components/navigation-trail.ts";
-import { optionalServerData, readLinkedRecordPolicy } from "../../../../lib/server-read.ts";
+import { optionalServerData, readLinkedRecordPolicy, readServerData } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
@@ -22,7 +22,7 @@ import {
   recordTextMediaType,
   recordWebUrl,
 } from "@pdpp/display";
-import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
+import { orderedRecordParts, partExpansionNames, presentRecordParts, readWithOptionalParts, RECORD_PART_PREVIEW_LIMIT } from "../../../../sources/[connector]/[stream]/[recordKey]/record-parts.ts";
 import { RecordBodyText } from "../../../../components/record-body-text.tsx";
 import { RecordRow } from "../../../../components/record-row.tsx";
 import { RecordWebLink } from "../../../../components/record-web-link.tsx";
@@ -49,6 +49,7 @@ import {
   listConnectorManifests,
   OwnerRecordConnectionEndedError,
   OwnerRecordHandleUnavailableError,
+  queryRecords,
   type StreamMetadata,
   type StreamRecord,
 } from "../../../../lib/rs-client.ts";
@@ -105,6 +106,7 @@ export default async function RecordDetailPage({
   let summary: RecordSummary;
   let partMetadata: Record<string, StreamMetadata | null> = {};
   let expandCapabilities: ExpandCapability[];
+  let orderedParts: ReturnType<typeof orderedRecordParts>;
   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }>;
   const parentStreamMetadata = new Map<string, StreamMetadata | null>();
   interface ManifestStream {
@@ -145,14 +147,16 @@ export default async function RecordDetailPage({
     connectorStreams = (connectorManifest?.streams ?? []) as ManifestStream[];
     childManifestStream = connectorStreams.find((s) => s.name === streamName);
     const partNames = technical ? [] : partExpansionNames(connectorStreams as FeedStream[], expandCapabilities);
+    const partCapabilities = expandCapabilities.filter(cap => partNames.includes(cap.name));
+    const partStreams = new Set(partCapabilities.map(cap => cap.target_stream ?? cap.stream ?? ""));
+    partMetadata = Object.fromEntries(await Promise.all([...partStreams].map(async target =>
+      [target, await readLinkedRecordPolicy(() => getStreamMetadata(connection.connector_id, target, { connectionId, connectorInstanceId }))] as const
+    )));
+    orderedParts = orderedRecordParts(partCapabilities, partMetadata);
     record = await readWithOptionalParts(
       expand => getRecord(connection.connector_id, streamName, recordId, { connectionId, connectorInstanceId, expand }),
-      partNames,
+      partNames.filter(name => !orderedParts.has(name)),
     );
-    partMetadata = Object.fromEntries(await Promise.all(expandCapabilities.filter(cap => partNames.includes(cap.name)).map(async cap => {
-      const target = cap.target_stream ?? cap.stream ?? "";
-      return [target, await readLinkedRecordPolicy(() => getStreamMetadata(connection.connector_id, target, {connectionId, connectorInstanceId}))];
-    })));
 
     const parentMetadata = await Promise.all(
       candidateParentStreamsForChild(connectorManifest?.streams, streamName).map(async (parentStream) => {
@@ -280,7 +284,10 @@ export default async function RecordDetailPage({
   }
   const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
   const readingResult = readingEdge
-    ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, from: query?.from, parentKey: record.id })
+    ? await readReadingPage({
+      around: query?.around, before: query?.before, connectionId, connectorId, connectorInstanceId: readInstanceId,
+      cursor: query?.cursor, edge: readingEdge, from: query?.from, parentKey: record.id, start: query?.start === "1",
+    })
     : null;
   const reading = readingResult === "open_full_list" ? null : readingResult;
   if (reading?.unplaced && readingEdge && query?.around) {
@@ -393,14 +400,49 @@ export default async function RecordDetailPage({
   });
   // An authorized expansion can still be shown when its relation key may not
   // be put in a browser URL. The plain list does not claim to show only these children.
-  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], { relatedLinks, reverseChildListLinks }).map(link => {
-    if (permittedPartHrefs.has(link.href)) return link;
-    const full = fullChildList(link.stream);
-    return { ...link, href: full.href, fullListLabel: full.name };
-  });
+  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], { relatedLinks, reverseChildListLinks })
+    // The reading view supplies its own links and order.
+    .filter(link => !(readingResult && link.stream === readingEdge?.childStream))
+    .map(link => {
+      if (permittedPartHrefs.has(link.href)) {
+        return link;
+      }
+      const full = fullChildList(link.stream);
+      return { ...link, href: full.href, fullListLabel: full.name };
+    });
 
-  // Use the reading view or its fallback for this child stream, not a second set of links.
-  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(readingResult && part.stream === readingEdge?.childStream));
+  // A preview is optional even if finding its newest rows takes a long scan on the source.
+  const previewDeadline = orderedParts.size ? readPreviewDeadline() : {};
+  const newestParts = new Map((await Promise.all(partLinks.map(async ({ relation, stream }) => {
+    const ordered = relation ? orderedParts.get(relation) : undefined;
+    if (!(relation && ordered && ordered.stream === stream)) return [];
+    const page = await readServerData(queryRecords(connectorId, stream, {
+      browsePlacement: true,
+      browseText: true,
+      connectionId,
+      connectorInstanceId: readInstanceId,
+      count: "none",
+      filter: { [ordered.foreignKey]: record.id },
+      limit: RECORD_PART_PREVIEW_LIMIT,
+      order: "desc",
+      ...previewDeadline,
+    }), () => true);
+    return [[relation, page.available ? page.data : null] as const];
+  }))).flat());
+  const failedPreviews = [...newestParts].flatMap(([relation, page]) => page === null ? [relation] : []);
+  const fallback = failedPreviews.length
+    ? await readLinkedRecordPolicy(() => getRecord(connectorId, streamName, record.id, {
+        connectionId, connectorInstanceId: readInstanceId, expand: failedPreviews,
+      }))
+    : null;
+  const shownPartLinks = partLinks.map(link => link.relation && newestParts.get(link.relation) && permittedPartHrefs.has(link.href)
+    ? { ...link, href: `${link.href}&order=desc` }
+    : link);
+  const parts = presentRecordParts(shownPartLinks, expandCapabilities, {
+    ...record.expanded,
+    ...fallback?.expanded,
+    ...Object.fromEntries([...newestParts].filter(([, page]) => page !== null)),
+  }, partMetadata, readingStreams);
   const textPartCount = parts.filter(part => part.texts.length).length;
   const fullListFallbacks = new Set([...childLinkStreams].filter(stream =>
     !fieldPolicyOf(partMetadata[stream]) && !parts.some(part => part.stream === stream)));
@@ -461,11 +503,13 @@ export default async function RecordDetailPage({
     <ReadingView
       items={reading.items}
       sourceName={serviceName}
-      earlierHref={reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
+      earlierHref={reading.earlierCursor
+        ? `${recordPath}?before=${encodeURIComponent(reading.earlierCursor)}`
+        : reading.earlierId ? `${recordPath}?around=${encodeURIComponent(reading.earlierId)}` : undefined}
       focusId={reading.focusId}
       kind={readingKind.charAt(0).toLowerCase() + readingKind.slice(1)}
       kindSingular={singularKindInSentence(readingEdge.childStream)}
-      fromStartHref={reading.farIn ? recordPath : undefined}
+      fromStartHref={reading.fromStart ? `${recordPath}?start=1` : undefined}
       parentKind={singularKindInSentence(streamName)}
       laterHref={reading.nextCursor ? `${recordPath}?${reading.bound ? `from=${encodeURIComponent(reading.bound)}&` : ""}cursor=${encodeURIComponent(reading.nextCursor)}` : undefined}
       language={language}
@@ -544,6 +588,11 @@ export default async function RecordDetailPage({
 
     </RecordroomShellWithPalette>
   );
+}
+
+/** One second for the optional previews of a page, counted from now. */
+function readPreviewDeadline() {
+  return { deadlineAt: Date.now() + 1_000, signal: AbortSignal.timeout(1_000) };
 }
 
 /** Supply one request clock to all of the record's date labels and related rows. */

@@ -228,7 +228,15 @@ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 async function authedFetch(
   path: string,
   params?: Record<string, string | string[] | number | undefined | null>,
-  options: { browsePlacement?: boolean; browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal; skipFreshness?: boolean } = {}
+  options: {
+    browsePlacement?: boolean;
+    browseText?: boolean;
+    deadlineAt?: number;
+    recordKeys?: readonly string[];
+    redirect?: RequestRedirect;
+    signal?: AbortSignal;
+    skipFreshness?: boolean;
+  } = {}
 ) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
@@ -244,6 +252,11 @@ async function authedFetch(
       }
     }
   }
+  options.signal?.throwIfAborted();
+  const timeLeft = options.deadlineAt === undefined ? undefined : options.deadlineAt - Date.now();
+  if (timeLeft !== undefined && timeLeft <= 0) throw new DOMException("The read took too long", "TimeoutError");
+  const recordKeys = options.recordKeys && encodeURIComponent(JSON.stringify(options.recordKeys));
+  if (recordKeys && recordKeys.length > 4096) throw new Error("Too many record keys for one list request");
   let res: Response;
   try {
     res = await referenceFetch(url.toString(), {
@@ -253,6 +266,8 @@ async function authedFetch(
         ...(options.browseText && { "x-dc-browse-text": "1" }),
         ...(options.browsePlacement && { "x-dc-browse-placement": "1" }),
         ...(options.skipFreshness && { "x-dc-skip-freshness": "1" }),
+        ...(timeLeft !== undefined && { "x-dc-record-list-budget-ms": String(timeLeft) }),
+        ...(recordKeys && { "x-dc-record-list-keys": recordKeys }),
       },
       ...(options.redirect ? { redirect: options.redirect } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
@@ -316,6 +331,9 @@ export async function queryRecords(
     connectorInstanceId?: string | null;
     cursor?: string;
     count?: "estimated" | "exact" | "none";
+    deadlineAt?: number;
+    fields?: readonly string[];
+    recordKeys?: readonly string[];
     /**
      * Exact-match payload filters, encoded on the wire as `filter[field]=value`.
      * Used by relationship navigation to scope a child stream's list to one
@@ -341,12 +359,19 @@ export async function queryRecords(
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
     count: opts.count,
     cursor: opts.cursor,
+    fields: opts.fields?.join(","),
     limit: opts.limit ?? 50,
     order: opts.order,
     sort: opts.sort,
     window: opts.window,
     ...filterParams,
-  }, { browsePlacement: opts.browsePlacement === true, browseText: opts.browseText === true, ...(opts.signal && { signal: opts.signal }) })) as RecordsPage;
+  }, {
+    browsePlacement: opts.browsePlacement === true,
+    browseText: opts.browseText === true,
+    ...(opts.deadlineAt !== undefined && { deadlineAt: opts.deadlineAt }),
+    ...(opts.recordKeys !== undefined && { recordKeys: opts.recordKeys }),
+    ...(opts.signal && { signal: opts.signal }),
+  })) as RecordsPage;
   const data = Array.isArray(body.data) ? body.data : [];
   // Single-record envelopes still wear the legacy `{ object: 'record', id, stream, data, emitted_at }`
   // shape today (canonical task 3.4 is intentionally deferred). The list path

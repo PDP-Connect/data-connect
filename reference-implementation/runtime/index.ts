@@ -693,6 +693,8 @@ export interface RuntimeRunConnectorOptions {
    */
   ingestRetrySleep?: (ms: number) => Promise<void>;
   manifest: ConnectorManifest;
+  /** A follow-up may read more without opening a new question for the owner. */
+  stopBeforeAskingPerson?: boolean;
   onInteraction?: ((interaction: ConnectorMessage) => unknown) | null;
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
   /** Test-visible signal after the run.assistance_requested event is recorded. */
@@ -734,6 +736,8 @@ export interface RuntimeRunConnectorOptions {
    */
   referenceBaseUrl?: string | null;
   rsUrl?: string;
+  /** Absolute UTC deadline supplied by the watchdog that armed this attempt. */
+  runEndsAt?: string;
   runId?: string;
   scenarioId?: string;
   scope?: { streams?: unknown } | null;
@@ -841,6 +845,9 @@ export interface RuntimeRunConnectorResult {
   exit_code?: number | null;
   failure_message?: string | null;
   failure_origin?: RuntimeFailureOrigin;
+  history_continuation?: HistoryContinuationFact;
+  asked_person?: boolean;
+  asked_unanswered?: boolean;
   known_gaps?: Record<string, unknown>[] | null;
   message?: string;
   records_accepted?: number;
@@ -3141,6 +3148,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     persistState = true,
     grantId = null,
     rsUrl = process.env.RS_URL || "http://localhost:7663",
+    stopBeforeAskingPerson = false,
     onInteraction = defaultInteractionHandler,
     onInteractionTerminal = null,
     onAssistanceRequestRecordedForTest,
@@ -3426,6 +3434,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
           PDPP_BLOB_UPLOAD_MAX_BYTES: String(blobUploadMaxBytes()),
           PDPP_RS_URL: rsUrl,
+          ...(opts.runEndsAt ? { PDPP_RUN_ENDS_AT: opts.runEndsAt } : {}),
           ...streamingRegistrationEnv,
           ...browserSurfaceLaunchEnv,
           ...runAutomationEnv,
@@ -6216,6 +6225,15 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       });
     }
 
+    function stopUnattendedHistoryPart(): void {
+      askedPerson = true;
+      ownerCancelRequested = true;
+      cancelledBySystem = true;
+      blobStop.abort();
+      msgQueue.length = 0;
+      terminateChild();
+    }
+
     async function handleAssistanceMessage(msg: ConnectorMessage): Promise<void> {
       const assistanceRequestId = (msg.assistance_request_id as string | undefined) || nextAssistanceRequestId();
       const assistanceMsg: ConnectorMessage = { ...msg, assistance_request_id: assistanceRequestId };
@@ -6227,6 +6245,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       await flushAll();
       // Stopped during the save: nobody is asked for a sync that is ending.
       if (terminalStopRequested()) {
+        return;
+      }
+      if (stopBeforeAskingPerson && assistanceMsg.owner_action !== "none") {
+        stopUnattendedHistoryPart();
         return;
       }
       askedPerson ||= assistanceMsg.owner_action !== "none";
@@ -7318,6 +7340,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // Proven by the validator: `request_id` is a non-empty string,
       // `kind` is one of the three known kinds, and `timeout_seconds`
       // (when present) is a positive finite number.
+      if (stopBeforeAskingPerson) {
+        await flushAll();
+        if (!terminalStopRequested()) stopUnattendedHistoryPart();
+        return;
+      }
       const interactionRequestId = msg.request_id as string;
       const interactionTimeoutSeconds = msg.timeout_seconds as number | null | undefined;
       const interactionStream = (msg.stream as string | undefined) || null;
@@ -7903,7 +7930,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const assistanceStatus = terminalStatus === "succeeded" ? "resolved" : "cancelled";
       const assistanceReason =
         terminalStatus === "succeeded" ? "run_completed" : (doneTerminalReason(terminalStatus) ?? "run_cancelled");
+      const leftOpenQuestion = [...openStructuredAssistance.values()].some(({ owner_action }) => owner_action !== "none");
       await closeOpenStructuredAssistance(assistanceStatus, { reason: assistanceReason });
+      askedUnanswered ||= leftOpenQuestion;
       const terminalEventReason = doneTerminalReason(terminalStatus);
       await emitRunSpineEvent({
         actor_id: connectorId,
@@ -8067,6 +8096,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         })),
         exit_code: code,
         known_gaps: buildKnownGapsForTerminal(resolution.reason, doneMessage?.error || null),
+        ...(historyContinuation ? { history_continuation: historyContinuation } : {}),
+        ...(askedPerson ? { asked_person: true } : {}),
+        ...(askedUnanswered ? { asked_unanswered: true } : {}),
         ordinary_schedule_read: observedOrdinaryReadFailure(resolution.reason),
         ...buildIngestAccountingFields(),
         records_emitted: totalEmitted,

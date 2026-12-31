@@ -742,9 +742,12 @@ test("owner-agent run rejects a client grant token with 403 and audits it", asyn
       "cin_spotify_personal"
     );
 
-    const { status, body, resp } = await postRun(rsUrl, clientToken, "/v1/owner/connections/cin_spotify_personal/run");
+    const { status, body, resp } = await postRun(rsUrl, clientToken, "/v1/owner/connections/cin_spotify_personal/run", {
+      continueHistory: true,
+    });
     assert.equal(status, 403);
     assert.equal(body?.error?.code, "permission_error");
+    assert.equal(body?.run_id, undefined);
 
     const audit = findRunAuditEvent(resp);
     assert.equal(audit.status, "failed");

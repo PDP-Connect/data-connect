@@ -404,6 +404,7 @@ test("POST /_ref/connections/:id/run forwards explicit force override to the con
       connectorId: "chatgpt",
       options: {
         connectorInstanceId: "cin_chatgpt",
+        continueHistory: true,
         force: true,
         fullRefresh: false,
         ownerSubjectId: "owner_local",
@@ -429,7 +430,7 @@ test("POST /_ref/connectors/:id/run forwards explicit force override to the cont
   assert.deepEqual(harness.calls.runNow, [
     {
       connectorId: "chatgpt",
-      options: { connectorInstanceId: "cin_chatgpt", force: true, fullRefresh: false, ownerSubjectId: "owner_local" },
+      options: { connectorInstanceId: "cin_chatgpt", continueHistory: true, force: true, fullRefresh: false, ownerSubjectId: "owner_local" },
     },
   ]);
   const [firstEvent] = harness.calls.emitSpineEvent;
@@ -498,6 +499,7 @@ test("POST /_ref/connections/:id/run uses the typed draft enrollment admission",
       connectorId: "chatgpt",
       options: {
         connectorInstanceId: "cin_amazon_draft",
+        continueHistory: true,
         force: false,
         fullRefresh: false,
         ownerSubjectId: "owner_local",
@@ -549,6 +551,7 @@ test("POST /_ref/connections/:id/run forwards scoped stream resources", async ()
       connectorId: "chatgpt",
       options: {
         connectorInstanceId: "cin_slack",
+        continueHistory: true,
         force: false,
         fullRefresh: false,
         ownerSubjectId: "owner_local",
@@ -582,6 +585,7 @@ test("POST /_ref/connections/:id/run accepts explicit setup admission", async ()
       connectorId: "chatgpt",
       options: {
         connectorInstanceId: "cin_draft",
+        continueHistory: true,
         force: false,
         fullRefresh: false,
         ownerSubjectId: "owner_local",
@@ -605,6 +609,7 @@ test("POST /_ref/connections/:id/run forwards an explicit full-refresh request t
       connectorId: "chatgpt",
       options: {
         connectorInstanceId: "cin_apple_contacts",
+        continueHistory: true,
         force: false,
         fullRefresh: true,
         ownerSubjectId: "owner_local",
@@ -740,6 +745,7 @@ test("POST /_ref/connections/:id/run resumes a paused historical_archive row bef
       connectorId: "chatgpt",
       options: {
         connectorInstanceId: "cin_recovered_archive",
+        continueHistory: true,
         force: false,
         fullRefresh: false,
         ownerSubjectId: "owner_local",
@@ -791,7 +797,7 @@ test("POST /_ref/connections/:id/run proceeds normally when the resume hook is a
   assert.deepEqual(harness.calls.runNow, [
     {
       connectorId: "chatgpt",
-      options: { connectorInstanceId: "cin_chatgpt", force: false, fullRefresh: false, ownerSubjectId: "owner_local" },
+      options: { connectorInstanceId: "cin_chatgpt", continueHistory: true, force: false, fullRefresh: false, ownerSubjectId: "owner_local" },
     },
   ]);
 });
