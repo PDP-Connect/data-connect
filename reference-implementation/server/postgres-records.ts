@@ -41,7 +41,7 @@ import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manif
 import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import { utcSpelling, utcSpellingSql } from "./sort-instant.ts";
-import { markRecordDerivedRepairPendingPostgres } from "./stores/record-derived-repair-store.ts";
+import { markRecordDerivedRepairPendingPostgres, type StoredSortCheck } from "./stores/record-derived-repair-store.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -3198,7 +3198,6 @@ async function queryPostgresRecordPage({
   connectorInstanceId,
   countParams,
   countWhere,
-  cursorSql,
   effective,
   expansions,
   fields,
@@ -3209,10 +3208,9 @@ async function queryPostgresRecordPage({
   manifestStream,
   order,
   placementMode,
-  primarySql,
   requestParams,
   requestWarnings,
-  sortsRecords,
+  resolveOrder,
   stream,
 }: {
   // A typed sort position to resume strictly after, in place of a
@@ -3224,7 +3222,6 @@ async function queryPostgresRecordPage({
   connectorInstanceId: string;
   countParams: unknown[];
   countWhere: string;
-  cursorSql: string;
   effective: EffectiveFilter;
   expansions: ExpansionEntry[];
   fields: string[] | null;
@@ -3235,11 +3232,9 @@ async function queryPostgresRecordPage({
   manifestStream: ManifestStream | null;
   order: "asc" | "desc";
   placementMode?: PlacementMode;
-  primarySql: string;
   requestParams: QueryRequestParams;
   requestWarnings: unknown[];
-  /** The order comes from the value in each record, which no index holds. */
-  sortsRecords: boolean;
+  resolveOrder: PostgresRecordListOrder;
   stream: string;
 }): Promise<{ pageRows: PgRow[]; response: RecordListResponse }> {
   let cursorPosition: JsonObject | null = after ?? null;
@@ -3275,8 +3270,7 @@ async function queryPostgresRecordPage({
   const cmp = order === "asc" ? ">" : "<";
   // `emitted_at` is NOT NULL, so a stream ordered by it has no null group: the seek is one row comparison and the
   // order names no NULLS placement. Both read from `idx_pg_records_list_order` and stop after the page.
-  const orderedByEmittedAt = cursorSql === "emitted_at";
-  function seekAfter(position: OrderPosition, params: unknown[]): string {
+  function seekAfter(position: OrderPosition, params: unknown[], { cursorSql, primarySql }: PostgresRecordOrder): string {
     if (keyOrder) {
       params.push(position.primary_key_text);
       return ` AND ${primarySql} ${cmp} $${params.length}`;
@@ -3293,14 +3287,12 @@ async function queryPostgresRecordPage({
   // none, each by its own index. One statement for both would sort the whole stream for every page: descending with
   // the nulls last is an order no index here has. `readOrdered` below is the one statement for both groups and for an
   // order that is never null; `group` picks the rows with a value ("dated") or without ("undated").
-  const readsGroups = Boolean(placementMode) || !(keyOrder || orderedByEmittedAt);
-  const groupKeySql = placementMode ? "record_key" : primarySql;
-  async function readGroups(client: PgClient, position: OrderPosition | null, rowLimit: number): Promise<{ rows: PgRow[] }> {
+  async function readGroups(client: PgClient, orderSql: PostgresRecordOrder, position: OrderPosition | null, rowLimit: number): Promise<{ rows: PgRow[] }> {
     const rows: PgRow[] = [];
     for (const dated of [true, false]) {
       if (dated && position && position.cursor_value == null) continue;
       if (!dated && placementMode === "emitted") continue;
-      rows.push(...(await readOrdered(client, position, rowLimit - rows.length, dated ? "dated" : "undated")).rows);
+      rows.push(...(await readOrdered(client, orderSql, position, rowLimit - rows.length, dated ? "dated" : "undated")).rows);
       if (rows.length === rowLimit) break;
     }
     return { rows };
@@ -3308,13 +3300,16 @@ async function queryPostgresRecordPage({
 
   async function readOrdered(
     client: PgClient,
+    orderSql: PostgresRecordOrder,
     position: OrderPosition | null,
     rowLimit: number,
     group?: "dated" | "undated",
     // Opens a cursor over the ids of all the rows, in order, or reads the rows of these ids.
     ids?: "open" | unknown[]
   ): Promise<{ rows: PgRow[] }> {
-    if (readsGroups && group === undefined) return readGroups(client, position, rowLimit);
+    const { cursorSql, primarySql } = orderSql;
+    const readsGroups = Boolean(placementMode) || !(keyOrder || cursorSql === "emitted_at");
+    if (readsGroups && group === undefined) return readGroups(client, orderSql, position, rowLimit);
     const params: unknown[] = [...(browseParams ?? countParams)];
     let where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
     let keySql = primarySql;
@@ -3323,8 +3318,9 @@ async function queryPostgresRecordPage({
     // its row still has that spelling, so this read starts at the row itself and checks it.
     const startsAtRow = group === "dated" && !placementMode && hasOlderSpelling(position?.cursor_value);
     if (group === undefined) {
-      if (position) where += seekAfter(position, params);
+      if (position) where += seekAfter(position, params, orderSql);
     } else {
+      const groupKeySql = placementMode ? "record_key" : primarySql;
       const dated = group === "dated";
       keySql = groupKeySql;
       where += ` AND ${cursorSql} IS ${dated ? "NOT " : ""}NULL`;
@@ -3364,16 +3360,16 @@ async function queryPostgresRecordPage({
    * The rows after the page's start, in batches, when no index holds the order: the ids are sorted once, and each
    * batch reads its records by id. A read of each batch by its position would sort the whole stream every time.
    */
-  async function* sortedOnce(client: PgClient): AsyncGenerator<PgRow[]> {
+  async function* sortedOnce(client: PgClient, orderSql: PostgresRecordOrder): AsyncGenerator<PgRow[]> {
     // The value in a record is always read in UTC, so a position in another spelling is no place in this order.
     if (hasOlderSpelling(cursorPosition?.cursor_value)) throw orderChanged();
     for (const group of ["dated", "undated"] as const) {
       if (group === "dated" && cursorPosition && cursorPosition.cursor_value == null) continue;
-      await readOrdered(client, cursorPosition, 0, group, "open");
+      await readOrdered(client, orderSql, cursorPosition, 0, group, "open");
       for (;;) {
         const { rows } = await client.query(`FETCH ${CLIENT_FILTER_SCAN_BATCH} FROM sorted_ids`);
         const ids = rows.map((row) => row.id);
-        if (ids.length > 0) yield (await readOrdered(client, null, ids.length, group, ids)).rows;
+        if (ids.length > 0) yield (await readOrdered(client, orderSql, null, ids.length, group, ids)).rows;
         if (ids.length < CLIENT_FILTER_SCAN_BATCH) break;
       }
       await client.query("CLOSE sorted_ids");
@@ -3383,9 +3379,9 @@ async function queryPostgresRecordPage({
   // A client filter is tested on the row the page serves. The scan stops once
   // it holds `limit + 1` matches or reaches the end of the stream, so a sparse
   // or empty match set still reads every visible row after the cursor.
-  async function readPageRows(client: PgClient): Promise<PgRow[]> {
+  async function readPageRows(client: PgClient, orderSql: PostgresRecordOrder): Promise<PgRow[]> {
     if (!clientFilter) {
-      return (await readOrdered(client, cursorPosition, limit + 1)).rows;
+      return (await readOrdered(client, orderSql, cursorPosition, limit + 1)).rows;
     }
     const matches: PgRow[] = [];
     const keepMatches = (rows: PgRow[]) => {
@@ -3395,8 +3391,8 @@ async function queryPostgresRecordPage({
         }
       }
     };
-    if (sortsRecords) {
-      for await (const rows of sortedOnce(client)) {
+    if (orderSql.sortsRecords) {
+      for await (const rows of sortedOnce(client, orderSql)) {
         keepMatches(rows);
         if (matches.length > limit) break;
       }
@@ -3405,7 +3401,7 @@ async function queryPostgresRecordPage({
     let position: OrderPosition | null = cursorPosition;
     for (;;) {
       // Each batch continues after the last row the previous batch read.
-      const batch = await readOrdered(client, position, CLIENT_FILTER_SCAN_BATCH);
+      const batch = await readOrdered(client, orderSql, position, CLIENT_FILTER_SCAN_BATCH);
       keepMatches(batch.rows);
       position = batch.rows.at(-1) ?? null;
       if (matches.length > limit || batch.rows.length < CLIENT_FILTER_SCAN_BATCH || !position) {
@@ -3415,17 +3411,17 @@ async function queryPostgresRecordPage({
   }
   const wantsCount = typeof requestParams.count === "string" && requestParams.count !== "none";
   const wantsWindow = typeof requestParams.window === "string" && requestParams.window !== "none";
-  // The page, its count and its window come from one snapshot. A filtered page
-  // takes several batch reads, and a write committed between two of them could
-  // otherwise skip or repeat a row, or make the count disagree with the page.
+  // The readiness check, page, count and window come from one snapshot. A repair can commit between any two
+  // statements, and a filtered page may take several batch reads.
   const { countOutcome, rows, windowOutcome } = await withPostgresSnapshotRead(async (snapshot) => {
+    const orderSql = await resolveOrder(snapshot);
     const consoleDeadline = requestParams[RECORD_LIST_DEADLINE];
-    const sortDeadline = sortsRecords ? performance.now() + unindexedListTimeoutMs() : Infinity;
+    const sortDeadline = orderSql.sortsRecords ? performance.now() + unindexedListTimeoutMs() : Infinity;
     const deadline = Math.min(consoleDeadline ?? Infinity, sortDeadline);
     const client = Number.isFinite(deadline)
       ? withinTimeLimit(snapshot, deadline, deadline === consoleDeadline ? optionalListTookTooLong : listTookTooLong)
       : snapshot;
-    const pageRows = await readPageRows(client);
+    const pageRows = await readPageRows(client, orderSql);
     const counted =
       clientFilter && (wantsCount || wantsWindow)
         ? await narrowToClientFilterMatches(client, countWhere, countParams, clientFilter)
@@ -3489,10 +3485,18 @@ async function queryPostgresRecordPage({
   return { pageRows, response };
 }
 
+interface PostgresRecordOrder {
+  cursorSql: string;
+  primarySql: string;
+  /** The order comes from the value in each record, which no index holds. */
+  sortsRecords: boolean;
+}
+
+type PostgresRecordListOrder = (client: PoolClient) => Promise<PostgresRecordOrder>;
+
 interface PreparedPostgresRecordRead {
   compiledFilters: ReturnType<typeof compileRequestFilters>;
   connectorInstanceId: string;
-  cursorSql: string;
   effective: EffectiveFilter;
   expansions: ExpansionEntry[];
   fields: string[] | null;
@@ -3501,9 +3505,8 @@ interface PreparedPostgresRecordRead {
   keyOrder: boolean;
   manifestStream: ManifestStream | null;
   order: "asc" | "desc";
-  primarySql: string;
   requestWarnings: unknown[];
-  sortsRecords: boolean;
+  resolveOrder: PostgresRecordListOrder;
 }
 
 // Validation and grant scoping shared by every list read of one connection.
@@ -3513,7 +3516,7 @@ async function preparePostgresRecordRead(
   grant: ConnectorGrant,
   requestParams: QueryRequestParams,
   manifest: ConnectorManifest | null,
-  oneSortField: ReadonlySet<string> = new Set()
+  storedSortIsCurrent?: StoredSortCheck
 ): Promise<PreparedPostgresRecordRead> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
@@ -3530,12 +3533,15 @@ async function preparePostgresRecordRead(
   effective.eligibilityFields = changeEligibilityFields(streamGrant, fields);
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, manifestStream ?? {});
   const keyOrder = usesRecordKeyOrder(manifestStream, streamGrant);
-  // The stored sort values hold the field that the source declares now and, until the repair after a change of that
-  // field, for some records an earlier one. They serve the grant's own sort field only when they are known to be of it.
-  const ownField = keyOrder ? undefined : streamGrant.sort_field;
-  const stored = declaredStream?.cursor_field === ownField && oneSortField.has(connectorInstanceId);
-  const sortField = ownField && !stored ? ownField : null;
-  const { cursorSql, primarySql } = recordOrderExpressions(manifestStream, keyOrder, sortField);
+  // A list can use stored values only when they all come from the field it follows: the declaration for an owner,
+  // or the frozen field for an app. During a repair the stored values may still include those of an earlier field.
+  const listField = frozenSortField(declaredStream, streamGrant);
+  const resolveOrder: PostgresRecordListOrder = async (client) => {
+    const stored = listField && declaredStream?.cursor_field === listField
+      && await (storedSortIsCurrent?.(client, connectorInstanceId, stream, listField) ?? !streamGrant.sort_field);
+    const sortField = listField && !stored ? listField : null;
+    return { ...recordOrderExpressions(manifestStream, keyOrder, sortField), sortsRecords: sortField !== null };
+  };
 
   // Canonical contract enforcement: `count` and `sort` go through the same
   // validation discipline as the SQLite reference path, regardless of
@@ -3577,7 +3583,6 @@ async function preparePostgresRecordRead(
   return {
     compiledFilters,
     connectorInstanceId,
-    cursorSql,
     effective,
     expansions,
     fields,
@@ -3586,9 +3591,8 @@ async function preparePostgresRecordRead(
     keyOrder,
     manifestStream,
     order,
-    primarySql,
     requestWarnings,
-    sortsRecords: sortField !== null,
+    resolveOrder,
   };
 }
 
@@ -3598,10 +3602,10 @@ export async function postgresQueryRecords(
   grant: ConnectorGrant,
   requestParams: QueryRequestParams = {},
   manifest: ConnectorManifest | null = null,
-  oneSortField?: ReadonlySet<string>
+  storedSortIsCurrent?: StoredSortCheck
 ): Promise<RecordListResponse> {
   assertManifestReadAuthority(manifest, stream, { actor: "internal" });
-  const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest, oneSortField);
+  const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest, storedSortIsCurrent);
   return (await queryPostgresRecordList(read, stream, requestParams, manifest)).response;
 }
 
@@ -3615,7 +3619,6 @@ async function queryPostgresRecordList(
   const {
     compiledFilters,
     connectorInstanceId,
-    cursorSql,
     effective,
     expansions,
     fields,
@@ -3624,9 +3627,8 @@ async function queryPostgresRecordList(
     keyOrder,
     manifestStream,
     order,
-    primarySql,
     requestWarnings,
-    sortsRecords,
+    resolveOrder,
   } = read;
   const params: unknown[] = [connectorInstanceId, stream];
   const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
@@ -3658,7 +3660,6 @@ async function queryPostgresRecordList(
     countParams,
     countWhere,
     ...(browseWhere.length > 0 && { browseWhere: browseWhere.join(" AND "), browseParams: params }),
-    cursorSql: placementMode ? placementSqlFor(placementMode) : cursorSql,
     effective,
     expansions,
     fields,
@@ -3669,10 +3670,11 @@ async function queryPostgresRecordList(
     manifestStream,
     order,
     ...(placementMode && { placementMode }),
-    primarySql,
     requestParams,
     requestWarnings,
-    sortsRecords,
+    resolveOrder: placementMode
+      ? async () => ({ cursorSql: placementSqlFor(placementMode), primarySql: "primary_key_text", sortsRecords: false })
+      : resolveOrder,
     stream,
   });
 }
@@ -3710,13 +3712,13 @@ export async function postgresReadFanInRecordsPage(
   requestParams: QueryRequestParams,
   manifest: ConnectorManifest | null,
   after: unknown,
-  oneSortField?: ReadonlySet<string>
+  storedSortIsCurrent?: StoredSortCheck
 ): Promise<{
   hasMore: boolean;
   meta?: unknown;
   rows: Array<{ key: PostgresFanInKey; record: ResponseRecord }>;
 }> {
-  const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest, oneSortField);
+  const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest, storedSortIsCurrent);
   const position = postgresFanInKey(after);
   const { pageRows, response } = await queryPostgresRecordList(
     read,
