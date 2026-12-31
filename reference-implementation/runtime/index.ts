@@ -847,6 +847,7 @@ export interface RuntimeRunConnectorResult {
   failure_origin?: RuntimeFailureOrigin;
   history_continuation?: HistoryContinuationFact;
   asked_person?: boolean;
+  asked_unanswered?: boolean;
   known_gaps?: Record<string, unknown>[] | null;
   message?: string;
   records_accepted?: number;
@@ -7929,7 +7930,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const assistanceStatus = terminalStatus === "succeeded" ? "resolved" : "cancelled";
       const assistanceReason =
         terminalStatus === "succeeded" ? "run_completed" : (doneTerminalReason(terminalStatus) ?? "run_cancelled");
+      const leftOpenQuestion = [...openStructuredAssistance.values()].some(({ owner_action }) => owner_action !== "none");
       await closeOpenStructuredAssistance(assistanceStatus, { reason: assistanceReason });
+      askedUnanswered ||= leftOpenQuestion;
       const terminalEventReason = doneTerminalReason(terminalStatus);
       await emitRunSpineEvent({
         actor_id: connectorId,
@@ -8095,6 +8098,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         known_gaps: buildKnownGapsForTerminal(resolution.reason, doneMessage?.error || null),
         ...(historyContinuation ? { history_continuation: historyContinuation } : {}),
         ...(askedPerson ? { asked_person: true } : {}),
+        ...(askedUnanswered ? { asked_unanswered: true } : {}),
         ordinary_schedule_read: observedOrdinaryReadFailure(resolution.reason),
         ...buildIngestAccountingFields(),
         records_emitted: totalEmitted,

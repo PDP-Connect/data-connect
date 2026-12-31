@@ -399,3 +399,73 @@ test("a connector with the watchdog disabled receives no deadline", async (t) =>
   await source.waitForRun(root.run_id);
   assert.deepEqual(source.endsAt(), [null]);
 });
+
+const pairedSource = { interactive: "manual_action", mode: "manual", posture: "manual_action_likely" } as const;
+
+test("a managed browser's first sync finishes a history after the person signs in", async (t) => {
+  const source = await install(t, "paired-first-history", { 1: "ask-to-sign-in" }, undefined, {
+    ...pairedSource, draftSetup: "browser_enrollment", managedBrowser: true,
+  });
+  const clock = historyClock(t);
+  const root = await source.sync();
+  assert.equal(await source.waitForRun(root.run_id), "succeeded");
+  assert.equal(await source.status(), "active");
+  assert.deepEqual(source.answered, ["sign-in-1"]);
+  assert.equal(source.skipEvents()[0]?.reason, "messages_deferred");
+  assert.equal(source.skipEvents()[0]?.known_gap?.continuation?.owner, "runtime");
+  assert.equal(source.gapsColumn(), "[]");
+  assert.deepEqual(source.told()[0], { applied: PER_RUN, moved: true, slowedDown: false, streams: ["items"] });
+  assert.equal(clock.queued(), 1, "the successful first sync queues more history");
+
+  for (let n = 1; n < TOTAL / PER_RUN; n++) {
+    await until(`part ${n + 1} is queued`, () => clock.queued() === 1);
+    clock.advance();
+    await until(`part ${n + 1} finishes`, () => source.settledRuns() === n + 1);
+  }
+  assert.deepEqual(source.reads(), [0, 1, 2, 3, 4].map(part));
+  assert.deepEqual(source.asked, ["sign-in-1"]);
+  assert.equal(clock.queued(), 0);
+  assert.equal(source.saved(), TOTAL);
+});
+
+test("a source's first setup sync continues after its saved records activate it", async (t) => {
+  const source = await install(t, "first-setup-history", {}, undefined, { ...pairedSource, draftSetup: "setup", itemCount: 2 * PER_RUN });
+  const clock = historyClock(t);
+  const root = await source.sync();
+  assert.equal(await source.waitForRun(root.run_id), "succeeded");
+  assert.equal(await source.status(), "active");
+  assert.equal(clock.queued(), 1);
+  clock.advance();
+  await until("the rest is saved", () => source.settledRuns() === 2);
+  assert.equal(source.saved(), 2 * PER_RUN);
+  assert.equal(clock.queued(), 0);
+});
+
+test("a managed browser follow-up stops before opening a new sign-in question", async (t) => {
+  const source = await install(t, "paired-follow-up-sign-in", { 2: "ask-to-sign-in" }, undefined, {
+    ...pairedSource, draftSetup: "browser_enrollment", managedBrowser: true,
+  });
+  const clock = historyClock(t);
+  const root = await source.sync();
+  assert.equal(await source.waitForRun(root.run_id), "succeeded");
+  assert.equal(clock.queued(), 1);
+  clock.advance();
+  await until("the follow-up ends", () => source.settledRuns() === 2);
+  assert.deepEqual(source.runs(), ["succeeded", "cancelled"]);
+  assert.deepEqual(source.asked, []);
+  assert.equal(source.assistance(), 0);
+  assert.equal(source.pushes(), 0);
+  assert.equal(clock.queued(), 0);
+});
+
+test("Sync now with the owner's key finishes a source's history", async (t) => {
+  const source = await install(t, "paired-owner-key", {}, undefined, { ...pairedSource, itemCount: 2 * PER_RUN });
+  const clock = historyClock(t);
+  const root = await source.syncWithOwnerKey();
+  assert.equal(await source.waitForRun(root.run_id), "succeeded");
+  assert.equal(clock.queued(), 1);
+  clock.advance();
+  await until("the rest is saved", () => source.settledRuns() === 2);
+  assert.equal(source.saved(), 2 * PER_RUN);
+  assert.equal(clock.queued(), 0);
+});

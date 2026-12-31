@@ -37,7 +37,7 @@ import {
   createMidWaitSurfaceLossDetector,
 } from "../browser-surface-readiness.ts";
 import type { HostStopBrowserSurfaceRequest } from "../host-browser-surface-allocator.ts";
-import type { ConnectorManifest, RunNowOptions, RunNowResult } from "../run-contracts.ts";
+import type { ConnectorManifest, RunAdmission, RunNowOptions, RunNowResult } from "../run-contracts.ts";
 import { readBrowserSurfaceProfileKey } from "./profile-key.ts";
 import { createReplacementLifecycleHooks } from "./replacement-lifecycle-hooks.ts";
 import { createWindowSettleReconciliation } from "./window-settle-reconciliation.ts";
@@ -132,6 +132,8 @@ export interface ManagedSurfaceContext {
   readonly connectorInstanceId: string;
   readonly manifest: ConnectorManifest;
   readonly options: RunNowOptions;
+  readonly skipQueue?: boolean;
+  readonly historyAdmission?: RunAdmission;
   readonly runId: string;
   readonly traceContext: SpineTraceContext;
 }
@@ -1560,7 +1562,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
   async function acquireInitialBrowserSurfaceLease(
     ctx: ManagedSurfaceContext,
     priorityClass: NonNullable<RunNowOptions["priorityClass"]>
-  ): Promise<ReturnType<BrowserSurfaceLeaseManager["acquire"]>> {
+  ): Promise<ReturnType<BrowserSurfaceLeaseManager["acquire"]> | null> {
     if (!browserSurfaceLeaseManager) {
       throw new Error("browser surface lease manager required to acquire a managed surface lease");
     }
@@ -1578,6 +1580,16 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       ...(surfaceSubjectId ? { surfaceSubjectId } : {}),
       priorityClass,
     });
+    // A follow-up may use an available browser. It cannot enter a durable
+    // queue that could start after the owner's original sync is forgotten.
+    if (ctx.skipQueue && leaseResult.lease.run_id === runId &&
+      leaseResult.lease.status === "waiting_for_browser_surface") {
+      const cancelled = browserSurfaceLeaseManager.cancelAndPump(runId);
+      if (cancelled.promoted) {
+        await persistAndPromoteBrowserSurfaceLeases([cancelled.promoted], "history continuation declined to queue");
+      }
+      return null;
+    }
     await persistBrowserSurfaceLeaseMutation(
       leaseResult.lease,
       leaseResult.surface,
@@ -1636,6 +1648,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       priorityClass,
       runId,
       traceContext,
+      ...(ctx.historyAdmission ? { continueHistory: true, runAdmission: ctx.historyAdmission } : {}),
       ...(options.ownerToken ? { ownerToken: options.ownerToken } : {}),
       ...(options.ownerSubjectId ? { ownerSubjectId: options.ownerSubjectId } : {}),
       ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
@@ -1664,6 +1677,9 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
   ): Promise<ManagedSurfaceAcquireResult> {
     const leaseManager = requireBrowserSurfaceLeaseManager();
     const leaseResult = await acquireInitialBrowserSurfaceLease(ctx, priorityClass);
+    if (!leaseResult) {
+      return { kind: "early_return", result: { run_id: ctx.runId, status: "deferred", trace_id: ctx.traceContext.trace_id } };
+    }
     const reclaim = await reclaimWaitingLeaseIfNeeded(ctx, leaseResult.lease);
     if (reclaim.earlyReturn) {
       return reclaim.earlyReturn;
@@ -1671,6 +1687,10 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
     const refreshedLease = leaseManager.getLease(reclaim.lease.lease_id) ?? reclaim.lease;
     if (refreshedLease.status === "waiting_for_browser_surface") {
+      if (ctx.skipQueue) {
+        await cancelBrowserSurfaceRun(ctx.runId);
+        return { kind: "early_return", result: { run_id: ctx.runId, status: "deferred", trace_id: ctx.traceContext.trace_id } };
+      }
       queueWaitingBrowserSurfaceLaunch(ctx, priorityClass);
       await emitBrowserSurfaceLeaseEvent(
         "run.browser_surface_queued",

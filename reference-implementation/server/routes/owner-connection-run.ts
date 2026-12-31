@@ -154,6 +154,7 @@ export interface MountOwnerConnectionRunContext {
     connectorId: string,
     options: {
       connectorInstanceId?: string | null;
+      continueHistory?: boolean;
       force?: boolean;
       fullRefresh?: boolean;
       ownerSubjectId?: string;
@@ -387,6 +388,7 @@ function buildRunHandler(
       const resources = readRunResources(req);
       const started = await ctx.runNow(namespace.connectorId, {
         connectorInstanceId: namespace.connectorInstanceId,
+        continueHistory: true,
         force,
         fullRefresh,
         ownerSubjectId,

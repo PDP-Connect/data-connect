@@ -31,6 +31,7 @@ import {
   projectBrowserSurfaceLease,
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
+import type { RunAdmission } from "./run-contracts.ts";
 import { historyPauseMs } from "../lib/history-import.ts";
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
@@ -301,7 +302,7 @@ export interface ActiveRun {
   readonly trace_id: string;
 }
 
-export type RunAdmission = "collection" | "setup" | "browser_enrollment";
+export type { RunAdmission } from "./run-contracts.ts";
 
 export interface LaunchAdmission {
   readonly connectorPath: string;
@@ -312,7 +313,7 @@ export interface LaunchAdmission {
 
 export interface RunNowOptions {
   connectorInstanceId?: string;
-  /** Set only by the owner-session Sync now route, never from the request body. */
+  /** Set by the owner-facing start routes, never from the request body. */
   continueHistory?: boolean;
   /** An in-process continuation of an owner-session sync. */
   historyFollowUp?: { readonly depth: number; readonly generation: number; readonly signal: AbortSignal; readonly mayStart: () => Promise<boolean> };
@@ -4385,15 +4386,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
 
   function mayReadMoreHistory(manifest: ConnectorManifest): boolean {
     const policy = readManifestRefreshPolicy(manifest);
-    if (!policy || policy.recommended_mode === "paused" || policy.interaction_posture === "otp_likely" ||
-      policy.interaction_posture === "credentials") {
-      return false;
-    }
-    // Some connectors require the person to pair outside DataConnect once, but
-    // never initiate a sign-in themselves. An explicit empty interaction
-    // declaration lets that person's sync finish without enabling a schedule.
-    const interactions = (manifest.capabilities as { human_interaction?: unknown } | undefined)?.human_interaction;
-    return automaticIneligibilityReason(policy) === null || (Array.isArray(interactions) && interactions.length === 0);
+    // Finishing the current sync is distinct from granting background refresh.
+    // A source that may send a code or request credentials is still refused.
+    return policy !== null && policy.recommended_mode !== "paused" &&
+      policy.interaction_posture !== "otp_likely" && policy.interaction_posture !== "credentials";
   }
 
   function readHistoryConnection(id: string) {
@@ -4401,20 +4397,23 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return Promise.resolve(store.get(id));
   }
 
-  async function historySyncRevision(
-    options: RunNowOptions, connectorId: string, id: string, manifest: ConnectorManifest
-  ): Promise<string | null> {
+  async function historySyncStart(
+    options: RunNowOptions, id: string, manifest: ConnectorManifest
+  ): Promise<{ readonly draft: boolean; readonly revision: string } | null> {
     if (!(options.continueHistory || options.historyFollowUp) ||
       options.standaloneImport || options.sourceFileUploadId || options.recoveryOnly || options.resources ||
-      runAdmissionFor(options) !== "collection" || (options.triggerKind ?? "manual") !== "manual" ||
-      browserSurfaceLeaseManager?.isManagedConnector(connectorId) || !mayReadMoreHistory(manifest)) {
+      (options.triggerKind ?? "manual") !== "manual" || !mayReadMoreHistory(manifest)) {
       return null;
     }
     // An enabled schedule already reads the next part. A paused schedule is
     // a decision to stop it. The controller fills in only where none exists.
     if (await getScheduleRecord(id)) return null;
     const connection = await readHistoryConnection(id);
-    return connection?.status === "active" ? (connection.updatedAt ?? null) : null;
+    if (!connection?.updatedAt) return null;
+    if (connection.status === "active") return { draft: false, revision: connection.updatedAt };
+    return connection.status === "draft" && runAdmissionFor(options) !== "collection"
+      ? { draft: true, revision: connection.updatedAt }
+      : null;
   }
 
   type HistorySync = {
@@ -4422,7 +4421,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly connectorInstanceId: string;
     readonly key: string;
     readonly generation: number;
-    readonly revision: string;
+    readonly start: NonNullable<Awaited<ReturnType<typeof historySyncStart>>>;
     readonly runId: string;
     readonly ownerSubjectId: string;
     readonly abort: AbortController;
@@ -4430,11 +4429,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly options: RunNowOptions;
   };
 
-  function queueHistoryFollowUp(input: HistorySync, result: Awaited<ReturnType<RunConnectorFn>> | undefined): boolean {
+  async function queueHistoryFollowUp(
+    input: HistorySync,
+    result: Awaited<ReturnType<RunConnectorFn>> | undefined
+  ): Promise<boolean> {
     const history = result?.history_continuation;
     const depth = input.options.historyFollowUp?.depth ?? 0;
     if (historyContinuationsStopped || input.abort.signal.aborted || depth >= MAX_HISTORY_FOLLOW_UPS || result?.status !== "succeeded" ||
-      result.asked_person || !history || history.slowedDown || !history.moved || (history.applied ?? 0) <= 0 ||
+      (result.asked_person && !input.start.draft) || result.asked_unanswered || !history || history.slowedDown || !history.moved || (history.applied ?? 0) <= 0 ||
       result.known_gaps?.some((gap) => {
         const hint = gap.recovery_hint as { action?: string } | null | undefined;
         return gap.kind === "interaction_required" || hint?.action === "refresh_credentials" ||
@@ -4444,10 +4446,27 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
 
     const id = input.connectorInstanceId;
+    // Successful ingestion activates a draft and changes its revision. Use
+    // that active revision for the following part. The initial sign-in can
+    // have been answered during setup, but an unanswered request ends it.
+    let revision = input.start.revision;
+    if (input.start.draft) {
+      try {
+        if (await getScheduleRecord(id)) return false;
+        const activated = await readHistoryConnection(id);
+        if (activated?.status !== "active" || !activated.updatedAt || input.abort.signal.aborted || historyContinuationsStopped) return false;
+        const promotedAt = (activated.sourceBinding as { promoted_at?: unknown } | null)?.promoted_at;
+        if (typeof promotedAt === "string" && promotedAt !== activated.updatedAt) return false;
+        revision = activated.updatedAt;
+      } catch (err) {
+        log.warn?.(`[controller] could not check activation for history continuation on ${id}: ${String(err)}`);
+        return false;
+      }
+    }
     const mayStart = async () => {
       if (input.abort.signal.aborted || pendingHistory.get(id) !== input || await getScheduleRecord(id)) return false;
       const connection = await readHistoryConnection(id);
-      return connection?.status === "active" && connection.updatedAt === input.revision && !input.abort.signal.aborted;
+      return connection?.status === "active" && connection.updatedAt === revision && !input.abort.signal.aborted;
     };
     pendingHistory.set(id, input);
     const timer = setTimeout(() => {
@@ -4458,6 +4477,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             connectorInstanceId: id,
             historyFollowUp: { depth: depth + 1, generation: input.generation, mayStart, signal: input.abort.signal },
             ownerSubjectId: input.ownerSubjectId,
+            priorityClass: "background",
             ...(input.options.rsUrl ? { rsUrl: input.options.rsUrl } : {}),
           });
           if (next.status === "started") await awaitRun(next.run_id);
@@ -5057,7 +5077,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       key
     );
 
-    const historyRevision = await historySyncRevision(options, admittedConnectorId, connectorInstanceId, manifest)
+    const historyStart = await historySyncStart(options, connectorInstanceId, manifest)
       .catch((err: unknown) => {
         log.warn?.(`[controller] could not check history continuation for ${connectorInstanceId}: ${String(err)}`);
         return null;
@@ -5080,7 +5100,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       (options.scenarioId ? createTraceContext({ scenarioId: options.scenarioId }) : createTraceContext());
     const runId = options.runId || `run_${randomUUID()}`;
     const startedAt = nowIso();
-    if (options.historyFollowUp && (historyRevision === null ||
+    if (options.historyFollowUp && (historyStart === null ||
       runGenerations.get(key) !== options.historyFollowUp.generation || !(await options.historyFollowUp.mayStart()))) {
       return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
     }
@@ -5154,6 +5174,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
             connectorInstanceId,
             manifest,
             options,
+            skipQueue: options.historyFollowUp !== undefined,
+            ...(historyStart && !options.historyFollowUp ? { historyAdmission: runAdmissionFor(options) } : {}),
             runId,
             traceContext,
           })
@@ -5538,8 +5560,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
       })
       .finally(async () => {
         priorPart?.removeEventListener("abort", stopFollowing);
-        const historyQueued = historyRevision !== null && queueHistoryFollowUp({
-          connectorId, connectorInstanceId, key, generation: myRunGeneration, revision: historyRevision,
+        const historyQueued = historyStart !== null && await queueHistoryFollowUp({
+          connectorId, connectorInstanceId, key, generation: myRunGeneration, start: historyStart,
           runId, ownerSubjectId: runOwnerSubjectId, abort: cancellation, manifest, options,
         }, runResult);
         await finalizeRunCleanup({

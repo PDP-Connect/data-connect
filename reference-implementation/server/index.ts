@@ -7568,6 +7568,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       }
       const started = (await controller.runNow(input.connectorId, {
         connectorInstanceId: input.connectorInstanceId,
+        continueHistory: true,
         ownerSubjectId: input.ownerSubjectId,
       })) as { run_id?: string } | undefined;
       if (typeof started?.run_id !== "string" || started.run_id.length === 0) {

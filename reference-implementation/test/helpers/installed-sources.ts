@@ -69,12 +69,12 @@ export const manifestOf = (
 	savedKey = false,
 	browser = false,
 	mode = "automatic",
-  interactive = true,
+	interactive: boolean | "manual_action" = true,
 ) =>
 	withFixtureSourceDeclaration(
 		{
 			capabilities: {
-				human_interaction: interactive ? ["otp"] : [],
+				human_interaction: interactive === "manual_action" ? [interactive] : interactive ? ["otp"] : [],
 				refresh_policy: {
 					background_safe: mode === "automatic",
 					bot_detection_sensitivity: "low",
@@ -119,6 +119,7 @@ export type Turn =
 	| "ask-and-hang"
 	| "ask-and-stop"
 	| "ask-code"
+	| "ask-to-sign-in"
 	| "ask-elsewhere"
 	| "ask-elsewhere-and-hang"
 	| "crash"
@@ -240,6 +241,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     send({ type: "INTERACTION", kind: "otp", request_id: "unanswered", message: "Enter the code." });
     return;
   }
+  if (turn === "ask-to-sign-in") {
+    send({ type: "INTERACTION", kind: "manual_action", request_id: "sign-in-" + nth, message: "Sign in to continue." });
+    await new Promise((resolve) => { answered = resolve; });
+  }
   if (turn === "ask-code") {
     send({ type: "INTERACTION", kind: "otp", request_id: "code-" + nth, message: "Enter the code." });
     await new Promise((resolve) => { answered = resolve; });
@@ -259,9 +264,9 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     send({ type: "SKIP_RESULT", stream: "items", reason: "page_unreadable", message: "One item could not be read.", recovery_hint: { action: "retry_by_runtime", retryable: true } });
   } else if (to < ${itemCount}) {
     send({
-      type: "SKIP_RESULT", stream: "items", reason: "older_items_deferred", message: "The rest comes next time.",
+      type: "SKIP_RESULT", stream: "items", reason: "messages_deferred", message: "The rest comes next time.",
       recovery_hint: { action: "retry_by_runtime", retryable: true },
-      continuation: { boundary: "items", considered: read.length, covered: read.length, slice_start: from, slice_end: to, owner: "runtime", remaining: true },
+      continuation: { boundary: "items", considered: read.length, covered: read.length, slice_start: 0, slice_end: read.length, owner: "runtime", remaining: true },
     });
   }
   if (turn === "slow-down") {
@@ -364,7 +369,7 @@ export async function installSources(
 		string,
 		{ always?: Turn | undefined; turns?: Record<number, Turn> }
 	>,
-	{ appBrowser = false, managedBrowser = false, mode = "automatic", databaseUrl = "", interactive = true, itemCount = TOTAL, posture = "none", savedKey = false } = {},
+	{ appBrowser = false, managedBrowser = false, mode = "automatic", databaseUrl = "", draftSetup = null as "browser_enrollment" | "setup" | null, interactive = true as boolean | "manual_action", itemCount = TOTAL, posture = "none", savedKey = false } = {},
 ) {
 	if (savedKey) {
 		process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "synthetic-key-for-this-test-only";
@@ -517,7 +522,7 @@ export async function installSources(
 	};
 	for (const connector of standIns.keys()) {
 		await api("/connectors", {
-			body: manifestOf(connector, posture, savedKey, appBrowser, mode, interactive),
+			body: manifestOf(connector, posture, savedKey, appBrowser || draftSetup === "browser_enrollment", mode, interactive),
 			method: "POST",
 		});
 		const at = new Date().toISOString();
@@ -527,10 +532,12 @@ export async function installSources(
 			createdAt: at,
 			displayName: "Long history",
 			ownerSubjectId: "owner_local",
-			sourceBinding: { kind: "account" },
+			sourceBinding: draftSetup === "browser_enrollment"
+				? { kind: "browser_enrollment_shell", connector_id: connector, enrollment_expires_at: new Date(Date.now() + DAY).toISOString() }
+				: { kind: "account" },
 			sourceBindingKey: "added",
 			sourceKind: "account",
-			status: "active",
+			status: draftSetup ? "draft" : "active",
 			updatedAt: at,
 		});
 	}
@@ -621,7 +628,27 @@ export async function installSources(
 			},
 			/** A person starts a sync. */
 			sync: async () =>
-				await api(`/_ref/connections/${connection}/run`, { body: {}, method: "POST" }) as { run_id: string },
+				await api(`/_ref/connections/${connection}/run`, {
+					body: draftSetup ? { run_admission: draftSetup } : {}, method: "POST",
+				}) as { run_id: string },
+			async syncWithOwnerKey() {
+				const token = await issueOwnerToken(`http://localhost:${server.asPort}`);
+				const response = await fetch(`http://localhost:${server.rsPort}/v1/owner/connections/${connection}/run`, {
+					headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+					method: "POST",
+					body: JSON.stringify({ continueHistory: false }),
+				});
+				const started = await response.json() as { run_id: string };
+				assert.equal(response.status, 202, JSON.stringify(started));
+				return started;
+			},
+			status: async () => (await (databaseUrl ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore()).get(connection))?.status,
+			skipEvents: () => (getDb().prepare(
+				"SELECT data_json FROM spine_events WHERE event_type = 'run.stream_skipped' AND actor_id = ? ORDER BY rowid",
+			).all(connector) as { data_json: string }[]).map(({ data_json }) => JSON.parse(data_json)),
+			gapsColumn: () => (getDb().prepare(
+				"SELECT known_gaps_json FROM run_history WHERE connector_id = ? ORDER BY id LIMIT 1",
+			).get(connector) as { known_gaps_json: string }).known_gaps_json,
 			waitForRun: (runId: string) => server.controller?.awaitRun(runId),
 			drainRuns: () => server.controller?.drainActiveRuns(50),
 			/** Lets `ms` pass and then `times` runs start and end, one source interval apart, each by a scheduler tick and after `tries` tries. */

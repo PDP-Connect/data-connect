@@ -20,9 +20,12 @@ import type { SpineTraceContext } from "../lib/spine.ts";
 import type { RunAutomationMode, RunTriggerKind } from "./run-automation-policy.ts";
 
 export type ConnectorManifest = Record<string, unknown>;
+export type RunAdmission = "collection" | "setup" | "browser_enrollment";
 
 export interface RunNowOptions {
   connectorInstanceId?: string;
+  continueHistory?: boolean;
+  runAdmission?: RunAdmission;
   /**
    * Explicit force-override: bypass provider-pressure cooldown for this run.
    * Ordinary `Sync now` must NOT set this flag. It is reserved for a separate,
