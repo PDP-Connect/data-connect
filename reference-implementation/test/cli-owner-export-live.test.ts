@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
@@ -598,16 +599,7 @@ test("four slow uploads leave room for bulk work and a cancelled waiter gives up
   assert.deepEqual(await fileCounts(), { files: 3, uploads: 3, pieces: 27 });
 });
 
-test("a queued sender is checked again before the server asks for its bytes", { timeout: 15000 }, async (t) => {
-  const registry = createRunBlobUploadCredentialRegistry();
-  const fx = await makeFixture(t, { withBlobStream: true, blobUploadCredentials: registry });
-  registry.register({
-    token: "queued-run", runId: "waiting", connectorId: CONNECTOR_ID, connectorInstanceId: INTERNAL_A, ownerSubjectId: OWNER_SUBJECT,
-  });
-  const url = new URL("/v1/blobs", fx.rsUrl);
-  url.search = new URLSearchParams({
-    connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A, record_key: "waiting", stream: "attachments",
-  }).toString();
+async function fillUploadTurns(t: TestContext, url: URL) {
   const headers = { Authorization: `Bearer ${OWNER_TOKEN}`, "Content-Type": "application/octet-stream" };
   const hold = () => {
     const request = httpRequest(url, { headers, method: "POST" });
@@ -619,15 +611,79 @@ test("a queued sender is checked again before the server asks for its bytes", { 
   const first = hold();
   hold();
   await waitForPieces(16);
+  return first;
+}
 
-  // Expire one wait. End the run and owner session while both later requests are queued.
+test("an upload stays with the source it was sent for", { timeout: 15000 }, async (t) => {
+  const fx = await makeFixture(t, { withBlobStream: true });
+  const now = new Date().toISOString();
+  await fx.store.updateStatus(INTERNAL_B, { status: "revoked", revokedAt: now, updatedAt: now });
+  const url = new URL("/v1/blobs", fx.rsUrl);
+  url.search = new URLSearchParams({
+    connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A, record_key: "waiting", stream: "attachments",
+  }).toString();
+  const first = await fillUploadTurns(t, url);
+  url.searchParams.delete("connector_instance_id");
+  const realTimer = globalThis.setTimeout;
+  const waiting = new Promise<void>((resolve) => {
+    t.mock.method(globalThis, "setTimeout", ((...args: Parameters<typeof setTimeout>) => {
+      if (args[1] === 60_000) resolve();
+      return realTimer(...args);
+    }) as typeof setTimeout);
+  });
+  const result = fetch(url, {
+    body: BYTES, headers: { Authorization: `Bearer ${OWNER_TOKEN}`, "Content-Type": "application/octet-stream" }, method: "POST",
+  });
+  await waiting;
+  await fx.store.deleteConnection(INTERNAL_A, {
+    ownerSubjectId: OWNER_SUBJECT,
+    purge: {
+      deleteRecordRejectionsPostgres: async () => 0,
+      deleteRecordRejectionsSqlite: () => 0,
+      deleteRecordRowsPostgres: async () => 0,
+      deleteRecordRowsSqlite: () => 0,
+      enumerateStreams: async () => ({ connectorId: CONNECTOR_ID, connectorInstanceId: INTERNAL_A, streams: [] }),
+      teardownProjection: async () => undefined,
+    },
+  });
+  await fx.store.updateStatus(INTERNAL_B, { status: "active", revokedAt: null, updatedAt: now });
+  first.destroy();
+  const reply = await result;
+  assert.equal(reply.status, 404, await reply.text());
+  assert.equal((await fileCounts()).files, 0);
+});
+
+test("a queued sender is checked again before the server asks for its bytes", { timeout: 15000 }, async (t) => {
+  const registry = createRunBlobUploadCredentialRegistry();
+  const fx = await makeFixture(t, { withBlobStream: true, blobUploadCredentials: registry });
+  registry.register({
+    token: "queued-run", runId: "waiting", connectorId: CONNECTOR_ID, connectorInstanceId: INTERNAL_A, ownerSubjectId: OWNER_SUBJECT,
+  });
+  const url = new URL("/v1/blobs", fx.rsUrl);
+  url.search = new URLSearchParams({
+    connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A, record_key: "waiting", stream: "attachments",
+  }).toString();
+  const headers = { Authorization: `Bearer ${OWNER_TOKEN}`, "Content-Type": "application/octet-stream" };
+  const first = await fillUploadTurns(t, url);
+
+  // Expire one wait. Change the sessions while the later requests are queued.
+  const binding = { token: "new-run", connectorId: CONNECTOR_ID, connectorInstanceId: INTERNAL_A, ownerSubjectId: OWNER_SUBJECT };
+  registry.register({ ...binding, runId: "original" });
+  const session = fx.introspection.get(OWNER_TOKEN);
+  assert.ok(session);
+  fx.introspection.set("new-owner", session);
+  fx.introspection.set("new-grant", session);
   const realTimer = globalThis.setTimeout;
   let waits = 0;
   t.mock.method(globalThis, "setTimeout", ((...args: Parameters<typeof setTimeout>) => {
     if (args[1] === 60_000) {
       waits += 1;
       if (waits === 1) args[1] = 1;
-      else if (waits === 3) {
+      else if (waits === 6) {
+        fx.introspection.set("new-owner", { ...session, subject_id: "someone-else" });
+        fx.introspection.set("new-grant", { ...session, grant_id: "someone-elses-grant" });
+        registry.revoke({ runId: "original" });
+        registry.register({ ...binding, runId: "replacement" });
         registry.revoke({ runId: "waiting" });
         fx.introspection.delete(OWNER_TOKEN);
         first.destroy();
@@ -649,15 +705,120 @@ test("a queued sender is checked again before the server asks for its bytes", { 
     request.flushHeaders();
   });
   assert.equal(await queued(OWNER_TOKEN), 503);
-  assert.deepEqual(await Promise.all([queued(OWNER_TOKEN), queued("queued-run")]), [401, 401]);
-  assert.equal(waits, 3);
+  const senders = [OWNER_TOKEN, "queued-run", "new-run", "new-owner", "new-grant"];
+  assert.deepEqual(await Promise.all(senders.map(queued)), [401, 401, 403, 403, 403]);
+  assert.equal(waits, 6);
   assert.equal((await fileCounts()).files, 0);
+});
+
+async function uploadFixture(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "pdpp-sender-"));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  const path = join(dir, "example.txt");
+  await writeFile(path, BYTES);
+  const server = createServer();
+  t.after(() => closeHttpServer(server));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const upload = makeReferenceBlobUploader({ rsUrl: `http://127.0.0.1:${address.port}`, uploadToken: OWNER_TOKEN });
+  return { path, server, upload };
+}
+
+test("a refused source closes even if the server never asks for bytes", async (t) => {
+  const { path, server, upload } = await uploadFixture(t);
+  server.on("checkContinue", (_request, reply) => reply.writeHead(401).end());
+  const content = createReadStream(path);
+  t.after(() => { content.destroy(); });
+  await once(content, "open");
+  await assert.rejects(upload({
+    connectorId: CONNECTOR_ID, content, mimeType: "text/plain", recordKey: "refused", stream: "attachments",
+  }), /401/);
+  assert.equal(content.bytesRead, 0);
+  assert.equal(content.closed, true);
+  let opens = 0;
+  await assert.rejects(upload({
+    connectorId: CONNECTOR_ID,
+    content: () => { opens += 1; return createReadStream(path); },
+    mimeType: "text/plain", recordKey: "refused", stream: "attachments",
+  }), /401/);
+  assert.equal(opens, 0);
+});
+
+test("a reopened file starts at byte zero after an intermediary sends Continue", async (t) => {
+  const { path, server, upload } = await uploadFixture(t);
+  const sent: Buffer[] = [];
+  let attempts = 0;
+  server.on("request", (request, reply) => {
+    attempts += 1;
+    if (attempts === 1) {
+      request.once("data", () => reply.writeHead(503, { "Retry-After": "0" }).end());
+      return;
+    }
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      sent.push(Buffer.concat(chunks));
+      if (sent.length === 1) reply.writeHead(503, { "Retry-After": "0" }).end();
+      else reply.end(JSON.stringify({ object: "blob", blob_id: BLOB_ID, mime_type: "text/plain", size_bytes: BYTES.length, sha256: SHA }));
+    });
+  });
+  const sources: ReturnType<typeof createReadStream>[] = [];
+  const saved = await upload({
+    connectorId: CONNECTOR_ID,
+    content: () => {
+      assert.ok(sources.every((source) => source.closed));
+      const source = createReadStream(path, { highWaterMark: 1 });
+      sources.push(source);
+      return source;
+    },
+    mimeType: "text/plain", recordKey: "retry", sizeBytes: BYTES.length, stream: "attachments",
+  });
+  assert.equal(saved.sha256, SHA);
+  assert.deepEqual(sent, [BYTES, BYTES]);
+  assert.equal(sources.length, 3);
+  assert.ok(sources.every((source) => source.closed));
+});
+
+test("a server can close immediately after the declared last byte", async () => {
+  const upload = makeReferenceBlobUploader({
+    rsUrl: "http://localhost",
+    uploadToken: OWNER_TOKEN,
+    fetchFn: async (_url, init) => {
+      assert.ok(init?.body instanceof ReadableStream);
+      const reader = init.body.getReader();
+      assert.deepEqual((await reader.read()).value, BYTES);
+      await reader.cancel();
+      return Response.json({ object: "blob", blob_id: BLOB_ID, mime_type: "text/plain", size_bytes: BYTES.length, sha256: SHA });
+    },
+  });
+  const args = {
+    connectorId: CONNECTOR_ID, mimeType: "text/plain", recordKey: "last", sizeBytes: BYTES.length, stream: "attachments",
+  };
+  const saved = await upload({ ...args, content: [BYTES, Buffer.alloc(0)] });
+  assert.equal(saved.sha256, SHA);
+  await assert.rejects(upload({ ...args, content: [BYTES, "extra"] }), /File size changed/);
+});
+
+test("a partially sent one-shot file closes without retrying its suffix", { timeout: 5000 }, async (t) => {
+  const { path, server, upload } = await uploadFixture(t);
+  let attempts = 0;
+  server.on("request", (request, reply) => {
+    attempts += 1;
+    request.once("data", () => reply.writeHead(503, { "Retry-After": "0" }).end());
+  });
+  const content = createReadStream(path, { highWaterMark: 1 });
+  await assert.rejects(upload({
+    connectorId: CONNECTOR_ID, content, mimeType: "text/plain", recordKey: "partial", stream: "attachments",
+  }), /503/);
+  assert.equal(attempts, 1);
+  assert.equal(content.closed, true);
 });
 
 test("a busy server can ask the sender to retry a one-shot stream without losing bytes", async (t) => {
   let attempts = 0;
   let reads = 0;
-  const server = createServer();
+  const { server, upload } = await uploadFixture(t);
   server.on("checkContinue", (request, reply) => {
     attempts += 1;
     if (attempts === 1) {
@@ -676,11 +837,6 @@ test("a busy server can ask the sender to retry a one-shot stream without losing
     });
   });
   server.on("request", (_request, reply) => reply.writeHead(503, { "Retry-After": "0" }).end());
-  t.after(() => closeHttpServer(server));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const upload = makeReferenceBlobUploader({ rsUrl: `http://127.0.0.1:${address.port}`, uploadToken: OWNER_TOKEN });
   function* content() { reads += 1; yield BYTES; }
   const saved = await upload({
     connectorId: CONNECTOR_ID, content: content(), mimeType: "text/plain", recordKey: "retry", stream: "attachments",

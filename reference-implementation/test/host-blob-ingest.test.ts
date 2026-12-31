@@ -218,7 +218,7 @@ async function runSteps(
   ownerToken: string,
   manifest: Record<string, unknown>,
   steps: readonly Step[],
-  options: { exitCode?: number; since?: string } = {}
+  options: { exitCode?: number; since?: string; cancelSignal?: AbortSignal; onProgress?: (event: unknown) => void } = {}
 ): Promise<RunOutcome> {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-host-blob-test-"));
   const connectorPath = join(dir, "connector.mjs");
@@ -250,6 +250,8 @@ rl.on('line', (line) => {
   try {
     result = await runConnectorWithGapStore({
       admitRunConnection: admitRunConnection(),
+      ...(options.cancelSignal && { cancelSignal: options.cancelSignal }),
+      ...(options.onProgress && { onProgress: options.onProgress }),
       collectionMode: "full_refresh",
       connectorId: manifest.connector_id as string,
       connectorPath,
@@ -659,6 +661,60 @@ test("a connector that ends between a BLOB and its RECORD stores nothing and lea
   assert.equal(blob.status, 404, "the held blob never reached the store");
   assert.ok(outcome.spoolDir);
   assert.equal(existsSync(outcome.spoolDir as string), false, "the spool directory is removed");
+});
+
+// A queued attachment must survive a busy answer, but a wedged server cannot hold the run forever.
+test("a busy attachment retries the same bytes within one attempt budget", async (t) => {
+  const manifest = blobManifest();
+  const { ownerToken, server } = await setup(t, manifest);
+  const realFetch = globalThis.fetch;
+  const bodies: unknown[] = [];
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(input).includes("/v1/blobs") && init?.method === "POST") {
+      bodies.push(init.body);
+      if (bodies.length !== 2) return Promise.resolve(new Response("{}", { headers: { "Retry-After": "0" }, status: 503 }));
+    }
+    return realFetch(input, init);
+  });
+  const outcome = await runSteps(server, ownerToken, manifest, [...goodSequence(contentFor("busy")), emit(DONE(1))]);
+  assert.equal(outcome.result?.status, "succeeded", failureOf(outcome));
+  assert.equal(bodies.length, 2);
+  assert.ok(Buffer.isBuffer(bodies[0]));
+  assert.equal(bodies[0], bodies[1]);
+  const exhausted = await runSteps(server, ownerToken, manifest, [...goodSequence(contentFor("wedged")), emit(DONE(1))]);
+  assert.match(failureOf(exhausted), /Blob upload for attachments failed/);
+  assert.equal(bodies.length, 2 + 4);
+  assert.equal((await storedRecords(server, ownerToken, manifest)).length, 1);
+});
+
+test("a busy attachment caps Retry-After and stops waiting when the run stops", { timeout: 10000 }, async (t) => {
+  const manifest = blobManifest();
+  const { ownerToken, server } = await setup(t, manifest);
+  const realFetch = globalThis.fetch;
+  const stop = new AbortController();
+  let attempts = 0;
+  let delay: unknown;
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(input).includes("/v1/blobs") && init?.method === "POST") {
+      attempts += 1;
+      return Promise.resolve(new Response("{}", { headers: { "Retry-After": "999" }, status: 503 }));
+    }
+    return realFetch(input, init);
+  });
+  const outcome = await runSteps(server, ownerToken, manifest, [...goodSequence(contentFor("stopped")), emit(DONE(1))], {
+    cancelSignal: stop.signal,
+    onProgress(event) {
+      const progress = event as { status?: number; delay_ms?: number };
+      if (progress.status === 503) {
+        delay = progress.delay_ms;
+        setImmediate(() => stop.abort("owner_cancelled"));
+      }
+    },
+  });
+  assert.equal(delay, 15_000);
+  assert.equal(attempts, 1);
+  assert.equal(outcome.result?.status, "cancelled", failureOf(outcome));
+  assert.equal((await storedRecords(server, ownerToken, manifest)).length, 0);
 });
 
 // Behavior: a blob upload the RS refuses, or answers with a different hash,

@@ -634,28 +634,43 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
-        const resolveStorageNamespace = (connectorId: string) =>
-          connectorInstanceId
-            ? ctx.resolveOwnerConnectorNamespace(req, connectorId, {
-                allowStatuses: ["active", "draft"],
-                connectorInstanceId,
-              })
-            : ctx.resolveOwnerConnectorNamespace(req, connectorId);
-        let manifestCache: {
-          streams?: Array<{ name?: string | null }> | null;
-        } | null = null;
-        let storageNamespace: ConnectorNamespaceLike | null = null;
+        const sender = req.tokenInfo;
+        const hasManifestStream = async (connectorId: string, streamName: string) => {
+          const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
+          return manifest.streams?.some((candidate) => candidate.name === streamName) ?? false;
+        };
         const persist = async ({ connectorId, stream, recordKey, jsonPath, mimeType, data }: BlobsUploadPersistArgs | BlobsUploadStreamArgs) => {
-          let namespace = storageNamespace ?? (await resolveStorageNamespace(connectorId));
+          const statuses = connectorInstanceId ? ["active", "draft"] : ["active"];
+          const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, {
+            allowStatuses: statuses,
+            connectorInstanceId,
+          });
+          const refuse = () => {
+            ctx.pdppError(res, 403, "permission_error", "Upload is no longer authorized");
+            throw answered;
+          };
           const checkSender = async () => {
             let allowed = false;
             await ctx.requireBlobUploadAuth(req, res, () => { allowed = true; });
             if (!allowed) throw answered;
+            const current = req.tokenInfo;
+            if (
+              !sender || !current || current.subject_id !== sender.subject_id ||
+              current.pdpp_token_kind !== sender.pdpp_token_kind || current.run_id !== sender.run_id ||
+              current.grant_id !== sender.grant_id || current.client_id !== sender.client_id
+            ) refuse();
           };
           const beforeRead = async (waited: boolean) => {
             if (waited) {
               await checkSender();
-              namespace = await resolveStorageNamespace(connectorId);
+              // Recheck the original selection. A default account must never be chosen again here.
+              if (!namespace.connectorInstanceId || !(await hasManifestStream(connectorId, stream))) refuse();
+              const current = await ctx.resolveOwnerConnectorNamespace(req, namespace.connectorId, {
+                allowDefaultAccount: false,
+                allowStatuses: statuses,
+                connectorInstanceId: namespace.connectorInstanceId,
+              });
+              if (current.connectorId !== namespace.connectorId || current.connectorInstanceId !== namespace.connectorInstanceId) refuse();
             }
             if (req.headers.expect?.toString().toLowerCase() === "100-continue") res.raw.writeContinue();
           };
@@ -674,14 +689,7 @@ export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): v
           });
         };
         const dependencies: BlobsUploadDependencies = {
-          hasManifestStream: async (connectorId: string, streamName: string) => {
-            manifestCache = await ctx.resolveRegisteredConnectorManifest(connectorId);
-            const visible = Boolean((manifestCache.streams || []).find((candidate) => candidate.name === streamName));
-            if (visible) {
-              storageNamespace = await resolveStorageNamespace(connectorId);
-            }
-            return visible;
-          },
+          hasManifestStream,
           persistBlob: persist,
           persistStream: persist,
         };

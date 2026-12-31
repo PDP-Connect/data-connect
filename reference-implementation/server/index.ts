@@ -8590,6 +8590,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     req.tokenInfo = {
       active: true,
       pdpp_token_kind: "run_blob_upload",
+      run_id: binding.runId,
       subject_id: binding.ownerSubjectId,
     };
     next();
