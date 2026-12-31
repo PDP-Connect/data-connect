@@ -933,6 +933,7 @@ interface ScheduleLike {
 }
 
 export interface ControllerLike {
+  isContinuingHistory?: (connectorInstanceId: string) => boolean;
   getBrowserSurfaceRuntimeAllocatorScopeId?: () => string | null;
   /** See `Controller.manualStartAdmissions` in runtime/controller.ts. */
   manualStartAdmissions?: (
@@ -1120,7 +1121,7 @@ export interface ConnectorSummary {
    * An older history is still coming in, read in parts (`historyImport`, the same answer the scheduler starts the next
    * part from). `continuing`: more is waiting. `stopped`: recent runs said so but got no further. Absent: none under way.
    */
-  readonly history_import?: { readonly state: HistoryImport["state"] };
+  readonly history_import?: { readonly state: HistoryImport["state"]; readonly continuing_after_sync_now?: true };
   /**
    * Which automatic try the newest settled run was (`getSavingStop`: 0 when a person or the schedule started it),
    * sent only while that run stopped because DataConnect could not save. With `savingStopStep` it says whether an
@@ -7123,7 +7124,7 @@ function savingStalledAfterMs(): number {
 
 interface ConnectorSummarySynthesisInput {
   readonly leftOutStreams: ReadonlySet<string>;
-  readonly historyImport: HistoryImport | null;
+  readonly historyImport: ConnectorSummary["history_import"];
   readonly requestedDeletions: RequestedDeletionNotice | null;
   readonly savingChainSpent: boolean;
   readonly savingResumeTries: number | null;
@@ -7737,7 +7738,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ...(recordsRenamed ? { records_renamed: recordsRenamed } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
     ...(input.requestedDeletions ? { requested_deletions: input.requestedDeletions } : {}),
-    ...(input.historyImport ? { history_import: { state: input.historyImport.state } } : {}),
+    ...(input.historyImport ? { history_import: input.historyImport } : {}),
     saving_resume_tries: input.savingResumeTries,
     saving_chain_spent: input.savingChainSpent,
     saving_stalled_after_ms: input.savingResumeTries === null ? null : savingStalledAfterMs(),
@@ -8571,6 +8572,15 @@ async function projectConnectorSummaryForInstance(
       : await readLocalCoverageRevisionFences([connectorInstanceId]).catch(() => null);
     localRevisionFence = fences?.get(connectorInstanceId) ?? null;
   }
+  let importStatus: ConnectorSummary["history_import"];
+  if (!localDeviceBacked) {
+    const storedImport = deps.historyImports.get(connectorInstanceId);
+    if (instance.status === "active" && controller?.isContinuingHistory?.(connectorInstanceId)) {
+      importStatus = { state: "continuing", continuing_after_sync_now: true };
+    } else if (storedImport) {
+      importStatus = { state: storedImport.state };
+    }
+  }
   return synthesizeConnectorSummary({
     acquisitionCoverage,
     activeRun,
@@ -8592,7 +8602,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
-    historyImport: localDeviceBacked ? null : (deps.historyImports.get(connectorInstanceId) ?? null),
+    historyImport: importStatus,
     leftOutStreams: deps.leftOutStreams.get(connectorInstanceId) ?? new Set(),
     requestedDeletions: deps.requestedDeletions.get(connectorInstanceId) ?? null,
     savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),

@@ -4,7 +4,10 @@
 // A person connects a source with years of history once, and the import carries on by itself until it is complete.
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import {
 	DAY,
 	install,
@@ -21,6 +24,7 @@ const part = (n: number) =>
 test("a long history is imported over several runs by itself, with nothing read twice or skipped", async (t) => {
 	const source = await install(t, "long-history", {});
 	await source.connect();
+	assert.deepEqual(source.endsAt(), ["2026-06-01T12:00:00.000Z"], "the scheduled child gets its watchdog deadline");
 	assert.equal(
 		await source.page(),
 		"continuing",
@@ -246,4 +250,152 @@ test("a part that DataConnect closed under while it waited for the person is rea
 	await source.runsAfter(PAUSE, 3);
 	assert.deepEqual(source.reads(), [0, 1, 1, 2, 3, 4].map(part));
 	assert.equal(source.saved(), TOTAL);
+});
+
+/** Let only the history pause elapse on demand. Server and child I/O use the real clock. */
+function historyClock(t: TestContext) {
+  const setTimeout = globalThis.setTimeout;
+  const clearTimeout = globalThis.clearTimeout;
+  const pending = new Map<ReturnType<typeof setTimeout>, () => void>();
+  t.mock.method(globalThis, "setTimeout", ((callback: () => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== PAUSE) return Reflect.apply(setTimeout, globalThis, [callback, delay, ...args]);
+    const handle = { unref() {} } as ReturnType<typeof setTimeout>;
+    pending.set(handle, callback);
+    return handle;
+  }) as typeof setTimeout);
+  t.mock.method(globalThis, "clearTimeout", ((handle: ReturnType<typeof setTimeout>) => {
+    if (!pending.delete(handle)) clearTimeout(handle);
+  }) as typeof clearTimeout);
+  return {
+    queued: () => pending.size,
+    advance() {
+      t.mock.timers.tick(PAUSE);
+      for (const [handle, fire] of pending) {
+        pending.delete(handle);
+        fire();
+      }
+    },
+  };
+}
+
+async function manualHistory(t: TestContext, databaseUrl = "", connector = "manual-history") {
+  const source = await install(t, connector, {}, undefined, {
+    databaseUrl, interactive: false, mode: "manual", posture: "manual_action_likely",
+  });
+  const clock = historyClock(t);
+  const { run_id } = await source.sync();
+  assert.equal(await source.waitForRun(run_id), "succeeded");
+  assert.equal(clock.queued(), 1, "the first part queues one follow-up");
+  assert.equal(await source.promisesNextPart(), true);
+  assert.deepEqual(source.reads(), [part(0)], "the next part waits for the pause");
+  assert.deepEqual(source.endsAt(), ["2026-06-01T12:00:00.000Z"]);
+  for (let n = 1; n < TOTAL / PER_RUN; n++) {
+    await until(`part ${n + 1} is queued`, () => clock.queued() === 1);
+    clock.advance();
+    await until(`part ${n + 1}`, () => source.reads().length === n + 1);
+    await source.drainRuns();
+  }
+  assert.deepEqual(source.reads(), [0, 1, 2, 3, 4].map(part));
+  assert.equal(clock.queued(), 0);
+  await until("the final part settles", async () => !(await source.promisesNextPart()));
+}
+
+test("Sync now completes a manual source that pairs outside DataConnect", (t) => manualHistory(t));
+
+test("Sync now completes the same manual source with PostgreSQL", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async (t) => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({
+    connectionString: configuredPostgresTestUrl,
+    databaseName: "manual_history_follow_up",
+    closeConnections: closePostgresStorage,
+  }, (databaseUrl) => t.test("same Sync now journey", (child) => manualHistory(child, databaseUrl, "pg-manual-history")));
+});
+
+for (const action of ["stop", "pause", "restart", "schedule"] as const) {
+  test(`a waiting Sync now continuation yields to ${action}`, async (t) => {
+    const source = await install(t, `history-${action}`, {}, undefined, action === "schedule" ? undefined : {
+      interactive: false, mode: "manual", posture: "manual_action_likely",
+    });
+    const clock = historyClock(t);
+    const { run_id } = await source.sync();
+    await source.waitForRun(run_id);
+    assert.equal(clock.queued(), 1);
+    if (action === "stop") await source.stopRun(run_id);
+    if (action === "pause") await source.pauseSource();
+    if (action === "restart") await source.restart();
+    if (action === "schedule") await source.resume();
+
+    clock.advance();
+    if (action === "schedule") {
+      await until("the schedule reads the next part", () => source.reads().length >= 2, source.tick);
+      await until("the scheduled part settles", () => source.settledRuns() === 2);
+      assert.deepEqual(source.reads(), [part(0), part(1)]);
+    } else {
+      await until("the pending work is gone", async () => !(await source.promisesNextPart()), source.tick);
+      assert.deepEqual(source.reads(), [part(0)]);
+      if (action === "restart") {
+        const next = await source.sync();
+        await source.waitForRun(next.run_id);
+        assert.deepEqual(source.reads(), [part(0), part(1)], "the saved position survived");
+      }
+    }
+  });
+}
+
+for (const [name, turns, expected] of [
+  ["only re-saved records", { 2: "repeat" }, 2],
+  ["an unanswered sign-in", { 2: "ask-and-hang" }, 2],
+  ["an external sign-in request", { 2: "ask-elsewhere-and-hang" }, 2],
+  ["a sign-in in the first part", { 1: "ask-code" }, 1],
+  ["the part limit", {}, 13],
+] as const) {
+  test(`Sync now stops handing off after ${name}`, async (t) => {
+    const source = await install(t, `history-stop-${expected}-${Object.values(turns)[0] ?? "cap"}`, turns, undefined, {
+      itemCount: 200,
+    });
+    const clock = historyClock(t);
+    const { run_id } = await source.sync();
+    await source.waitForRun(run_id);
+    for (let n = 1; n < expected; n++) {
+      await until(`part ${n + 1} is queued`, () => clock.queued() === 1);
+      clock.advance();
+      await until("the next part starts", () => source.reads().length === n + 1);
+      await until("the next part settles", () => source.settledRuns() === n + 1);
+      await source.drainRuns();
+    }
+    assert.equal(clock.queued(), 0);
+    assert.equal(source.reads().length, expected);
+    await until("the final part settles", async () => !(await source.promisesNextPart()));
+    if (name.includes("request") || name.includes("unanswered")) {
+      assert.equal(source.assistance(), 0);
+      assert.deepEqual(source.asked, []);
+      assert.equal(source.pushes(), 0);
+      assert.deepEqual(source.runs(), ["succeeded", "cancelled"]);
+    }
+  });
+}
+
+test("Sync now does not repeat a manual source that can trigger a sign-in code", async (t) => {
+  const source = await install(t, "history-manual-otp", {}, undefined, { mode: "manual", posture: "otp_likely" });
+  const clock = historyClock(t);
+  const { run_id } = await source.sync();
+  assert.equal(await source.waitForRun(run_id), "succeeded");
+  assert.equal(clock.queued(), 0);
+  assert.equal(await source.promisesNextPart(), false);
+  assert.deepEqual(source.reads(), [part(0)]);
+});
+
+test("a connector with the watchdog disabled receives no deadline", async (t) => {
+  const previous = process.env.PDPP_MAX_RUN_WALL_CLOCK_MS;
+  process.env.PDPP_MAX_RUN_WALL_CLOCK_MS = "Infinity";
+  t.after(() => {
+    if (previous === undefined) delete process.env.PDPP_MAX_RUN_WALL_CLOCK_MS;
+    else process.env.PDPP_MAX_RUN_WALL_CLOCK_MS = previous;
+  });
+  const source = await install(t, "history-no-deadline", {}, undefined, { itemCount: PER_RUN });
+  const root = await source.sync();
+  await source.waitForRun(root.run_id);
+  assert.deepEqual(source.endsAt(), [null]);
 });

@@ -11901,6 +11901,7 @@ async function startServerOwned(
   }
   return {
     abortStartupBackfill: (reason: unknown) => {
+      controller.stopHistoryContinuations();
       startupBackfillAbortController.abort(reason);
       pairwiseShutdown.abort(reason);
     },

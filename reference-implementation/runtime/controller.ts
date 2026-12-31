@@ -31,6 +31,7 @@ import {
   projectBrowserSurfaceLease,
   // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 } from "@opendatalabs/remote-surface/leases";
+import { historyPauseMs } from "../lib/history-import.ts";
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
 import { getOne, referenceQueries } from "../lib/db.ts";
@@ -311,6 +312,10 @@ export interface LaunchAdmission {
 
 export interface RunNowOptions {
   connectorInstanceId?: string;
+  /** Set only by the owner-session Sync now route, never from the request body. */
+  continueHistory?: boolean;
+  /** An in-process continuation of an owner-session sync. */
+  historyFollowUp?: { readonly depth: number; readonly generation: number; readonly signal: AbortSignal; readonly mayStart: () => Promise<boolean> };
   /**
    * Explicit force-override: bypass provider-pressure cooldown for this run.
    * Ordinary `Sync now` must NOT set this flag. It is reserved for a separate,
@@ -1009,6 +1014,8 @@ export interface Controller {
    * the run is not active. NOT for gating an owner-facing HTTP request —
    * `cancelRun`'s `requestingOwnerSubjectId` parameter exists for that.
    */
+  isContinuingHistory: (connectorInstanceId: string) => boolean;
+  stopHistoryContinuations: () => void;
   getActiveRunOwnerSubjectId: (runId: string) => string | null;
   /** Stable identity for dynamic allocator single-flight; null outside dynamic mode. */
   getBrowserSurfaceRuntimeAllocatorScopeId: () => string | null;
@@ -1297,6 +1304,7 @@ const activeRunInteractions = new Map<string, ActiveRunInteraction>();
 // Content digest of each shipped reference fixture manifest, by connector lookup key.
 let referenceFixtureDigests: Map<string, string> | null = null;
 const MAX_RECOVERY_CONTINUATION_ENVELOPES = 12;
+const MAX_HISTORY_FOLLOW_UPS = 12;
 const RECOVERY_CONTINUATION_PENDING_READ_LIMIT = 100;
 // Minimum gap between two self-launched recovery continuations for the same
 // connection. The depth cap bounds how MANY envelopes run; this bounds how
@@ -2842,6 +2850,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
     return 14_400_000; // 4 hour default (>2x longest observed legitimate run)
   })();
+  // A restart keeps the saved cursor, but forgets permission to start another
+  // part on a person's behalf. The schedule, if any, has its own permission.
+  let historyContinuationsStopped = false;
+  const pendingHistory = new Map<string, {
+    readonly runId: string;
+    readonly ownerSubjectId: string;
+    readonly abort: AbortController;
+  }>();
   const pendingBrowserSurfaceLaunches = new Map<string, RunNowOptions>();
   const activeRunTraceContexts = new Map<string, SpineTraceContext>();
   // Per-run owner-cancel controllers, keyed by run_id. `runNow` creates one
@@ -4367,6 +4383,101 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
+  function mayReadMoreHistory(manifest: ConnectorManifest): boolean {
+    const policy = readManifestRefreshPolicy(manifest);
+    if (!policy || policy.recommended_mode === "paused" || policy.interaction_posture === "otp_likely" ||
+      policy.interaction_posture === "credentials") {
+      return false;
+    }
+    // Some connectors require the person to pair outside DataConnect once, but
+    // never initiate a sign-in themselves. An explicit empty interaction
+    // declaration lets that person's sync finish without enabling a schedule.
+    const interactions = (manifest.capabilities as { human_interaction?: unknown } | undefined)?.human_interaction;
+    return automaticIneligibilityReason(policy) === null || (Array.isArray(interactions) && interactions.length === 0);
+  }
+
+  function readHistoryConnection(id: string) {
+    const store = isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+    return Promise.resolve(store.get(id));
+  }
+
+  async function historySyncRevision(
+    options: RunNowOptions, connectorId: string, id: string, manifest: ConnectorManifest
+  ): Promise<string | null> {
+    if (!(options.continueHistory || options.historyFollowUp) ||
+      options.standaloneImport || options.sourceFileUploadId || options.recoveryOnly || options.resources ||
+      runAdmissionFor(options) !== "collection" || (options.triggerKind ?? "manual") !== "manual" ||
+      browserSurfaceLeaseManager?.isManagedConnector(connectorId) || !mayReadMoreHistory(manifest)) {
+      return null;
+    }
+    // An enabled schedule already reads the next part. A paused schedule is
+    // a decision to stop it. The controller fills in only where none exists.
+    if (await getScheduleRecord(id)) return null;
+    const connection = await readHistoryConnection(id);
+    return connection?.status === "active" ? (connection.updatedAt ?? null) : null;
+  }
+
+  type HistorySync = {
+    readonly connectorId: string;
+    readonly connectorInstanceId: string;
+    readonly key: string;
+    readonly generation: number;
+    readonly revision: string;
+    readonly runId: string;
+    readonly ownerSubjectId: string;
+    readonly abort: AbortController;
+    readonly manifest: ConnectorManifest;
+    readonly options: RunNowOptions;
+  };
+
+  function queueHistoryFollowUp(input: HistorySync, result: Awaited<ReturnType<RunConnectorFn>> | undefined): boolean {
+    const history = result?.history_continuation;
+    const depth = input.options.historyFollowUp?.depth ?? 0;
+    if (historyContinuationsStopped || input.abort.signal.aborted || depth >= MAX_HISTORY_FOLLOW_UPS || result?.status !== "succeeded" ||
+      result.asked_person || !history || history.slowedDown || !history.moved || (history.applied ?? 0) <= 0 ||
+      result.known_gaps?.some((gap) => {
+        const hint = gap.recovery_hint as { action?: string } | null | undefined;
+        return gap.kind === "interaction_required" || hint?.action === "refresh_credentials" ||
+          hint?.action === "manual_action_required";
+      })) {
+      return false;
+    }
+
+    const id = input.connectorInstanceId;
+    const mayStart = async () => {
+      if (input.abort.signal.aborted || pendingHistory.get(id) !== input || await getScheduleRecord(id)) return false;
+      const connection = await readHistoryConnection(id);
+      return connection?.status === "active" && connection.updatedAt === input.revision && !input.abort.signal.aborted;
+    };
+    pendingHistory.set(id, input);
+    const timer = setTimeout(() => {
+      detachControllerTask((async () => {
+        try {
+          if (runGenerations.get(input.key) !== input.generation || !(await mayStart())) return;
+          const next = await runNow(input.connectorId, {
+            connectorInstanceId: id,
+            historyFollowUp: { depth: depth + 1, generation: input.generation, mayStart, signal: input.abort.signal },
+            ownerSubjectId: input.ownerSubjectId,
+            ...(input.options.rsUrl ? { rsUrl: input.options.rsUrl } : {}),
+          });
+          if (next.status === "started") await awaitRun(next.run_id);
+        } catch (err) {
+          if (controllerErrorCode(err) !== "run_already_active") {
+            log.warn?.(`[controller] history continuation did not start for ${id}: ${String(err)}`);
+          }
+        } finally {
+          if (pendingHistory.get(id) === input) pendingHistory.delete(id);
+        }
+      })());
+    }, Math.min(historyPauseMs(readManifestRefreshPolicy(input.manifest)), 2 ** 31 - 1));
+    timer.unref?.();
+    input.abort.signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      if (pendingHistory.get(id) === input) pendingHistory.delete(id);
+    }, { once: true });
+    return true;
+  }
+
   // Provider-pressure cooldown gate. Ordinary manual runs respect the same
   // cross-run cooldown the scheduler uses; `runNow` refuses with `provider_pressure_cooldown`
   // while the connector is still cooling off. An explicit `force: true` skips the
@@ -4729,6 +4840,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
             }
             // Last read before the synchronous spawn: a cancel that landed during
             // the wait or the re-read above must not start the child.
+            if (options.historyFollowUp && !(await options.historyFollowUp.mayStart())) {
+              throw new ControllerError("History continuation permission ended before launch.", "history_follow_up_not_started");
+            }
             if (signal?.aborted) {
               throw cancelledBeforeLaunch();
             }
@@ -4797,10 +4911,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly ownerSubjectId: string;
     readonly runId: string;
     readonly traceContext: SpineTraceContext;
-  }): void {
+  }): string | undefined {
     if (!Number.isFinite(maxRunWallClockMs) || maxRunWallClockMs <= 0) {
-      return;
+      return undefined;
     }
+    const delayMs = Math.min(2 ** 31 - 1, Math.max(1, Math.trunc(maxRunWallClockMs)));
+    const deadline = new Date(Date.now() + delayMs).toISOString();
     const { browserSurfaceLease, connectorId, connectorInstanceId, generation, key, manifest, ownerSubjectId: runOwnerSubjectId, runId, traceContext } =
       input;
     let resolveSettlement!: () => void;
@@ -4878,11 +4994,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
         .finally(() => {
           resolveSettlement();
         });
-    }, maxRunWallClockMs);
+    }, delayMs);
     if (watchdogTimer.unref) {
       watchdogTimer.unref();
     }
     activeRunWatchdogTimers.set(runId, watchdogTimer);
+    return deadline;
   }
 
   function normalizeRunNowResources(
@@ -4940,6 +5057,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
       key
     );
 
+    const historyRevision = await historySyncRevision(options, admittedConnectorId, connectorInstanceId, manifest)
+      .catch((err: unknown) => {
+        log.warn?.(`[controller] could not check history continuation for ${connectorInstanceId}: ${String(err)}`);
+        return null;
+      });
     const scopedResources = normalizeRunNowResources(options.resources);
     // Every run reads the source unless the caller asked for left-over details alone. They are offered to it either way,
     // and get runs of their own between the schedule's slots, or after this one (`maybeContinueRecoveryAfterProgress`).
@@ -4958,6 +5080,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
       (options.scenarioId ? createTraceContext({ scenarioId: options.scenarioId }) : createTraceContext());
     const runId = options.runId || `run_${randomUUID()}`;
     const startedAt = nowIso();
+    if (options.historyFollowUp && (historyRevision === null ||
+      runGenerations.get(key) !== options.historyFollowUp.generation || !(await options.historyFollowUp.mayStart()))) {
+      return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
+    }
 
     // Resolve connection-scoped static-secret credentials before acquiring any
     // managed runtime resources. A resolver throw is fail-closed for true
@@ -5077,6 +5203,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       });
       throw err;
     }
+    if (!options.historyFollowUp) pendingHistory.get(connectorInstanceId)?.abort.abort();
     // Capture this run's fencing token at admission time. The .catch() path
     // below uses it to refuse terminal writes when a newer generation has
     // already been admitted (zombie double-write guard).
@@ -5087,6 +5214,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // connector child. Cleared in finalizeRunCleanup when the run settles.
     const cancellation = new AbortController();
     activeRunCancellations.set(runId, { abort: cancellation, ownerSubjectId: runOwnerSubjectId });
+    const priorPart = options.historyFollowUp?.signal;
+    const stopFollowing = () => cancellation.abort(priorPart?.reason);
+    if (priorPart?.aborted) stopFollowing();
+    else priorPart?.addEventListener("abort", stopFollowing, { once: true });
     try {
       if (await isPersonDisabled(runOwnerSubjectId)) cancellation.abort();
     } catch (err) {
@@ -5166,6 +5297,22 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // children before the parent process exits — critical for Chromium
     // release() to complete and prevent stale singleton-lock files (see
     // polyfill-connectors/src/profile-lock.ts).
+    // Arm the wall-clock watchdog. If runConnectorImpl hangs (never resolves
+    // or rejects), the .finally() above never fires, leaving a phantom entry
+    // in activeRuns that blocks all future run-nows with 409 until restart.
+    // armRunWatchdog bounds this: it force-finalizes the run after the budget
+    // expires and is a no-op when maxRunWallClockMs is Infinity or zero.
+    const runEndsAt = armRunWatchdog({
+      browserSurfaceLease,
+      connectorId,
+      connectorInstanceId,
+      generation: myRunGeneration,
+      key,
+      manifest,
+      ownerSubjectId: runOwnerSubjectId,
+      runId,
+      traceContext,
+    });
     let runResult: Awaited<ReturnType<RunConnectorFn>> | undefined;
     const runPromise = Promise.resolve()
       .then(() =>
@@ -5216,6 +5363,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           // only chosen records: the position says nothing about those, and
           // moving it would make the next sync skip the others.
           ...(options.standaloneImport || scopedResources ? { persistState: false } : {}),
+          stopBeforeAskingPerson: options.historyFollowUp !== undefined,
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
           ...(opts.onAssistanceRequestRecordedForTest
@@ -5226,6 +5374,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl: currentReferenceBaseUrl(),
           rsUrl: currentRsUrl(options.rsUrl),
+          ...(runEndsAt ? { runEndsAt } : {}),
           runId,
           ...(runSource ? { runSource } : {}),
           ...(options.sourceFileUploadId === undefined ? {} : { readsSubmittedFiles: true }),
@@ -5286,6 +5435,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         return result;
       })
       .catch(async (err: unknown) => {
+        if (controllerErrorCode(err) === "history_follow_up_not_started") return;
         const message = err instanceof Error ? err.message : String(err);
         log.error?.(
           `[controller] run failed for ${connectorId} (run_id=${runId}, trace_id=${traceContext.trace_id}): ${message}`
@@ -5387,6 +5537,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
         }
       })
       .finally(async () => {
+        priorPart?.removeEventListener("abort", stopFollowing);
+        const historyQueued = historyRevision !== null && queueHistoryFollowUp({
+          connectorId, connectorInstanceId, key, generation: myRunGeneration, revision: historyRevision,
+          runId, ownerSubjectId: runOwnerSubjectId, abort: cancellation, manifest, options,
+        }, runResult);
         await finalizeRunCleanup({
           browserSurfaceLease,
           connectorId,
@@ -5414,25 +5569,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
           startedAt,
           ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
         };
-        await maybeContinueRecoveryAfterProgress(continuationInput);
+        if (!historyQueued && !options.historyFollowUp) {
+          await maybeContinueRecoveryAfterProgress(continuationInput);
+        }
       });
     activeRunPromises.set(runId, runPromise);
-    // Arm the wall-clock watchdog. If runConnectorImpl hangs (never resolves
-    // or rejects), the .finally() above never fires, leaving a phantom entry
-    // in activeRuns that blocks all future run-nows with 409 until restart.
-    // armRunWatchdog bounds this: it force-finalizes the run after the budget
-    // expires and is a no-op when maxRunWallClockMs is Infinity or zero.
-    armRunWatchdog({
-      browserSurfaceLease,
-      connectorId,
-      connectorInstanceId,
-      generation: myRunGeneration,
-      key,
-      manifest,
-      ownerSubjectId: runOwnerSubjectId,
-      runId,
-      traceContext,
-    });
 
     return { run_id: runId, status: "started", trace_id: traceContext.trace_id, ...automationMetadata };
   }
@@ -5614,6 +5755,13 @@ export function createController(opts: ControllerOptions = {}): Controller {
     for (const run of activeRunCancellations.values()) {
       if (run.ownerSubjectId === subjectId) run.abort.abort();
     }
+    for (const run of pendingHistory.values()) {
+      if (run.ownerSubjectId === subjectId) run.abort.abort();
+    }
+  }
+
+  function cancellableRun(runId: string) {
+    return activeRunCancellations.get(runId) ?? [...pendingHistory.values()].find((run) => run.runId === runId);
   }
 
   async function cancelRun(
@@ -5621,7 +5769,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     requestingOwnerSubjectId: string,
     options: CancelRunOptions = {}
   ): Promise<CancelRunResult> {
-    const cancellation = activeRunCancellations.get(runId);
+    const cancellation = cancellableRun(runId);
     if (!cancellation) {
       // No in-memory active run for this id. Distinguish a run that already
       // reached a terminal state (nothing to cancel) from one we never knew
@@ -5657,12 +5805,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return { run_id: runId, status: "cancel_requested" };
   }
 
-  // The run's admitted owner, from the same bookkeeping `cancelRun` checks.
-  // Owner-facing callers must compare it with the authenticated active person
-  // resolved through the people store; a run id alone grants no authority.
-  // This lookup also covers the interval before `run.started` reaches the spine.
+  // The admitted owner, including the time before run.started and the pause
+  // before the next part. Callers still check the authenticated person.
   function getActiveRunOwnerSubjectId(runId: string): string | null {
-    return activeRunCancellations.get(runId)?.ownerSubjectId ?? null;
+    return cancellableRun(runId)?.ownerSubjectId ?? null;
   }
 
   function getPendingInteraction(runId: string): PendingInteractionProjection | null {
@@ -5709,6 +5855,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
     expireBrowserSurfaceWaits: () => browserSurface.expireBrowserSurfaceWaits(),
     findActiveRunByRunId,
     getActiveRun,
+    isContinuingHistory: (id) => pendingHistory.has(id),
+    stopHistoryContinuations: () => {
+      historyContinuationsStopped = true;
+      for (const part of pendingHistory.values()) part.abort.abort();
+    },
     getActiveRunOwnerSubjectId,
     getBrowserSurfaceRuntimeAllocatorScopeId: browserSurfaceRuntimeAllocatorScopeId,
     getBrowserSurfaceRuntimeManagement: browserSurfaceRuntimeManagement,

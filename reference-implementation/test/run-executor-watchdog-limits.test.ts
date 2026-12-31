@@ -52,6 +52,7 @@ for (const optOut of [0, Number.POSITIVE_INFINITY]) {
     const watchdog = createAttemptWatchdog(optOut);
     try {
       assert.equal(watchdog.markProgress(PHASE_BOUNDARY), false);
+      assert.equal(watchdog.endsAt, undefined);
     } finally {
       watchdog.clear();
     }
@@ -90,7 +91,7 @@ test("a phase boundary on an armed watchdog latches exactly once", () => {
 });
 
 test("text-only progress keeps a healthy long import running", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
   const watchdog = createAttemptWatchdog(100, {
     setTimeout(callback, ms) {
       const timer = setTimeout(callback, ms);
@@ -98,10 +99,12 @@ test("text-only progress keeps a healthy long import running", (t) => {
     },
   });
   t.after(() => watchdog.clear());
+  assert.equal(watchdog.endsAt, new Date(100).toISOString());
   for (let page = 1; page <= 10; page++) {
     t.mock.timers.tick(90);
     const message = { type: "PROGRESS", message: `Reading page ${page}`, phase_boundary: "reading" };
     watchdog.markProgress(message);
+    assert.equal(watchdog.endsAt, new Date(page * 90 + 100).toISOString());
     assert.equal(watchdog.timedOut(), false);
   }
   t.mock.timers.tick(101);

@@ -69,11 +69,12 @@ export const manifestOf = (
 	savedKey = false,
 	browser = false,
 	mode = "automatic",
+  interactive = true,
 ) =>
 	withFixtureSourceDeclaration(
 		{
 			capabilities: {
-				human_interaction: ["otp"],
+				human_interaction: interactive ? ["otp"] : [],
 				refresh_policy: {
 					background_safe: mode === "automatic",
 					bot_detection_sensitivity: "low",
@@ -127,6 +128,7 @@ export type Turn =
 	| "hang"
 	| "note-rest"
 	| "note-rest-and-say-so"
+	| "repeat"
 	| "slow-down"
 	| "stuck"
 	| "tell"
@@ -151,7 +153,7 @@ function writeStandIn(
 	turns: Record<number, Turn>,
 	always?: Turn,
 	itemCount = TOTAL,
-): { endHung: () => void; path: string; reads: () => number[][] } {
+){
 	const readsPath = join(dir, `${connector}.jsonl`);
 	const hungPath = join(dir, `${connector}.hangs`);
 	mkdirSync(hungPath, { recursive: true });
@@ -162,6 +164,7 @@ function writeStandIn(
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const reads = ${JSON.stringify(readsPath)};
+const endsAt = reads + ".deadlines";
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 let answered;
 const markOf = (nth) => ${JSON.stringify(hungPath)} + "/" + nth;
@@ -203,6 +206,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const start = JSON.parse(line);
   if (start.type === "INTERACTION_RESPONSE") return answered(start);
   if (start.type !== "START") return;
+  appendFileSync(endsAt, JSON.stringify(process.env.PDPP_RUN_ENDS_AT ?? null) + "\\n");
   const nth = existsSync(reads) ? readFileSync(reads, "utf8").trim().split("\\n").length + 1 : 1;
   const turn = ${JSON.stringify(turns)}[nth] ?? ${JSON.stringify(always ?? null)};
   if (turn?.startsWith("note-rest")) return noteRest(start, turn);
@@ -246,7 +250,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     if (turn.endsWith("-and-hang")) return void hang(nth);
     send({ type: "ASSISTANCE_STATUS", assistance_request_id: id, status: "resolved" });
   }
-  for (const n of read) {
+  for (const n of turn === "repeat" ? read.map((item) => item - from) : read) {
     send({ type: "RECORD", stream: "items", key: "item-" + n, data: { id: "item-" + n }, emitted_at: "2026-01-01T00:00:00.000Z" });
   }
   if (turn === "hang") return void hang(nth);
@@ -280,6 +284,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 	};
 	return {
 		endHung,
+		endsAt: () => readFileSync(`${readsPath}.deadlines`, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string | null),
 		path,
 		reads: () => readLines().map((line) => JSON.parse(line) as number[]),
 	};
@@ -359,7 +364,7 @@ export async function installSources(
 		string,
 		{ always?: Turn | undefined; turns?: Record<number, Turn> }
 	>,
-	{ appBrowser = false, managedBrowser = false, mode = "automatic", databaseUrl = "", itemCount = TOTAL, posture = "none", savedKey = false } = {},
+	{ appBrowser = false, managedBrowser = false, mode = "automatic", databaseUrl = "", interactive = true, itemCount = TOTAL, posture = "none", savedKey = false } = {},
 ) {
 	if (savedKey) {
 		process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "synthetic-key-for-this-test-only";
@@ -479,6 +484,7 @@ export async function installSources(
 	const close = async () => {
 		closes += 1;
 		server.schedulerManager?.stop?.();
+		server.controller?.stopHistoryContinuations();
 		for (const http of [server.asServer, server.rsServer]) {
 			http.closeAllConnections?.();
 			await new Promise<void>((resolve) => http.close(() => resolve()));
@@ -511,7 +517,7 @@ export async function installSources(
 	};
 	for (const connector of standIns.keys()) {
 		await api("/connectors", {
-			body: manifestOf(connector, posture, savedKey, appBrowser, mode),
+			body: manifestOf(connector, posture, savedKey, appBrowser, mode, interactive),
 			method: "POST",
 		});
 		const at = new Date().toISOString();
@@ -543,7 +549,7 @@ export async function installSources(
 			const body = (await api("/_ref/connectors?limit=100")) as {
 				data: {
 					connector_id: string;
-					history_import?: { state: string };
+					history_import?: { state: string; continuing_after_sync_now?: true };
 					schedule: ScheduleApi;
 				}[];
 			};
@@ -579,6 +585,12 @@ export async function installSources(
 				return found;
 			},
 			reads: standIn.reads,
+			endsAt: standIn.endsAt,
+			async promisesNextPart() {
+				return (await onPage())?.history_import?.continuing_after_sync_now === true;
+			},
+			pauseSource: () => api(`/_ref/connections/${connection}/pause`, { body: {}, method: "POST" }),
+			stopRun: (runId: string) => api(`/_ref/runs/${runId}/cancel`, { body: {}, method: "POST" }),
 			/** A newer version of its connector opens no browser. */
 			opensNoBrowser: () => api("/connectors", { body: { ...manifestOf(connector, posture, savedKey), version: "1.1.0" }, method: "POST" }),
 			pauseByPolicy: () => api("/connectors", {
@@ -608,8 +620,10 @@ export async function installSources(
 						});
 			},
 			/** A person starts a sync. */
-			sync: () =>
-				api(`/_ref/connections/${connection}/run`, { body: {}, method: "POST" }),
+			sync: async () =>
+				await api(`/_ref/connections/${connection}/run`, { body: {}, method: "POST" }) as { run_id: string },
+			waitForRun: (runId: string) => server.controller?.awaitRun(runId),
+			drainRuns: () => server.controller?.drainActiveRuns(50),
 			/** Lets `ms` pass and then `times` runs start and end, one source interval apart, each by a scheduler tick and after `tries` tries. */
 			async runsAfter(ms: number, times = 1, tries = 1) {
 				for (let n = 0; n < times; n += 1) {

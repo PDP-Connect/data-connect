@@ -398,6 +398,7 @@ interface RunConnectorCall {
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   rsUrl: string;
+  runEndsAt?: string;
   runId?: string;
   /** Which automatic try at resuming a sync that DataConnect could not save this run is; absent for any other run. */
   savingResumeTry?: number;
@@ -470,6 +471,7 @@ const GLOBAL_WATCHDOG_TIMERS: WatchdogTimers = {
 };
 
 interface AttemptWatchdog {
+  readonly endsAt: string | undefined;
   cancel: () => void;
   clear: () => void;
   /**
@@ -502,7 +504,7 @@ function isBoundedWallClock(maxRunWallClockMs: number): boolean {
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 function clampTimerDelay(ms: number): number {
-  return Math.min(ms, MAX_TIMER_DELAY_MS);
+  return Math.min(Math.max(1, Math.trunc(ms)), MAX_TIMER_DELAY_MS);
 }
 
 export function createAttemptWatchdog(
@@ -512,6 +514,15 @@ export function createAttemptWatchdog(
   const cancellation = new AbortController();
   let timedOut = false;
   let cancelTimer: (() => void) | null = null;
+  let endsAt: string | undefined;
+  const armTimer = (delayMs: number) => {
+    cancelTimer?.();
+    endsAt = new Date(Date.now() + delayMs).toISOString();
+    cancelTimer = timers.setTimeout(() => {
+      timedOut = true;
+      cancellation.abort("run_timed_out");
+    }, delayMs);
+  };
   // Local-only work no longer has provider progress to reset the primary
   // watchdog. Keep the exemption bounded: four primary budgets is long enough
   // for the existing local materialization path while still guaranteeing that
@@ -535,11 +546,7 @@ export function createAttemptWatchdog(
     if (!isBoundedWallClock(maxRunWallClockMs) || timedOut || localOnlyPhase || cancellation.signal.aborted) {
       return;
     }
-    cancelTimer?.();
-    cancelTimer = timers.setTimeout(() => {
-      timedOut = true;
-      cancellation.abort("run_timed_out");
-    }, clampTimerDelay(maxRunWallClockMs));
+    armTimer(clampTimerDelay(maxRunWallClockMs));
   };
 
   // Suppression is only real while a primary timer could still fire: with an
@@ -556,11 +563,7 @@ export function createAttemptWatchdog(
     ) {
       return;
     }
-    cancelTimer?.();
-    cancelTimer = timers.setTimeout(() => {
-      timedOut = true;
-      cancellation.abort("run_timed_out");
-    }, clampTimerDelay(localOnlyPhaseMaxRunWallClockMs));
+    armTimer(clampTimerDelay(localOnlyPhaseMaxRunWallClockMs));
   };
 
   if (isBoundedWallClock(maxRunWallClockMs)) {
@@ -568,6 +571,9 @@ export function createAttemptWatchdog(
   }
 
   return {
+    get endsAt() {
+      return endsAt;
+    },
     cancel() {
       if (!cancellation.signal.aborted) {
         cancellation.abort("owner_cancelled");
@@ -580,7 +586,6 @@ export function createAttemptWatchdog(
     markProgress(extra) {
       if (extra?.phase_boundary === "local_only_phase_started" && !localOnlyPhase && canSuppressPrimaryBudget()) {
         localOnlyPhase = true;
-        cancelTimer?.();
         armLocalOnlyPhaseCeiling();
         // TRUE only on the latching call — the caller emits the durable trace.
         return true;
@@ -1451,9 +1456,13 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         if (!(await stillAdmitted())) return { kind: "dropped" };
       }
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);
+      const runEndsAt = watchdog.endsAt;
       const result = await runConnectorImpl({
         ...lease.call,
         collectionMode: state ? "incremental" : "full_refresh",
+        // The connector can plan against the current attempt deadline. Later
+        // progress can extend this watchdog after the child has started.
+        ...(runEndsAt ? { runEndsAt } : {}),
         state,
       });
       await markKeyIfRefused({ env: lease.call.staticSecretEnv ?? null, result });
