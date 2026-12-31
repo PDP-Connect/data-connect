@@ -15,7 +15,7 @@ import {
 const pageSource = readFileSync(fileURLToPath(new URL("../../../sync-history/[runId]/stream/page.tsx", import.meta.url)), "utf8") + readFileSync(fileURLToPath(new URL("./sign-in-parts.tsx", import.meta.url)), "utf8");
 const streamViewerSource = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
 // Brief item 4 and DIRECTION.md, “What must stay true” #3: keep the visible state in plain words.
-const POLLER_TIMELINE_PROBE_RE = /fetch\(`\/_ref\/runs\/\$\{encodeURIComponent\(runId\)\}\/timeline`/;
+const POLLER_TIMELINE_PROBE_RE = /fetch\(`\/_ref\/runs\/\$\{encodeURIComponent\(runId\)\}\/timeline\?include_assistance=true`/;
 const POLLER_STREAM_READY_RE = /getCurrentBrowserSurfaceAssistance\(timelineEventsFrom\(body\)\) !== null/;
 const POLLER_HARD_RELOAD_RE = /window\.location\.reload\(\)/;
 const RUN_STATUS_INSTANCE_CONTEXT_RE =
@@ -78,7 +78,7 @@ test("a sync that is over no longer offers the browser or code step it left open
   for (const runHandleStatus of ["completed", "failed", "deferred", "surface_failed"] as const) {
     assert.equal(assistanceWhileRunning(step, { runHandleStatus, terminalStatus: null }), null, runHandleStatus);
   }
-  assert.match(pageSource, /assistanceWhileRunning\(getCurrentBrowserSurfaceAssistance\(envelope\.events\), run\)/);
+  assert.match(pageSource, /assistanceWhileRunning\(getCurrentBrowserSurfaceAssistance\(assistanceEvents\), run\)/);
   assert.match(pageSource, /if \(assistanceWhileRunning\(pendingCodeAssistance\(currentAssistance\), run\)\) \{\s*redirect\(`\/sync-history\/\$\{encodeURIComponent\(runId\)\}`\)/);
 });
 
@@ -88,7 +88,7 @@ test("active runs without assistance go to status; only reported completion show
   assert.match(pageSource, /if \(state === "ended"\) redirect\(statusHref\)/);
 });
 test("completed browser assistance uses the signed-in surface and same-copy destination", () => {
-  assert.match(pageSource, /hasResolvedBrowserSurfaceAssistance\(envelope.events\)/);
+  assert.match(pageSource, /hasResolvedBrowserSurfaceAssistance\(envelope\.assistance_events \?\? envelope\.events\)/);
   assert.match(pageSource, /statusHref=\{statusHref\}/);
   assert.match(streamViewerSource, /You’re signed in to/);
   assert.match(streamViewerSource, /scheduleSignInContinuation/);
@@ -140,7 +140,6 @@ test("browser assistance keeps the server’s OTP kind through to the live code 
     {
       ...otpEvent,
       data: { ...otpEvent.data, assistance_request_id: "assist_structured", kind: undefined },
-      event_id: "evt_assist_structured",
     },
   ]);
   assert.equal(structured?.kind, "assistance");

@@ -5,20 +5,21 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import type { SpineEvent } from "../../../lib/ref-client.ts";
+import type { AssistanceEvent } from "../../../lib/ref-client.ts";
 import { getCurrentBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 
 const NO_ASSISTANCE_REFRESH_MS = 3000;
 const ASSISTANCE_CHECK_MS = 1500;
 
-function timelineEventsFrom(body: unknown): SpineEvent[] {
+function timelineEventsFrom(body: unknown): AssistanceEvent[] {
   const candidate = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-  const events = (candidate as { data?: unknown; events?: unknown }).data ?? (candidate as { events?: unknown }).events;
-  return Array.isArray(events) ? (events as SpineEvent[]) : [];
+  const { assistance_events, data, events: fallback } = candidate as Record<string, unknown>;
+  const events = assistance_events ?? data ?? fallback;
+  return Array.isArray(events) ? (events as AssistanceEvent[]) : [];
 }
 
 export async function browserSurfaceAssistanceIsReady(runId: string, signal: AbortSignal): Promise<boolean> {
-  const response = await fetch(`/_ref/runs/${encodeURIComponent(runId)}/timeline`, {
+  const response = await fetch(`/_ref/runs/${encodeURIComponent(runId)}/timeline?include_assistance=true`, {
     cache: "no-store",
     credentials: "same-origin",
     signal,

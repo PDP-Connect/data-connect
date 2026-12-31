@@ -6,7 +6,9 @@ import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
+import { offAtFirstLine } from "../../lib/not-copied-words.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
+import { DefinitionOriginNote } from "./connector-definition-notice.tsx";
 import { Row } from "../../components/row.tsx";
 import { extraActionWords, extraReason, isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
 import { addWayWords, browserSetupBlock, connectHeading, extraCopy, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
@@ -172,7 +174,7 @@ export function KeyConnectBody({
   /** Set when the capture is an optional extra, not a sign-in: the connector's own words for it. */
   extra?: { readonly label: string; readonly description: string | null; readonly submitLabel: string | null } | undefined;
   fields: readonly CredentialFieldSpec[];
-  fileUploadForm?: ((fallback: ReactNode) => ReactNode) | undefined;
+  fileUploadForm?: ((fallback: ReactNode, firstStepIntro: ReactNode) => ReactNode) | undefined;
   helpUrl: string | null;
   /** True when the server says a blank submission is valid. */
   keyIsOptional: boolean;
@@ -256,14 +258,14 @@ export function KeyConnectBody({
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
-        definition={service.definition}
+        definition={fileUploadForm && storageReady ? undefined : service.definition}
         description={extra?.description ?? undefined}
         icon={service.icon}
         lastCrumb={connectionId && mode === "replace" ? { href: `/data-sources/${encodeURIComponent(connectionId)}`, label: name } : undefined}
         name={name}
         showDefinitionRemoval={mode !== "replace" && !fileUploadForm}
-        offAtFirst={mode === "new" ? service.offAtFirst : undefined}
-        promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
+        offAtFirst={mode === "new" && !fileUploadForm ? service.offAtFirst : undefined}
+        promise={storageReady && !fileUploadForm ? savesDataLine(name, dataHome()) : undefined}
         technicalFold={storageReady ? undefined : (
           <ul className="grid gap-1">
             {blockers.map((blocker) => (
@@ -279,8 +281,15 @@ export function KeyConnectBody({
         {error ? <StartFailed message={error} sentence={extra ? extraCopy.failed : isKey ? "The key could not be saved. Try again." : "The sign-in details could not be saved. Try again."} /> : null}
         {storageReady ? (
           <>
-            <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
-            {fileUploadForm ? fileUploadForm(credentialForm) : credentialForm}
+            {fileUploadForm ? fileUploadForm(credentialForm, <>
+              <p>{savesDataLine(name, dataHome())}</p>
+              {mode === "new" && service.offAtFirst?.length ? <p data-testid="off-at-first">{offAtFirstLine(service.offAtFirst)}</p> : null}
+              <DefinitionOriginNote definition={service.definition} />
+              <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
+            </>) : <>
+              <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
+              {credentialForm}
+            </>}
           </>
         ) : (
           <div className="grid gap-2" data-testid="key-storage-not-ready">

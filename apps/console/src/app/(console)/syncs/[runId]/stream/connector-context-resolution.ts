@@ -24,11 +24,13 @@ import { connectionDisplayName } from "../../../lib/connection-display-name.ts";
 export interface ConnectorContext {
   connectorId: string;
   displayName: string;
+  accountName?: string;
   icon?: ConnectorIconLike | null;
 }
 
 interface ConnectorSummaryLike {
   connector_display_name?: string;
+  connection_has_sibling?: boolean;
   display_name: string;
 }
 
@@ -49,8 +51,11 @@ export function resolveConnectorSummaryRouteId(connectorId: string, connectorIns
  * and never a thrown error.
  */
 export function buildConnectorContext(connectorId: string, match: ConnectorSummaryLike | undefined): ConnectorContext {
+  const displayName = connectionDisplayName(undefined, match?.connector_display_name, connectorId);
+  const accountName = connectionDisplayName(match?.display_name, match?.connector_display_name, connectorId);
   return {
     connectorId,
-    displayName: connectionDisplayName(match?.display_name, match?.connector_display_name, connectorId),
+    displayName,
+    ...(match?.connection_has_sibling && accountName !== displayName && { accountName }),
   };
 }

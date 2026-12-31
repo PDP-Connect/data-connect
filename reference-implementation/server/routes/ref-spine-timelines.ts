@@ -21,10 +21,12 @@
 import { InvalidCursorError } from "../../lib/db.ts";
 import {
   executeRefSpineEventsPage,
+  redactSpineEventForPublic,
   type RefSpineEventsKind,
   type RefSpineEventsPageInputPagination,
   type RefSpineRunTerminalStatus,
 } from "../../operations/ref-spine-events-page/index.ts";
+import type { RunWaitEvent } from "../../lib/run-person-wait.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import { ownPersonScope } from "../person-scope.ts";
 import { readOwnerGrantConsent } from "../stores/grant-consent-storage.ts";
@@ -57,6 +59,7 @@ interface TimelinePageOptions {
 }
 
 export interface MountRefSpineTimelinesContext {
+  readRunWaitEvents?: (req: RouteRequest, runId: string) => Promise<readonly RunWaitEvent[]>;
   /**
    * Window-independent terminal-status lookup for the run kind. Resolves
    * the run's most-recent terminal event via the bounded `LIMIT 1` query;
@@ -155,6 +158,17 @@ function mountTimeline(
         page,
         terminalStatus,
       });
+      if (kind === "run" && req.query.include_assistance === "true" && ctx.readRunWaitEvents) {
+        const events = await ctx.readRunWaitEvents(req, id);
+        const assistanceEvents = events.map(({ data, ...event }) => redactSpineEventForPublic({
+          ...event,
+          data: data && typeof data === "object" && !Array.isArray(data) ? data : {},
+          object_id: id,
+          object_type: "run",
+        }));
+        res.json({ ...envelope, assistance_events: assistanceEvents });
+        return;
+      }
       res.json(envelope);
     } catch (err) {
       if (err instanceof InvalidCursorError) {

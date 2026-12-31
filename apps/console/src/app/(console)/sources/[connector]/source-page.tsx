@@ -117,7 +117,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, leftOutLine, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canOfferSyncNow, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, FINISH_THE_STEP, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canOfferSyncNow, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection } from "../connection-id.ts";
@@ -1940,7 +1940,7 @@ function RenderedVerdictHeaderAction({
       <Link
         className={buttonClass({ tone: filled ? "filled" : "outlined" })}
         data-testid="detail-action-rendered-verdict"
-        href={`/sync-history/${encodeURIComponent(action.target.run_id)}`}
+        href={`/sync-history/${encodeURIComponent(action.target.run_id)}${label === FINISH_THE_STEP ? "/stream" : ""}`}
       >
         {label ?? action.cta}
       </Link>

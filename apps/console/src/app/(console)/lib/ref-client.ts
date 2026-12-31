@@ -63,7 +63,10 @@ export interface SpineEvent {
   version: string;
 }
 
+export type AssistanceEvent = Pick<SpineEvent, "event_type" | "interaction_id" | "data">;
+
 export interface TimelineEnvelope {
+  assistance_events?: AssistanceEvent[];
   event_count: number;
   events: SpineEvent[];
   next_cursor?: string;
@@ -136,6 +139,7 @@ export interface RunStatusEnvelope {
 }
 
 interface TimelinePageOptions {
+  includeAssistance?: boolean;
   cursor?: string | null;
   limit?: number;
   /** The end of a long timeline instead of its start: where an open question and the outcome are. No cursor. */
@@ -151,6 +155,7 @@ interface TimelinePageOptions {
  */
 function normalizeTimeline(raw: unknown): TimelineEnvelope {
   const r = (raw || {}) as {
+    assistance_events?: AssistanceEvent[];
     object?: string;
     trace_id?: string | null;
     event_count?: number;
@@ -174,6 +179,7 @@ function normalizeTimeline(raw: unknown): TimelineEnvelope {
       ? r.terminal_status
       : null;
   return {
+    ...(Array.isArray(r.assistance_events) && { assistance_events: r.assistance_events }),
     event_count: typeof r.event_count === "number" ? r.event_count : events.length,
     events,
     next_cursor: typeof r.next_cursor === "string" && r.next_cursor.length > 0 ? r.next_cursor : undefined,
@@ -292,6 +298,7 @@ function withTimelinePage(path: string, options: TimelinePageOptions = {}): stri
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.newest) params.set("newest", "true");
+  if (options.includeAssistance) params.set("include_assistance", "true");
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }

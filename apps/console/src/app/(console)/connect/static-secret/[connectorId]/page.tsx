@@ -68,9 +68,11 @@ export default async function StaticSecretConnectPage({
         error={error}
         extra={setup.credential_capture.sign_in === false ? { description: setup.file_upload ? null : setup.credential_capture.description, label: setup.credential_capture.label, submitLabel: setup.credential_capture.submit_label } : undefined}
         fields={fields}
-        fileUploadForm={setup.file_upload ? (fallback) => (
+        fileUploadForm={setup.file_upload ? (fallback, firstStepIntro) => (
           <ConnectionFileUploadForm
             fallback={fallback}
+            firstStepIntro={firstStepIntro}
+            fromComputerLink={firstValue(resolvedSearchParams.computer_link) === "1"}
             allowSkip={!isReplaceMode}
             askNameFor={!connectionId && context.accounts.length > 0 ? context.displayName : undefined}
             connectionId={connectionId}

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { interactionDisplayMessage } from "pdpp-reference-implementation/assistance-message";
-import type { SpineEvent } from "./ref-client.ts";
+import type { AssistanceEvent, SpineEvent } from "./ref-client.ts";
 
 export type AssistanceProgressPosture = "blocked" | "running" | "waiting_retry";
 export type AssistanceOwnerAction = "act_elsewhere" | "none" | "operate_attachment" | "provide_value";
@@ -58,7 +58,7 @@ const ASSISTANCE_TERMINAL_EVENTS = new Set([
 ]);
 const BROWSER_SURFACE_TERMINAL_STATUSES = new Set(["cancelled", "deferred", "expired", "released", "surface_failed"]);
 
-export function getCurrentRunAssistance(events: SpineEvent[]): CurrentRunAssistance | null {
+export function getCurrentRunAssistance(events: AssistanceEvent[], includeNotices = true): CurrentRunAssistance | null {
   const completedLegacyInteractions = getCompletedLegacyInteractions(events);
   const terminalState = getTerminalAssistanceState(events);
 
@@ -77,12 +77,14 @@ export function getCurrentRunAssistance(events: SpineEvent[]): CurrentRunAssista
         terminalState.unidentifiedCount -= 1;
         continue;
       }
-      return assistanceFromEvent(event, id);
+      const assistance = assistanceFromEvent(event, id);
+      if (includeNotices || assistance.ownerAction !== "none") return assistance;
+      continue;
     }
 
     if (event.event_type === "run.interaction_required") {
       const id = getEventAssistanceId(event);
-      if (!id || completedLegacyInteractions.has(id)) {
+      if (!id || completedLegacyInteractions.has(id) || terminalState.ids.has(id)) {
         continue;
       }
       return assistanceFromLegacyInteraction(event, id);
@@ -92,7 +94,7 @@ export function getCurrentRunAssistance(events: SpineEvent[]): CurrentRunAssista
   return null;
 }
 
-export function getCurrentBrowserSurfaceAssistance(events: SpineEvent[]): CurrentRunAssistance | null {
+export function getCurrentBrowserSurfaceAssistance(events: AssistanceEvent[]): CurrentRunAssistance | null {
   const terminalState = getTerminalAssistanceState(events);
   const structured = findCurrentStructuredAssistance(events, terminalState, isStreamableBrowserSurfaceAssistance);
   if (structured) {
@@ -124,7 +126,7 @@ export function hasActiveBrowserSurface(events: SpineEvent[]): boolean {
  * re-showing the same no-action-waiting copy it would show for a run that
  * never needed browser input at all (fr-setup-status-lifecycle-0806).
  */
-export function hasResolvedBrowserSurfaceAssistance(events: SpineEvent[]): boolean {
+export function hasResolvedBrowserSurfaceAssistance(events: AssistanceEvent[]): boolean {
   const terminalState = getTerminalAssistanceState(events);
   for (const event of events) {
     if (event.event_type === "run.assistance_requested") {
@@ -150,7 +152,7 @@ export function hasResolvedBrowserSurfaceAssistance(events: SpineEvent[]): boole
   return false;
 }
 
-function getCompletedLegacyInteractions(events: SpineEvent[]): Set<string> {
+function getCompletedLegacyInteractions(events: AssistanceEvent[]): Set<string> {
   return new Set(
     events
       .filter((event) => event.event_type === "run.interaction_completed")
@@ -160,7 +162,7 @@ function getCompletedLegacyInteractions(events: SpineEvent[]): Set<string> {
 }
 
 function findCurrentStructuredAssistance(
-  events: SpineEvent[],
+  events: AssistanceEvent[],
   terminalState: { ids: Set<string>; unidentifiedCount: number },
   predicate: (assistance: CurrentRunAssistance) => boolean
 ): CurrentRunAssistance | null {
@@ -186,7 +188,7 @@ function findCurrentStructuredAssistance(
 }
 
 function findCurrentLegacyInteraction(
-  events: SpineEvent[],
+  events: AssistanceEvent[],
   completedLegacyInteractions: Set<string>,
   predicate: (assistance: CurrentRunAssistance) => boolean
 ): CurrentRunAssistance | null {
@@ -207,7 +209,7 @@ function findCurrentLegacyInteraction(
   return null;
 }
 
-function getTerminalAssistanceState(events: SpineEvent[]): { ids: Set<string>; unidentifiedCount: number } {
+function getTerminalAssistanceState(events: AssistanceEvent[]): { ids: Set<string>; unidentifiedCount: number } {
   const ids = new Set<string>();
   let unidentifiedCount = 0;
   for (const event of events) {
@@ -244,7 +246,7 @@ function isStreamableBrowserSurfaceAssistance(assistance: CurrentRunAssistance):
   return requiresBrowserSurfaceAssistance(assistance) && hasAvailableBrowserSurfaceAttachment(assistance);
 }
 
-function assistanceFromEvent(event: SpineEvent, id: string): CurrentRunAssistance {
+function assistanceFromEvent(event: AssistanceEvent, id: string): CurrentRunAssistance {
   const { data } = event;
   return {
     attachments: parseAttachments(data.attachments),
@@ -260,7 +262,7 @@ function assistanceFromEvent(event: SpineEvent, id: string): CurrentRunAssistanc
   };
 }
 
-function assistanceFromLegacyInteraction(event: SpineEvent, id: string): CurrentRunAssistance {
+function assistanceFromLegacyInteraction(event: AssistanceEvent, id: string): CurrentRunAssistance {
   const { data } = event;
   const kind = stringField(data.kind) ?? "interaction";
   const isManualAction = kind === "manual_action";
@@ -278,7 +280,7 @@ function assistanceFromLegacyInteraction(event: SpineEvent, id: string): Current
   };
 }
 
-function getEventAssistanceId(event: SpineEvent): string | null {
+function getEventAssistanceId(event: AssistanceEvent): string | null {
   return (
     stringField(event.data.assistance_request_id) ??
     stringField(event.data.assistance_id) ??

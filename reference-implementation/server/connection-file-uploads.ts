@@ -100,12 +100,14 @@ function sameSource(upload: ConnectionUploadOwner, source: ConnectionUploadOwner
 
 function project(upload: UploadSet) {
   const folder = upload.folder;
-  const skipped = (folder?.omitted?.length ?? 0) + (folder?.unreadable_at_selection ?? 0);
+  const oversized = folder?.oversized_at_selection ?? 0;
+  const skipped = (folder?.omitted?.length ?? 0) + (folder?.unreadable_at_selection ?? 0) + oversized;
   return { id: upload.id, state: upload.state, run_id: upload.runId ?? null, records_copied: upload.recordsCopied, finished_at: upload.finishedAt,
     saved_at: upload.submittedAt ?? upload.updatedAt,
     primary_name: folder?.primary_name ?? upload.files.find((file) => !file.archive && !file.path.includes("/"))?.path,
     ...(upload.backupId && { backup_id: upload.backupId }),
     ...(skipped > 0 && { skipped_files: skipped }),
+    ...(oversized > 0 && { oversized_files: oversized }),
     files: upload.files.map((file, index) => ({ ...file, offset: upload.offsets[index] ?? 0 })),
     ...((folder && upload.files.length > 0 || upload.sealed && upload.submittedAt === undefined) && { reused_primary: true }),
     ...(folder && { folder: { file_count: folder.file_count, total_bytes: folder.total_bytes, manifest_index: folder.manifest_index,
@@ -578,23 +580,23 @@ export function createConnectionFileUploads(baseDir: string, {
       return create(source, total, files);
     },
 
-    async beginFolder(source: ConnectionUploadOwner, count: number, total: number, primary: string, unreadable = 0) {
+    async beginFolder(source: ConnectionUploadOwner, count: number, total: number, primary: string, unreadable = 0, oversized = 0) {
       // The required primary file is counted separately from the chosen folder.
-      if (count + unreadable > CONNECTION_UPLOAD_MAX_FILES + 1) {
+      if (count + unreadable + oversized > CONNECTION_UPLOAD_MAX_FILES + 1) {
         throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
       }
       if (!Number.isSafeInteger(count) || count < 2 || !safeConnectionUploadPath(primary) || primary.includes("/")) {
         throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file this source needs and its folder.");
       }
       validateTotal(total);
-      return create(source, total, [], { ...folderProgress(count, total, primary), unreadable_at_selection: unreadable });
+      return create(source, total, [], { ...folderProgress(count, total, primary), unreadable_at_selection: unreadable, ...(oversized && { oversized_at_selection: oversized }) });
     },
 
     async beginWithSavedPrimary(source: ConnectionUploadOwner, selection: { count: number; total: number } | { archive: ConnectionUploadFile },
       directoryField: string, accepts: (file: ConnectionUploadFile) => boolean,
-      buildBundle: (fields: unknown, directory: string) => string, stillOwned: () => Promise<boolean>, expectedBase?: string, unreadable = 0) {
+      buildBundle: (fields: unknown, directory: string) => string, stillOwned: () => Promise<boolean>, expectedBase?: string, unreadable = 0, oversized = 0) {
       if ("count" in selection) {
-        if (selection.count + unreadable > CONNECTION_UPLOAD_MAX_FILES) {
+        if (selection.count + unreadable + oversized > CONNECTION_UPLOAD_MAX_FILES) {
           throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
         }
         if (!Number.isSafeInteger(selection.count) || selection.count < 1) {
@@ -607,7 +609,7 @@ export function createConnectionFileUploads(baseDir: string, {
         validateTotal(total + primary.file.size);
         if ("count" in selection) {
           return create(source, total, [primary.file], { ...folderProgress(selection.count, total, primary.file.path),
-            unreadable_at_selection: unreadable }, primary);
+            unreadable_at_selection: unreadable, ...(oversized && { oversized_at_selection: oversized }) }, primary);
         }
         if (!validConnectionUploadTree([primary.file.path, selection.archive.path])) {
           throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose a ZIP with a distinct file name.");
@@ -667,7 +669,7 @@ export function createConnectionFileUploads(baseDir: string, {
       });
     },
 
-    async relistFolder(source: ConnectionUploadOwner, id: string, count: number, total: number, unreadable: number, stillOwned: () => Promise<boolean>) {
+    async relistFolder(source: ConnectionUploadOwner, id: string, count: number, total: number, unreadable: number, stillOwned: () => Promise<boolean>, oversized = 0) {
       return lockOwned(source, id, async () => {
         const upload = await requireOwned(source, id);
         const progress = upload.folder;
@@ -677,7 +679,7 @@ export function createConnectionFileUploads(baseDir: string, {
         if (count <= Number(upload.files.length === 0)) {
           throw new ConnectionFileUploadError(409, "upload_folder_empty", "There are no unchanged files left to add from this folder.");
         }
-        if (count + unreadable > CONNECTION_UPLOAD_MAX_FILES + Number(upload.files.length === 0)) {
+        if (count + unreadable + oversized > CONNECTION_UPLOAD_MAX_FILES + Number(upload.files.length === 0)) {
           throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
         }
         validateTotal(total);
@@ -686,7 +688,7 @@ export function createConnectionFileUploads(baseDir: string, {
           await reserve(total, id);
           await checkStillOwned(upload, stillOwned);
           const updated = { ...upload, folder: { ...folderProgress(count, total, progress.primary_name),
-            unreadable_at_selection: unreadable }, ...touch() };
+            unreadable_at_selection: unreadable, ...(oversized && { oversized_at_selection: oversized }) }, ...touch() };
           await save(updated);
           return project(updated);
         });

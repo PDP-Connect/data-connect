@@ -559,7 +559,7 @@ test("a source waiting for a security code leads to the sync where the code is e
     connection_health: { ...waiting.connection_health, conditions: [{ expires_at: null, id: "AttentionClear:manual_action_required", message: "x", observed_at: null, origin: "runtime", reason: "manual_action_required", remediation: null, sensitivity: "owner", severity: "blocked", status: "false", type: "AttentionClear" }] as never },
   };
   const signInHtml = renderSourcesView(toSourcesView([signIn], { now: NOW }));
-  assert.match(signInHtml, /<a[^>]*href="\/sync-history\/run-code"[^>]*>Finish the step<\/a>/);
+  assert.match(signInHtml, /<a[^>]*href="\/sync-history\/run-code\/stream"[^>]*>Finish the step<\/a>/);
   assert.match(signInHtml, /Waiting for you to finish a step/);
   assert.doesNotMatch(signInHtml, /Syncing now/);
 });
