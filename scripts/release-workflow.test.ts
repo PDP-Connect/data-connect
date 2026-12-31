@@ -1404,7 +1404,7 @@ describe("release workflow", () => {
     )
 
     expect(workflow).toContain(
-      "publish-core-image:\n    if: inputs.publish_tag != '' || github.event_name == 'release'\n    runs-on: ubuntu-22.04"
+      "publish-core-image:\n    needs: changes\n    if: needs.changes.outputs.run == 'true' && (inputs.publish_tag != '' || github.event_name == 'release')\n    runs-on: ubuntu-22.04"
     )
     expect(publishCoreImage).toContain("packages: write")
     expect(publishCoreImage).not.toContain("id-token:")
