@@ -32,8 +32,7 @@ test("a pinned local-collector connector resolves to its pinned Collection Profi
 });
 
 test("a connector the local collector does not install has no local-collector profile", () => {
-  // google-messages has a local-collector definition but no published
-  // Collection Profile, so the collector cannot run it.
+  // The server runs google-messages; the collector does not.
   assert.equal(readLocalCollectorProfile("google-messages"), null);
   assert.equal(readLocalCollectorProfile("gmail"), null);
   assert.equal(readLocalCollectorArtifactDigest("gmail"), null);

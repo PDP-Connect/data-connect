@@ -25,19 +25,13 @@ export type {
 /**
  * Every connector definition the published local collector bundles, in the
  * supported public order on a fresh host: Claude Code, then Codex
- * transcripts, then Google Takeout, then iMessage, then Apple Photos, then
- * Google Messages.
+ * transcripts, then Google Takeout, then iMessage, then Apple Photos.
  *
  * iMessage reads chat.db via `node:sqlite` (built into Node.js, not a
  * native npm module), so it carries no native compiled dependency and can
  * ship in this bundle like any other filesystem-class connector. Apple
  * Photos carries no native compiled or external subprocess dependency.
- * Google Messages spawns the external `gmcli` binary
- * (github.com/johnlindquist/gmkit, AGPL-3.0) — not bundled/installed by
- * this package, a separate operator-installed prerequisite documented in
- * its manifest and surfaced by the guided setup flow, the same
- * arms-length-subprocess shape this repo's Slack connector already uses
- * for slackdump.
+ * Google Messages is not here: it signs in through a browser on the server.
  *
  * Signal is intentionally NOT included here yet. Its connector source
  * lives at `../connectors/signal/`, imported into this canonical registry
@@ -131,14 +125,6 @@ export const LOCAL_COLLECTOR_DEFINITIONS: readonly LocalCollectorDefinition[] =
 			protocol_capabilities: [],
 			streams: ["photos"],
 			time_scopable_streams: ["photos"],
-		},
-		{
-			connector_id: "google-messages",
-			entry: "google-messages",
-			bindings: { filesystem: { required: true } },
-			protocol_capabilities: [],
-			streams: ["messages"],
-			time_scopable_streams: ["messages"],
 		},
 	]);
 

@@ -146,10 +146,8 @@ test("bundled connectors registry contains every local connector with a pinned C
   assert.ok(BUNDLED_CONNECTORS.imessage);
   assert.ok(BUNDLED_CONNECTORS["google-takeout"]);
   assert.ok(BUNDLED_CONNECTORS["apple-photos"]);
-  // google-messages has a local-collector definition, but data-connectors does
-  // not publish a signed Collection Profile for it (it needs gmcli, and the
-  // artifact builder has no tool layer yet), so there is nothing to install.
-  assert.deepEqual([...UNPINNED_CONNECTOR_IDS], ["google-messages"]);
+  assert.deepEqual([...UNPINNED_CONNECTOR_IDS], []);
+  // google-messages signs in through a browser, so the server runs it.
   assert.equal(BUNDLED_CONNECTORS["google-messages"], undefined);
 });
 
@@ -164,7 +162,7 @@ test("the full-run scan limit flag carries a positive integer for a full run", (
   assert.throws(() => parseArgs(["run", flag, "10001", "--sample", "1"]), /--max-enqueued-batches-per-run requires a full run/);
 });
 
-test("an unpinned connector is refused by name, not as an unknown id", () => {
+test("a connector that the server runs is refused by name", () => {
   const options = parseArgs([
     "run",
     "--base-url",
@@ -182,7 +180,7 @@ test("an unpinned connector is refused by name, not as an unknown id", () => {
     () => buildConnectorSpec(options),
     (error: unknown) =>
       error instanceof CollectorUsageError &&
-      /connector 'google-messages' has no published, signed Collection Profile yet/.test(error.message) &&
+      /connector 'google-messages' is not bundled with pdpp-local-collector/.test(error.message) &&
       /Supported: claude-code, codex, google-takeout, imessage, apple-photos\./.test(error.message)
   );
 });

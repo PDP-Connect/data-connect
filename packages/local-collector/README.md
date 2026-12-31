@@ -25,8 +25,8 @@ That first run needs network access to `ghcr.io` and to Sigstore. Later runs
 check the installed files against the pinned hashes and need no network; an
 installed copy that fails the check is moved aside and installed again.
 
-`google-messages` is not available: data-connectors does not publish a
-Collection Profile for it yet, and the collector refuses it by name.
+`google-messages` is not available here: it signs in through a browser, so the
+DataConnect server runs it.
 
 To move the pins to the catalog's latest releases (network required):
 

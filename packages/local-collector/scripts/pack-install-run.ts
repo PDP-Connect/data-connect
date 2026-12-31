@@ -247,7 +247,7 @@ async function main(): Promise<void> {
       log("SKIP Apple Photos bounded-sample smoke: reference-implementation/server/index.ts not present.");
       log("SKIP installed-profile checks: reference-implementation/server/index.ts not present.");
     }
-    await runUnpinnedConnectorRefusalSmoke({ projectDir, env });
+    await runServerConnectorRefusalSmoke({ projectDir, env });
 
     log("PASS pack-install-run local smoke");
   } finally {
@@ -422,19 +422,17 @@ async function runTamperedProfileSmoke({
 }
 
 /**
- * google-messages has a local-collector definition but no published, signed
- * Collection Profile (it needs gmcli, and the artifact builder has no tool
- * layer yet), so the collector has nothing to install. The installed CLI must
- * refuse it by name before contacting any server.
+ * google-messages signs in through a browser, so the server runs it. The
+ * installed CLI must refuse it by name before contacting any server.
  */
-async function runUnpinnedConnectorRefusalSmoke({
+async function runServerConnectorRefusalSmoke({
   projectDir,
   env,
 }: {
   projectDir: string;
   env: NodeJS.ProcessEnv;
 }): Promise<void> {
-  log("Running installed pdpp-local-collector run --connector google-messages (unpinned)...");
+  log("Running installed pdpp-local-collector run --connector google-messages...");
   let failure: (Error & { stderr?: string; code?: number }) | null = null;
   try {
     await run(
@@ -462,10 +460,10 @@ async function runUnpinnedConnectorRefusalSmoke({
   assert.ok(failure, "run --connector google-messages must fail");
   assert.match(
     `${failure.stderr ?? ""}\n${failure.message}`,
-    /no published, signed Collection Profile yet/,
+    /'google-messages' is not bundled with pdpp-local-collector/,
     `google-messages must be refused by name: ${failure.stderr ?? failure.message}`
   );
-  log("Unpinned-connector refusal smoke PASS: google-messages was refused by name.");
+  log("Server-connector refusal smoke PASS: google-messages was refused by name.");
 }
 
 /**
