@@ -4024,7 +4024,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // continuation. The owning checkpoint must stay put for the next run to
   // replay them. `stream: null` is a skip that named no stream.
   const skipOmissions: ReportedOmission[] = [];
-  let namedFileRefusal = false;
+  let uploadedFileRefused = false;
   // Streams whose SKIP_RESULT carried a runtime continuation: this run stopped at its limit and more is waiting.
   // `null` is a continuation that named no stream.
   const continuedStreams = new Set<string | null>();
@@ -7071,7 +7071,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         continuedStreams.add(skipStream);
       }
       const fileDetailsRefused = usesUploadedFiles && msg.reason === FILE_DETAILS_INVALID;
-      namedFileRefusal ||= fileDetailsRefused && skipStream !== null;
+      uploadedFileRefused ||= fileDetailsRefused;
       if (!fileDetailsRefused) dailyReadVeto ||= observationVetoesDailyRead(msg);
       const gap = buildKnownGap({
         boundaryClaim: msg.boundary_claim ?? null,
@@ -7096,7 +7096,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // skip without a continuation is an omission.
       if (msg.reason === "stream_collection_failed") {
         skipOmissions.push({ source: "stream_collection_failed", stream: skipStream });
-      } else if (continuation === null && (!fileDetailsRefused || skipStream !== null)) {
+      } else if (continuation === null && !fileDetailsRefused) {
         skipOmissions.push({ source: "retryable_skip", stream: skipStream });
       }
       if (!fileDetailsRefused) appendKnownGap(gap);
@@ -7839,13 +7839,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const terminalStatus = effectiveDoneStatus(done.status);
       finalStatus = terminalStatus;
       const isCertifiedStreamCollectionFailure =
-        done.status === "failed" &&
+        terminalStatus === "failed" &&
         done.error?.code === "stream_collection_failed" &&
         streamCollectionFailedStreams.size > 0;
-      const isScopedFileFailure = terminalStatus === "failed" && usesUploadedFiles &&
-        done.error?.code === FILE_DETAILS_INVALID && namedFileRefusal;
+      // A refused or failed file reading can be retried from the source's
+      // previous checkpoint. Even a named refusal leaves the full place intact.
+      const mayCommitCheckpoints = usesUploadedFiles
+        ? terminalStatus === "succeeded" && !uploadedFileRefused
+        : terminalStatus === "succeeded" || isCertifiedStreamCollectionFailure;
 
-      if (persistState && (terminalStatus === "succeeded" || isCertifiedStreamCollectionFailure || isScopedFileFailure)) {
+      if (persistState && mayCommitCheckpoints) {
         // A failed DONE is normally a global failure: the run's state map is
         // unproven and nothing commits (the outer condition excludes every
         // other failed/cancelled/crashed/protocol-mismatched close). The one
@@ -7855,8 +7858,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         // least one in-scope SKIP_RESULT{reason:"stream_collection_failed"}
         // naming the failed stream(s). A DONE claiming this code with zero
         // matching SKIP_RESULT is not certified and falls through to the
-        // fail-closed default. File refusal uses the same evidence: the run
-        // received an upload, and SKIP_RESULT names the stream that read it.
+        // fail-closed default.
         //
         // Either way, decideCheckpointCommits says which staged cursors may
         // move; this block only applies that decision. Coverage reasons become
