@@ -51,6 +51,7 @@ export interface Upload {
   readonly id: string;
   readonly run_id: string | null;
   readonly waiting_for_sign_in?: true;
+  readonly checking_for_sign_in?: boolean;
   readonly reused_primary?: true;
   readonly backup_id?: string;
   readonly records_copied?: number;
@@ -123,6 +124,26 @@ const encoder = new TextEncoder();
 const BACKUP_CHANGED = "The backup file changed or couldn’t be read. Choose the same backup file again, or delete this upload to use a different one.";
 
 type IdentifiedMember = Awaited<ReturnType<typeof identifyFile>>;
+
+interface FolderResume {
+  readonly id: string;
+  readonly digest: string;
+  readonly manifest: readonly IdentifiedMember[];
+  readonly settledPaths: ReadonlySet<string>;
+}
+
+async function readFolderResume(conn: string, receipt: Upload, signal: AbortSignal): Promise<FolderResume | undefined> {
+  const progress = receipt.folder;
+  if (!progress || progress.manifest_index !== progress.file_count) return;
+  const url = `${endpoint(conn)}/${encodeURIComponent(receipt.id)}`;
+  const manifest: IdentifiedMember[] = [];
+  for (let page = 0; page < progress.file_count; page += CONNECTION_UPLOAD_MANIFEST_FILES) {
+    manifest.push(...await request<IdentifiedMember[]>(url + "?" + new URLSearchParams({ manifest_index: String(page) }), { signal }));
+  }
+  const omitted = new Set(progress.omitted);
+  return { id: receipt.id, digest: progress.manifest_digest, manifest,
+    settledPaths: new Set(manifest.flatMap((file, index) => index < progress.index || omitted.has(index) ? [file.path] : [])) };
+}
 
 async function readMember<T>(path: string, read: () => Promise<T>, signal: AbortSignal): Promise<T | undefined> {
   try {
@@ -360,7 +381,12 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     return current;
   }
 
-  async function sendFolder(connectionId: string, members: Awaited<ReturnType<typeof checkFolder>>["members"], initial: Upload, signal: AbortSignal) {
+  function prepareFolderResume(signal: AbortSignal) {
+    return connection && upload?.state === "uploading" ? readFolderResume(connection, upload, signal) : undefined;
+  }
+
+  async function sendFolder(connectionId: string, members: Awaited<ReturnType<typeof checkFolder>>["members"], initial: Upload,
+    signal: AbortSignal, resume: FolderResume | undefined, pickedRoot: string | undefined) {
     let work = initial;
     const progress = initial.folder!;
     const url = `${endpoint(connectionId)}/${encodeURIComponent(initial.id)}`;
@@ -368,6 +394,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     const files: Array<File | undefined> = [];
     const original: IdentifiedMember[] = [];
     const omissions = new Map<number, number[]>();
+    const alreadyOmitted = new Set(progress.omitted);
 
     function leaveOut(page: number, index: number) {
       const indexes = omissions.get(page) ?? [];
@@ -384,13 +411,13 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         setUpload(work);
         continue;
       }
-      const page = await request<IdentifiedMember[]>(url + "?" + new URLSearchParams({ manifest_index: String(index) }), { signal });
-      const alreadyOmitted = new Set(progress.omitted);
+      if (!resume) throw new UploadRequestError("upload_selection_changed", "Choose the same folder again to go on.");
+      const page = resume.manifest.slice(index, index + CONNECTION_UPLOAD_MANIFEST_FILES);
       for (const [offset, spec] of page.entries()) {
         const position = index + offset;
         const member = members.get(spec.path);
         original.push(spec);
-        if (alreadyOmitted.has(position)) {
+        if (position < progress.index || alreadyOmitted.has(position)) {
           files.push(undefined);
         } else if (member?.spec.sha256 === spec.sha256 && member.spec.size === spec.size) {
           files.push(member.file);
@@ -412,7 +439,6 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       return next;
     }
 
-    const pickedRoot = chosen.find(entry => entry.spec.path.includes("/"))?.spec.path.split("/")[0];
     if (pickedRoot && !original.some(entry => entry.path.startsWith(pickedRoot + "/"))) {
       throw new UploadRequestError("upload_selection_changed", "Choose the same folder again to go on.");
     }
@@ -464,7 +490,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  async function submit(choices: readonly UploadChoice[], fields: FormData | null, target = upload, reuseFrom?: string, unreadableAtSelection = 0) {
+  async function submit(choices: readonly UploadChoice[], fields: FormData | null, target = upload, reuseFrom?: string, unreadableAtSelection = 0,
+    selectedFolder?: { root: string; resume?: FolderResume | undefined }) {
     if (busy || transfer.current) return;
     setBusy(true);
     const abort = new AbortController();
@@ -474,13 +501,15 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     setCheckedFiles(0);
     try {
       const primary = choices.find((entry) => !entry.archive && !uploadPath(entry).includes("/"));
-      const reuse = choices.length > 0 && !primary;
+      const reuse = (choices.length > 0 || Boolean(selectedFolder)) && !primary;
       const folderCount = choices.length - Number(Boolean(primary));
       if (folderCount > CONNECTION_UPLOAD_MAX_FILES) {
         throw new UploadRequestError("upload_too_many_files", "This folder has " + formatCount(folderCount, DEFAULT_LANGUAGE) +
           " files. The most is 100,000. Choose a smaller folder.");
       }
-      const tooLarge = maxFileBytes === null ? [] : choices.filter(({ file, archive }) => !archive && file.size > maxFileBytes);
+      const fixedManifest = target?.state === "uploading" && target.folder &&
+        target.folder.manifest_index === target.folder.file_count;
+      const tooLarge = maxFileBytes === null || fixedManifest ? [] : choices.filter(({ file, archive }) => !archive && file.size > maxFileBytes);
       if (tooLarge.length > 0 && maxFileBytes !== null) {
         const more = tooLarge.length - 1;
         const first = "“" + uploadPath(tooLarge[0]!) + "”";
@@ -511,19 +540,28 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       const filesChanged = () => new UploadRequestError("upload_selection_changed",
         "These aren’t the files you started with. Choose the same ones, or delete the unfinished upload and start again.");
 
-      if (choices.length > 0 && isFolder && !legacyMatch) {
+      if ((choices.length > 0 || selectedFolder) && isFolder && !legacyMatch) {
         if (staging && (!staging.folder || Boolean(staging.reused_primary) !== reuse ||
           (primary && staging.primary_name !== primary.file.name))) throw filesChanged();
-        const { members, unreadable } = await checkFolder(choices, abort.signal, setCheckedFiles);
+        let resume: FolderResume | undefined;
+        if (staging) {
+          work = await request<Upload>(path + "/" + encodeURIComponent(staging.id), { signal: abort.signal });
+          const prepared = selectedFolder?.resume;
+          resume = prepared?.id === work.id && prepared.digest === work.folder?.manifest_digest
+            ? prepared : await readFolderResume(id, work, abort.signal);
+        }
+        const cursor = work?.folder?.index ?? 0;
+        const omitted = new Set(work?.folder?.omitted);
+        const pendingPaths = resume && new Set(resume.manifest.flatMap((file, index) => index >= cursor && !omitted.has(index) ? [file.path] : []));
+        const candidates = pendingPaths ? choices.filter(choice => pendingPaths.has(uploadPath(choice))) : choices;
+        const { members, unreadable } = await checkFolder(candidates, abort.signal, setCheckedFiles);
         const total = [...members.values()].reduce((sum, { spec }) => sum + spec.size, 0);
         const unreadableCount = unreadable + unreadableAtSelection;
         if (!staging && ![...members.keys()].some(name => name.includes("/"))) {
           throw new UploadRequestError("upload_folder_empty", fileUploadCopy.emptyFolder);
         }
-        if (staging) {
-          const address = path + "/" + encodeURIComponent(staging.id);
-          work = await request<Upload>(address, { signal: abort.signal });
-          if (work.folder && work.folder.manifest_index < work.folder.file_count) {
+        if (staging && work) {
+          if (!resume) {
             work = await post<Upload>(`/_ref/connections/${encodeURIComponent(id)}/file-upload/${encodeURIComponent(staging.id)}/relist`,
               { file_count: members.size, total_bytes: total, unreadable_count: unreadableCount }, abort.signal);
           }
@@ -532,7 +570,8 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
             file_count: members.size, total_bytes: total, ...(unreadableCount && { unreadable_count: unreadableCount }) }), abort.signal);
           setUpload(work);
         }
-        work = await sendFolder(id, members, work, abort.signal);
+        const root = selectedFolder?.root ?? choices.map(uploadPath).find(name => name.includes("/"))?.split("/")[0];
+        work = await sendFolder(id, members, work!, abort.signal, resume, root);
       } else if (ordered.length) {
         const identified = await identifyFiles(ordered, abort.signal);
         setChecking(false);
@@ -547,7 +586,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         try { work = await sendFiles(path, ordered.map(({ file }) => file), work, abort.signal, firstIndex); }
         finally { setSending(false); }
       }
-      if (!work || (choices.length === 0 && !["complete", "wrong_key", "retry_needed"].includes(work.state))) {
+      if (!work || (choices.length === 0 && !selectedFolder && !["complete", "wrong_key", "retry_needed"].includes(work.state))) {
         setError(fileUploadCopy.chooseFile);
         return;
       }
@@ -661,5 +700,5 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   }
 
   return { busy: busy || loading, sending, saving, starting, checking, checkedFiles, current, earlier, folderReuse, needsPrimary, storedBytes,
-    connection, error, loading, loadFailed, otherSync, paused, ready, retryLoad, stopForNow, submit, syncSaved, updateReceipt, upload };
+    connection, error, loading, loadFailed, otherSync, paused, prepareFolderResume, ready, retryLoad, stopForNow, submit, syncSaved, updateReceipt, upload };
 }

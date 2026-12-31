@@ -75,6 +75,12 @@ function containsFolder(upload: Upload | null) {
   return Boolean(upload?.folder || upload?.files.some(({ archive, path }) => archive || path.includes("/")));
 }
 
+function readReplacementFor(): string | null {
+  if (typeof window === "undefined") return null;
+  const replacement = window.history.state?.importReplacementFor;
+  return typeof replacement === "string" ? replacement : null;
+}
+
 function UploadResult({ receipt, source, sourceHref, primaryAction }: {
   receipt: Upload; source: string; sourceHref: string; primaryAction: boolean;
 }) {
@@ -163,7 +169,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const canCount = hasDirectoryPicker && !directoryPickerRefused;
   const [folderError, setFolderError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [replacing, setReplacing] = useState(false);
+  const [replacementFor, setReplacementFor] = useState(readReplacementFor);
   const [correctCurrent, setCorrectCurrent] = useState(false);
   const [confirmedKey, setConfirmedKey] = useState(false);
   const chooser = useRef<AbortController | null>(null);
@@ -189,6 +195,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
         window.history.replaceState(window.history.state, "", address);
       }
       setStep(readImportStep(address.searchParams.get("import_step") ?? undefined));
+      setReplacementFor(readReplacementFor());
     }
     window.addEventListener("popstate", followHistory);
     return () => window.removeEventListener("popstate", followHistory);
@@ -205,6 +212,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const state = upload?.state;
   const staged = state === "uploading" || state === "invalid";
   const unfinished = staged || state === "complete";
+  const replacing = replacementFor !== null && replacementFor === (upload?.id ?? current?.id) && !unfinished;
   const ready = unfinished ? undefined : transfer.ready;
   const folderUpload = containsFolder(upload);
   const primary = fields.length > 0 ? fields[0] : undefined;
@@ -238,15 +246,18 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const receiptSize = upload?.folder ? upload.folder.total_bytes - (upload.folder.omitted_bytes ?? 0) :
     upload?.files.slice(upload.reused_primary ? 1 : 0).reduce((sum, entry) => sum + entry.size, 0) ?? 0;
 
-  function goTo(next: ImportStep | null, replace = false) {
+  function goTo(next: ImportStep | null, replace = false, replacement = replacing ? replacementFor : null) {
     setStep(next);
+    setReplacementFor(replacement);
     const address = new URL(window.location.href);
     if (next === null) address.searchParams.delete("import_step");
     else address.searchParams.set("import_step", importStepParam(next));
     address.searchParams.delete("import_run");
-    if (address.href === window.location.href) return;
-    if (replace) window.history.replaceState(window.history.state, "", address);
-    else window.history.pushState({ ...window.history.state, importFromFolder: next === "computer" }, "", address);
+    const previous = window.history.state;
+    if (address.href === window.location.href && replacement === (previous?.importReplacementFor ?? null)) return;
+    const historyState = { ...previous, importReplacementFor: replacement, importFromFolder: next === "computer" };
+    if (replace) window.history.replaceState(historyState, "", address);
+    else window.history.pushState(historyState, "", address);
   }
 
   function valueChange(name: string, value: string) {
@@ -260,10 +271,9 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   }
 
   function beginNewFile(next: ImportStep = "file") {
-    setReplacing(Boolean(current || upload));
     setFile(null);
     setFilePickerKey((key) => key + 1);
-    goTo(next);
+    goTo(next, false, upload?.id ?? current?.id ?? null);
   }
 
   function submitFile(event: FormEvent) {
@@ -271,7 +281,6 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     if (!file || !fileAllowed || !haveDetails) return;
     const target = replacing && !staged ? null : upload;
     void transfer.submit([{ file }], fieldValues(), target).then((saved) => {
-      if (saved || transfer.upload?.state === "uploading") setReplacing(false);
       clearAfterSaving(saved);
     });
   }
@@ -284,13 +293,14 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     setConfirmedKey(false);
   }
 
-  function startFolder(files: readonly UploadChoice[], count = files.length, unreadable = 0) {
+  function startFolder(files: readonly UploadChoice[], count = files.length, unreadable = 0,
+    selection?: Parameters<typeof transfer.submit>[5]) {
     setFolderChoice(null);
     if (count > CONNECTION_UPLOAD_MAX_FILES) {
       setFolderError("This folder has " + formatCount(count, DEFAULT_LANGUAGE) + " files. The most is 100,000. Choose a smaller folder.");
       return;
     }
-    if (!files.length) {
+    if (!files.length && !selection?.resume) {
       setFolderError(unreadable ? fileUploadCopy.emptyFolder
         : "This folder is empty. Choose the folder that goes with this file.");
       return;
@@ -299,7 +309,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     if (!useSavedPrimary && (!file || !fileAllowed || !haveDetails)) return;
     const choices = useSavedPrimary || !file ? files : [{ file }, ...files];
     if (step !== "folder") goTo("folder");
-    void transfer.submit(choices, useSavedPrimary ? null : fieldValues(), upload, folderBase.current, unreadable).then((saved) => {
+    void transfer.submit(choices, useSavedPrimary ? null : fieldValues(), upload, folderBase.current, unreadable, selection).then((saved) => {
       clearAfterSaving(saved);
       if (saved) goTo(null, true);
     });
@@ -335,9 +345,11 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       abort.signal.throwIfAborted();
       reading = true;
       setFolderChoice({ phase: "counting", count: 0 });
-      const { files, count, unreadable } = await listImportFolder(directory, abort.signal, (found) => setFolderChoice({ phase: "counting", count: found }));
+      const resume = await transfer.prepareFolderResume(abort.signal);
+      const { files, count, unreadable } = await listImportFolder(directory, abort.signal,
+        (found) => setFolderChoice({ phase: "counting", count: found }), resume?.settledPaths);
       abort.signal.throwIfAborted();
-      startFolder(files, count, unreadable);
+      startFolder(files, count, unreadable, { root: directory.name, resume });
     } catch (error) {
       if (abort.signal.aborted) return;
       setFolderChoice(null);
@@ -513,7 +525,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
         ) : ready.run_id ? (
           <>
             <p>{containsFolder(ready) ? fileUploadCopy.uploaded : "Adding your data…"}</p>
-            <p>{containsFolder(ready) ? "You can close this page. DataConnect is adding them now." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
+            <p>{ready.checking_for_sign_in !== false ? "Keep this page open for a moment. " + source + " may need your sign-in."
+              : containsFolder(ready) ? "You can close this page. DataConnect is adding them now." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
           </>
         ) : (
           <>

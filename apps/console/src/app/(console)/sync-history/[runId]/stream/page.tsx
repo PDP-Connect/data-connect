@@ -201,9 +201,7 @@ export default async function RunInteractionStreamPage({
   }
 
   const currentAssistance = getCurrentRunAssistance(envelope.events);
-  if (!envelope.terminal_status && pendingCodeAssistance(currentAssistance)) {
-    redirect(`/sync-history/${encodeURIComponent(runId)}`);
-  }
+  const codeAssistance = !envelope.terminal_status ? pendingCodeAssistance(currentAssistance) : null;
   const streamableAssistance = browserStepWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), {
     runHandleStatus: runStatus?.status ?? null,
     terminalStatus: envelope.terminal_status,
@@ -226,6 +224,13 @@ export default async function RunInteractionStreamPage({
             )?.icon ?? null,
       }
     : null;
+
+  if (codeAssistance) {
+    if (!isFileImport) redirect(`/sync-history/${encodeURIComponent(runId)}`);
+    return <SignInDetailsSurface connector={connectorWithIcon}
+      fields={projectCredentialInteraction(codeAssistance.fields, null).fields} interactionId={codeAssistance.id}
+      kind="otp" message={normalizeInteractionPrompt(codeAssistance.message, "", true)} runId={runId} />;
+  }
 
   const credentialSetup = currentAssistance?.kind === "credentials" && connectorId
     ? await readServerData(optionalServerData(getStaticSecretSetupIfAny(connectorId)))
@@ -256,7 +261,8 @@ export default async function RunInteractionStreamPage({
       interactionKind={streamableAssistance.kind === "otp" ? "otp" : "manual_action"}
       interactionMessage={normalizeInteractionPrompt(
         streamableAssistance.message,
-        `This is ${connectorWithIcon?.displayName ?? "the data source"}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`
+        `This is ${connectorWithIcon?.displayName ?? "the data source"}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`,
+        streamableAssistance.kind === "otp"
       )}
       interactionRequiresResponse={streamableAssistance.responseContract === "response_required"}
       runId={runId}

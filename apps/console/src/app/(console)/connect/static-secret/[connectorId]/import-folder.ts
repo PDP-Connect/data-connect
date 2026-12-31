@@ -35,7 +35,7 @@ export function readOnlyDirectoryPicker(): DirectoryPicker | undefined {
   return typeof picker === "function" ? picker.bind(window) : undefined;
 }
 
-export async function listImportFolder(root: Directory, signal: AbortSignal, onCount: (count: number) => void) {
+export async function listImportFolder(root: Directory, signal: AbortSignal, onCount: (count: number) => void, settledPaths?: ReadonlySet<string>) {
   const files: UploadChoice[] = [];
   let count = 0;
   let unreadable = 0;
@@ -49,7 +49,7 @@ export async function listImportFolder(root: Directory, signal: AbortSignal, onC
         await visit(entry, path);
       } else {
         count++;
-        if (count <= CONNECTION_UPLOAD_MAX_FILES) {
+        if (count <= CONNECTION_UPLOAD_MAX_FILES && !settledPaths?.has(path)) {
           try {
             files.push({ file: await entry.getFile(), path });
             consecutive = 0;

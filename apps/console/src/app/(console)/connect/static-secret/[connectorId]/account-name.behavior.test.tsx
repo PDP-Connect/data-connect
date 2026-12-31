@@ -212,23 +212,28 @@ test("the computer link points to the same source’s folder step after reload",
 });
 
 test("a waiting sign-in survives reload and the import screen changes once the person signs in", async (t) => {
-  const waiting = { ...accepted, state: "ready", waiting_for_sign_in: true, run_id: "fixture-sign-in" };
-  let seen = waiting;
+  const waiting = { ...accepted, state: "ready", waiting_for_sign_in: true, checking_for_sign_in: true, run_id: "fixture-sign-in" };
+  let seen = { ...waiting, waiting_for_sign_in: false };
   let refresh: () => void = () => undefined;
   t.mock.method(dom.window, "setInterval", (callback: () => void) => { refresh = callback; return 1; });
   t.mock.method(globalThis, "fetch", async () => reply(seen));
   const options = { connectionId: "invented-source", fields: [field] };
   let mounted = await mount(undefined, inventedMethods, options);
   t.after(() => mounted.close());
+  assert.match(mounted.container.textContent, /Keep this page open for a moment. Invented may need your sign-in/);
+  assert.doesNotMatch(mounted.container.textContent, /You can close this page/);
+  seen = waiting;
+  await act(async () => refresh());
   assert.match(mounted.container.textContent, /Step 4Sign in to Invented/);
   assert.doesNotMatch(mounted.container.textContent, /Step 4 of 4/);
   assert.equal(mounted.container.querySelector("a[href*='fixture-sign-in']")?.getAttribute("href"), "/sync-history/fixture-sign-in/stream");
   await mounted.close();
   mounted = await mount(undefined, inventedMethods, options);
   assert.match(mounted.container.textContent, /Sign in to Invented/);
-  seen = { ...waiting, waiting_for_sign_in: false };
+  seen = { ...waiting, waiting_for_sign_in: false, checking_for_sign_in: false };
   await act(async () => refresh());
   assert.match(mounted.container.textContent, /Adding your data/);
+  assert.match(mounted.container.textContent, /You can close this page/);
   assert.doesNotMatch(mounted.container.textContent, /Sign in to Invented/);
 });
 
@@ -273,6 +278,30 @@ test("a completed single-file source with no folder and no fields offers only a 
   await click(container, "Import a newer file");
   assert.ok(container.querySelector("#connection-upload-file"));
   assert.doesNotMatch(container.textContent, /Choose the folder|Stored encrypted|Use a computer/);
+});
+
+test("Back from a replacement restores the finished import, even when both entries have the same address", async (t) => {
+  const original = "/?connection_id=invented-source&import_step=file";
+  dom.window.history.replaceState(null, "", original);
+  t.mock.method(globalThis, "fetch", async () => reply(accepted, accepted));
+  const { container, close } = await mount(undefined, {}, { connectionId: "invented-source" });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.match(container.textContent, /Import finished/);
+  await click(container, "Import a newer file");
+  assert.equal(dom.window.location.search, new URL(original, dom.window.location.href).search);
+  assert.ok(container.querySelector("#connection-upload-file"));
+  async function move(direction: "back" | "forward") {
+    await act(async () => {
+      const moved = new Promise<void>(resolve => dom.window.addEventListener("popstate", () => resolve(), { once: true }));
+      dom.window.history[direction]();
+      await moved;
+    });
+  }
+  await move("back");
+  assert.match(container.textContent, /Import finished. 1 record saved/);
+  assert.equal(container.querySelector("#connection-upload-file"), null);
+  await move("forward");
+  assert.ok(container.querySelector("#connection-upload-file"));
 });
 
 test("stopping keeps the acknowledged bytes and deleting requires a separate confirmation", async (t) => {
@@ -549,6 +578,36 @@ test("reading a folder skips isolated vanished files and stops on a run of unrea
   assert.deepEqual(listed.files.map(entry => entry.path), ["Assets/1.txt", "Assets/3.txt"]);
   assert.equal(listed.unreadable, 2);
   await assert.rejects(listImportFolder(folder(["NotFoundError", "NotReadableError", "NotFoundError"]), signal, () => {}), /couldn’t read the folder/);
+});
+
+test("the browser leaves out only an unfinished member when it reopens a folder", async (t) => {
+  Object.defineProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory", { configurable: true, value: true });
+  t.after(() => Reflect.deleteProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory"));
+  const manifest = ["Media/a.jpg", "Media/z.jpg"].map(path => ({
+    path, size: 4, sha256: createHash("sha256").update("file").digest("hex"),
+  }));
+  const receipt = { ...accepted, id: "unfinished", state: "uploading", reused_primary: true,
+    folder: { file_count: 2, manifest_index: 2, total_bytes: 8, received_bytes: 6, index: 1, offset: 2 } };
+  const omissions: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/omit")) {
+      omissions.push(JSON.parse(String(init?.body)));
+      return Response.json({ ...receipt, skipped_files: 1, folder: { ...receipt.folder, index: 2, offset: 0, received_bytes: 4, omitted: [1] } });
+    }
+    if (url.endsWith("/submit")) return Response.json({ upload: { ...receipt, state: "ready" }, status: "paused" });
+    if (url.includes("manifest_index=0")) return Response.json(manifest);
+    return url.endsWith("/unfinished") ? Response.json(receipt) : reply(receipt, accepted);
+  });
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  const picker = container.querySelector<HTMLInputElement>("#connection-upload-folder")!;
+  await act(async () => picker.click());
+  const changed = new File(["changed"], "a.jpg");
+  Object.defineProperty(changed, "webkitRelativePath", { value: "Media/a.jpg" });
+  Object.defineProperty(changed, "arrayBuffer", { value: () => assert.fail("An acknowledged member should not be read again") });
+  Object.defineProperty(picker, "files", { configurable: true, value: [changed] });
+  await act(async () => picker.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+  assert.deepEqual(omissions, [{ page: 0, indexes: [1] }]);
 });
 
 test("a browser that loses the remaining folder reads keeps the acknowledged files", async (t) => {

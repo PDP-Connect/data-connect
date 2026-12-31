@@ -1618,6 +1618,7 @@
 			"AS POST /owner/sign-in-help/use"
 		],
 		"console page /stream-playground": [
+			"AS GET /_ref/runs/:runId",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",

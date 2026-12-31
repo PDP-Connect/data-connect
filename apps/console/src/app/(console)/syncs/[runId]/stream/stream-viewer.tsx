@@ -1475,11 +1475,34 @@ function LiveStreamSurface({
       return;
     }
     if (previewState) return;
-    // router.refresh() hard-navigates when its fetch fails, which drops the
-    // stream onto the browser's offline page; skip the poll while offline.
-    const id = setInterval(() => { if (navigator.onLine) router.refresh(); }, RESOLUTION_POLL_MS);
-    return () => clearInterval(id);
-  }, [pollForResolution, previewState, router]);
+    const abort = new AbortController();
+    let probing = false;
+
+    async function refreshWhenReachable() {
+      if (navigator.onLine) {
+        router.refresh();
+        return;
+      }
+      // Devices can reach their local DataConnect server without internet.
+      // Probe that connection before router.refresh(), which can hard-navigate
+      // to the browser's offline page if the server is actually unreachable.
+      if (probing) return;
+      probing = true;
+      try {
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(RESOLUTION_POLL_MS)]);
+        const response = await fetch(`/_ref/runs/${encodeURIComponent(runId)}`, { cache: "no-store", signal });
+        if (response.body) void response.body.cancel().catch(() => undefined);
+        if (response.ok && !signal.aborted) router.refresh();
+      } catch {
+        // Keep the sign-in screen available while the local server is unreachable.
+      } finally {
+        probing = false;
+      }
+    }
+
+    const id = setInterval(() => { void refreshWhenReachable(); }, RESOLUTION_POLL_MS);
+    return () => { abort.abort(); clearInterval(id); };
+  }, [pollForResolution, previewState, router, runId]);
 
   // ─── Open-browser click handler ────────────────────────────────────────────
   //

@@ -214,9 +214,17 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   const fixture = join(dir, "file-result.mjs");
   const fixtureResponse = join(dir, "messages.json");
   const fixtureStartState = join(dir, "start-state.json");
+  const openMediaSignIn = join(dir, "open-media-sign-in");
+  const resolveMediaSignIn = join(dir, "resolve-media-sign-in");
+  const finishMediaRun = join(dir, "finish-media-run");
   writeFileSync(fixture, `
-import { readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+async function waitFor(path) {
+  while (!existsSync(path)) await delay(20);
+}
 const input = createInterface({ input: process.stdin });
 input.on("line", async (line) => {
   const start = JSON.parse(line);
@@ -224,6 +232,16 @@ input.on("line", async (line) => {
   writeFileSync(${JSON.stringify(fixtureStartState)}, JSON.stringify(start.state ?? null));
   const messages = JSON.parse(readFileSync(${JSON.stringify(fixtureResponse)}, "utf8"));
   const separator = String.fromCharCode(10);
+  if (messages[0]?.type === "ASSISTANCE") {
+    assert.equal(process.env.STAND_IN_PHRASE, "first-fixture-value");
+    assert.equal(process.env.STAND_IN_CREDENTIAL, "second-fixture-value");
+    await waitFor(${JSON.stringify(openMediaSignIn)});
+    process.stdout.write(JSON.stringify(messages[0]) + separator);
+    await waitFor(${JSON.stringify(resolveMediaSignIn)});
+    process.stdout.write(JSON.stringify(messages[1]) + separator);
+    await waitFor(${JSON.stringify(finishMediaRun)});
+    messages.splice(0, 2);
+  }
   const output = messages.map((message) => JSON.stringify(message)).join(separator) + separator;
   process.stdout.write(output, () => {
     if (messages.at(-1)?.type !== "DONE") return;
@@ -789,36 +807,85 @@ input.on("line", async (line) => {
   assert.deepEqual(await ownerJson(media + "/" + previous), before, "adding a folder leaves the previous receipt intact");
   assert.equal((await ownerJson(media)).body.stored_bytes, file.size * 2 + member.size, "the linked backup only takes space once");
 
-  const mediaRun = "run_folder_later";
-  const withMedia = await runEnv({ ...mediaSource, runId: mediaRun, sourceFileUploadId: folderId });
-  assert.equal(withMedia?.STAND_IN_PHRASE, fields.phrase);
-  assert.equal(withMedia?.STAND_IN_CREDENTIAL, fields.credential);
-  const directory = withMedia?.STAND_IN_FOLDER ?? "";
+  const assistanceId = "file-import-sign-in";
+  writeFileSync(fixtureResponse, JSON.stringify([
+    { type: "ASSISTANCE", assistance_request_id: assistanceId, kind: "manual_action", progress_posture: "blocked",
+      owner_action: "operate_attachment", response_contract: "none", message: "Link a test browser.",
+      attachments: [{ kind: "browser_surface", role: "streaming_companion" }], timeout_seconds: 60 },
+    { type: "ASSISTANCE_STATUS", assistance_request_id: assistanceId, status: "resolved" },
+    succeeded,
+  ]));
+  assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
+  await instances.updateStatus(mediaConnection, { status: "active", revokedAt: null, updatedAt: NOW });
+  const launched = await ownerJson(media.replace(/file-upload$/, "run"), { run_admission: "setup", source_file_upload_id: folderId });
+  assert.equal(launched.status, 202, JSON.stringify(launched.body));
+  const mediaRun = String(launched.body.run_id);
+  const timeline = async () => (await listSpineEventsPage("run", mediaRun, { newest: true, limit: 30, subjectId: "owner_local" })).events;
+  const directory = join(dir, "imports", "_connection_uploads", folderId, "published");
+  try {
+    assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
+    writeFileSync(openMediaSignIn, "");
+    await until("the browser assistance request", async () => (await timeline()).some(event => event.event_type === "run.assistance_requested"));
+    assert.equal(server.controller.getPendingInteraction(mediaRun), null, "structured assistance does not use the legacy interaction handler");
+    assert.equal((await ownerJson(url)).body.waiting_for_sign_in, true);
+    assert.equal(((await ownerJson(media)).body.upload as Json).waiting_for_sign_in, true);
+    assert.equal(((await ownerJson(media + "?run_id=" + mediaRun)).body.run_upload as Json).id, folderId);
+    assert.equal((await ownerJson(media + "?run_id=" + unscopedRun)).body.run_upload, null);
+    assert.equal((await json(media + "?run_id=" + mediaRun, undefined, otherCookie)).status, 404);
+    assert.equal((await json(url, undefined, otherCookie)).status, 404);
+    writeFileSync(resolveMediaSignIn, "");
+    await until("the answered browser assistance", async () => (await timeline()).some(event => event.event_type === "run.assistance_resolved"));
+    assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
+    assert.equal((await ownerJson(url)).body.checking_for_sign_in, false);
+    assert.equal((await ownerJson(url)).body.state, "ready", "finished sign-in while the import is still running");
+  } finally {
+    writeFileSync(finishMediaRun, "");
+  }
+  await server.controller.awaitRun(mediaRun);
+  assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
+  assert.equal((await ownerJson(url)).body.state, "opened");
   assert.equal(readFileSync(join(directory, "backup.db"), "utf8"), "same backup");
   assert.equal(readFileSync(join(directory, member.path), "utf8"), "extras");
   assert.equal(existsSync(join(directory, removedMember.path)), false);
   assert.equal(existsSync(join(directory, changedMember.path)), false);
-  assert.ok(server.controller);
-  const pending = t.mock.method(server.controller, "getPendingInteraction", (runId: string) => runId === mediaRun ?
-    { connector_id: EXTRA, interaction_id: "fixture-sign-in", kind: "manual_action", run_id: mediaRun, stream: null } : null);
-  const active = t.mock.method(server.controller, "getActiveRunOwnerSubjectId", (runId: string) => runId === mediaRun ? "owner_local" : null);
-  try {
-    assert.equal((await ownerJson(url)).body.waiting_for_sign_in, true);
-    assert.equal(((await ownerJson(media)).body.upload as Json).waiting_for_sign_in, true);
-    assert.equal(((await ownerJson(media + "?run_id=" + mediaRun)).body.run_upload as Json).id, folderId);
-    assert.equal((await ownerJson(media + "?run_id=run_other_connection")).body.run_upload, null);
-    assert.equal((await json(media + "?run_id=" + mediaRun, undefined, otherCookie)).status, 404);
-    assert.equal((await json(url, undefined, otherCookie)).status, 404);
-  } finally {
-    pending.mock.restore();
-    active.mock.restore();
-  }
-  assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
-  await recordRead(mediaRun, "opened", mediaConnection);
-  assert.equal((await ownerJson(url)).body.state, "opened");
   assert.equal((await ownerJson(media + "/" + previous + "/discard", {})).status, 200);
   assert.equal((await ownerJson(media + "/" + previous)).status, 404);
   assert.equal(readFileSync(join(directory, "backup.db"), "utf8"), "same backup");
+
+  // Replaying an old browser's omission for a saved member is a successful no-op.
+  // A partly received member still needs the phone and can be omitted.
+  const aPhoto = fileSpec("Media/a.jpg", "original-a");
+  const zBytes = Buffer.alloc(CONNECTION_UPLOAD_CHUNK_BYTES, 90);
+  const zPhoto = fileSpec("Media/z.jpg", zBytes);
+  for (const omitZ of [false, true]) {
+    const started = await ownerJson(media, { layout: "folder", primary_name: file.path,
+      file_count: 3, total_bytes: file.size + aPhoto.size + zPhoto.size });
+    assert.equal(started.status, 200);
+    const pendingUrl = media + "/" + started.body.id;
+    const folderPart = (index: number, offset: number, body: Buffer) => fetch(pendingUrl + `/chunk?part=folder&index=${index}&offset=${offset}`, {
+      method: "POST", headers, body: new Uint8Array(body),
+    });
+    assert.equal((await uploadPage(pendingUrl, [file, aPhoto, zPhoto])).status, 200);
+    const offset = CONNECTION_UPLOAD_CHUNK_BYTES - file.size - aPhoto.size;
+    const initial = Buffer.concat([Buffer.from("same backup"), Buffer.from("original-a"), zBytes.subarray(0, offset)]);
+    assert.equal((await folderPart(0, 0, initial)).status, 200);
+    const stopped = await ownerJson(pendingUrl);
+    assert.equal((stopped.body.folder as Json).index, 2);
+    assert.equal((stopped.body.folder as Json).offset, offset);
+    const omit = await ownerJson(pendingUrl + "/omit", { page: 0, indexes: omitZ ? [1, 2] : [1] });
+    assert.equal(omit.status, 200);
+    assert.equal(omit.body.skipped_files ?? 0, Number(omitZ));
+    if (!omitZ) assert.equal((await folderPart(2, offset, zBytes.subarray(offset))).status, 200);
+    const published = await ownerJson(pendingUrl + "/submit", { fields });
+    assert.equal(published.status, 200);
+    assert.equal((published.body.upload as Json).skipped_files ?? 0, Number(omitZ));
+    const savedDir = join(dir, "imports", "_connection_uploads", String(started.body.id), "published");
+    assert.equal(readFileSync(join(savedDir, file.path), "utf8"), "same backup");
+    assert.equal(readFileSync(join(savedDir, aPhoto.path), "utf8"), "original-a");
+    if (omitZ) assert.equal(existsSync(join(savedDir, zPhoto.path)), false);
+    else assert.deepEqual(readFileSync(join(savedDir, zPhoto.path)), zBytes);
+    assert.equal((await ownerJson(pendingUrl + "/discard", {})).status, 200);
+  }
 
   const zip = fileSpec("extras.zip", ZIP_WITH_FILE, true);
   const zipStarted = await ownerJson(media, { files: [zip], reuse_primary: true, reuse_from: folderId });

@@ -715,17 +715,21 @@ export function createConnectionFileUploads(baseDir: string, {
             index >= Math.min(page + CONNECTION_UPLOAD_MANIFEST_FILES, progress.file_count))) {
           throw new ConnectionFileUploadError(409, "upload_not_writable", "These files cannot be left out of this upload.");
         }
+        await checkStillOwned(upload, stillOwned);
+        // A complete, acknowledged file is already saved. A resumed phone
+        // selection cannot retract it, even when an older page asks to.
+        const pending = indexes.filter(index => index >= progress.index);
+        if (pending.length === 0) return project(upload);
         if (!await stat(filesDir(id)).then(entry => entry.isDirectory(), (error: unknown) => {
           if (uploadPathMissing(error)) return false;
           throw error;
         })) throw selectionConflict();
         const files = await readManifestPage(manifestDir(id), page);
-        const next = omitFolderMembers(progress, indexes.map(index => ({ ...files[index - page]!, index })));
-        await checkStillOwned(upload, stillOwned);
+        const next = omitFolderMembers(progress, pending.map(index => ({ ...files[index - page]!, index })));
         const updated = { ...upload, folder: next, ...touch() };
         // Publish the decision before removing data so a retry never treats a deleted member as kept.
         await save(updated);
-        await removeOmittedFolderFiles(manifestDir(id), filesDir(id), indexes);
+        await removeOmittedFolderFiles(manifestDir(id), filesDir(id), pending);
         return project(updated);
       });
     },

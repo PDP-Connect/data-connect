@@ -5362,6 +5362,12 @@ function requestIsFromThisDevice(req: unknown): boolean {
   return getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal === true;
 }
 
+async function readRunWaitEvents(runId: string, scope: PersonScope) {
+  return (await listSpineEventsPage("run", runId, {
+    limit: RUN_WAIT_EVENT_WINDOW, newest: true, subjectId: scope.personId,
+  })).events;
+}
+
 /** Where an answer about one sync is read from: the same places for the signed-in page and for a person's own agent. */
 function runStatusSources(controller: Controller | null | undefined, canAccessRun: RunStatusSources["canAccessRun"]) {
   return {
@@ -5371,7 +5377,7 @@ function runStatusSources(controller: Controller | null | undefined, canAccessRu
     getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
       getLatestRunEvent(runId, connectionId, scope),
     getPersonWait: async (runId: string, scope: PersonScope) =>
-      openPersonWait((await listSpineEventsPage("run", runId, { limit: RUN_WAIT_EVENT_WINDOW, newest: true, subjectId: scope.personId })).events),
+      openPersonWait(await readRunWaitEvents(runId, scope)),
     getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
     getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
       getRunStartedEvent(runId, scope.personId, connectionId),
@@ -7722,13 +7728,27 @@ export function buildAsApp(opts: ServerOpts = {}) {
       getConnection: async (id: string, subject: string) => createRequestConnectorInstanceStore().getForOwner(id, subject),
       getManifest: (id: string) => findRegisteredConnectorManifest(id),
       handleError,
+      ownerPersonScope,
       pdppError,
       requireOwnerSession: ownerAuth.requireOwnerSession,
       requireReadAuthority,
       uploads: connectionUploads(importBaseDir),
-      waitingForSignIn(owner: ConnectionUploadOwner, runId: string) {
-        const pending = controller?.getPendingInteraction(runId);
-        return pending?.connector_id === owner.connectorId && controller?.getActiveRunOwnerSubjectId(runId) === owner.ownerSubjectId;
+      async fileImportSignIn(owner: ConnectionUploadOwner, runId: string, scope: PersonScope, browserBinding: boolean | null) {
+        const connector = canonicalConnectorKey(owner.connectorId) ?? owner.connectorId;
+        const activeOnSource = () => {
+          const active = controller?.getActiveRun(connector, { connectorInstanceId: owner.connectionId });
+          return active?.run_id === runId && active.connector_id === connector && active.connector_instance_id === owner.connectionId &&
+            controller?.getActiveRunOwnerSubjectId(runId) === scope.personId ? active : null;
+        };
+        const active = activeOnSource();
+        if (!active || scope.personId !== owner.ownerSubjectId) return browserBinding === false ? "clear" : "checking";
+        const events = await readRunWaitEvents(runId, scope);
+        if (!activeOnSource() || await getRunTerminalEvent(runId, scope.personId, owner.connectionId)) return "clear";
+        if (openPersonWait(events)) return "waiting";
+        if (browserBinding === false || events.some((event) =>
+          event.event_type === "run.assistance_resolved" &&
+          (event.data as { owner_action?: unknown } | null)?.owner_action === "operate_attachment")) return "clear";
+        return browserBinding === true || Date.now() - Date.parse(active.started_at) < 60_000 ? "checking" : "clear";
       },
     } as unknown as Parameters<typeof mountRefConnectionFileUpload>[1]);
     mountRefManualUploadDraftConnection(app, {
