@@ -316,7 +316,15 @@ export interface RunNowOptions {
   /** Set by the owner-facing start routes, never from the request body. */
   continueHistory?: boolean;
   /** An in-process continuation of an owner-session sync. */
-  historyFollowUp?: { readonly depth: number; readonly generation: number; readonly signal: AbortSignal; readonly mayStart: () => Promise<boolean> };
+  historyFollowUp?: {
+    readonly depth: number;
+    readonly generation: number;
+    readonly signal: AbortSignal;
+    readonly mayStart: (manifest: ConnectorManifest) => Promise<boolean>;
+    readonly stillAllowed: () => Promise<boolean>;
+  };
+  /** A history handoff must leave a newly required sign-in to the owner. */
+  recoveryWithoutInteraction?: true;
   /**
    * Explicit force-override: bypass provider-pressure cooldown for this run.
    * Ordinary `Sync now` must NOT set this flag. It is reserved for a separate,
@@ -4368,6 +4376,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         ownerToken: input.ownerToken,
         recoveryContinuationDepth: depth + 1,
         recoveryOnly: true,
+        ...(input.options.recoveryWithoutInteraction && { recoveryWithoutInteraction: true as const }),
         triggerKind: "manual",
         ...(input.options.priorityClass ? { priorityClass: input.options.priorityClass } : {}),
         ...(input.rsUrl ? { rsUrl: input.rsUrl } : {}),
@@ -4431,6 +4440,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly options: RunNowOptions;
   };
 
+  function historyNeedsPerson(result: NonNullable<Awaited<ReturnType<RunConnectorFn>>>, wasDraft: boolean): boolean {
+    return Boolean((result.asked_person && !wasDraft) || result.asked_unanswered || result.known_gaps?.some(gap => {
+      const hint = gap.recovery_hint as { action?: string } | null | undefined;
+      return gap.kind === "interaction_required" || hint?.action === "refresh_credentials" ||
+        hint?.action === "manual_action_required";
+    }));
+  }
+
   async function queueHistoryFollowUp(
     input: HistorySync,
     result: Awaited<ReturnType<RunConnectorFn>> | undefined
@@ -4438,16 +4455,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     const history = result?.history_continuation;
     const depth = input.options.historyFollowUp?.depth ?? 0;
     if (historyContinuationsStopped || input.abort.signal.aborted || depth >= MAX_HISTORY_FOLLOW_UPS || result?.status !== "succeeded" ||
-      (result.asked_person && !input.start.draft) || result.asked_unanswered || !history || history.slowedDown || !history.moved || (history.applied ?? 0) <= 0 ||
-      result.known_gaps?.some((gap) => {
-        const hint = gap.recovery_hint as { action?: string } | null | undefined;
-        return gap.kind === "interaction_required" || hint?.action === "refresh_credentials" ||
-          hint?.action === "manual_action_required";
-      })) {
+      historyNeedsPerson(result, input.start.draft) || !history || history.slowedDown || !history.moved || (history.applied ?? 0) <= 0) {
       return false;
     }
 
     const id = input.connectorInstanceId;
+    const endedAt = Date.now();
     // Successful ingestion activates a draft and changes its revision. Use
     // that active revision for the following part. The initial sign-in can
     // have been answered during setup, but an unanswered request ends it.
@@ -4465,34 +4478,56 @@ export function createController(opts: ControllerOptions = {}): Controller {
         return false;
       }
     }
-    const mayStart = async () => {
+    const stillAllowed = async () => {
       if (input.abort.signal.aborted || pendingHistory.get(id) !== input || await getScheduleRecord(id)) return false;
       const connection = await readHistoryConnection(id);
       return connection?.status === "active" && connection.updatedAt === revision && !input.abort.signal.aborted;
     };
-    pendingHistory.set(id, input);
-    const timer = setTimeout(() => {
+    let notBefore = endedAt + historyPauseMs(readManifestRefreshPolicy(input.manifest));
+    const mayStart = async (manifest: ConnectorManifest) => {
+      if (!(await stillAllowed()) || !mayReadMoreHistory(manifest)) return false;
+      notBefore = endedAt + historyPauseMs(readManifestRefreshPolicy(manifest));
+      return Date.now() >= notBefore;
+    };
+    let timer: ReturnType<typeof setTimeout>;
+    function arm() {
+      // Node cannot represent a longer delay. A capped timer is a wakeup to check again, not permission to launch.
+      timer = setTimeout(check, Math.min(Math.max(1, notBefore - Date.now()), 2 ** 31 - 1));
+      timer.unref?.();
+    }
+    function check() {
       detachControllerTask((async () => {
+        let mayWait = false;
         try {
-          if (runGenerations.get(input.key) !== input.generation || !(await mayStart())) return;
-          const next = await runNow(input.connectorId, {
-            connectorInstanceId: id,
-            historyFollowUp: { depth: depth + 1, generation: input.generation, mayStart, signal: input.abort.signal },
-            ownerSubjectId: input.ownerSubjectId,
-            priorityClass: "background",
-            ...(input.options.rsUrl ? { rsUrl: input.options.rsUrl } : {}),
-          });
-          if (next.status === "started") await awaitRun(next.run_id);
+          if (runGenerations.get(input.key) !== input.generation || !(await stillAllowed())) return;
+          mayWait = true;
+          if (Date.now() >= notBefore) {
+            const next = await runNow(input.connectorId, {
+              connectorInstanceId: id,
+              historyFollowUp: { depth: depth + 1, generation: input.generation, mayStart, stillAllowed, signal: input.abort.signal },
+              ownerSubjectId: input.ownerSubjectId,
+              priorityClass: "background",
+              ...(input.options.rsUrl ? { rsUrl: input.options.rsUrl } : {}),
+            });
+            if (next.status === "started") await awaitRun(next.run_id);
+          }
         } catch (err) {
           if (controllerErrorCode(err) !== "run_already_active") {
             log.warn?.(`[controller] history continuation did not start for ${id}: ${String(err)}`);
           }
         } finally {
-          if (pendingHistory.get(id) === input) pendingHistory.delete(id);
+          if (pendingHistory.get(id) === input) {
+            if (mayWait && Date.now() < notBefore && runGenerations.get(input.key) === input.generation && !input.abort.signal.aborted) {
+              arm();
+            } else {
+              pendingHistory.delete(id);
+            }
+          }
         }
       })());
-    }, Math.min(historyPauseMs(readManifestRefreshPolicy(input.manifest)), 2 ** 31 - 1));
-    timer.unref?.();
+    }
+    pendingHistory.set(id, input);
+    arm();
     input.abort.signal.addEventListener("abort", () => {
       clearTimeout(timer);
       if (pendingHistory.get(id) === input) pendingHistory.delete(id);
@@ -4862,7 +4897,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             }
             // Last read before the synchronous spawn: a cancel that landed during
             // the wait or the re-read above must not start the child.
-            if (options.historyFollowUp && !(await options.historyFollowUp.mayStart())) {
+            if (options.historyFollowUp && !(await options.historyFollowUp.mayStart(current.manifest ?? admitted.manifest))) {
               throw new ControllerError("History continuation permission ended before launch.", "history_follow_up_not_started");
             }
             if (signal?.aborted) {
@@ -5103,7 +5138,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     const runId = options.runId || `run_${randomUUID()}`;
     const startedAt = nowIso();
     if (options.historyFollowUp && (historyStart === null ||
-      runGenerations.get(key) !== options.historyFollowUp.generation || !(await options.historyFollowUp.mayStart()))) {
+      runGenerations.get(key) !== options.historyFollowUp.generation || !(await options.historyFollowUp.mayStart(manifest)))) {
       return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
     }
 
@@ -5388,7 +5423,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           // only chosen records: the position says nothing about those, and
           // moving it would make the next sync skip the others.
           ...(options.standaloneImport || scopedResources ? { persistState: false } : {}),
-          stopBeforeAskingPerson: options.historyFollowUp !== undefined,
+          stopBeforeAskingPerson: options.historyFollowUp !== undefined || options.recoveryWithoutInteraction === true,
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
           ...(opts.onAssistanceRequestRecordedForTest
@@ -5594,9 +5629,19 @@ export function createController(opts: ControllerOptions = {}): Controller {
           startedAt,
           ...(options.rsUrl ? { rsUrl: options.rsUrl } : {}),
         };
-        if (!historyQueued && !options.historyFollowUp) {
+        if (historyQueued) return;
+        if (!historyStart && !options.historyFollowUp) {
           await maybeContinueRecoveryAfterProgress(continuationInput);
+          return;
         }
+        if (runResult?.status !== "succeeded" || historyNeedsPerson(runResult, historyStart?.draft === true) ||
+          historyContinuationsStopped || cancellation.signal.aborted || runGenerations.get(key) !== myRunGeneration) return;
+        if (options.historyFollowUp && !(await options.historyFollowUp.stillAllowed().catch(() => false))) return;
+
+        await maybeContinueRecoveryAfterProgress({
+          ...continuationInput,
+          options: { ...options, recoveryWithoutInteraction: true },
+        });
       });
     activeRunPromises.set(runId, runPromise);
     if (endRunObservation) {

@@ -44,11 +44,26 @@ export async function readReadingPage(args: {
   /** With `cursor`: the bound the cursor was issued under. */
   from?: string | undefined;
 }): Promise<ReadingPageResult> {
-  const { connectorId, connectionId, connectorInstanceId, edge, parentKey } = args;
+  const { around, connectorId, connectionId, connectorInstanceId, edge, parentKey } = args;
   const scope = { connectionId, connectorInstanceId };
+  const controller = new AbortController();
+  const { signal } = controller;
+  const relatedReadDeadline = Date.now() + RELATED_RECORD_READ_LIMIT_MS;
+  const timeout = new DOMException("The conversation read took too long", "TimeoutError");
+  function withinDeadline<T>(read: () => Promise<T>): Promise<T> {
+    if (signal.aborted || Date.now() >= relatedReadDeadline) return Promise.reject(timeout);
+    return new Promise((resolve, reject) => {
+      const expired = () => reject(timeout);
+      signal.addEventListener("abort", expired, { once: true });
+      read().then(resolve, reject).finally(() => signal.removeEventListener("abort", expired));
+    });
+  }
+  const timer = setTimeout(() => controller.abort(), RELATED_RECORD_READ_LIMIT_MS);
+  // The resource server keeps the position behind this random, query-bound token.
+  const opaqueCursor = (token: string | null): token is string => typeof token === "string" && /^pdc_[A-Za-z0-9_-]{32}$/.test(token);
   try {
     // Each message is drawn from its own stream's permissions; when they cannot be read, nothing is read in order.
-    const metadata = await optionalServerData(getStreamMetadata(connectorId, edge.childStream, scope));
+    const metadata = await withinDeadline(() => optionalServerData(getStreamMetadata(connectorId, edge.childStream, { ...scope, signal })));
     const policy = fieldPolicyOf(metadata);
     if (!policy) {
       return null;
@@ -72,19 +87,19 @@ export async function readReadingPage(args: {
     type PageQuery = Parameters<ReadingQuery>[0];
     const pagesByCursor = new Map<string, { options: PageQuery; data: StreamRecord[] }>();
     const readPage = async (options: PageQuery) => {
-      const page = await queryRecords(connectorId, edge.childStream, { ...scope, count: "none", ...options });
+      const page = await withinDeadline(() => queryRecords(connectorId, edge.childStream, { ...scope, signal, count: "none", ...options }));
       return { ...page, data: page.data.map(visible) };
     };
-    async function cursorForShownRecords(token: string | null, shown: ReadonlySet<StreamRecord>, canRefine: boolean): Promise<string | null> {
+    async function cursorForShownRecords(token: string | null, shown: ReadonlySet<StreamRecord>): Promise<string | null> {
+      if (opaqueCursor(token)) return token;
       if (!(token && canSendPosition && positionFields)) return null;
       const observed = pagesByCursor.get(token);
       const terminal = observed?.data.at(-1);
       if (!(observed && terminal)) return null;
       if (shown.has(terminal)) return isVisiblePosition(terminal) ? token : null;
-      if (!canRefine) return null;
 
-      // A cursor for an undrawn tail cannot leave the server. Only in this case,
-      // ask the same bounded query for a cursor ending on its last drawn row.
+      // A legacy cursor can expose an undrawn position. Ask the same bounded
+      // query for a cursor ending on its last drawn row.
       // Keep the original page if that prefix moved; never inspect the cursor.
       const lastShown = observed.data.findLastIndex(row => shown.has(row));
       const last = observed.data[lastShown];
@@ -112,8 +127,8 @@ export async function readReadingPage(args: {
     const restart = Boolean(args.cursor && (args.from !== undefined ? !bound : args.around));
     const cursor = args.cursor && !restart ? args.cursor : undefined;
     const atPlainAddress = !args.around && !args.cursor && !args.from && !args.start;
-    const openedRaw = args.around && !cursor
-      ? await optionalServerData(getRecord(connectorId, edge.childStream, args.around, scope))
+    const openedRaw = around && !cursor
+      ? await withinDeadline(() => optionalServerData(getRecord(connectorId, edge.childStream, around, { ...scope, signal })))
       : null;
     const opened = openedRaw ? visible(openedRaw) : null;
     // Only a child of this record that the reading view can draw can be opened inside it.
@@ -127,6 +142,8 @@ export async function readReadingPage(args: {
       ...(focus ? { around: { id: focus.id, orderValue: typeof orderValue === "string" ? orderValue : null } } : {}),
       edge,
       parentKey,
+      isBlankPage: rows => readingEntries(rows, edge).length === 0,
+      isReadDeadline: error => error === timeout,
       query: async (options) => {
         const page = await readPage(options);
         if (canSendPosition && typeof page.next_cursor === "string") {
@@ -138,19 +155,18 @@ export async function readReadingPage(args: {
     const farIn = Boolean(focus && !window.found && window.far);
     const displayed = farIn && focus ? [focus] : window.records;
     const items = readingEntries(displayed, edge);
-    // A blank first page can stay a plain record. A continuation can land on a
-    // whole window of blank rows: offer the full list, never that window's cursor.
-    if (!items.length && !window.backwards && !(focus && !window.found && !window.far)) {
+    // Only an opaque token can continue from a page whose positions were all undrawn.
+    if (!items.length && !opaqueCursor(window.nextCursor) && !window.backwards && !(focus && !window.found && !window.far)) {
       return cursor ? "open_full_list" : null;
     }
     const unnamed = new Set(items.flatMap(item => item.kind === "message" && !item.by ? [item.id] : []));
-    const relatedReadDeadline = Date.now() + RELATED_RECORD_READ_LIMIT_MS;
     const fileKeys = items.flatMap(item => item.kind === "message" && item.needsFileSummary ? [item.id] : []);
-    const fileSummaries = edge.readableChildren?.length && fileKeys.length
+    const canReadRelated = !signal.aborted && Date.now() < relatedReadDeadline;
+    const fileSummaries = canReadRelated && edge.readableChildren?.length && fileKeys.length
       ? readReadingFileSummaries(connectorId, scope, edge.readableChildren, fileKeys, relatedReadDeadline)
       : null;
     const actorStream = edge.actorTarget;
-    const actorNames = actorStream && unnamed.size ? readRelatedActorNames(displayed.flatMap(({ id, data }) => {
+    const actorNames = canReadRelated && actorStream && unnamed.size ? readRelatedActorNames(displayed.flatMap(({ id, data }) => {
       const actorId = data[edge.actorField];
       return unnamed.has(id) && typeof actorId === "string"
         ? [{ key: id, actorId, connectionId, connectorId, stream: actorStream }]
@@ -159,7 +175,7 @@ export async function readReadingPage(args: {
     const shownIds = new Set(items.flatMap(item => item.kind === "steps" ? item.steps.map(step => step.id) : [item.id]));
     // Use the row actually shown, not a same-id row from an overlapping read.
     const shown = new Set(window.records.filter(row => shownIds.has(row.id)));
-    const continuation = await cursorForShownRecords(window.nextCursor, shown, !window.backwards?.skippedBlankPage);
+    const continuation = await cursorForShownRecords(window.nextCursor, shown);
     const nextCursor = window.backwards ? null : continuation;
     // The first raw row can be blank. An Earlier link can instead open at the
     // first drawn, authorized row before the focus, but must not open itself.
@@ -188,5 +204,7 @@ export async function readReadingPage(args: {
   } catch (error) {
     unstable_rethrow(error);
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }

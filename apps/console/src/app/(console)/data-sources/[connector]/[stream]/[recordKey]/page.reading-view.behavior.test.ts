@@ -112,6 +112,23 @@ for (const session of [newestConversation, newestBlank]) {
     });
   }
 }
+let onReadingQuery: ((options: { cursor?: string; signal?: AbortSignal }) => Promise<void> | undefined) | undefined;
+const opaquePages = new Map<string, [string, string, string]>();
+const blankWalks = ["blank-within-budget", "blank-beyond-budget"].map(id => ({
+  ...conversation, id, data: { ...conversation.data, id },
+}));
+for (const [session, blankPages] of [[blankWalks[0]!, 2], [blankWalks[1]!, 9]] as const) {
+  const blank = blankPages * READING_PAGE_SIZE;
+  const contentEnd = blank + READING_PAGE_SIZE + 3;
+  for (let n = 0; n < contentEnd + blank; n++) {
+    const id = `private-position-${String(n).padStart(4, "0")}`;
+    const content = n >= blank && n < contentEnd ? `walk-message-${n}` : "";
+    messages.push({
+      ...messages[1]!, id: `${session.id}:${id}`,
+      data: { ...messages[1]!.data, id, create_time: at(1), role: "user", conversation_id: session.id, content },
+    });
+  }
+}
 const people = [
   { ...conversation, stream: "participants", id: "xy", data: { id: "xy", name: "Ada Sender" } },
   { ...conversation, stream: "participants", id: "nt", data: { id: "nt", name: " " } },
@@ -145,7 +162,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
       if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
-      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan, untitled, untitledEmpty, newestConversation, newestBlank] : messages).find((record) => record.id === id);
+      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan, untitled, untitledEmpty, newestConversation, newestBlank, ...blankWalks] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
@@ -198,6 +215,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
         }
         return { data: people.filter(person => options.recordKeys?.includes(person.id)), has_more: false, object: "list", warnings: [] };
       }
+      await onReadingQuery?.(options);
       queries.push({ filter: options.filter, limit: options.limit, range: options.range, order: options.order });
       let rows = messages.filter((m) => m.data.conversation_id === options.filter?.conversation_id && typeof m.data.create_time === "string");
       rows = rows.filter((m) => !hiddenFromQueries.has(m.id));
@@ -211,7 +229,8 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
       const query = JSON.stringify([options.filter, options.range ?? null, options.order]);
       let start = 0;
       if (options.cursor) {
-        const [time, id, issuedFor] = JSON.parse(Buffer.from(options.cursor, "base64url").toString()) as [string, string, string];
+        const [time, id, issuedFor] = opaquePages.get(options.cursor) ??
+          JSON.parse(Buffer.from(options.cursor, "base64url").toString()) as [string, string, string];
         if (issuedFor !== query) throw Object.assign(new Error("cursor does not match this query"), { name: "ResourceServerHttpError", status: 400 });
         const after = rows.findIndex((m) => (options.order === "desc" ? -1 : 1) * order(m, { data: { create_time: time }, id }) > 0);
         start = after < 0 ? rows.length : after;
@@ -224,7 +243,17 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
         data[0] = { ...first, data: { ...first.data, create_time: at(123) } };
       }
       const lastRow = data.at(-1);
-      return { data, has_more: more, next_cursor: more && lastRow ? Buffer.from(JSON.stringify([lastRow.data.create_time, lastRow.id, query])).toString("base64url") : undefined, object: "list", warnings: [] };
+      let next_cursor: string | undefined;
+      if (more && lastRow) {
+        const position: [string, string, string] = [lastRow.data.create_time!, lastRow.id, query];
+        if (options.filter?.conversation_id?.startsWith("blank-")) {
+          next_cursor = `pdc_${String(opaquePages.size + 1).padStart(32, "0")}`;
+          opaquePages.set(next_cursor, position);
+        } else {
+          next_cursor = Buffer.from(JSON.stringify(position)).toString("base64url");
+        }
+      }
+      return { data, has_more: more, next_cursor, object: "list", warnings: [] };
     },
   },
 });
@@ -469,16 +498,61 @@ test("a blank terminal row uses a cursor for the last drawn row, without skippin
   assert.doesNotMatch(continued, />message-number-38</);
 });
 
-test("Later offers the plain child list when a whole window is blank before more readable text", async () => {
+test("Later crosses a blank window and reaches the next message", async () => {
   const first = await render("conversations", "conv-blank-span", { start: "1" });
   assert.match(first, />opening-message-39</);
   assert.doesNotMatch(first, /Readable after the blanks/);
   const continued = await render("conversations", "conv-blank-span", laterParams(first));
-  assert.match(continued, /Reading across a blank stretch/);
-  assert.doesNotMatch(continued, /rr-g-reading|Earlier messages|Later messages/);
-  assert.match(continued, /Open the full list of messages/);
-  assert.match(continued, /href="\/data-sources\/cin_1\/messages"/);
-  assert.doesNotMatch(continued, /href="[^"]*(?:cursor=|from=|around=|filter\[)/);
+  assert.match(continued, />Readable after the blanks</);
+  assert.doesNotMatch(continued, />opening-message-39</);
+});
+
+test("both directions cross blank pages with a bounded scan and an opaque continuation", async (t) => {
+  t.after(() => { cursorPolicy = {}; });
+  cursorPolicy = { allowKey: false };
+  for (const [session, blankPages] of [[blankWalks[0]!, 2], [blankWalks[1]!, 9]] as const) {
+    const expected = Array.from({ length: READING_PAGE_SIZE + 3 }, (_, n) => blankPages * READING_PAGE_SIZE + n);
+    for (const backwards of [true, false]) {
+      let params: Record<string, string> = backwards ? {} : { start: "1" };
+      const seen: number[][] = [];
+      for (let page = 0; page < 7; page++) {
+        queries.length = 0;
+        const html = await render("conversations", session.id, params);
+        const matches = [...html.matchAll(/>walk-message-(\d+)</g)].map(match => Number(match[1]));
+        seen.push(matches);
+        assert.ok(queries.length <= 8);
+        if (page === 0) {
+          assert.equal(matches.length === 0, blankPages > 8);
+          if (!matches.length) assert.doesNotMatch(html, /private-position-/);
+        }
+        const label = backwards ? "Earlier messages" : "Later messages";
+        if (!html.includes(label)) break;
+        params = readingLink(html, label);
+        assert.match(params[backwards ? "before" : "cursor"] ?? "", /^pdc_[A-Za-z0-9_-]{32}$/);
+      }
+      assert.deepEqual((backwards ? seen.reverse() : seen).flat(), expected);
+    }
+  }
+});
+
+test("a slow page leaves a link from the last completed blank page", async (t) => {
+  t.after(() => { onReadingQuery = undefined; });
+  const started = Promise.withResolvers<AbortSignal | undefined>();
+  onReadingQuery = ({ cursor, signal }) => {
+    if (!cursor) return;
+    started.resolve(signal);
+    return new Promise<never>(() => {});
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const session = blankWalks[0]!;
+  const rendering = render("conversations", session.id);
+  const signal = await Promise.race([started.promise, rendering.then(() => assert.fail("the second page did not start"))]);
+  t.mock.timers.tick(1_000);
+  const resumed = readingLink(await rendering, "Earlier messages");
+  assert.equal(signal?.aborted, true);
+  onReadingQuery = undefined;
+  t.mock.timers.reset();
+  assert.match(await render("conversations", session.id, resumed), />walk-message-/);
 });
 
 test("a stale prefix retains the messages but offers the full list rather than a cursor", async () => {

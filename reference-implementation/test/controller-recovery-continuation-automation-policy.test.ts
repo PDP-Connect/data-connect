@@ -12,7 +12,9 @@ import {
   createController,
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
+import { seedPreRegisteredClients } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 
 // The recovery continuation must honor the connector manifest's automation
 // policy: no unattended manual-only relaunch.
@@ -136,13 +138,14 @@ function makeController(
   overrides: {
     detailGapStore?: DetailGapReadStoreFixture;
     runConnectorImpl?: ControllerOptions["runConnectorImpl"];
+    warnings?: string[];
   } = {}
 ) {
   return createController({
     admitRunConnection: fakeAdmitRunConnection(),
     connectorPathResolver: () => "/tmp/connector.ts",
     ...(overrides.detailGapStore ? { detailGapStore: overrides.detailGapStore } : {}),
-    logger: { error: () => undefined, warn: () => undefined },
+    logger: { error: () => undefined, warn: message => { overrides.warnings?.push(String(message)); } },
     ownerSubjectId: "owner_1",
     runConnectorImpl:
       overrides.runConnectorImpl ||
@@ -303,4 +306,77 @@ test("recommended_mode manual with an explicit background_safe opt-in still self
   );
 
   assert.equal(calls.length, 2, "an explicit background_safe:true opt-in must be honored");
+});
+
+test("a history tail obeys an updated interval and hands off to one non-interactive detail recovery", async (t) => {
+  freshDb(t);
+  const manifest = manifestWithRefreshPolicy({ ...AUTOMATIC_REFRESH_POLICY, minimum_interval_seconds: 60 });
+  seedRecoveryConnection(manifest);
+  await seedPreRegisteredClients(DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS.map(client => ({ ...client, metadata: { ...client.metadata } })));
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const calls: RuntimeRunConnectorOptions[] = [];
+  const warnings: string[] = [];
+  const controller = makeController(calls, {
+    warnings,
+    detailGapStore: detailGapStoreForContinuation([[pendingRecoveryGap()]]),
+    runConnectorImpl: async options => {
+      calls.push(options);
+      return {
+        records_emitted: 1,
+        status: "succeeded",
+        ...(calls.length === 1 && {
+          history_continuation: { applied: 1, moved: true, slowedDown: false, streams: [] },
+        }),
+      };
+    },
+  });
+  t.after(() => controller.stopHistoryContinuations());
+  const root = await controller.runNow(CONNECTOR, {
+    connectorInstanceId: CONNECTION, continueHistory: true, ownerToken: "owner-token",
+  });
+  await controller.awaitRun(root.run_id);
+  assert.equal(controller.isContinuingHistory(CONNECTION), true);
+  const updated = manifestWithRefreshPolicy({ ...AUTOMATIC_REFRESH_POLICY, minimum_interval_seconds: 120 });
+  getDb().prepare("UPDATE connectors SET manifest = ? WHERE connector_id = ?").run(JSON.stringify(updated), CONNECTOR);
+
+  t.mock.timers.tick(60_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1, "the old timer must not launch under the new policy");
+  assert.equal(controller.isContinuingHistory(CONNECTION), true);
+
+  t.mock.timers.tick(60_000);
+  const until = performance.now() + 1_000;
+  const handingOff = () => calls.length === 2;
+  while (controller.isContinuingHistory(CONNECTION) || handingOff()) {
+    assert.ok(performance.now() < until, warnings.join("\n"));
+    // biome-ignore lint/performance/noAwaitInLoops: Let admission and cleanup finish without advancing the clock.
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  await drainUntilIdle(controller);
+  assert.deepEqual(calls.map(({ recoveryOnly, stopBeforeAskingPerson }) => [recoveryOnly, stopBeforeAskingPerson]), [
+    [false, false], [false, true], [true, true],
+  ], warnings.join("\n"));
+});
+
+test("a history interval above Node's timer limit stays pending at the first wakeup", async (t) => {
+  freshDb(t);
+  const manifest = manifestWithRefreshPolicy({ ...AUTOMATIC_REFRESH_POLICY, minimum_interval_seconds: 3_000_000 });
+  seedRecoveryConnection(manifest);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const calls: RuntimeRunConnectorOptions[] = [];
+  const controller = makeController(calls, {
+    runConnectorImpl: async options => {
+      calls.push(options);
+      return { records_emitted: 1, status: "succeeded", history_continuation: { applied: 1, moved: true, slowedDown: false, streams: [] } };
+    },
+  });
+  t.after(() => controller.stopHistoryContinuations());
+  const root = await controller.runNow(CONNECTOR, {
+    connectorInstanceId: CONNECTION, continueHistory: true, ownerToken: "owner-token",
+  });
+  await controller.awaitRun(root.run_id);
+  t.mock.timers.tick(2 ** 31 - 1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(controller.isContinuingHistory(CONNECTION), true);
 });

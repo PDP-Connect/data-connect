@@ -291,7 +291,7 @@ export interface ReadingWindow<T> {
   /** With `found` false: true when the scan stopped at its limit with records left, which proves the record is further in. */
   far: boolean;
   /** A page read backwards is displayed in reading order, and its cursor goes to earlier records. */
-  backwards?: { hasEarlier: boolean; skippedBlankPage: boolean };
+  backwards?: { hasEarlier: boolean };
 }
 
 // A timestamp can hold more records than a page. Reads past the first stop here, so a pathological
@@ -313,6 +313,8 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   parentKey: string;
   query: (options: Parameters<ReadingQuery>[0]) => Promise<{ data: T[]; has_more?: boolean; next_cursor?: string }>;
   size?: number;
+  isBlankPage?: (rows: readonly T[]) => boolean;
+  isReadDeadline?: (error: unknown) => boolean;
   cursor?: string;
   backwards?: boolean;
   /** With `cursor`: the bound the cursor was issued under (the `bound` of the window before it). */
@@ -322,26 +324,6 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
   const { edge, parentKey, query } = args;
   const size = args.size ?? READING_PAGE_SIZE;
   const filter = { [edge.foreignKey]: parentKey, ...(edge.pathField ? { [edge.pathField]: "true" } : {}) };
-  if (args.backwards) {
-    const options = { filter, limit: size, order: "desc" as const };
-    const latest = await query({ ...options, ...(args.cursor && { cursor: args.cursor }) });
-    // A short conversation uses its original forward order, including any undated rows.
-    if (args.cursor || latest.has_more) {
-      const pastBlank = latest.has_more && latest.next_cursor && !readingEntries(latest.data, edge).length
-        ? await query({ ...options, cursor: latest.next_cursor })
-        : null;
-      const page = pastBlank ?? latest;
-      return {
-        backwards: { hasEarlier: page.has_more === true, skippedBlankPage: pastBlank !== null },
-        bound: null,
-        earlierId: null,
-        far: false,
-        found: true,
-        nextCursor: page.has_more ? (page.next_cursor ?? null) : null,
-        records: [...page.data].reverse(),
-      };
-    }
-  }
   const orderValue = args.around?.orderValue ?? null;
 
   if (args.around && orderValue && !args.cursor) {
@@ -415,16 +397,37 @@ export async function loadReadingWindow<T extends { id: string; data: Record<str
     };
   }
 
-  // A cursor belongs to the query that issued it: after a window around one child, the same bound applies,
-  // the one the window carried, not one worked out again from a record that may have changed since.
+  // A continuation keeps its direction and the same bound, even after an empty visible page.
   const range = args.cursor && args.bound ? { [edge.orderField]: { gte: args.bound } } : undefined;
-  const page = await query({ cursor: args.cursor, filter, limit: size, order: "asc", ...(range ? { range } : {}) });
+  const options = { filter, limit: size, order: args.backwards ? "desc" as const : "asc" as const, ...(range ? { range } : {}) };
+  let page = await query({ ...options, cursor: args.cursor });
+  // A short conversation uses its original forward order, including undated rows.
+  const backwards = args.backwards && (args.cursor || page.has_more);
+  if (args.backwards && !backwards) {
+    // The descending read already established that the whole conversation fits.
+    page = await query({ ...options, order: "asc" });
+  }
+  for (let pages = 1; pages < READING_SCAN_PAGES; pages++) {
+    const cursor = page.has_more && page.next_cursor;
+    if (!cursor || !args.isBlankPage?.(page.data)) break;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: Each page supplies the next cursor.
+      const next = await query({ ...options, cursor });
+      if (next.next_cursor === cursor) break;
+      page = next;
+    } catch (error) {
+      if (!args.isReadDeadline?.(error)) throw error;
+      // The last completed page still gives a place to resume the search.
+      break;
+    }
+  }
   return {
+    ...(backwards ? { backwards: { hasEarlier: page.has_more === true } } : {}),
     bound: range ? (args.bound ?? null) : null,
-    earlierId: args.cursor ? (page.data[0]?.id ?? null) : null,
+    earlierId: !backwards && args.cursor ? (page.data[0]?.id ?? null) : null,
     far: false,
     found: true,
     nextCursor: page.has_more ? (page.next_cursor ?? null) : null,
-    records: page.data,
+    records: backwards ? [...page.data].reverse() : page.data,
   };
 }

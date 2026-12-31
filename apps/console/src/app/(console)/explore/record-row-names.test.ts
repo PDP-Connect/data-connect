@@ -102,11 +102,11 @@ test("a thread with no subject is named from its first message through the decla
   assert.deepEqual(asked, [{ connectionId: "gmail-1", connectorId: "gmail", filter: { thread_id: "t1" }, limit: 1, order: undefined, sort: "received_at", stream: "messages" }]);
 });
 
-test("Home and Explore keep completed names at the shared child lookup deadline", async (t) => {
+test("Home, Explore and source records keep completed names at the shared child lookup deadline", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const untitled = record("gmail", "threads", "fast", { subject: null });
   const timeline = [untitled, { ...untitled, record_key: "slow" }];
-  for (const surface of ["Home", "Explore"]) {
+  for (const surface of ["Home", "Explore", "Newest records"]) {
     const requested = Promise.withResolvers<void>();
     const lateRead = Promise.withResolvers<{ data: { data: { subject: string } }[] }>();
     const reads: { deadlineAt: number; signal: AbortSignal }[] = [];
@@ -124,7 +124,7 @@ test("Home and Explore keep completed names at the shared child lookup deadline"
     } as never;
     const presented = surface === "Home"
       ? presentTimelineRecords(timeline, [gmailSource], dataSource)
-      : assembleExplorerData({}, dataSource, "https://rs.test").then(({ feed }) => feed);
+      : assembleExplorerData(surface === "Newest records" ? { connection: gmailSource.connection_id } : {}, dataSource, "https://rs.test").then(({ feed }) => feed);
     await Promise.race([requested.promise, presented.then(() => assert.fail(`${surface} did not ask for the child`))]);
     assert.equal(reads.length, 2);
     assert.equal(reads[0]!.signal, reads[1]!.signal);
@@ -308,20 +308,6 @@ test("source-list byline prefers a declared person name, then a declared email, 
   const subtitles = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").subtitle);
   assert.deepEqual(subtitles, ["From Ada Lovelace · Dated Dec\u00a03", "From ada@example.com · Dated Dec\u00a03", "Dated Dec\u00a03"]);
   assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · Dated 4\u00a0Dec");
-});
-
-test("Home, Explore and the source page's Newest records name from a child through the one lookup", () => {
-  const assembler = readFileSync(new URL("../../../../../../reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts", import.meta.url), "utf8");
-  const calls = assembler.match(/nameEntriesFromFirstChild\(/g) ?? [];
-  assert.equal(calls.length, 2, "one definition and one call shared by the page presenters");
-  assert.match(assembler, /async function presentFeedEntries[\s\S]*?nameEntriesFromFirstChild\(/);
-  assert.match(assembler, /export async function presentTimelineRecords[\s\S]*?return \(await presentFeedEntries\(/);
-  assert.match(assembler, /const presented = await presentFeedEntries\(/);
-  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  assert.match(read("../page.tsx"), /presentTimelineRecords\(/, "Home");
-  assert.match(read("./page.tsx"), /assembleExplorerData\(/, "Explore");
-  assert.match(read("../sources/[connector]/source-page.tsx"), /assembleExplorerData\(/, "the source page");
-  assert.doesNotMatch(assembler + read("../sources/[connector]/source-page.tsx"), /readChildTitle/, "no entry point opts out of the lookup");
 });
 
 test("a record from a single filtered source omits that source; the otherwise identical unfiltered row keeps it", async () => {

@@ -37,14 +37,17 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "pg";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
+import { relationKeyIndexName } from "../server/relation-key-index-declarations.ts";
+import { createSqliteRelationKeyIndexSql } from "../server/sqlite-relation-key-indexes.ts";
+import { RECORD_LIST_DEADLINE } from "../server/record-query-helpers.ts";
+import { queryRecords } from "../server/records.ts";
 import { startServer } from "../server/index.ts";
-import { forgetPostgresReadIndexValidity, postgresQuery, runPostgresRunHistoryIndexMaintenance } from "../server/postgres-storage.ts";
+import { forgetPostgresReadIndexValidity, isPostgresReadIndexValid, PLACEMENT_TIME_INDEX_NAME, postgresQuery, runPostgresRunHistoryIndexMaintenance } from "../server/postgres-storage.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
 import type { RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
@@ -71,6 +74,7 @@ interface TestServer {
   schedulerManager?: { stop?: () => void };
   startupBackfillDone?: Promise<unknown>;
   stopPostgresDerivedIndexMaintenance?: () => Promise<void>;
+  postgresRunHistoryIndexMaintenanceDone?: Promise<void>;
 }
 
 async function closeServer(server: TestServer): Promise<void> {
@@ -501,7 +505,7 @@ test("newest-first browse pages follow the published event-time role across a ti
     await afterFirst?.();
     url.searchParams.set("cursor", first.body.next_cursor);
     const next = await fetchJson<{ data: Row[]; has_more: boolean; new_since_snapshot?: number }>(url.toString(), { headers });
-    assert.equal(next.status, 200);
+    assert.equal(next.status, 200, JSON.stringify(next.body));
     assert.equal(next.body.has_more, false);
     assert.deepEqual([first.body.data.map(project), next.body.data.map(project)], expectedPages);
     return { first: first.body, next: next.body };
@@ -533,8 +537,10 @@ test("newest-first browse pages follow the published event-time role across a ti
     // Until a new server knows that its placement index is ready, records are placed by another date, and a cursor from
     // before that moment is refused. Reach that moment here, so that it cannot come between two pages.
     await server.stopPostgresDerivedIndexMaintenance?.();
+    await server.postgresRunHistoryIndexMaintenanceDone;
     await runPostgresRunHistoryIndexMaintenance();
     forgetPostgresReadIndexValidity();
+    assert.equal(await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME), true);
   }
 
   await t.test("Explore orders by the declared event instead of the consent date", async () => {
@@ -619,7 +625,33 @@ test("newest-first browse pages follow the published event-time role across a ti
     );
   });
 
-  await t.test("PostgreSQL cancels a child lookup after the console leaves", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  await t.test("SQLite optional reads require a live deadline and an indexed key", { skip: Boolean(configuredPostgresTestUrl) }, async () => {
+    const stream = "message_bodies";
+    const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream);
+    const url = sourceUrl(stream, connectionId);
+    url.searchParams.set("filter[message_id]", "a");
+    url.searchParams.set("limit", "1");
+    url.searchParams.set("count", "none");
+    const headers = { Authorization: sourceHeaders.Authorization };
+    const budgeted = { ...headers, "x-dc-record-list-budget-ms": "1000" };
+    const read = (selected: typeof headers) => fetchJson<{ data: { id: string }[] }>(url.toString(), { headers: selected });
+    const index = { field: "message_id", name: relationKeyIndexName("message_id") };
+    getDb().exec(`DROP INDEX IF EXISTS ${index.name}`);
+    try {
+      assert.deepEqual((await read(headers)).body.data.map(({ id }) => id), ["a"]);
+      assert.deepEqual((await read(budgeted)).body.data, []);
+      getDb().exec(createSqliteRelationKeyIndexSql(index));
+      assert.deepEqual((await read(budgeted)).body.data.map(({ id }) => id), ["a"]);
+      await assert.rejects(queryRecords(
+        { connectorId: manifest.connector_id, connectorInstanceId: connectionId },
+        stream, { streams: [{ name: stream }] }, { [RECORD_LIST_DEADLINE]: performance.now() - 1 }, manifest,
+      ), { code: "record_list_timeout" });
+    } finally {
+      getDb().exec(`DROP INDEX IF EXISTS ${index.name}`);
+    }
+  });
+
+  await t.test("PostgreSQL ends an optional lookup while an exclusive lock is held", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
     const stream = "message_bodies";
     const connectionId = await resolveConnectionId(rsUrl, authHeaders, manifest.connector_id, stream);
     const url = sourceUrl(stream, connectionId);
@@ -627,44 +659,22 @@ test("newest-first browse pages follow the published event-time role across a ti
     url.searchParams.set("limit", "1");
     url.searchParams.set("count", "none");
     url.searchParams.set("order", "asc");
-    const headers = { Authorization: sourceHeaders.Authorization, "x-dc-record-list-budget-ms": "700" };
-    const beforeLock = await fetchJson<{ data: { id: string }[] }>(url.toString(), { headers });
+    const headers = { Authorization: sourceHeaders.Authorization, "x-dc-record-list-budget-ms": "40" };
+    const beforeLock = await fetchJson<{ data: { id: string }[] }>(url.toString(), { headers: sourceHeaders });
     assert.equal(beforeLock.status, 200, JSON.stringify(beforeLock.body));
     assert.deepEqual(beforeLock.body.data.map(({ id }) => id), ["a"]);
 
     const lock = new Client({ connectionString: configuredPostgresTestUrl! });
     await lock.connect();
-    const abort = new AbortController();
     try {
-      const { rows: [locker] } = await lock.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
       await lock.query("BEGIN");
       await lock.query("LOCK TABLE records IN ACCESS EXCLUSIVE MODE");
-      const fetchOutcome = fetch(url, { headers, signal: abort.signal }).then(
-        (response) => response.status,
-        (error: unknown) => error,
-      );
-      const readHasLockWait = async () =>
-        (await postgresQuery(
-          `SELECT pid FROM pg_stat_activity
-            WHERE $1 = ANY(pg_blocking_pids(pid)) AND wait_event_type = 'Lock' AND query LIKE '%FROM records%'`,
-          [locker!.pid],
-        )).rowCount === 1;
-      // The lock stays held across both observations: only PostgreSQL cancelling the statement can end its wait.
-      const waitFor = async (waiting: boolean) => {
-        const until = performance.now() + 2_000;
-        while (await readHasLockWait() !== waiting) {
-          assert.ok(performance.now() < until, `expected blocked read to ${waiting ? "start" : "end"}`);
-          await delay(5);
-        }
-      };
-      await waitFor(true);
-      abort.abort();
-      assert.equal((await fetchOutcome as Error).name, "AbortError");
-      await waitFor(false);
+      const timed = await fetchJson(url.toString(), { headers });
+      assert.equal(timed.status, 503, JSON.stringify(timed.body));
+      assert.match(JSON.stringify(timed.body), /record_list_timeout/);
       await lock.query("COMMIT");
-      assert.equal((await fetchJson(url.toString(), { headers })).status, 200);
+      assert.equal((await fetchJson(url.toString(), { headers: sourceHeaders })).status, 200);
     } finally {
-      abort.abort();
       await lock.end();
     }
   });
