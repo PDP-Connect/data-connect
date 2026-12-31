@@ -35,7 +35,7 @@ import {
 import { awaitsBrowserLogin } from "../../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { normalizeInteractionPrompt } from "../../../syncs/[runId]/stream/interaction-prompt.ts";
 import {
-  browserStepWhileRunning,
+  assistanceWhileRunning,
   selectNoAssistanceStreamState,
 } from "../../../syncs/[runId]/stream/stream-state.ts";
 import { ResolvedSurface, StreamSurface } from "../../../syncs/[runId]/stream/stream-viewer.tsx";
@@ -201,11 +201,12 @@ export default async function RunInteractionStreamPage({
   }
 
   const currentAssistance = getCurrentRunAssistance(envelope.events);
-  const codeAssistance = !envelope.terminal_status ? pendingCodeAssistance(currentAssistance) : null;
-  const streamableAssistance = browserStepWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), {
+  const run = {
     runHandleStatus: runStatus?.status ?? null,
     terminalStatus: envelope.terminal_status,
-  });
+  };
+  const codeAssistance = assistanceWhileRunning(pendingCodeAssistance(currentAssistance), run);
+  const streamableAssistance = assistanceWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), run);
   const connectorId = getConnectorIdFromTimeline(envelope.events);
   const connectorInstanceId = runStatus?.connector_instance_id ?? getConnectorInstanceIdFromTimeline(envelope.events);
   const [connector, isFileImport] = await Promise.all([

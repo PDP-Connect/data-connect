@@ -215,6 +215,7 @@ async function fileUploadStory(t: import("node:test").TestContext, databaseUrl?:
   const fixtureResponse = join(dir, "messages.json");
   const fixtureStartState = join(dir, "start-state.json");
   const openMediaSignIn = join(dir, "open-media-sign-in");
+  const sendMediaNotice = join(dir, "send-media-notice");
   const resolveMediaSignIn = join(dir, "resolve-media-sign-in");
   const finishMediaRun = join(dir, "finish-media-run");
   writeFileSync(fixture, `
@@ -224,6 +225,11 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 async function waitFor(path) {
   while (!existsSync(path)) await delay(20);
+}
+function reportProgress(phase) {
+  for (let step = 1; step <= 205; step++) {
+    process.stdout.write(JSON.stringify({ type: "PROGRESS", message: phase + " " + step }) + String.fromCharCode(10));
+  }
 }
 const input = createInterface({ input: process.stdin });
 input.on("line", async (line) => {
@@ -237,8 +243,13 @@ input.on("line", async (line) => {
     assert.equal(process.env.STAND_IN_CREDENTIAL, "second-fixture-value");
     await waitFor(${JSON.stringify(openMediaSignIn)});
     process.stdout.write(JSON.stringify(messages[0]) + separator);
+    reportProgress("Before sign-in");
+    await waitFor(${JSON.stringify(sendMediaNotice)});
+    process.stdout.write(JSON.stringify({ type: "ASSISTANCE", assistance_request_id: "fixture-notice",
+      progress_posture: "running", owner_action: "none", response_contract: "none", message: "Still reading." }) + separator);
     await waitFor(${JSON.stringify(resolveMediaSignIn)});
     process.stdout.write(JSON.stringify(messages[1]) + separator);
+    reportProgress("After sign-in");
     await waitFor(${JSON.stringify(finishMediaRun)});
     messages.splice(0, 2);
   }
@@ -820,25 +831,50 @@ input.on("line", async (line) => {
   const launched = await ownerJson(media.replace(/file-upload$/, "run"), { run_admission: "setup", source_file_upload_id: folderId });
   assert.equal(launched.status, 202, JSON.stringify(launched.body));
   const mediaRun = String(launched.body.run_id);
+  const statusUrl = `${base}/_ref/runs/${mediaRun}`;
+  const realActiveRun = server.controller.getActiveRun;
+  const pastSignInGrace = new Date(Date.now() - 61_000).toISOString();
+  let afterGrace = false;
+  const activeRunClock = t.mock.method(server.controller, "getActiveRun", (...args: Parameters<typeof realActiveRun>) => {
+    const run = realActiveRun(...args);
+    return run?.run_id === mediaRun && afterGrace ? { ...run, started_at: pastSignInGrace } : run;
+  });
   const timeline = async () => (await listSpineEventsPage("run", mediaRun, { newest: true, limit: 30, subjectId: "owner_local" })).events;
+  const hasProgress = async (message: string) => (await timeline()).some(event =>
+    event.event_type === "run.progress_reported" && (event.data as Json).message === message);
   const directory = join(dir, "imports", "_connection_uploads", folderId, "published");
   try {
     assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
+    assert.equal((await ownerJson(url)).body.checking_for_sign_in, true);
+    afterGrace = true;
+    assert.equal((await ownerJson(url)).body.checking_for_sign_in, false);
     writeFileSync(openMediaSignIn, "");
-    await until("the browser assistance request", async () => (await timeline()).some(event => event.event_type === "run.assistance_requested"));
+    await until("205 progress events after the request opened", () => hasProgress("Before sign-in 205"));
     assert.equal(server.controller.getPendingInteraction(mediaRun), null, "structured assistance does not use the legacy interaction handler");
     assert.equal((await ownerJson(url)).body.waiting_for_sign_in, true);
     assert.equal(((await ownerJson(media)).body.upload as Json).waiting_for_sign_in, true);
+    assert.equal(((await ownerJson(statusUrl)).body.waiting_for_person as Json)?.kind, "operate_attachment");
+    writeFileSync(sendMediaNotice, "");
+    await until("the non-actionable notice", async () => (await timeline()).some(event =>
+      event.event_type === "run.assistance_requested" && (event.data as Json).owner_action === "none"));
+    const waiting = (await ownerJson(url)).body;
+    assert.equal(waiting.waiting_for_sign_in, true);
+    assert.equal(waiting.checking_for_sign_in, false);
+    assert.equal(((await ownerJson(statusUrl)).body.waiting_for_person as Json)?.kind, "operate_attachment");
     assert.equal(((await ownerJson(media + "?run_id=" + mediaRun)).body.run_upload as Json).id, folderId);
     assert.equal((await ownerJson(media + "?run_id=" + unscopedRun)).body.run_upload, null);
     assert.equal((await json(media + "?run_id=" + mediaRun, undefined, otherCookie)).status, 404);
     assert.equal((await json(url, undefined, otherCookie)).status, 404);
     writeFileSync(resolveMediaSignIn, "");
-    await until("the answered browser assistance", async () => (await timeline()).some(event => event.event_type === "run.assistance_resolved"));
+    await until("205 progress events after the request closed", () => hasProgress("After sign-in 205"));
     assert.equal((await ownerJson(url)).body.waiting_for_sign_in, undefined);
+    assert.equal((await ownerJson(statusUrl)).body.waiting_for_person, undefined);
     assert.equal((await ownerJson(url)).body.checking_for_sign_in, false);
     assert.equal((await ownerJson(url)).body.state, "ready", "finished sign-in while the import is still running");
   } finally {
+    activeRunClock.mock.restore();
+    writeFileSync(sendMediaNotice, "");
+    writeFileSync(resolveMediaSignIn, "");
     writeFileSync(finishMediaRun, "");
   }
   await server.controller.awaitRun(mediaRun);

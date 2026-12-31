@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
 import { withoutAppReadScope } from "../server/app-read-scope.ts";
 import { type PersonScope, requirePersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
-import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
   type RunHistorySpineEvent,
@@ -48,6 +48,7 @@ import {
   type RunRecordOutcomesRow,
 } from "./postgres-spine.ts";
 import { findRunScope, type RunStreamScope } from "./run-scope.ts";
+import { RUN_WAIT_EVENT_TYPES, type RunWaitEvent } from "./run-person-wait.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
 import { wantedStatuses } from "./wanted-statuses.ts";
@@ -843,6 +844,28 @@ export function listSpineEventsPage(
     next_cursor: truncated && tail && !opts.newest ? wrapperEncodeCursor({ k: Number(tail.event_seq), r: Number(tail.event_seq), v: 1 }) : null,
     truncated,
   };
+}
+
+/** Read the run's requests without paging through unrelated timeline events. */
+export async function readRunWaitEvents(runId: string, scope: PersonScope): Promise<RunWaitEvent[]> {
+  const postgres = isPostgresStorageBackend();
+  const eventTypes = RUN_WAIT_EVENT_TYPES.map(type => `'${type}'`).join(", ");
+  const sql = `WITH requests AS (
+      SELECT event_seq, event_type, interaction_id, occurred_at, data_json,
+             connector_instance_id, subject_id, grant_id, actor_type, actor_id
+      FROM spine_events ${postgres ? "" : "INDEXED BY idx_spine_events_run"}
+      WHERE run_id = ${postgres ? "$1" : "?"} AND event_type IN (${eventTypes})
+    )
+    SELECT event_type, interaction_id, occurred_at, data_json
+    FROM requests event
+    WHERE ${spineOwnerPredicate(postgres ? "$2" : "?", "event")}
+    ORDER BY event_seq`;
+  type Row = Omit<RunWaitEvent, "data"> & { data_json: unknown };
+  const params = [runId, requirePersonScope(scope).personId];
+  const rows = postgres
+    ? (await postgresQuery<Row>(sql, params)).rows
+    : [...iterateDynamicSqlAcknowledged<Row>(sql, params)];
+  return rows.map(({ data_json, ...event }) => ({ ...event, data: postgres ? data_json : safeJsonParse(String(data_json), {}) }));
 }
 
 /**

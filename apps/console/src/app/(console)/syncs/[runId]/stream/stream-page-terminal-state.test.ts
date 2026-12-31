@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { getCurrentBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import {
-  browserStepWhileRunning,
+  assistanceWhileRunning,
   resolveNoAssistanceEndedTerminalStatus,
   selectNoAssistanceStreamState,
 } from "./stream-state.ts";
@@ -69,14 +69,18 @@ test("ended fallback status preserves specific terminal labels when timeline sta
   );
 });
 
-test("a sync that is over no longer offers the browser step it left open", () => {
+test("a sync that is over no longer offers the browser or code step it left open", () => {
   const step = { id: "assist_open" };
-  assert.equal(browserStepWhileRunning(step, { runHandleStatus: "active", terminalStatus: null }), step);
+  assert.equal(assistanceWhileRunning(step, { runHandleStatus: "active", terminalStatus: null }), step);
   for (const terminalStatus of ["failed", "cancelled", "abandoned", "completed"] as const) {
-    assert.equal(browserStepWhileRunning(step, { runHandleStatus: null, terminalStatus }), null, terminalStatus);
+    assert.equal(assistanceWhileRunning(step, { runHandleStatus: null, terminalStatus }), null, terminalStatus);
   }
-  assert.equal(browserStepWhileRunning(step, { runHandleStatus: "failed", terminalStatus: null }), null);
-  assert.match(pageSource, /browserStepWhileRunning\(getCurrentBrowserSurfaceAssistance\(envelope\.events\)/);
+  for (const runHandleStatus of ["completed", "failed", "deferred", "surface_failed"] as const) {
+    assert.equal(assistanceWhileRunning(step, { runHandleStatus, terminalStatus: null }), null, runHandleStatus);
+  }
+  assert.match(pageSource, /assistanceWhileRunning\(getCurrentBrowserSurfaceAssistance\(envelope\.events\), run\)/);
+  assert.match(pageSource, /assistanceWhileRunning\(pendingCodeAssistance\(currentAssistance\), run\)/);
+  assert.match(pageSource, /kind === "otp" && !preview && <RunResolutionPoller runId=\{runId\}/);
 });
 
 test("active runs without assistance go to status; only reported completion shows signed-in", () => {

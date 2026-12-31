@@ -66,10 +66,11 @@ import {
   listAppAccess,
   listRunLifecycleConnectionIds,
   listSpineEventsPage,
+  readRunWaitEvents,
   type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
-import { openPersonWait, RUN_WAIT_EVENT_WINDOW } from "../lib/run-person-wait.ts";
+import { openPersonWait } from "../lib/run-person-wait.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload, newEventId } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
@@ -5362,12 +5363,6 @@ function requestIsFromThisDevice(req: unknown): boolean {
   return getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])?.provenLocal === true;
 }
 
-async function readRunWaitEvents(runId: string, scope: PersonScope) {
-  return (await listSpineEventsPage("run", runId, {
-    limit: RUN_WAIT_EVENT_WINDOW, newest: true, subjectId: scope.personId,
-  })).events;
-}
-
 /** Where an answer about one sync is read from: the same places for the signed-in page and for a person's own agent. */
 function runStatusSources(controller: Controller | null | undefined, canAccessRun: RunStatusSources["canAccessRun"]) {
   return {
@@ -7741,14 +7736,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
             controller?.getActiveRunOwnerSubjectId(runId) === scope.personId ? active : null;
         };
         const active = activeOnSource();
-        if (!active || scope.personId !== owner.ownerSubjectId) return browserBinding === false ? "clear" : "checking";
+        if (!active || scope.personId !== owner.ownerSubjectId) return "clear";
         const events = await readRunWaitEvents(runId, scope);
         if (!activeOnSource() || await getRunTerminalEvent(runId, scope.personId, owner.connectionId)) return "clear";
         if (openPersonWait(events)) return "waiting";
         if (browserBinding === false || events.some((event) =>
           event.event_type === "run.assistance_resolved" &&
           (event.data as { owner_action?: unknown } | null)?.owner_action === "operate_attachment")) return "clear";
-        return browserBinding === true || Date.now() - Date.parse(active.started_at) < 60_000 ? "checking" : "clear";
+        return Date.now() - Date.parse(active.started_at) < 60_000 ? "checking" : "clear";
       },
     } as unknown as Parameters<typeof mountRefConnectionFileUpload>[1]);
     mountRefManualUploadDraftConnection(app, {

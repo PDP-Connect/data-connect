@@ -94,6 +94,7 @@ import { SignInFrame } from "./sign-in-parts.tsx";
 import { scheduleSignInContinuation } from "./sign-in-flow.ts";
 import { ConnectorMark } from "../../../components/connector-mark.tsx";
 import type { ConnectorContext } from "./connector-context-resolution.ts";
+import { RunResolutionPoller } from "./run-resolution-poller.tsx";
 import { submitRunInteractionAction } from "../actions.ts";
 import { type MintedStreamSession, mintStreamSessionAction, reportStreamReachFailureAction } from "./actions.ts";
 import {
@@ -311,11 +312,6 @@ const LIVE: ConnectionStatus = { cause: null, display: "live", troubleMessage: n
 
 const SUPPORTED_KINDS = new Set(["manual_action", "otp"]);
 const INITIAL_INTERACTION_ACTION_STATE = { error: null, status: null } as const;
-
-// Poll the run timeline so the resolved success state appears the instant
-// the controller observes the upstream interaction is satisfied. The SSE
-// channel won't tell us this — the authoritative signal is the timeline.
-const RESOLUTION_POLL_MS = 2500;
 
 /**
  * Reconnect backoff (ms). EventSource's built-in retry is dumb (constant
@@ -1428,8 +1424,16 @@ function streamEventData(event: Event): string {
   return typeof data === "string" ? data : "";
 }
 
+/**
+ * Refresh the sign-in page alongside the live media connection.
+ * Playground sessions can opt out of the run read.
+ */
 export function StreamSurface(props: StreamSurfaceProps) {
-  return <LiveStreamSurface {...props} previewState={process.env.NODE_ENV !== "production" ? props.previewState : undefined} />;
+  const previewState = process.env.NODE_ENV !== "production" ? props.previewState : undefined;
+  return <>
+    {props.pollForResolution !== false && !previewState && <RunResolutionPoller runId={props.runId} />}
+    <LiveStreamSurface {...props} previewState={previewState} />
+  </>;
 }
 
 function LiveStreamSurface({
@@ -1439,12 +1443,10 @@ function LiveStreamSurface({
   interactionKind,
   interactionMessage,
   interactionRequiresResponse = true,
-  pollForResolution = true,
   previewState,
   runId,
   statusHref,
 }: StreamSurfaceProps) {
-  const router = useRouter();
   const [open, setOpen] = useState(Boolean(previewState && !previewState.startsWith("card")));
   const [status, setStatus] = useState<ConnectionStatus>(previewState === "card-error" || previewState === "browser-trouble" ? classifyMintError(new Error(COULDNT_REACH_BROWSER)) : previewState ? LIVE : CONNECTING);
   // Row 20: losing the service's page before the overlay ever opened (a failed
@@ -1467,42 +1469,6 @@ function LiveStreamSurface({
   // identity and re-fire the autoOpen effect every time the pending state
   // flips).
   const isMintingRef = useRef(false);
-
-  // Poll the timeline. router.refresh() re-runs the page loader so a
-  // server-side resolution flips this view to <ResolvedSurface>.
-  useEffect(() => {
-    if (!pollForResolution) {
-      return;
-    }
-    if (previewState) return;
-    const abort = new AbortController();
-    let probing = false;
-
-    async function refreshWhenReachable() {
-      if (navigator.onLine) {
-        router.refresh();
-        return;
-      }
-      // Devices can reach their local DataConnect server without internet.
-      // Probe that connection before router.refresh(), which can hard-navigate
-      // to the browser's offline page if the server is actually unreachable.
-      if (probing) return;
-      probing = true;
-      try {
-        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(RESOLUTION_POLL_MS)]);
-        const response = await fetch(`/_ref/runs/${encodeURIComponent(runId)}`, { cache: "no-store", signal });
-        if (response.body) void response.body.cancel().catch(() => undefined);
-        if (response.ok && !signal.aborted) router.refresh();
-      } catch {
-        // Keep the sign-in screen available while the local server is unreachable.
-      } finally {
-        probing = false;
-      }
-    }
-
-    const id = setInterval(() => { void refreshWhenReachable(); }, RESOLUTION_POLL_MS);
-    return () => { abort.abort(); clearInterval(id); };
-  }, [pollForResolution, previewState, router, runId]);
 
   // ─── Open-browser click handler ────────────────────────────────────────────
   //

@@ -152,7 +152,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
         runs.set(receipt.run_id, result);
       }
       const state = await result;
-      return { ...receipt, ...(state === "waiting" && { waiting_for_sign_in: true }), checking_for_sign_in: state !== "clear" };
+      return { ...receipt, ...(state === "waiting" && { waiting_for_sign_in: true }), checking_for_sign_in: state === "checking" };
     };
   }
 
