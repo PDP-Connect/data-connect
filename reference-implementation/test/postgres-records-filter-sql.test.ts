@@ -8,6 +8,8 @@ import {
   __buildPostgresFilterClauseForTest,
   __buildPostgresGrantVisibilityForTest,
 } from "../server/postgres-records.ts";
+import { recordEventDayRange } from "../server/record-event-day.ts";
+import { compileRequestFilters, passesRequestFilters } from "../server/record-filters.ts";
 
 const RE_AMOUNT_GTE = /\(record_json->>'amount'\)::numeric >= \$1::numeric/;
 const RE_AMOUNT_LTE = /\(record_json->>'amount'\)::numeric <= \$2::numeric/;
@@ -84,6 +86,40 @@ test("Postgres records SQL builder rejects unsupported range operators before SQ
     () => __buildPostgresFilterClauseForTest({ amount: { between: "0..10" } }, ownerGrant, transactionsStream),
     RE_UNSUPPORTED_OP
   );
+});
+
+test("written days conservatively cover both date filter readers", () => {
+  const stream = {
+    schema: { properties: { observed: { type: "string", format: "date-time", x_pdpp_role: "event-time" } } },
+    query: { range_filters: { observed: ["gte", "lt"] } },
+  };
+  const since = "2037-03-15T00:00:00Z";
+  const until = "2037-03-16T00:00:00Z";
+  const input = { observed: { gte: since, lt: until } };
+  const app: Parameters<typeof compileRequestFilters>[1] = {
+    fields: ["observed"],
+    filter_fields: { observed: { type: "date-time", range: ["gte", "lt"] } },
+  };
+  const values = [
+    "2037-03-14T23:00:00.123456789-23:59",
+    "2037-03-16T20:00:00+23:59",
+    "2037-03-15",
+    "\t 2037-03-14 22:01-03\r",
+    "2037-03-15T12:00:00.00001Z",
+  ];
+  for (const grant of [{}, app]) {
+    const compiled = compileRequestFilters(input, grant, stream);
+    const range = recordEventDayRange(stream, compiled);
+    assert.deepEqual(range, { field: "observed", from: "2037-03-14", before: "2037-03-18" });
+    const matches = values.filter((observed) => passesRequestFilters({ observed }, compiled));
+    assert.equal(matches.length, grant === app ? 3 : 5);
+    for (const value of matches) {
+      const day = value.trim().slice(0, 10);
+      assert.ok(day >= "2037-03-14" && day < "2037-03-18", value);
+    }
+  }
+  const unmarked = { ...stream, schema: { properties: { observed: { type: "string", format: "date-time" } } } };
+  assert.equal(recordEventDayRange(unmarked, compileRequestFilters(input, app, unmarked)), null);
 });
 
 test("Postgres visibility SQL uses the frozen grant field with half-open bounds and parseability guard", () => {

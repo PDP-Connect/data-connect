@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { jsonPathForTopLevelField } from "./record-filters.ts";
+import { indexedEventDayField } from "./record-event-day.ts";
 
 /**
  * A record's relationship to its parent is stored in the child record's own JSON (`message_bodies.message_id`).
@@ -12,7 +13,9 @@ import { jsonPathForTopLevelField } from "./record-filters.ts";
  * messages that walk took 2.5 to 6 seconds and was the whole cost of opening one message.
  *
  * One index per declared foreign-key field name, on `(connector_instance_id, stream, <field>)`, turns the lookup into
- * a keyed probe. This file is what both databases share: which indexes are declared (from the installed connectors'
+ * a keyed probe. Event date ranges likewise use an index on the first ten characters of the payload's timestamp,
+ * after removing leading ASCII whitespace. This file is what both databases share: which indexes are declared
+ * (from the installed connectors'
  * manifests), what each is called, and the one expression the reads and the index must both spell the same way,
  * because the planner matches it textually. Building them differs by database and lives beside each:
  * `postgres-relation-key-indexes.ts` (background, concurrent) and `sqlite-relation-key-indexes.ts` (at start-up).
@@ -42,6 +45,24 @@ export function sqliteRecordJsonTextExpression(field: string): string {
 export interface DeclaredRelationKeyIndex {
 	readonly field: string;
 	readonly name: string;
+	readonly eventDay?: true;
+}
+
+/**
+ * Event range keys come from the payload. Old records may have no stored semantic time, or may still hold a
+ * different field's time while repair is pending. A placement range would lose those rows. The expression index
+ * covers existing payloads when built and follows subsequent writes without a backfill or a new column.
+ */
+export function eventDayIndex(field: string): DeclaredRelationKeyIndex {
+	return { field, name: relationKeyIndexName(`event-day:${field}`), eventDay: true };
+}
+
+export function postgresEventDayExpression(field: string): string {
+	return `(left(ltrim(${postgresRecordJsonTextExpression(field)}, E' \\t\\n\\r\\f\\x0B'), 10) COLLATE "C")`;
+}
+
+export function sqliteEventDayExpression(field: string): string {
+	return `substr(ltrim(${sqliteRecordJsonTextExpression(field)}, char(32, 9, 10, 13, 12, 11)), 1, 10)`;
 }
 
 /** `idx_records_relkey_<slug>_<hash>`: a readable slug plus 64 bits of a hash of the field, so two fields never share a name. */
@@ -64,17 +85,20 @@ function arrayOf(value: unknown): readonly unknown[] {
 }
 
 /**
- * The relationship-key indexes the installed connectors' manifests declare: one per distinct
- * `streams[].relationships[].foreign_key`, in a stable order. A name that is not a plain identifier is not declared.
+ * The indexes the installed connectors' manifests declare: one per distinct foreign key or dated event field,
+ * in stable order. A name that is not a plain identifier is not declared.
  */
 export function declaredRelationKeyIndexes(
 	manifests: readonly unknown[],
 ): DeclaredRelationKeyIndex[] {
 	const fields = new Set<string>();
+	const eventFields = new Set<string>();
 	for (const manifest of manifests) {
 		for (const stream of arrayOf(
 			(manifest as { streams?: unknown } | null)?.streams,
 		)) {
+			const eventField = indexedEventDayField(stream as Parameters<typeof indexedEventDayField>[0]);
+			if (eventField) eventFields.add(eventField);
 			for (const relationship of arrayOf(
 				(stream as { relationships?: unknown } | null)?.relationships,
 			)) {
@@ -86,9 +110,10 @@ export function declaredRelationKeyIndexes(
 			}
 		}
 	}
-	return [...fields]
-		.sort()
-		.map((field) => ({ field, name: relationKeyIndexName(field) }));
+	return [
+		...[...fields].sort().map((field) => ({ field, name: relationKeyIndexName(field) })),
+		...[...eventFields].sort().map(eventDayIndex),
+	];
 }
 
 /** The declared set as one comparable string: a change in it is what makes the builders run again. */

@@ -141,6 +141,8 @@ import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerListHandles } from "../owner-connection-read-handles.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { connectionsWithOneSortField } from "../stores/record-derived-repair-store.ts";
+import { createTurns } from "../concurrency.ts";
+import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import { BLOB_BINDING_PAGE } from "../stores/blob-store.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
@@ -731,6 +733,7 @@ export interface MountRsReadContext {
     manifest: ManifestLike,
     options: {
       connectionHandles: ReadonlyMap<string, string>;
+      concurrency?: number;
       cursorAuthority: unknown;
       extraWarnings: ResolverWarning[];
     }
@@ -2981,6 +2984,10 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
 }
 
 // GET /v1/streams/:stream/records
+// At most two app lists use the interactive pool at once, including apps using a personal key. Each reads
+// its connections in turn, leaving room for sign-in and other interactive requests.
+const takePostgresAppListTurn = createTurns(2)();
+
 // Records-list dependency object, extracted so the route handler stays under
 // the cognitive-complexity bar. Behaviour-identical to the previous inline
 // object; manifest / storage-binding / source-descriptor are read through
@@ -2993,6 +3000,7 @@ function buildRecordsListDeps(
     manifest: ManifestLike;
     storageBinding: StorageBindingLike;
     sourceDescriptor: SourceDescriptorLike | null;
+    limitedPostgresRead: boolean;
     rawView: unknown;
     version: unknown;
   }
@@ -3024,6 +3032,7 @@ function buildRecordsListDeps(
           tokenInfo.pdpp_token_kind === "owner"
             ? ownerConnectionReadHandles(tokenInfo)
             : clientListReadMap(tokenInfo, stream).byInternalId,
+        ...(refs.limitedPostgresRead && { concurrency: 1 }),
         cursorAuthority: context.authority,
         extraWarnings: resolverWarnings || [],
         ...(oneSortField && { oneSortField }),
@@ -3194,7 +3203,10 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         };
 
         const fieldWarnings: unknown[] = [];
+        const consoleRead = tokenInfo.pdpp_token_kind === "owner" && tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID;
+        const limitedPostgresRead = isPostgresStorageBackend() && !consoleRead;
         const dependencies = buildRecordsListDeps(ctx, tokenInfo, fieldWarnings, {
+          limitedPostgresRead,
           manifest,
           sourceDescriptor,
           storageBinding,
@@ -3204,10 +3216,11 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
 
         let result: Awaited<ReturnType<typeof executeRecordsList>>;
         try {
-          result = await executeRecordsList(
+          const read = () => executeRecordsList(
             operationInput as unknown as RecordsListInput,
             dependencies as unknown as RecordsListDependencies
           );
+          result = limitedPostgresRead ? await takePostgresAppListTurn(read) : await read();
         } catch (err) {
           if (err instanceof RecordsListVisibilityError) {
             const mappedErr = new Error(err.message) as Error & { code?: string };

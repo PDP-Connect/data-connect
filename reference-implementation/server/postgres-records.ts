@@ -53,7 +53,8 @@ import {
   withPostgresSnapshotRead,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
-import { postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
+import { postgresEventDayExpression, postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
+import { recordEventDayRange } from "./record-event-day.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -3623,6 +3624,12 @@ async function queryPostgresRecordList(
   appendGrantVisibilityClauses(whereParts, params, effective);
   let where = `WHERE ${whereParts.join(" AND ")}`;
   where += buildFilterClause(compiledFilters, requestParams.filter, params);
+  const eventDays = recordEventDayRange(manifestStream, compiledFilters);
+  if (eventDays) {
+    const day = postgresEventDayExpression(eventDays.field);
+    if (eventDays.from !== null) where += ` AND ${day} >= $${params.push(eventDays.from)}`;
+    if (eventDays.before !== null) where += ` AND ${day} < $${params.push(eventDays.before)}`;
+  }
   // Client filters compare lossless JSON values, so they run in JS on the
   // row's own text rather than in SQL.
   const clientFilter = compiledFilters.some((filter) => filter.kind === "client")
