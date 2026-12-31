@@ -19,7 +19,7 @@ import { requireCursorPlacement, type PlacementMode } from "../operations/rs-exp
 import { changeEligibilityFields, projectionRequiredFields } from "../operations/read-projection.ts";
 import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 import {
   buildLimitClampedWarning,
   clampRecordsPageLimit,
@@ -41,7 +41,7 @@ import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manif
 import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import { utcSpelling, utcSpellingSql } from "./sort-instant.ts";
-import { markRecordDerivedRepairPendingPostgres, type StoredSortCheck } from "./stores/record-derived-repair-store.ts";
+import { markRecordDerivedRepairPendingPostgres, type StoredSortCheck, type StoredSortReadClient } from "./stores/record-derived-repair-store.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -1546,18 +1546,20 @@ function unindexedListTimeoutMs(): number {
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_UNINDEXED_LIST_TIMEOUT_MS;
 }
 
-/** A client whose statements may take `limitMs` together; the one that passes it is cancelled. */
-function withinTimeLimit(client: PgClient, endsAt: number, timedOut: (cause?: unknown) => Error): PgClient {
+/** A client whose statements share a deadline. The statement that passes it is cancelled. */
+function withinTimeLimit(
+  client: PoolClient, endsAt: number, timedOut: (cause?: unknown) => Error
+): StoredSortReadClient {
   return {
-    query: async (sql: string, params?: unknown[]) => {
+    async query<Row extends QueryResultRow>(sql: string, params?: readonly unknown[]) {
       const left = Math.ceil(endsAt - performance.now());
       if (left <= 0) throw timedOut();
       await client.query(`SET LOCAL statement_timeout = ${left}`);
-      return await client.query(sql, params).catch((error: unknown) => {
+      return await client.query<Row>(sql, params?.slice()).catch((error: unknown) => {
         throw asPostgresStatementTimeoutError(error) ? timedOut(error) : error;
       });
     },
-  } as PgClient;
+  };
 }
 
 function optionalListTookTooLong(cause?: unknown): Error {
@@ -3414,13 +3416,18 @@ async function queryPostgresRecordPage({
   // The readiness check, page, count and window come from one snapshot. A repair can commit between any two
   // statements, and a filtered page may take several batch reads.
   const { countOutcome, rows, windowOutcome } = await withPostgresSnapshotRead(async (snapshot) => {
-    const orderSql = await resolveOrder(snapshot);
     const consoleDeadline = requestParams[RECORD_LIST_DEADLINE];
-    const sortDeadline = orderSql.sortsRecords ? performance.now() + unindexedListTimeoutMs() : Infinity;
-    const deadline = Math.min(consoleDeadline ?? Infinity, sortDeadline);
+    const sortDeadline = performance.now() + unindexedListTimeoutMs();
+    const readinessDeadline = Math.min(consoleDeadline ?? Infinity, sortDeadline);
+    const orderSql = await resolveOrder(withinTimeLimit(snapshot, readinessDeadline, optionalListTookTooLong));
+    const deadline = orderSql.sortsRecords ? readinessDeadline : (consoleDeadline ?? Infinity);
     const client = Number.isFinite(deadline)
       ? withinTimeLimit(snapshot, deadline, deadline === consoleDeadline ? optionalListTookTooLong : listTookTooLong)
       : snapshot;
+    if (client === snapshot && orderSql.checkedStoredSort) {
+      // An indexed page with no explicit deadline uses the normal session timeout.
+      await snapshot.query("SET LOCAL statement_timeout = DEFAULT");
+    }
     const pageRows = await readPageRows(client, orderSql);
     const counted =
       clientFilter && (wantsCount || wantsWindow)
@@ -3486,13 +3493,14 @@ async function queryPostgresRecordPage({
 }
 
 interface PostgresRecordOrder {
+  checkedStoredSort?: boolean;
   cursorSql: string;
   primarySql: string;
   /** The order comes from the value in each record, which no index holds. */
   sortsRecords: boolean;
 }
 
-type PostgresRecordListOrder = (client: PoolClient) => Promise<PostgresRecordOrder>;
+type PostgresRecordListOrder = (client: StoredSortReadClient) => Promise<PostgresRecordOrder>;
 
 interface PreparedPostgresRecordRead {
   compiledFilters: ReturnType<typeof compileRequestFilters>;
@@ -3537,10 +3545,12 @@ async function preparePostgresRecordRead(
   // or the frozen field for an app. During a repair the stored values may still include those of an earlier field.
   const listField = frozenSortField(declaredStream, streamGrant);
   const resolveOrder: PostgresRecordListOrder = async (client) => {
-    const stored = listField && declaredStream?.cursor_field === listField
-      && await (storedSortIsCurrent?.(client, connectorInstanceId, stream, listField) ?? !streamGrant.sort_field);
+    const canUseStoredSort = listField !== null && declaredStream?.cursor_field === listField;
+    const checkedStoredSort = canUseStoredSort && storedSortIsCurrent !== undefined;
+    const stored = canUseStoredSort
+      && (checkedStoredSort ? await storedSortIsCurrent(client, connectorInstanceId, stream, listField) : !streamGrant.sort_field);
     const sortField = listField && !stored ? listField : null;
-    return { ...recordOrderExpressions(manifestStream, keyOrder, sortField), sortsRecords: sortField !== null };
+    return { ...recordOrderExpressions(manifestStream, keyOrder, sortField), checkedStoredSort, sortsRecords: sortField !== null };
   };
 
   // Canonical contract enforcement: `count` and `sort` go through the same

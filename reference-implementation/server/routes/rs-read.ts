@@ -143,6 +143,7 @@ import {
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerListHandles } from "../owner-connection-read-handles.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
+import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { connectionsWithOneSortField, type StoredSortCheck } from "../stores/record-derived-repair-store.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import { BLOB_BINDING_PAGE } from "../stores/blob-store.ts";
@@ -367,6 +368,10 @@ type RecordListCursorContext = ReturnType<typeof recordListCursorContext>;
  * tokens handed out before the order was bound, so an app that never asked for an order goes on from the token it holds.
  */
 function contextForKind(context: RecordListCursorContext, kind: RsCursorKind) {
+  if (kind === "page" && context.authority.token_kind === "owner" && isPostgresStorageBackend()) {
+    // An earlier server could issue a position in the stored order while a repair was switching sort fields.
+    return { ...context, ownerOrderVersion: 1 };
+  }
   if (kind !== "changes_since") return context;
   // A change session has its own order, so the grant's sort field is no part of its token.
   const bound = { ...context };
@@ -427,10 +432,10 @@ async function readBoundRecordsPage(
       continue;
     }
     if (typeof token !== "string" || !/^pdc_[A-Za-z0-9_-]{32}$/.test(token)) throw invalidPublicCursor(param);
+    const kind = param === "cursor" ? pageKind : "changes_since";
     // biome-ignore lint/performance/noAwaitInLoops: cursor and bookmark validation are ordered.
     const resolved = await resolveRsCursor({
-      token, param, context: contextForKind(context, param === "cursor" ? "page" : "changes_since"),
-      accept: param === "cursor" ? ["page", "changes_page"] : ["changes_since"],
+      token, param, context: contextForKind(context, kind), accept: [kind],
     });
     let held: { cursor?: unknown; since?: unknown };
     try { held = JSON.parse(resolved.internalCursor); }
