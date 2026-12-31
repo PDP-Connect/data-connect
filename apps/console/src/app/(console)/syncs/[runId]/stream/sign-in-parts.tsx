@@ -5,7 +5,6 @@ import { RecordroomShellWithPalette } from "../../../components/recordroom-shell
 import { RunInteractionForm } from "../interaction-form.tsx";
 import type { CredentialInteractionField } from "../credential-interaction.ts";
 import { NoAssistanceRunPoller } from "./no-assistance-run-poller.tsx";
-import { RunResolutionPoller } from "./run-resolution-poller.tsx";
 import type { ReactNode } from "react";
 import { ConnectTask, ConnectWorkingMark } from "../../../sources/add/connect-parts.tsx";
 import type { ConnectorContext } from "./connector-context-resolution.ts";
@@ -22,9 +21,6 @@ export function ExternalApprovalSurface({ connector, message, poll = true, runId
   return <SignInFrame connector={connector} title={`Approve the sign-in to ${connector?.displayName ?? "the data source"}`}>{poll ? <NoAssistanceRunPoller runId={runId} /> : null}<p className="text-muted-foreground">{message}</p><p className="text-muted-foreground">DataConnect carries on by itself once you approve. There is nothing to do on this page.</p></SignInFrame>;
 }
 
-export function SignInDetailsSurface({ connector, fields, kind = "credentials", message, interactionId, runId, preview = false, previewError }: { connector: ConnectorContext | null; fields: CredentialInteractionField[]; kind?: "credentials" | "otp"; message: string; interactionId: string; runId: string; preview?: boolean; previewError?: string }) {
-  return <SignInFrame connector={connector} title={kind === "otp" ? "Enter the security code" : `${connector?.displayName ?? "The data source"} needs your sign-in details`}>
-    {kind === "otp" && !preview && <RunResolutionPoller runId={runId} />}
-    <RunInteractionForm fields={fields} heading={false} interactionId={interactionId} kind={kind} message={message} preview={preview} previewError={previewError} returnHref={`/sync-history/${encodeURIComponent(runId)}/stream`} runId={runId} serviceName={connector?.displayName} />
-  </SignInFrame>;
+export function SignInDetailsSurface({ connector, fields, message, interactionId, runId, preview = false, previewError }: { connector: ConnectorContext | null; fields: CredentialInteractionField[]; message: string; interactionId: string; runId: string; preview?: boolean; previewError?: string }) {
+  return <SignInFrame connector={connector} title={`${connector?.displayName ?? "The data source"} needs your sign-in details`}><RunInteractionForm fields={fields} heading={false} interactionId={interactionId} kind="credentials" message={message} preview={preview} previewError={previewError} returnHref={`/sync-history/${encodeURIComponent(runId)}/stream`} runId={runId} serviceName={connector?.displayName} /></SignInFrame>;
 }

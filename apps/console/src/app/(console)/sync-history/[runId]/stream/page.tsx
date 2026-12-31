@@ -205,7 +205,9 @@ export default async function RunInteractionStreamPage({
     runHandleStatus: runStatus?.status ?? null,
     terminalStatus: envelope.terminal_status,
   };
-  const codeAssistance = assistanceWhileRunning(pendingCodeAssistance(currentAssistance), run);
+  if (assistanceWhileRunning(pendingCodeAssistance(currentAssistance), run)) {
+    redirect(`/sync-history/${encodeURIComponent(runId)}`);
+  }
   const streamableAssistance = assistanceWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), run);
   const connectorId = getConnectorIdFromTimeline(envelope.events);
   const connectorInstanceId = runStatus?.connector_instance_id ?? getConnectorInstanceIdFromTimeline(envelope.events);
@@ -225,13 +227,6 @@ export default async function RunInteractionStreamPage({
             )?.icon ?? null,
       }
     : null;
-
-  if (codeAssistance) {
-    if (!isFileImport) redirect(`/sync-history/${encodeURIComponent(runId)}`);
-    return <SignInDetailsSurface connector={connectorWithIcon}
-      fields={projectCredentialInteraction(codeAssistance.fields, null).fields} interactionId={codeAssistance.id}
-      kind="otp" message={normalizeInteractionPrompt(codeAssistance.message, "", true)} runId={runId} />;
-  }
 
   const credentialSetup = currentAssistance?.kind === "credentials" && connectorId
     ? await readServerData(optionalServerData(getStaticSecretSetupIfAny(connectorId)))

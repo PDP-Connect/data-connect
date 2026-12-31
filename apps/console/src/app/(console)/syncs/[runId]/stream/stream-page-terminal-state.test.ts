@@ -79,8 +79,7 @@ test("a sync that is over no longer offers the browser or code step it left open
     assert.equal(assistanceWhileRunning(step, { runHandleStatus, terminalStatus: null }), null, runHandleStatus);
   }
   assert.match(pageSource, /assistanceWhileRunning\(getCurrentBrowserSurfaceAssistance\(envelope\.events\), run\)/);
-  assert.match(pageSource, /assistanceWhileRunning\(pendingCodeAssistance\(currentAssistance\), run\)/);
-  assert.match(pageSource, /kind === "otp" && !preview && <RunResolutionPoller runId=\{runId\}/);
+  assert.match(pageSource, /if \(assistanceWhileRunning\(pendingCodeAssistance\(currentAssistance\), run\)\) \{\s*redirect\(`\/sync-history\/\$\{encodeURIComponent\(runId\)\}`\)/);
 });
 
 test("active runs without assistance go to status; only reported completion shows signed-in", () => {

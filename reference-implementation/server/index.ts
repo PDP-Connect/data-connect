@@ -66,11 +66,11 @@ import {
   listAppAccess,
   listRunLifecycleConnectionIds,
   listSpineEventsPage,
-  readRunWaitEvents,
   type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
 import { openPersonWait } from "../lib/run-person-wait.ts";
+import { readRunWaitEvents } from "./stores/run-wait-store.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload, newEventId } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
